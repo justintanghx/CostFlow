@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 import shlex
@@ -25,11 +26,534 @@ from phase9_business_api_deploy import (  # noqa: E402
 
 CURRENT_IMAGE = "sha256:" + "a" * 64
 ROLLBACK_IMAGE = "sha256:" + "b" * 64
+CANDIDATE_IMAGE = "sha256:" + "c" * 64
+TEST_COMPOSE_CHAIN = [
+    "/srv/supabase/docker/docker-compose.yml",
+    "/srv/costflow-224-efd4a659/server-e4c0fc00.override.yml",
+    "/srv/costflow-224-9c638341/server-9c638341.override.yml",
+    "/srv/costflow-224-52787d37/server-52787d37.override.yml",
+    "/srv/costflow-224-52787d37/server-login-proxy-hotfix.override.yml",
+]
+TEST_DEPLOYED_CHAIN = [*TEST_COMPOSE_CHAIN, "/srv/supabase/docker/.costflow-rollback/current/candidate.override.yml"]
 BACKUP_TARGET = "9" * 64
+SUCCESSOR_ASSET_SET_SHA256 = "8" * 64
+SUCCESSOR_DESTINATION = {
+    "provider": "tencent-cos",
+    "environment": "production",
+    "bucket": "costflow-1443255891",
+    "region": "ap-shanghai",
+    "prefix": "costflow/velopack",
+}
 
 
 def _sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _successor_binding(tmp_path: Path) -> dict[str, str]:
+    archive = tmp_path / "CostFlow-2.2.6-source.zip"
+    if not archive.exists():
+        archive.write_bytes(b"exact 2.2.6 source")
+    return {
+        "commit": "a" * 40,
+        "tree": "b" * 40,
+        "source_archive_path": str(archive.resolve()),
+        "source_archive_sha256": _sha256(archive),
+    }
+
+
+def _successor_floor_chain(tmp_path: Path) -> dict[str, object]:
+    binding = _successor_binding(tmp_path)
+    canary = tmp_path / "post-promotion-canary.json"
+    if not canary.exists():
+        canary.write_text("{}\n", encoding="utf-8")
+    return {
+        "signed_build": {
+            "path": str((tmp_path / "signed-build.json").resolve()),
+            "schema": "costflow.product_recovery_signed_build.v1",
+        },
+        "binding": binding,
+        "asset_set_sha256": SUCCESSOR_ASSET_SET_SHA256,
+        "prepared": {
+            "binding": binding,
+            "asset_set_sha256": SUCCESSOR_ASSET_SET_SHA256,
+            "feed": {"sha256": "b" * 64},
+        },
+        "feed_receipt": {"feed_readback": {"release_version": "2.2.6"}},
+        "feed_descriptor": {
+            "path": str((tmp_path / "feed-readback.json").resolve()),
+            "bytes": 1,
+            "sha256": "c" * 64,
+        },
+        "canary_descriptor": {
+            "path": str(canary.resolve()),
+            "bytes": canary.stat().st_size,
+            "sha256": _sha256(canary),
+        },
+    }
+
+
+def _release_feed_row(
+    *, version: str, package_type: str, name: str, content: bytes
+) -> dict[str, object]:
+    return {
+        "PackageId": "CostFlow",
+        "Version": version,
+        "Type": package_type,
+        "FileName": name,
+        "SHA1": hashlib.sha1(content).hexdigest().upper(),  # noqa: S324
+        "SHA256": hashlib.sha256(content).hexdigest().upper(),
+        "Size": len(content),
+    }
+
+
+def _strict_product_recovery_floor_files(tmp_path: Path) -> dict[str, object]:
+    from test_release_226_tail import _package_bytes, _shipping_canary_payload
+
+    binding = _successor_binding(tmp_path)
+    gate = tmp_path / "full-gate.json"
+    gate.write_text('{"terminal_status":"passed"}\n', encoding="utf-8")
+    baseline_bytes = _package_bytes(b"baseline-full-2.2.5")
+    full_bytes = _package_bytes(b"full-package-2.2.6")
+    delta_bytes = b"delta-package-2.2.6"
+    baseline_remote_name = (
+        f"CostFlow-2.2.5-{hashlib.sha256(baseline_bytes).hexdigest()[:12]}-full.nupkg"
+    )
+    full_name = (
+        f"CostFlow-2.2.6-{hashlib.sha256(full_bytes).hexdigest()[:12]}-full.nupkg"
+    )
+    delta_name = (
+        f"CostFlow-2.2.6-{hashlib.sha256(delta_bytes).hexdigest()[:12]}-delta.nupkg"
+    )
+    previous_rows = [
+        _release_feed_row(
+            version="2.2.5",
+            package_type="Full",
+            name=baseline_remote_name,
+            content=baseline_bytes,
+        )
+    ]
+    previous_feed = tmp_path / "releases.win.previous.json"
+    previous_feed.write_text(
+        json.dumps({"Assets": previous_rows}, separators=(",", ":")) + "\n",
+        encoding="utf-8",
+    )
+    feed_rows = [
+        _release_feed_row(
+            version="2.2.6",
+            package_type="Full",
+            name=full_name,
+            content=full_bytes,
+        ),
+        _release_feed_row(
+            version="2.2.6",
+            package_type="Delta",
+            name=delta_name,
+            content=delta_bytes,
+        ),
+        *previous_rows,
+    ]
+    feed_bytes = (json.dumps({"Assets": feed_rows}, separators=(",", ":")) + "\n").encode()
+    asset_specs = [
+        ("setup", "CostFlow-win-Setup-2.2.6.exe", b"setup-2.2.6"),
+        ("portable", "CostFlow-win-Portable-2.2.6.zip", b"portable-2.2.6"),
+        ("full_setup", "CostFlow-Full-Setup-2.2.6.exe", b"full-setup-2.2.6"),
+        ("baseline_full_nupkg", "CostFlow-2.2.5-full.nupkg", baseline_bytes),
+        ("full_nupkg", full_name, full_bytes),
+        ("delta_nupkg", delta_name, delta_bytes),
+        ("feed", "releases.win.json", feed_bytes),
+    ]
+    assets: list[dict[str, object]] = []
+    for label, name, content in asset_specs:
+        path = tmp_path / name
+        path.write_bytes(content)
+        assets.append(
+            {
+                "label": label,
+                "path": str(path.resolve()),
+                "bytes": path.stat().st_size,
+                "sha256": _sha256(path),
+            }
+        )
+    signed_path = tmp_path / "signed-build-2.2.6.json"
+    signed_path.write_text(
+        json.dumps(
+            {
+                "schema": "costflow.product_recovery_signed_build.v1",
+                "ready": True,
+                "release_version": "2.2.6",
+                "binding": binding,
+                "signer_thumbprint": "c" * 40,
+                "full_gate": {
+                    "status": "passed",
+                    "path": str(gate.resolve()),
+                    "sha256": _sha256(gate),
+                },
+                "previous_feed": {
+                    "path": str(previous_feed.resolve()),
+                    "bytes": previous_feed.stat().st_size,
+                    "sha256": _sha256(previous_feed),
+                },
+                "assets": assets,
+                "remote_writes": False,
+                "pfx_used": False,
+            }
+        ),
+        encoding="utf-8",
+    )
+    _signed, normalized_binding, _normalized_assets, asset_set_sha256 = (
+        deploy.release_226_tail._validate_signed_build(signed_path)
+    )
+    deploy_path = tmp_path / "deploy-2.2.6.json"
+    smoke_path = tmp_path / "smoke-2.2.6.json"
+    for phase, path in (("deploy", deploy_path), ("smoke", smoke_path)):
+        path.write_text(
+            json.dumps(
+                {
+                    "schema": f"costflow.product_recovery_{phase}.v1",
+                    "ready": True,
+                    "terminal_status": "passed",
+                    "release_version": "2.2.6",
+                    "binding": normalized_binding,
+                    "asset_set_sha256": asset_set_sha256,
+                }
+            ),
+            encoding="utf-8",
+        )
+    baseline_path = tmp_path / "feed-baseline-2.2.6.json"
+    baseline_path.write_text(
+        json.dumps(
+            {
+                "schema": "costflow.product_recovery_feed_baseline.v1",
+                "ready": True,
+                "terminal_status": "passed",
+                "release_version": "2.2.6",
+                "previous_release_version": "2.2.5",
+                "binding": normalized_binding,
+                "asset_set_sha256": asset_set_sha256,
+                "destination": SUCCESSOR_DESTINATION,
+                "remote_key": "costflow/velopack/releases.win.json",
+                "feed_bytes": previous_feed.stat().st_size,
+                "feed_sha256": _sha256(previous_feed),
+                "cache_bypassed": True,
+                "verified_at": "2026-09-03T00:00:00+00:00",
+                "baseline_full_nupkg": {
+                    "name": baseline_remote_name,
+                    "remote_key": f"costflow/velopack/{baseline_remote_name}",
+                    "bytes": len(baseline_bytes),
+                    "sha256": hashlib.sha256(baseline_bytes).hexdigest(),
+                    "cache_bypassed": True,
+                    "verified_at": "2026-09-03T00:00:01+00:00",
+                },
+                "remote_writes": False,
+            }
+        ),
+        encoding="utf-8",
+    )
+    prepared_path = tmp_path / "prepared-2.2.6.json"
+    prepared = deploy.release_226_tail.prepare_promotion(
+        signed_build_path=signed_path,
+        deploy_path=deploy_path,
+        smoke_path=smoke_path,
+        feed_baseline_path=baseline_path,
+        output_path=prepared_path,
+    )
+    public_origin = "https://costflow-1443255891.cos.ap-shanghai.myqcloud.com"
+    readbacks = []
+    for asset in prepared["assets"]:
+        is_feed = asset["name"] == "releases.win.json"
+        readbacks.append(
+            {
+                "name": asset["name"],
+                "remote_key": f"costflow/velopack/{asset['name']}",
+                "bytes": asset["bytes"],
+                "sha256": asset["sha256"],
+                "cache_bypassed": True,
+                "public_url_origin": public_origin,
+                "cache_control": (
+                    "no-cache, no-store, max-age=0"
+                    if is_feed
+                    else "public, max-age=31536000, immutable"
+                ),
+                "verified_at": "2026-09-03T00:02:00+00:00",
+            }
+        )
+    feed_readback = readbacks[-1]
+    feed_receipt_path = tmp_path / "feed-readback-2.2.6.json"
+    feed_receipt_path.write_text(
+        json.dumps(
+            {
+                "schema": "costflow.product_recovery_feed_readback.v1",
+                "ready": True,
+                "release_version": "2.2.6",
+                "binding": normalized_binding,
+                "asset_set_sha256": asset_set_sha256,
+                "prepared_manifest": deploy.release_226_tail._file_descriptor(
+                    prepared_path
+                ),
+                "destination": SUCCESSOR_DESTINATION,
+                "feed_published_last": True,
+                "upload_order": prepared["upload_order"],
+                "asset_readbacks": readbacks,
+                "feed_readback": {
+                    "release_version": "2.2.6",
+                    **{
+                        key: feed_readback[key]
+                        for key in (
+                            "remote_key",
+                            "bytes",
+                            "sha256",
+                            "cache_bypassed",
+                            "public_url_origin",
+                            "cache_control",
+                            "verified_at",
+                        )
+                    },
+                    "download_ready": True,
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    canary_path = tmp_path / "post-promotion-canary-2.2.6.json"
+    canary_path.write_text(
+        json.dumps(_shipping_canary_payload(tmp_path, prepared)),
+        encoding="utf-8",
+    )
+    return {
+        "signed": signed_path,
+        "prepared": prepared_path,
+        "prepared_payload": prepared,
+        "feed": feed_receipt_path,
+        "canary": canary_path,
+        "binding": normalized_binding,
+        "asset_set_sha256": asset_set_sha256,
+    }
+
+
+def test_successor_signed_build_validation_binds_clean_checkout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    manifest = tmp_path / "signed-build.json"
+    manifest.write_text("{}\n", encoding="utf-8")
+    binding = _successor_binding(tmp_path)
+    signed = {"path": str(manifest.resolve()), "schema": "signed"}
+    monkeypatch.setattr(
+        deploy.release_226_tail,
+        "_validate_signed_build",
+        lambda _path: (signed, binding, [], SUCCESSOR_ASSET_SET_SHA256),
+    )
+
+    def clean_git(args: list[str]) -> str:
+        return {
+            ("rev-parse", "HEAD"): binding["commit"],
+            ("rev-parse", "HEAD^{tree}"): binding["tree"],
+            ("status", "--porcelain"): "",
+        }[tuple(args)]
+
+    loaded = deploy._load_product_recovery_signed_build(
+        manifest,
+        git_output=clean_git,
+    )
+    assert loaded == {
+        "signed_build": signed,
+        "binding": binding,
+        "asset_set_sha256": SUCCESSOR_ASSET_SET_SHA256,
+    }
+
+    with pytest.raises(ValueError, match="clean exact-H checkout"):
+        deploy._load_product_recovery_signed_build(
+            manifest,
+            git_output=lambda args: (
+                " M tracked.py" if args == ["status", "--porcelain"] else clean_git(args)
+            ),
+        )
+
+
+def test_product_recovery_deploy_receipt_is_tail_compatible(tmp_path: Path) -> None:
+    binding = _successor_binding(tmp_path)
+    backup = tmp_path / "backup.json"
+    rollback = tmp_path / "rollback.json"
+    backup.write_text("{}\n", encoding="utf-8")
+    rollback.write_text("{}\n", encoding="utf-8")
+    payload = deploy._product_recovery_deploy_report(
+        generated_at="2026-09-03T02:00:00+00:00",
+        binding=binding,
+        asset_set_sha256=SUCCESSOR_ASSET_SET_SHA256,
+        signed_build={"path": "signed-build.json"},
+        target="prod",
+        steps=[deploy._step("deploy", "pass", "ok")],
+        plan={"schema": deploy.DEPLOY_PLAN_SCHEMA},
+        deployment_readback={
+            "services": {"business_api": {"running": True}},
+            "production_prewrite_backup": {
+                "path": str(backup.resolve()),
+                "size": backup.stat().st_size,
+                "sha256": _sha256(backup),
+            },
+        },
+        rollback_report={
+            "schema": deploy.ROLLBACK_SCHEMA,
+            "ready": True,
+            "path": str(rollback.resolve()),
+            "sha256": _sha256(rollback),
+        },
+    )
+    receipt = tmp_path / "deploy-receipt.json"
+    receipt.write_text(json.dumps(payload), encoding="utf-8")
+
+    descriptor = deploy.release_226_tail._validate_phase(
+        receipt,
+        phase="deploy",
+        binding=binding,
+        asset_set_sha256=SUCCESSOR_ASSET_SET_SHA256,
+    )
+    assert descriptor["schema"] == "costflow.product_recovery_deploy.v1"
+    assert payload["deployment_readback"]["services"]["business_api"]["running"] is True
+
+
+def test_successor_apply_cli_uses_signed_manifest_and_passes_release_version(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    binding = _successor_binding(tmp_path)
+    signed = tmp_path / "signed-build.json"
+    reopen = tmp_path / "reopen.json"
+    rollback = tmp_path / "rollback.json"
+    report_path = tmp_path / "deploy.json"
+    signed.write_text("{}\n", encoding="utf-8")
+    reopen.write_text("{}\n", encoding="utf-8")
+    captured: dict[str, object] = {}
+    monkeypatch.setattr(
+        deploy,
+        "_parse_env",
+        lambda _path: {
+            "PHASE9_PROD_DB_DSN": "postgresql://prod",
+            "PHASE9_OPERATOR_IDENTITY": "preserved-operator",
+            "PHASE9_PUBLIC_8443_REOPEN_EVIDENCE": "C:/old-cutover/reopen.json",
+        },
+    )
+    def validate_rollback_inputs(**kwargs):
+        captured["rollback_inputs"] = kwargs
+        return "run-226", "operator", reopen, rollback, {}
+
+    monkeypatch.setattr(deploy, "_validate_apply_rollback_inputs", validate_rollback_inputs)
+    monkeypatch.setattr(
+        deploy,
+        "_load_product_recovery_signed_build",
+        lambda _path: {
+            "signed_build": {"path": str(signed.resolve())},
+            "binding": binding,
+            "asset_set_sha256": SUCCESSOR_ASSET_SET_SHA256,
+        },
+    )
+    plan = {
+        "schema": deploy.DEPLOY_PLAN_SCHEMA,
+        "env_changed": False,
+        "compose_changed": False,
+        "kong_changed": False,
+    }
+    monkeypatch.setattr(deploy, "build_plan", lambda *_args, **_kwargs: plan)
+
+    def fake_apply(*_args, **kwargs):
+        captured["values"] = dict(_args[0])
+        captured.update(kwargs)
+        rollback.write_text("{}\n", encoding="utf-8")
+        backup = tmp_path / "backup.json"
+        backup.write_text("{}\n", encoding="utf-8")
+        return (
+            [deploy._step("deploy", "pass", "ok")],
+            {"schema": deploy.ROLLBACK_SCHEMA, "ready": True},
+            {
+                "services": {"business_api": {"running": True}},
+                "production_prewrite_backup": {
+                    "path": str(backup.resolve()),
+                    "size": backup.stat().st_size,
+                    "sha256": _sha256(backup),
+                },
+            },
+        )
+
+    monkeypatch.setattr(deploy, "apply_plan", fake_apply)
+
+    assert (
+        deploy.main(
+            [
+                "--path",
+                str(tmp_path / "phase9.env"),
+                "--release-version",
+                "2.2.6",
+                "--target",
+                "prod",
+                "--apply",
+                "--business-image",
+                CANDIDATE_IMAGE,
+                "--provider-firewall-snapshot",
+                str(reopen),
+                "--expected-provider-firewall-snapshot-sha256",
+                _sha256(reopen),
+                "--signed-build-manifest",
+                str(signed),
+                "--json-out",
+                str(report_path),
+                "--rollback-evidence-out",
+                str(rollback),
+                "--expected-current-image-id",
+                CURRENT_IMAGE,
+                "--expected-rollback-image-id",
+                ROLLBACK_IMAGE,
+                "--expected-business-image-id",
+                CANDIDATE_IMAGE,
+                "--expected-business-current-image-id",
+                CURRENT_IMAGE,
+                "--expected-business-rollback-image-id",
+                ROLLBACK_IMAGE,
+                "--expected-production-deploy-gate-sha256",
+                "1" * 64,
+                "--expected-backup-target-sha256",
+                "2" * 64,
+            ]
+        )
+        == 0
+    )
+
+    payload = json.loads(report_path.read_text(encoding="utf-8"))
+    assert captured["release_version"] == "2.2.6"
+    assert captured["expected_business_current_image_id"] == CURRENT_IMAGE
+    assert captured["expected_business_image_id"] == CANDIDATE_IMAGE
+    assert captured["expected_business_rollback_image_id"] == ROLLBACK_IMAGE
+    assert captured["provider_firewall_snapshot"] == reopen
+    assert captured["public_8443_reopen_evidence"] is None
+    assert captured["rollback_inputs"]["public_8443_reopen_evidence"] is None
+    assert captured["values"] == {
+        "PHASE9_PROD_DB_DSN": "postgresql://prod",
+        "PHASE9_OPERATOR_IDENTITY": "preserved-operator",
+        "PHASE9_PUBLIC_8443_REOPEN_EVIDENCE": "C:/old-cutover/reopen.json",
+        "PHASE9_COSTFLOW_BUSINESS_IMAGE": CANDIDATE_IMAGE,
+    }
+    assert captured["release_source_binding"] == binding
+    assert payload["schema"] == "costflow.product_recovery_deploy.v1"
+    assert payload["asset_set_sha256"] == SUCCESSOR_ASSET_SET_SHA256
+
+
+@pytest.mark.parametrize("image", ["costflow/business:2.2.6", "latest", ""])
+def test_business_image_cli_rejects_mutable_reference_before_any_remote_operation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, image: str
+) -> None:
+    env_path = tmp_path / "phase9.env"
+    env_path.write_text("PHASE9_OPERATOR_IDENTITY=operator\n", encoding="utf-8")
+    initial = env_path.read_bytes()
+
+    def forbidden(*_args, **_kwargs):
+        raise AssertionError("invalid image must fail before remote inspection or writes")
+
+    monkeypatch.setattr(deploy, "_ssh", forbidden)
+    monkeypatch.setattr(deploy, "_upload_text", forbidden)
+    monkeypatch.setattr(deploy, "build_plan", forbidden)
+
+    with pytest.raises(RuntimeError, match="immutable sha256 image reference"):
+        deploy.main(["--path", str(env_path), "--apply", "--business-image", image])
+
+    assert env_path.read_bytes() == initial
 
 
 def _migration_ledger_stdout(
@@ -112,6 +636,8 @@ def _write_production_backup_evidence(
     tmp_path: Path,
     *,
     binding: dict[str, str],
+    release_version: str = "2.2.2",
+    firewall_snapshot: Path | None = None,
 ) -> Path:
     path = tmp_path / "production-prewrite-backup.json"
     backups = {
@@ -123,11 +649,18 @@ def _write_production_backup_evidence(
         }
         for index, name in enumerate(sorted(deploy._PRODUCTION_BACKUP_COMPONENTS))
     }
+    if firewall_snapshot is not None:
+        backups["provider_firewall"] = {
+            "reference": str(firewall_snapshot.resolve()),
+            "bytes": firewall_snapshot.stat().st_size,
+            "sha256": _sha256(firewall_snapshot),
+            "readback_verified": True,
+        }
     path.write_text(
         json.dumps(
             {
                 "schema": deploy.PRODUCTION_PREWRITE_BACKUP_SCHEMA,
-                "release_version": "2.2.2",
+                "release_version": release_version,
                 "binding": binding,
                 "backups": backups,
                 "production_identity_sha256": "a" * 64,
@@ -140,7 +673,92 @@ def _write_production_backup_evidence(
     return path
 
 
-def _write_deploy_gate(tmp_path: Path) -> tuple[Path, str]:
+def _write_provider_firewall_snapshot(tmp_path: Path, *, case: str = "valid") -> Path:
+    path = tmp_path / "provider-firewall.json"
+    payload = {
+        "schema": "costflow.provider_firewall_snapshot.v1",
+        "provider": "tencent-cloud",
+        "mode": "console_read_only",
+        "instance_id": "lhins-test-instance",
+        "region": "ap-shanghai",
+        "public_ip": "124.223.205.189",
+        "captured_at": "2026-07-14T01:55:00+00:00",
+        "source_url": "https://console.cloud.tencent.com/lighthouse/instance/detail?rid=4&id=lhins-test-instance",
+        "rule_count": 3,
+        "rules": [
+            {"protocol": "TCP", "port": "443", "cidr": "0.0.0.0/0", "action": "ACCEPT", "description": "HTTPS"},
+            {"protocol": "TCP", "port": "8443", "cidr": "0.0.0.0/0", "action": "DROP", "description": "Legacy ingress denied"},
+            {"protocol": "ICMPv6", "port": "ALL", "cidr": "::/0", "action": "ACCEPT", "description": "IPv6 diagnostics"},
+        ],
+    }
+    if case == "stale":
+        payload["captured_at"] = "2026-07-14T01:40:00+00:00"
+    elif case == "target":
+        payload["public_ip"] = "203.0.113.99"
+    elif case == "count":
+        payload["rule_count"] = 13
+    elif case.startswith("open-"):
+        rule = payload["rules"][0]
+        rule["port"] = {
+            "open-exact": "8443", "open-range": "8000-9000", "open-multi": "443,8443,9443",
+            "open-all": "ALL", "open-protocol-all": "8443",
+        }[case]
+        if case == "open-protocol-all":
+            rule["protocol"] = "ALL"
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    return path
+
+
+def test_product_recovery_backup_and_rollback_bind_the_successor_version(
+    tmp_path: Path,
+) -> None:
+    source_archive = tmp_path / "CostFlow-2.2.6-source.zip"
+    source_archive.write_bytes(b"exact successor source")
+    binding = {
+        "commit": "a" * 40,
+        "tree": "b" * 40,
+        "source_archive_path": str(source_archive.resolve()),
+        "source_archive_sha256": _sha256(source_archive),
+    }
+    backup = _write_production_backup_evidence(
+        tmp_path,
+        binding=binding,
+        release_version="2.2.6",
+    )
+
+    loaded = deploy._load_production_prewrite_backup(
+        backup,
+        expected_binding=binding,
+        expected_release_version="2.2.6",
+    )
+    assert loaded["binding"] == binding
+    rollback = deploy._rollback_payload(
+        plan={
+            "server_dir": "/srv/supabase/docker",
+            "env_path": "/srv/supabase/docker/.env",
+            "compose_path": "/srv/supabase/docker/docker-compose.yml",
+            "kong_path": "/srv/supabase/docker/volumes/api/kong.yml",
+        },
+        cutover_run_id="cutover-2.2.6-001",
+        operator_identity="release-operator",
+        reopen={"path": str(_write_provider_firewall_snapshot(tmp_path)), "sha256": "e" * 64},
+        preserved={
+            "root": "/srv/supabase/docker/.costflow-rollback/business-api-226",
+            "source_archive": "/srv/supabase/docker/.costflow-rollback/source.tar.gz",
+            "source_sha256": "c" * 64,
+            "env_backup": "/srv/supabase/docker/.costflow-rollback/env.before",
+            "compose_backup": "/srv/supabase/docker/.costflow-rollback/compose.before",
+            "kong_backup": "/srv/supabase/docker/.costflow-rollback/kong.before",
+            "timestamp": "20260903T000000Z",
+        },
+        rollback_business_image_id="sha256:" + "d" * 64,
+        release_version="2.2.6",
+        generated_at=datetime(2026, 9, 3, tzinfo=UTC),
+    )
+    assert rollback["release_version"] == "2.2.6"
+
+
+def _write_deploy_gate(tmp_path: Path, *, candidate: str | None = None) -> tuple[Path, str]:
     path = tmp_path / "production-deploy-gate.json"
     payload = {
         "schema": deploy_gate.SCHEMA,
@@ -184,6 +802,9 @@ def _write_deploy_gate(tmp_path: Path) -> tuple[Path, str]:
         ),
         "ready": True,
     }
+    if candidate is not None:
+        payload["images"]["candidate"] = [candidate]
+        payload["images"]["installed"].append(candidate)
     path.write_text(json.dumps(payload), encoding="utf-8")
     return path, _sha256(path)
 
@@ -465,7 +1086,8 @@ def test_deploy_env_updates_pick_prod_dsn_and_defaults():
     )
 
     assert updates["BUSINESS_DB_DSN"] == "postgresql://prod"
-    assert updates["MIN_CLIENT_VERSION"] == "2.2.1"
+    assert "MIN_CLIENT_VERSION" not in deploy.BUSINESS_API_ENV_DEFAULTS
+    assert "MIN_CLIENT_VERSION" not in updates
     assert updates["BUSINESS_API_ENABLE_DOCS"] == "0"
     assert updates["BUSINESS_API_TRUSTED_PROXY_IPS"] == "172.18.0.3"
     assert updates["DIAGNOSTICS_RETENTION_DAYS"] == "180"
@@ -567,7 +1189,44 @@ def test_deploy_env_updates_skip_blank_business_db_dsn():
     )
 
     assert "BUSINESS_DB_DSN" not in updates
-    assert updates["MIN_CLIENT_VERSION"] == "2.2.1"
+    assert "MIN_CLIENT_VERSION" not in updates
+
+
+@pytest.mark.parametrize(
+    ("remote_env", "expected_floor_line"),
+    [
+        ("MIN_CLIENT_VERSION=2.2.5\nEXISTING=value\n", "MIN_CLIENT_VERSION=2.2.5\n"),
+        ("EXISTING=value\n", ""),
+    ],
+)
+def test_build_plan_never_changes_or_invents_the_min_client_floor(
+    remote_env: str,
+    expected_floor_line: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    remote_files = {
+        "/srv/supabase/docker/.env": remote_env,
+        "/srv/supabase/docker/docker-compose.yml": "services: {}\n",
+        "/srv/supabase/docker/volumes/api/kong.yml": "_format_version: '2.1'\nservices: []\n",
+    }
+    monkeypatch.setattr(
+        deploy,
+        "_read_remote_text",
+        lambda _values, path: remote_files[path],
+    )
+
+    plan = deploy.build_plan(
+        {
+            "PHASE9_SERVER_SUPABASE_DIR": "/srv/supabase/docker",
+            "PHASE9_SERVER_COMPOSE_FILE": "docker-compose.yml",
+            "PHASE9_KONG_YML_PATH": "volumes/api/kong.yml",
+            "PHASE9_PROD_DB_DSN": "postgresql://prod",
+        },
+        target="prod",
+    )
+
+    assert plan["env_new"].count("MIN_CLIENT_VERSION=") == bool(expected_floor_line)
+    assert expected_floor_line in plan["env_new"]
 
 
 def test_mask_sensitive_diff_hides_dsn_values():
@@ -696,6 +1355,251 @@ def test_min_client_floor_dry_run_is_local_only(
     }
 
 
+def test_successor_floor_requires_post_promotion_canary_before_remote_access(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    env_path = tmp_path / "phase9.env"
+    env_path.write_text("", encoding="utf-8")
+    signed = tmp_path / "signed-build.json"
+    prepared = tmp_path / "prepared.json"
+    feed = tmp_path / "feed-readback.json"
+    for path in (signed, prepared, feed):
+        path.write_text("{}\n", encoding="utf-8")
+
+    def forbidden(*_args, **_kwargs):
+        raise AssertionError("successor floor must fail before remote access")
+
+    monkeypatch.setattr(deploy, "_ssh", forbidden)
+    monkeypatch.setattr(deploy, "_read_remote_text", forbidden)
+
+    with pytest.raises(SystemExit, match="--post-promotion-canary"):
+        deploy.main(
+            [
+                "--path",
+                str(env_path),
+                "--release-version",
+                "2.2.6",
+                "--promote-min-client-floor",
+                "--signed-build-manifest",
+                str(signed),
+                "--prepared-manifest",
+                str(prepared),
+                "--feed-promotion-readback",
+                str(feed),
+                "--json-out",
+                str(tmp_path / "floor.json"),
+            ]
+        )
+
+
+def test_successor_floor_chain_uses_tail_validators(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    signed_path = tmp_path / "signed.json"
+    prepared_path = tmp_path / "prepared.json"
+    feed_path = tmp_path / "feed.json"
+    canary_path = tmp_path / "canary.json"
+    for path in (signed_path, prepared_path, feed_path, canary_path):
+        path.write_text("{}\n", encoding="utf-8")
+    signed = {
+        "signed_build": {"path": str(signed_path.resolve())},
+        "binding": _successor_binding(tmp_path),
+        "asset_set_sha256": SUCCESSOR_ASSET_SET_SHA256,
+    }
+    prepared = {
+        "signed_build": signed["signed_build"],
+        "binding": signed["binding"],
+        "asset_set_sha256": SUCCESSOR_ASSET_SET_SHA256,
+        "feed": {"sha256": "b" * 64},
+    }
+    events: list[str] = []
+    observed_prepared_paths: list[Path] = []
+    monkeypatch.setattr(
+        deploy,
+        "_load_product_recovery_signed_build",
+        lambda _path: events.append("signed") or signed,
+    )
+    monkeypatch.setattr(
+        deploy.release_226_tail,
+        "load_prepared_manifest",
+        lambda _path: events.append("prepared") or prepared,
+    )
+
+    def validate_feed(
+        _path: Path,
+        *,
+        prepared_path: Path,
+        prepared: object,
+    ) -> dict[str, object]:
+        assert prepared is not None
+        observed_prepared_paths.append(prepared_path)
+        events.append("feed")
+        return {
+            "path": str(feed_path.resolve()),
+            "bytes": feed_path.stat().st_size,
+            "sha256": _sha256(feed_path),
+        }
+
+    monkeypatch.setattr(
+        deploy.release_226_tail,
+        "_validate_feed_readback",
+        validate_feed,
+    )
+    monkeypatch.setattr(
+        deploy.release_226_tail,
+        "_validate_canary",
+        lambda _path, *, prepared: events.append("canary")
+        or {
+            "path": str(canary_path.resolve()),
+            "bytes": canary_path.stat().st_size,
+            "sha256": _sha256(canary_path),
+        },
+    )
+
+    chain = deploy._load_product_recovery_floor_chain(
+        signed_build_manifest_path=signed_path,
+        prepared_manifest_path=prepared_path,
+        feed_promotion_readback_path=feed_path,
+        post_promotion_canary_path=canary_path,
+    )
+
+    assert events == ["signed", "prepared", "feed", "canary"]
+    assert observed_prepared_paths == [prepared_path.resolve()]
+    assert chain["binding"] == signed["binding"]
+    assert chain["asset_set_sha256"] == SUCCESSOR_ASSET_SET_SHA256
+    assert chain["canary_descriptor"]["sha256"] == _sha256(canary_path)
+
+
+def test_successor_floor_chain_accepts_strict_real_tail_receipts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    files = _strict_product_recovery_floor_files(tmp_path)
+
+    def load_signed(path: Path) -> dict[str, object]:
+        signed, binding, _assets, asset_set_sha256 = (
+            deploy.release_226_tail._validate_signed_build(path)
+        )
+        return {
+            "signed_build": signed,
+            "binding": binding,
+            "asset_set_sha256": asset_set_sha256,
+        }
+
+    monkeypatch.setattr(deploy, "_load_product_recovery_signed_build", load_signed)
+    chain = deploy._load_product_recovery_floor_chain(
+        signed_build_manifest_path=files["signed"],
+        prepared_manifest_path=files["prepared"],
+        feed_promotion_readback_path=files["feed"],
+        post_promotion_canary_path=files["canary"],
+    )
+
+    assert chain["binding"] == files["binding"]
+    assert chain["asset_set_sha256"] == files["asset_set_sha256"]
+    assert chain["feed_receipt"]["destination"] == SUCCESSOR_DESTINATION
+    assert chain["feed_receipt"]["feed_readback"]["cache_control"] == (
+        "no-cache, no-store, max-age=0"
+    )
+    assert chain["canary_descriptor"] == deploy.release_226_tail._file_descriptor(
+        files["canary"]
+    )
+
+
+def test_successor_floor_rejects_feed_drift_before_any_network_or_environment_write(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    files = _strict_product_recovery_floor_files(tmp_path)
+    feed = json.loads(Path(files["feed"]).read_text(encoding="utf-8"))
+    feed["feed_readback"]["cache_control"] = "public, max-age=60"
+    Path(files["feed"]).write_text(json.dumps(feed), encoding="utf-8")
+
+    def load_signed(path: Path) -> dict[str, object]:
+        signed, binding, _assets, asset_set_sha256 = (
+            deploy.release_226_tail._validate_signed_build(path)
+        )
+        return {
+            "signed_build": signed,
+            "binding": binding,
+            "asset_set_sha256": asset_set_sha256,
+        }
+
+    monkeypatch.setattr(deploy, "_load_product_recovery_signed_build", load_signed)
+    events: list[str] = []
+
+    with pytest.raises(ValueError, match="feed readback|cache policy|identity mismatch"):
+        deploy.promote_min_client_floor(
+            {
+                "PHASE9_SERVER_SUPABASE_DIR": "/srv/supabase/docker",
+                "PHASE9_SERVER_COMPOSE_FILE": "docker-compose.yml",
+                "PHASE9_COSTFLOW_BUSINESS_IMAGE": CURRENT_IMAGE,
+            },
+            prepared_manifest_path=files["prepared"],
+            feed_promotion_readback_path=files["feed"],
+            operator_identity="release-operator",
+            business_api_base_url="https://api.costflowx.com/business-api",
+            production_deploy_gate=_loaded_gate_summary(),
+            expected_business_image_id=CURRENT_IMAGE,
+            target_version="2.2.6",
+            expected_current_version="2.2.5",
+            signed_build_manifest_path=files["signed"],
+            post_promotion_canary_path=files["canary"],
+            read_remote=lambda *_args: events.append("read-env") or "",
+            copy_remote=lambda *_args: events.append("copy-env"),
+            upload_remote=lambda *_args: events.append("upload-env"),
+            run_ssh=lambda *_args, **_kwargs: events.append("network")
+            or subprocess.CompletedProcess([], 0, stdout="", stderr=""),
+        )
+
+    assert events == []
+
+
+def test_successor_floor_rejects_canary_drift_before_any_network_or_environment_write(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    files = _strict_product_recovery_floor_files(tmp_path)
+    canary = json.loads(Path(files["canary"]).read_text(encoding="utf-8"))
+    canary["second_launch_ok"] = False
+    Path(files["canary"]).write_text(json.dumps(canary), encoding="utf-8")
+
+    def load_signed(path: Path) -> dict[str, object]:
+        signed, binding, _assets, asset_set_sha256 = (
+            deploy.release_226_tail._validate_signed_build(path)
+        )
+        return {
+            "signed_build": signed,
+            "binding": binding,
+            "asset_set_sha256": asset_set_sha256,
+        }
+
+    monkeypatch.setattr(deploy, "_load_product_recovery_signed_build", load_signed)
+    events: list[str] = []
+
+    with pytest.raises(ValueError, match="canary"):
+        deploy.promote_min_client_floor(
+            {
+                "PHASE9_SERVER_SUPABASE_DIR": "/srv/supabase/docker",
+                "PHASE9_SERVER_COMPOSE_FILE": "docker-compose.yml",
+                "PHASE9_COSTFLOW_BUSINESS_IMAGE": CURRENT_IMAGE,
+            },
+            prepared_manifest_path=files["prepared"],
+            feed_promotion_readback_path=files["feed"],
+            operator_identity="release-operator",
+            business_api_base_url="https://api.costflowx.com/business-api",
+            production_deploy_gate=_loaded_gate_summary(),
+            expected_business_image_id=CURRENT_IMAGE,
+            target_version="2.2.6",
+            expected_current_version="2.2.5",
+            signed_build_manifest_path=files["signed"],
+            post_promotion_canary_path=files["canary"],
+            read_remote=lambda *_args: events.append("read-env") or "",
+            copy_remote=lambda *_args: events.append("copy-env"),
+            upload_remote=lambda *_args: events.append("upload-env"),
+            run_ssh=lambda *_args, **_kwargs: events.append("network")
+            or subprocess.CompletedProcess([], 0, stdout="", stderr=""),
+        )
+
+    assert events == []
+
+
 def test_min_client_floor_apply_changes_only_after_feed_and_reads_back(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -723,6 +1627,7 @@ def test_min_client_floor_apply_changes_only_after_feed_and_reads_back(
             f"ANON_KEY=secret\nCOSTFLOW_BUSINESS_IMAGE={CURRENT_IMAGE}\n"
             "MIN_CLIENT_VERSION=2.2.1\n"
         ),
+        "container_floor": "2.2.1",
     }
     events: list[str] = []
     ssh_commands: list[str] = []
@@ -760,16 +1665,23 @@ def test_min_client_floor_apply_changes_only_after_feed_and_reads_back(
             stdout = "trusted-proxy-ready\n"
         elif "force-recreate" in command:
             events.append("restart")
+            remote_state["container_floor"] = deploy._single_env_value(
+                remote_state["env"], "MIN_CLIENT_VERSION"
+            )
             stdout = ""
         elif "printenv MIN_CLIENT_VERSION" in command:
             events.append("container-readback")
-            stdout = "2.2.2\n"
+            stdout = remote_state["container_floor"] + "\n"
         elif "printenv BUSINESS_API_TRUSTED_PROXY_IPS" in command:
             events.append("proxy-readback")
             stdout = "172.18.0.3\n"
         else:
             stdout = ""
         return subprocess.CompletedProcess([], 0, stdout=stdout, stderr="")
+
+    def public_readback(_url):
+        events.append("public-readback")
+        return remote_state["container_floor"]
 
     report = deploy.promote_min_client_floor(
         {
@@ -787,10 +1699,17 @@ def test_min_client_floor_apply_changes_only_after_feed_and_reads_back(
         copy_remote=copy_remote,
         upload_remote=upload_remote,
         run_ssh=run_ssh,
-        public_readback=lambda _url: "2.2.2",
+        public_readback=public_readback,
     )
 
-    assert events[:4] == ["read-env", "proxy-preflight", "backup-env", "upload-env"]
+    assert events[:6] == [
+        "read-env",
+        "proxy-preflight",
+        "container-readback",
+        "public-readback",
+        "backup-env",
+        "upload-env",
+    ]
     assert any("--no-build --pull never --force-recreate" in item for item in ssh_commands)
     assert not any(" up -d --build " in item for item in ssh_commands)
     assert report["schema"] == "costflow.min_client_floor_promotion.v1"
@@ -806,6 +1725,222 @@ def test_min_client_floor_apply_changes_only_after_feed_and_reads_back(
         "service_restart_readback": True,
     }
     assert "secret" not in json.dumps(report)
+
+
+def _successor_floor_compose_readback(command: str) -> str | None:
+    if "for service in" in command:
+        return "\n".join(
+            json.dumps({
+                "Id": f"container-{service}", "Image": CURRENT_IMAGE,
+                "State": {"Running": True},
+                "Config": {
+                    "Labels": {
+                        "com.docker.compose.service": service,
+                        "com.docker.compose.project.working_dir": "/srv/supabase/docker",
+                        "com.docker.compose.project.config_files": ",".join(TEST_DEPLOYED_CHAIN),
+                    },
+                    "Env": ["BUSINESS_API_TRUSTED_PROXY_IPS=172.18.0.3"],
+                },
+                "HostConfig": {"LogConfig": {"Type": "json-file", "Config": {"max-size": "10m", "max-file": "3"}}},
+            })
+            for service in deploy._MANAGED_PRODUCTION_SERVICES
+        )
+    if "stat -c" in command:
+        return "42\n" + "d" * 64 + "  config.yml\n"
+    return None
+
+
+def test_min_client_floor_accepts_verified_successor_binding_and_checks_three_points_before_write(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    prepared_path = tmp_path / "prepared.json"
+    feed_path = tmp_path / "feed-readback.json"
+    prepared_path.write_text("{}", encoding="utf-8")
+    feed_path.write_text('{"feed":"ready"}', encoding="utf-8")
+    chain = _successor_floor_chain(tmp_path)
+    binding = chain["binding"]
+    monkeypatch.setattr(
+        deploy,
+        "_load_product_recovery_floor_chain",
+        lambda **_kwargs: chain,
+    )
+    remote_state = {
+        "env": (
+            f"COSTFLOW_BUSINESS_IMAGE={CURRENT_IMAGE}\n"
+            "MIN_CLIENT_VERSION=2.2.5\n"
+        ),
+        "container_floor": "2.2.5",
+    }
+    events: list[str] = []
+    ssh_commands: list[str] = []
+
+    def read_remote(_values, _path):
+        events.append("read-env")
+        return remote_state["env"]
+
+    def upload_remote(_values, text, _path):
+        events.append("upload-env")
+        remote_state["env"] = text
+
+    def run_ssh(_values, command, *, timeout):
+        ssh_commands.append(command)
+        compose_stdout = _successor_floor_compose_readback(command)
+        if compose_stdout is not None:
+            stdout = compose_stdout
+        elif "image inspect --format" in command:
+            stdout = CURRENT_IMAGE + "\n"
+        elif "inspect --format '{{json .}}'" in command:
+            stdout = json.dumps(
+                {
+                    "Image": CURRENT_IMAGE,
+                    "State": {"Running": True},
+                    "HostConfig": {
+                        "LogConfig": {
+                            "Type": "json-file",
+                            "Config": {"max-size": "10m", "max-file": "3"},
+                        }
+                    },
+                }
+            )
+        elif "trusted-proxy-ready" in command:
+            stdout = "trusted-proxy-ready\n"
+        elif "force-recreate" in command:
+            remote_state["container_floor"] = deploy._single_env_value(
+                remote_state["env"], "MIN_CLIENT_VERSION"
+            )
+            stdout = ""
+        elif "printenv MIN_CLIENT_VERSION" in command:
+            events.append("read-container-floor")
+            stdout = remote_state["container_floor"] + "\n"
+        elif "printenv BUSINESS_API_TRUSTED_PROXY_IPS" in command:
+            stdout = "172.18.0.3\n"
+        else:
+            stdout = ""
+        return subprocess.CompletedProcess([], 0, stdout=stdout, stderr="")
+
+    def public_readback(_url):
+        events.append("read-public-floor")
+        return remote_state["container_floor"]
+
+    report = deploy.promote_min_client_floor(
+        {
+            "PHASE9_SERVER_SUPABASE_DIR": "/srv/supabase/docker",
+            "PHASE9_SERVER_COMPOSE_FILE": "docker-compose.yml",
+            "PHASE9_COSTFLOW_BUSINESS_IMAGE": CURRENT_IMAGE,
+        },
+        prepared_manifest_path=prepared_path,
+        feed_promotion_readback_path=feed_path,
+        operator_identity="release-operator",
+        business_api_base_url="https://api.costflowx.com/business-api",
+        production_deploy_gate=_loaded_gate_summary(),
+        expected_business_image_id=CURRENT_IMAGE,
+        target_version="2.2.6",
+        expected_current_version="2.2.5",
+        signed_build_manifest_path=tmp_path / "signed-build.json",
+        post_promotion_canary_path=tmp_path / "post-promotion-canary.json",
+        read_remote=read_remote,
+        copy_remote=lambda _values, _source, _destination: events.append("backup-env"),
+        upload_remote=upload_remote,
+        run_ssh=run_ssh,
+        public_readback=public_readback,
+    )
+
+    first_write = events.index("upload-env")
+    assert events.index("read-env") < first_write
+    assert events.index("read-container-floor") < first_write
+    assert events.index("read-public-floor") < first_write
+    assert report["release_version"] == "2.2.6"
+    assert report["schema"] == "costflow.product_recovery_floor.v1"
+    assert report["binding"] == binding
+    assert report["asset_set_sha256"] == SUCCESSOR_ASSET_SET_SHA256
+    assert report["min_client_floor"]["before"] == "2.2.5"
+    assert report["min_client_floor"]["requested"] == "2.2.6"
+    assert report["container_env_readback"] == "2.2.6"
+    compose_commands = [command for command in ssh_commands if "docker compose" in command]
+    assert compose_commands
+    for command in compose_commands:
+        for path in TEST_DEPLOYED_CHAIN:
+            assert f"-f {path}" in command
+    floor_receipt = tmp_path / "floor-receipt.json"
+    floor_receipt.write_text(json.dumps(report), encoding="utf-8")
+    descriptor = deploy.release_226_tail._validate_floor(
+        floor_receipt,
+        prepared=chain["prepared"],
+        canary_path=tmp_path / "post-promotion-canary.json",
+    )
+    assert descriptor["schema"] == "costflow.product_recovery_floor.v1"
+
+
+@pytest.mark.parametrize(
+    ("remote_floor", "container_floor", "public_floor"),
+    [
+        ("2.2.4", "2.2.5", "2.2.5"),
+        ("2.2.5", "2.2.4", "2.2.5"),
+        ("2.2.5", "2.2.5", "2.2.4"),
+    ],
+)
+def test_min_client_floor_refuses_any_prechange_readback_mismatch_before_write(
+    tmp_path: Path,
+    remote_floor: str,
+    container_floor: str,
+    public_floor: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    prepared_path = tmp_path / "prepared.json"
+    feed_path = tmp_path / "feed-readback.json"
+    prepared_path.write_text("{}", encoding="utf-8")
+    feed_path.write_text("{}", encoding="utf-8")
+    chain = _successor_floor_chain(tmp_path)
+    monkeypatch.setattr(
+        deploy,
+        "_load_product_recovery_floor_chain",
+        lambda **_kwargs: chain,
+    )
+    mutations: list[str] = []
+
+    def run_ssh(_values, command, *, timeout):
+        compose_stdout = _successor_floor_compose_readback(command)
+        if compose_stdout is not None:
+            stdout = compose_stdout
+        elif "image inspect --format" in command:
+            stdout = CURRENT_IMAGE + "\n"
+        elif "trusted-proxy-ready" in command:
+            stdout = "trusted-proxy-ready\n"
+        elif "printenv MIN_CLIENT_VERSION" in command:
+            stdout = container_floor + "\n"
+        else:
+            raise AssertionError(f"unexpected command before write: {command}")
+        return subprocess.CompletedProcess([], 0, stdout=stdout, stderr="")
+
+    with pytest.raises(RuntimeError, match="pre-change readback mismatch"):
+        deploy.promote_min_client_floor(
+            {
+                "PHASE9_SERVER_SUPABASE_DIR": "/srv/supabase/docker",
+                "PHASE9_SERVER_COMPOSE_FILE": "docker-compose.yml",
+                "PHASE9_COSTFLOW_BUSINESS_IMAGE": CURRENT_IMAGE,
+            },
+            prepared_manifest_path=prepared_path,
+            feed_promotion_readback_path=feed_path,
+            operator_identity="release-operator",
+            business_api_base_url="https://api.costflowx.com/business-api",
+            production_deploy_gate=_loaded_gate_summary(),
+            expected_business_image_id=CURRENT_IMAGE,
+            target_version="2.2.6",
+            expected_current_version="2.2.5",
+            signed_build_manifest_path=tmp_path / "signed-build.json",
+            post_promotion_canary_path=tmp_path / "post-promotion-canary.json",
+            read_remote=lambda _values, _path: (
+                f"COSTFLOW_BUSINESS_IMAGE={CURRENT_IMAGE}\n"
+                f"MIN_CLIENT_VERSION={remote_floor}\n"
+            ),
+            copy_remote=lambda *_args: mutations.append("copy"),
+            upload_remote=lambda *_args: mutations.append("upload"),
+            run_ssh=run_ssh,
+            public_readback=lambda _url: public_floor,
+        )
+
+    assert mutations == []
 
 
 def test_min_client_floor_failure_restores_prior_environment(
@@ -832,7 +1967,7 @@ def test_min_client_floor_failure_restores_prior_environment(
         f"COSTFLOW_BUSINESS_IMAGE={CURRENT_IMAGE}\n"
         "MIN_CLIENT_VERSION=2.2.1\nPRIVATE_VALUE=must-not-leak\n"
     )
-    remote_state = {"env": original}
+    remote_state = {"env": original, "container_floor": "2.2.1"}
     uploads: list[str] = []
     restarts = 0
 
@@ -866,8 +2001,11 @@ def test_min_client_floor_failure_restores_prior_environment(
             return subprocess.CompletedProcess([], 0, stdout="trusted-proxy-ready\n", stderr="")
         if "force-recreate" in command:
             restarts += 1
+            remote_state["container_floor"] = deploy._single_env_value(
+                remote_state["env"], "MIN_CLIENT_VERSION"
+            )
         if "printenv MIN_CLIENT_VERSION" in command:
-            stdout = "2.2.2\n"
+            stdout = remote_state["container_floor"] + "\n"
         elif "printenv BUSINESS_API_TRUSTED_PROXY_IPS" in command:
             stdout = "172.18.0.3\n"
         else:
@@ -897,6 +2035,125 @@ def test_min_client_floor_failure_restores_prior_environment(
     assert uploads[-1] == original
     assert remote_state["env"] == original
     assert restarts == 2
+
+
+@pytest.mark.parametrize(
+    ("failed_restore_point", "expected_error"),
+    [
+        ("remote_env", "remote_env_floor_restore_failed"),
+        ("container", "container_floor_restore_failed"),
+        ("business_api", "business_api_floor_restore_failed"),
+    ],
+)
+def test_min_client_floor_fails_closed_when_any_rollback_readback_is_not_restored(
+    tmp_path: Path,
+    failed_restore_point: str,
+    expected_error: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    prepared_path = tmp_path / "prepared.json"
+    feed_path = tmp_path / "feed-readback.json"
+    prepared_path.write_text("{}", encoding="utf-8")
+    feed_path.write_text("{}", encoding="utf-8")
+    chain = _successor_floor_chain(tmp_path)
+    monkeypatch.setattr(
+        deploy,
+        "_load_product_recovery_floor_chain",
+        lambda **_kwargs: chain,
+    )
+    original = (
+        f"COSTFLOW_BUSINESS_IMAGE={CURRENT_IMAGE}\n"
+        "MIN_CLIENT_VERSION=2.2.5\nPRIVATE_VALUE=must-not-leak\n"
+    )
+    remote_state = {
+        "env": original,
+        "container_floor": "2.2.5",
+        "restarts": 0,
+        "public_reads": 0,
+    }
+
+    def read_remote(_values, _path):
+        if failed_restore_point == "remote_env" and remote_state["restarts"] == 2:
+            return remote_state["env"].replace(
+                "MIN_CLIENT_VERSION=2.2.5", "MIN_CLIENT_VERSION=2.2.6"
+            )
+        return remote_state["env"]
+
+    def upload_remote(_values, text, _path):
+        remote_state["env"] = text
+
+    def run_ssh(_values, command, *, timeout):
+        compose_stdout = _successor_floor_compose_readback(command)
+        if compose_stdout is not None:
+            stdout = compose_stdout
+        elif "image inspect --format" in command:
+            stdout = CURRENT_IMAGE + "\n"
+        elif "inspect --format '{{json .}}'" in command:
+            stdout = json.dumps(
+                {
+                    "Image": CURRENT_IMAGE,
+                    "State": {"Running": True},
+                    "HostConfig": {
+                        "LogConfig": {
+                            "Type": "json-file",
+                            "Config": {"max-size": "10m", "max-file": "3"},
+                        }
+                    },
+                }
+            )
+        elif "trusted-proxy-ready" in command:
+            stdout = "trusted-proxy-ready\n"
+        elif "force-recreate" in command:
+            remote_state["restarts"] += 1
+            remote_state["container_floor"] = deploy._single_env_value(
+                remote_state["env"], "MIN_CLIENT_VERSION"
+            )
+            stdout = ""
+        elif "printenv MIN_CLIENT_VERSION" in command:
+            if failed_restore_point == "container" and remote_state["restarts"] == 2:
+                stdout = "2.2.6\n"
+            else:
+                stdout = remote_state["container_floor"] + "\n"
+        elif "printenv BUSINESS_API_TRUSTED_PROXY_IPS" in command:
+            stdout = "172.18.0.3\n"
+        else:
+            stdout = ""
+        return subprocess.CompletedProcess([], 0, stdout=stdout, stderr="")
+
+    def public_readback(_url):
+        remote_state["public_reads"] += 1
+        if remote_state["public_reads"] == 2:
+            return "readback-failure"
+        if failed_restore_point == "business_api" and remote_state["public_reads"] == 3:
+            return "2.2.6"
+        return "2.2.5"
+
+    with pytest.raises(RuntimeError, match=expected_error):
+        deploy.promote_min_client_floor(
+            {
+                "PHASE9_SERVER_SUPABASE_DIR": "/srv/supabase/docker",
+                "PHASE9_SERVER_COMPOSE_FILE": "docker-compose.yml",
+                "PHASE9_COSTFLOW_BUSINESS_IMAGE": CURRENT_IMAGE,
+            },
+            prepared_manifest_path=prepared_path,
+            feed_promotion_readback_path=feed_path,
+            operator_identity="release-operator",
+            business_api_base_url="https://api.costflowx.com/business-api",
+            production_deploy_gate=_loaded_gate_summary(),
+            expected_business_image_id=CURRENT_IMAGE,
+            target_version="2.2.6",
+            expected_current_version="2.2.5",
+            signed_build_manifest_path=tmp_path / "signed-build.json",
+            post_promotion_canary_path=tmp_path / "post-promotion-canary.json",
+            read_remote=read_remote,
+            copy_remote=lambda *_args: None,
+            upload_remote=upload_remote,
+            run_ssh=run_ssh,
+            public_readback=public_readback,
+        )
+
+    assert remote_state["env"] == original
+    assert remote_state["restarts"] == 2
 
 
 def test_apply_rejects_non_production_target_before_remote_inspection(
@@ -970,8 +2227,16 @@ def test_release_source_binding_requires_clean_exact_checkout_and_archive(
         )
 
 
+@pytest.mark.parametrize(
+    ("with_chain", "post_log_rotated", "sudo_only_stage"),
+    [
+        (False, True, None), (True, True, None), (True, False, None),
+        (True, True, "apply"), (True, True, "ledger"), (True, True, "schema"),
+    ],
+)
 def test_deploy_prebuilt_restart_and_readback_are_all_required(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, with_chain: bool, post_log_rotated: bool,
+    sudo_only_stage: str | None,
 ) -> None:
     binding = {
         "commit": "a" * 40,
@@ -984,7 +2249,10 @@ def test_deploy_prebuilt_restart_and_readback_are_all_required(
         "server_dir": "/srv/supabase/docker",
         "compose_path": "/srv/supabase/docker/docker-compose.yml",
     }
+    if with_chain:
+        plan["compose_chain"] = [{"path": path, "bytes": 42, "sha256": "d" * 64} for path in TEST_DEPLOYED_CHAIN]
     commands: list[str] = []
+    sudo_verified: list[str] = []
 
     def fake_ssh(_values, command: str, *, timeout: int = 60):
         commands.append(command)
@@ -1067,7 +2335,58 @@ def test_deploy_prebuilt_restart_and_readback_are_all_required(
             stdout = ""
         return subprocess.CompletedProcess(["ssh"], 0, stdout=stdout, stderr="")
 
-    monkeypatch.setattr(deploy, "_ssh", fake_ssh)
+    def checked_ssh(values, command: str, *, timeout: int = 60):
+        result = fake_ssh(values, command, timeout=timeout)
+        stage_markers = {
+            "apply": "base64 -d",
+            "ledger": "select migration_version",
+            "schema": "information_schema.columns",
+        }
+        if sudo_only_stage and stage_markers[sudo_only_stage] in command:
+            script = """
+set -eu
+docker() {
+    if [ "${DOCKER_AUTH:-no}" != yes ]; then
+        printf '%s\n' 'permission denied while trying to connect to the Docker daemon socket' >&2
+        return 1
+    fi
+    test "$1" = exec
+    if [ "$2" = -i ]; then
+        transaction=$(cat)
+        test "${transaction#begin;}" != "$transaction"
+        test "${transaction%commit;}" != "$transaction"
+    fi
+    printf '%s\n' 'sudo-database-command-ready'
+}
+sudo() {
+    test "$1" = -n
+    shift
+    DOCKER_AUTH=yes "$@"
+}
+""" + command
+            shell_command = (
+                ["wsl.exe", "-e", "bash", "-s"]
+                if sys.platform == "win32" else ["bash", "-s"]
+            )
+            completed = subprocess.run(
+                shell_command, input=script.encode("utf-8"), check=False,
+                capture_output=True, timeout=30,
+            )
+            assert completed.returncode == 0, completed.stderr.decode("utf-8", errors="replace")
+            assert completed.stdout.strip() == b"sudo-database-command-ready"
+            sudo_verified.append(sudo_only_stage)
+        if "inspect --format '{{json .}}'" in command and not post_log_rotated:
+            rows = [json.loads(line) for line in result.stdout.splitlines()]
+            for row in rows:
+                row["HostConfig"]["LogConfig"]["Config"] = {}
+            result.stdout = "\n".join(json.dumps(row) for row in rows)
+        return result
+
+    monkeypatch.setattr(deploy, "_ssh", checked_ssh)
+    if not post_log_rotated:
+        with pytest.raises(RuntimeError, match="log rotation"):
+            deploy._deploy_restart_readback({}, plan, release_source_binding=binding, expected_business_image_id=CURRENT_IMAGE)
+        return
 
     steps, readback = deploy._deploy_restart_readback(
         {},
@@ -1090,6 +2409,11 @@ def test_deploy_prebuilt_restart_and_readback_are_all_required(
         "readback:containers",
     ]
     assert not any(" build " in item or "--build" in item for item in commands)
+    if with_chain:
+        for command in commands:
+            if "docker compose" in command:
+                for path in TEST_DEPLOYED_CHAIN:
+                    assert f"-f {path}" in command
     assert any(
         " up -d --no-deps --no-build --pull never business_api "
         "projection_job_executor diagnostics_retention" in item
@@ -1106,6 +2430,7 @@ def test_deploy_prebuilt_restart_and_readback_are_all_required(
     assert readback["trusted_proxy_verified"] is True
     assert readback["services"]["business_api"]["trusted_proxy_verified"] is True
     assert readback["services"]["diagnostics_retention"]["trusted_proxy_verified"] is False
+    assert sudo_verified == ([sudo_only_stage] if sudo_only_stage else [])
 
 
 def test_migration_readback_rejects_missing_044_ledger() -> None:
@@ -1425,6 +2750,214 @@ def test_apply_preserves_hash_bound_source_and_exact_rollback_commands(
         if item.startswith(("copy:", "upload:"))
     )
     assert image_preflight < first_remote_write
+
+
+@pytest.mark.parametrize(
+    ("drift_service", "snapshot_case"),
+    [(None, "valid"), *((service, "valid") for service in deploy._MANAGED_PRODUCTION_SERVICES)]
+    + [(None, case) for case in ("missing", "stale", "hash", "target", "count", "open-exact", "open-range", "open-multi", "open-all", "open-protocol-all", "backup-mismatch", "chain-change", "chain-mismatch", "label-commit", "label-tree", "label-archive", "label-missing")],
+)
+def test_successor_apply_uses_candidate_and_rolls_back_to_verified_current(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, drift_service: str | None, snapshot_case: str
+) -> None:
+    binding = _successor_binding(tmp_path)
+    gate_path, gate_digest = _write_deploy_gate(tmp_path, candidate=CANDIDATE_IMAGE)
+    snapshot = _write_provider_firewall_snapshot(tmp_path, case=snapshot_case)
+    backup = _write_production_backup_evidence(
+        tmp_path, binding=binding, release_version="2.2.6", firewall_snapshot=snapshot
+    )
+    if snapshot_case == "backup-mismatch":
+        backup_payload = json.loads(backup.read_text(encoding="utf-8"))
+        backup_payload["backups"]["provider_firewall"]["sha256"] = "e" * 64
+        backup.write_text(json.dumps(backup_payload), encoding="utf-8")
+    rollback_out = tmp_path / "successor-rollback.json"
+    events: list[str] = []
+    hash_reads: dict[str, int] = {}
+    uploads: dict[str, str] = {}
+    image_labels = {
+        "com.costflow.source.commit": binding["commit"],
+        "com.costflow.source.tree": binding["tree"],
+        "com.costflow.source.archive-sha256": binding["source_archive_sha256"],
+    }
+
+    def fake_ssh(_values, command: str, *, timeout: int = 60):
+        del timeout
+        events.append(command)
+        if "image inspect --format" in command:
+            labels = dict(image_labels)
+            for case, name in (
+                ("label-commit", "com.costflow.source.commit"),
+                ("label-tree", "com.costflow.source.tree"),
+                ("label-archive", "com.costflow.source.archive-sha256"),
+            ):
+                if snapshot_case == case:
+                    labels[name] = "f" * len(labels[name])
+            if snapshot_case == "label-missing":
+                del labels["com.costflow.source.commit"]
+            stdout = (
+                json.dumps({"Id": CANDIDATE_IMAGE, "Config": {"Labels": labels}})
+                if "{{json .}}" in command
+                else CANDIDATE_IMAGE + "\n"
+            )
+        elif "inspect --format" in command:
+            stdout = "\n".join(
+                json.dumps(
+                    {
+                        "Id": f"container-{service}",
+                        "Image": CANDIDATE_IMAGE if service == drift_service else CURRENT_IMAGE,
+                        "State": {"Running": True},
+                        "Config": {
+                            "Labels": {
+                                "com.docker.compose.service": service,
+                                "com.docker.compose.project.working_dir": "/srv/supabase/docker",
+                                "com.docker.compose.project.config_files": ",".join(
+                                    TEST_COMPOSE_CHAIN[:-1]
+                                    if snapshot_case == "chain-mismatch" and service == "business_api"
+                                    else TEST_COMPOSE_CHAIN
+                                ),
+                            },
+                            "Env": ["BUSINESS_API_TRUSTED_PROXY_IPS=172.18.0.3"],
+                        },
+                        "HostConfig": {
+                            "LogConfig": {
+                                "Type": "json-file",
+                                "Config": {},
+                            }
+                        },
+                    }
+                )
+                for service in deploy._MANAGED_PRODUCTION_SERVICES
+            )
+        elif "stat -c" in command:
+            path = next((path for path in TEST_COMPOSE_CHAIN if path in command), "backup")
+            uploaded_path = next((path for path in uploads if path in command), None)
+            if uploaded_path is not None:
+                content = uploads[uploaded_path].encode()
+                stdout = f"{len(content)}\n{hashlib.sha256(content).hexdigest()}  {uploaded_path}\n"
+                return subprocess.CompletedProcess(["ssh"], 0, stdout=stdout, stderr="")
+            hash_reads[path] = hash_reads.get(path, 0) + 1
+            digest = "d" * 64
+            if snapshot_case == "chain-change" and hash_reads[path] > 1:
+                digest = "e" * 64
+            stdout = f"42\n{digest}  {path}\n"
+        elif "sha256sum" in command:
+            stdout = "d" * 64 + "\n"
+        else:
+            stdout = ""
+        return subprocess.CompletedProcess(["ssh"], 0, stdout=stdout, stderr="")
+
+    monkeypatch.setattr(deploy, "_ssh", fake_ssh)
+    def fake_upload(_values, text, path):
+        uploads[path] = text
+        events.append(f"upload:{path}")
+
+    monkeypatch.setattr(deploy, "_upload_text", fake_upload)
+
+    def fake_restart(_values, _plan, *, release_source_binding, expected_business_image_id):
+        events.append("deploy:restart")
+        assert expected_business_image_id == CANDIDATE_IMAGE
+        assert [item["path"] for item in _plan["compose_chain"][:5]] == TEST_COMPOSE_CHAIN
+        assert len(_plan["compose_chain"]) == 6
+        overlay = uploads[_plan["compose_chain"][-1]["path"]]
+        assert overlay.count(CANDIDATE_IMAGE) == 3
+        for key, value in {
+            "COSTFLOW_IMAGE_SOURCE_COMMIT": binding["commit"],
+            "COSTFLOW_IMAGE_SOURCE_TREE": binding["tree"],
+            "COSTFLOW_IMAGE_SOURCE_ARCHIVE_SHA256": binding["source_archive_sha256"],
+        }.items():
+            assert overlay.count(f'{key}: "{value}"') == 3
+        return [], {"release_source": release_source_binding}
+
+    monkeypatch.setattr(deploy, "_deploy_restart_readback", fake_restart)
+    values = {
+        "PHASE9_SERVER_SUPABASE_DIR": "/srv/supabase/docker",
+        "PHASE9_COSTFLOW_BUSINESS_IMAGE": CANDIDATE_IMAGE,
+        "PHASE9_SSH_HOST": "124.223.205.189",
+    }
+    plan = {
+        "server_dir": "/srv/supabase/docker",
+        "env_path": "/srv/supabase/docker/.env",
+        "compose_path": "/srv/supabase/docker/docker-compose.yml",
+        "kong_path": "/srv/supabase/docker/volumes/api/kong.yml",
+        "env_changed": True,
+        "compose_changed": True,
+        "kong_changed": False,
+        "env_new": "MIN_CLIENT_VERSION=2.2.5\n",
+        "compose_new": "services: {}\n",
+        "kong_new": "",
+    }
+    kwargs = {
+        "cutover_run_id": "cutover-2.2.6-001",
+        "operator_identity": "release-operator",
+        "public_8443_reopen_evidence": None,
+        "provider_firewall_snapshot": None if snapshot_case == "missing" else snapshot,
+        "expected_provider_firewall_snapshot_sha256": "f" * 64 if snapshot_case == "hash" else _sha256(snapshot),
+        "production_backup_evidence": backup,
+        "production_deploy_gate": gate_path,
+        "expected_production_deploy_gate_sha256": gate_digest,
+        "expected_backup_target_sha256": BACKUP_TARGET,
+        "expected_current_image_ids": {CURRENT_IMAGE},
+        "expected_rollback_image_ids": {ROLLBACK_IMAGE},
+        "expected_business_current_image_id": CURRENT_IMAGE,
+        "expected_business_image_id": CANDIDATE_IMAGE,
+        "expected_business_rollback_image_id": ROLLBACK_IMAGE,
+        "rollback_evidence_out": rollback_out,
+        "release_source_binding": binding,
+        "release_version": "2.2.6",
+        "generated_at": datetime(2026, 7, 14, 2, 0, tzinfo=UTC),
+    }
+    if snapshot_case.startswith("label-"):
+        with pytest.raises(RuntimeError, match="source label"):
+            deploy.apply_plan(values, plan, **kwargs)
+        assert not rollback_out.exists()
+        assert not any("mkdir" in event or "upload:" in event or "cp " in event for event in events)
+        assert "deploy:restart" not in events
+        return
+    if snapshot_case not in {"valid", "chain-change", "chain-mismatch"}:
+        with pytest.raises((ValueError, SystemExit), match="firewall"):
+            deploy.apply_plan(values, plan, **kwargs)
+        assert events == []
+        assert not rollback_out.exists()
+        return
+    if snapshot_case.startswith("chain-"):
+        with pytest.raises(RuntimeError, match="compose"):
+            deploy.apply_plan(values, plan, **kwargs)
+        assert not rollback_out.exists()
+        assert not any("mkdir" in event or "upload:" in event or "cp " in event for event in events)
+        return
+    if drift_service:
+        with pytest.raises(RuntimeError, match="service readback"):
+            deploy.apply_plan(values, plan, **kwargs)
+        assert not rollback_out.exists()
+        assert not any("mkdir" in event or "cp " in event or "upload:" in event for event in events)
+        assert "deploy:restart" not in events
+        return
+
+    _, rollback, readback = deploy.apply_plan(values, plan, **kwargs)
+
+    assert readback["business_image"]["image_id"] == CANDIDATE_IMAGE
+    assert readback["business_image"]["labels"] == image_labels
+    assert readback["production_deploy_gate"]["images"]["current"] == [CURRENT_IMAGE]
+    restore = shlex.split(rollback["commands"]["restore_remote_shell"])
+    encoded = restore[restore.index("printf") + 2]
+    overlay = base64.b64decode(encoded).decode()
+    assert overlay.count(CURRENT_IMAGE) == 3
+    assert ROLLBACK_IMAGE not in overlay
+    assert CANDIDATE_IMAGE not in overlay
+    assert rollback["firewall_unchanged"] is True
+    assert rollback["provider_firewall_snapshot"]["sha256"] == _sha256(snapshot)
+    assert "public_8443_reopen_evidence" not in rollback
+    assert "public_8443_reopen" not in rollback["commands"]
+    assert "public_8443_verify_reopened" not in rollback["commands"]
+    assert "database_cutover_rollback" not in rollback["commands"]
+    assert "smoke_local" in rollback["commands"]
+    for path in TEST_COMPOSE_CHAIN:
+        assert path in rollback["commands"]["restart_remote_shell"]
+        assert path in rollback["commands"]["restore_remote_shell"]
+    assert TEST_COMPOSE_CHAIN[0] not in uploads
+    live_inspect = next(index for index, event in enumerate(events) if "inspect --format" in event)
+    first_write = next(index for index, event in enumerate(events) if "mkdir" in event)
+    assert live_inspect < first_write
 
 
 def test_apply_rejects_existing_rollback_evidence_before_remote_mutation(

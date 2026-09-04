@@ -15,6 +15,151 @@ import phase9_business_api_smoke as mod  # noqa: E402
 
 from costflow import __version__  # noqa: E402
 
+SUCCESSOR_ASSET_SET_SHA256 = "8" * 64
+
+
+def _successor_binding(tmp_path: Path) -> dict[str, str]:
+    archive = tmp_path / "CostFlow-2.2.6-source.zip"
+    if not archive.exists():
+        archive.write_bytes(b"exact 2.2.6 source")
+    return {
+        "commit": "a" * 40,
+        "tree": "b" * 40,
+        "source_archive_path": str(archive.resolve()),
+        "source_archive_sha256": hashlib.sha256(archive.read_bytes()).hexdigest(),
+    }
+
+
+def _release_feed_row(
+    *, version: str, package_type: str, name: str, content: bytes
+) -> dict[str, object]:
+    return {
+        "PackageId": "CostFlow",
+        "Version": version,
+        "Type": package_type,
+        "FileName": name,
+        "SHA1": hashlib.sha1(content).hexdigest().upper(),  # noqa: S324
+        "SHA256": hashlib.sha256(content).hexdigest().upper(),
+        "Size": len(content),
+    }
+
+
+def _strict_signed_build_and_deploy(tmp_path: Path) -> dict[str, object]:
+    binding = _successor_binding(tmp_path)
+    gate = tmp_path / "full-gate.json"
+    gate.write_text('{"terminal_status":"passed"}\n', encoding="utf-8")
+    baseline_bytes = b"baseline-full-2.2.5"
+    full_bytes = b"full-package-2.2.6"
+    delta_bytes = b"delta-package-2.2.6"
+    baseline_remote_name = (
+        f"CostFlow-2.2.5-{hashlib.sha256(baseline_bytes).hexdigest()[:12]}-full.nupkg"
+    )
+    full_name = (
+        f"CostFlow-2.2.6-{hashlib.sha256(full_bytes).hexdigest()[:12]}-full.nupkg"
+    )
+    delta_name = (
+        f"CostFlow-2.2.6-{hashlib.sha256(delta_bytes).hexdigest()[:12]}-delta.nupkg"
+    )
+    previous_rows = [
+        _release_feed_row(
+            version="2.2.5",
+            package_type="Full",
+            name=baseline_remote_name,
+            content=baseline_bytes,
+        )
+    ]
+    previous_feed = tmp_path / "releases.win.previous.json"
+    previous_feed.write_text(
+        json.dumps({"Assets": previous_rows}, separators=(",", ":")) + "\n",
+        encoding="utf-8",
+    )
+    feed_rows = [
+        _release_feed_row(
+            version="2.2.6",
+            package_type="Full",
+            name=full_name,
+            content=full_bytes,
+        ),
+        _release_feed_row(
+            version="2.2.6",
+            package_type="Delta",
+            name=delta_name,
+            content=delta_bytes,
+        ),
+        *previous_rows,
+    ]
+    feed_bytes = (json.dumps({"Assets": feed_rows}, separators=(",", ":")) + "\n").encode()
+    asset_specs = [
+        ("setup", "CostFlow-win-Setup-2.2.6.exe", b"setup-2.2.6"),
+        ("portable", "CostFlow-win-Portable-2.2.6.zip", b"portable-2.2.6"),
+        ("full_setup", "CostFlow-Full-Setup-2.2.6.exe", b"full-setup-2.2.6"),
+        ("baseline_full_nupkg", "CostFlow-2.2.5-full.nupkg", baseline_bytes),
+        ("full_nupkg", full_name, full_bytes),
+        ("delta_nupkg", delta_name, delta_bytes),
+        ("feed", "releases.win.json", feed_bytes),
+    ]
+    assets = []
+    for label, name, content in asset_specs:
+        path = tmp_path / name
+        path.write_bytes(content)
+        assets.append(
+            {
+                "label": label,
+                "path": str(path.resolve()),
+                "bytes": path.stat().st_size,
+                "sha256": hashlib.sha256(content).hexdigest(),
+            }
+        )
+    signed_path = tmp_path / "signed-build-2.2.6.json"
+    signed_path.write_text(
+        json.dumps(
+            {
+                "schema": "costflow.product_recovery_signed_build.v1",
+                "ready": True,
+                "release_version": "2.2.6",
+                "binding": binding,
+                "signer_thumbprint": "c" * 40,
+                "full_gate": {
+                    "status": "passed",
+                    "path": str(gate.resolve()),
+                    "sha256": hashlib.sha256(gate.read_bytes()).hexdigest(),
+                },
+                "previous_feed": {
+                    "path": str(previous_feed.resolve()),
+                    "bytes": previous_feed.stat().st_size,
+                    "sha256": hashlib.sha256(previous_feed.read_bytes()).hexdigest(),
+                },
+                "assets": assets,
+                "remote_writes": False,
+                "pfx_used": False,
+            }
+        ),
+        encoding="utf-8",
+    )
+    _signed, normalized_binding, _assets, asset_set_sha256 = (
+        mod.release_226_tail._validate_signed_build(signed_path)
+    )
+    deploy_path = tmp_path / "deploy-2.2.6.json"
+    deploy_path.write_text(
+        json.dumps(
+            {
+                "schema": "costflow.product_recovery_deploy.v1",
+                "ready": True,
+                "terminal_status": "passed",
+                "release_version": "2.2.6",
+                "binding": normalized_binding,
+                "asset_set_sha256": asset_set_sha256,
+            }
+        ),
+        encoding="utf-8",
+    )
+    return {
+        "signed": signed_path,
+        "deploy": deploy_path,
+        "binding": normalized_binding,
+        "asset_set_sha256": asset_set_sha256,
+    }
+
 
 def _formal_report(*, ready: bool = True) -> mod.SmokeReport:
     checks = [
@@ -56,7 +201,7 @@ def _formal_report(*, ready: bool = True) -> mod.SmokeReport:
 
 
 def test_default_smoke_client_version_matches_committed_release() -> None:
-    assert __version__ == "2.2.5"
+    assert __version__ == "2.2.6"
     assert mod.DEFAULT_CLIENT_VERSION == __version__
 
 
@@ -101,11 +246,11 @@ def test_build_smoke_report_covers_public_security_and_credentialed_checks(monke
             mod.HttpResult(200, '{"user_id":"editor-1"}', {}),
         ],
         ("POST", "https://srv/business-api/auth/login"): [
+            mod.HttpResult(200, '{"access_token":"admin-token"}', {}),
+            mod.HttpResult(200, '{"access_token":"editor-token"}', {}),
             mod.HttpResult(401, '{"code":"login_rejected"}', {}),
             mod.HttpResult(401, '{"code":"login_rejected"}', {}),
             mod.HttpResult(429, '{"code":"login_temporarily_locked"}', {}),
-            mod.HttpResult(200, '{"access_token":"admin-token"}', {}),
-            mod.HttpResult(200, '{"access_token":"editor-token"}', {}),
         ],
         ("POST", "https://srv/business-api/mutations/validate"): [
             mod.HttpResult(200, '{"accepted":false}', {}),
@@ -133,7 +278,11 @@ def test_build_smoke_report_covers_public_security_and_credentialed_checks(monke
         ],
     }
 
+    login_order: list[str] = []
+
     def fake_request(method: str, url: str, **kwargs):
+        if method == "POST" and url.endswith("/auth/login"):
+            login_order.append(str(kwargs["json_body"]["username"]))
         queue = responses[(method, url)]
         return queue.pop(0)
 
@@ -169,6 +318,8 @@ def test_build_smoke_report_covers_public_security_and_credentialed_checks(monke
     assert names["read:off_process_costs"].status == "pass"
     assert names["write:diagnostics"].status == "pass"
     assert names["write:mutation_validate"].status == "pass"
+    assert login_order[:2] == ["admin", "editor"]
+    assert all(name.startswith("phase9-smoke-invalid-") for name in login_order[2:])
     assert set(report.full_entry_smoke["results"]) == {
         "supabase_auth",
         "business_api",
@@ -356,6 +507,142 @@ def test_write_release_report_binds_complete_business_identity(tmp_path: Path) -
     assert payload["artifacts"][0]["label"] == "production_smoke_machine_result"
     machine = json.loads(Path(payload["artifacts"][0]["path"]).read_text(encoding="utf-8"))
     assert machine["formal_validation"]["passed"] is True
+
+
+def test_successor_smoke_inputs_are_validated_by_release_tail(
+    tmp_path: Path,
+) -> None:
+    files = _strict_signed_build_and_deploy(tmp_path)
+
+    loaded = mod._load_product_recovery_inputs(
+        signed_build_manifest_path=files["signed"],
+        deploy_receipt_path=files["deploy"],
+    )
+
+    assert loaded["binding"] == files["binding"]
+    assert loaded["asset_set_sha256"] == files["asset_set_sha256"]
+    assert loaded["signed_build"]["previous_feed"]["bytes"] > 0
+    assert loaded["deploy"]["schema"] == "costflow.product_recovery_deploy.v1"
+
+
+def test_product_recovery_smoke_report_is_tail_compatible(
+    tmp_path: Path,
+) -> None:
+    files = _strict_signed_build_and_deploy(tmp_path)
+    output = mod.write_product_recovery_report(
+        _formal_report(),
+        output_path=tmp_path / "production-smoke-2.2.6.json",
+        signed_build_manifest_path=files["signed"],
+        deploy_receipt_path=files["deploy"],
+    )
+
+    payload = json.loads(output.read_text(encoding="utf-8"))
+    descriptor = mod.release_226_tail._validate_phase(
+        output,
+        phase="smoke",
+        binding=files["binding"],
+        asset_set_sha256=files["asset_set_sha256"],
+    )
+    assert descriptor["schema"] == "costflow.product_recovery_smoke.v1"
+    assert payload["machine_artifact"]["bytes"] > 0
+    assert payload["full_entry_smoke"]["hostname_verified"] is True
+
+
+def test_successor_main_requires_signed_build_and_deploy_before_network(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(mod, "_parse_env", lambda _path: {})
+    monkeypatch.setattr(
+        mod,
+        "_cloud_ssl_context",
+        lambda: (_ for _ in ()).throw(AssertionError("network setup must not run")),
+    )
+
+    with pytest.raises(SystemExit) as raised:
+        mod.main(
+            [
+                "--release-version",
+                "2.2.6",
+                "--target",
+                "prod",
+                "--base-url",
+                "https://api.costflowx.com/business-api",
+                "--json-out",
+                str(tmp_path / "smoke.json"),
+            ]
+        )
+
+    assert raised.value.code == 2
+    assert not (tmp_path / "smoke.json").exists()
+
+
+def test_successor_main_validates_release_chain_before_smoke_network(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    signed = tmp_path / "signed.json"
+    deploy_receipt = tmp_path / "deploy.json"
+    signed.write_text("{}\n", encoding="utf-8")
+    deploy_receipt.write_text("{}\n", encoding="utf-8")
+    inputs = {
+        "signed_build": {"path": str(signed.resolve())},
+        "deploy": {"path": str(deploy_receipt.resolve())},
+        "binding": _successor_binding(tmp_path),
+        "asset_set_sha256": SUCCESSOR_ASSET_SET_SHA256,
+    }
+    events: list[str] = []
+    monkeypatch.setattr(
+        mod,
+        "_parse_env",
+        lambda _path: {
+            "PHASE9_ADMIN_USERNAME": "admin",
+            "PHASE9_ADMIN_RESET_PASSWORD": "admin-password",
+            "PHASE9_TEST_EDITOR_USERNAME": "editor",
+            "PHASE9_TEST_EDITOR_PASSWORD": "editor-password",
+        },
+    )
+    monkeypatch.setattr(
+        mod,
+        "_load_product_recovery_inputs",
+        lambda **_kwargs: events.append("validate") or inputs,
+    )
+
+    class Context:
+        check_hostname = True
+
+    monkeypatch.setattr(
+        mod,
+        "_cloud_ssl_context",
+        lambda: events.append("ssl") or Context(),
+    )
+    monkeypatch.setattr(
+        mod,
+        "build_smoke_report",
+        lambda **_kwargs: events.append("smoke") or _formal_report(),
+    )
+    output = tmp_path / "smoke-226.json"
+
+    assert (
+        mod.main(
+            [
+                "--release-version",
+                "2.2.6",
+                "--target",
+                "prod",
+                "--base-url",
+                "https://api.costflowx.com/business-api",
+                "--signed-build-manifest",
+                str(signed),
+                "--deploy-receipt",
+                str(deploy_receipt),
+                "--json-out",
+                str(output),
+            ]
+        )
+        == 0
+    )
+    assert events[:3] == ["validate", "ssl", "smoke"]
+    assert events[-1] == "validate"
+    assert json.loads(output.read_text(encoding="utf-8"))["release_version"] == "2.2.6"
 
 
 def test_write_release_report_marks_skipped_formal_check_red(tmp_path: Path) -> None:

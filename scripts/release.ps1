@@ -1,15 +1,23 @@
 ﻿<#
 .SYNOPSIS
-  一键发布新版本 CostFlow (Velopack 流程).
+  Build the signed local CostFlow release asset set.
 
 .DESCRIPTION
-  把以下流程合成一个命令:
-  1. 验证仓库干净且已提交版本号与参数一致
-  2. PyInstaller 重建 dist/CostFlow/
-  3. vpk pack 签名打更新包 (Velopack)
-  4. 同一构建 invocation 必须重打 Full Setup 给新用户
-  5. coscmd 上传 release_out/ 到 COS
-  6. 自动校验产物可访问
+  The current 2.2.6 release is deliberately split into three authorities:
+  1. Run the retained Gate once against the final committed candidate.
+  2. Run -ReleasePhase Build with a CurrentUser certificate store thumbprint;
+     this creates, signs, hashes and reads back local assets only.
+  3. Run scripts/release_226_tail.py as the separately authorized release-tail
+     controller after exact-H deploy/smoke and a no-cache 2.2.5 feed baseline.
+     It keeps the feed last, then requires a real 2.2.5-to-2.2.6 update canary
+     before the minimum-version floor and final main/tag/GitHub readbacks.
+     Production writes require the conditional COS adapter and explicit apply
+     confirmation.
+
+  The public v2.2.5 tag, versioned assets and captured feed/release evidence are
+  immutable and must never be overwritten or relabelled as 2.2.6. The live feed
+  may advance only as the final conditional write. Current release work never
+  clears user data and never performs a recursive directory upload.
 
   2.2.2 uses five explicit fail-closed phases. PreFreeze runs the only
   automated plan-compliance check against the exact staging hard-gate matrix
@@ -22,39 +30,31 @@
   Finalize fast-forwards main, creates the annotated tag and publishes/readbacks
   GitHub Release. Terminal then binds that immutable GitHub evidence.
 
-  一次性准备 (仅做一次):
-  - winget install Microsoft.DotNet.SDK.8
-  - dotnet tool install -g vpk
-  - winget install JRSoftware.InnoSetup
-  - .\scripts\gen_signing_cert.ps1 -OutputDir C:\CostFlowSigningCerts (输入 PFX 密码)
-  - 把 PFX 密码存到环境变量: $env:COSTFLOW_PFX_PASSWORD = "..." (或装到 Windows 凭据)
+  One-time preparation for the current path:
+  - Install .NET 8, vpk and Inno Setup.
+  - Import the approved signing certificate and private key into
+    Cert:\CurrentUser\My, then pass its 40-hex thumbprint.
 
 .PARAMETER Version
-  新版本号 (e.g., 2.1.13). 必填.
+  Committed release version. The current candidate is 2.2.6.
 
 .PARAMETER FullSetup
-  2.2.2 正式 Build 的显式确认开关。Full Setup 是必需资产；缺少该
-  开关会在产生任何构建字节前 fail-closed。
+  Required for the complete current release asset set.
 
 .PARAMETER PfxPath
-  代码签名 PFX 路径. 默认 C:\CostFlowSigningCerts\code-signing.pfx.
+  Frozen 2.2.2 compatibility parameter only. The 2.2.3+ Build path never reads it.
 
 .PARAMETER DryRun
-  打包但不上传 COS (本地验证用).
+  Required for the 2.2.3+ Build path: proves that Build has no remote writes.
 
 .EXAMPLE
-  # 普通版本升级 (大多数情况)
-  .\scripts\release.ps1 -Version 2.1.13
-  → ~10 分钟, 老用户开 app 自动收到更新提示
-
-.EXAMPLE
-  # bundles 或 CA 变化时
-  .\scripts\release.ps1 -Version 2.2.0 -FullSetup
-  → ~25 分钟, 也重打 Full Setup 给新用户
-
-.EXAMPLE
-  # 本地验证不上传
-  .\scripts\release.ps1 -Version 2.1.13 -DryRun
+  .\scripts\release.ps1 -Version 2.2.6 -ReleasePhase Build -DryRun -FullSetup `
+    -ReleaseWorkspace <external-empty-directory> `
+    -SourceArchivePath <exact-H-source-archive> `
+    -DeltaBaselineNupkgPath <CostFlow-2.2.5-full.nupkg> `
+    -PreviousFeedPath <verified-2.2.5-releases.win.json> `
+    -FullGateEvidence <exact-H-quality-gate.json> `
+    -SignerThumbprint <40-hex-thumbprint>
 #>
 [CmdletBinding()]
 param(
@@ -75,6 +75,7 @@ param(
     [string]$BusinessGateEvidence = "",
     [string]$ReleaseWorkspace = "",
     [string]$DeltaBaselineNupkgPath = "",
+    [string]$PreviousFeedPath = "",
     [string]$FullGateEvidence = "",
     [string]$BusinessTerminalEvidence = "",
     [string]$CandidateBehaviorEvidence = "",
@@ -202,7 +203,7 @@ function Get-Sha256([string]$Path) {
 
 function Invoke-ProductRecoveryBuild {
     if ($ReleasePhase -ne "Build") {
-        throw "2.2.3+ uses the lean Build entry; promotion is a separately authorized release-tail transaction"
+        throw "2.2.3+ accepts -ReleasePhase Build only; run scripts/release_226_tail.py for the separately authorized 2.2.6 release tail"
     }
     if (-not $DryRun) {
         throw "2.2.3+ Build creates local signed bytes only; remote upload is never implicit"
@@ -224,6 +225,9 @@ function Invoke-ProductRecoveryBuild {
     }
     if (-not $DeltaBaselineNupkgPath -or -not (Test-Path -LiteralPath $DeltaBaselineNupkgPath -PathType Leaf)) {
         throw "2.2.3+ Build requires the preceding full nupkg as delta baseline"
+    }
+    if (-not $PreviousFeedPath -or -not (Test-Path -LiteralPath $PreviousFeedPath -PathType Leaf)) {
+        throw "2.2.3+ Build requires the previous public feed"
     }
     $thumbprint = ($SignerThumbprint -replace '\s', '').ToUpper()
     if ($thumbprint -notmatch '^[0-9A-F]{40}$') {
@@ -339,6 +343,11 @@ function Invoke-ProductRecoveryBuild {
         throw "source archive must be outside the repository"
     }
     $sourceArchiveSha256 = Get-Sha256 $sourceArchive
+    $previousFeed = [System.IO.Path]::GetFullPath($PreviousFeedPath)
+    if ($previousFeed.StartsWith($repoPrefix, [System.StringComparison]::OrdinalIgnoreCase)) {
+        throw "previous public feed must be outside the repository"
+    }
+    $previousFeedSha256 = Get-Sha256 $previousFeed
     $baseline = [System.IO.Path]::GetFullPath($DeltaBaselineNupkgPath)
     if ($requestedReleaseVersion.Build -le 0) {
         throw "2.2.3+ Build requires a patch release with a preceding version"
@@ -357,6 +366,10 @@ function Invoke-ProductRecoveryBuild {
     if ((Get-Sha256 $baselineCopy) -ne (Get-Sha256 $baseline)) {
         throw "delta baseline copy hash mismatch"
     }
+
+    python scripts\release_226_feed.py --validate-baseline-only `
+        --previous-feed $previousFeed --baseline-full-nupkg $baselineCopy
+    if ($LASTEXITCODE -ne 0) { throw "release baseline preflight failed rc=$LASTEXITCODE" }
 
     Step "1/4" "Build immutable desktop bytes"
     python -m PyInstaller CostFlow.spec --noconfirm --log-level WARN --clean `
@@ -378,6 +391,20 @@ function Invoke-ProductRecoveryBuild {
     $feedPath = Join-Path $releaseDir.FullName "releases.win.json"
     foreach ($asset in @($fullNupkg, $deltaNupkg, $feedPath)) {
         if (-not (Test-Path -LiteralPath $asset -PathType Leaf)) { throw "missing release asset: $asset" }
+    }
+    $fullContentName = "CostFlow-$Version-$((Get-Sha256 $fullNupkg).Substring(0, 12).ToLower())-full.nupkg"
+    $deltaContentName = "CostFlow-$Version-$((Get-Sha256 $deltaNupkg).Substring(0, 12).ToLower())-delta.nupkg"
+    python scripts\release_226_feed.py `
+        --previous-feed $previousFeed --generated-feed $feedPath `
+        --baseline-full-nupkg $baselineCopy --full-nupkg $fullNupkg `
+        --delta-nupkg $deltaNupkg
+    if ($LASTEXITCODE -ne 0) { throw "2.2.6 immutable feed preparation failed rc=$LASTEXITCODE" }
+    $fullNupkg = Join-Path $releaseDir.FullName $fullContentName
+    $deltaNupkg = Join-Path $releaseDir.FullName $deltaContentName
+    foreach ($asset in @($fullNupkg, $deltaNupkg, $feedPath)) {
+        if (-not (Test-Path -LiteralPath $asset -PathType Leaf)) {
+            throw "content-addressed release asset is missing: $asset"
+        }
     }
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     $signedExeTemp = Join-Path $workspace "CostFlow.signed-from-nupkg.exe"
@@ -446,6 +473,12 @@ function Invoke-ProductRecoveryBuild {
             $signature.SignerCertificate.Thumbprint -ne $thumbprint
         ) { throw "Authenticode signer mismatch: $signedAsset" }
     }
+    $versionedSetupExe = Join-Path $releaseDir.FullName "CostFlow-win-Setup-$Version.exe"
+    $versionedPortableZip = Join-Path $releaseDir.FullName "CostFlow-win-Portable-$Version.zip"
+    Move-Item -LiteralPath $setupExe -Destination $versionedSetupExe
+    Move-Item -LiteralPath $portableZip -Destination $versionedPortableZip
+    $setupExe = $versionedSetupExe
+    $portableZip = $versionedPortableZip
     $assets = @(
         [ordered]@{ label="setup"; path=$setupExe },
         [ordered]@{ label="portable"; path=$portableZip },
@@ -485,6 +518,11 @@ function Invoke-ProductRecoveryBuild {
                 path = [System.IO.Path]::GetFullPath($FullGateEvidence)
                 sha256 = Get-Sha256 $FullGateEvidence
             }
+        }
+        previous_feed = [ordered]@{
+            path = $previousFeed
+            bytes = (Get-Item -LiteralPath $previousFeed).Length
+            sha256 = $previousFeedSha256
         }
         assets = $assets
         remote_writes = $false

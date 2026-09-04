@@ -130,6 +130,7 @@ def validate_production_deploy_gate(
     required_service_images: Mapping[str, str],
     required_rollback_service_images: Mapping[str, str],
     expected_backup_target_sha256: str,
+    expected_candidate_image_ids: Iterable[str] = (),
     now: datetime | None = None,
 ) -> dict[str, Any]:
     """Fail closed unless live evidence satisfies every deployment gate."""
@@ -196,17 +197,39 @@ def validate_production_deploy_gate(
     }
 
     images = payload.get("images")
-    if not isinstance(images, Mapping) or set(images) != {"current", "rollback", "installed"}:
+    if not isinstance(images, Mapping) or set(images) not in (
+        {"current", "rollback", "installed"},
+        {"current", "rollback", "candidate", "installed"},
+    ):
         raise ValueError("current, rollback and installed image evidence is required")
     current = _image_ids(images["current"], field="current")
     rollback = _image_ids(images["rollback"], field="rollback")
     installed = _image_ids(images["installed"], field="installed")
     expected_current = clean_image_ids(expected_current_image_ids, field="expected current")
     expected_rollback = clean_image_ids(expected_rollback_image_ids, field="expected rollback")
+    approved_candidates = tuple(expected_candidate_image_ids)
+    expected_candidate = (
+        clean_image_ids(approved_candidates, field="expected candidate")
+        if approved_candidates
+        else set()
+    )
+    candidate = (
+        _image_ids(images["candidate"], field="candidate") if "candidate" in images else set()
+    )
+    if candidate != expected_candidate:
+        raise ValueError("candidate image identity does not match approval")
     if current != expected_current or rollback != expected_rollback:
         raise ValueError("current or rollback image identity does not match approval")
-    if current & rollback or installed != current | rollback:
-        raise ValueError("installed images must equal disjoint current plus rollback sets")
+    if (
+        current & rollback
+        or candidate & (current | rollback)
+        or installed != current | rollback | candidate
+    ):
+        raise ValueError(
+            "installed images must equal disjoint current plus rollback and candidate sets"
+            if candidate
+            else "installed images must equal disjoint current plus rollback sets"
+        )
 
     raw_bindings = payload.get("service_images")
     if not isinstance(raw_bindings, Mapping):
@@ -246,6 +269,7 @@ def validate_production_deploy_gate(
         "images": {
             "current": sorted(current),
             "rollback": sorted(rollback),
+            **({"candidate": sorted(candidate)} if candidate else {}),
             "installed": sorted(installed),
         },
         "service_images": {service: required[service] for service in sorted(required)},
@@ -265,6 +289,7 @@ def load_production_deploy_gate(
     required_service_images: Mapping[str, str],
     required_rollback_service_images: Mapping[str, str],
     expected_backup_target_sha256: str,
+    expected_candidate_image_ids: Iterable[str] = (),
     now: datetime | None = None,
 ) -> dict[str, Any]:
     if path is None:
@@ -285,6 +310,7 @@ def load_production_deploy_gate(
         payload,
         expected_current_image_ids=expected_current_image_ids,
         expected_rollback_image_ids=expected_rollback_image_ids,
+        expected_candidate_image_ids=expected_candidate_image_ids,
         required_service_images=required_service_images,
         required_rollback_service_images=required_rollback_service_images,
         expected_backup_target_sha256=expected_backup_target_sha256,
@@ -301,6 +327,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--expected-sha256", required=True)
     parser.add_argument("--expected-current-image-id", action="append", required=True)
     parser.add_argument("--expected-rollback-image-id", action="append", required=True)
+    parser.add_argument("--expected-candidate-image-id", action="append", default=[])
     parser.add_argument("--service-image", action="append", required=True)
     parser.add_argument("--rollback-service-image", action="append", required=True)
     parser.add_argument("--expected-backup-target-sha256", required=True)
@@ -322,6 +349,7 @@ def main(argv: list[str] | None = None) -> int:
         expected_sha256=args.expected_sha256,
         expected_current_image_ids=args.expected_current_image_id,
         expected_rollback_image_ids=args.expected_rollback_image_id,
+        expected_candidate_image_ids=args.expected_candidate_image_id,
         required_service_images=bindings,
         required_rollback_service_images=rollback_bindings,
         expected_backup_target_sha256=args.expected_backup_target_sha256,

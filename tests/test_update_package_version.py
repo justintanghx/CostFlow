@@ -121,10 +121,17 @@ def test_223_release_is_exact_gate_and_certificate_store_only() -> None:
     assert "$pfxPwd" not in recovery
     assert 'remote_writes = $false' in recovery
     assert 'pfx_used = $false' in recovery
+    assert '"CostFlow-win-Setup-$Version.exe"' in recovery
+    assert '"CostFlow-win-Portable-$Version.zip"' in recovery
+    assert 'Move-Item -LiteralPath $setupExe -Destination $versionedSetupExe' in recovery
+    assert 'Move-Item -LiteralPath $portableZip -Destination $versionedPortableZip' in recovery
     assert '$requestedReleaseVersion.Build -le 0' in recovery
     assert '$baselineVersion = "{0}.{1}.{2}"' in recovery
     assert '$baselineName = "CostFlow-$baselineVersion-full.nupkg"' in recovery
     assert 'delta baseline must be the preceding full nupkg' in recovery
+    assert "2.2.3+ Build requires the previous public feed" in recovery
+    assert "scripts\\release_226_feed.py" in recovery
+    assert 'previous_feed = [ordered]@{' in recovery
     assert '2.2.3 delta baseline must be CostFlow-2.2.2-full.nupkg' not in recovery
     assert 'source_commit = $sourceCommit' in check
     assert 'source_tree = $sourceTree' in check
@@ -150,6 +157,45 @@ def test_223_release_is_exact_gate_and_certificate_store_only() -> None:
     assert '"--cert-thumbprint"' in full_setup
     assert '"/sha1"' in full_setup
     assert "证书库签名与 PFX 签名参数不能同时使用" in full_setup
+
+
+def test_226_operator_entry_is_gate_build_then_independent_tail() -> None:
+    release = (ROOT / "scripts" / "release.ps1").read_text(encoding="utf-8-sig")
+    build_manual = (ROOT / "docs" / "BUILD_EXE.md").read_text(encoding="utf-8")
+    development = (ROOT / "docs" / "DEVELOPMENT.md").read_text(encoding="utf-8")
+    changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+
+    current_header = release.split("#>", 1)[0]
+    recovery = release.split("function Invoke-ProductRecoveryBuild", 1)[1].split(
+        "if ($productRecoveryRelease)", 1
+    )[0]
+    product_recovery_dispatch = release.split("if ($productRecoveryRelease)", 1)[1].split(
+        "# ============================================================================",
+        1,
+    )[0]
+
+    assert "retained Gate" in current_header
+    assert "certificate store" in current_header
+    assert "scripts/release_226_tail.py" in current_header
+    assert "PFX" not in current_header
+    assert "scripts/release_226_tail.py" in recovery
+    assert "Invoke-ProductRecoveryBuild" in product_recovery_dispatch
+    assert "return" in product_recovery_dispatch
+
+    current_manual = build_manual.split("### 7.4", 1)[0]
+    assert "scripts/check.ps1" in current_manual
+    assert "scripts/release.ps1" in current_manual
+    assert "scripts/release_226_tail.py" in current_manual
+    assert "release_wipe_cloud.sql" not in current_manual
+    assert "release_to_cos.py" not in current_manual
+    assert "coscmd upload --recursive" not in current_manual
+    assert "--pfx" not in current_manual
+    assert "COSTFLOW_PFX_PASSWORD" not in current_manual
+
+    assert "2.2.6 candidate" in development
+    assert "scripts/release_226_tail.py" in development
+    assert changelog.startswith("# CostFlow_X 版本演进\n\n## 2.2.6\n")
+    assert "2.2.5" in changelog.split("## 2.2.5", 1)[0]
 
 
 def test_touched_ruff_compares_structured_diagnostics_not_only_added_lines(

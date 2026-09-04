@@ -14,18 +14,21 @@ import argparse
 import base64
 import difflib
 import hashlib
+import ipaddress
 import json
 import re
 import shlex
 import subprocess
 import tempfile
+import urllib.parse
 import urllib.request
 from collections.abc import Callable, Mapping
 from dataclasses import asdict, dataclass
-from datetime import UTC, datetime
-from pathlib import Path
+from datetime import UTC, datetime, timedelta
+from pathlib import Path, PurePosixPath
 from typing import Any
 
+import release_226_tail
 from phase9_prepare_env import DEFAULT_ENV_PATH, _parse_env
 from production_deploy_gate import clean_image_ids, load_production_deploy_gate
 from release_promotion_manifest import (
@@ -48,7 +51,6 @@ TRUSTED_PROXY_ROLLBACK_OVERLAY = (
     f'      BUSINESS_API_TRUSTED_PROXY_IPS: "{PRODUCTION_TRUSTED_PROXY_IP}"\n'
 )
 BUSINESS_API_ENV_DEFAULTS = {
-    "MIN_CLIENT_VERSION": "2.2.1",
     "BUSINESS_API_ENABLE_DOCS": "0",
     "BUSINESS_API_MAX_REQUEST_BODY_BYTES": "1048576",
     "BUSINESS_API_LOGIN_FAILURE_LIMIT": "5",
@@ -65,8 +67,11 @@ DEPLOYED_SOURCE_EVIDENCE_TYPE = "deployed_source"
 PUBLIC_REOPEN_SCHEMA = "costflow.public_8443_reopen_plan.v1"
 PUBLIC_REOPEN_VALIDATION_SCHEMA = "costflow.public_8443_reopen_validation.v1"
 MIN_CLIENT_FLOOR_SCHEMA = "costflow.min_client_floor_promotion.v1"
+PRODUCT_RECOVERY_DEPLOY_SCHEMA = "costflow.product_recovery_deploy.v1"
+PRODUCT_RECOVERY_FLOOR_SCHEMA = "costflow.product_recovery_floor.v1"
 FEED_PROMOTION_READBACK_SCHEMA = "costflow.feed_promotion_readback.v1"
 PRODUCTION_PREWRITE_BACKUP_SCHEMA = "costflow.production_prewrite_backup.v1"
+PROVIDER_FIREWALL_SNAPSHOT_SCHEMA = "costflow.provider_firewall_snapshot.v1"
 MIGRATION_PATHS = (
     ("042", ROOT / "business_api" / "sql" / "042_ramp_identity_v2.sql"),
     ("043", ROOT / "business_api" / "sql" / "043_phase7_read_plan_indexes.sql"),
@@ -145,12 +150,144 @@ def _clean_git_oid(value: object, *, field: str) -> str:
 
 
 def _git_output(args: list[str]) -> str:
-    completed = _run(["git", *args])
+    completed = _run(["git", "-C", str(ROOT), *args])
     if completed.returncode != 0:
         raise RuntimeError(
             (completed.stderr or completed.stdout or "").strip() or f"git {' '.join(args)} failed"
         )
     return (completed.stdout or "").strip()
+
+
+def _load_product_recovery_signed_build(
+    path: Path,
+    *,
+    git_output: Callable[[list[str]], str] = _git_output,
+) -> dict[str, Any]:
+    """Validate the 2.2.6 signed manifest and the current exact-H checkout."""
+
+    signed, binding, _assets, asset_set_sha256 = release_226_tail._validate_signed_build(
+        path
+    )
+    actual_commit = _clean_git_oid(
+        git_output(["rev-parse", "HEAD"]),
+        field="checkout HEAD",
+    )
+    actual_tree = _clean_git_oid(
+        git_output(["rev-parse", "HEAD^{tree}"]),
+        field="checkout tree",
+    )
+    if actual_commit != binding["commit"] or actual_tree != binding["tree"]:
+        raise ValueError("checkout commit/tree does not match the signed build")
+    if git_output(["status", "--porcelain"]):
+        raise ValueError("release deployment requires a clean exact-H checkout")
+    return {
+        "signed_build": signed,
+        "binding": binding,
+        "asset_set_sha256": asset_set_sha256,
+    }
+
+
+def _load_product_recovery_floor_chain(
+    *,
+    signed_build_manifest_path: Path,
+    prepared_manifest_path: Path,
+    feed_promotion_readback_path: Path,
+    post_promotion_canary_path: Path,
+) -> dict[str, Any]:
+    """Validate the complete 2.2.6 feed and canary chain before a floor write."""
+
+    signed = _load_product_recovery_signed_build(signed_build_manifest_path)
+    prepared = release_226_tail.load_prepared_manifest(prepared_manifest_path)
+    if (
+        prepared.get("signed_build") != signed["signed_build"]
+        or prepared.get("binding") != signed["binding"]
+        or prepared.get("asset_set_sha256") != signed["asset_set_sha256"]
+    ):
+        raise ValueError("prepared promotion does not match the signed build")
+    feed_descriptor = release_226_tail._validate_feed_readback(
+        feed_promotion_readback_path,
+        prepared_path=prepared_manifest_path.resolve(),
+        prepared=prepared,
+    )
+    validated_canary = release_226_tail._validate_canary(
+        post_promotion_canary_path,
+        prepared=prepared,
+    )
+    canary_descriptor = release_226_tail._file_descriptor(post_promotion_canary_path)
+    if any(
+        validated_canary.get(field) != value
+        for field, value in canary_descriptor.items()
+    ):
+        raise ValueError("post-promotion canary changed during validation")
+    try:
+        feed_receipt = json.loads(
+            feed_promotion_readback_path.resolve().read_text(encoding="utf-8-sig")
+        )
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        raise ValueError("feed promotion readback is unreadable") from exc
+    if not isinstance(feed_receipt, dict):
+        raise ValueError("feed promotion readback must be an object")
+    if _sha256_file(feed_promotion_readback_path.resolve()) != feed_descriptor["sha256"]:
+        raise ValueError("feed promotion readback changed during validation")
+    return {
+        **signed,
+        "prepared": prepared,
+        "feed_receipt": feed_receipt,
+        "feed_descriptor": feed_descriptor,
+        "canary_descriptor": canary_descriptor,
+    }
+
+
+def _product_recovery_deploy_report(
+    *,
+    generated_at: str,
+    binding: Mapping[str, Any],
+    asset_set_sha256: str,
+    signed_build: Mapping[str, Any],
+    target: str,
+    steps: list[StepResult],
+    plan: Mapping[str, Any],
+    deployment_readback: Mapping[str, Any],
+    rollback_report: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Build the detailed outer deploy receipt consumed by the 2.2.6 tail."""
+
+    return {
+        "schema": PRODUCT_RECOVERY_DEPLOY_SCHEMA,
+        "release_version": "2.2.6",
+        "generated_at": generated_at,
+        "terminal_status": "passed",
+        "ready": True,
+        "mode": "apply",
+        "target": target,
+        "binding": dict(binding),
+        "asset_set_sha256": _clean_sha256(
+            asset_set_sha256,
+            field="product recovery deploy asset set",
+        ),
+        "signed_build": dict(signed_build),
+        "steps": [asdict(step) for step in steps],
+        "plan": dict(plan),
+        "deployment_readback": dict(deployment_readback),
+        "rollback_evidence": dict(rollback_report),
+        "production_prewrite_backup": deployment_readback[
+            "production_prewrite_backup"
+        ],
+        "artifacts": [
+            {
+                "label": "production_prewrite_backup",
+                "path": deployment_readback["production_prewrite_backup"]["path"],
+                "size": deployment_readback["production_prewrite_backup"]["size"],
+                "sha256": deployment_readback["production_prewrite_backup"]["sha256"],
+            },
+            {
+                "label": "deployment_rollback",
+                "path": rollback_report["path"],
+                "size": Path(str(rollback_report["path"])).stat().st_size,
+                "sha256": rollback_report["sha256"],
+            },
+        ],
+    }
 
 
 def _validate_release_source_binding(
@@ -530,6 +667,56 @@ def _single_env_value(text: str, key: str) -> str:
     return values[0]
 
 
+def _validated_feed_promotion_binding(
+    prepared: Mapping[str, Any],
+    receipt: Mapping[str, Any],
+    *,
+    expected_release_version: str,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    release_version = str(expected_release_version or "").strip()
+    prepared_payload = dict(prepared)
+    receipt_payload = dict(receipt)
+    binding = prepared_payload.get("binding")
+    if (
+        not release_version
+        or not isinstance(binding, dict)
+        or binding.get("release_version") != release_version
+        or receipt_payload.get("schema") != FEED_PROMOTION_READBACK_SCHEMA
+        or receipt_payload.get("release_version") != release_version
+        or receipt_payload.get("ready") is not True
+        or receipt_payload.get("feed_published_last") is not True
+        or receipt_payload.get("binding") != binding
+    ):
+        raise ValueError("feed promotion readback is not exact-H ready")
+    feed = receipt_payload.get("feed_readback")
+    feed = feed if isinstance(feed, dict) else {}
+    prepared_feed = next(
+        (
+            row
+            for row in prepared_payload.get("assets", [])
+            if isinstance(row, dict) and row.get("role") == "feed"
+        ),
+        None,
+    )
+    if (
+        prepared_feed is None
+        or feed.get("release_version") != release_version
+        or feed.get("cache_bypassed") is not True
+        or feed.get("download_ready") is not True
+        or int(feed.get("size") or -1) != int(prepared_feed.get("size") or -2)
+        or str(feed.get("sha256") or "").strip().lower()
+        != str(prepared_feed.get("sha256") or "").strip().lower()
+    ):
+        raise ValueError("feed promotion readback does not bind the prepared feed")
+    try:
+        verified_at = datetime.fromisoformat(str(feed.get("verified_at") or ""))
+    except ValueError as exc:
+        raise ValueError("feed promotion readback timestamp is invalid") from exc
+    if verified_at.tzinfo is None:
+        raise ValueError("feed promotion readback timestamp has no timezone")
+    return prepared_payload, receipt_payload
+
+
 def _load_feed_promotion_binding(
     *,
     prepared_manifest_path: Path,
@@ -544,42 +731,13 @@ def _load_feed_promotion_binding(
         receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
     except (OSError, UnicodeError, json.JSONDecodeError) as exc:
         raise ValueError("feed promotion readback is unreadable") from exc
-    if (
-        not isinstance(receipt, dict)
-        or receipt.get("schema") != FEED_PROMOTION_READBACK_SCHEMA
-        or receipt.get("release_version") != "2.2.2"
-        or receipt.get("ready") is not True
-        or receipt.get("feed_published_last") is not True
-        or receipt.get("binding") != prepared.get("binding")
-    ):
+    if not isinstance(receipt, dict):
         raise ValueError("feed promotion readback is not exact-H ready")
-    feed = receipt.get("feed_readback")
-    feed = feed if isinstance(feed, dict) else {}
-    prepared_feed = next(
-        (
-            row
-            for row in prepared.get("assets", [])
-            if isinstance(row, dict) and row.get("role") == "feed"
-        ),
-        None,
+    return _validated_feed_promotion_binding(
+        prepared,
+        receipt,
+        expected_release_version="2.2.2",
     )
-    if (
-        prepared_feed is None
-        or feed.get("release_version") != "2.2.2"
-        or feed.get("cache_bypassed") is not True
-        or feed.get("download_ready") is not True
-        or int(feed.get("size") or -1) != int(prepared_feed.get("size") or -2)
-        or str(feed.get("sha256") or "").strip().lower()
-        != str(prepared_feed.get("sha256") or "").strip().lower()
-    ):
-        raise ValueError("feed promotion readback does not bind the prepared feed")
-    try:
-        verified_at = datetime.fromisoformat(str(feed.get("verified_at") or ""))
-    except ValueError as exc:
-        raise ValueError("feed promotion readback timestamp is invalid") from exc
-    if verified_at.tzinfo is None:
-        raise ValueError("feed promotion readback timestamp has no timezone")
-    return prepared, receipt
 
 
 def _read_public_min_client_version(base_url: str) -> str:
@@ -609,6 +767,10 @@ def promote_min_client_floor(
     business_api_base_url: str,
     production_deploy_gate: Mapping[str, Any],
     expected_business_image_id: str,
+    target_version: str = "2.2.2",
+    expected_current_version: str = "2.2.1",
+    signed_build_manifest_path: Path | None = None,
+    post_promotion_canary_path: Path | None = None,
     read_remote: Callable[[dict[str, str], str], str] = _read_remote_text,
     copy_remote: Callable[[dict[str, str], str, str], None] = _copy_remote_file,
     upload_remote: Callable[[dict[str, str], str, str], None] = _upload_text,
@@ -626,6 +788,24 @@ def promote_min_client_floor(
     operator = str(operator_identity or "").strip()
     if not operator:
         raise ValueError("MIN_CLIENT_VERSION promotion requires operator identity")
+    target_floor = str(target_version or "").strip()
+    expected_floor = str(expected_current_version or "").strip()
+    if not target_floor or not expected_floor or target_floor == expected_floor:
+        raise ValueError("MIN_CLIENT_VERSION promotion requires distinct current and target versions")
+    successor_chain: dict[str, Any] | None = None
+    if target_floor == "2.2.6":
+        if signed_build_manifest_path is None or post_promotion_canary_path is None:
+            raise ValueError(
+                "2.2.6 floor promotion requires signed build and post-promotion canary"
+            )
+        successor_chain = _load_product_recovery_floor_chain(
+            signed_build_manifest_path=signed_build_manifest_path,
+            prepared_manifest_path=prepared_manifest_path,
+            feed_promotion_readback_path=feed_promotion_readback_path,
+            post_promotion_canary_path=post_promotion_canary_path,
+        )
+        prepared = successor_chain["prepared"]
+        feed_receipt = successor_chain["feed_receipt"]
     approved_image = _clean_image_id(
         expected_business_image_id, field="expected business image"
     )
@@ -644,10 +824,20 @@ def promote_min_client_floor(
     ]
     if image_check.returncode != 0 or image_rows != [approved_image]:
         raise RuntimeError("prebuilt business image does not match the approved image")
-    prepared, feed_receipt = _load_feed_promotion_binding(
-        prepared_manifest_path=prepared_manifest_path,
-        feed_promotion_readback_path=feed_promotion_readback_path,
-    )
+    if successor_chain is None:
+        prepared, feed_receipt = _load_feed_promotion_binding(
+            prepared_manifest_path=prepared_manifest_path,
+            feed_promotion_readback_path=feed_promotion_readback_path,
+        )
+        loaded_binding = prepared.get("binding")
+        loaded_feed = feed_receipt.get("feed_readback")
+        if (
+            not isinstance(loaded_binding, dict)
+            or loaded_binding.get("release_version") != target_floor
+            or not isinstance(loaded_feed, dict)
+            or loaded_feed.get("release_version") != target_floor
+        ):
+            raise ValueError("feed promotion readback is not exact-H ready")
     server_dir = (values.get("PHASE9_SERVER_SUPABASE_DIR") or "").strip().rstrip("/")
     compose_file = (values.get("PHASE9_SERVER_COMPOSE_FILE") or "docker-compose.yml").strip()
     if not server_dir or not compose_file:
@@ -658,19 +848,15 @@ def promote_min_client_floor(
     if remote_image_reference != image_reference:
         raise RuntimeError("remote compose image reference does not match the approved image")
     before = _single_env_value(original_env, "MIN_CLIENT_VERSION")
-    if before != "2.2.1":
-        raise RuntimeError(
-            f"remote MIN_CLIENT_VERSION must be 2.2.1 before one-time promotion, got {before!r}"
-        )
     promoted_env = _upsert_env_lines(
         original_env,
         {
-            "MIN_CLIENT_VERSION": "2.2.2",
+            "MIN_CLIENT_VERSION": target_floor,
             "BUSINESS_API_TRUSTED_PROXY_IPS": PRODUCTION_TRUSTED_PROXY_IP,
         },
     )
     feed_sha = _sha256_file(feed_promotion_readback_path.resolve())
-    backup_path = f"{env_path}.min-client-2.2.1-{feed_sha[:12]}.bak"
+    backup_path = f"{env_path}.min-client-{expected_floor}-{feed_sha[:12]}.bak"
     command_receipts: list[dict[str, Any]] = []
 
     def remote(stage: str, command: str, *, timeout: int = 180) -> str:
@@ -692,7 +878,17 @@ def promote_min_client_floor(
             raise RuntimeError(f"{stage} failed with rc={completed.returncode}")
         return stdout.strip()
 
-    compose = f"compose -f {shlex.quote(compose_file)}"
+    compose_plan: dict[str, Any] = {
+        "server_dir": server_dir, "compose_path": f"{server_dir}/{compose_file}",
+    }
+    if target_floor == "2.2.6":
+        services = _verify_running_business_services(
+            values, compose_plan, expected_image_id=approved_image, run_ssh=run_ssh
+        )
+        compose_plan["compose_chain"] = _capture_compose_chain(
+            values, compose_plan, services, run_ssh=run_ssh
+        )
+    compose = _compose_command(compose_plan)
     prefix = f"cd {shlex.quote(server_dir)} && "
     if (
         remote(
@@ -702,6 +898,26 @@ def promote_min_client_floor(
         != "trusted-proxy-ready"
     ):
         raise RuntimeError("trusted proxy topology preflight did not reach ready")
+    container_before = remote(
+        "min-client:container-preflight",
+        (
+            f"{prefix}"
+            f"{_docker_cmd(f'{compose} exec -T business_api printenv MIN_CLIENT_VERSION')}"
+        ),
+    )
+    public_before = public_readback(business_api_base_url)
+    if {
+        "remote_env": before,
+        "container": container_before,
+        "business_api": public_before,
+    } != {
+        "remote_env": expected_floor,
+        "container": expected_floor,
+        "business_api": expected_floor,
+    }:
+        raise RuntimeError("MIN_CLIENT_VERSION pre-change readback mismatch")
+    if target_floor == "2.2.6":
+        _verify_compose_chain(values, compose_plan["compose_chain"], run_ssh=run_ssh)
     copy_remote(values, env_path, backup_path)
     restart = (
         f"{prefix}"
@@ -709,8 +925,8 @@ def promote_min_client_floor(
     )
     changed = False
     try:
-        upload_remote(values, promoted_env, env_path)
         changed = True
+        upload_remote(values, promoted_env, env_path)
         remote("min-client:restart", restart, timeout=600)
         runtime_stdout = remote(
             "min-client:runtime-readback",
@@ -775,9 +991,9 @@ def promote_min_client_floor(
             "trusted_proxy": trusted_proxy_readback,
             "trusted_proxy_postcheck": trusted_proxy_postcheck,
         } != {
-            "remote_env": "2.2.2",
-            "container": "2.2.2",
-            "business_api": "2.2.2",
+            "remote_env": target_floor,
+            "container": target_floor,
+            "business_api": target_floor,
             "trusted_proxy": PRODUCTION_TRUSTED_PROXY_IP,
             "trusted_proxy_postcheck": "trusted-proxy-ready",
         }:
@@ -793,6 +1009,31 @@ def promote_min_client_floor(
                 remote("min-client:rollback-restart", restart, timeout=600)
             except Exception:  # noqa: BLE001
                 rollback_errors.append("service_restart_failed")
+            try:
+                rollback_env = _single_env_value(
+                    read_remote(values, env_path), "MIN_CLIENT_VERSION"
+                )
+                if rollback_env != expected_floor:
+                    rollback_errors.append("remote_env_floor_restore_failed")
+            except Exception:  # noqa: BLE001
+                rollback_errors.append("remote_env_floor_restore_failed")
+            try:
+                rollback_container = remote(
+                    "min-client:rollback-container-readback",
+                    (
+                        f"{prefix}"
+                        f"{_docker_cmd(f'{compose} exec -T business_api printenv MIN_CLIENT_VERSION')}"
+                    ),
+                )
+                if rollback_container != expected_floor:
+                    rollback_errors.append("container_floor_restore_failed")
+            except Exception:  # noqa: BLE001
+                rollback_errors.append("container_floor_restore_failed")
+            try:
+                if public_readback(business_api_base_url) != expected_floor:
+                    rollback_errors.append("business_api_floor_restore_failed")
+            except Exception:  # noqa: BLE001
+                rollback_errors.append("business_api_floor_restore_failed")
             try:
                 rollback_proxy = remote(
                     "min-client:rollback-trusted-proxy-readback",
@@ -821,9 +1062,9 @@ def promote_min_client_floor(
                 ) from None
         raise
     changed_at = datetime.now(UTC).isoformat()
-    return {
+    report = {
         "schema": MIN_CLIENT_FLOOR_SCHEMA,
-        "release_version": "2.2.2",
+        "release_version": target_floor,
         "ready": True,
         "binding": dict(prepared["binding"]),
         "operator_identity": operator,
@@ -839,21 +1080,45 @@ def promote_min_client_floor(
             "captured_at": production_deploy_gate["captured_at"],
         },
         "min_client_floor": {
-            "before": "2.2.1",
-            "requested": "2.2.2",
-            "remote_env_readback": "2.2.2",
-            "business_api_readback": "2.2.2",
+            "before": expected_floor,
+            "requested": target_floor,
+            "remote_env_readback": target_floor,
+            "business_api_readback": target_floor,
             "trusted_proxy_verified": True,
             "changed_after_feed_readback": True,
             "service_restart_readback": True,
         },
-        "container_env_readback": "2.2.2",
+        "container_env_readback": target_floor,
         "rollback": {
             "remote_backup_path": backup_path,
             "prior_env_sha256": _text_sha256(original_env),
         },
         "command_receipts": command_receipts,
     }
+    if successor_chain is None:
+        return report
+    floor = dict(report["min_client_floor"])
+    report.update(
+        {
+            "schema": PRODUCT_RECOVERY_FLOOR_SCHEMA,
+            "terminal_status": "passed",
+            "compose_chain": list(compose_plan["compose_chain"]),
+            "binding": dict(successor_chain["binding"]),
+            "asset_set_sha256": successor_chain["asset_set_sha256"],
+            "signed_build": dict(successor_chain["signed_build"]),
+            "feed_promotion_readback": dict(successor_chain["feed_descriptor"]),
+            "post_promotion_canary": dict(successor_chain["canary_descriptor"]),
+            "before": floor["before"],
+            "requested": floor["requested"],
+            "remote_env_readback": floor["remote_env_readback"],
+            "business_api_readback": floor["business_api_readback"],
+            "changed_after_feed_readback": True,
+            "changed_after_canary": True,
+            "service_restart_readback": True,
+            "feed_sha256": successor_chain["prepared"]["feed"]["sha256"],
+        }
+    )
+    return report
 
 
 def _sync_business_api_dir(values: dict[str, str]) -> None:
@@ -1129,20 +1394,157 @@ def _clean_image_id(value: object, *, field: str) -> str:
 
 
 def _verify_prebuilt_business_image(
-    values: dict[str, str], *, image_reference: str, expected_image_id: str
-) -> dict[str, str]:
+    values: dict[str, str], *, image_reference: str, expected_image_id: str,
+    release_source_binding: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    image_format = "{{json .}}" if release_source_binding is not None else "{{.Id}}"
     completed = _ssh(
         values,
-        _docker_cmd("image inspect --format '{{.Id}}' " + shlex.quote(image_reference)),
+        _docker_cmd(
+            "image inspect --format " + shlex.quote(image_format) + " " + shlex.quote(image_reference)
+        ),
         timeout=120,
     )
     if completed.returncode != 0:
         raise RuntimeError("prebuilt business image is missing from production")
-    rows = [row.strip().lower() for row in completed.stdout.splitlines() if row.strip()]
     expected = _clean_image_id(expected_image_id, field="expected business image")
+    if release_source_binding is not None:
+        try:
+            inspected = json.loads(completed.stdout)
+        except (TypeError, ValueError) as exc:
+            raise RuntimeError("prebuilt business image source label readback is invalid") from exc
+        if not isinstance(inspected, dict) or inspected.get("Id") != expected:
+            raise RuntimeError("prebuilt business image reference resolves to the wrong image")
+        expected_labels = {
+            "com.costflow.source.commit": _clean_git_oid(
+                release_source_binding.get("commit"), field="candidate source commit"
+            ),
+            "com.costflow.source.tree": _clean_git_oid(
+                release_source_binding.get("tree"), field="candidate source tree"
+            ),
+            "com.costflow.source.archive-sha256": _clean_sha256(
+                release_source_binding.get("source_archive_sha256"), field="candidate source archive"
+            ),
+        }
+        config = inspected.get("Config")
+        labels = config.get("Labels") if isinstance(config, dict) else None
+        if not isinstance(labels, dict) or any(
+            labels.get(name) != value for name, value in expected_labels.items()
+        ):
+            raise RuntimeError("prebuilt business image source labels do not match approved source")
+        return {"reference": image_reference, "image_id": expected, "labels": expected_labels}
+    rows = [row.strip().lower() for row in completed.stdout.splitlines() if row.strip()]
     if rows != [expected]:
         raise RuntimeError("prebuilt business image reference resolves to the wrong image")
     return {"reference": image_reference, "image_id": expected}
+
+
+def _verify_running_business_services(
+    values: dict[str, str], plan: dict[str, Any], *, expected_image_id: str,
+    run_ssh: Callable[..., subprocess.CompletedProcess[str]] | None = None,
+) -> dict[str, dict[str, Any]]:
+    server_dir = str(plan["server_dir"]).rstrip("/")
+    service_ids = _docker_cmd(
+        "ps -q --filter "
+        + shlex.quote(f"label=com.docker.compose.project.working_dir={server_dir}")
+        + ' --filter "label=com.docker.compose.service=$service"'
+    )
+    inspect = _docker_cmd("inspect --format '{{json .}}' $ids")
+    command = (
+        f"set -eu; cd {shlex.quote(server_dir)}; "
+        f"ids=$( for service in {' '.join(_MANAGED_PRODUCTION_SERVICES)}; do {service_ids}; done ); "
+        'test -n "$ids"; '
+        f"{inspect}"
+    )
+    completed = (run_ssh or _ssh)(values, command, timeout=120)
+    if completed.returncode != 0:
+        raise RuntimeError("current production service readback failed before deployment")
+    return _parse_deployed_services(
+        completed.stdout, expected_image_id=expected_image_id, require_log_rotation=False
+    )
+
+
+def _compose_paths(paths: list[str]) -> list[str]:
+    if not paths or len(paths) != len(set(paths)):
+        raise RuntimeError("compose config chain is empty or duplicated")
+    for path in paths:
+        parsed = PurePosixPath(path)
+        if (
+            not parsed.is_absolute() or str(parsed) != path or ".." in parsed.parts
+            or "\\" in path or any(ord(char) < 32 for char in path)
+            or parsed.suffix not in {".yml", ".yaml"}
+        ):
+            raise RuntimeError("compose config chain contains an unsafe absolute path")
+    return paths
+
+
+def _compose_command(plan: Mapping[str, Any]) -> str:
+    chain = plan.get("compose_chain")
+    if chain is None:
+        return f"compose -f {shlex.quote(Path(str(plan['compose_path'])).name)}"
+    paths = _compose_paths([str(item["path"]) for item in chain])
+    return "compose " + " ".join(f"-f {shlex.quote(path)}" for path in paths)
+
+
+def _read_compose_descriptor(
+    values: dict[str, str], path: str,
+    *, run_ssh: Callable[..., subprocess.CompletedProcess[str]] | None = None,
+) -> dict[str, Any]:
+    quoted = shlex.quote(path)
+    command = (
+        f"test -f {quoted} && test ! -L {quoted} && "
+        f"stat -c '%s' -- {quoted} && sha256sum -- {quoted}"
+    )
+    result = (run_ssh or _ssh)(values, command, timeout=120)
+    lines = result.stdout.strip().splitlines()
+    if result.returncode != 0 or len(lines) != 2 or not lines[0].isdigit() or int(lines[0]) <= 0:
+        raise RuntimeError("compose config file readback is incomplete")
+    digest = lines[1].split()[0] if lines[1].split() else ""
+    if not re.fullmatch(r"[0-9a-f]{64}", digest):
+        raise RuntimeError("compose config file hash is invalid")
+    return {"path": path, "bytes": int(lines[0]), "sha256": digest}
+
+
+def _capture_compose_chain(
+    values: dict[str, str], plan: Mapping[str, Any], services: Mapping[str, Mapping[str, Any]],
+    *, run_ssh: Callable[..., subprocess.CompletedProcess[str]] | None = None,
+) -> list[dict[str, Any]]:
+    observed: list[list[str]] = []
+    for service in _MANAGED_PRODUCTION_SERVICES:
+        item = services[service]
+        if item.get("compose_working_dir") != str(plan["server_dir"]).rstrip("/"):
+            raise RuntimeError("compose working directory does not match the production target")
+        observed.append(_compose_paths(str(item.get("compose_config_files") or "").split(",")))
+    if any(paths != observed[0] for paths in observed[1:]) or observed[0][0] != plan["compose_path"]:
+        raise RuntimeError("managed services do not share the exact ordered compose config chain")
+    return [_read_compose_descriptor(values, path, run_ssh=run_ssh) for path in observed[0]]
+
+
+def _verify_compose_chain(
+    values: dict[str, str], chain: list[dict[str, Any]],
+    *, run_ssh: Callable[..., subprocess.CompletedProcess[str]] | None = None,
+) -> None:
+    for item in chain:
+        actual = _read_compose_descriptor(values, item["path"], run_ssh=run_ssh)
+        if actual != {key: item[key] for key in ("path", "bytes", "sha256")}:
+            raise RuntimeError("compose config file changed after preflight")
+
+
+def _candidate_compose_override(image: str, binding: Mapping[str, Any]) -> str:
+    identity = {
+        "COSTFLOW_IMAGE_SOURCE_COMMIT": _clean_git_oid(binding.get("commit"), field="candidate commit"),
+        "COSTFLOW_IMAGE_SOURCE_TREE": _clean_git_oid(binding.get("tree"), field="candidate tree"),
+        "COSTFLOW_IMAGE_SOURCE_ARCHIVE_SHA256": _clean_sha256(binding.get("source_archive_sha256"), field="candidate source archive"),
+    }
+    lines = ["services:"]
+    for service in _MANAGED_PRODUCTION_SERVICES:
+        lines.extend([f"  {service}:", f'    image: "{image}"', "    environment:"])
+        lines.extend(f'      {key}: "{value}"' for key, value in identity.items())
+        lines.extend([
+            "    logging:", "      driver: json-file",
+            '      options: {max-size: "10m", max-file: "3"}',
+        ])
+    return "\n".join(lines) + "\n"
 
 
 def _required_apply_value(value: object, *, option: str) -> str:
@@ -1158,25 +1560,143 @@ def _validate_apply_rollback_inputs(
     operator_identity: object,
     public_8443_reopen_evidence: Path | None,
     rollback_evidence_out: Path | None,
+    release_version: str = "2.2.2",
+    provider_firewall_snapshot: Path | None = None,
+    expected_provider_firewall_snapshot_sha256: str = "",
+    expected_public_ip: str = "",
+    now: datetime | None = None,
 ) -> tuple[str, str, Path, Path, dict[str, Any]]:
     run_id = _required_apply_value(cutover_run_id, option="--cutover-run-id")
     operator = _required_apply_value(operator_identity, option="--operator-identity")
-    if public_8443_reopen_evidence is None:
+    if release_version == "2.2.6":
+        if public_8443_reopen_evidence is not None:
+            raise ValueError("2.2.6 provider firewall snapshot cannot use public 8443 reopen evidence")
+        if provider_firewall_snapshot is None:
+            raise SystemExit("--provider-firewall-snapshot is required for release 2.2.6")
+        reopen_path = provider_firewall_snapshot.expanduser().resolve()
+    elif provider_firewall_snapshot is not None or expected_provider_firewall_snapshot_sha256:
+        raise ValueError("provider firewall snapshot is only supported for release 2.2.6")
+    elif public_8443_reopen_evidence is None:
         raise SystemExit("--public-8443-reopen-evidence is required with --apply")
-    reopen_path = public_8443_reopen_evidence.expanduser().resolve()
+    else:
+        reopen_path = public_8443_reopen_evidence.expanduser().resolve()
     if rollback_evidence_out is None:
         raise SystemExit("--rollback-evidence-out is required with --apply")
     rollback_path = rollback_evidence_out.expanduser().resolve()
     if rollback_path.exists():
         raise ValueError(f"refusing to overwrite immutable rollback evidence: {rollback_path}")
-    reopen = _load_public_reopen_evidence(reopen_path)
+    reopen = (
+        _load_provider_firewall_snapshot(
+            reopen_path,
+            expected_sha256=expected_provider_firewall_snapshot_sha256,
+            expected_public_ip=expected_public_ip,
+            now=now or datetime.now(UTC),
+        )
+        if release_version == "2.2.6"
+        else _load_public_reopen_evidence(reopen_path)
+    )
     return run_id, operator, reopen_path, rollback_path, reopen
+
+
+def _load_provider_firewall_snapshot(
+    path: Path, *, expected_sha256: str, expected_public_ip: str, now: datetime
+) -> dict[str, Any]:
+    approved_hash = _clean_sha256(expected_sha256, field="provider firewall snapshot")
+    resolved = path.resolve()
+    try:
+        raw = resolved.read_bytes()
+        payload = json.loads(raw.decode("utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        raise ValueError("provider firewall snapshot is unreadable") from exc
+    digest = hashlib.sha256(raw).hexdigest()
+    if digest != approved_hash:
+        raise ValueError("provider firewall snapshot SHA-256 does not match approval")
+    if (
+        not isinstance(payload, dict)
+        or payload.get("schema") != PROVIDER_FIREWALL_SNAPSHOT_SCHEMA
+        or payload.get("provider") != "tencent-cloud"
+        or payload.get("mode") not in {"console_read_only", "provider_read_only"}
+        or not str(payload.get("instance_id") or "").strip()
+        or not str(payload.get("region") or "").strip()
+        or not expected_public_ip
+        or payload.get("public_ip") != expected_public_ip
+    ):
+        raise ValueError("provider firewall snapshot identity or production target is invalid")
+    try:
+        ipaddress.ip_address(expected_public_ip)
+        captured = datetime.fromisoformat(str(payload.get("captured_at") or "").replace("Z", "+00:00"))
+    except ValueError as exc:
+        raise ValueError("provider firewall snapshot target or timestamp is invalid") from exc
+    if captured.tzinfo is None or now.tzinfo is None:
+        raise ValueError("provider firewall snapshot timestamp must include a timezone")
+    if not -timedelta(minutes=1) <= now - captured <= timedelta(minutes=10):
+        raise ValueError("provider firewall snapshot is stale or from the future")
+    if payload["mode"] == "console_read_only":
+        source = urllib.parse.urlparse(str(payload.get("source_url") or ""))
+        if (
+            source.scheme != "https"
+            or source.netloc != "console.cloud.tencent.com"
+            or source.path != "/lighthouse/instance/detail"
+            or not source.query
+            or urllib.parse.parse_qs(source.query).get("id") != [payload["instance_id"]]
+        ):
+            raise ValueError("provider firewall snapshot console source URL is invalid")
+    raw_rules = payload.get("rules")
+    if (
+        not isinstance(raw_rules, list)
+        or not raw_rules
+        or type(payload.get("rule_count")) is not int
+        or payload["rule_count"] != len(raw_rules)
+    ):
+        raise ValueError("provider firewall snapshot rule count is incomplete")
+    rules: list[dict[str, str]] = []
+    for raw_rule in raw_rules:
+        if not isinstance(raw_rule, dict) or set(raw_rule) != {
+            "protocol", "port", "cidr", "action", "description"
+        }:
+            raise ValueError("provider firewall snapshot rule fields are incomplete")
+        rule = {
+            name: str(value) if name == "description" else str(value).strip()
+            for name, value in raw_rule.items()
+        }
+        rule["protocol"] = rule["protocol"].upper()
+        rule["action"] = rule["action"].upper()
+        rule["port"] = rule["port"].upper()
+        if rule["protocol"] not in {"TCP", "UDP", "ICMP", "ICMPV6", "ALL"} or rule["action"] not in {"ACCEPT", "DROP"}:
+            raise ValueError("provider firewall snapshot protocol or action is invalid")
+        try:
+            rule["cidr"] = str(ipaddress.ip_network(rule["cidr"], strict=False))
+        except ValueError as exc:
+            raise ValueError("provider firewall snapshot rule CIDR is invalid") from exc
+        includes_8443 = rule["port"] in {"ALL", "*"}
+        if not includes_8443:
+            for interval in rule["port"].split(","):
+                match = re.fullmatch(r"\s*(\d+)(?:\s*-\s*(\d+))?\s*", interval)
+                if match is None:
+                    raise ValueError("provider firewall snapshot port expression is invalid")
+                first = int(match[1])
+                last = int(match[2] or match[1])
+                if not 1 <= first <= last <= 65535:
+                    raise ValueError("provider firewall snapshot port range is invalid")
+                includes_8443 = includes_8443 or first <= 8443 <= last
+        if rule["action"] == "ACCEPT" and rule["protocol"] in {"TCP", "ALL"} and includes_8443:
+            raise ValueError("provider firewall snapshot still allows public TCP 8443")
+        rules.append(rule)
+    return {
+        **payload,
+        "path": str(resolved),
+        "bytes": len(raw),
+        "sha256": digest,
+        "rules": rules,
+        "firewall_unchanged": True,
+    }
 
 
 def _load_production_prewrite_backup(
     path: Path | None,
     *,
     expected_binding: Mapping[str, Any],
+    expected_release_version: str = "2.2.2",
 ) -> dict[str, Any]:
     if path is None:
         raise SystemExit("--production-backup-evidence is required with --apply")
@@ -1187,11 +1707,42 @@ def _load_production_prewrite_backup(
         raise ValueError("production pre-write backup evidence is unreadable") from exc
     if not isinstance(payload, dict):
         raise ValueError("production pre-write backup evidence must be an object")
-    binding = _normalized_release_binding(
-        payload.get("binding"),
-        label="production pre-write backup binding",
-        require_archive_file=True,
-    )
+    release_version = str(expected_release_version or "").strip()
+    if release_version == "2.2.2":
+        binding = _normalized_release_binding(
+            payload.get("binding"),
+            label="production pre-write backup binding",
+            require_archive_file=True,
+        )
+    elif release_version == "2.2.6":
+        raw_binding = payload.get("binding")
+        if not isinstance(raw_binding, dict) or set(raw_binding) != {
+            "commit",
+            "tree",
+            "source_archive_path",
+            "source_archive_sha256",
+        }:
+            raise ValueError("production pre-write backup successor binding is incomplete")
+        archive = Path(str(raw_binding.get("source_archive_path") or "")).resolve()
+        binding = {
+            "commit": _clean_git_oid(
+                raw_binding.get("commit"),
+                field="production pre-write backup binding commit",
+            ),
+            "tree": _clean_git_oid(
+                raw_binding.get("tree"),
+                field="production pre-write backup binding tree",
+            ),
+            "source_archive_path": str(archive),
+            "source_archive_sha256": _clean_sha256(
+                raw_binding.get("source_archive_sha256"),
+                field="production pre-write backup binding source archive",
+            ),
+        }
+        if not archive.is_file() or _sha256_file(archive) != binding["source_archive_sha256"]:
+            raise ValueError("production pre-write backup successor source archive changed")
+    else:
+        raise ValueError("production pre-write backup release version is unsupported")
     if binding != dict(expected_binding):
         raise ValueError("production pre-write backup release binding mismatch")
     backups = payload.get("backups")
@@ -1242,7 +1793,7 @@ def _load_production_prewrite_backup(
         raise ValueError("production pre-write backup captured_at is invalid") from exc
     if (
         payload.get("schema") != PRODUCTION_PREWRITE_BACKUP_SCHEMA
-        or payload.get("release_version") != "2.2.2"
+        or payload.get("release_version") != release_version
         or payload.get("ready") is not True
         or captured_at.tzinfo is None
     ):
@@ -1271,6 +1822,9 @@ def _preserve_remote_rollback_bundle(
     compose_backup = f"{root}/compose.before"
     kong_backup = f"{root}/kong.before"
     protected_paths = [source_archive, env_backup, compose_backup, kong_backup]
+    protected_paths.extend(
+        f"{root}/compose-{index}.before" for index in range(1, len(plan.get("compose_chain", [])))
+    )
     ensure_absent = " && ".join(f"test ! -e {shlex.quote(path)}" for path in protected_paths)
     archive_command = (
         "set -eu; umask 077; "
@@ -1293,6 +1847,15 @@ def _preserve_remote_rollback_bundle(
     _copy_remote_file(values, str(plan["env_path"]), env_backup)
     _copy_remote_file(values, str(plan["compose_path"]), compose_backup)
     _copy_remote_file(values, str(plan["kong_path"]), kong_backup)
+    compose_chain: list[dict[str, Any]] = []
+    for index, item in enumerate(plan.get("compose_chain", [])):
+        backup = compose_backup if index == 0 else f"{root}/compose-{index}.before"
+        if index:
+            _copy_remote_file(values, item["path"], backup)
+        copied = _read_compose_descriptor(values, backup)
+        if copied["sha256"] != item["sha256"] or copied["bytes"] != item["bytes"]:
+            raise RuntimeError("preserved compose config does not match its preflight hash")
+        compose_chain.append({**item, "backup_path": backup})
     return {
         "root": root,
         "source_archive": source_archive,
@@ -1301,6 +1864,7 @@ def _preserve_remote_rollback_bundle(
         "compose_backup": compose_backup,
         "kong_backup": kong_backup,
         "timestamp": timestamp,
+        **({"compose_chain": compose_chain} if compose_chain else {}),
     }
 
 
@@ -1312,8 +1876,11 @@ def _rollback_payload(
     reopen: dict[str, Any],
     preserved: dict[str, Any],
     rollback_business_image_id: str,
+    release_version: str = "2.2.2",
     generated_at: datetime,
 ) -> dict[str, Any]:
+    if release_version not in {"2.2.2", "2.2.6"}:
+        raise ValueError("rollback release version is unsupported")
     server_dir = str(plan["server_dir"]).rstrip("/")
     source_archive = str(preserved["source_archive"])
     source_sha256 = str(preserved["source_sha256"])
@@ -1363,9 +1930,17 @@ def _rollback_payload(
         f'test "$(sha256sum {shlex.quote(trusted_proxy_overlay)} | '
         f"awk '{{print $1}}')\" = {shlex.quote(trusted_proxy_overlay_sha256)}"
     )
-    compose_file = Path(str(plan["compose_path"])).name
+    if preserved.get("compose_chain"):
+        chain_restores = []
+        for item in preserved["compose_chain"]:
+            backup = shlex.quote(item["backup_path"])
+            chain_restores.append(
+                f"test \"$(sha256sum {backup} | awk '{{print $1}}')\" = {shlex.quote(item['sha256'])}; "
+                f"cp {backup} {shlex.quote(item['path'])}"
+            )
+        restore_remote_shell += "; " + "; ".join(chain_restores)
     rollback_compose = (
-        f"compose -f {shlex.quote(compose_file)} -f {shlex.quote(trusted_proxy_overlay)}"
+        f"{_compose_command(plan)} -f {shlex.quote(trusted_proxy_overlay)}"
     )
     proxy_boundary_check = _trusted_proxy_topology_command(rollback_compose)
     restart_remote_shell = " && ".join(
@@ -1386,9 +1961,9 @@ def _rollback_payload(
         )
     )
     migration_contracts = _migration_contracts()
-    return {
+    payload = {
         "schema": ROLLBACK_SCHEMA,
-        "release_version": "2.2.2",
+        "release_version": release_version,
         "generated_at": generated_at.isoformat(),
         "ready": True,
         "cutover_run_id": cutover_run_id,
@@ -1402,6 +1977,7 @@ def _rollback_payload(
             "env": str(preserved["env_backup"]),
             "compose": str(preserved["compose_backup"]),
             "kong": str(preserved["kong_backup"]),
+            **({"compose_chain": preserved["compose_chain"]} if preserved.get("compose_chain") else {}),
         },
         "trusted_proxy_security_overlay": {
             "remote_path": trusted_proxy_overlay,
@@ -1453,10 +2029,23 @@ def _rollback_payload(
                 ".planning/2026-07-07-cloud-deploy-cutover/artifacts/"
                 "phase9_business_api_rollback_smoke.json",
             ],
-            "public_8443_reopen": reopen["operations"]["reopen"],
-            "public_8443_verify_reopened": reopen["operations"]["verify_reopened"],
+            **(
+                {
+                    "public_8443_reopen": reopen["operations"]["reopen"],
+                    "public_8443_verify_reopened": reopen["operations"]["verify_reopened"],
+                }
+                if release_version == "2.2.2"
+                else {}
+            ),
         },
     }
+    if release_version == "2.2.6":
+        payload.pop("public_8443_reopen_evidence")
+        payload["provider_firewall_snapshot"] = reopen
+        payload["firewall_unchanged"] = True
+        payload["commands"].pop("database_cutover_rollback")
+        payload["database_migrations"]["rollback_authority"] = "none: retain existing schema for service-only update"
+    return payload
 
 
 def _write_immutable_json(path: Path, payload: dict[str, Any]) -> None:
@@ -1563,7 +2152,9 @@ def _text_sha256(value: str) -> str:
     return hashlib.sha256(value.encode("utf-8")).hexdigest()
 
 
-def _parse_deployed_services(stdout: str, *, expected_image_id: str) -> dict[str, dict[str, Any]]:
+def _parse_deployed_services(
+    stdout: str, *, expected_image_id: str, require_log_rotation: bool = True
+) -> dict[str, dict[str, Any]]:
     expected = set(_MANAGED_PRODUCTION_SERVICES)
     approved_image = _clean_image_id(expected_image_id, field="expected business image")
     services: dict[str, dict[str, Any]] = {}
@@ -1587,6 +2178,8 @@ def _parse_deployed_services(stdout: str, *, expected_image_id: str) -> dict[str
             raise RuntimeError("container readback has missing or duplicate expected services")
         state = payload.get("State")
         running = bool(state.get("Running")) if isinstance(state, dict) else False
+        if not require_log_rotation:
+            running = isinstance(state, dict) and state.get("Running") is True
         if not running:
             raise RuntimeError(f"deployed service is not running: {service}")
         container_id = str(payload.get("Id") or "").strip()
@@ -1596,7 +2189,7 @@ def _parse_deployed_services(stdout: str, *, expected_image_id: str) -> dict[str
         host_config = payload.get("HostConfig")
         log_config = host_config.get("LogConfig") if isinstance(host_config, dict) else {}
         log_options = log_config.get("Config") if isinstance(log_config, dict) else {}
-        if (
+        if require_log_rotation and (
             not isinstance(log_config, dict)
             or log_config.get("Type") != "json-file"
             or not isinstance(log_options, dict)
@@ -1621,8 +2214,19 @@ def _parse_deployed_services(stdout: str, *, expected_image_id: str) -> dict[str
             "running": True,
             "container_id_sha256": _text_sha256(container_id),
             "image_id": approved_image,
-            "log_rotation": {"driver": "json-file", "max-size": "10m", "max-file": "3"},
+            "log_rotation": {
+                "driver": str(log_config.get("Type") or "") if isinstance(log_config, dict) else "",
+                "max-size": str(log_options.get("max-size") or "") if isinstance(log_options, dict) else "",
+                "max-file": str(log_options.get("max-file") or "") if isinstance(log_options, dict) else "",
+            },
             "trusted_proxy_verified": trusted_proxy_verified,
+            **(
+                {
+                    "compose_config_files": str(labels.get("com.docker.compose.project.config_files") or ""),
+                    "compose_working_dir": str(labels.get("com.docker.compose.project.working_dir") or ""),
+                }
+                if not require_log_rotation else {}
+            ),
         }
     if set(services) != expected:
         raise RuntimeError("container readback did not cover all managed services")
@@ -1685,8 +2289,9 @@ $costflow$;
     return (
         "set -eu; "
         f"printf %s {shlex.quote(encoded)} | base64 -d | "
-        "docker exec -i supabase-db "
-        "psql -X -v ON_ERROR_STOP=1 -U postgres -d postgres"
+        + _docker_cmd(
+            "exec -i supabase-db psql -X -v ON_ERROR_STOP=1 -U postgres -d postgres"
+        )
     )
 
 
@@ -2003,7 +2608,6 @@ def _deploy_restart_readback(
     expected_business_image_id: str,
 ) -> tuple[list[StepResult], dict[str, Any]]:
     server_dir = str(plan["server_dir"]).rstrip("/")
-    compose_file = Path(str(plan["compose_path"])).name
     command_receipts: list[dict[str, Any]] = []
 
     def run_remote(
@@ -2034,7 +2638,7 @@ def _deploy_restart_readback(
             )
         return stdout
 
-    compose_command = f"compose -f {shlex.quote(compose_file)}"
+    compose_command = _compose_command(plan)
     remote_prefix = f"cd {shlex.quote(server_dir)} && "
     services_stdout = run_remote(
         "verify:compose",
@@ -2061,16 +2665,16 @@ def _deploy_restart_readback(
     )
     ledger_stdout = run_remote(
         "migration:ledger-readback",
-        (
-            "docker exec supabase-db psql -X -At -v ON_ERROR_STOP=1 "
+        _docker_cmd(
+            "exec supabase-db psql -X -At -v ON_ERROR_STOP=1 "
             "-U postgres -d postgres -c " + shlex.quote(_migration_ledger_readback_sql())
         ),
         timeout=60,
     )
     schema_stdout = run_remote(
         "migration:schema-readback",
-        (
-            "docker exec supabase-db psql -X -At -v ON_ERROR_STOP=1 "
+        _docker_cmd(
+            "exec supabase-db psql -X -At -v ON_ERROR_STOP=1 "
             "-U postgres -d postgres -c " + shlex.quote(_migration_schema_readback_sql())
         ),
         timeout=60,
@@ -2215,7 +2819,7 @@ def apply_plan(
     *,
     cutover_run_id: str,
     operator_identity: str,
-    public_8443_reopen_evidence: Path,
+    public_8443_reopen_evidence: Path | None = None,
     production_backup_evidence: Path,
     production_deploy_gate: Path,
     expected_production_deploy_gate_sha256: str,
@@ -2226,41 +2830,77 @@ def apply_plan(
     expected_business_rollback_image_id: str,
     rollback_evidence_out: Path,
     release_source_binding: dict[str, Any],
+    release_version: str = "2.2.2",
+    expected_business_current_image_id: str = "",
+    provider_firewall_snapshot: Path | None = None,
+    expected_provider_firewall_snapshot_sha256: str = "",
     generated_at: datetime | None = None,
 ) -> tuple[list[StepResult], dict[str, Any], dict[str, Any]]:
     results: list[StepResult] = []
     env_path = str(plan["env_path"])
     compose_path = str(plan["compose_path"])
     kong_path = str(plan["kong_path"])
+    created_at = generated_at or datetime.now(UTC)
+    if created_at.tzinfo is None:
+        raise ValueError("generated_at must include a timezone")
+    created_at = created_at.astimezone(UTC)
     run_id, operator, _, rollback_path, reopen = _validate_apply_rollback_inputs(
         cutover_run_id=cutover_run_id,
         operator_identity=operator_identity,
         public_8443_reopen_evidence=public_8443_reopen_evidence,
         rollback_evidence_out=rollback_evidence_out,
+        release_version=release_version,
+        provider_firewall_snapshot=provider_firewall_snapshot,
+        expected_provider_firewall_snapshot_sha256=expected_provider_firewall_snapshot_sha256,
+        expected_public_ip=str(values.get("PHASE9_SSH_HOST") or "").strip(),
+        now=created_at,
     )
     production_backup = _load_production_prewrite_backup(
         production_backup_evidence,
         expected_binding=release_source_binding,
+        expected_release_version=release_version,
     )
-    created_at = generated_at or datetime.now(UTC)
-    if created_at.tzinfo is None:
-        raise ValueError("generated_at must include a timezone")
-    created_at = created_at.astimezone(UTC)
+    if release_version == "2.2.6":
+        firewall_backup = production_backup["backups"]["provider_firewall"]
+        backup_path = Path(firewall_backup["reference"]).resolve()
+        if (
+            str(backup_path) != reopen["path"]
+            or firewall_backup["sha256"] != reopen["sha256"]
+            or firewall_backup["bytes"] != reopen["bytes"]
+            or not backup_path.is_file()
+            or _sha256_file(backup_path) != reopen["sha256"]
+            or backup_path.stat().st_size != reopen["bytes"]
+        ):
+            raise ValueError("provider firewall snapshot does not match the prewrite backup descriptor")
     business_image_id = _clean_image_id(expected_business_image_id, field="expected business image")
     rollback_image_id = _clean_image_id(
         expected_business_rollback_image_id,
         field="expected business rollback image",
     )
+    current_image_id = business_image_id
+    if release_version == "2.2.6":
+        current_image_id = _clean_image_id(
+            _required_apply_value(
+                expected_business_current_image_id,
+                option="--expected-business-current-image-id",
+            ),
+            field="expected current business image",
+        )
     storage_gate = load_production_deploy_gate(
         production_deploy_gate,
         expected_sha256=expected_production_deploy_gate_sha256,
         expected_current_image_ids=expected_current_image_ids,
         expected_rollback_image_ids=expected_rollback_image_ids,
-        required_service_images=dict.fromkeys(_MANAGED_PRODUCTION_SERVICES, business_image_id),
+        required_service_images=dict.fromkeys(_MANAGED_PRODUCTION_SERVICES, current_image_id),
         required_rollback_service_images=dict.fromkeys(
             _MANAGED_PRODUCTION_SERVICES, rollback_image_id
         ),
         expected_backup_target_sha256=expected_backup_target_sha256,
+        **(
+            {"expected_candidate_image_ids": {business_image_id}}
+            if release_version == "2.2.6"
+            else {}
+        ),
         now=created_at,
     )
     results.append(
@@ -2270,16 +2910,40 @@ def apply_plan(
             "disk, backup freshness and exact current/rollback images are ready",
         )
     )
+    current_services: dict[str, dict[str, Any]] | None = None
+    if release_version == "2.2.6":
+        current_services = _verify_running_business_services(
+            values, plan, expected_image_id=current_image_id
+        )
+        plan["compose_chain"] = _capture_compose_chain(values, plan, current_services)
+        results.append(
+            _step(
+                "verify:current-business-services",
+                "pass",
+                "all managed running services match the approved pre-deploy current image",
+            )
+        )
     business_image = _verify_prebuilt_business_image(
         values,
         image_reference=_immutable_business_image_reference(values),
         expected_image_id=business_image_id,
+        **(
+            {"release_source_binding": release_source_binding}
+            if release_version == "2.2.6"
+            else {}
+        ),
     )
+    if release_version == "2.2.6":
+        _verify_compose_chain(values, plan["compose_chain"])
     results.append(
         _step(
             "verify:prebuilt-business-image",
             "pass",
-            "immutable image reference resolves to the approved current image",
+            (
+                "immutable candidate image and its source labels match the approved release"
+                if release_version == "2.2.6"
+                else "immutable image reference resolves to the approved current image"
+            ),
         )
     )
     preserved = _preserve_remote_rollback_bundle(
@@ -2293,7 +2957,10 @@ def apply_plan(
         operator_identity=operator,
         reopen=reopen,
         preserved=preserved,
-        rollback_business_image_id=rollback_image_id,
+        rollback_business_image_id=(
+            current_image_id if release_version == "2.2.6" else rollback_image_id
+        ),
+        release_version=release_version,
         generated_at=created_at,
     )
     _write_immutable_json(rollback_path, rollback)
@@ -2327,7 +2994,24 @@ def apply_plan(
             _step("patch:env", "skip", "remote env already contains business_api settings")
         )
 
-    if plan["compose_changed"]:
+    if release_version == "2.2.6":
+        override_text = _candidate_compose_override(business_image_id, release_source_binding)
+        override_path = f"{preserved['root']}/candidate.override.yml"
+        absent = _ssh(values, f"test ! -e {shlex.quote(override_path)}", timeout=60)
+        if absent.returncode != 0:
+            raise RuntimeError("candidate compose override already exists")
+        _upload_text(values, override_text, override_path)
+        override_descriptor = _read_compose_descriptor(values, override_path)
+        if (
+            override_descriptor["sha256"] != _text_sha256(override_text)
+            or override_descriptor["bytes"] != len(override_text.encode("utf-8"))
+        ):
+            raise RuntimeError("candidate compose override readback does not match exact bytes")
+        plan["compose_chain"] = [*plan["compose_chain"], override_descriptor]
+        plan["compose_changed"] = False
+        plan["compose_diff"] = ""
+        results.append(_step("append:candidate-compose", "pass", "hash-bound candidate override appended to the complete live config chain"))
+    elif plan["compose_changed"]:
         _upload_text(values, str(plan["compose_new"]), compose_path)
         results.append(
             _step(
@@ -2360,6 +3044,9 @@ def apply_plan(
         expected_business_image_id=business_image_id,
     )
     deployment_readback["business_image"] = business_image
+    if current_services is not None:
+        deployment_readback["prior_services"] = current_services
+        deployment_readback["compose_chain"] = list(plan["compose_chain"])
     deployment_readback["production_deploy_gate"] = storage_gate
     deployment_readback["production_prewrite_backup"] = production_backup
     results.extend(deploy_steps)
@@ -2368,6 +3055,11 @@ def apply_plan(
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--release-version",
+        choices=("2.2.2", "2.2.6"),
+        default="2.2.2",
+    )
     parser.add_argument("--path", type=Path, default=DEFAULT_ENV_PATH)
     parser.add_argument("--target", choices=("staging", "prod"), default="prod")
     parser.add_argument("--apply", action="store_true")
@@ -2375,6 +3067,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--cutover-run-id", default="")
     parser.add_argument("--operator-identity", default="")
     parser.add_argument("--public-8443-reopen-evidence", type=Path, default=None)
+    parser.add_argument("--provider-firewall-snapshot", type=Path, default=None)
+    parser.add_argument("--expected-provider-firewall-snapshot-sha256", default="")
     parser.add_argument("--production-backup-evidence", type=Path, default=None)
     parser.add_argument("--production-deploy-gate", type=Path, default=None)
     parser.add_argument("--expected-production-deploy-gate-sha256", default="")
@@ -2382,6 +3076,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--expected-current-image-id", action="append", default=[])
     parser.add_argument("--expected-rollback-image-id", action="append", default=[])
     parser.add_argument("--expected-business-image-id", default="")
+    parser.add_argument(
+        "--business-image",
+        default=None,
+        help="Immutable candidate image reference; overrides the env-file value in memory only",
+    )
+    parser.add_argument("--expected-business-current-image-id", default="")
     parser.add_argument("--expected-business-rollback-image-id", default="")
     parser.add_argument("--rollback-evidence-out", type=Path, default=None)
     parser.add_argument("--expected-commit", default="")
@@ -2389,9 +3089,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--source-archive", type=Path, default=None)
     parser.add_argument("--expected-source-archive-sha256", default="")
     parser.add_argument("--business-scenario", type=Path, default=None)
+    parser.add_argument("--signed-build-manifest", type=Path, default=None)
     parser.add_argument("--promote-min-client-floor", action="store_true")
     parser.add_argument("--prepared-manifest", type=Path, default=None)
     parser.add_argument("--feed-promotion-readback", type=Path, default=None)
+    parser.add_argument("--post-promotion-canary", type=Path, default=None)
     parser.add_argument(
         "--business-api-base-url",
         default="https://api.costflowx.com/business-api",
@@ -2400,6 +3102,9 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     values = _parse_env(args.path)
+    if args.business_image is not None:
+        values = {**values, "PHASE9_COSTFLOW_BUSINESS_IMAGE": args.business_image.strip()}
+        _immutable_business_image_reference(values)
     if args.promote_min_client_floor:
         if args.target != "prod":
             raise SystemExit("MIN_CLIENT_VERSION promotion only supports --target prod")
@@ -2415,14 +3120,35 @@ def main(argv: list[str] | None = None) -> int:
                 "MIN_CLIENT_VERSION promotion requires --prepared-manifest "
                 "and --feed-promotion-readback"
             )
-        prepared, feed_receipt = _load_feed_promotion_binding(
-            prepared_manifest_path=args.prepared_manifest,
-            feed_promotion_readback_path=args.feed_promotion_readback,
-        )
+        successor_floor: dict[str, Any] | None = None
+        if args.release_version == "2.2.6":
+            if args.signed_build_manifest is None or args.post_promotion_canary is None:
+                raise SystemExit(
+                    "2.2.6 MIN_CLIENT_VERSION promotion requires "
+                    "--signed-build-manifest and --post-promotion-canary"
+                )
+            successor_floor = _load_product_recovery_floor_chain(
+                signed_build_manifest_path=args.signed_build_manifest,
+                prepared_manifest_path=args.prepared_manifest,
+                feed_promotion_readback_path=args.feed_promotion_readback,
+                post_promotion_canary_path=args.post_promotion_canary,
+            )
+            prepared = successor_floor["prepared"]
+            feed_receipt = successor_floor["feed_receipt"]
+        else:
+            prepared, feed_receipt = _load_feed_promotion_binding(
+                prepared_manifest_path=args.prepared_manifest,
+                feed_promotion_readback_path=args.feed_promotion_readback,
+            )
         if not args.apply:
+            requested_before = "2.2.5" if successor_floor is not None else "2.2.1"
             report = {
-                "schema": "costflow.min_client_floor_plan.v1",
-                "release_version": "2.2.2",
+                "schema": (
+                    "costflow.product_recovery_floor_plan.v1"
+                    if successor_floor is not None
+                    else "costflow.min_client_floor_plan.v1"
+                ),
+                "release_version": args.release_version,
                 "mode": "dry-run",
                 "target": "prod",
                 "production_untouched": True,
@@ -2430,11 +3156,20 @@ def main(argv: list[str] | None = None) -> int:
                 "binding": dict(prepared["binding"]),
                 "feed_readback": dict(feed_receipt["feed_readback"]),
                 "requested": {
-                    "before": "2.2.1",
-                    "after": "2.2.2",
+                    "before": requested_before,
+                    "after": args.release_version,
                     "restart_service": "business_api",
                 },
             }
+            if successor_floor is not None:
+                report.update(
+                    {
+                        "asset_set_sha256": successor_floor["asset_set_sha256"],
+                        "post_promotion_canary": successor_floor[
+                            "canary_descriptor"
+                        ],
+                    }
+                )
             _write_immutable_json(output_path, report)
             print(json.dumps(report, ensure_ascii=False, indent=2))
             return 0
@@ -2491,6 +3226,12 @@ def main(argv: list[str] | None = None) -> int:
             business_api_base_url=args.business_api_base_url,
             production_deploy_gate=promotion_gate,
             expected_business_image_id=promotion_business_image,
+            target_version=args.release_version,
+            expected_current_version=(
+                "2.2.5" if args.release_version == "2.2.6" else "2.2.1"
+            ),
+            signed_build_manifest_path=args.signed_build_manifest,
+            post_promotion_canary_path=args.post_promotion_canary,
         )
         _write_immutable_json(output_path, report)
         print(json.dumps(report, ensure_ascii=False, indent=2))
@@ -2501,6 +3242,7 @@ def main(argv: list[str] | None = None) -> int:
     expected_current_image_ids: set[str] = set()
     expected_rollback_image_ids: set[str] = set()
     expected_business_image_id = ""
+    expected_business_current_image_id = ""
     expected_business_rollback_image_id = ""
     if args.apply:
         if args.target != "prod":
@@ -2514,7 +3256,7 @@ def main(argv: list[str] | None = None) -> int:
         operator_identity = args.operator_identity or values.get("PHASE9_OPERATOR_IDENTITY", "")
         raw_reopen = args.public_8443_reopen_evidence or (
             Path(values["PHASE9_PUBLIC_8443_REOPEN_EVIDENCE"])
-            if values.get("PHASE9_PUBLIC_8443_REOPEN_EVIDENCE")
+            if args.release_version == "2.2.2" and values.get("PHASE9_PUBLIC_8443_REOPEN_EVIDENCE")
             else None
         )
         raw_rollback = args.rollback_evidence_out or (
@@ -2527,6 +3269,10 @@ def main(argv: list[str] | None = None) -> int:
             operator_identity=operator_identity,
             public_8443_reopen_evidence=raw_reopen,
             rollback_evidence_out=raw_rollback,
+            release_version=args.release_version,
+            provider_firewall_snapshot=args.provider_firewall_snapshot,
+            expected_provider_firewall_snapshot_sha256=args.expected_provider_firewall_snapshot_sha256,
+            expected_public_ip=str(values.get("PHASE9_SSH_HOST") or "").strip(),
         )
         if args.json_out and args.json_out.expanduser().resolve() == rollback_binding[3]:
             raise ValueError("--json-out and --rollback-evidence-out must be different files")
@@ -2552,22 +3298,38 @@ def main(argv: list[str] | None = None) -> int:
             ),
             field="expected business rollback image",
         )
-        release_source_binding = _validate_release_source_binding(
-            expected_commit=_required_apply_value(
-                args.expected_commit,
-                option="--expected-commit",
-            ),
-            expected_tree=_required_apply_value(
-                args.expected_tree,
-                option="--expected-tree",
-            ),
-            source_archive=args.source_archive,
-            expected_source_archive_sha256=_required_apply_value(
-                args.expected_source_archive_sha256,
-                option="--expected-source-archive-sha256",
-            ),
-            business_scenario=args.business_scenario,
-        )
+        product_recovery: dict[str, Any] | None = None
+        if args.release_version == "2.2.6":
+            expected_business_current_image_id = _clean_image_id(
+                _required_apply_value(
+                    args.expected_business_current_image_id,
+                    option="--expected-business-current-image-id",
+                ),
+                field="expected current business image",
+            )
+            if args.signed_build_manifest is None:
+                raise SystemExit("--signed-build-manifest is required for release 2.2.6")
+            product_recovery = _load_product_recovery_signed_build(
+                args.signed_build_manifest
+            )
+            release_source_binding = dict(product_recovery["binding"])
+        else:
+            release_source_binding = _validate_release_source_binding(
+                expected_commit=_required_apply_value(
+                    args.expected_commit,
+                    option="--expected-commit",
+                ),
+                expected_tree=_required_apply_value(
+                    args.expected_tree,
+                    option="--expected-tree",
+                ),
+                source_archive=args.source_archive,
+                expected_source_archive_sha256=_required_apply_value(
+                    args.expected_source_archive_sha256,
+                    option="--expected-source-archive-sha256",
+                ),
+                business_scenario=args.business_scenario,
+            )
         _ensure_apply_inputs(values, target=args.target)
         plan = build_plan(values, target=args.target)
         steps: list[StepResult] = [
@@ -2587,6 +3349,7 @@ def main(argv: list[str] | None = None) -> int:
             ),
         ]
     else:
+        product_recovery = None
         plan = build_offline_plan(values, target=args.target)
         steps = [
             _step(
@@ -2607,7 +3370,7 @@ def main(argv: list[str] | None = None) -> int:
             plan,
             cutover_run_id=run_id,
             operator_identity=operator,
-            public_8443_reopen_evidence=reopen_path,
+            public_8443_reopen_evidence=(reopen_path if args.release_version == "2.2.2" else None),
             production_backup_evidence=args.production_backup_evidence,
             production_deploy_gate=args.production_deploy_gate,
             expected_production_deploy_gate_sha256=_required_apply_value(
@@ -2624,6 +3387,16 @@ def main(argv: list[str] | None = None) -> int:
             expected_business_rollback_image_id=expected_business_rollback_image_id,
             rollback_evidence_out=rollback_path,
             release_source_binding=release_source_binding,
+            release_version=args.release_version,
+            **(
+                {
+                    "expected_business_current_image_id": expected_business_current_image_id,
+                    "provider_firewall_snapshot": args.provider_firewall_snapshot,
+                    "expected_provider_firewall_snapshot_sha256": args.expected_provider_firewall_snapshot_sha256,
+                }
+                if args.release_version == "2.2.6"
+                else {}
+            ),
         )
         steps.extend(applied_steps)
         rollback_report = {
@@ -2645,37 +3418,53 @@ def main(argv: list[str] | None = None) -> int:
         assert release_source_binding is not None
         assert deployment_readback is not None
         assert rollback_report is not None
-        report = {
-            "schema": RELEASE_EVIDENCE_SCHEMA,
-            "evidence_type": DEPLOYED_SOURCE_EVIDENCE_TYPE,
-            "release_version": "2.2.2",
-            "production_version": "2.2.2",
-            "generated_at": generated_at,
-            "terminal_status": "passed",
-            "ready": True,
-            "mode": "apply",
-            "target": args.target,
-            "binding": release_source_binding,
-            "steps": [asdict(step) for step in steps],
-            "plan": public_plan,
-            "deployment_readback": deployment_readback,
-            "rollback_evidence": rollback_report,
-            "production_prewrite_backup": deployment_readback["production_prewrite_backup"],
-            "artifacts": [
-                {
-                    "label": "production_prewrite_backup",
-                    "path": deployment_readback["production_prewrite_backup"]["path"],
-                    "size": deployment_readback["production_prewrite_backup"]["size"],
-                    "sha256": deployment_readback["production_prewrite_backup"]["sha256"],
-                },
-                {
-                    "label": "deployment_rollback",
-                    "path": rollback_report["path"],
-                    "size": Path(rollback_report["path"]).stat().st_size,
-                    "sha256": rollback_report["sha256"],
-                },
-            ],
-        }
+        if args.release_version == "2.2.6":
+            assert product_recovery is not None
+            report = _product_recovery_deploy_report(
+                generated_at=generated_at,
+                binding=release_source_binding,
+                asset_set_sha256=product_recovery["asset_set_sha256"],
+                signed_build=product_recovery["signed_build"],
+                target=args.target,
+                steps=steps,
+                plan=public_plan,
+                deployment_readback=deployment_readback,
+                rollback_report=rollback_report,
+            )
+        else:
+            report = {
+                "schema": RELEASE_EVIDENCE_SCHEMA,
+                "evidence_type": DEPLOYED_SOURCE_EVIDENCE_TYPE,
+                "release_version": "2.2.2",
+                "production_version": "2.2.2",
+                "generated_at": generated_at,
+                "terminal_status": "passed",
+                "ready": True,
+                "mode": "apply",
+                "target": args.target,
+                "binding": release_source_binding,
+                "steps": [asdict(step) for step in steps],
+                "plan": public_plan,
+                "deployment_readback": deployment_readback,
+                "rollback_evidence": rollback_report,
+                "production_prewrite_backup": deployment_readback[
+                    "production_prewrite_backup"
+                ],
+                "artifacts": [
+                    {
+                        "label": "production_prewrite_backup",
+                        "path": deployment_readback["production_prewrite_backup"]["path"],
+                        "size": deployment_readback["production_prewrite_backup"]["size"],
+                        "sha256": deployment_readback["production_prewrite_backup"]["sha256"],
+                    },
+                    {
+                        "label": "deployment_rollback",
+                        "path": rollback_report["path"],
+                        "size": Path(rollback_report["path"]).stat().st_size,
+                        "sha256": rollback_report["sha256"],
+                    },
+                ],
+            }
     else:
         report = {
             "schema": DEPLOY_PLAN_SCHEMA,

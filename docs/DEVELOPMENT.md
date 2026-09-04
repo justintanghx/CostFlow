@@ -84,11 +84,11 @@ automatically; if identity differs, stop and report it instead of guessing.
 Legacy `_costflow_records`, `all_records`, `SplitEngine`, presenter caches and
 SQLite DAOs remain migration/test surfaces only. They are not reachable as
 shared-business read, write, calculation or fallback authority in the shipping
-2.2.3 cloud runtime.
+2.2.6 cloud runtime.
 ---
 ## 1. What CostFlow is
 CostFlow is a Windows desktop application (PyQt6) for construction cost and
-payment analysis. In 2.2.3, PostgreSQL is the only shared-business authority.
+payment analysis. In 2.2.6, PostgreSQL is the only shared-business authority.
 Speed Lark, Payment Lark and Ramp artifacts are uploaded through the Business
 API, parsed on the server, persisted as authoritative source rows, processed by
 server jobs and published as complete revision/hash-bound snapshots for all
@@ -101,10 +101,14 @@ splits, contract attribution or financial projections locally.
   PostgreSQL for shared business data. SQLite may contain only allowlisted
   device-private state and is never a shared-business fallback.
 - Entry point: `python CostFlow.py` (thin launcher) or `python -m costflow`.
-The active 2.2.3 product-recovery authority is
-[`COSTFLOW_2_2_3_PRODUCT_RECOVERY_PLAN.md`](plans/COSTFLOW_2_2_3_PRODUCT_RECOVERY_PLAN.md).
-The 2.2.2 plan and its receipts are immutable release history, not a current
-Gate, action inventory, or future execution authority.
+The active 2.2.6 candidate release authority is the exact-H retained Gate, the
+certificate-store-only signed local Build manifest, and the independently
+authorized receipts validated by `scripts/release_226_tail.py`. The public
+v2.2.5 tag, versioned assets and captured feed/release evidence are immutable
+release history and cannot be overwritten or relabelled as 2.2.6 evidence. The
+live feed may advance only after the new versioned assets pass remote readback.
+The 2.2.2 and 2.2.3 plans and their receipts likewise remain historical, not a
+current Gate, action inventory, or future execution authority.
 The `docs/ui_redesign/` documents define its field, PostgreSQL, formula,
 permission, report and source-version contracts; their old phase breakdown is
 historical and cannot replace the master Phase 0–9 plan.
@@ -2427,7 +2431,7 @@ Historical migration/sync coverage retained for regression only:
 
 `check.ps1` is the single retained product quality Gate. Development uses
 focused tests and touched-file checks; the complete Gate runs once after the
-2.2.3 candidate version, documentation, and release entry are frozen. It runs
+2.2.6 candidate version, documentation, and release entry are frozen. It runs
 compile/import validation, active pytest lanes, serial Qt/TLS coverage, a
 required disposable-PostgreSQL lane in release qualification, Ruff, generated
 documentation validation, JUnit, and a real exit code. Retired 2.2.2 formal
@@ -2438,10 +2442,25 @@ The 2.2.3+ `release.ps1 -ReleasePhase Build` branch accepts only an exact-H GREE
 `costflow.quality_gate.v2`, a frozen source archive, a new repository-external
 workspace, the independently hash-bound previous-release full-package delta
 baseline, and a CurrentUser certificate thumbprint. It removes inherited
-PFX-password state, creates signed local bytes only, verifies every asset hash
-and signer, and writes one componentized build manifest. Upload, feed
+file-based signing-secret state, creates signed local bytes only, verifies every
+asset hash and signer, and writes one componentized build manifest. Upload, feed
 publication, minimum-version promotion, main/tag, and GitHub Release are later
 explicitly authorized transactions; a build never performs them implicitly.
+The GitHub finalizer preflights repository release immutability before any
+remote write. It creates or resumes an exact draft, uploads without clobber,
+checks the complete draft asset set, and only then publishes and verifies the
+immutable release. It never enables the repository setting implicitly.
+For 2.2.6 those later transactions are controlled by
+`scripts/release_226_tail.py`: it validates the exact-H signed build, deploy,
+smoke, pre-promotion 2.2.5 feed baseline, post-promotion 2.2.5-to-2.2.6 update
+canary, and finalization readbacks; defaults promotion to dry-run; requires the
+conditional `scripts/release_226_cos.py` adapter for real COS writes; and
+publishes only explicitly named assets with `releases.win.json` last. It never
+clears business data, recursively uploads a directory, or reuses the immutable
+v2.2.5 tag/versioned assets/captured feed evidence as current proof. Any
+non-Build 2.2.3+ invocation of `release.ps1` fails closed and points the operator
+to that independent tail; the frozen 2.2.2 phase implementation remains
+historical compatibility code.
 
 ```bash
 # install
@@ -2613,8 +2632,10 @@ for navigation. In short:
 3. Run `python scripts/gen_docs.py` (updates §8 and [`SYMBOLS.md`](SYMBOLS.md))
    after the final `costflow/` shape is stable, and update narrative sections
    when [`AGENTS.md` §4](../AGENTS.md#4-documentation-and-quality-gate) applies.
-4. Run `powershell -File scripts/check.ps1`; if it fails, fix and re-run until
-   green.
+4. During development, repair failures with focused checks. After freezing an
+   exact-H candidate, run `powershell -File scripts/check.ps1` once; a RED Gate
+   blocks that candidate, and a repaired commit is qualified as a new identity
+   rather than re-running the failed candidate in place.
 5. Report what changed, tests, documentation impact, exact Git identity, and
    remaining debt as required by [`AGENTS.md` §7](../AGENTS.md#7-completion-report).
 For cleanup, backup authority, server storage, or machine replacement, also

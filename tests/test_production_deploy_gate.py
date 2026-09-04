@@ -20,6 +20,7 @@ from production_deploy_gate import (  # noqa: E402
 NOW = datetime(2026, 9, 2, 8, 0, tzinfo=UTC)
 CURRENT = "sha256:" + "a" * 64
 ROLLBACK = "sha256:" + "b" * 64
+CANDIDATE = "sha256:" + "c" * 64
 BACKUP_TARGET = "9" * 64
 
 
@@ -79,6 +80,65 @@ def test_gate_accepts_fresh_exact_disk_backup_and_image_evidence() -> None:
 
     assert result["ready"] is True
     assert result["images"]["installed"] == [CURRENT, ROLLBACK]
+
+
+def test_gate_accepts_separate_current_rollback_and_approved_candidate() -> None:
+    payload = _payload()
+    payload["images"]["candidate"] = [CANDIDATE]
+    payload["images"]["installed"].append(CANDIDATE)
+
+    result = validate_production_deploy_gate(
+        payload,
+        expected_current_image_ids=[CURRENT],
+        expected_rollback_image_ids=[ROLLBACK],
+        expected_candidate_image_ids=[CANDIDATE],
+        required_service_images={"business_api": CURRENT},
+        required_rollback_service_images={"business_api": ROLLBACK},
+        expected_backup_target_sha256=BACKUP_TARGET,
+        now=NOW,
+    )
+
+    assert result["images"] == {
+        "current": [CURRENT],
+        "rollback": [ROLLBACK],
+        "candidate": [CANDIDATE],
+        "installed": [CURRENT, ROLLBACK, CANDIDATE],
+    }
+
+
+@pytest.mark.parametrize(
+    "case", ["unapproved", "overlap-current", "overlap-rollback", "missing", "extra", "absent"]
+)
+def test_gate_rejects_nonexact_or_overlapping_candidate_sets(case: str) -> None:
+    payload = _payload()
+    payload["images"]["candidate"] = [CANDIDATE]
+    payload["images"]["installed"].append(CANDIDATE)
+    expected_candidates = [CANDIDATE]
+    if case == "unapproved":
+        expected_candidates = []
+    elif case in {"overlap-current", "overlap-rollback"}:
+        candidate = CURRENT if case == "overlap-current" else ROLLBACK
+        payload["images"]["candidate"] = [candidate]
+        payload["images"]["installed"] = [CURRENT, ROLLBACK]
+        expected_candidates = [candidate]
+    elif case == "missing":
+        payload["images"]["installed"].remove(CANDIDATE)
+    elif case == "extra":
+        payload["images"]["installed"].append("sha256:" + "d" * 64)
+    elif case == "absent":
+        payload["images"].pop("candidate")
+
+    with pytest.raises(ValueError):
+        validate_production_deploy_gate(
+            payload,
+            expected_current_image_ids=[CURRENT],
+            expected_rollback_image_ids=[ROLLBACK],
+            expected_candidate_image_ids=expected_candidates,
+            required_service_images={"business_api": CURRENT},
+            required_rollback_service_images={"business_api": ROLLBACK},
+            expected_backup_target_sha256=BACKUP_TARGET,
+            now=NOW,
+        )
 
 
 def test_gate_accepts_verified_provider_backup_record_without_dump_hash() -> None:

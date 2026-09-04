@@ -1,7 +1,9 @@
-# 打包成 EXE + 发布前清空 + 自动更新（CostFlow_X 发布手册）
+# CostFlow_X 2.2.6 Windows 构建与发布手册
 
-> 目标：把程序打包成 Windows EXE，用户双击即用；发布前清空云端+本地数据，发布后从空开始第一次录入；
-> 以后只增量换代码、不重下整包。本手册同时记录哪些已就绪、哪些需在你这台机器跑/验证。
+> 当前发布顺序固定为：冻结提交与版本 → 执行一次 retained Gate → 从 Windows 本地证书库签名并只生成
+> 本地产物 → 部署/smoke → 固定发布前 feed 基线 → 独立 release tail 按 feed-last 发布 → 真实更新 canary →
+> 提高最低版本 → main/tag/GitHub readback → final/terminal。
+> 发布不清空云端或本地业务数据，也不覆盖任何既有版本的标签、版本化资产或已保存的 feed/release 证据。
 
 ## 0. 已就绪（代码层，已合入分支）
 - **依赖自检跳过冻结态** `bootstrap.install_requirements()`：EXE 里不再 pip 安装（`sys.frozen` 守卫）。
@@ -75,68 +77,127 @@ python scripts/bundle_ollama.py dist\CostFlow\ollama_runtime
   （安装程序已包含；绿色版要发整个 `dist\CostFlow`）。
 - 模型权重 / Ollama(MIT) 再分发的许可由 owner 把关（团队内部使用）。
 
-## 2. 发布前清空数据（从空开始）
-- **云端**（不可逆；保留登录账号，只清 `public.cloud_*` 数据镜像表）：在 OrcaTerm 整行粘贴
-  `scripts/release_wipe_cloud.sql` 对应的 base64 一行（见交付报告里给的那条）。
-- **本地**：EXE 不打包任何数据库；首次运行在 `%APPDATA%\CostFlow` 自建空库。你**自己机器**上若有旧
-  `%APPDATA%\CostFlow`（开发期遗留），发布前删掉该文件夹即可真正从空开始。
+## 2. 发布前数据保护（禁止清空）
 
-## 3. 自动增量更新 —— ✅ 客户端已接完，差服务器放包
-**客户端已全做完**（`updater.py` 纯逻辑 + `update_apply.py` 副作用层 + `update_checker.UpdateDownloadWorker`
-+ 主窗「发现新版→是否立即更新」弹窗 + 工具菜单「检查更新…」+ 旧版只读）：
-- 一键更新流程：下载更新包 zip → 校验 sha256 → 解压 → 起 PowerShell 小助手（等本程序退出 → robocopy
-  镜像 `_internal` + 换 `CostFlow.exe` → 重启）。**只换几十 MB 代码**，**不重下 1GB 翻译模型、不碰用户数据**
-  （模型在 `translation_model`、数据在 `%APPDATA%\CostFlow`，都不动）。
+- 发布只替换经过签名和哈希验证的程序资产，不删除或重置 PostgreSQL、用户配置、缓存或本地私有数据。
+- 数据库迁移必须是已提交、可演练、可回读的增量迁移；生产环境不能成为迁移或回滚的第一次真实执行环境。
+- 若发布前需要清理测试夹具，只能处理本次任务明确创建且已核对绝对路径/数据库身份的临时资源；不得把它写入发布流程。
 
-> **★版本号铁律（2026-06-23 根治「更新后还弹更新」）**：`manifest.json` 的 `latest_version`
-> **必须等于** 打包二进制里的 `costflow.__version__`。否则——比如 manifest 写 2.1.3 但包里代码是
-> 2.1.2——用户更新后装好的版本号永远追不上 manifest → 无限弹更新。`make_update_package.py` 现已把
-> 版本号**单一锚定**到 `costflow/__init__.py` 的 `__version__`：**不传版本号就自动用它**；传了就
-> 必须与它一致，否则脚本报错中止。所以**每次发版的唯一动作是先改 `__version__`，再构建、再打包**。
->
-> **★更新后会强制完整重算一次**：客户端检测到 `__version__` 变了（=更新过），首次加载完成后会自动
-> 跑一遍完整重拆+重识别（界面提示「软件已更新，正在按新版本重新计算…」，约 1–2 分钟，一次性）——
-> 确保更新了算法/代码后，显示的数是按新逻辑重算的，不会「只更新不重算→数据还是旧的（错的）」。
+## 3. 2.2.6 自动更新与发布顺序
 
-**每次发版放到你的 COS（轻量对象存储，你当初就为这个买的）——三步**：
+客户端仍通过已验证的 Velopack feed 获取更新，但生成资产、生产部署与 feed 发布是三个独立事务。任何一步
+缺少 exact-H、签名、哈希、备份/回滚或 readback 证据都必须停止，不能用旧版本证据补齐。
+
+### 3.1 冻结候选并执行 retained Gate
+
+先把 `costflow/__init__.py`、`CHANGELOG.md`、发布入口和文档冻结到 2.2.6，提交并推送候选，随后在具备真实
+PostgreSQL 连接的发布环境只执行一次：
+
 ```powershell
-# 0) ★发版前必做两件事:
-#    a) 把 costflow/__init__.py 的 __version__ 改成新版本号(如 2.1.5)——这是唯一的版本来源。
-#    b) ★更新「软件信息」About 窗口(owner 铁律, 别遗忘): 编辑 costflow/about_content.py 的版本演进表
-#       (中文ZH + 英文EN 两处 history + heading 范围); 「当前版本」已显示 V{schema}·{__version__}, semver
-#       随 a) 自动反映, 只有 schema(costflow.db.SCHEMA_VERSION)变了才需补版本演进表新增一行。
-# 1) 重建 EXE(见1.)+打模型(见1.5)+打引擎(见1.5) 后，打更新包(只含代码，几十MB):
-#    版本号不用传(自动取 __version__, 默认从 dist\CostFlow 打到 release_out); --url 填 zip 的 COS 下载地址:
-python scripts/make_update_package.py --url https://<桶名>-<APPID>.cos.<地域>.myqcloud.com/costflow/CostFlow-2.1.3.zip --notes "修了X"
-# → release_out\CostFlow-<__version__>.zip + release_out\manifest.json（latest_version 已=__version__, 含真实 sha256）
-# （注: --url 文件名里的版本号要跟 __version__ 对上, 否则下载 404; 但 latest_version 已自动对齐, 不会再无限弹更新。）
+powershell -File scripts/check.ps1
 ```
-2. **上传到 COS**（二选一）：
-   - **最省事·网页**：腾讯云控制台 → 对象存储 → 选你的桶 → 新建文件夹 `costflow` → 把 `CostFlow-2.1.0.zip`
-     和 `manifest.json` 拖进去 → 选中两个文件设 **“公共读私有写”**（或对象级权限=公有读）。
-   - **一条命令**（需先 `pip install coscmd` 并 `coscmd config` 填好密钥/桶/地域，密钥见下方 CAM）：
-     `coscmd upload -r release_out/ /costflow/`
-3. **让客户端知道地址**（一次）：软件 **工具 → 检查更新…** → 超管首次粘贴 `manifest.json` 的 COS 地址
-   （`https://<桶名>-<APPID>.cos.<地域>.myqcloud.com/costflow/manifest.json`）→ 存下后永久生效；
-   或给所有人预设环境变量 `COSTFLOW_MANIFEST_URL`。之后用户开软件即后台检查、有新版弹「是否立即更新」。
 
-**只给“传更新包”的受限密钥（CAM，不碰代码、几步点选）**：腾讯云控制台 → 访问管理 CAM → 用户 → 新建
-**子用户**（编程访问，得到 SecretId/SecretKey）→ 给它**单独授权**一个自定义策略：只允许对**这一个桶的
-`costflow/*` 路径** `cos:PutObject`/`cos:GetObject`（别给账号全权限）。把这对密钥填进 `coscmd config`。
-> 桶可设“静态网站/公有读”让用户能下载更新包；写入只走这把受限子密钥。
+保留其 `costflow.quality_gate.v2` 回执；回执中的 commit、tree、tracked-clean、PostgreSQL 模式和所有 gating
+section 必须与待构建提交完全一致。`-AllowMissingPostgres` 仅供本地开发，不能作为候选或发布证据。
 
-**★ 一条命令发布（推荐）`scripts/release_to_cos.py`**：一次性 `pip install coscmd` +
-`coscmd config -a <SecretId> -s <SecretKey> -b <桶名-APPID> -r <地域>`（密钥只存本机 `~/.cos.conf`，
-不进库）。之后每次发版：
+### 3.2 从本地证书库生成一次签名资产
+
+当前 Build 只接受 `Cert:\CurrentUser\My` 中含私钥的证书 thumbprint，不读取文件式签名密钥或密码：
+
 ```powershell
-python scripts/release_to_cos.py 2.1.0 --notes "修了X" --rebuild      # 重建+打包+上传 COS
-# 想顺带传安装程序给新用户下载: 加 --with-installer ; 想先本地看不上传: 加 --dry-run
+.\scripts\release.ps1 -Version 2.2.6 -ReleasePhase Build -DryRun -FullSetup `
+  -ReleaseWorkspace <仓库外的新目录> `
+  -SourceArchivePath <exact-H-source-archive> `
+  -DeltaBaselineNupkgPath <CostFlow-2.2.5-full.nupkg> `
+  -PreviousFeedPath <verified-2.2.5-releases.win.json> `
+  -FullGateEvidence <exact-H-quality-gate.json> `
+  -SignerThumbprint <40位证书指纹> `
+  -CaCerPath <CA公钥证书> `
+  -BundleDir <已核验bundles目录>
 ```
-脚本自动: 重建 EXE+模型+引擎 → 打更新包(只含代码) → coscmd 传 COS → 打印 manifest 地址。
-**更新包大小 ≈ 240MB**（含打包的 Python 运行时 + PyQt6/pandas 等第三方库；这些很少变，每次仍全量重传——
-真正“按文件差量只传变动”是更深一层优化，暂未做）；但**不含 1GB 模型 / 不碰用户数据**，比整包/重装小得多。
 
-> 可选：在 manifest 里设 `min_supported_version`，低于它的旧版自动进只读（只能看不能改）。
+`-DryRun` 对 2.2.3+ Build 是强制的无远端写保证，不代表跳过签名或验证。该命令只在新建的仓库外目录
+生成一套资产和 `signed-build-2.2.6.json`；不能重用或覆盖 2.2.5 的文件。若签名证书、2.2.5 full nupkg
+基线、已核验的 2.2.5 公共 feed、source archive、bundles 或 Gate 回执缺失，应在产生发布字节前 fail closed。
+Build 会验证公共 feed 中的 2.2.5 Full 条目与本地 delta 基线为同一字节，保留全部历史条目，并仅为新生成的
+2.2.6 full/delta 包写入内容寻址文件名；旧版本包和旧 feed 证据不被改名或覆盖。
+
+### 3.3 独立 release tail（部署、feed 基线、feed-last、canary、终结）
+
+在任何 main/tag/Release 写入前，`gh auth status` 必须成功，且
+`gh api repos/<owner>/<repo>/immutable-releases` 必须返回 `enabled: true`。
+启用该仓库设置需要独立授权；终结器只检查，不会自动改设置。GitHub 的不可变保护只适用于今后的新发布，
+不追溯改变已有发布，详见 [GitHub 官方说明](https://docs.github.com/en/code-security/how-tos/secure-your-supply-chain/establish-provenance-and-integrity/prevent-release-changes)。
+
+先用独立执行器完成生产等价演练、备份/回滚与磁盘预检，再部署 exact-H 服务镜像并取得 deploy、production
+smoke 回执，并以绕缓存 readback 固定发布前仍为 2.2.5 的 feed 基线。此时尚未发布 2.2.6，因此不能提前
+声称已经完成 2.2.5→2.2.6 更新 canary。`scripts/release_226_tail.py` 是这些回执的控制/验证适配器；真实
+COS 条件写入由 `scripts/release_226_cos.py` 提供，不能把纯验证入口描述成单独一条命令即可完成线上上传。
+
+2.2.6 deploy 使用 `--release-version 2.2.6`。`--business-image` 可传入预载的不可变镜像 ID，
+无需为该非密钥参数改写受保护环境文件；镜像标签不能作为正式输入。
+在任何远端写入前，还须读取镜像内置的 `com.costflow.source.commit`、`com.costflow.source.tree`
+和 `com.costflow.source.archive-sha256` 标签并与 exact-H 来源逐项相等；运行时覆盖环境变量不能代替来源证明。
+`--expected-business-current-image-id` 是部署前线上镜像，`--expected-business-image-id` 是新候选镜像，
+`--expected-business-rollback-image-id` 是原有旧回滚镜像。部署 Gate 的 current/candidate/rollback 三集合
+须分别绑定这三个身份；三个受管服务的现场读回必须与 current 一致。失败恢复应回到部署前 current，
+而非更旧 rollback。部署验收后保留「新 current + 部署前 current 作为 rollback」；提高版本下限时重新
+采集这两个集合的 Gate，不沿用部署前的三集合快照。
+
+这次是服务镜像更新，不是旧版公网入口切换。2.2.6 apply 要求
+`--provider-firewall-snapshot` 与 `--expected-provider-firewall-snapshot-sha256`：只读快照必须来自
+当前准确实例，包含全部规则，捕获时间不超过 10 分钟，并绑定预写备份中的 provider-firewall 文件。
+控制台读回必须如实标记 `console_read_only`，不得伪装成 tccli 执行或编造已删除的 8443 规则。
+更新与回滚都保留现有防火墙；旧 2.2.2 入口的重开凭证规则保持不变。
+
+部署还必须从三个运行服务读回同一条有序 Compose 配置链，逐文件核验及备份，在链末追加本次候选
+镜像/来源身份/日志轮转配置。部署、后台任务、版本下限与回滚均使用完整链；不能只运行 base compose。
+旧容器日志是否已轮转是现场记录，不是阻止修复的前置要求；候选部署后的 `10m × 3` 仍为硬性检查。
+迁移执行及 ledger/schema 读回也复用现有 Docker/无交互 sudo 兼容入口；不得假定部署账号可直接访问 Docker socket。
+
+```powershell
+python scripts/release_226_cos.py baseline `
+  --phase9-env <受保护的phase9环境文件> --target prod `
+  --signed-build <signed-build-2.2.6.json> --prefix costflow/velopack `
+  --json-out <feed-baseline-2.2.5.json>
+
+python scripts/release_226_tail.py prepare `
+  --signed-build <signed-build-2.2.6.json> `
+  --deploy <deploy-readback.json> `
+  --smoke <production-smoke.json> `
+  --feed-baseline <feed-baseline-2.2.5.json> `
+  --json-out <promotion-prepared-2.2.6.json>
+```
+
+`promote` 默认仅 dry-run；真实 COS CLI 如下。先不带 `--apply` 和 `--confirm` 运行并核对计划，
+再以新回执文件名执行授权的 apply。它先检查所有同名远端对象，逐个写入并回读明确列出的 2.2.6
+资产，最后才写 `releases.win.json`；禁止递归上传目录。任一同名对象身份不一致时必须在首个写入前停止。
+
+```powershell
+python scripts/release_226_cos.py promote `
+  --phase9-env <受保护的phase9环境文件> --target prod `
+  --prepared-manifest <promotion-prepared-2.2.6.json> --prefix costflow/velopack `
+  --apply --confirm "PROMOTE COSTFLOW 2.2.6 FEED LAST" `
+  --json-out <feed-promotion-readback.json>
+```
+
+feed-last 写入和绕缓存 readback 完成后，必须由真实已安装 2.2.5 客户端从该 feed 更新至 2.2.6，并通过
+self-test、首次启动与第二次启动激活检查；只有这份发布后 canary 通过，才允许提高 `MIN_CLIENT_VERSION`。
+`scripts/release_226_canary.py` 使用仓库外的新目录及 Windows Sandbox；它不会重用用户的已安装目录。
+需要传入 signed-build、prepared-manifest、feed-readback、已签名 Update.exe、官方已发布的 2.2.5 Setup、
+CA 公钥证书和输出路径；先用旧 Setup 在 Sandbox 中真实首装并核验 2.2.5 字节，不能在空目录用更新器代替首装。
+正式执行的确认文本为 `RUN COSTFLOW 2.2.5 TO 2.2.6 WINDOWS SANDBOX CANARY`。
+
+canary 在隔离窗口中启动真实 2.2.5 客户端，由操作者走「检查更新 → 下载 → 安装」入口；不能直接调用
+Update.exe 应用 2.2.6 full 包来替代用户路径。验收应保留实际下载/应用日志、delta 或明确 full fallback
+结果，并把安装后的 CostFlow.exe SHA-256/大小与已签名 full nupkg 内的唯一 EXE 对比；同签名但不同
+字节也必须失败。人工点击本身不是通过证据。
+
+随后由 `scripts/release_226_finalize.py` 以非 force fast-forward 更新 main、创建 annotated `v2.2.6`，
+按「创建草稿 → 无覆盖逐项上传 → 完整草稿读回 → 公开发布 → 不可变读回」完成 GitHub Release。
+精确身份的未完成草稿可续传；已公开但非不可变的发布会被拒绝。该入口默认 dry-run，正式确认文本为
+`FINALIZE COSTFLOW 2.2.6`。最后由 `release_226_tail.py finalize` 与 `terminal` 验证全部终结回执。
+公共 `v2.2.5` 标签、版本化资产、feed 快照和历史证据在全过程保持不变。
 
 ## 4. 打成安装程序（一个 setup.exe）—— ✅ 已就绪（Inno Setup）
 `CostFlow.iss` 已写好。装好 Inno Setup 6 后构建：
@@ -156,68 +217,30 @@ python scripts/release_to_cos.py 2.1.0 --notes "修了X" --rebuild      # 重建
 owner 决策 2026-06-24: 老 Inno Setup + 手糊 cmd helper 流程经历 4 轮翻车,
 迁移到 Velopack 框架. 详见 `docs/MIGRATION_TO_VELOPACK.md`.
 
-### 7.1 一次性准备 (owner 跑一次)
+### 7.1 一次性准备
 
 ```powershell
 # 装 Velopack CLI (需 .NET 8 SDK)
 winget install Microsoft.DotNet.SDK.8
 dotnet tool install -g vpk
-
-# 生成自签 CA + code-signing.pfx
-.\scripts\gen_signing_cert.ps1 -OutputDir C:\CostFlowSigningCerts
-# 产物:
-#   costflow_ca.cer       (公钥, 进 Full Setup)
-#   code-signing.pfx      (子证书+私钥, vpk pack 用)
-#   costflow_ca.pfx       (CA 完整备份, 安全保管)
+# 另需安装 Inno Setup，并把获批代码签名证书及私钥导入 CurrentUser\My
 ```
 
-### 7.2 发普通新版 (差量更新, 老用户用)
+用 `Get-ChildItem Cert:\CurrentUser\My -CodeSigningCert` 核对证书指纹、有效期与私钥可用性。2.2.3+
+Build 只接收 40 位 `-SignerThumbprint`，不会从命令行或环境变量读取文件式签名密码。
 
-```powershell
-# 1. 改 costflow/__init__.py 的 __version__
-# 2. PyInstaller (复用现有 spec)
-python -m PyInstaller CostFlow.spec --noconfirm
-The spec runs `runtime_hooks/pyi_rth_numpy_dll.py` before application imports so the frozen Python 3.14 NumPy runtime can load DLLs from `_internal\numpy.libs`. Package acceptance must require a visible `CostFlow_X` main window and reject an unhandled-exception or NumPy import dialog; a surviving process alone is not a startup-health signal.
+### 7.2 生成普通更新与 Full Setup
 
-# 3. vpk pack 签名打包
-vpk pack `
-    --packId CostFlow `
-    --packVersion <新版本号> `
-    --packDir dist\CostFlow `
-    --mainExe CostFlow.exe `
-    --outputDir release_out `
-    --packTitle "CostFlow" `
-    --packAuthors "CostFlow Internal" `
-    --signParams "/f C:\CostFlowSigningCerts\code-signing.pfx /p <密码> /td sha256 /fd sha256 /tr http://timestamp.digicert.com"
+不要直接调用 PyInstaller、vpk 或 Full Setup 子脚本拼装正式发布。正式资产必须由 §3.2 的一次
+`scripts/release.ps1 -ReleasePhase Build` 生成，确保 Portable、Setup、Full Setup、full/delta nupkg 和 feed
+来自同一 exact-H invocation，并由同一证书签名、哈希和清单绑定。
 
-# 4. 上传整个 release_out\ 到 COS (RELEASES + releases.win.json + *.nupkg + Setup.exe)
-coscmd upload --recursive release_out costflow/velopack/
-```
+### 7.3 发布与客户端更新
 
-老 Velopack 客户端开 app → 自动检测 → 弹"发现新版" → 升级走 5-20 MB 差量包.
-
-### 7.3 发 Full Setup (含 bundles, 新用户用)
-
-仅在 bundles 内容变 (新翻译模型 / Ollama 升级) 或自签 CA 重生成时需要重打:
-
-```powershell
-# 1. 重新 bundle 大文件 (一次, 后续复用)
-python scripts/bundle_translation_model.py dist\CostFlow_bundles\translation_model
-python scripts/bundle_ollama.py dist\CostFlow_bundles\ollama_runtime
-
-# 2. 一键构建 Full Setup (Inno Setup + Velopack Setup + bundles + CA)
-python scripts/build_full_setup.py <新版本号> `
-    --velopack-setup release_out\CostFlow-win-Setup.exe `
-    --ca-cer C:\CostFlowSigningCerts\costflow_ca.cer `
-    --bundle-dir dist\CostFlow_bundles `
-    --pfx C:\CostFlowSigningCerts\code-signing.pfx `
-    --pfx-password <密码>
-
-# 3. 上传 Full Setup 到 COS
-coscmd upload release_out\CostFlow-Full-Setup-<新版本>.exe costflow/
-```
-
-新用户拿 Full Setup 双击, 5 分钟离线装好 (含 CA / bundles / 代码).
+按 §3.3 取得部署、smoke 与发布前 feed 基线后，由独立 release tail 对明确资产逐个条件写入和 readback，
+并把 feed 留到最后；随后再取得真实 2.2.5→2.2.6 更新 canary。老用户由 Velopack 从已验证 feed 更新；
+新用户只接收同一清单中的 Full Setup。任何资产都不能
+通过目录级上传绕过清单、条件写入或远端哈希核验。
 
 ### 7.4 老用户 Inno Setup 路径 (过渡期保留)
 

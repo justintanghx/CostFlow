@@ -1,5 +1,50 @@
 # CostFlow_X 版本演进
 
+## 2.2.6
+
+### Authoritative data lineage
+
+- Build every project Workflow view from the complete organization Total Flow
+  authority, preserve imported Speed Lark, Payment Lark and Ramp source fields,
+  and publish downstream Cost Code and summary views from the same canonical
+  leaf identities instead of recognizing or calculating the flow again.
+- Keep unmatched rows visible for correction, keep rejected, recalled and Soft
+  Cost rows in Workflow, and treat their dynamic-cost exclusion as an editable
+  default rather than deleting the source fact.
+- Standardize visible Cost Codes as numeric code plus English description,
+  resolve recognition dropdowns from their authoritative project, supplier,
+  worker and Cost Code sources without prepending internal identifiers, and
+  restore the complete-parent-row editor for every split leaf.
+
+### Cloud editing and financial hierarchy
+
+- Apply allowed cell edits through asynchronous cloud mutations without a
+  white-screen refresh, retain visible pending/failure/conflict state, and
+  converge accepted values across Total Flow, project Workflow and downstream
+  views. Administrators may override a flow total without rewriting existing
+  manual split amounts.
+- Derive filtered group and footer totals from unique authoritative facts so
+  parent, child, flow and split display rows are never double-counted; keep the
+  organization summary independent of a user's active filter.
+- Preserve manual unincurred-cost overrides at level 1, 2 and 3, roll up only
+  through levels that remain automatic, treat clearing an edited value as an
+  explicit zero rendered blank, and flag a manually fixed parent when its
+  visible child total no longer agrees. Dynamic cost remains incurred plus
+  unincurred; excess and savings remain level-1 results.
+
+### Import and release integrity
+
+- Persist the complete successful source-import response with the idempotency
+  record, so a late Ramp or non-Ramp retry returns the original immutable
+  receipt even after mutable job or source metadata changes. Historical rows
+  without a snapshot retain their compatibility fallback; malformed or unknown
+  snapshot versions fail closed.
+- Publish 2.2.6 only as a new exact-commit asset set through the retained Gate,
+  certificate-store-signed local Build and independent release tail. The public
+  v2.2.5 tag, versioned assets and captured feed/release evidence are immutable
+  and must not be overwritten, relabelled or reused as proof for 2.2.6; the live
+  feed pointer advances only after every new asset passes remote readback.
+
 ## 2.2.5
 
 ### Reliability and administration

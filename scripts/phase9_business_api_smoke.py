@@ -35,6 +35,7 @@ if str(ROOT / "scripts") not in sys.path:
 from costflow import __version__  # noqa: E402
 from costflow.services.cloud import _cloud_ssl_context  # noqa: E402
 from phase9_prepare_env import DEFAULT_ENV_PATH, _parse_env  # noqa: E402
+import release_226_tail  # noqa: E402
 from release_promotion_manifest import _normalized_release_binding  # noqa: E402
 
 DEFAULT_PLAN_DIR = ROOT / ".planning" / "2026-07-07-cloud-deploy-cutover"
@@ -445,61 +446,6 @@ def build_smoke_report(
         )
     )
 
-    if skip_lockout_check:
-        checks.append(_skip("security:invalid_login_lockout", "lockout check skipped by request"))
-    else:
-        invalid_username = f"phase9-smoke-invalid-{target}"
-        invalid_password = "bad-password"
-        lock_observed = False
-        invalid_attempts = max(1, invalid_login_limit) + 2
-        for attempt in range(1, invalid_attempts + 1):
-            result = _request(
-                "POST",
-                f"{base_url}/auth/login",
-                headers=_version_headers(client_version),
-                json_body={"username": invalid_username, "password": invalid_password},
-                ssl_context=ssl_context,
-            )
-            if result.status_code == 429:
-                lock_observed = True
-                checks.append(
-                    SmokeCheck(
-                        name=f"security:invalid_login_attempt_{attempt}",
-                        status="pass",
-                        detail=f"login lockout observed on attempt {attempt}",
-                        status_code=result.status_code,
-                        expected=f"429 within {invalid_attempts} attempts",
-                    )
-                )
-                checks.append(
-                    SmokeCheck(
-                        name="security:invalid_login_lockout",
-                        status="pass",
-                        detail=f"login lockout was observed on attempt {attempt}",
-                        status_code=result.status_code,
-                        expected=f"429 within {invalid_attempts} attempts",
-                    )
-                )
-                break
-            checks.append(
-                _check(
-                    f"security:invalid_login_attempt_{attempt}",
-                    result,
-                    expect_status=401,
-                    detail_ok=f"invalid login attempt {attempt} returned pre-lock rejection",
-                    detail_fail=f"invalid login attempt {attempt} returned unexpected status",
-                )
-            )
-        if not lock_observed:
-            checks.append(
-                SmokeCheck(
-                    name="security:invalid_login_lockout",
-                    status="fail",
-                    detail=f"lockout was not observed within {invalid_attempts} invalid attempts",
-                    expected=f"429 within {invalid_attempts} attempts",
-                )
-            )
-
     admin_token = ""
     if skip_credentialed:
         checks.extend(
@@ -707,6 +653,64 @@ def build_smoke_report(
             ]
         )
 
+    # Run the synthetic lockout burst last. Production limits may aggregate by
+    # source IP, so exercising it first can make valid admin/editor logins
+    # return a false 429 and invalidate the release smoke itself.
+    if skip_lockout_check:
+        checks.append(_skip("security:invalid_login_lockout", "lockout check skipped by request"))
+    else:
+        invalid_username = f"phase9-smoke-invalid-{target}"
+        invalid_password = "bad-password"
+        lock_observed = False
+        invalid_attempts = max(1, invalid_login_limit) + 2
+        for attempt in range(1, invalid_attempts + 1):
+            result = _request(
+                "POST",
+                f"{base_url}/auth/login",
+                headers=_version_headers(client_version),
+                json_body={"username": invalid_username, "password": invalid_password},
+                ssl_context=ssl_context,
+            )
+            if result.status_code == 429:
+                lock_observed = True
+                checks.append(
+                    SmokeCheck(
+                        name=f"security:invalid_login_attempt_{attempt}",
+                        status="pass",
+                        detail=f"login lockout observed on attempt {attempt}",
+                        status_code=result.status_code,
+                        expected=f"429 within {invalid_attempts} attempts",
+                    )
+                )
+                checks.append(
+                    SmokeCheck(
+                        name="security:invalid_login_lockout",
+                        status="pass",
+                        detail=f"login lockout was observed on attempt {attempt}",
+                        status_code=result.status_code,
+                        expected=f"429 within {invalid_attempts} attempts",
+                    )
+                )
+                break
+            checks.append(
+                _check(
+                    f"security:invalid_login_attempt_{attempt}",
+                    result,
+                    expect_status=401,
+                    detail_ok=f"invalid login attempt {attempt} returned pre-lock rejection",
+                    detail_fail=f"invalid login attempt {attempt} returned unexpected status",
+                )
+            )
+        if not lock_observed:
+            checks.append(
+                SmokeCheck(
+                    name="security:invalid_login_lockout",
+                    status="fail",
+                    detail=f"lockout was not observed within {invalid_attempts} invalid attempts",
+                    expected=f"429 within {invalid_attempts} attempts",
+                )
+            )
+
     blocking = tuple(check.name for check in checks if check.status == "fail")
     full_entry_smoke = {
         "urls": public_urls,
@@ -847,8 +851,103 @@ def write_release_report(
     return output
 
 
+def _load_product_recovery_inputs(
+    *,
+    signed_build_manifest_path: Path,
+    deploy_receipt_path: Path,
+) -> dict[str, Any]:
+    """Validate the signed 2.2.6 build and matching deploy terminal receipt."""
+
+    signed, binding, _assets, asset_set_sha256 = release_226_tail._validate_signed_build(
+        signed_build_manifest_path
+    )
+    deploy = release_226_tail._validate_phase(
+        deploy_receipt_path,
+        phase="deploy",
+        binding=binding,
+        asset_set_sha256=asset_set_sha256,
+    )
+    return {
+        "signed_build": signed,
+        "deploy": deploy,
+        "binding": binding,
+        "asset_set_sha256": asset_set_sha256,
+    }
+
+
+def write_product_recovery_report(
+    report: SmokeReport,
+    *,
+    output_path: Path,
+    signed_build_manifest_path: Path,
+    deploy_receipt_path: Path,
+) -> Path:
+    """Write a detailed smoke receipt accepted directly by the 2.2.6 tail."""
+
+    if report.target != "prod":
+        raise ValueError("product recovery smoke evidence requires target=prod")
+    release_inputs = _load_product_recovery_inputs(
+        signed_build_manifest_path=signed_build_manifest_path,
+        deploy_receipt_path=deploy_receipt_path,
+    )
+    output = output_path.resolve()
+    machine = output.with_name(f"{output.stem}.machine.json")
+    if output.exists() or machine.exists():
+        raise ValueError("production smoke evidence outputs must not already exist")
+    machine.parent.mkdir(parents=True, exist_ok=True)
+    formal_failures = _formal_smoke_failures(report)
+    machine_payload = report.to_dict()
+    machine_payload["formal_validation"] = {
+        "schema": "costflow.production_smoke_machine.v1",
+        "required_static_checks": sorted(FORMAL_SMOKE_REQUIRED_STATIC_CHECKS),
+        "passed": not formal_failures,
+        "failures": list(formal_failures),
+    }
+    machine_payload["blocking_failures"] = list(
+        dict.fromkeys((*report.blocking_failures, *formal_failures))
+    )
+    machine_payload["ready"] = not machine_payload["blocking_failures"]
+    with machine.open("x", encoding="utf-8", newline="\n") as handle:
+        json.dump(machine_payload, handle, ensure_ascii=False, indent=2)
+        handle.write("\n")
+    machine_descriptor = {
+        "path": str(machine),
+        "bytes": machine.stat().st_size,
+        "sha256": hashlib.sha256(machine.read_bytes()).hexdigest(),
+    }
+    payload = {
+        "schema": "costflow.product_recovery_smoke.v1",
+        "release_version": "2.2.6",
+        "binding": dict(release_inputs["binding"]),
+        "asset_set_sha256": release_inputs["asset_set_sha256"],
+        "terminal_status": "passed" if machine_payload["ready"] else "failed",
+        "ready": machine_payload["ready"],
+        "generated_at": report.generated_at,
+        "signed_build": dict(release_inputs["signed_build"]),
+        "deploy_receipt": dict(release_inputs["deploy"]),
+        "full_entry_smoke": report.full_entry_smoke,
+        "blocking_failures": machine_payload["blocking_failures"],
+        "machine_artifact": machine_descriptor,
+        "artifacts": [
+            {
+                "label": "production_smoke_machine_result",
+                **machine_descriptor,
+            }
+        ],
+    }
+    with output.open("x", encoding="utf-8", newline="\n") as handle:
+        json.dump(payload, handle, ensure_ascii=False, indent=2)
+        handle.write("\n")
+    return output
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Run safe smoke checks against business_api.")
+    parser.add_argument(
+        "--release-version",
+        choices=("2.2.2", "2.2.6"),
+        default="2.2.2",
+    )
     parser.add_argument(
         "--target", default="current", help="Label for the current route under test."
     )
@@ -899,6 +998,8 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help="Formal BUSINESS scenario whose complete release identity binds prod smoke.",
     )
+    parser.add_argument("--signed-build-manifest", type=Path, default=None)
+    parser.add_argument("--deploy-receipt", type=Path, default=None)
     args = parser.parse_args(argv)
 
     env_values = _parse_env(Path(args.env_file))
@@ -915,7 +1016,19 @@ def main(argv: list[str] | None = None) -> int:
     editor_password = args.editor_password or str(
         env_values.get("PHASE9_TEST_EDITOR_PASSWORD") or ""
     ).strip()
-    if args.business_scenario is not None:
+    product_recovery_inputs: dict[str, Any] | None = None
+    if args.release_version == "2.2.6":
+        if args.signed_build_manifest is None or args.deploy_receipt is None:
+            parser.error(
+                "release 2.2.6 requires --signed-build-manifest and --deploy-receipt"
+            )
+        product_recovery_inputs = _load_product_recovery_inputs(
+            signed_build_manifest_path=args.signed_build_manifest,
+            deploy_receipt_path=args.deploy_receipt,
+        )
+    elif args.signed_build_manifest is not None or args.deploy_receipt is not None:
+        parser.error("2.2.6 release inputs require --release-version 2.2.6")
+    if args.business_scenario is not None or product_recovery_inputs is not None:
         formal_input_failures = []
         if args.target != "prod":
             formal_input_failures.append("--target must equal prod")
@@ -950,7 +1063,18 @@ def main(argv: list[str] | None = None) -> int:
         if args.json_out
         else DEFAULT_ARTIFACT_DIR / f"phase9_business_api_smoke_{args.target}_{stamp}.json"
     )
-    if args.business_scenario is not None:
+    if product_recovery_inputs is not None:
+        assert args.signed_build_manifest is not None
+        assert args.deploy_receipt is not None
+        release_output = write_product_recovery_report(
+            report,
+            output_path=output_path,
+            signed_build_manifest_path=args.signed_build_manifest,
+            deploy_receipt_path=args.deploy_receipt,
+        )
+        release_payload = json.loads(release_output.read_text(encoding="utf-8"))
+        ready = release_payload.get("ready") is True
+    elif args.business_scenario is not None:
         release_output = write_release_report(
             report,
             output_path=output_path,

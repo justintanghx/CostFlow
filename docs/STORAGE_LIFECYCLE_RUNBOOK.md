@@ -123,6 +123,17 @@ readback; a provider record instead includes provider name, backup ID, and the
 provider's verified-completion state. Validate it with
 `scripts/production_deploy_gate.py`; evidence older than 10 minutes is rejected.
 
+For a 2.2.6 image replacement, `images.current` identifies the images running
+before deployment and `images.rollback` identifies the previously retained
+rollback. The optional `images.candidate` set identifies the preloaded new image;
+all three sets must be disjoint and `images.installed` must equal their exact
+union. This is a temporary deployment inventory, not permission to retain extra
+releases indefinitely. The deployment checks every managed service's live image
+against current before the first write, verifies the candidate separately, and
+prepares rollback to the immediately preceding current image. After acceptance,
+retain new current plus that rollback; the version-floor gate uses a fresh
+two-set inventory with no candidate.
+
 The deployment entries require the same evidence path/hash and the same exact
 image IDs. They accept only a preloaded full `sha256:<image-id>` or
 `repository@sha256:<digest>` reference, use Compose `--no-build --pull never`,
