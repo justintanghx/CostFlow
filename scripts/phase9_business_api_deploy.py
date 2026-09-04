@@ -2290,7 +2290,7 @@ $costflow$;
         "set -eu; "
         f"printf %s {shlex.quote(encoded)} | base64 -d | "
         + _docker_cmd(
-            "exec -i supabase-db psql -X -v ON_ERROR_STOP=1 -U postgres -d postgres"
+            "exec -i supabase-db psql -X -v ON_ERROR_STOP=1 -U supabase_admin -d postgres"
         )
     )
 

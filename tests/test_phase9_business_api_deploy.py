@@ -2247,6 +2247,7 @@ def test_release_source_binding_requires_clean_exact_checkout_and_archive(
     [
         (False, True, None), (True, True, None), (True, False, None),
         (True, True, "apply"), (True, True, "ledger"), (True, True, "schema"),
+        (True, True, "apply-denied"),
     ],
 )
 @pytest.mark.gate_b
@@ -2269,6 +2270,7 @@ def test_deploy_prebuilt_restart_and_readback_are_all_required(
         plan["compose_chain"] = [{"path": path, "bytes": 42, "sha256": "d" * 64} for path in TEST_DEPLOYED_CHAIN]
     commands: list[str] = []
     sudo_verified: list[str] = []
+    migration_roles: list[str] = []
 
     def fake_ssh(_values, command: str, *, timeout: int = 60):
         commands.append(command)
@@ -2355,11 +2357,12 @@ def test_deploy_prebuilt_restart_and_readback_are_all_required(
         result = fake_ssh(values, command, timeout=timeout)
         stage_markers = {
             "apply": "base64 -d",
+            "apply-denied": "base64 -d",
             "ledger": "select migration_version",
             "schema": "information_schema.columns",
         }
         if sudo_only_stage and stage_markers[sudo_only_stage] in command:
-            script = """
+            script = ("DENY_MIGRATION=yes\n" if sudo_only_stage == "apply-denied" else "") + """
 set -eu
 docker() {
     if [ "${DOCKER_AUTH:-no}" != yes ]; then
@@ -2371,6 +2374,13 @@ docker() {
         transaction=$(cat)
         test "${transaction#begin;}" != "$transaction"
         test "${transaction%commit;}" != "$transaction"
+        while [ "$#" -gt 0 ] && [ "$1" != -U ]; do shift; done
+        test "$#" -ge 2
+        printf 'migration-role:%s\\n' "$2"
+        if [ "$2" != supabase_admin ] || [ "${DENY_MIGRATION:-no}" = yes ]; then
+            printf '%s\\n' 'ERROR: must be owner of table business_flow_projection_leaf_rows' >&2
+            return 3
+        fi
     fi
     printf '%s\n' 'sudo-database-command-ready'
 }
@@ -2388,8 +2398,17 @@ sudo() {
                 shell_command, input=script.encode("utf-8"), check=False,
                 capture_output=True, timeout=30,
             )
-            assert completed.returncode == 0, completed.stderr.decode("utf-8", errors="replace")
-            assert completed.stdout.strip() == b"sudo-database-command-ready"
+            stdout = completed.stdout.decode("utf-8", errors="replace")
+            migration_roles.extend(
+                line.removeprefix("migration-role:")
+                for line in stdout.splitlines() if line.startswith("migration-role:")
+            )
+            if completed.returncode:
+                return subprocess.CompletedProcess(
+                    ["ssh"], completed.returncode, stdout=stdout,
+                    stderr=completed.stderr.decode("utf-8", errors="replace"),
+                )
+            assert stdout.splitlines()[-1] == "sudo-database-command-ready"
             sudo_verified.append(sudo_only_stage)
         if "inspect --format '{{json .}}'" in command and not post_log_rotated:
             rows = [json.loads(line) for line in result.stdout.splitlines()]
@@ -2399,6 +2418,14 @@ sudo() {
         return result
 
     monkeypatch.setattr(deploy, "_ssh", checked_ssh)
+    if sudo_only_stage == "apply-denied":
+        with pytest.raises(RuntimeError, match=r"migration:apply-042-044 failed with rc=3"):
+            deploy._deploy_restart_readback(
+                {}, plan, release_source_binding=binding, expected_business_image_id=CURRENT_IMAGE
+            )
+        assert migration_roles == ["supabase_admin"]
+        assert not any(" stop " in command or " up -d " in command or " restart " in command for command in commands)
+        return
     if not post_log_rotated:
         with pytest.raises(RuntimeError, match="log rotation"):
             deploy._deploy_restart_readback({}, plan, release_source_binding=binding, expected_business_image_id=CURRENT_IMAGE)
@@ -2447,6 +2474,7 @@ sudo() {
     assert readback["services"]["business_api"]["trusted_proxy_verified"] is True
     assert readback["services"]["diagnostics_retention"]["trusted_proxy_verified"] is False
     assert sudo_verified == ([sudo_only_stage] if sudo_only_stage else [])
+    assert migration_roles == (["supabase_admin"] if sudo_only_stage == "apply" else [])
 
 
 def test_migration_readback_rejects_missing_044_ledger() -> None:

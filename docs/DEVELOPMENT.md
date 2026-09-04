@@ -541,6 +541,13 @@ initialize the application migration ledger. Migration failures retain only a
 sanitized migration basename/version, SQLSTATE class and operation category in
 child evidence; SQL text, DSNs and credentials are never persisted.
 
+The production deploy entry likewise executes its 042–044 migration transaction
+as the existing `supabase_admin` role: Supabase's `postgres` role is not a
+superuser and cannot alter `supabase_admin`-owned projection tables. This does
+not change application DSNs, table ownership, or role grants; ledger and schema
+readback continue under `postgres`. Release rehearsal must exercise the deploy
+command's selected role, not only the same SQL through an administrator DSN.
+
 The committed `tests/fixtures/phase9_nonproduction_authority/` baseline is the deterministic non-production parity fixture: existing bundle verification, comparison and authority-audit tools validate its five authority layers. JSON/JSONL fixture hashes use canonical LF-normalized bytes so a Git LF/CRLF checkout has one identity, while SQLite remains raw-binary hashed. `phase9_durable_delta.py --baseline-manifest` binds its SQLite source, necessary-conflict input and target to frozen SHA-256 values before any target connection is opened; it is not a substitute for actual production counts or migration evidence.
 imports and report-snapshot creation now require an actor session and an
 idempotency key. Mutation and source-import writes also carry `base_revision`;
