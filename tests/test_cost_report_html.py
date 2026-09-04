@@ -129,7 +129,7 @@ class RenderDynamicReportTest(unittest.TestCase):
         self.assertIn("预算占比", html)  # 条20: 合并表的预算占比列
         self.assertIn("已发生占比", html)
         self.assertNotIn("动态占比", html)
-        self.assertIn("没有权威分配依据", html)
+        self.assertIn("费用类别没有分配依据，待发生、动态成本、超支和结余不可用。", html)
         self.assertIn("差异原因", html)
         self.assertIn("建面单方", html)
         # 06-11(labor 130>100) + 33-70(90>50) 均超支 → 预警节
@@ -237,7 +237,7 @@ class FeeCategoryTableTest(unittest.TestCase):
         self.assertIn("—", html)
         self.assertIn("已发生", html)
         self.assertNotIn("动态占比", html)
-        self.assertIn("没有权威分配依据", html)
+        self.assertIn("费用类别没有分配依据，待发生、动态成本、超支和结余不可用。", html)
 
     def test_nonzero_total_shows_100pct(self):
         from costflow.services.cost_report_html import _combined_fee_category_table
