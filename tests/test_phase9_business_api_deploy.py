@@ -1128,6 +1128,8 @@ def test_trusted_proxy_boundary_is_a_fail_closed_ingress_and_kong_subshell():
     assert "proxy_add_x_forwarded_for" not in snippet
 
 
+# Real WSL startup shares host resources; keep Bash probes in the serial process lane.
+@pytest.mark.gate_b
 def test_trusted_proxy_boundary_executes_with_real_bash_command_substitution(tmp_path, monkeypatch):
     token = hashlib.sha256(str(tmp_path).encode("utf-8")).hexdigest()[:12]
     nginx_path = f"/tmp/costflow-proxy-boundary-{token}.conf"
@@ -2247,6 +2249,7 @@ def test_release_source_binding_requires_clean_exact_checkout_and_archive(
         (True, True, "apply"), (True, True, "ledger"), (True, True, "schema"),
     ],
 )
+@pytest.mark.gate_b
 def test_deploy_prebuilt_restart_and_readback_are_all_required(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, with_chain: bool, post_log_rotated: bool,
     sudo_only_stage: str | None,
