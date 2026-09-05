@@ -2250,10 +2250,11 @@ def test_release_source_binding_requires_clean_exact_checkout_and_archive(
         (True, True, "apply-denied"),
     ],
 )
+@pytest.mark.parametrize("release_version", ["2.2.2", "2.2.7"])
 @pytest.mark.gate_b
 def test_deploy_prebuilt_restart_and_readback_are_all_required(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, with_chain: bool, post_log_rotated: bool,
-    sudo_only_stage: str | None,
+    sudo_only_stage: str | None, release_version: str,
 ) -> None:
     binding = {
         "commit": "a" * 40,
@@ -2278,6 +2279,11 @@ def test_deploy_prebuilt_restart_and_readback_are_all_required(
             stdout = "business_api\nprojection_job_executor\ndiagnostics_retention\nkong\n"
         elif "trusted-proxy-ready" in command:
             stdout = "trusted-proxy-ready\n"
+        elif "config --format json" in command:
+            stdout = json.dumps({"services": {
+                name: {"image": CURRENT_IMAGE, "pull_policy": "never"}
+                for name in deploy._MANAGED_PRODUCTION_SERVICES
+            }})
         elif "select migration_version" in command:
             stdout = _migration_ledger_stdout()
         elif "information_schema.columns" in command:
@@ -2421,14 +2427,18 @@ sudo() {
     if sudo_only_stage == "apply-denied":
         with pytest.raises(RuntimeError, match=r"migration:apply-042-044 failed with rc=3"):
             deploy._deploy_restart_readback(
-                {}, plan, release_source_binding=binding, expected_business_image_id=CURRENT_IMAGE
+                {}, plan, release_source_binding=binding, expected_business_image_id=CURRENT_IMAGE,
+                release_version=release_version,
             )
         assert migration_roles == ["supabase_admin"]
         assert not any(" stop " in command or " up -d " in command or " restart " in command for command in commands)
         return
     if not post_log_rotated:
         with pytest.raises(RuntimeError, match="log rotation"):
-            deploy._deploy_restart_readback({}, plan, release_source_binding=binding, expected_business_image_id=CURRENT_IMAGE)
+            deploy._deploy_restart_readback(
+                {}, plan, release_source_binding=binding, expected_business_image_id=CURRENT_IMAGE,
+                release_version=release_version,
+            )
         return
 
     steps, readback = deploy._deploy_restart_readback(
@@ -2436,6 +2446,7 @@ sudo() {
         plan,
         release_source_binding=binding,
         expected_business_image_id=CURRENT_IMAGE,
+        release_version=release_version,
     )
 
     assert [step.name for step in steps] == [
@@ -2452,6 +2463,10 @@ sudo() {
         "readback:containers",
     ]
     assert not any(" build " in item or "--build" in item for item in commands)
+    if release_version == "2.2.7":
+        upgrade = next(item for item in commands if " run " in item)
+        assert " run --rm --no-deps -T business_api " in upgrade
+        assert "--no-build" not in upgrade and "--pull" not in upgrade
     if with_chain:
         for command in commands:
             if "docker compose" in command:
@@ -2475,6 +2490,49 @@ sudo() {
     assert readback["services"]["diagnostics_retention"]["trusted_proxy_verified"] is False
     assert sudo_verified == ([sudo_only_stage] if sudo_only_stage else [])
     assert migration_roles == (["supabase_admin"] if sudo_only_stage == "apply" else [])
+
+
+@pytest.mark.parametrize("service_name", deploy._MANAGED_PRODUCTION_SERVICES)
+@pytest.mark.parametrize("drift", ["image", "build", "pull", "missing"])
+def test_successor_compose_policy_rejects_drift_before_quiesce(
+    monkeypatch: pytest.MonkeyPatch, service_name: str, drift: str,
+) -> None:
+    services = {
+        name: {"image": CURRENT_IMAGE, "pull_policy": "never"}
+        for name in deploy._MANAGED_PRODUCTION_SERVICES
+    }
+    if drift == "missing":
+        del services[service_name]
+    elif drift == "build":
+        services[service_name]["build"] = {"context": "/inherited/source"}
+    elif drift == "image":
+        services[service_name]["image"] = ROLLBACK_IMAGE
+    else:
+        services[service_name]["pull_policy"] = "always"
+    commands = []
+
+    def fake_ssh(_values, command, *, timeout):
+        commands.append(command)
+        return subprocess.CompletedProcess(
+            ["ssh"], 0, stdout=json.dumps({"services": services}), stderr=""
+        )
+
+    monkeypatch.setattr(deploy, "_ssh", fake_ssh)
+    with pytest.raises(RuntimeError, match="prebuilt compose image/build/pull policy"):
+        deploy._deploy_restart_readback(
+            {}, {"server_dir": "/srv/supabase", "compose_path": "/srv/supabase/compose.yml"},
+            release_source_binding={}, expected_business_image_id=CURRENT_IMAGE,
+            release_version="2.2.7",
+        )
+    assert len(commands) == 1
+    assert "config --format json" in commands[0]
+    assert " stop " not in commands[0] and " run " not in commands[0]
+
+
+@pytest.mark.parametrize("payload", ["not-json", "[]", "{}", '{"services": []}'])
+def test_prebuilt_compose_policy_rejects_invalid_readback(payload: str) -> None:
+    with pytest.raises(RuntimeError, match="prebuilt compose config"):
+        deploy._parse_prebuilt_compose_services(payload, expected_image_id=CURRENT_IMAGE)
 
 
 def test_migration_readback_rejects_missing_044_ledger() -> None:
@@ -2690,7 +2748,7 @@ def test_apply_preserves_hash_bound_source_and_exact_rollback_commands(
     monkeypatch.setattr(
         deploy,
         "_deploy_restart_readback",
-        lambda _values, _plan, *, release_source_binding, expected_business_image_id: (
+        lambda _values, _plan, *, release_source_binding, expected_business_image_id, release_version: (
             [deploy._step("deploy:mock", "pass", "mocked")],
             {
                 "release_source": release_source_binding,
@@ -2897,13 +2955,18 @@ def test_successor_apply_uses_candidate_and_rolls_back_to_verified_current(
 
     monkeypatch.setattr(deploy, "_upload_text", fake_upload)
 
-    def fake_restart(_values, _plan, *, release_source_binding, expected_business_image_id):
+    def fake_restart(
+        _values, _plan, *, release_source_binding, expected_business_image_id, release_version,
+    ):
         events.append("deploy:restart")
+        assert release_version == "2.2.7"
         assert expected_business_image_id == CANDIDATE_IMAGE
         assert [item["path"] for item in _plan["compose_chain"][:5]] == TEST_COMPOSE_CHAIN
         assert len(_plan["compose_chain"]) == 6
         overlay = uploads[_plan["compose_chain"][-1]["path"]]
         assert overlay.count(CANDIDATE_IMAGE) == 3
+        assert overlay.count("build: !reset null") == 3
+        assert overlay.count("pull_policy: never") == 3
         for key, value in {
             "COSTFLOW_IMAGE_SOURCE_COMMIT": binding["commit"],
             "COSTFLOW_IMAGE_SOURCE_TREE": binding["tree"],

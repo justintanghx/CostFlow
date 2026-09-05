@@ -155,6 +155,9 @@ COS 独占发布锁与真实写入由 `scripts/release_226_cos.py` 提供，不�
 
 部署还必须从三个运行服务读回同一条有序 Compose 配置链，逐文件核验及备份，在链末追加本次候选
 镜像/来源身份/日志轮转配置。部署、后台任务、版本下限与回滚均使用完整链；不能只运行 base compose。
+候选覆盖层用 `build: !reset null` 清除继承的源码构建配置，并为三个服务设置 `pull_policy: never`。
+停服务前核验合并配置中的镜像 ID、无构建配置和禁止拉取策略；升级命令使用 Compose 2.27.1 支持的
+`run --rm --no-deps -T`，不传该版本 `run` 不支持的 `--no-build` 或 `--pull` 参数。
 旧容器日志是否已轮转是现场记录，不是阻止修复的前置要求；候选部署后的 `10m × 3` 仍为硬性检查。
 迁移执行及 ledger/schema 读回也复用现有 Docker/无交互 sudo 兼容入口；不得假定部署账号可直接访问 Docker socket。
 

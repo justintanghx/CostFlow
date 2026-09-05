@@ -1538,7 +1538,10 @@ def _candidate_compose_override(image: str, binding: Mapping[str, Any]) -> str:
     }
     lines = ["services:"]
     for service in _MANAGED_PRODUCTION_SERVICES:
-        lines.extend([f"  {service}:", f'    image: "{image}"', "    environment:"])
+        lines.extend([
+            f"  {service}:", f'    image: "{image}"',
+            "    build: !reset null", "    pull_policy: never", "    environment:",
+        ])
         lines.extend(f'      {key}: "{value}"' for key, value in identity.items())
         lines.extend([
             "    logging:", "      driver: json-file",
@@ -2600,12 +2603,33 @@ def _migration_schema_readback_sql() -> str:
     )
 
 
+def _parse_prebuilt_compose_services(stdout: str, *, expected_image_id: str) -> set[str]:
+    """Reject inherited build/pull behavior before stopping a running service."""
+    try:
+        config = json.loads(stdout)
+    except (TypeError, ValueError) as exc:
+        raise RuntimeError("prebuilt compose config readback is invalid") from exc
+    services = config.get("services") if isinstance(config, dict) else None
+    if not isinstance(services, dict):
+        raise RuntimeError("prebuilt compose config services are missing")
+    for name in _MANAGED_PRODUCTION_SERVICES:
+        service = services.get(name)
+        if not isinstance(service, dict) or (
+            service.get("image") != expected_image_id
+            or service.get("build") is not None
+            or service.get("pull_policy") != "never"
+        ):
+            raise RuntimeError(f"prebuilt compose image/build/pull policy is invalid: {name}")
+    return set(services)
+
+
 def _deploy_restart_readback(
     values: dict[str, str],
     plan: dict[str, Any],
     *,
     release_source_binding: dict[str, Any],
     expected_business_image_id: str,
+    release_version: str = "2.2.2",
 ) -> tuple[list[StepResult], dict[str, Any]]:
     server_dir = str(plan["server_dir"]).rstrip("/")
     command_receipts: list[dict[str, Any]] = []
@@ -2640,12 +2664,20 @@ def _deploy_restart_readback(
 
     compose_command = _compose_command(plan)
     remote_prefix = f"cd {shlex.quote(server_dir)} && "
+    successor_release = release_version == "2.2.7"
+    config_options = "--format json" if successor_release else "--services"
     services_stdout = run_remote(
         "verify:compose",
-        f"{remote_prefix}{_docker_cmd(f'{compose_command} config --services')}",
+        f"{remote_prefix}{_docker_cmd(f'{compose_command} config {config_options}')}",
         timeout=120,
     )
-    configured_services = {line.strip() for line in services_stdout.splitlines() if line.strip()}
+    configured_services = (
+        _parse_prebuilt_compose_services(
+            services_stdout, expected_image_id=expected_business_image_id
+        )
+        if successor_release
+        else {line.strip() for line in services_stdout.splitlines() if line.strip()}
+    )
     required_services = set(_MANAGED_PRODUCTION_SERVICES)
     if not required_services.issubset(configured_services):
         raise RuntimeError("compose config does not contain all managed services")
@@ -2690,8 +2722,14 @@ def _deploy_restart_readback(
         f"{remote_prefix}{_docker_cmd(f'{compose_command} stop business_api')}",
         timeout=300,
     )
+    # Compose 2.27 run has neither --no-build nor --pull. The successor's
+    # merged config was verified above to remove build and require pull=never.
+    run_options = (
+        "--rm --no-deps -T" if successor_release
+        else "--rm --no-deps --no-build --pull never"
+    )
     upgrade_compose_command = (
-        f"{compose_command} run --rm --no-deps --no-build --pull never business_api "
+        f"{compose_command} run {run_options} business_api "
         "python -m business_api.vendor_match_key_upgrade"
     )
     upgrade_command = f"{remote_prefix}{_docker_cmd(upgrade_compose_command)}"
@@ -3042,6 +3080,7 @@ def apply_plan(
         plan,
         release_source_binding=release_source_binding,
         expected_business_image_id=business_image_id,
+        release_version=release_version,
     )
     deployment_readback["business_image"] = business_image
     if current_services is not None:

@@ -14,6 +14,9 @@
   value without appending the joined description list a second time.
 - Publish new 2.2.7 assets through the retained signed-build and feed-last
   release path, using immutable 2.2.6 packages as the update and rollback baseline.
+- Run the deployment upgrade with Docker Compose 2.27-compatible options;
+  clear inherited source builds, forbid image pulls, and validate the merged
+  immutable-image policy before stopping the running API.
 
 ## 2.2.6
 
