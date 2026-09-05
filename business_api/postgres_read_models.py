@@ -4140,7 +4140,9 @@ def _flow_detail(row: Mapping[str, Any]) -> dict[str, Any]:
         ],
         "row_id": _text(row.get("row_id")),
         "parent_row_id": _text(row.get("parent_row_id")),
-        "parent_row_key": _text(row.get("parent_row_id")),
+        # FLOW publishes only leaves. Keep the source tree identity above for
+        # split editing, but do not point the visible row at an absent parent.
+        "parent_row_key": "" if bool(row.get("is_leaf")) else _text(row.get("parent_row_id")),
         "row_kind": "detail" if bool(row.get("is_leaf")) else "group",
         "is_group": not bool(row.get("is_leaf")),
         "level": _int(row.get("level")),

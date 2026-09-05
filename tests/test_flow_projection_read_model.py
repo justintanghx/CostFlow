@@ -13,6 +13,7 @@ from business_api.postgres_read_models import (
     PostgresReadModelProvider,
     _flow_effective_in_dynamic_value_sql,
 )
+from business_api.runtime_snapshots import normalize_runtime_snapshot
 
 
 class _Auth:
@@ -373,6 +374,10 @@ def test_flow_projection_exposes_only_split_leaf_rows_in_all_and_project_scopes(
                 "record_id": 91,
                 "row_id": "split-record-L3-0",
                 "parent_row_id": "split-record-L1",
+                "flow_type": "Speed Lark",
+                "flow_status": "Approved",
+                "include_in_dynamic": "yes",
+                "level": 3,
                 "sort_order": 1,
                 "is_leaf": True,
                 "recognized_cost_code": "01-00-0010",
@@ -391,9 +396,20 @@ def test_flow_projection_exposes_only_split_leaf_rows_in_all_and_project_scopes(
             headers=_headers("user-1"),
         )
         assert response.status_code == 200
-        details = response.json()["payload"]["details"]
+        payload = response.json()["payload"]
+        details = payload["details"]
         assert any(row["row_id"] == "split-record-L3-0" for row in details)
         assert all(row["is_leaf"] is True for row in details)
+        # The first runtime page must publish split leaves even though source
+        # parents are intentionally absent from the leaf-only FLOW view.
+        snapshot = normalize_runtime_snapshot("flow", payload)
+        leaf = next(row for row in snapshot["rows"] if row["row_id"] == "split-record-L3-0")
+        assert leaf["values"]["parent_row_id"] == "split-record-L1"
+        assert leaf["parent_row_key"] == ""
+        from costflow.services.cloud_runtime import _canonical_flow_row_bytes
+
+        source_leaf = next(row for row in details if row["row_id"] == leaf["row_id"])
+        assert _canonical_flow_row_bytes(leaf) == _canonical_flow_row_bytes(source_leaf)
 
 
 def test_flow_projection_uses_keyset_cursor_and_stable_revision_hash() -> None:

@@ -191,23 +191,23 @@ _Shared cost rollup helpers for all v2 grid views.._
 | --- | --- | --- | --- |
 | function | `to_float` | 18 |  |
 | function | `_strict_pending_decimal `(private)`` | 25 | Parse one persisted pending value into its authoritative cent amount. |
-| function | `_strict_pending_override `(private)`` | 40 | Parse persisted manual pending data without turning corruption into zero. |
-| function | `leaf_items` | 46 | Return leaf split rows from a bucket, excluding visible parents. |
-| function | `project_recognition_row` | 64 | 两层: 项目识别落在取数叶子(无需拆分行 L0 / 拆分科目行 L3)自身。 |
-| function | `flow_amount` | 83 | Sum source flow Amount once per record. |
-| function | `split_amount` | 97 | Sum leaf split amounts once. |
-| function | `contract_incurred_amount` | 104 | 已发生成本（动态成本大改造 II, R16; 承诺口径统一 owner 2026-06-20）。 |
-| function | `paid_amount` | 163 | Payment total uses the actual leaf split rows. |
-| class | `DynamicCost` | 171 |  |
-| function | `code_ancestors` | 183 | 该 Cost Code 的上级码（不含自身）: 三级 ``aa-bb-cccc`` → [``aa-bb-0000``, ``aa-00-0000``]; |
-| function | `hierarchy_rollup` | 202 | 把「每个码自己的金额」按 Cost Code 层级**纯求和**卷成「每个码的汇总金额」。 |
-| function | `budget_leaf_codes` | 244 | 返回「应计入预算合计的码」——每条预算只在其**最细层级**算一次, 防小计行与明细行预算翻倍。 |
-| function | `dynamic_cost` | 274 | 动态成本 = 已发生 + 待发生(纯数值, 不返 None)。 |
-| function | `compute_three_cols` | 299 | Return the L1 ``(pending, overrun, surplus)`` formula result. |
-| function | `code_level` | 337 | Cost Code 层级: 一级 ``aa-00-0000`` → 1; 二级 ``aa-bb-0000`` → 2; 三级 ``aa-bb-cccc`` → 3; |
-| function | `sum_three_cols` | 352 | None-aware 求和三元组 (待发生, 超支, 结余): None 当 0 加, 但某列**全** None → 该列保 None(空白)。 |
-| function | `three_cols_by_level` | 371 | Return the authoritative subject-level forecast and variance tuple. |
-| function | `pending_override_mismatch_codes` | 476 | Return manually locked L1/L2 codes that disagree with direct children. |
+| function | `_strict_pending_override `(private)`` | 47 | Parse persisted manual pending data without turning corruption into zero. |
+| function | `leaf_items` | 53 | Return leaf split rows from a bucket, excluding visible parents. |
+| function | `project_recognition_row` | 71 | 两层: 项目识别落在取数叶子(无需拆分行 L0 / 拆分科目行 L3)自身。 |
+| function | `flow_amount` | 90 | Sum source flow Amount once per record. |
+| function | `split_amount` | 104 | Sum leaf split amounts once. |
+| function | `contract_incurred_amount` | 111 | 已发生成本（动态成本大改造 II, R16; 承诺口径统一 owner 2026-06-20）。 |
+| function | `paid_amount` | 170 | Payment total uses the actual leaf split rows. |
+| class | `DynamicCost` | 178 |  |
+| function | `code_ancestors` | 190 | 该 Cost Code 的上级码（不含自身）: 三级 ``aa-bb-cccc`` → [``aa-bb-0000``, ``aa-00-0000``]; |
+| function | `hierarchy_rollup` | 209 | 把「每个码自己的金额」按 Cost Code 层级**纯求和**卷成「每个码的汇总金额」。 |
+| function | `budget_leaf_codes` | 251 | 返回「应计入预算合计的码」——每条预算只在其**最细层级**算一次, 防小计行与明细行预算翻倍。 |
+| function | `dynamic_cost` | 281 | 动态成本 = 已发生 + 待发生(纯数值, 不返 None)。 |
+| function | `compute_three_cols` | 306 | Return the L1 ``(pending, overrun, surplus)`` formula result. |
+| function | `code_level` | 344 | Cost Code 层级: 一级 ``aa-00-0000`` → 1; 二级 ``aa-bb-0000`` → 2; 三级 ``aa-bb-cccc`` → 3; |
+| function | `sum_three_cols` | 359 | None-aware 求和三元组 (待发生, 超支, 结余): None 当 0 加, 但某列**全** None → 该列保 None(空白)。 |
+| function | `three_cols_by_level` | 378 | Return the authoritative subject-level forecast and variance tuple. |
+| function | `pending_override_mismatch_codes` | 483 | Return manually locked L1/L2 codes that disagree with direct children. |
 
 ### `costflow/db.py`
 
@@ -3878,36 +3878,36 @@ _Single cloud-authority runtime used by every desktop business view.._
 | function | `canonical_content_hash` | 2794 |  |
 | function | `canonical_flow_content_hash` | 2798 | Hash the ordered 33-field FLOW business surface, including stable identity. |
 | function | `_canonical_flow_row_bytes `(private)`` | 2808 |  |
-| function | `canonical_snapshot_content_hash` | 2950 | Hash only shared business snapshot content, never user preferences. |
-| function | `_bind_authoritative_footer `(private)`` | 2968 |  |
-| function | `canonical_preferences_hash` | 2992 | Hash one account's preference envelope independently of business data. |
-| function | `_canonical_json `(private)`` | 3001 |  |
-| function | `_stored_missing_requirements `(private)`` | 3005 |  |
-| function | `_stored_authoritative_footer `(private)`` | 3015 |  |
-| function | `_scope_key `(private)`` | 3023 |  |
-| function | `_cache_key `(private)`` | 3027 |  |
-| function | `_page_cache_key `(private)`` | 3033 |  |
-| function | `_validate_flow_page_identity `(private)`` | 3049 |  |
-| function | `_validate_manifest `(private)`` | 3071 |  |
-| function | `_verify_snapshot `(private)`` | 3108 |  |
-| function | `_validate_requested_scope `(private)`` | 3129 |  |
-| function | `_validate_authoritative_snapshot_payload `(private)`` | 3177 | Reject incomplete normalized UI snapshots before cache/UI publication. |
-| function | `_validate_cloud_ui_row `(private)`` | 3345 |  |
-| function | `_validate_presentation_project_identity `(private)`` | 3388 |  |
-| function | `_validate_mutation `(private)`` | 3425 |  |
-| function | `_validate_mutation_result `(private)`` | 3438 |  |
-| function | `_recoverable_mutation_from_payload `(private)`` | 3449 |  |
-| function | `_validate_recoverable_mutation `(private)`` | 3466 |  |
-| function | `_validate_change_event `(private)`` | 3478 |  |
-| function | `_scope_params `(private)`` | 3487 |  |
-| function | `_page_scope_params `(private)`` | 3502 |  |
-| function | `_snapshot_scope_params `(private)`` | 3512 |  |
-| function | `_validate_snapshot_response_scope `(private)`` | 3521 |  |
-| function | `_manifest_from_payload `(private)`` | 3531 |  |
-| function | `_job_from_payload `(private)`` | 3554 |  |
-| function | `_validate_job_status `(private)`` | 3589 |  |
-| function | `_response_payload `(private)`` | 3623 |  |
-| function | `_iter_sse_events `(private)`` | 3646 |  |
+| function | `canonical_snapshot_content_hash` | 2953 | Hash only shared business snapshot content, never user preferences. |
+| function | `_bind_authoritative_footer `(private)`` | 2971 |  |
+| function | `canonical_preferences_hash` | 2995 | Hash one account's preference envelope independently of business data. |
+| function | `_canonical_json `(private)`` | 3004 |  |
+| function | `_stored_missing_requirements `(private)`` | 3008 |  |
+| function | `_stored_authoritative_footer `(private)`` | 3018 |  |
+| function | `_scope_key `(private)`` | 3026 |  |
+| function | `_cache_key `(private)`` | 3030 |  |
+| function | `_page_cache_key `(private)`` | 3036 |  |
+| function | `_validate_flow_page_identity `(private)`` | 3052 |  |
+| function | `_validate_manifest `(private)`` | 3074 |  |
+| function | `_verify_snapshot `(private)`` | 3111 |  |
+| function | `_validate_requested_scope `(private)`` | 3132 |  |
+| function | `_validate_authoritative_snapshot_payload `(private)`` | 3180 | Reject incomplete normalized UI snapshots before cache/UI publication. |
+| function | `_validate_cloud_ui_row `(private)`` | 3348 |  |
+| function | `_validate_presentation_project_identity `(private)`` | 3391 |  |
+| function | `_validate_mutation `(private)`` | 3428 |  |
+| function | `_validate_mutation_result `(private)`` | 3441 |  |
+| function | `_recoverable_mutation_from_payload `(private)`` | 3452 |  |
+| function | `_validate_recoverable_mutation `(private)`` | 3469 |  |
+| function | `_validate_change_event `(private)`` | 3481 |  |
+| function | `_scope_params `(private)`` | 3490 |  |
+| function | `_page_scope_params `(private)`` | 3505 |  |
+| function | `_snapshot_scope_params `(private)`` | 3515 |  |
+| function | `_validate_snapshot_response_scope `(private)`` | 3524 |  |
+| function | `_manifest_from_payload `(private)`` | 3534 |  |
+| function | `_job_from_payload `(private)`` | 3557 |  |
+| function | `_validate_job_status `(private)`` | 3592 |  |
+| function | `_response_payload `(private)`` | 3626 |  |
+| function | `_iter_sse_events `(private)`` | 3649 |  |
 
 ### `costflow/services/cloud_view_authority.py`
 

@@ -346,7 +346,13 @@ revision across the complete cursor chain, are hashed only after completion, and
 fields, typed mutation descriptors, row actions and cloud preferences.
 Every provider page is normalized through the single
 `runtime_presentation.v1` contract before merge and again before Qt
-publication. Duplicate or drifting row identity, cursor overlap, orphaned or
+publication. FLOW's leaf-only rows retain `parent_row_id` as source lineage for
+split editing, while `parent_row_key` is empty because source parents are not
+visible rows. The source parent remains part of the canonical content hash.
+FLOW hashing uses the provider's complete `flow_cost_code_display` when present,
+so compound source codes retain PostgreSQL's token-by-token display identity
+without a second concatenation of the description list.
+Duplicate or drifting row identity, cursor overlap, orphaned or
 cyclic hierarchy, invalid merge/span ownership and malformed footer-own facts
 fail closed; the Cost Code surface retains its complete 38-field display
 contract instead of reducing rows to generic markers. Derived analysis pages
@@ -920,7 +926,10 @@ The mature 2.2.0 P1 financial contract is evaluated per project and Cost Code:
   that Cost Code with an explicit zero lock rendered as blank. A locked parent
   that differs from its remaining non-zero direct-child pending total is
   visibly warned but remains authoritative. The
-  retired project-level pending override is audit history only;
+  retired project-level pending override is audit history only. Persisted
+  pending amounts accept correctly grouped thousands separators from legacy
+  desktop edits (for example, `4,691.63`) without rewriting their stored text
+  or revision. Malformed grouping and non-finite values still fail closed;
 - dynamic cost is `incurred + pending`;
 - remaining unpaid is `max(dynamic cost - paid, 0)`;
 - overrun/surplus are derived at the same Cost Code level before aggregation;

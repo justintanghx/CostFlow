@@ -2853,7 +2853,10 @@ def _canonical_flow_row_bytes(raw: Mapping[str, Any]) -> bytes:
                 or values.get("cost_code")
                 or ""
             )
-            value = cost_code_display(
+            # PostgreSQL has already paired each token with its dictionary
+            # description. A compound display cannot append the joined
+            # description list again without changing the canonical hash.
+            value = values.get("flow_cost_code_display") or cost_code_display(
                 code,
                 values.get("flow_cost_code_description"),
             )

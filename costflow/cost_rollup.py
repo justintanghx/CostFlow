@@ -25,7 +25,14 @@ def to_float(value) -> float:
 def _strict_pending_decimal(value: object) -> Decimal:
     """Parse one persisted pending value into its authoritative cent amount."""
     try:
-        amount = Decimal(str(value).strip())
+        text = str(value).strip()
+        if "," in text:
+            # Older desktop edits persisted display-formatted amounts. Accept
+            # their thousands groups without masking malformed numeric data.
+            if re.fullmatch(r"[+-]?[0-9]{1,3}(?:,[0-9]{3})+(?:\.[0-9]+)?", text) is None:
+                raise InvalidOperation
+            text = text.replace(",", "")
+        amount = Decimal(text)
         if not amount.is_finite():
             raise InvalidOperation
         amount = amount.quantize(Decimal("0.01"))

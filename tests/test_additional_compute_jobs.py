@@ -175,7 +175,7 @@ def test_historical_incurred_override_is_retained_but_does_not_change_facts() ->
 
 @pytest.mark.parametrize(
     "invalid_value",
-    ["not-a-number", "NaN", "Infinity", "1,2"],
+    ["not-a-number", "NaN", "Infinity", "1,2", "12,34.56", "1,,234", "1,234.NaN"],
 )
 def test_persisted_pending_override_must_be_finite_numeric(invalid_value: str) -> None:
     facts = calculate_p1_project_financial_facts(
@@ -195,6 +195,43 @@ def test_persisted_pending_override_must_be_finite_numeric(invalid_value: str) -
             },
             parent_codes=set(),
         )
+
+
+@pytest.mark.parametrize(
+    ("stored_value", "expected"),
+    [("4,691.63", 4691.63), ("1,234,567.89", 1234567.89), (" +4,691.63 ", 4691.63)],
+)
+def test_project_rollup_preserves_grouped_pending_amount(
+    stored_value: str, expected: float
+) -> None:
+    fetchalls = _project_rollup_fetchalls()
+    fetchalls[6] = [{
+        "project_id": "project-1",
+        "cost_code": "01-00-0000",
+        "field_key": "unincurred",
+        "override_value": stored_value,
+        "revision": 7,
+    }]
+    cursor = _Cursor(fetchones=[None, {"revision": 4}], fetchalls=fetchalls)
+
+    result = asyncio.run(rebuild_project_rollup(cursor, _job("recalculate_project_rollups")))
+
+    assert result == ProjectRollupResult(output_revision=5, row_count=1)
+    inserted = next(
+        params for sql, params in cursor.calls
+        if "insert into business_project_rollup_snapshot_rows" in sql.lower()
+        and "values(%s" in sql.lower()
+    )
+    values = json.loads(inserted[3])
+    assert values["financial_by_cost_code_schema_version"] == COST_CODE_FINANCIAL_FACT_SCHEMA_VERSION
+    assert values["summary_pending_cost"] == expected
+    assert values["summary_dynamic_cost"] == expected + 250.0
+    parent = next(
+        row for row in values["financial_by_cost_code"] if row["cost_code"] == "01-00-0000"
+    )
+    assert parent["pending_override_value"] == stored_value
+    assert parent["pending_override_revision"] == 7
+    assert parent["pending_children_mismatch"] is True
 
 
 def test_pending_parent_lock_marks_only_nonzero_direct_child_mismatches() -> None:

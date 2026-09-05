@@ -1,5 +1,16 @@
 # CostFlow_X 版本演进
 
+## Unreleased
+
+- Restore project-rollup rebuilding for legacy pending amounts with valid
+  thousands separators, such as `4,691.63`, while preserving stored overrides
+  and rejecting malformed or non-finite values.
+- Allow the first Workflow snapshot to display split leaves without requiring
+  their hidden source parents as visible rows; retain source parent identities
+  for split editing.
+- Verify compound source Cost Codes against PostgreSQL's complete display
+  value without appending the joined description list a second time.
+
 ## 2.2.6
 
 ### Authoritative data lineage

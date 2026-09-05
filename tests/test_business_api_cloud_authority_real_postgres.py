@@ -65,6 +65,83 @@ def _body(operation: str, entity_type: str, entity_id: str, payload: dict):
     )
 
 
+def test_grouped_pending_override_rebuilds_stale_project_financial_schema() -> None:
+    from test_business_api_postgres_roundtrip import _run_async
+
+    from business_api.analysis_projections import _financial_facts_by_code
+    from business_api.project_rollup_jobs import (
+        COST_CODE_FINANCIAL_FACT_SCHEMA_VERSION,
+        rebuild_project_rollup,
+    )
+    from business_api.read_models import ReadModelUnavailable
+
+    async def scenario():
+        project_id = f"pg-grouped-pending-{uuid.uuid4().hex}"
+        connection = await AsyncConnection.connect(POSTGRES_ADMIN_DSN, row_factory=dict_row)
+        try:
+            async with connection.cursor() as cur:
+                await cur.execute(
+                    "insert into cloud_project_master(org_id,project_id,project_name) "
+                    "values('local',%s,'Grouped pending fixture')",
+                    (project_id,),
+                )
+                await cur.execute(
+                    "insert into cloud_cost_code_overrides("
+                    "org_id,project_id,cost_code,field_key,override_value,revision) "
+                    "values('local',%s,'01-00-0000','unincurred','4,691.63',7)",
+                    (project_id,),
+                )
+                await cur.execute(
+                    "insert into business_project_rollup_rows("
+                    "org_id,project_id,values,output_revision) values('local',%s,%s::jsonb,0)",
+                    (project_id, json.dumps({
+                        "financial_authority_profile": "calculation_2_2_0_p1",
+                        "financial_by_cost_code_schema_version":
+                            "costflow.project_cost_code_financial_fact.v7",
+                    })),
+                )
+                await cur.execute(
+                    "select project_id,values,output_revision from business_project_rollup_rows "
+                    "where org_id='local' and project_id=%s", (project_id,),
+                )
+                with pytest.raises(ReadModelUnavailable, match="financial schema is stale"):
+                    _financial_facts_by_code(
+                        await cur.fetchall(), project_ids=(project_id,), entries={},
+                        expected_revision=0,
+                    )
+
+                # Seed legacy authority as the administrator; execute the
+                # shipping rebuild with exactly the worker's database role.
+                await cur.execute("set local role costflow_business")
+                result = await rebuild_project_rollup(cur, {
+                    "job_id": f"job-{project_id}", "project_ids": [project_id],
+                })
+                await cur.execute(
+                    "select project_id,values,output_revision from business_project_rollup_rows "
+                    "where org_id='local' and project_id=%s", (project_id,),
+                )
+                rows = await cur.fetchall()
+                facts = _financial_facts_by_code(
+                    rows, project_ids=(project_id,), entries={},
+                    expected_revision=result.output_revision,
+                )
+                assert rows[0]["values"]["financial_by_cost_code_schema_version"] == (
+                    COST_CODE_FINANCIAL_FACT_SCHEMA_VERSION
+                )
+                assert facts["01-00-0000"]["pending_amount"] == 4691.63
+                assert rows[0]["values"]["summary_pending_cost"] == 4691.63
+                await cur.execute(
+                    "select override_value,revision from cloud_cost_code_overrides "
+                    "where org_id='local' and project_id=%s", (project_id,),
+                )
+                assert await cur.fetchone() == {"override_value": "4,691.63", "revision": 7}
+        finally:
+            await connection.rollback()
+            await connection.close()
+
+    _run_async(scenario())
+
+
 def test_financial_contract_reads_one_revision_bound_definition_from_real_postgres() -> None:
     project_id = f"pg-financial-{uuid.uuid4().hex}"
     conn = connect(POSTGRES_DSN, row_factory=dict_row)
@@ -272,6 +349,9 @@ def test_flow_projection_normalizes_legacy_source_cost_codes_without_mutating_so
         )
         page = provider.flow_projection(project_ids=(project_id,), limit=10)
         runtime = normalize_runtime_snapshot("flow", page)
+        from costflow.services.cloud_runtime import canonical_flow_content_hash
+
+        assert canonical_flow_content_hash(runtime["rows"]) == page["full_content_hash"]
         details_by_key = {row["record_key"]: row for row in page["details"]}
         runtime_by_key = {
             row["values"]["record_key"]: row for row in runtime["rows"]
