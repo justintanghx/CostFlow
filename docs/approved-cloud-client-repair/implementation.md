@@ -26,6 +26,34 @@ The primary checkout and its untracked files remain untouched.
 - [ ] F: focused real integration terminals, documentation regeneration once,
   retained final candidate gate, review, commit/push and release handoff.
 
+### Review corrections after 28c32835
+
+**Standards:** a definitive missing-record/project rejection (404/410), like
+other explicit business rejections, now releases the pending history request.
+Network uncertainty retains the original idempotency identity for retry.
+
+**Spec:** the encrypted local pending store now reserves one shared request
+transactionally across same-account windows. A second request cannot overwrite
+it, and completion can clear only its exact request. Ordinary edit dispatch
+checks that shared store synchronously, including before startup history has
+loaded. A storage read failure blocks dispatch with a visible retry message.
+
+Project-filtered SSE uses global event numbers. Previously an excluded-project
+event made the next visible event look like lost data and triggered a full
+snapshot read. The server can now certify a gap of at most 1,000 retained events
+only when every number is present and none belongs to the subscribed scopes.
+The client accepts that proof only against its exact last visible event. Missing
+retention, uncommitted sequence allocations or a dropped visible frame still
+require reconciliation; no other project's content is transmitted.
+
+Focused evidence: 39 Qt/history/runtime/SSE checks passed, including two-window
+unknown-result recovery, startup dispatch, definitive rejection and dropped
+visible frames. One real PostgreSQL check passed for excluded scope, visible
+scope and missing sequence allocation. These are focused checkpoints; full
+multi-client publication convergence, the final retained gate and deployment
+remain open. In particular, event allocation versus transaction commit order
+needs separate verification before claiming full SSE convergence.
+
 2026-09-05: fetched and verified origin/main, created one isolated task worktree
 (four active task worktrees total), copied the approved design. No product or
 production mutation at that point. Initial implementation targets duplicate

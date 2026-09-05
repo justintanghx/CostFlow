@@ -1817,6 +1817,19 @@ def test_org_sse_replays_org_and_authorized_project_events_without_cross_project
     assert second.startswith("id: 44\nevent: business-change\n")
     assert '"scope_key":"__org__"' in second
     assert '"scope_key":"p2"' not in first + second
+    assert '"previous_visible_sequence":42' in second
+
+
+def test_sse_does_not_certify_missing_retained_events_as_an_out_of_scope_gap():
+    async def scenario():
+        stream = sse_event_stream(InMemoryChangeEventStore([_event(44)]), scope_key="p1", after_event_id=41)
+        try:
+            return await anext(stream)
+        finally:
+            await stream.aclose()
+
+    frame = asyncio.run(scenario())
+    assert "previous_visible_sequence" not in frame
 
 
 def test_runtime_event_scope_keys_preserve_an_explicit_org_project_subset() -> None:

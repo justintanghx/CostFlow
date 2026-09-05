@@ -4236,6 +4236,7 @@ APP_CHROME: dict[str, dict[str, str]] = {
     "undo_history.resolve_pending": {"zh": "请先重试并确认上一次撤销或重做的结果。", "en": "Please retry and confirm the previous Undo or Redo first."},
     "undo_history.wait": {"zh": "请等待当前编辑提交完成。", "en": "Please wait for the current edit to finish."},
     "undo_history.saved_refreshing": {"zh": "已保存，正在更新视图。", "en": "Saved. Updating the view."},
+    "undo_history.unavailable": {"zh": "所选记录或项目已不可用，本次未恢复任何步骤。你可以继续编辑其他数据。", "en": "A selected record or project is no longer available. No steps were restored. You can continue editing other data."},
     "undo_history.steps.undo": {"zh": "撤销 {count} 步", "en": "Undo {count} step(s)"},
     "undo_history.steps.redo": {"zh": "重做 {count} 步", "en": "Redo {count} step(s)"},
 }

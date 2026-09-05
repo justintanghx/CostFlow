@@ -63,6 +63,25 @@ class PersonalEditHistory(QObject):
     def request_refresh(self):
         self.timer.start()
 
+    def blocks_new_edits(self):
+        """Check shared recovery state before dispatch, including during startup."""
+        scope = self._scope()
+        if scope is None:
+            return False
+        if not all(scope[:2]):
+            return True
+        try:
+            pending = self.store.read(scope[:2])
+        except Exception:
+            self._hint(t("undo_history.load_failed"))
+            return True
+        if pending is not None:
+            self.pending = pending
+            self._hint(t("undo_history.resolve_pending"))
+            self.request_refresh()
+            return True
+        return bool(self.pending)
+
     def refresh(self):
         scope = self._scope()
         if scope is None or not all(scope[:2]) or self.window.__dict__.get("_v2_cloud_session_loss_applied"):
@@ -92,9 +111,11 @@ class PersonalEditHistory(QObject):
                 self.identity = scope
                 self.history = worker.result["history"]
                 self.pending = worker.result.get("pending")
-                if moving:
+                if moving and worker.result.get("applied", True):
                     self._hint(t("undo_history.saved_refreshing"))
                     self.window._v2_request_authoritative_view(preserve_verified_surface=True)
+                elif moving:
+                    self._hint(t("undo_history.resolve_pending"))
             elif valid and worker.error is not None:
                 if moving:
                     # Definitive rejection leaves the cursor untouched. A lost
@@ -119,7 +140,10 @@ class PersonalEditHistory(QObject):
 
     def _show_error(self, error):
         code = str(getattr(error, "code", "") or "")
-        message = t("undo_history.conflict" if code.startswith("edit_history_") or code == "revision_conflict"
+        status = getattr(error, "status_code", None)
+        message = t("undo_history.unavailable" if status in {404, 410} else
+                    "undo_history.conflict" if code.startswith("edit_history_") or code == "revision_conflict"
+                    or status in {400, 403, 405, 409, 413, 422}
                     else "undo_history.retry_required")
         self._hint(message)
         QMessageBox.warning(self.window, t("undo_history.title"), message)
@@ -226,14 +250,16 @@ class PersonalEditHistory(QObject):
         scope, runtime = self.identity, self.window.__dict__["_v2_cloud_runtime"]
 
         def move():
-            self.store.write(scope[:2], request)
+            claimed = self.store.claim(scope[:2], request)
+            if claimed != request:
+                return {"history": runtime.get_edit_history(), "pending": claimed, "applied": False}
             try:
                 result = runtime.move_edit_history(request)
             except Exception as error:
-                if getattr(error, "status_code", None) in {400, 403, 409, 422}:
-                    self.store.write(scope[:2], None)
+                if getattr(error, "status_code", None) in {400, 403, 404, 405, 409, 410, 413, 422}:
+                    self.store.clear(scope[:2], request)
                 raise
-            self.store.write(scope[:2], None)
-            return {"history": result["history"], "pending": None}
+            self.store.clear(scope[:2], request)
+            return {"history": result["history"], "pending": self.store.read(scope[:2])}
 
         self._run(scope, move, moving=True)

@@ -6613,7 +6613,8 @@ class CloudAuthorityMixin:
         if runtime is None:
             return False
         personal_history = self.__dict__.get("_v2_undo_stack")
-        if getattr(personal_history, "pending", None):
+        history_gate = getattr(personal_history, "blocks_new_edits", None)
+        if (callable(history_gate) and history_gate()) or getattr(personal_history, "pending", None):
             hint = getattr(self, "lbl_table_hint", None)
             if hint is not None:
                 hint.setText(t("undo_history.resolve_pending"))

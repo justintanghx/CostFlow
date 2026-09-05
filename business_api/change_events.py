@@ -166,6 +166,13 @@ class InMemoryChangeEventStore:
         self.items = list(items)
         self._condition = asyncio.Condition()
 
+    async def gap_is_outside_scope(self, *, after: int, before: int, scope_keys: Sequence[str]) -> bool:
+        if not 0 < before - after - 1 <= 1000:
+            return False
+        missing = [item for item in self.items if after < item.event_sequence < before]
+        return (len({item.event_sequence for item in missing}) == before - after - 1
+                and all(item.scope_key not in scope_keys for item in missing))
+
     async def list_events(
         self,
         *,
@@ -226,6 +233,28 @@ class PostgresChangeEventStore:
     def __init__(self, dsn: str, *, connection_pool: AsyncPostgresPool | None = None) -> None:
         self._dsn = str(dsn or "").strip()
         self._pool = connection_pool or AsyncPostgresPool(self._dsn)
+
+    async def gap_is_outside_scope(self, *, after: int, before: int, scope_keys: Sequence[str]) -> bool:
+        """Prove a bounded global sequence gap contains only other scopes.
+
+        Retention holes, rolled-back/uncommitted sequence allocations and any
+        visible event prevent this proof and retain normal client reconciliation.
+        """
+        if not 0 < before - after - 1 <= 1000:
+            return False
+
+        async def query():
+            async with self._pool.connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """select count(*) as total,count(*) filter(where scope_key=any(%s)) as visible
+                        from business_change_events where event_sequence>%s and event_sequence<%s""",
+                        (list(scope_keys), after, before),
+                    )
+                    return dict(await cur.fetchone() or {})
+
+        row = await _run_cancellation_safe_db_operation(query())
+        return row.get("total") == before - after - 1 and row.get("visible") == 0
 
     async def list_events(
         self,
@@ -383,8 +412,13 @@ async def sse_event_stream(
             limit=200,
         )
         for item in page.items:
+            previous = cursor
             cursor = item.event_sequence
             payload = item.model_dump(mode="json")
+            prove_gap = getattr(store, "gap_is_outside_scope", None)
+            if (cursor > previous + 1 and callable(prove_gap)
+                    and await prove_gap(after=previous, before=cursor, scope_keys=scope_keys)):
+                payload["previous_visible_sequence"] = previous
             payload["sequence"] = payload.pop("event_sequence")
             payload["event_type"] = "business-change"
             payload["payload"] = payload.pop("authoritative")

@@ -263,6 +263,7 @@ class ChangeEvent:
     is_deleted: bool = False
     created_at: str = ""
     source_status_refresh: bool = False
+    previous_visible_sequence: int | None = None
 
 
 class CloudRuntime(Protocol):
@@ -2115,7 +2116,8 @@ class HttpCloudRuntime:
                     if event.sequence <= last_sequence:
                         continue
                     known_hash = self._known_hashes.get(_scope_key(scope), "")
-                    gap = event.sequence != last_sequence + 1
+                    gap = (event.sequence != last_sequence + 1
+                           and event.previous_visible_sequence != last_sequence)
                     if event.entity_type in {"source_metadata", "edit_history"}:
                         # Metadata notifications are not business-view hashes. A
                         # missing sequence still requires normal reconciliation.
@@ -3576,6 +3578,10 @@ def _validate_change_event(event: ChangeEvent) -> None:
         raise SnapshotVerificationError("change event omitted authoritative metadata")
     if event.payload is None:
         raise SnapshotVerificationError("change event omitted authoritative payload")
+    previous = event.previous_visible_sequence
+    if previous is not None and (type(previous) is not int or previous < 0
+                                 or not 0 < event.sequence - previous - 1 <= 1000):
+        raise SnapshotVerificationError("change event scope sequence proof is invalid")
 
 
 def _scope_params(scope: CloudScope) -> dict[str, str] | list[tuple[str, str]]:
@@ -3787,6 +3793,7 @@ def _iter_sse_events(
                     actor_display_name=str(payload.get("actor_display_name") or ""),
                     is_deleted=bool(payload.get("is_deleted")),
                     created_at=str(payload.get("created_at") or ""),
+                    previous_visible_sequence=payload.get("previous_visible_sequence"),
                 )
                 _validate_change_event(event)
                 yield event

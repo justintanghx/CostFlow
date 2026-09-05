@@ -1262,15 +1262,17 @@ def test_sse_event_invalidates_verified_warm_cache_before_next_load(tmp_path):
 
 
 @pytest.mark.parametrize("entity_type", ["source_metadata", "edit_history"])
-def test_source_timestamp_event_keeps_verified_business_cache(tmp_path, entity_type):
+@pytest.mark.parametrize("proven_scope_gap", [False, True])
+def test_source_timestamp_event_keeps_verified_business_cache(tmp_path, entity_type, proven_scope_gap):
     from costflow.services.cloud_runtime import ChangeEvent, HttpCloudRuntime, VerifiedSnapshotStore
 
     payload = _ui_payload([{"id": "1", "amount": "1"}])
     manifest = _manifest("r1", payload, 1)
     event = ChangeEvent(
-        sequence=2, scope=_scope(), revision="2", content_hash="metadata-hash",
+        sequence=4 if proven_scope_gap else 2, scope=_scope(), revision="2", content_hash="metadata-hash",
         previous_content_hash="unrelated-metadata-hash", event_type="mutation",
         entity_type=entity_type,
+        previous_visible_sequence=1 if proven_scope_gap else None,
         payload={"source_meta": {"source_key": "ramp", "status": "success", "updated_at": 100}},
     )
     adapter = _Adapter([manifest], [_envelope(manifest, payload)], [[event]])
@@ -1286,7 +1288,8 @@ def test_source_timestamp_event_keeps_verified_business_cache(tmp_path, entity_t
 
 
 @pytest.mark.parametrize("entity_type", ["source_metadata", "edit_history"])
-def test_source_timestamp_gap_reconciles_missed_business_events(tmp_path, entity_type):
+@pytest.mark.parametrize("previous_visible_sequence", [None, 3])
+def test_source_timestamp_gap_reconciles_missed_business_events(tmp_path, entity_type, previous_visible_sequence):
     from costflow.services.cloud_runtime import ChangeEvent, HttpCloudRuntime, VerifiedSnapshotStore
 
     payload = _ui_payload([{"id": "1", "amount": "2"}])
@@ -1294,6 +1297,7 @@ def test_source_timestamp_gap_reconciles_missed_business_events(tmp_path, entity
     event = ChangeEvent(
         sequence=5, scope=_scope(), revision="2", content_hash="metadata-hash",
         event_type="mutation", entity_type=entity_type, payload={},
+        previous_visible_sequence=previous_visible_sequence,
     )
     adapter = _Adapter([manifest], [_envelope(manifest, payload)], [[event]])
     runtime = HttpCloudRuntime(

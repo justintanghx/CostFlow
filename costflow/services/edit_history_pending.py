@@ -20,7 +20,11 @@ class PendingHistoryStore:
         if not self.path.is_file():
             return None
         with sqlite3.connect(self.path) as connection:
-            row = connection.execute("select payload from pending where scope=?", (self._key(identity),)).fetchone()
+            self._schema(connection)
+            return self._read(connection, identity)
+
+    def _read(self, connection, identity):
+        row = connection.execute("select payload from pending where scope=?", (self._key(identity),)).fetchone()
         if row is None:
             return None
         envelope = json.loads(self.protector.unprotect(row[0]))
@@ -28,12 +32,37 @@ class PendingHistoryStore:
             raise ValueError("pending history identity mismatch")
         return envelope["request"]
 
-    def write(self, identity, request):
-        payload = self.protector.protect(json.dumps({"identity": list(identity), "request": request}).encode())
+    def claim(self, identity, request):
+        """Reserve one shared request; an existing unknown result always wins."""
+        if not isinstance(request, dict) or not request.get("idempotency_key"):
+            raise ValueError("a history retry identity is required")
         with sqlite3.connect(self.path) as connection:
-            connection.execute("create table if not exists pending(scope text primary key,payload blob not null)")
-            connection.execute("insert into pending values(?,?) on conflict(scope) do update set payload=excluded.payload",
-                               (self._key(identity), payload))
+            connection.execute("begin immediate")
+            self._schema(connection)
+            current = self._read(connection, identity)
+            if current is not None:
+                return current
+            self._write(connection, identity, request)
+            return request
+
+    def clear(self, identity, request):
+        """Never clear a request reserved by a different window."""
+        with sqlite3.connect(self.path) as connection:
+            connection.execute("begin immediate")
+            self._schema(connection)
+            if self._read(connection, identity) != request:
+                return False
+            self._write(connection, identity, None)
+            return True
+
+    def _write(self, connection, identity, request):
+        payload = self.protector.protect(json.dumps({"identity": list(identity), "request": request}).encode())
+        connection.execute("insert into pending values(?,?) on conflict(scope) do update set payload=excluded.payload",
+                           (self._key(identity), payload))
+
+    @staticmethod
+    def _schema(connection):
+        connection.execute("create table if not exists pending(scope text primary key,payload blob not null)")
 
     @staticmethod
     def _key(identity):

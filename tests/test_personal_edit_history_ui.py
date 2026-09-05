@@ -156,6 +156,71 @@ def test_history_protocol_rejects_unbounded_or_duplicate_actions():
         verified_history(value)
 
 
+def test_two_windows_preserve_the_first_unknown_request_and_conditionally_clear(qtbot, tmp_path):
+    server = HistoryServer()
+    _, first = _window(qtbot, tmp_path, server)
+    _, second = _window(qtbot, tmp_path, server)
+    server.lose_reply = True
+    first.setIndex(3)
+    qtbot.waitUntil(lambda: first.worker is None and bool(first.pending))
+    first.timer.stop()
+    original = deepcopy(first.pending)
+    second.setIndex(2)  # This menu still describes the pre-move history.
+    qtbot.waitUntil(lambda: second.worker is None)
+    assert second.pending == original
+    assert len(server.requests) == 1
+    store = PendingHistoryStore(tmp_path)
+    wrong = dict(original, idempotency_key="another-window")
+    assert not store.clear(("org", "alice"), wrong)
+    assert store.read(("org", "alice")) == original
+    second.undo()
+    qtbot.waitUntil(lambda: second.worker is None)
+    assert server.requests == [original, original]
+    assert len(server.receipts) == 1 and store.read(("org", "alice")) is None
+    # An old completion cannot erase a new reservation after the first cleared.
+    assert store.claim(("org", "alice"), wrong) == wrong
+    assert not store.clear(("org", "alice"), original)
+    assert store.read(("org", "alice")) == wrong
+    first.reset()
+    second.reset()
+
+
+def test_dispatch_checks_shared_pending_before_initial_history_load(qtbot, tmp_path):
+    from costflow.app.controllers.cloud_authority import CloudAuthorityMixin
+
+    server = HistoryServer()
+    window, history = _window(qtbot, tmp_path, server)
+    history.reset()
+    window._v2_undo_stack = history
+    window._v2_cloud_runtime_instance = lambda: server
+    pending = {"direction": "undo", "target_action_id": "4", "expected_revision": 4,
+               "idempotency_key": "unknown-before-reopen"}
+    PendingHistoryStore(tmp_path).claim(("org", "alice"), pending)
+    assert history.identity is None and history.pending is None
+    assert not CloudAuthorityMixin._v2_dispatch_authoritative_mutation(window, object())
+    assert history.pending == pending
+    assert not window.__dict__.get("_v2_cloud_mutation_queue")
+    history.reset()
+
+
+@pytest.mark.parametrize("status", [404, 409])
+def test_definitively_rejected_history_request_does_not_block_future_edits(qtbot, tmp_path, status):
+    server = HistoryServer()
+    window, history = _window(qtbot, tmp_path, server)
+
+    def rejected(_request):
+        error = RuntimeError("selected record cannot be restored")
+        error.status_code = status
+        error.code = "entity_not_found" if status == 404 else "edit_history_conflict"
+        raise error
+
+    server.move_edit_history = rejected
+    history.setIndex(3)
+    qtbot.waitUntil(lambda: history.pending is None and history.worker is None)
+    assert history.index() == 4 and not window.refreshes
+    assert PendingHistoryStore(tmp_path).read(("org", "alice")) is None
+
+
 def test_history_http_boundary_sends_session_and_retry_identity(tmp_path):
     import httpx
 
