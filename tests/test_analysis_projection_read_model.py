@@ -1158,6 +1158,10 @@ class _AnalysisRunner:
             )
         ):
             return []
+        if "from business_financial_ledger_comparisons" in normalized:
+            return list(getattr(self, "ledger_comparisons", ()))
+        if "from cloud_off_process_cost cost" in normalized:
+            return list(getattr(self, "off_process_costs", ()))
         raise AssertionError(f"unexpected analysis query: {normalized}")
 
     @staticmethod
@@ -3148,6 +3152,43 @@ def test_language_repaint_relocalizes_published_budget_warning() -> None:
         assert "源表总计 1,000.00" in banner_calls[-1][0]
     finally:
         set_language(previous)
+
+
+def test_subject_off_process_detail_uses_own_mutation_and_disappears_after_source_deletion():
+    runner = _AnalysisRunner()
+    runner.off_process_costs = [{
+        "id": "ledger-cost", "project_id": "project-1", "project_name": "Project One",
+        "cost_code": "01-00-0010", "amount": "25.00", "revision": 1,
+        "cost_item": "Permit", "cost_desc": "Imported payment",
+        "payee": "ABC", "pay_date": "2026-08-31", "include_in_dynamic": "yes",
+    }]
+    runner.ledger_comparisons = [{
+        "row_kind": "off_process", "row_id": "ledger-cost", "status": "no_flow_number",
+        "ledger_amount": "25", "flow_amount": None, "project_names": [],
+        "line_refs": [{"sheet": "Payments", "row_number": 9}],
+    }]
+    def load():
+        native = read_analysis_projection(
+            runner, org_id="local", view_key="cost_code", project_ids=("project-1",),
+            limit=250, cursor="",
+        )
+        return normalize_runtime_snapshot(
+            "cost_code", attach_financial_contract(
+                merge_runtime_pages("cost_code", [native]),
+                build_financial_contract([runner.project_financial_rows["project-1"]], scope_key="project-1"),
+                scope_key="project-1", project_ids=("project-1",),
+            ),
+        )
+    payload = load()
+    row = next(row for row in payload["rows"] if row["values"].get("off_process_id") == "ledger-cost")
+    assert row["values"]["flow_count"] == 0
+    assert row["values"]["ledger_comparison"]["line_refs"][0]["row_number"] == 9
+    assert row["field_mutations"]["recognized_cost_code"]["entity_type"] == "off_process_cost"
+    assert row["field_mutations"]["recognized_cost_code"]["entity_id"] == "ledger-cost"
+    assert "attributed_contract" not in row["field_mutations"]
+    assert "flow_ledger_comparison" not in row["field_mutations"]
+    runner.off_process_costs = []
+    assert not any(row["values"].get("off_process_id") for row in load()["rows"])
 
 
 def test_cost_code_runtime_allows_one_source_row_under_multiple_cost_codes() -> None:

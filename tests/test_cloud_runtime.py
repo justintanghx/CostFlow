@@ -1279,6 +1279,8 @@ def test_source_timestamp_event_keeps_verified_business_cache(tmp_path):
     assert runtime.load_authoritative_snapshot(_scope()).payload == payload
     assert next(runtime.subscribe_scope_changes(_scope(), last_event_id=1)) == event
     assert runtime.load_authoritative_snapshot(_scope()).payload == payload
+    runtime.discard_candidate(_scope(view_key="source_metadata"))
+    assert runtime.peek_verified_snapshot(_scope()).payload == payload
     assert adapter.manifest_calls == 1
 
 

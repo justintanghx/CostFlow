@@ -1024,6 +1024,16 @@ class GridModel(QAbstractTableModel):
                 return t_for_language(key, current_language(), col.label)
             return None
         if orientation == Qt.Orientation.Vertical:
+            if role in (Qt.ItemDataRole.ToolTipRole, Qt.ItemDataRole.DecorationRole):
+                row = self._rows[section]
+                comparison = row.raw_cells.get("ledger_comparison")
+                if comparison and comparison.get("status") != "matched":
+                    if role == Qt.ItemDataRole.DecorationRole:
+                        return QColor("#d97706")
+                    from costflow.services.financial_ledger import persisted_comparison_display
+                    from costflow.services.i18n import current_language
+
+                    return persisted_comparison_display(comparison, language=current_language())[1]
             if role == Qt.ItemDataRole.DisplayRole:
                 return str(section + 1)
         return None
@@ -1033,6 +1043,11 @@ class GridModel(QAbstractTableModel):
             return None
         r = self._rows[index.row()]
         c = self._cols[index.column()]
+        if c.key == "flow_ledger_comparison" and role == Qt.ItemDataRole.ToolTipRole:
+            from costflow.services.financial_ledger import persisted_comparison_display
+            from costflow.services.i18n import current_language
+
+            return persisted_comparison_display(r.raw_cells.get("ledger_comparison"), language=current_language())[1]
         if c.key == DOWNLOAD_CHECK_KEY:
             if role == Qt.ItemDataRole.CheckStateRole and r.row_id in self.download_selection.visible:
                 return (Qt.CheckState.Checked if r.row_id in self.download_selection.checked

@@ -110,7 +110,7 @@ def mutation_action(operation: str, entity_type: str) -> str:
         return ACTION_EDIT_MAPPING
     if clean_entity == "project_mapping":
         return ACTION_EDIT_MAPPING
-    if clean_entity == "off_process_cost":
+    if clean_entity in {"off_process_cost", "financial_ledger"}:
         return ACTION_IMPORT_OFF_PROCESS_COST
     if clean_entity == "flow_amount_override":
         return ACTION_EDIT_FLOW_AMOUNT

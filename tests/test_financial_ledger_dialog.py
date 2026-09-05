@@ -1,0 +1,155 @@
+import json
+from copy import deepcopy
+from dataclasses import asdict
+
+from openpyxl import Workbook
+from PyQt6.QtCore import Qt
+from PyQt6.QtWidgets import QMessageBox, QWidget
+
+from costflow.app.controllers.financial_ledger import FinancialLedgerMixin
+from costflow.services.business_api_client import BusinessApiUnavailable
+from costflow.services.financial_ledger import PaymentLine, group_flow_leaves
+from costflow.services.financial_ledger_draft import LedgerDraftStore
+from costflow.services.i18n import set_language
+from costflow.views.financial_ledger_dialog import LedgerAnalysisDialog, LedgerMappingDialog
+from costflow.views.grid_columns import ViewMode
+from costflow.views.source_import_preview_dialog import SourceImportPreviewDialog
+
+
+def _draft():
+    line = PaymentLine("one", "Details", 3, "-100", flow_no="001", payee="ABC",
+                       bank_card="0011223344556677", payment_date="2026-09-01")
+    group = group_flow_leaves([{
+        "row_id": "leaf", "record_key": "record", "source_key": "speed_lark",
+        "recognized_project_id": "p1", "request_no": "001", "payee": "ABC",
+        "split_amount": "120", "include_in_dynamic": "yes",
+    }])[0]
+    return {"lines": [asdict(line)], "groups": [{**asdict(group), "amount": str(group.amount)}],
+            "mode": "partial", "complete": True, "project_id": "p1", "previous_lines": []}
+
+
+def test_mapping_dialog_keeps_actions_bounded_and_requires_explicit_sheet_ranges(qapp, tmp_path):
+    book = Workbook()
+    sheet = book.active
+    sheet.title = "Details "
+    sheet.append(["TOTAL", -100])
+    sheet.append(["Type", "Expense", "Payee"])
+    sheet.append(["Speed", -100, "ABC"])
+    book.create_sheet("Summary")
+    path = tmp_path / "ledger.xlsx"
+    book.save(path)
+    book.close()
+    dialog = LedgerMappingDialog(path)
+    dialog.show()
+    qapp.processEvents()
+    assert dialog.sheet.currentText() == "Details "
+    assert dialog.header.value() == 2
+    assert dialog.start.value() == 3
+    assert dialog.columns["raw_amount"].currentData() == 2
+    assert dialog.mode.currentData() == "partial"
+    assert not dialog.mappings
+    assert dialog._add_mapping()
+    assert len(dialog.mappings) == 1
+    assert dialog.mappings[0].sheet == "Details "
+    assert dialog.analyze.mapTo(dialog, dialog.analyze.rect().bottomRight()).y() < dialog.height()
+    dialog.reject()
+    dialog.deleteLater()
+
+
+def test_ledger_comparison_shows_recipient_totals_and_masks_bank_card(qapp):
+    set_language("zh")
+    dialog = LedgerAnalysisDialog(_draft())
+    dialog.show()
+    qapp.processEvents()
+    assert dialog.left_model.rowCount() == dialog.right_model.rowCount() == 1
+    assert "流程金额为120.00" in dialog.left_model.rows[0]["comparison"]
+    card_index = dialog.left_model.index(0, dialog.left_model.columns.index("bank_card"))
+    assert dialog.left_model.data(card_index) == "•••• 6677"
+    assert dialog.left_model.data(card_index, Qt.ItemDataRole.BackgroundRole) is not None
+    dialog.left.setCurrentIndex(dialog.left_model.index(0, 0))
+    assert dialog.right.selectionModel().selectedRows()[0].row() == 0
+    assert dialog.next_button.mapTo(dialog, dialog.next_button.rect().bottomRight()).y() < dialog.height()
+    dialog.close()
+    dialog.deleteLater()
+
+
+def test_ledger_toolbar_entry_is_only_one_project_cost_code(main_window):
+    main_window._v2_cloud_account_id = "user"
+    main_window._v2_cloud_org_id = "local"
+    main_window._v2_cloud_project_id = "p1"
+    main_window._v2_view_mode = ViewMode.COST_CODE
+    main_window._v2_update_master_edit_buttons()
+    assert not main_window._v2_top_toolbar.btn_ledger_import.isHidden()
+    assert not main_window._v2_top_toolbar.btn_ledger_reopen.isHidden()
+    main_window._v2_view_mode = ViewMode.FLOW
+    main_window._v2_update_master_edit_buttons()
+    assert main_window._v2_top_toolbar.btn_ledger_import.isHidden()
+    main_window._v2_view_mode = ViewMode.COST_CODE
+    main_window._v2_cloud_project_id = "__org__"
+    main_window._v2_update_master_edit_buttons()
+    assert main_window._v2_top_toolbar.btn_ledger_import.isHidden()
+
+
+def test_next_accounting_retries_exact_uncertain_command_after_native_thread_finishes(qtbot, tmp_path, monkeypatch):
+    events, commands, warnings = [], [], []
+    draft = _draft()
+
+    class Client:
+        def preview_financial_ledger(self, payload):
+            events.append("preview")
+            return {"revision": 0, "request": json.loads(json.dumps(payload)), "preview_hash": "verified",
+                    "summary": "Review accounting", "blocked": []}
+
+        def commit_mutation(self, command):
+            events.append("commit")
+            commands.append(deepcopy(command))
+            if len(commands) == 1:
+                raise BusinessApiUnavailable("Connection lost after server accepted the request")
+            return {"revision": 1, "authoritative": {"ledger_lines": draft["lines"]}}
+
+    client = Client()
+    monkeypatch.setattr("costflow.services.business_api_client.build_business_api_client_from_cloud",
+                        lambda *_args: client)
+    monkeypatch.setattr(SourceImportPreviewDialog, "question", lambda *_args: QMessageBox.StandardButton.Yes)
+    monkeypatch.setattr(QMessageBox, "warning", lambda *_args: warnings.append(True))
+
+    class Window(FinancialLedgerMixin, QWidget):
+        def __init__(self):
+            super().__init__()
+            self._v2_cloud_org_id = "local"
+            self._v2_cloud_account_id = "user"
+            self._v2_cloud_project_id = "p1"
+            self._costflow_db = None
+            self.store = LedgerDraftStore(root=tmp_path)
+
+        def _v2_financial_ledger_store(self):
+            return self.store
+
+        def _v2_retain_cloud_worker(self, worker):
+            pass  # The QWidget parent owns both native-finished workers here.
+
+        def _v2_discard_authoritative_candidate(self, _mode):
+            events.append("invalidate")
+
+        def _v2_request_authoritative_view(self, _mode, **_kwargs):
+            events.append("refresh")
+
+    window = Window()
+    qtbot.addWidget(window)
+    identity = window._v2_financial_ledger_identity()
+    window._v2_ledger_local_loaded(identity, draft)
+    dialog = window._v2_financial_ledger_dialog
+    dialog.next_button.click()
+    qtbot.waitUntil(lambda: bool(warnings), timeout=5000)
+    pending = window.store.load(org_id="local", user_id="user", project_id="p1")
+    assert pending["accounting_command"] == commands[0]
+    assert dialog.current_draft()["accounting_command"] == commands[0]
+    dialog.next_button.click()
+    qtbot.waitUntil(lambda: "refresh" in events, timeout=5000)
+    assert events == ["preview", "commit", "commit", "invalidate", "refresh"]
+    assert commands[0] == commands[1]
+    saved = window.store.load(org_id="local", user_id="user", project_id="p1")
+    assert saved["published_revision"] == 1
+    assert "accounting_command" not in saved
+    assert "accounting_command" not in dialog.current_draft()
+    dialog.close()

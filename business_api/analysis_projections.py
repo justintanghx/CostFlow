@@ -748,7 +748,11 @@ def _metadata(
           (select coalesce(sum(coalesce(project.revision,0)),0)
            from cloud_project_master project
            where project.org_id=%s and project.project_id=any(%s)
-             and coalesce(project.is_deleted,0)=0) as project_revision_sum
+             and coalesce(project.is_deleted,0)=0) as project_revision_sum,
+          (select coalesce(sum(ledger.revision),0) from business_financial_ledgers ledger
+           where ledger.org_id=%s and ledger.project_id=any(%s)) as ledger_revision_sum,
+          (select coalesce(sum(cost.revision),0) from cloud_off_process_cost cost
+           where cost.org_id=%s and cost.project_id=any(%s)) as off_process_revision_sum
         from business_flow_projection_outputs output
         left join lateral (
           select project_output.output_revision,project_output.created_at
@@ -773,6 +777,10 @@ def _metadata(
             org_id,
             org_id,
             org_id,
+            org_id,
+            list(project_ids),
+            org_id,
+            list(project_ids),
             org_id,
             list(project_ids),
             org_id,
@@ -802,6 +810,8 @@ def _metadata(
             "flow": output_revision,
             "project_rollup": project_rollup_revision,
             "contract_rollup": contract_rollup_revision,
+            "financial_ledger": _int(row.get("ledger_revision_sum")),
+            "off_process": _int(row.get("off_process_revision_sum")),
             "contract_revision_sum": _int(row.get("contract_revision_sum")),
             "contract_override_revision_sum": _int(row.get("contract_override_revision_sum")),
             "contract_vendor_override_revision_sum": _int(
@@ -1184,6 +1194,12 @@ def _load_cost_scope(
         for row in cost_code_rows
         if _text(row.get("code"))
     }
+    from .ledger_projection import load_ledger_details
+
+    off_process_rows, ledger_annotations = load_ledger_details(
+        fetchall, org_id=org_id, project_ids=project_ids, limit=_ANALYSIS_INPUT_ROW_LIMIT,
+    )
+    flow_rows.extend(off_process_rows)
     normalized_flows: list[dict[str, Any]] = []
     for raw_row in flow_rows:
         row = dict(raw_row)
@@ -1191,7 +1207,7 @@ def _load_cost_scope(
         # Visible process fields are immutable source facts.  The leaf
         # ``cost_code`` is a split/recognition token and must never replace the
         # source flow cost-code cell in downstream Cost Code views.
-        flow_code = _text(row.get("flow_cost_code") or row.get("cost_code"))
+        flow_code = "" if row.get("is_off_process") else _text(row.get("flow_cost_code") or row.get("cost_code"))
         flow_code_tokens = split_multi_token(flow_code) or ([flow_code] if flow_code else [])
         flow_code_descriptions = [
             _text((entries.get(token) or {}).get("description"))
@@ -1207,6 +1223,8 @@ def _load_cost_scope(
             (entries.get(recognized_code) or {}).get("description")
         )
         row["contract_ids"] = _contract_ids(row.get("contract_ids_json"))
+        if not row.get("is_off_process"):
+            row["ledger_comparison"] = ledger_annotations.get(("flow", row.get("row_id")), {})
         normalized_flows.append(row)
     facts = _financial_facts_by_code(
         project_rows,
@@ -1423,6 +1441,8 @@ def _p1_presenter_rows(
                     "recognized_vendor_id": _text(flow.get("vendor_id")),
                     "recognized_vendor_name": _text(flow.get("vendor_name")),
                     "recognized_vendor_state": _text(flow.get("vendor_state")),
+                    "is_off_process": bool(flow.get("is_off_process")),
+                    "off_process_id": _text(flow.get("off_process_id")),
                 },
             )
             records.append(record)
@@ -1451,6 +1471,7 @@ def _p1_presenter_rows(
             recognized_cost_code=_text(flow.get("recognized_cost_code")),
             recognized_cost_code_state=_text(flow.get("recognized_cost_code_state")),
             recognized_cost_code_desc=_text(flow.get("recognized_cost_code_desc")),
+            is_off_process=bool(flow.get("is_off_process")),
         )
         rows_by_record[record_id].append(split)
         flow_by_row_id[row_id] = flow
@@ -1675,7 +1696,10 @@ def _cost_code_source_values(flow: Mapping[str, Any]) -> dict[str, Any]:
         "flow_reason": _text(flow.get("flow_reason")),
         "flow_details": _text(flow.get("flow_details")),
         "flow_project": source_flow_project,
-        "flow_detail_semantic": True,
+        "flow_detail_semantic": not bool(flow.get("is_off_process")),
+        "is_off_process": bool(flow.get("is_off_process")),
+        "off_process_id": _text(flow.get("off_process_id")),
+        "ledger_comparison": dict(flow.get("ledger_comparison") or {}),
         "flow_cost_code": _text(flow.get("flow_cost_code")),
         "flow_cost_code_description": _text(flow.get("flow_cost_code_description")),
         "flow_cost_code_all_matched": bool(flow.get("flow_cost_code_all_matched")),
@@ -1960,7 +1984,7 @@ def _build_cost_code_rows(scope: Mapping[str, Any]) -> list[dict[str, Any]]:
             "subject_contract_amount": parent["subject_contract_amount"],
             "subject_contract_commitment": 0.0,
             "footer_own": {},
-            "flow_count": 1,
+            "flow_count": 0 if flow.get("is_off_process") else 1,
             "flow_amount": _text(row.cells.get("flow_amount")),
             "split_amount": _text(row.cells.get("split_amount")),
             **_cost_code_source_values(flow),

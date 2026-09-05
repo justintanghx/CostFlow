@@ -338,6 +338,13 @@ async def read_authoritative_mutation(
             (ORG_ID, str(body.entity_id or "").strip()),
         )
         return dict(await cur.fetchone() or {})
+    if body.entity_type == "financial_ledger":
+        from .financial_ledger_accounting import read_ledger
+
+        ledger = await read_ledger(cur, str(body.entity_id or ""), org_id=user.org_id)
+        if ledger:
+            ledger["financial_changed"] = bool(ledger.get("import_context", {}).get("financial_changed"))
+        return ledger
     if body.entity_type == "off_process_cost":
         row_id = str(body.entity_id or "").strip()
         await cur.execute(
@@ -1001,7 +1008,11 @@ async def apply_cell_state_mutation(
     cur: Any,
     body: MutationDryRunRequest,
     user: UserContext,
+    *,
+    provenance: str = "user",
 ) -> None:
+    if provenance not in {"user", "financial_ledger"}:
+        raise ValueError("invalid internal cell provenance")
     record_id, column = _cell_state_identity(body)
     if column not in {"include_in_dynamic", "remark"}:
         raise MutationRejected(
@@ -1098,14 +1109,14 @@ async def apply_cell_state_mutation(
         """insert into cell_state(
             org_id,record_id,"column",value,source,updated_at,is_user_modified,
             revision,is_deleted,deleted_at,raw_json,content_hash
-        ) values(%s,%s,%s,%s,'user',extract(epoch from now()),1,1,0,null,%s,%s)
+        ) values(%s,%s,%s,%s,%s,extract(epoch from now()),%s,1,0,null,%s,%s)
         on conflict(record_id,"column") do update set
-            org_id=excluded.org_id,value=excluded.value,source='user',
-            updated_at=excluded.updated_at,is_user_modified=1,
+            org_id=excluded.org_id,value=excluded.value,source=excluded.source,
+            updated_at=excluded.updated_at,is_user_modified=excluded.is_user_modified,
             revision=cell_state.revision+1,
             is_deleted=0,deleted_at=null,raw_json=excluded.raw_json,
             content_hash=excluded.content_hash""",
-        (ORG_ID, record_id, column, value, _json_payload(raw), content_hash),
+        (ORG_ID, record_id, column, value, provenance, int(provenance == "user"), _json_payload(raw), content_hash),
     )
 
 
@@ -3268,7 +3279,14 @@ def _custom_column_metadata(
     }
 
 
+async def apply_financial_ledger_mutation(cur, body, user):
+    from .financial_ledger_accounting import apply_financial_ledger_mutation as apply_ledger
+
+    await apply_ledger(cur, body, user)
+
+
 MUTATION_HANDLERS: dict[tuple[str, str], MutationHandler] = {
+    ("upsert", "financial_ledger"): apply_financial_ledger_mutation,
     ("bind", "project_mapping"): apply_project_mapping_mutation,
     ("unbind", "project_mapping"): apply_project_mapping_mutation,
     ("restore_automatic", "project_mapping"): apply_project_mapping_mutation,

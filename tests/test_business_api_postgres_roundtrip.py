@@ -493,6 +493,15 @@ def postgres_dsn():
                     deleted_at text, created_at text, updated_at text,
                     revision integer not null default 1, primary key(org_id,project_id)
                 );
+                -- Existing production table from admin_service/cloud_sync_user_data.sql.
+                create table cloud_budget_rows(
+                    id text primary key,org_id text not null,project_id text not null,
+                    scope_cost_code text not null,item text,description text,
+                    quantity double precision,unit text,unit_price double precision,
+                    budget_amount double precision,remark text,import_batch_id text,
+                    created_at text,updated_at text,revision integer not null default 1,
+                    is_deleted integer not null default 0,deleted_at text,raw_json text
+                );
                 create table cloud_cost_code_dict(
                     org_id text not null, code text not null, description text,
                     desc_zh text, scope_en text, scope_zh text,

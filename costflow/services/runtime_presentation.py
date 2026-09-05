@@ -100,6 +100,7 @@ COST_CODE_DISPLAY_FIELDS = (
     "recognized_project_name",
     "flow_type",
     "request_no",
+    "flow_ledger_comparison",
     "flow_url",
     "flow_status",
     "attachment",
@@ -416,7 +417,7 @@ VIEW_PRESENTATION_CONTRACTS = MappingProxyType(
             ViewPresentationContract(
                 "flow",
                 "project_or_org",
-                COST_CODE_DISPLAY_FIELDS[17:],
+                tuple(field for field in COST_CODE_DISPLAY_FIELDS[17:] if field != "flow_ledger_comparison"),
                 field_aliases=_FIELD_ALIASES["flow"],
                 project_name_fields=("project_name", "recognized_project_name"),
                 flow_source_field="flow_type",
@@ -584,7 +585,7 @@ def presentation_contract_payload(
     display_fields = tuple(contract.display_fields) if contract is not None else ()
     aliases = dict(contract.field_aliases) if contract is not None else {}
     if version != PRESENTATION_CONTRACT_VERSION:
-        display_fields = tuple(field for field in display_fields if field != "flow_url")
+        display_fields = tuple(field for field in display_fields if field not in {"flow_url", "flow_ledger_comparison"})
         if view_key == "cost_code":
             aliases["recognized_cost_code"] = ("flow_cost_code", "scope_cost_code")
     return {
@@ -1500,7 +1501,7 @@ def flow_display_aliases(
         values,
         presentation_contract_version=presentation_contract_version,
     )
-    return {field: aliases[field] for field in COST_CODE_DISPLAY_FIELDS[17:]}
+    return {field: aliases[field] for field in COST_CODE_DISPLAY_FIELDS[17:] if field != "flow_ledger_comparison"}
 
 
 def _effective_in_dynamic_token(values: Mapping[str, Any]) -> str:

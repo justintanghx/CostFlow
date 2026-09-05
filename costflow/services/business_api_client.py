@@ -412,6 +412,10 @@ class BusinessApiClient:
     def commit_mutation(self, payload: dict[str, Any]) -> dict[str, Any]:
         return self._request("POST", "/mutations", payload=payload)
 
+    def preview_financial_ledger(self, payload: dict[str, Any]) -> dict[str, Any]:
+        """First cloud step, after local analysis; verify proposed accounting."""
+        return self._request("POST", "/financial-ledgers/preview", payload=payload)
+
     def import_file(
         self,
         *,

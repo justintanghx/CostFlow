@@ -78,4 +78,9 @@ class OutlineHeader(QHeaderView):
         painter.drawText(
             num_rect, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, str(idx + 1)
         )
+        marker = m.headerData(idx, Qt.Orientation.Vertical, Qt.ItemDataRole.DecorationRole) if m is not None else None
+        if isinstance(marker, QColor):
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(marker)
+            painter.drawEllipse(QRect(rect.left() + strip + 1, rect.center().y() - 3, 6, 6))
         painter.restore()

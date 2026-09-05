@@ -360,6 +360,9 @@ class CloudAuthorityMixin:
         reset_source_status = getattr(self, "_v2_reset_source_status", None)
         if callable(reset_source_status):
             reset_source_status()
+        reset_ledger = getattr(self, "_v2_reset_financial_ledger", None)
+        if callable(reset_ledger):
+            reset_ledger()
         self._v2_cloud_runtime = runtime
         self._v2_cloud_transport_epoch = (
             int(self.__dict__.get("_v2_cloud_transport_epoch") or 0) + 1
@@ -580,6 +583,9 @@ class CloudAuthorityMixin:
         if bool(self.__dict__.get("_v2_cloud_session_loss_applied")):
             return
         self._v2_cloud_session_loss_applied = True
+        reset_ledger = getattr(self, "_v2_reset_financial_ledger", None)
+        if callable(reset_ledger):
+            reset_ledger()
         self._v2_cancel_navigation_project_catalog()
         if isinstance(reason, dict):
             state_reason = dict(reason)
@@ -7568,6 +7574,10 @@ def _display_value(
                     break
         if legacy_parts:
             return "\n".join(legacy_parts)
+    if field_key == "flow_ledger_comparison":
+        from costflow.services.financial_ledger import persisted_comparison_display
+
+        return persisted_comparison_display(source.get("ledger_comparison"), language=current_language())[0]
     if field_key == "attributed_contract" and "contract_ids" in source:
         from costflow.services.contract_display import attributed_contract_text
 

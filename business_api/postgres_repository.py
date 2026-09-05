@@ -749,6 +749,10 @@ async def _append_change_event(
     from psycopg.types.json import Jsonb
 
     event_id = uuid.uuid4().hex
+    if body.entity_type == "financial_ledger":
+        # SSE carries a revision signal, never imported bank/payment details.
+        authoritative = {key: authoritative.get(key) for key in
+                         ("project_id", "revision", "version_id", "financial_changed")}
     await cur.execute(
         """
         insert into business_change_events(
@@ -982,6 +986,15 @@ class PostgresBusinessRepository:
         self._dsn = dsn
         self._pool = connection_pool or AsyncPostgresPool(dsn)
 
+    async def preview_financial_ledger(self, payload: dict, *, user: UserContext) -> dict:
+        from .financial_ledger_accounting import prepare_accounting
+
+        conn = await self._pool.acquire()
+        async with conn:
+            async with conn.cursor() as cur:
+                public, _, _, _ = await prepare_accounting(cur, payload, user)
+                return public
+
     async def commit_mutation(
         self,
         body: MutationDryRunRequest,
@@ -1178,7 +1191,10 @@ class PostgresBusinessRepository:
                     authoritative=authoritative,
                 )
                 source_key, source_batch_id = _job_source_scope(body)
-                for job_type in impact.compute_jobs:
+                compute_jobs = impact.compute_jobs
+                if body.entity_type == "financial_ledger" and not authoritative.get("financial_changed"):
+                    compute_jobs = []
+                for job_type in compute_jobs:
                     job = QueuedJob(
                         job_id=uuid.uuid4().hex,
                         job_type=job_type,
@@ -1353,6 +1369,8 @@ class PostgresBusinessRepository:
             (audit_id,),
         )
         job_rows = await cur.fetchall()
+        job_order = {kind: index for index, kind in enumerate(dict(row["impact"] or {}).get("compute_jobs", []))}
+        job_rows.sort(key=lambda job: (job_order.get(job["job_type"], len(job_order)), str(job["job_id"])))
         return MutationCommitResponse(
             revision=int(row["revision"] or 0),
             audit_id=audit_id,

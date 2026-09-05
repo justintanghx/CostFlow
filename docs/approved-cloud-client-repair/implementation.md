@@ -174,3 +174,63 @@ import jobs. No production migration or product deployment occurred. The local
 fixture is not the final production-equivalent PostgreSQL gate. Speed/Payment
 unchanged-import optimization and persisted lightweight business reads remain
 part of A; these results do not imply all resource work is complete.
+
+## Financial ledger implementation checkpoint
+
+The project Cost Code toolbar now opens a local Excel mapping/analysis flow.
+Mappings include ten ledger fields plus an optional source cost code, explicit
+worksheet and inclusive detail ranges. The supplied workbook was read without
+modification: 616 payment rows, 23 blank rows, 589 payments, 27 refunds and
+137 Ramp rows. Its serialized payment data is about 454 KB, below the existing
+API request limit. No sample data was uploaded to production.
+
+Local drafts use Windows DPAPI and an account/organization/project key.
+Comparison groups use flow number plus recipient; Ramp uses unique
+amount/recipient candidates with explicit confirmation for ambiguity. Complete
+and partial imports retain distinct payment identities and require explicit
+old-row associations. Negative source amounts become payment costs and positive
+amounts become refunds. Browser/download credentials are unrelated to this path.
+
+Only Next: Cost accounting contacts the API. A preview binds persisted source
+and recipient/code authority, prior ledger revision and selected associations.
+One typed project transaction writes the ledger, row references, comparison
+annotations and owned off-process cost/payment pairs or inclusion changes.
+Source amounts are not overwritten. Manual edits/deletions are preserved with
+row-level warnings; unchanged automatic costs are not rewritten. Exact request
+receipts survive an uncertain response and are retried with the same operation
+identity. Definitive stale-preview rejection permits a fresh review.
+
+Migration 045 adds the project ledger tables and business-role RLS. The local
+shadow migration catalog now includes existing 044 and new 045. Production
+migration/deployment has not occurred. General mutation replay now restores job
+order from its saved impact rule instead of random same-timestamp UUID order.
+
+Cost Code receives a read-only Flow / Ledger Comparison column after the flow
+number, localized text, worksheet/row/amount/difference hover information and a
+colored row marker. Off-process details enter the same subject presentation
+through the existing synthetic-record seam and retain off-process mutation
+identities; deletion removes the detail. They are not counted as real flows.
+Ledger and off-process revisions participate in the subject cache key.
+
+Focused checks: 21 local-domain/dialog checks, 57 retained analysis projection
+checks, plus the new off-process presentation/deletion check passed. A real Qt
+Next/retry path exposed QProgressDialog closing as cancellation; normal close
+now disconnects that user action before delivering the finished worker result.
+That path passes and verifies one preview, an uncertain commit, an identical
+retry, the saved receipt and subsequent authoritative refresh.
+
+Two real PostgreSQL paths pass: payment/refund totals and idempotency/manual
+deletion protection; recipient matching, mismatch without amount mutation,
+excluded-flow inclusion, partial import preservation and stale-preview atomic
+rollback. The retained financial fact loader confirms incurred/paid/dynamic
+all equal 80 for payment 100/refund 20, and all become -20 after deleting the
+payment's parent cost. Its existing legacy budget table was added to the test
+fixture from the production schema; no financial assertion was weakened.
+
+Remaining for this feature/integration: full API/independent-client terminals,
+final publication/read-model timing and comparison freshness after later source
+edits, larger-input limits, complete/foreign/Ramp/manual-conflict integration,
+shared supplier/fee/payment convergence, release migration readback wiring and
+the final retained gate. User history, persisted lightweight read publication
+and the other outstanding A–F items remain open; this checkpoint is not a
+release or a claim that the approved plan is complete.

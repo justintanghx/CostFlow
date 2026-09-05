@@ -92,6 +92,17 @@ class TopToolbar(QWidget):
         self.btn_master_import.setVisible(False)
         layout.addWidget(self.btn_master_import)
 
+        self.btn_ledger_import = QToolButton(self)
+        self.btn_ledger_import.setProperty("costflow_action_id", "ledger.import")
+        self.btn_ledger_import.clicked.connect(lambda: self.triggered.emit("ledger.import", {}))
+        self.btn_ledger_import.setVisible(False)
+        layout.addWidget(self.btn_ledger_import)
+        self.btn_ledger_reopen = QToolButton(self)
+        self.btn_ledger_reopen.setProperty("costflow_action_id", "ledger.reopen")
+        self.btn_ledger_reopen.clicked.connect(lambda: self.triggered.emit("ledger.reopen", {}))
+        self.btn_ledger_reopen.setVisible(False)
+        layout.addWidget(self.btn_ledger_reopen)
+
         self.btn_master_changelog = QToolButton(self)
         self.btn_master_changelog.setProperty("costflow_action_id", "master.changelog")
         self.btn_master_changelog.clicked.connect(
@@ -239,6 +250,8 @@ class TopToolbar(QWidget):
         self.btn_master_del_row.setToolTip(t("tb.master.del_row.tip"))
         self.btn_master_import.setText(t("tb.master.import_excel"))
         self.btn_master_import.setToolTip(t("tb.master.import_excel.tip"))
+        self.btn_ledger_import.setText(t("ledger.import"))
+        self.btn_ledger_reopen.setText(t("ledger.reopen"))
         self.btn_master_changelog.setText(t("tb.master.changelog"))
         self.btn_master_changelog.setToolTip(t("tb.master.changelog.tip"))
         self.btn_undo.setText(t("tb.undo"))

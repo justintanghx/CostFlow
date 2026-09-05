@@ -2456,7 +2456,7 @@ def create_app(
             ) from exc
 
         async def enrich_flow_event(item) -> dict[str, Any]:
-            if str(item.entity_type or "") == "source_metadata":
+            if str(item.entity_type or "") in {"source_metadata", "financial_ledger"}:
                 return {}
             if canonical_view_key(view_key) != "flow":
                 return {}
@@ -2584,6 +2584,27 @@ def create_app(
             has_more=len(page) > limit,
         )
 
+    @app.post("/financial-ledgers/preview")
+    async def preview_financial_ledger(
+        body: dict[str, Any], user: UserContext = Depends(_require_user),
+    ) -> dict[str, Any]:
+        project_ids = [str(body.get("project_id") or "").strip()]
+        if not project_ids[0]:
+            raise HTTPException(400, detail={"code": "ledger_project_required"})
+        _require_project_access(project_ids, user)
+        repository = app.state.repository
+        for action in (mutation_action("upsert", "financial_ledger"), ACTION_EDIT_BUSINESS):
+            await _require_business_permission(repository, user, action=action, project_ids=project_ids)
+        preview = getattr(repository, "preview_financial_ledger", None)
+        if not callable(preview):
+            raise HTTPException(503, detail={"code": "ledger_accounting_unavailable"})
+        try:
+            return await preview(body, user=user)
+        except MutationRejected as exc:
+            raise HTTPException(exc.status_code, detail={"code": exc.code, "message": exc.message}) from exc
+        except (ValueError, TypeError) as exc:
+            raise HTTPException(400, detail={"code": "invalid_ledger_request", "message": str(exc)}) from exc
+
     @app.post("/mutations", response_model=MutationCommitResponse)
     async def commit_mutation(
         body: MutationDryRunRequest,
@@ -2607,6 +2628,10 @@ def create_app(
             action=mutation_action(body.operation, body.entity_type),
             project_ids=project_ids,
         )
+        if body.entity_type == "financial_ledger":
+            await _require_business_permission(
+                repository, user, action=ACTION_EDIT_BUSINESS, project_ids=project_ids,
+            )
         impacted = active_graph.resolve(body.operation, body.entity_type)
         operation_id, diagnostics_id = _ids(request)
         try:

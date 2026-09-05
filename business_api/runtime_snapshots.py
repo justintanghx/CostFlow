@@ -880,6 +880,21 @@ def _field_mutations(
         return _flow_mutations(row, values, row_revision)
     if view_key == "cost_code":
         if str(values.get("row_kind") or "") == "detail":
+            if values.get("is_off_process"):
+                cost_id = str(values.get("off_process_id") or "")
+                project_id = str(values.get("project_id") or values.get("recognized_project_id") or "")
+                return {
+                    column: _descriptor(
+                        entity_type="off_process_cost", entity_id=cost_id,
+                        field_key=field, expected_revision=row_revision,
+                        payload={"row_id": cost_id, "project_id": project_id, "field_key": field},
+                    )
+                    for column, field in {
+                        "recognized_cost_code": "cost_code",
+                        "split_amount": "amount",
+                        "include_in_dynamic": "include_in_dynamic",
+                    }.items()
+                }
             return _flow_mutations(row, values, row_revision)
         if str(values.get("row_kind") or "") == "header":
             return _cost_code_header_mutations(values, native)

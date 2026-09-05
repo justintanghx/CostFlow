@@ -85,6 +85,7 @@ FIELD_DEFINITIONS: Tuple[FieldDefinition, ...] = (
         "flow_has_attachment", "Has Attachment", "flow", "flow_transactions", ("has_attachment",)
     ),
     FieldDefinition("flow_url", "URL", "flow", "flow_transactions", ("url",)),
+    FieldDefinition("flow_ledger_comparison", "Flow / Ledger Comparison", "flow", "financial_ledger"),
     FieldDefinition(
         "flow_attachment_count",
         "Attachment Count",

@@ -338,6 +338,14 @@ DEFAULT_RULES: tuple[ImpactRule, ...] = (
     ),
     ImpactRule(
         operation="upsert",
+        entity_type="financial_ledger",
+        direct_tables=["financial_ledgers", "off_process_cost", "off_process_payments", "cell_state"],
+        read_models=["off_process_costs", "project_cost_summary", "analysis_views", "payment_timeline"],
+        compute_jobs=["recalculate_contract_rollups", "recalculate_project_rollups"],
+        cache_scopes=["project", "global"],
+    ),
+    ImpactRule(
+        operation="upsert",
         entity_type="off_process_cost",
         direct_tables=["off_process_cost"],
         read_models=[

@@ -1,0 +1,205 @@
+"""Ledger accounting against the retained real PostgreSQL mutation fixture."""
+
+from __future__ import annotations
+
+import uuid
+from dataclasses import asdict
+from decimal import Decimal
+
+import pytest
+
+from business_api.impact import ImpactGraph
+from business_api.models import MutationDryRunRequest, UserContext
+from business_api.postgres_repository import PostgresBusinessRepository
+from business_api.project_rollup_jobs import _load_p1_project_financial_facts
+from business_api.repository import MutationRejected
+from costflow.services.financial_ledger import (
+    EXCLUDED,
+    MATCHED,
+    MISMATCH,
+    RULE_VERSION,
+    PaymentLine,
+)
+from tests.test_business_api_postgres_roundtrip import _run_async
+from tests.test_business_api_postgres_roundtrip import postgres_dsn as _postgres_dsn
+
+postgres_dsn = _postgres_dsn
+
+
+def test_ledger_atomic_cost_refund_replay_and_manual_delete_preservation(postgres_dsn):
+    _run_async(_accounting_roundtrip(postgres_dsn))
+
+
+def test_ledger_matches_recipients_enables_excluded_and_partial_keeps_old_lines(postgres_dsn):
+    _run_async(_flow_accounting(postgres_dsn))
+
+
+async def _flow_accounting(dsn):
+    repository = PostgresBusinessRepository(dsn)
+    user = UserContext(user_id="ledger-editor", role="super_admin", project_ids=["project-1"])
+    conn = await repository._pool.acquire()
+    async with conn:
+        async with conn.cursor() as cur:
+            # Three recipients/flows: exact, mismatch, previously excluded.
+            for index, (number, payee) in enumerate((("001", "Alpha"), ("001", "Beta"), ("002", "Gamma")), 1):
+                await cur.execute(
+                    """insert into source_transactions(source_key,record_key,request_no,payee,amount,flow_type,status)
+                    values('speed_lark',%s,%s,%s,'100','Speed Lark','Approved')""",
+                    (f"flow-{index}", number, payee),
+                )
+                await cur.execute(
+                    """insert into business_flow_projection_leaf_rows(
+                    org_id,source_key,record_key,record_id,row_id,level,sort_order,is_leaf,
+                    recognized_project_id,recognized_project_name,split_amount,output_revision)
+                    values('local','speed_lark',%s,%s,%s,0,0,true,'project-1','Project 1',100,1)""",
+                    (f"flow-{index}", index, f"leaf-{index}"),
+                )
+            await cur.execute(
+                """insert into cell_state(record_id,"column",value,updated_at)
+                values(3,'include_in_dynamic','no',0)"""
+            )
+    lines = [PaymentLine(str(uuid.uuid4()), "Payments", index + 3, amount,
+                         flow_no=number, payee=payee, payment_date="2026-08-31")
+             for index, (number, payee, amount) in enumerate(
+                 (("001", "Alpha", "-100"), ("001", "Beta", "-80"), ("002", "Gamma", "-100")))]
+    request = {"project_id": "project-1", "rule_version": RULE_VERSION, "mode": "complete",
+               "lines": [asdict(line) for line in lines]}
+
+    async def publish(payload):
+        preview = await repository.preview_financial_ledger(payload, user=user)
+        assert not preview["blocked"], preview["blocked"]
+        body = MutationDryRunRequest(
+            operation="upsert", entity_type="financial_ledger", entity_id="project-1",
+            base_revision=preview["revision"], client_mutation_id=uuid.uuid4().hex,
+            payload={**preview["request"], "preview_hash": preview["preview_hash"]},
+        )
+        result = await repository.commit_mutation(
+            body, user=user, impact=ImpactGraph().resolve("upsert", "financial_ledger"),
+            operation_id="ledger-test", diagnostics_id="ledger-test",
+        )
+        return preview, result
+
+    preview, first = await publish(request)
+    assert {item["status"] for item in preview["comparisons"]} == {MATCHED, MISMATCH, EXCLUDED}
+    assert [change["kind"] for change in preview["changes"]] == ["include_flow"]
+    conn = await repository._pool.acquire()
+    async with conn:
+        async with conn.cursor() as cur:
+            await cur.execute("select value,revision from cell_state where record_id=3")
+            assert dict(await cur.fetchone()) == {"value": "yes", "revision": 2}
+            await cur.execute("select count(*) as count from cloud_off_process_cost")
+            assert (await cur.fetchone())["count"] == 0
+            await cur.execute("select amount from source_transactions order by record_key")
+            assert [row["amount"] for row in await cur.fetchall()] == ["100"] * 3
+    # Partial replacement of only Alpha retains Beta/Gamma and their annotations.
+    replacement = {**asdict(lines[0]), "line_id": str(uuid.uuid4()), "row_number": 40}
+    preview, second = await publish({
+        **request, "mode": "partial", "lines": [replacement],
+        "prior_links": {replacement["line_id"]: lines[0].line_id},
+    })
+    assert len(second.authoritative["ledger_lines"]) == 3
+    assert not second.queued_jobs
+    assert EXCLUDED in {item["status"] for item in preview["comparisons"]}
+    assert second.revision == first.revision + 1
+    # An unseen leaf edit between preview and commit invalidates the complete
+    # batch; neither ledger revision nor its event may partially advance.
+    current = {**request, "prior_links": {line.line_id: line.line_id for line in lines}}
+    preview = await repository.preview_financial_ledger(current, user=user)
+    conn = await repository._pool.acquire()
+    async with conn:
+        async with conn.cursor() as cur:
+            await cur.execute("update business_flow_projection_leaf_rows set split_amount=101,output_revision=2 where row_id='leaf-1'")
+    stale = MutationDryRunRequest(
+        operation="upsert", entity_type="financial_ledger", entity_id="project-1",
+        base_revision=preview["revision"], client_mutation_id=uuid.uuid4().hex,
+        payload={**preview["request"], "preview_hash": preview["preview_hash"]},
+    )
+    with pytest.raises(MutationRejected) as rejected:
+        await repository.commit_mutation(
+            stale, user=user, impact=ImpactGraph().resolve("upsert", "financial_ledger"),
+            operation_id="stale-preview", diagnostics_id="ledger-test",
+        )
+    assert rejected.value.code == "ledger_preview_stale"
+    conn = await repository._pool.acquire()
+    async with conn:
+        async with conn.cursor() as cur:
+            await cur.execute("select revision from business_financial_ledgers where project_id='project-1'")
+            assert (await cur.fetchone())["revision"] == 2
+            await cur.execute("select count(*) as count from business_change_events where operation_id='stale-preview'")
+            assert (await cur.fetchone())["count"] == 0
+
+
+async def _accounting_roundtrip(dsn):
+    repository = PostgresBusinessRepository(dsn)
+    user = UserContext(user_id="ledger-editor", role="super_admin", project_ids=["ledger-project"])
+    conn = await repository._pool.acquire()
+    async with conn:
+        async with conn.cursor() as cur:
+            await cur.execute(
+                "insert into cloud_project_master(org_id,project_id,project_name) values('local',%s,%s)",
+                ("ledger-project", "Ledger test"),
+            )
+    lines = [PaymentLine(
+        line_id=str(uuid.uuid4()), sheet="Payments", row_number=index,
+        raw_amount=amount, payee="Test vendor", payment_date="2026-08-31",
+        ledger_type="Bank transfer",
+    ) for index, amount in enumerate(("-100.00", "20.00"), 3)]
+    request = {
+        "project_id": "ledger-project", "mode": "complete", "rule_version": RULE_VERSION,
+        "lines": [asdict(line) for line in lines], "prior_links": {}, "decisions": {},
+    }
+
+    async def commit(body):
+        return await repository.commit_mutation(
+            body, user=user, impact=ImpactGraph().resolve(body.operation, body.entity_type),
+            operation_id="ledger-test", diagnostics_id="ledger-test",
+        )
+
+    async def publish(payload):
+        preview = await repository.preview_financial_ledger(payload, user=user)
+        assert not preview["blocked"], preview["blocked"]
+        body = MutationDryRunRequest(
+            operation="upsert", entity_type="financial_ledger", entity_id="ledger-project",
+            base_revision=preview["revision"], client_mutation_id=uuid.uuid4().hex,
+            payload={**preview["request"], "preview_hash": preview["preview_hash"]},
+        )
+        return body, await commit(body)
+
+    body, first = await publish(request)
+    assert first.revision == 1
+    assert len(first.queued_jobs) == 2
+    assert await commit(body) == first
+    conn = await repository._pool.acquire()
+    async with conn:
+        async with conn.cursor() as cur:
+            await cur.execute("select sum(amount::numeric) as amount,count(*) as count from cloud_off_process_cost")
+            assert dict(await cur.fetchone()) == {"amount": Decimal("80"), "count": 2}
+            await cur.execute("select sum(amount) as amount,count(*) as count from cloud_off_process_payments")
+            assert dict(await cur.fetchone()) == {"amount": Decimal("80"), "count": 2}
+            facts, _, _, _ = await _load_p1_project_financial_facts(cur, ("ledger-project",))
+            assert (facts["ledger-project"].incurred, facts["ledger-project"].paid,
+                    facts["ledger-project"].dynamic) == (Decimal("80"),) * 3
+            await cur.execute("select authoritative_result from business_change_events where audit_id=%s", (first.audit_id,))
+            event = (await cur.fetchone())["authoritative_result"]
+            assert set(event) == {"project_id", "revision", "version_id", "financial_changed"}
+            await cur.execute("select cost_id from business_financial_ledger_links where line_id=%s", (lines[0].line_id,))
+            cost_id = (await cur.fetchone())["cost_id"]
+    # Same explicit line identity produces no duplicate costs or recalculation.
+    _, second = await publish({**request, "prior_links": {line.line_id: line.line_id for line in lines}})
+    assert not second.queued_jobs
+    deletion = MutationDryRunRequest(
+        operation="delete", entity_type="off_process_cost", entity_id=cost_id, base_revision=1,
+        client_mutation_id=uuid.uuid4().hex, payload={"project_id": "ledger-project"},
+    )
+    await commit(deletion)
+    _, third = await publish({**request, "prior_links": {line.line_id: line.line_id for line in lines}})
+    assert any(item["reason"] == "manual_change_preserved"
+               for item in third.authoritative["import_context"]["warnings"])
+    conn = await repository._pool.acquire()
+    async with conn:
+        async with conn.cursor() as cur:
+            await cur.execute("select is_deleted,revision from cloud_off_process_cost where id=%s", (cost_id,))
+            assert dict(await cur.fetchone()) == {"is_deleted": 1, "revision": 2}
+            facts, _, _, _ = await _load_p1_project_financial_facts(cur, ("ledger-project",))
+            assert (facts["ledger-project"].incurred, facts["ledger-project"].paid,
+                    facts["ledger-project"].dynamic) == (Decimal("-20"),) * 3

@@ -4493,6 +4493,9 @@ class GridMixin:
         tb = getattr(self, "_v2_top_toolbar", None)
         if tb is None:
             return
+        update_ledger = getattr(self, "_v2_update_financial_ledger_buttons", None)
+        if callable(update_ledger):
+            update_ledger()
         # (新增文案, 删除文案, 是否显示导入)
         cfg = None
         try:

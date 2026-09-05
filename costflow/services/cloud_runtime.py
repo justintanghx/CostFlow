@@ -1357,7 +1357,8 @@ class HttpCloudRuntime:
     def discard_candidate(self, scope: CloudScope) -> None:
         """Forget a rejected/nonterminal candidate so Retry must revalidate online."""
 
-        self._mark_scope_invalidated(scope)
+        if scope.view_key != "source_metadata":
+            self._mark_scope_invalidated(scope)
         scope_key = _scope_key(scope)
         self._memory_snapshots.pop(scope_key, None)
         self._known_hashes.pop(scope_key, None)
@@ -1527,6 +1528,34 @@ class HttpCloudRuntime:
         self._known_hashes[_scope_key(scope)] = manifest.content_hash
         self._mark_scope_validated(scope, invalidation_version)
         return activated
+
+    def peek_verified_snapshot(self, scope: CloudScope) -> SnapshotEnvelope | None:
+        """Read an already verified complete scope locally, without transport I/O.
+
+        A draft may use this as a version-bound comparison baseline. Missing or
+        invalidated authority returns None and never implies global absence.
+        """
+        invalidation, validated = self._scope_versions(scope)
+        if invalidation != validated:
+            return None
+        current = self._memory_snapshots.get(_scope_key(scope))
+        if current is None or not isinstance(current.payload, dict):
+            return None
+        paging = current.payload.get("paging") or {}
+        if current.payload.get("query_hash") or paging.get("query_hash"):
+            return None
+        complete = current
+        if len(current.payload.get("rows") or ()) != current.manifest.total_count:
+            if scope.view_key != "flow":
+                return None
+            complete = self._cache.load_complete_flow_delta(current.manifest) or self._cache.load_complete_flow(current.manifest)
+        if complete is None:
+            return None
+        _validate_authoritative_snapshot_payload(
+            complete, expected_scope=scope, authorized_project_ids=self._authorized_project_ids,
+        )
+        self._require_authority_epoch(invalidation)
+        return complete
 
     def load_cached_complete_snapshot(self, scope: CloudScope) -> SnapshotEnvelope | None:
         """Return a fully closed FLOW cursor chain without any network request."""

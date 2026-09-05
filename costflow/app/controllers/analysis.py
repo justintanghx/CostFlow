@@ -35,6 +35,7 @@ from PyQt6.QtWidgets import (
 )
 
 from costflow import amount_classifier as ac
+from costflow.app.controllers.financial_ledger import FinancialLedgerMixin
 from costflow.constants import (
     SOURCE_PAYMENT_LARK,
     SOURCE_RAMP,
@@ -50,7 +51,7 @@ from costflow.services.error_guard import (
 from costflow.services.i18n import t as _ui_t
 
 
-class AnalysisMixin:
+class AnalysisMixin(FinancialLedgerMixin):
     """Cost summary home view, imports, AI analysis and translation glue."""
 
     def _build_v2_home_view_bar(self):
@@ -1854,6 +1855,12 @@ class AnalysisMixin:
     def _v2_on_toolbar_action(self, action_id: str, payload: dict):
         """Single fan-out for every TopToolbar emit. Keeps the main window
         free of one-off slots."""
+        if action_id == "ledger.import":
+            self._v2_import_financial_ledger()
+            return
+        if action_id == "ledger.reopen":
+            self._v2_reopen_financial_ledger()
+            return
         try:
             from costflow.views.grid_columns import ViewMode
         except Exception:
