@@ -7,7 +7,7 @@ import json
 import uuid
 
 from .edit_history import load_history, publish_history_revision, save_history
-from .edit_history_effects import targets_for
+from .edit_history_effects import read_effects, targets_for
 from .edit_history_mutations import TransactionPermissions, coalesce_history_jobs
 from .financial_ledger_accounting import lock_accounting_mutation_scopes
 from .impact import ImpactGraph
@@ -35,6 +35,27 @@ def combined_action(actions):
         "effects": [{**effect, "command_index": index} for index, action in enumerate(actions)
                     for effect in action["effects"]],
     }
+
+
+def net_effects(actions):
+    """Compare the user action's initial/final inputs, including input modes."""
+    rows = {}
+    for action in actions:
+        for effect in action["effects"]:
+            target = effect["target"]
+            key = json.dumps([target["table"], target["keys"]], sort_keys=True)
+            row = rows.setdefault(key, {"before": {}, "after": {}, "revision": effect["before_revision"],
+                                        "absent": effect["before"] is None, "command": action["commands"][0]})
+            for field in target["fields"]:
+                row["before"].setdefault(field, (effect["before"] or {}).get(field))
+                row["after"][field] = (effect["after"] or {}).get(field)
+            row["command"] = action["commands"][0]
+    changed = any(
+        row["before"] != row["after"]
+        and not ((row["absent"] or row["before"].get("is_deleted")) and row["after"].get("is_deleted"))
+        for row in rows.values()
+    )
+    return changed, rows.values()
 
 
 async def commit_batch(repository, body, *, user, operation_id, diagnostics_id):
@@ -88,10 +109,19 @@ async def commit_batch(repository, body, *, user, operation_id, diagnostics_id):
                 original_revision = revisions[key][0] if key in revisions else expected
                 revisions[key] = (original_revision, response.revision)
                 responses.append(response)
-            if actions:
+            changed, touched = net_effects(actions)
+            if changed:
                 history.append(combined_action(actions))
+            else:
+                from .models import MutationDryRunRequest
+
+                for row in touched:
+                    for current in await read_effects(cur, MutationDryRunRequest.model_validate(row["command"]), user):
+                        history.rebase_guard(target=current["target"], previous_revision=row["revision"],
+                                             revision=current["revision"], state=current["state"],
+                                             row_state=current["row_state"], related=current["related"])
             await save_history(cur, user, history)
-            if actions:
+            if changed:
                 await publish_history_revision(cur, user, history, operation_id=operation_id,
                                                diagnostics_id=diagnostics_id)
             jobs = await coalesce_history_jobs(cur, responses)

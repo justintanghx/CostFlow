@@ -471,6 +471,12 @@ def postgres_dsn():
                     is_deleted integer not null default 0, deleted_at timestamptz,
                     primary key(org_id, project_id)
                 );
+                create table cloud_worker_master(
+                    id text primary key,org_id text not null,worker_name text not null,labor_trade text,
+                    day_rate double precision,hour_rate double precision,scope_cost_code text,
+                    raw_json text,created_at text,updated_at text,revision integer not null default 1,
+                    is_deleted integer not null default 0,deleted_at text
+                );
                 create table cloud_sessions(
                     session_id text primary key, user_id text not null, revoked_at timestamptz
                 );

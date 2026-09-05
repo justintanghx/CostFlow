@@ -164,6 +164,7 @@ class SourceDataMixin:
         dialog.finished.connect(
             lambda _result: self._v2_cancel_parent_full_row(dialog)
         )
+        dialog.grid.cellsEdited.connect(lambda changes: self._v2_submit_authoritative_cell_edits(changes, dialog=dialog))
         dialog.show()
         self._v2_retain_source_data_objects(dialog)
         self._v2_load_parent_full_row(dialog, identity)

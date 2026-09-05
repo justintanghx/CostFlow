@@ -573,6 +573,10 @@ async def apply_project_master_mutation(
     if body.operation == "restore":
         if existing is None or not bool(existing.get("is_deleted", 0)):
             raise MutationRejected(404, "entity_not_found", "deleted project row no longer exists")
+        for column in ("project_name", "project_number"):
+            await _reject_duplicate_master_value(cur, table="cloud_project_master", id_column="project_id",
+                entity_id=project_id, value_column=column, value=str(existing.get(column) or ""),
+                code="duplicate_project_name" if column == "project_name" else "duplicate_project_number")
         await cur.execute(
             """update cloud_project_master set is_deleted=0, deleted_at=null,
             updated_at=now(), revision=revision+1 where org_id=%s and project_id=%s
@@ -670,6 +674,10 @@ async def apply_vendor_master_mutation(cur, body: MutationDryRunRequest, user: U
     if body.operation == "restore":
         if existing is None or not bool(existing.get("is_deleted", 0)):
             raise MutationRejected(404, "entity_not_found", "deleted vendor row no longer exists")
+        for column in ("vendor_name", "vendor_number"):
+            await _reject_duplicate_master_value(cur, table="cloud_vendor_master", id_column="vendor_id",
+                entity_id=vendor_id, value_column=column, value=str(existing.get(column) or ""),
+                code="duplicate_vendor_name" if column == "vendor_name" else "duplicate_vendor_number")
         await cur.execute(
             """update cloud_vendor_master set is_deleted=0, deleted_at=null, updated_at=now(),
             revision=revision+1 where org_id=%s and vendor_id=%s and coalesce(is_deleted,0)=1""",
@@ -3041,7 +3049,7 @@ async def apply_budget_mutation(cur, body: MutationDryRunRequest, user: UserCont
         )
 
 
-async def _require_project(cur, project_id: str, user: UserContext) -> None:
+async def _require_project(cur, project_id: str, user: UserContext, *, allow_deleted=False) -> None:
     if not project_id:
         raise MutationRejected(400, "project_id_required", "project_id is required")
     allowed_projects = {
@@ -3056,7 +3064,8 @@ async def _require_project(cur, project_id: str, user: UserContext) -> None:
             "user cannot edit the requested project",
         )
     await cur.execute(
-        "select 1 from cloud_project_master where org_id=%s and project_id=%s and coalesce(is_deleted,0)=0 for update",
+        "select 1 from cloud_project_master where org_id=%s and project_id=%s"
+        + ("" if allow_deleted else " and coalesce(is_deleted,0)=0") + " for update",
         (ORG_ID, project_id),
     )
     if await cur.fetchone() is None:

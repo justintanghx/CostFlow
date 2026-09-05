@@ -6165,6 +6165,7 @@ class CloudAuthorityMixin:
         authority_meta=None,
         authority_mode=None,
         refresh_dialog=None,
+        commands_out=None,
     ) -> bool:
         runtime = self._v2_cloud_runtime_instance()
         snapshot = authority_snapshot or self.__dict__.get("_v2_cloud_snapshot")
@@ -6188,6 +6189,8 @@ class CloudAuthorityMixin:
                     hint.setStyleSheet("color:#137333;font-weight:bold;")
             return True
         if snapshot is None or not meta:
+            if commands_out is not None:
+                return False
             if refresh_dialog is not None:
                 refresh_dialog.set_authority_unavailable(
                     {"message_key": "status.cloud.snapshot_edit_rejected"}
@@ -6200,6 +6203,8 @@ class CloudAuthorityMixin:
             return True
         descriptor = (meta.get("field_mutations") or {}).get(str(col_key))
         if not isinstance(descriptor, dict):
+            if commands_out is not None:
+                return False
             if refresh_dialog is not None:
                 refresh_dialog.set_authority_unavailable(
                     {"message_key": "status.cloud.mutation_contract_missing"}
@@ -6234,6 +6239,8 @@ class CloudAuthorityMixin:
             or field_key != visible_field_key
             or not isinstance(base_payload, dict)
         ):
+            if commands_out is not None:
+                return False
             if refresh_dialog is not None:
                 refresh_dialog.set_authority_unavailable(
                     {"message_key": "status.cloud.mutation_contract_invalid"}
@@ -6257,6 +6264,8 @@ class CloudAuthorityMixin:
         )
         revision_scope = str(descriptor.get("revision_scope") or "row").strip().casefold()
         if revision_scope not in {"field", "row", "collection"}:
+            if commands_out is not None:
+                return False
             if refresh_dialog is not None:
                 refresh_dialog.set_authority_unavailable(
                     {"message_key": "status.cloud.mutation_contract_invalid"}
@@ -6281,6 +6290,9 @@ class CloudAuthorityMixin:
             idempotency_key=operation_id,
             client_mutation_id=operation_id,
         )
+        if commands_out is not None:
+            commands_out.append(command)
+            return True
         self._v2_cloud_mutation_context = {
             "factory": factory,
             "kwargs": {
@@ -6308,6 +6320,29 @@ class CloudAuthorityMixin:
         }
         self._v2_dispatch_authoritative_mutation(command)
         return True
+
+    def _v2_submit_authoritative_cell_edits(self, changes, *, dialog=None):
+        from PyQt6.QtWidgets import QMessageBox
+
+        commands = []
+        context = dialog.authority_context(dialog.current_mode) if dialog is not None else {}
+        metadata = (context.get("row_metadata") if dialog is not None else self.__dict__.get("_v2_cloud_row_metadata")) or {}
+        for row_id, column, old, new in changes:
+            if str(row_id) not in metadata or dialog is not None and context.get("snapshot") is None:
+                QMessageBox.warning(self, t("undo_history.title"), t("status.cloud.snapshot_edit_rejected"))
+                return False
+            if not self._v2_submit_authoritative_cell_edit(
+                row_id, column, old, new, commands_out=commands,
+                authority_snapshot=context.get("snapshot"), authority_meta=metadata.get(str(row_id)),
+                authority_mode=dialog.current_mode if dialog is not None else None,
+                refresh_dialog=dialog,
+            ):
+                QMessageBox.warning(self, t("undo_history.title"), t("status.cloud.mutation_contract_invalid"))
+                return False
+        if not commands:
+            return True
+        self._v2_cloud_mutation_context = {"refresh_scoped_dialog": dialog, "batch_edit_count": len(commands)}
+        return self._v2_dispatch_authoritative_mutation(tuple(commands))
 
     def _v2_submit_scoped_authoritative_cell_edit(
         self,
@@ -6654,6 +6689,10 @@ class CloudAuthorityMixin:
         queue = self.__dict__.setdefault("_v2_cloud_mutation_queue", [])
         if runtime is None or not queue:
             return
+        personal_history = self.__dict__.get("_v2_undo_stack")
+        history_gate = getattr(personal_history, "blocks_new_edits", None)
+        if callable(history_gate) and history_gate():
+            return
         entry = queue.pop(0)
         self._v2_cloud_mutation_generation = (
             int(self.__dict__.get("_v2_cloud_mutation_generation") or 0) + 1
@@ -6669,6 +6708,10 @@ class CloudAuthorityMixin:
             runtime=runtime,
             command=command,
             generation=generation,
+            pending_store=getattr(personal_history, "store", None)
+            if callable(getattr(runtime, "get_edit_history", None)) else None,
+            pending_identity=(str(self.__dict__.get("_v2_cloud_org_id") or ""),
+                              str(self.__dict__.get("_v2_cloud_account_id") or "")),
             parent=self,
         )
         worker.completed.connect(self._v2_on_authoritative_mutation_completed)
@@ -7192,6 +7235,14 @@ class CloudAuthorityMixin:
             return
         if _is_cloud_auth_failure(error):
             self._v2_handle_cloud_auth_failure(error)
+            return
+        personal_history = self.__dict__.get("_v2_undo_stack")
+        history_gate = getattr(personal_history, "blocks_new_edits", None)
+        if callable(history_gate) and history_gate():
+            personal_history.request_refresh()
+            self._v2_cloud_last_mutation_error = ""
+            # The shared encrypted request is the retry authority. Do not call
+            # this a failed/restored edit or dispatch later queued edits yet.
             return
         retry_entry = None
         self._v2_cloud_last_mutation_diagnostics_raw = str(error)

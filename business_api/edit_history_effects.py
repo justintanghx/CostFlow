@@ -25,6 +25,13 @@ _LABELS = {
     "override_pending_cost_note": ("待发生成本备注", "Pending cost note"),
     "recognized_vendor_name": ("识别供应商", "Recognized supplier"),
     "recognized_project_name": ("识别项目", "Recognized project"),
+    "worker_name": ("工人名称", "Worker name"), "labor_trade": ("工种", "Trade"),
+    "day_rate": ("日薪", "Daily rate"), "hour_rate": ("时薪", "Hourly rate"),
+    "scope_cost_code": ("科目代码", "Cost code"), "recognized_name": ("识别收款单位", "Recognized recipient"),
+    "supplier_name": ("供应商名称", "Supplier name"), "vendor_scope_of_work": ("工作范围", "Scope of work"),
+    "project_info_project_name": ("项目名称", "Project name"), "project_info_project_id": ("项目编号", "Project number"),
+    "description": ("科目释义", "Cost code description"), "desc_zh": ("中文释义", "Chinese description"),
+    "scope_en": ("英文范围", "English scope"), "scope_zh": ("中文范围", "Chinese scope"),
 }
 
 
@@ -33,6 +40,7 @@ def _json_value(value):
 
 
 def targets_for(body):
+    from .master_edit_history import master_target
     from .postgres_mutations import (
         _canonical_entity_parts,
         _cell_state_identity,
@@ -40,6 +48,9 @@ def targets_for(body):
     )
 
     field = _descriptor_field_key(body)
+    master = master_target(body)
+    if master:
+        return [master]
     if body.entity_type == "split_row" and body.operation == "update" and field in SPLIT_EDIT_FIELDS:
         return [{"table": "split_rows", "keys": {"row_id": body.entity_id},
                  "fields": list(SPLIT_INPUT_FIELDS), "value_field": field}]
@@ -103,6 +114,12 @@ async def read_effects(cur, body, user, *, lock=False, before_forward=False):
         )
         await cur.execute(query, values)
         row = dict(await cur.fetchone() or {})
+        for name, column in target.get("json_fields", {}).items():
+            raw = row.get(column) or {}
+            if isinstance(raw, str):
+                raw = json.loads(raw)
+            if row:
+                row[name] = raw.get(name, "")
         state = _json_value({key: row.get(key) for key in target["fields"]}) if row else None
         if not row and target["table"] == "split_rows" and before_forward:
             state = _json_value(await automatic_input(cur, body, user))
@@ -178,6 +195,8 @@ async def describe_edit(cur, body, before, after, user):
     from .repository import _job_project_ids
 
     project_ids = sorted(set(_job_project_ids(body)))
+    if body.entity_type == "project_master":
+        project_ids = sorted(set(project_ids) | {body.entity_id})
     if body.entity_type == "split_row":
         project_ids = sorted(set(project_ids) | {
             str(item["state"]["recognized_project_id"]) for item in (*before, *after)
@@ -191,6 +210,11 @@ async def describe_edit(cur, body, before, after, user):
         )
         project_names = [str(row["project_name"] or "") for row in await cur.fetchall()]
     identity_zh, identity_en = "业务记录", "Business record"
+    from .master_edit_history import master_label
+
+    master_identity = await master_label(cur, body, user)
+    if master_identity:
+        identity_zh, identity_en = master_identity
     if body.entity_type == "off_process_cost":
         await cur.execute(
             "select cost_item,payee from cloud_off_process_cost where org_id=%s and id=%s",
@@ -259,6 +283,11 @@ async def describe_edit(cur, body, before, after, user):
 
 def inverse_command(body, effects, *, side):
     """Make the audit command describe the value actually being restored."""
+    from .master_edit_history import master_inverse
+
+    master = master_inverse(body, effects, side=side)
+    if master is not None:
+        return master
     value_index = 1 if body.entity_type == "vendor_resolution_override" else 0
     target_state = effects[value_index][side]
     payload = deepcopy(body.payload)
@@ -285,6 +314,9 @@ async def apply_inverse(cur, body, user, effects, *, side):
     if [item["target"] for item in effects] != expected_targets:
         raise MutationRejected(409, "edit_history_rules_changed", "this edit's restoration rules changed")
     replay = inverse_command(body, effects, side=side)
+    from .master_edit_history import prepare_master_inverse
+
+    await prepare_master_inverse(cur, replay, user, effects, side=side)
     if body.entity_type == "split_row":
         target = effects[0][side]
         mode = {"recognized_project_name": "recognized_project_state",
@@ -311,13 +343,23 @@ async def apply_inverse(cur, body, user, effects, *, side):
             deleted_expression = sql.SQL("now()" if deleted else "null")
         else:
             deleted_expression = sql.SQL("null")
-        assignments = [sql.SQL("{}=%s").format(sql.Identifier(key)) for key in values]
+        json_fields = target.get("json_fields", {})
+        assignments = []
+        parameters = []
+        for key, value in values.items():
+            if key in json_fields:
+                assignments.append(sql.SQL("{}=jsonb_set(coalesce(nullif({},''),'{{}}')::jsonb,%s,%s::jsonb,true)::text").format(
+                    sql.Identifier(json_fields[key]), sql.Identifier(json_fields[key])))
+                parameters.extend(([key], json.dumps(value)))
+            else:
+                assignments.append(sql.SQL("{}=%s").format(sql.Identifier(key)))
+                parameters.append(value)
         assignments.append(sql.SQL("deleted_at={}").format(deleted_expression))
         where, keys = _where(target, user.org_id)
         await cur.execute(
             sql.SQL("update {} set {} where {}").format(
                 sql.Identifier(target["table"]), sql.SQL(",").join(assignments), where,
-            ), (*values.values(), *keys),
+            ), (*parameters, *keys),
         )
 
 

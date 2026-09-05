@@ -2168,6 +2168,7 @@ class MainWindow(
             # （完整权限模块以后单独做；现阶段管理员可改所有数据列，计算列仍只读）。
             self._v2_dyn_grid.set_admin_edit_all(self._v2_is_admin_user())
             self._v2_dyn_grid.cellEdited.connect(self._v2_on_cell_edited)
+            self._v2_dyn_grid.cellsEdited.connect(self._v2_on_cells_edited)
             self._v2_dyn_grid.zoomChanged.connect(self._v2_on_zoom_changed)  # 状态栏缩放 % 同步
             self._v2_dyn_grid.rowClicked.connect(self._v2_on_row_clicked)
             self._v2_dyn_grid.rowDoubleClicked.connect(lambda row_id, key, g=self._v2_dyn_grid: self._v2_on_row_double_clicked(row_id, key, grid=g))
@@ -4244,6 +4245,7 @@ class MainWindow(
         # 编辑联动: 弹窗里改单元格写回单一数据源并广播刷新所有窗口。
         dlg._v2_refresh = render
         grid.cellEdited.connect(self._v2_on_cell_edited)
+        grid.cellsEdited.connect(self._v2_on_cells_edited)
         try:
             grid.contextRequest.connect(self._v2_grid_context_stub)
         except Exception:

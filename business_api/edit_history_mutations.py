@@ -110,9 +110,16 @@ async def move_history(repository, request, *, user, operation_id, diagnostics_i
                 return existing["result"]
             indices = history.selected(direction=direction, target_action_id=request["target_action_id"],
                                        expected_revision=request["expected_revision"])
+            from .financial_ledger_accounting import lock_accounting_mutation_scopes
+
+            selected_commands = [MutationDryRunRequest.model_validate(command)
+                                 for index in indices for command in history.actions[index]["commands"]]
+            master_projects = {command.entity_id for command in selected_commands if command.entity_type == "project_master"}
             projects = sorted({project for index in indices for project in history.actions[index]["project_ids"]})
+            await lock_accounting_mutation_scopes(cur, selected_commands, user,
+                                                 extra_project_ids=projects, allow_deleted_projects=master_projects)
             for project in projects:
-                await _require_project(cur, project, user)
+                await _require_project(cur, project, user, allow_deleted=project in master_projects)
             responses = []
             side, expected_side = ("before", "after") if direction == "undo" else ("after", "before")
             for index in indices:

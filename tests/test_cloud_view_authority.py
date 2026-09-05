@@ -9972,6 +9972,32 @@ def test_cloud_batch_action_submits_one_atomic_request_off_ui_thread(loaded_wind
     ]
 
 
+def test_clipboard_entry_collects_cells_before_one_cloud_commit(loaded_window, qapp) -> None:
+    from PyQt6.QtWidgets import QApplication
+
+    from costflow.views.grid_columns import GridColumn, GridRow
+
+    window = loaded_window
+    scope = _Scope("acct", "org", "project", "flow")
+    runtime = _Runtime({"flow": _editable_flow_envelope(scope)})
+    window._v2_configure_cloud_runtime(runtime, account_id="acct", org_id="org", project_id="project",
+        authorized_project_ids=("project",), scope_factory=_Scope, mutation_factory=SimpleNamespace)
+    window._v2_view_mode = ViewMode.FLOW
+    assert window._v2_request_authoritative_view()
+    assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None, timeout=8.0)
+    grid = window._v2_dyn_grid
+    grid.set_matrix_columns([GridColumn(key, key, "flow", editable=True) for key in ("project_name", "cost_owner")])
+    grid.set_rows([GridRow("flow-1", 1, 0, cells={"project_name": "Old", "cost_owner": "Owner"},
+        editable_override={"project_name", "cost_owner"}, raw_cells={"__cloud_authoritative": True})])
+    grid.setCurrentIndex(grid.grid_model().index(0, 0))
+    QApplication.clipboard().setText("New\tNew owner")
+    grid.paste_clipboard()
+    assert grid.grid_model().rows()[0].cells == {"project_name": "Old", "cost_owner": "Owner"}
+    assert _wait_until(qapp, lambda: len(runtime.mutation_batches) == 1)
+    assert [command.payload["new_value"] for command in runtime.mutation_batches[0]] == ["New", "New owner"]
+    assert _wait_until(qapp, lambda: not any(worker.isRunning() for worker in window._v2_cloud_workers))
+
+
 def test_cloud_project_delete_uses_project_master_revision(loaded_window, qapp) -> None:
     window = loaded_window
     scope = _Scope("acct", "org", "__org__", "project_info")

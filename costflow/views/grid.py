@@ -2323,6 +2323,7 @@ class _FrozenPaintTableView(QTableView):
 
 class Grid(QTableView):
     cellEdited = pyqtSignal(str, str, str, str)  # row_id, col_key, old, new
+    cellsEdited = pyqtSignal(object)  # one complete cloud paste/replace action
     rowClicked = pyqtSignal(str, str)  # row_id, col_key
     rowDoubleClicked = pyqtSignal(str, str)  # row_id, col_key
     contextRequest = pyqtSignal(str, str, QPoint)  # row_id, col_key, global_pos
@@ -3788,13 +3789,39 @@ class Grid(QTableView):
             return
         text = QApplication.clipboard().text() or ""
         rows = [line.split("\t") for line in text.splitlines()]
+        edits = []
         for dr, line in enumerate(rows):
             for dc, val in enumerate(line):
                 tgt = self._model.index(ix.row() + dr, ix.column() + dc)
                 if not tgt.isValid():
                     continue
                 if self._model.flags(tgt) & Qt.ItemFlag.ItemIsEditable:
-                    self._model.setData(tgt, val, Qt.ItemDataRole.EditRole)
+                    edits.append((tgt, val))
+        self.apply_cell_edits(edits)
+
+    def apply_cell_edits(self, edits) -> int:
+        """Collect a user action before any cloud write or optimistic repaint."""
+        editable = [(index, value) for index, value in edits
+                    if index.isValid() and self._model.flags(index) & Qt.ItemFlag.ItemIsEditable]
+        cloud = any(self._model._rows[index.row()].raw_cells.get("__cloud_authoritative")
+                    for index, _value in editable)
+        if not cloud:
+            return sum(bool(self._model.setData(index, value, Qt.ItemDataRole.EditRole)) for index, value in editable)
+        changes = []
+        for index, value in editable:
+            row, column = self._model._rows[index.row()], self._model._cols[index.column()]
+            old = str(row.semantic_edit_values.get(column.key, row.cells.get(column.key, "")) or "")
+            new = str(value.semantic_value or "") if isinstance(value, GridChoice) else str(value if value is not None else "")
+            if old != new:
+                changes.append((row.row_id, column.key, old, new))
+        if changes:
+            if not self.receivers(self.cellsEdited):
+                from PyQt6.QtWidgets import QMessageBox
+
+                QMessageBox.warning(self, _ui_t("undo_history.title"), _ui_t("status.cloud.mutation_contract_missing"))
+                return 0
+            self.cellsEdited.emit(tuple(changes))
+        return len(changes)
 
     # ---- internals --------------------------------------------------------
     def _apply_column_widths(self) -> None:

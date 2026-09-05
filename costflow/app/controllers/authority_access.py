@@ -1314,6 +1314,7 @@ class AuthorityAccessMixin:
             **dialog_kwargs,
         )
         if cloud_mode:
+            dialog.grid.cellsEdited.connect(lambda changes: self._v2_submit_authoritative_cell_edits(changes, dialog=dialog))
             dialog._on_cell_edited = (
                 lambda row_id, col_key, old, new: self._v2_submit_scoped_authoritative_cell_edit(
                     dialog,

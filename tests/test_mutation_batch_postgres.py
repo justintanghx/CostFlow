@@ -1,5 +1,6 @@
 """Atomic forward edits, one personal action and exact batch retries on PostgreSQL."""
 
+import asyncio
 import uuid
 from decimal import Decimal
 
@@ -65,6 +66,9 @@ async def _batch_roundtrip(dsn):
     # No-op input advances physical revisions but does not consume a history step.
     _, no_op = await _batch(repository, user, [_edit("amount", "100", before["revision"])])
     assert no_op["history"] == moved["history"]
+    latest = (await _row(repository))["revision"]
+    _, roundtrip = await _batch(repository, user, [_edit("amount", "150", latest), _edit("amount", "100", latest)])
+    assert roundtrip["history"] == moved["history"]
     await _move(repository, user, direction="redo", target=target, revision=2)
     assert Decimal((await _row(repository))["amount"]) == Decimal("175")
     for command in body.commands:
@@ -142,3 +146,84 @@ async def _http_batch(dsn):
                 assert [row["actor_session_id"] for row in await cur.fetchall()] == ["session"]
         checker.revoked = True
         assert (await client.post("/mutations/batch", headers=headers, json=body)).status_code == 401
+
+
+def test_unassigned_flow_batch_and_undo_share_sorted_record_locks(postgres_dsn, monkeypatch):
+    _run_async(_unassigned_lock_order(postgres_dsn, monkeypatch))
+
+
+async def _unassigned_lock_order(dsn, monkeypatch):
+    from business_api import financial_ledger_accounting as accounting
+
+    repository = PostgresBusinessRepository(dsn)
+    alice = UserContext(user_id="alice", role="super_admin")
+    bob = alice.model_copy(update={"user_id": "bob"})
+    async with repository._pool.connection() as conn:
+        async with conn.cursor() as cur:
+            for index in (1, 2):
+                await cur.execute("""insert into source_transactions(source_key,record_key,payee,amount,status)
+                    values('ramp',%s,'Recipient','100','Approved')""", (f"unassigned-{index}",))
+                await cur.execute("""insert into split_rows(row_id,org_id,record_id,record_key,level,sort_order,
+                    split_amount,is_user_modified,recognized_project_id,revision,raw_json)
+                    values(%s,'local',%s,%s,0,0,100,1,'',1,'{}')""",
+                    (f"unassigned-{index}", index + 900, f"unassigned-{index}"))
+                await cur.execute("""insert into business_flow_projection_leaf_rows(org_id,source_key,record_key,
+                    record_id,row_id,level,sort_order,is_leaf,recognized_project_id,split_amount,output_revision)
+                    values('local','ramp',%s,%s,%s,0,0,true,'',100,1)""",
+                    (f"unassigned-{index}", index + 900, f"unassigned-{index}"))
+
+    def commands(revision, value):
+        return [MutationDryRunRequest(operation="update", entity_type="split_row", entity_id=f"unassigned-{index}",
+            expected_revision=revision, field_key="split_amount", client_mutation_id=uuid.uuid4().hex,
+            payload={"row_id": f"unassigned-{index}", "field_key": "split_amount", "new_value": value})
+            for index in (1, 2)]
+
+    _, initial = await _batch(repository, alice, commands(1, "150"))
+    action = initial["history"]["undo"][0]
+    assert action["project_ids"] == []
+    alice_locked, bob_started, release = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    original = accounting.lock_accounting_mutation_scopes
+    pids = {}
+
+    async def interleave(cur, bodies, user, **kwargs):
+        await cur.execute("select pg_backend_pid() as pid")
+        pids[user.user_id] = (await cur.fetchone())["pid"]
+        if user.user_id == "bob":
+            bob_started.set()
+        result = await original(cur, bodies, user, **kwargs)
+        if user.user_id == "alice" and not alice_locked.is_set():
+            alice_locked.set()
+            await release.wait()
+        return result
+
+    monkeypatch.setattr(accounting, "lock_accounting_mutation_scopes", interleave)
+    monkeypatch.setattr("business_api.mutation_batches.lock_accounting_mutation_scopes", interleave)
+    undo = asyncio.create_task(_move(repository, alice, direction="undo", target=action["action_id"], revision=1))
+    editing = None
+    try:
+        async with asyncio.timeout(6):
+            await alice_locked.wait()
+            editing = asyncio.create_task(_batch(repository, bob, commands(2, "175")))
+            await bob_started.wait()
+            async with repository._pool.connection() as observer:
+                async with observer.cursor() as cur:
+                    while True:
+                        await cur.execute("select pg_blocking_pids(%s) as blockers", (pids["bob"],))
+                        if pids["alice"] in (await cur.fetchone())["blockers"]:
+                            break
+                        await asyncio.sleep(0.01)
+            release.set()
+            await undo
+            with pytest.raises(RevisionConflict):
+                await editing
+    finally:
+        release.set()
+        tasks = [task for task in (undo, editing) if task is not None]
+        for task in tasks:
+            if not task.done():
+                task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+    async with repository._pool.connection() as conn:
+        async with conn.cursor() as cur:
+            await cur.execute("select split_amount from split_rows where row_id like 'unassigned-%'")
+            assert [row["split_amount"] for row in await cur.fetchall()] == [100, 100]

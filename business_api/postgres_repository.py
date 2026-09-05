@@ -24,7 +24,6 @@ from .compute_projection_jobs import run_compute_projection_jobs
 from .cost_code_projection_jobs import (
     cost_code_dictionary_snapshot,
     flow_projection_authority_snapshot,
-    lock_cost_code_dictionary,
 )
 from .job_control import PostgresJobRuntimeControl
 from .jobs import KNOWN_JOB_TYPES
@@ -1124,12 +1123,6 @@ class PostgresBusinessRepository:
             current_revisions[revision_key] = current_revision
         next_revision = current_revisions.get(entity_key, 0) + 1
         audit_id = uuid.uuid4().hex
-        if body.entity_type in {
-            "cost_code_dict",
-            "project_mapping",
-            "project_master",
-        }:
-            await lock_cost_code_dictionary(cur)
         from .edit_history_effects import apply_inverse, read_effects
         from .split_edit_inputs import prepare_split_input
 

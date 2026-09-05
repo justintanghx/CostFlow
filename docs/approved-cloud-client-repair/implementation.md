@@ -84,6 +84,41 @@ passed after the lock refactor. Fifty-two worker/HTTP/migration-catalog checks
 and ten actual MainWindow/personal-menu Qt checks passed. No final gate or
 production migration/deployment has run.
 
+### Review corrections after 3b3806db and master input history
+
+**Standards:** history movement now acquires the complete selected scope through
+the same plural lock helper as forward batches, including stored before/after
+project scope. A real PostgreSQL interleaving with two unassigned flows observes
+the second user's batch waiting for the undo transaction, then getting an
+ordinary stale-revision rejection after undo commits; both rows remain restored.
+The first test probe missed the imported forward helper alias and timed out;
+the corrected probe observes the actual database blocker and passes.
+
+**Spec:** actual clipboard paste and batch replace now collect all cells before
+dispatch and do not announce success or repaint edited values before cloud
+confirmation. Main, secondary, scoped workbench and parent-detail grids use the
+batch entry. Unknown batch responses retain the complete encrypted request in
+the same account slot as history moves, stop later queued edits and expose an
+exact retry in the Undo menu, including after restart. Definite rejections clear
+only their own request. A net-zero batch (100 → 150 → 100) rebases physical
+guards but neither adds a history step nor clears redo.
+
+Worker, supplier, project-name/number and cost-code dictionary inputs now have
+allowlisted master inverses; raw imported JSON is not replayed. Worker recognized
+recipient restores only that JSON key. New master records undo to tombstones.
+Restoring projects/suppliers rejects reused names/numbers. Deleted projects can
+be restored only through currently authorized master actions. Dictionary locks
+precede child revision/row locks; worker/vendor writes serialize by master kind.
+Contract cascades, split structure and other editable-domain adapters remain open.
+
+Focused evidence: six real PostgreSQL master/batch paths passed (including
+worker create/delete/restore, project/supplier reused-name conflicts and net-zero
+redo preservation), followed by the unassigned-flow concurrency path above.
+Fourteen Qt checks passed for real MainWindow clipboard/batch entry, encrypted
+unknown-response recovery from the menu and existing personal-history behavior;
+twelve changed worker/history cases passed again after the recovery-state fix.
+Final product gate, full publication convergence and production remain open.
+
 2026-09-05: fetched and verified origin/main, created one isolated task worktree
 (four active task worktrees total), copied the approved design. No product or
 production mutation at that point. Initial implementation targets duplicate

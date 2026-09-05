@@ -71,3 +71,45 @@ def test_worker_refuses_nonatomic_fallback_before_any_child_is_sent(qtbot):
         worker.start()
     assert len(errors) == 1 and "atomic" in str(errors[0])
     assert not calls and not completed
+
+
+def test_lost_batch_response_recovers_original_request_from_menu_after_reopen(qtbot, tmp_path):
+    from costflow.app.controllers.cloud_authority import CloudAuthorityMixin
+    from costflow.services.edit_history_pending import PendingHistoryStore
+    from tests.test_personal_edit_history_ui import HistoryServer, _window
+
+    server = HistoryServer()
+    server.ensure_session_ready = lambda: SimpleNamespace(active=True)
+    requests, receipts = [], set()
+
+    def submit(commands):
+        keys = tuple(command.idempotency_key for command in commands)
+        requests.append(keys)
+        receipts.add(keys)
+        if len(requests) == 1:
+            raise TimeoutError("response lost after atomic commit")
+        return (SimpleNamespace(revision="2"), SimpleNamespace(revision="2"))
+
+    server.submit_mutations = submit
+    window, history = _window(qtbot, tmp_path, server)
+    window._v2_undo_stack = history
+    window._v2_take_active_mutation = lambda _generation: {"command": _commands()}
+    worker = CloudMutationWorker(runtime=server, command=_commands(), generation=1,
+        pending_store=history.store, pending_identity=("org", "alice"))
+    worker.failed.connect(lambda generation, error: CloudAuthorityMixin._v2_on_authoritative_mutation_failed(
+        window, generation, error))
+    with qtbot.waitSignal(worker.finished, timeout=5000):
+        worker.start()
+    qtbot.waitUntil(lambda: bool(history.pending) and history.worker is None)
+    pending = history.pending
+    assert pending["kind"] == "mutation_batch"
+    assert window._v2_cloud_last_mutation_error == ""
+    assert b"edit-0" not in PendingHistoryStore(tmp_path).path.read_bytes()
+    history.reset()
+    _, reopened = _window(qtbot, tmp_path, server)
+    assert reopened.pending == pending and reopened.canUndo()
+    assert reopened.history_items("undo")[0][1] == -1
+    reopened.setIndex(-1)
+    qtbot.waitUntil(lambda: reopened.worker is None and reopened.pending is None)
+    assert requests == [("edit-0", "edit-1"), ("edit-0", "edit-1")]
+    assert len(receipts) == 1 and reopened.store.read(("org", "alice")) is None

@@ -539,6 +539,10 @@ class EditingMixin:
         except Exception as e:
             print(f"_v2_optimistic_three_cols_patch warning: {e}")
 
+    def _v2_on_cells_edited(self, changes):
+        if self._v2_cloud_authority_active():
+            self._v2_submit_authoritative_cell_edits(changes)
+
     def _v2_on_cell_edited(self, row_id, col_key, old, new):
         """Grid.cellEdited 桥接 + **改格计时包装**(owner 2026-06-28「改单元格也卡, 加日志便于查」)。
 
@@ -3772,6 +3776,7 @@ class EditingMixin:
         dlg._v2_refresh = refresh_rows
         dlg.retranslate = retranslate
         grid.cellEdited.connect(self._v2_on_cell_edited)
+        grid.cellsEdited.connect(self._v2_on_cells_edited)
         grid.contextRequest.connect(self._v2_grid_context_stub)
         grid.headerMenuRequested.connect(self._v2_show_grid_header_menu)
         grid.rowDoubleClicked.connect(lambda row_id, key, g=grid: self._v2_on_row_double_clicked(row_id, key, grid=g))
@@ -4356,18 +4361,19 @@ class EditingMixin:
         if not cols[col_idx].editable:
             QMessageBox.information(self, _ui_t("ui.chrome.batch_replace"), _ui_t("ui.chrome.this_column_is_read_only_and_cannot_be_replaced"))
             return
-        n_replaced = 0
+        edits = []
         for r_idx, row in enumerate(rows):
+            if self._v2_dyn_grid.isRowHidden(r_idx):
+                continue
             cell = row.cells.get(col_key, "")
             if old not in cell:
                 continue
             new_value = cell.replace(old, new)
             ix = model.index(r_idx, col_idx)
-            try:
-                model.setData(ix, new_value, Qt.ItemDataRole.EditRole)
-                n_replaced += 1
-            except Exception as e:
-                print(f"batch replace setData failed at row {r_idx}: {e}")
+            edits.append((ix, new_value))
+        n_replaced = self._v2_dyn_grid.apply_cell_edits(edits)
+        if self._v2_cloud_authority_active():
+            return
         QMessageBox.information(
             self,
             _ui_t("ui.chrome.batch_replace"),

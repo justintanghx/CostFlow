@@ -78,6 +78,8 @@ async def accounting_mutation_projects(cur, body, user):
         _descriptor_field_key,
     )
 
+    if body.entity_type == "project_master":
+        return {body.entity_id}
     if body.entity_type not in {"financial_ledger", "off_process_cost", "off_process_payment",
                                 "cell_state", "vendor_resolution_override",
                                 "cost_code_override", "project_cost_override", "split_row"}:
@@ -152,13 +154,30 @@ async def lock_accounting_mutation_scope(cur, body, user):
     await lock_accounting_mutation_scopes(cur, (body,), user)
 
 
-async def lock_accounting_mutation_scopes(cur, bodies, user):
+async def lock_accounting_mutation_scopes(cur, bodies, user, *, extra_project_ids=(), allow_deleted_projects=()):
     """Acquire all projects, then sources, then split records in stable order."""
     from .postgres_mutations import _cell_state_identity, _require_project
 
+    kinds = {body.entity_type for body in bodies}
+    if kinds & {"cost_code_dict", "project_mapping", "project_master"}:
+        from .cost_code_projection_jobs import lock_cost_code_dictionary
+
+        await lock_cost_code_dictionary(cur)
+    for kind in sorted(kinds & {"worker_master", "vendor_master"}):
+        await cur.execute("select pg_advisory_xact_lock(hashtextextended(%s,0))",
+                          (f"costflow-master:{user.org_id}:{kind}",))
+
     scopes = [await accounting_mutation_projects(cur, body, user) for body in bodies]
-    for project_id in sorted(set().union(*scopes)):
-        await _require_project(cur, project_id, user)
+    master_projects = {body.entity_id: body for body in bodies if body.entity_type == "project_master"}
+    for project_id in sorted(set(extra_project_ids).union(*scopes)):
+        master = master_projects.get(project_id)
+        try:
+            await _require_project(cur, project_id, user,
+                                   allow_deleted=master is not None or project_id in allow_deleted_projects)
+        except MutationRejected as error:
+            if not (master and master.operation == "upsert" and error.status_code == 404
+                    and (master.expected_revision if master.expected_revision is not None else master.base_revision) == 0):
+                raise
     for body, scope in zip(bodies, scopes, strict=True):
         if await accounting_mutation_projects(cur, body, user) != scope:
             raise MutationRejected(409, "project_scope_changed", "project changed; refresh and retry")

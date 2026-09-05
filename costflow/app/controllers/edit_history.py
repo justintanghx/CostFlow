@@ -48,7 +48,8 @@ class PersonalEditHistory(QObject):
         state = self.window.__dict__
         return (self.identity is not None and self.identity == self._scope()
                 and not state.get("_v2_cloud_session_loss_applied") and self.worker is None
-                and not state.get("_v2_cloud_mutation_worker") and not state.get("_v2_cloud_mutation_queue"))
+                and not state.get("_v2_cloud_mutation_worker")
+                and (self.pending is not None or not state.get("_v2_cloud_mutation_queue")))
 
     def reset(self):
         self.timer.stop()
@@ -80,6 +81,9 @@ class PersonalEditHistory(QObject):
             self._hint(t("undo_history.resolve_pending"))
             self.request_refresh()
             return True
+        if self.pending and self.worker is None:
+            self.pending = None
+            self.request_refresh()
         return bool(self.pending)
 
     def refresh(self):
@@ -111,9 +115,14 @@ class PersonalEditHistory(QObject):
                 self.identity = scope
                 self.history = worker.result["history"]
                 self.pending = worker.result.get("pending")
+                if self.pending:
+                    self._hint(t("undo_history.resolve_pending"))
                 if moving and worker.result.get("applied", True):
                     self._hint(t("undo_history.saved_refreshing"))
                     self.window._v2_request_authoritative_view(preserve_verified_surface=True)
+                    resume = getattr(self.window, "_v2_start_next_authoritative_mutation", None)
+                    if callable(resume):
+                        resume()
                 elif moving:
                     self._hint(t("undo_history.resolve_pending"))
             elif valid and worker.error is not None:
@@ -141,10 +150,17 @@ class PersonalEditHistory(QObject):
     def _show_error(self, error):
         code = str(getattr(error, "code", "") or "")
         status = getattr(error, "status_code", None)
+        if status == 401:
+            handler = getattr(self.window, "_v2_handle_cloud_auth_failure", None)
+            if callable(handler):
+                handler(error)
+                return
         message = t("undo_history.unavailable" if status in {404, 410} else
                     "undo_history.conflict" if code.startswith("edit_history_") or code == "revision_conflict"
                     or status in {400, 403, 405, 409, 413, 422}
                     else "undo_history.retry_required")
+        if self.pending and self.pending.get("kind") == "mutation_batch" and status in {400, 403, 404, 405, 409, 410, 413, 422}:
+            message = t("undo_history.batch_rejected")
         self._hint(message)
         QMessageBox.warning(self.window, t("undo_history.title"), message)
         self.request_refresh()
@@ -190,20 +206,21 @@ class PersonalEditHistory(QObject):
             return self.local.canUndo()
         if self.identity != self._scope():
             return bool(self.worker is None and not self.window.__dict__.get("_v2_cloud_session_loss_applied"))
-        return bool(self._available() and (self.pending and self.pending["direction"] == "undo"
+        return bool(self._available() and (self.pending and self.pending.get("direction", "undo") == "undo"
                                           or not self.pending and self.history["undo"]))
 
     def canRedo(self):
         if self._scope() is None:
             return self.local.canRedo()
-        return bool(self._available() and (self.pending and self.pending["direction"] == "redo"
+        return bool(self._available() and (self.pending and self.pending.get("direction", "undo") == "redo"
                                           or not self.pending and self.history["redo"]))
 
     def history_items(self, direction):
         if self._scope() is None:
             return None
         if self.pending:
-            return [(t("undo_history.retry"), -1)] if self.pending["direction"] == direction else []
+            label = "undo_history.retry_batch" if self.pending.get("kind") == "mutation_batch" else "undo_history.retry"
+            return [(t(label), -1)] if self.pending.get("direction", "undo") == direction else []
         if self.identity != self._scope():
             return [(t("undo_history.load"), -2)] if direction == "undo" else []
         index = self.index()
@@ -250,6 +267,11 @@ class PersonalEditHistory(QObject):
         scope, runtime = self.identity, self.window.__dict__["_v2_cloud_runtime"]
 
         def move():
+            if request.get("kind") == "mutation_batch":
+                from costflow.services.pending_edit import submit_pending_batch
+
+                submit_pending_batch(runtime, request, self.store, scope[:2])
+                return {"history": runtime.get_edit_history(), "pending": self.store.read(scope[:2])}
             claimed = self.store.claim(scope[:2], request)
             if claimed != request:
                 return {"history": runtime.get_edit_history(), "pending": claimed, "applied": False}
