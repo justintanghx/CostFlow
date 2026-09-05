@@ -18,7 +18,7 @@ import os
 import zipfile
 
 #: 更新包**只**含这些代码件; 显式排除模型/自检产物/用户数据。
-PACKAGE_EXCLUDE_TOP = {"translation_model", "_selftest.txt"}
+PACKAGE_EXCLUDE_TOP = {"translation_model", "ollama_runtime", "_selftest.txt"}
 INTERNAL = "_internal"
 
 

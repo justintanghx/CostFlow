@@ -107,7 +107,6 @@ from costflow.views.app_widgets import (
     TableViewerDialog,
     V2GridDetachedDialog,
 )
-from costflow.workers import TranslationWorker
 
 HEADER_FILTER_BLANK_TOKEN = "__cf_header_blank__"
 
@@ -301,8 +300,6 @@ class MainWindow(
         self._costflow_split_fingerprint = ""  # current workbook fingerprint for lazy cache writes
         self._data_source_import_active = False
         self._data_source_import_progress = None  # retained for old-session cleanup only
-        self._translation_worker = None  # TranslationWorker, if running
-        self._translation_progress = None  # QProgressDialog, if shown
         # Phase 7.2 — once-only flag for applying default combo conditions
         # (流程类型 + 流程状态) on the first workbook load.
         self._v2_combo_defaults_applied = False
@@ -843,10 +840,6 @@ class MainWindow(
             self._v2_log_update_apply_shutdown(f"update_shutdown sync_failed {type(e).__name__}: {e}")
         try:
             self._v2_flush_active_filters()
-            cache = getattr(self, "_costflow_cache", None)
-            if cache is not None:
-                cache.snapshot()
-                cache.stop()
         except Exception as e:  # noqa: BLE001
             self._v2_log_update_apply_shutdown(f"update_shutdown cache_failed {type(e).__name__}: {e}")
         for attr in ("download_active", "lark_refresh_active", "ramp_refresh_active"):
@@ -866,7 +859,6 @@ class MainWindow(
             "recalculate_worker",
             "_costflow_load_worker",
             "_split_precompute_worker",
-            "_translation_worker",
             "_v2_ai_cost_worker",
             "_v2_ai_cost_batch_worker",
             "_v2_grid_build_worker",
@@ -901,12 +893,6 @@ class MainWindow(
             self.source_refresh_workers = {}
         except Exception as e:  # noqa: BLE001
             self._v2_log_update_apply_shutdown(f"update_shutdown source_refresh_failed {type(e).__name__}: {e}")
-        try:
-            from costflow.services.ollama_runtime import stop_engine
-
-            stop_engine()
-        except Exception:
-            pass
         try:
             self._v2_stop_running_qthreads_for_close()
         except Exception:
@@ -966,7 +952,6 @@ class MainWindow(
             "ramp_refresh_worker",
             "recalculate_worker",
             "_costflow_load_worker",
-            "_translation_worker",
             "_v2_ai_cost_worker",
             "_v2_ai_cost_batch_worker",
             "_v2_grid_build_worker",
@@ -1510,16 +1495,6 @@ class MainWindow(
             pass
         try:
             self._v2_flush_active_filters()
-            if self._costflow_cache is not None:
-                self._costflow_cache.snapshot()
-                self._costflow_cache.stop()
-        except Exception:
-            pass
-        # 关掉内置 Ollama 翻译引擎(若拉起过)，避免遗留后台进程。
-        try:
-            from costflow.services.ollama_runtime import stop_engine
-
-            stop_engine()
         except Exception:
             pass
         # ★对抗审查(2026-06-23): 关机前请运行中的重拆 worker 中止并有界等待, 避免 QThread 在运行中
@@ -2102,41 +2077,6 @@ class MainWindow(
         # 多项目矩阵功能已按 owner 要求移除 (2026-06-06)，工具栏不再有矩阵入口。
 
         # 云端权威版只保留快照、导出和诊断入口；不再暴露旧“保存到本地”或本地重算控制。
-        self._v2_cache_btn = QToolButton(self)
-        self._v2_cache_btn.setText(_t("menu.save_backup"))
-        self._v2_menu_i18n.append((self._v2_cache_btn, "menu.save_backup"))
-        self._v2_cache_btn.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
-        cache_menu = QMenu(self._v2_cache_btn)
-        self._v2_menu_i18n.append(
-            (
-                cache_menu.addAction(_t("menu.snapshot_now"), self._v2_snapshot_now),
-                "menu.snapshot_now",
-            )
-        )
-        self._v2_menu_i18n.append(
-            (
-                cache_menu.addAction(_t("menu.export_snapshot"), self._v2_export_latest_snapshot),
-                "menu.export_snapshot",
-            )
-        )
-        cache_menu.addSeparator()
-        self._v2_menu_i18n.append(
-            (
-                cache_menu.addAction(_t("menu.open_cache"), self._v2_open_cache_folder),
-                "menu.open_cache",
-            )
-        )
-        self._v2_menu_i18n.append(
-            (
-                cache_menu.addAction(
-                    _t("menu.protected_cells"), self._v2_show_protected_cells_dialog
-                ),
-                "menu.protected_cells",
-            )
-        )
-        self._v2_cache_btn.setMenu(cache_menu)
-        grid_bar.addWidget(self._v2_cache_btn)
-
         # Phase3b: 去掉这里的 stretch —— grid_bar 要与 toolbar 合并成一条左对齐工具条。
         # Phase 2 账户菜单(右上角): 修改密码 / 用户管理(仅管理员) / 退出登录
         from costflow.services.i18n import t as _t
@@ -5026,11 +4966,20 @@ class MainWindow(
             display = self.__dict__.get("_v2_cloud_financial_display")
             current_view = str(getattr(getattr(self, "_v2_view_mode", None), "value", "") or "")
             display_view = str(getattr(display, "view_key", "") or "")
-            fixed_text = (
-                str(getattr(display, "fixed_summary_text", "") or "")
-                if display is not None and display_view == current_view
-                else ""
-            )
+            from costflow.services.cloud_financial_display import cloud_fixed_scope_summary_text
+            from costflow.services.i18n import current_language
+
+            fixed_text = ""
+            if display is not None and display_view == current_view:
+                flow_count = getattr(display, "scope_flow_count", None)
+                if flow_count is not None:
+                    metrics = display.project_metrics
+                    fixed_text = cloud_fixed_scope_summary_text(
+                        flow_count=flow_count,
+                        budget=float(metrics.get("budget_amount", 0.0)),
+                        dynamic=float(metrics.get("dynamic_cost", 0.0)),
+                        language=current_language(),
+                    )
             self._v2_grid_summary_bar.setText(fixed_text)
             return
         try:
@@ -5474,7 +5423,6 @@ class MainWindow(
         display = clean_text(self.table_model.data(index, Qt.ItemDataRole.DisplayRole))
         menu = QMenu(self)
         action_copy = menu.addAction(t("menu.table.copy_cell"))
-        action_translate = menu.addAction(t("menu.table.translate_cell"))
         menu.addSeparator()
         action_download = menu.addAction(t("menu.table.download_row_attachments"))
         action_open_link = menu.addAction(t("menu.table.open_row_link"))
@@ -5484,8 +5432,6 @@ class MainWindow(
         action = menu.exec(table.viewport().mapToGlobal(pos))
         if action == action_copy:
             QApplication.clipboard().setText(display)
-        elif action == action_translate:
-            self.translate_selected_legacy_cells(table, fallback_index=index)
         elif action == action_download:
             self.download_single_record(row, record)
         elif action == action_open_link:
@@ -6457,86 +6403,10 @@ class MainWindow(
             rows.append(row)
         return rows
 
-    def translate_selected_legacy_cells(self, table=None, fallback_index=None):
-        table = table or self.table
-        try:
-            indexes = table.selectionModel().selectedIndexes() if table.selectionModel() else []
-            if not indexes and fallback_index is not None and fallback_index.isValid():
-                indexes = [fallback_index]
-            indexes = sorted(
-                (ix for ix in indexes if ix.isValid()),
-                key=lambda ix: (ix.row(), ix.column()),
-            )
-            items = []
-            for ix in indexes:
-                label = self.table_model.column_label(ix.column())
-                text = clean_text(self.table_model.data(ix, Qt.ItemDataRole.DisplayRole))
-                if text:
-                    items.append((ix.row() + 1, label, text))
-            self.translate_cell_texts(items)
-        except Exception as e:
-            QMessageBox.warning(self, _ui_t("ui.chrome.translation_failed"), _ui_error_message('translation.selection_read_failed.message', e, context='main_window.translate_selected_legacy_cells'))
 
-    def translate_cell_text(self, text):
-        self.translate_cell_texts([(1, "当前单元格", clean_text(text))])
 
-    def translate_cell_texts(self, items):
-        items = [
-            (row, label, clean_text(text)) for row, label, text in (items or []) if clean_text(text)
-        ]
-        if not items:
-            QMessageBox.information(self, _ui_t("ui.chrome.translate"), _ui_t("ui.chrome.selected_cell_has_no_content_to_translate"))
-            return
-        if self._translation_worker is not None and self._translation_worker.isRunning():
-            return
-        worker = TranslationWorker(
-            items, db=getattr(self, "_costflow_db", None), timeout_seconds=15, parent=self
-        )
-        self._translation_worker = worker
-        self._translation_progress = None
-        worker.finished_ok.connect(self._on_translation_finished)
-        worker.failed.connect(self._on_translation_failed)
-        worker.finished.connect(lambda: setattr(self, "_translation_worker", None))
-        worker.start()
 
-    def _on_translation_finished(self, translated, source_text, item_count):
-        msg = QMessageBox(self)
-        msg.setWindowTitle(_ui_t("ui.chrome.translation_result"))
-        msg.setText(translated)
-        msg.setDetailedText(_ui_t("translation.source_details").format(item_count=item_count, source_text=source_text))
-        copy_button = msg.addButton(_ui_t('translation.copy_result'), QMessageBox.ButtonRole.ActionRole)
-        msg.addButton(_ui_t('common.close'), QMessageBox.ButtonRole.RejectRole)
-        msg.exec()
-        if msg.clickedButton() == copy_button:
-            QApplication.clipboard().setText(translated)
 
-    def _on_translation_failed(self, error):
-        payload = error if isinstance(error, dict) else {"reason_code": "unexpected", "error": error}
-        reason_code = str(payload.get("reason_code") or "unexpected")
-        underlying = payload.get("error") or RuntimeError("translation failed")
-        msg = QMessageBox(self)
-        msg.setWindowTitle(_ui_t("ui.chrome.translation_failed"))
-        msg.setIcon(QMessageBox.Icon.Warning)
-        if reason_code == "cancelled":
-            msg.setText(_ui_t("translation.failure.cancelled"))
-        else:
-            message_key = {
-                "timeout": "translation.failure.timeout",
-                "unavailable": "translation.failure.unavailable",
-            }.get(reason_code, "translation.failure.unexpected")
-            msg.setText(
-                _ui_error_message(
-                    message_key,
-                    underlying,
-                    context="main_window._on_translation_failed",
-                    timeout_seconds=int(payload.get("timeout_seconds") or 15),
-                )
-            )
-        msg.setInformativeText(
-            _ui_t("translation.local_model_setup_help")
-        )
-        msg.addButton(_ui_t('common.close'), QMessageBox.ButtonRole.RejectRole)
-        msg.exec()
 
     def show_about(self):
         # 普通用户的「软件信息」只展示名称、版本、用途和开发者。

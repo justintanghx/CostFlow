@@ -292,12 +292,61 @@ def _write_json(path: Path, payload: dict[str, object]) -> None:
     )
 
 
+def _check_staged() -> int:
+    """Apply the retained source-debt rule to exact index bytes at commit time."""
+    touched = _git_text(
+        "diff", "--cached", "--name-only", "--diff-filter=ACMR", "--", "*.py"
+    ).splitlines()
+    with tempfile.TemporaryDirectory(prefix="costflow-ruff-index-") as raw_temp:
+        root = Path(raw_temp).resolve()
+        current_root, baseline_root = root / "index", root / "base"
+        current_paths, baseline_paths = [], []
+        for relative in touched:
+            path = Path(relative)
+            if path.is_absolute() or ".." in path.parts:
+                raise ValueError("staged source path escapes the repository")
+            for ref, target_root, paths in (
+                (f":{relative}", current_root, current_paths),
+                (f"HEAD:{relative}", baseline_root, baseline_paths),
+            ):
+                content = _run(["git", "show", ref], text=False)
+                if content.returncode:
+                    if target_root == baseline_root:
+                        continue
+                    raise RuntimeError(f"unable to read staged Python file: {relative}")
+                target = target_root / relative
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(content.stdout)
+                paths.append(target)
+        current = _ruff(current_paths)
+        # Maintained tests are always lint-clean, even if a warning predates
+        # this commit. Only production source can carry unchanged legacy debt.
+        baseline = [
+            item for item in _ruff(baseline_paths)
+            if not _relative_path(item, root=baseline_root).startswith("tests/")
+        ]
+        introduced = _new_diagnostics(
+            current, baseline, current_root=current_root, baseline_root=baseline_root
+        )
+    for item in introduced:
+        print(f"{item['path']}:{item['row']} {item['code']} {item['message']}")
+    if introduced:
+        return 1
+    print(f"Staged Ruff GREEN: files={len(touched)} diagnostics_added=0")
+    return 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--base", required=True)
+    parser.add_argument("--base")
     parser.add_argument("--head", default="HEAD")
-    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--output", type=Path)
+    parser.add_argument("--staged", action="store_true")
     args = parser.parse_args()
+    if args.staged:
+        return _check_staged()
+    if not args.base or args.output is None:
+        parser.error("candidate validation requires --base and --output")
 
     base = _resolve_commit(args.base)
     head = _resolve_commit(args.head)

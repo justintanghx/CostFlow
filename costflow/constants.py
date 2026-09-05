@@ -129,9 +129,6 @@ CLOUD_AUTHORITY_DEVICE_SETTING_ALLOWLIST = frozenset(
         "cloud.user_email",
         "cloud.user_id",
         "cloud.username",
-        "local_ai_base_url",
-        "local_ai_enabled",
-        "local_ai_model",
         "ui_language",
     }
 )

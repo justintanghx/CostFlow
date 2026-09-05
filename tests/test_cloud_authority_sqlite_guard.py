@@ -176,6 +176,8 @@ def test_cloud_authority_guard_does_not_allowlist_business_derived_local_caches(
 ) -> None:
     database = Database(str(tmp_path / "guard.db"))
     try:
+        if table == "translation_cache":
+            database.execute("CREATE TABLE translation_cache (src_hash TEXT, src_text TEXT, dst_text TEXT, provider TEXT, updated_at REAL)")
         database.enable_cloud_authority_write_guard()
 
         with pytest.raises(CloudAuthorityLocalReadError, match=table):
@@ -197,30 +199,6 @@ def test_cloud_authority_guard_does_not_allowlist_business_derived_local_caches(
         database.close()
 
 
-def test_cloud_authority_translation_remains_transient_without_sqlite_cache(
-    tmp_path: Path,
-    monkeypatch,
-) -> None:
-    from costflow.services import translate
-
-    database = Database(str(tmp_path / "guard.db"))
-    try:
-        database.enable_cloud_authority_write_guard()
-        monkeypatch.setattr(
-            translate,
-            "_PROVIDERS",
-            [("stub", lambda *_args, **_kwargs: "translated")],
-        )
-
-        result = translate.translate_text("shared business text", database)
-
-        assert result.text == "translated"
-        assert result.cached is False
-        counters = database.cloud_authority_runtime_counters()
-        assert counters["shared_business_reads"] == 0
-        assert counters["shared_business_writes"] == 0
-    finally:
-        database.close()
 
 
 def test_shipping_spec_excludes_legacy_local_authority_modules() -> None:

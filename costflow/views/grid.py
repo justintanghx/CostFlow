@@ -1918,6 +1918,7 @@ def paint_frozen_columns(
             x_by_col[c] = _x
             _x += widths[ci]
         painted_spans: set[tuple[int, int]] = set()
+        span_origins: dict[tuple[int, int, int, int], tuple[int, int]] = {}
 
         def span_origin(row: int, column: int, rect: QRect) -> tuple[int, int]:
             """Return the real top-left index for a Qt table span.
@@ -1925,22 +1926,36 @@ def paint_frozen_columns(
             ``rowSpan``/``columnSpan`` report the full span for every covered
             index.  When vertical scrolling starts inside that span, its
             top-left row can be outside the viewport; skipping covered rows
-            then paints nothing in the frozen strip.  Walk only within the
-            reported finite span and compare Qt's shared visual rectangle.
+            then paints nothing in the frozen strip. Covered indices form a
+            contiguous interval; locate its beginning with binary search so a
+            thousand-row merged cell does not require a thousand Qt calls.
             """
             rs = max(1, int(view.rowSpan(row, column)))
             cs = max(1, int(view.columnSpan(row, column)))
-            origin_row = row
-            for candidate in range(row - 1, max(-1, row - rs), -1):
-                if view.visualRect(model.index(candidate, column)) != rect:
-                    break
-                origin_row = candidate
-            origin_column = column
-            for candidate in range(column - 1, max(-1, column - cs), -1):
-                if view.visualRect(model.index(origin_row, candidate)) != rect:
-                    break
-                origin_column = candidate
-            return origin_row, origin_column
+            if rs == cs == 1:
+                return row, column
+            rectangle = (rect.x(), rect.y(), rect.width(), rect.height())
+            cached_origin = span_origins.get(rectangle)
+            if cached_origin is not None:
+                return cached_origin
+            low, high = max(0, row - rs + 1), row
+            while low < high:
+                middle = (low + high) // 2
+                if view.visualRect(model.index(middle, column)) == rect:
+                    high = middle
+                else:
+                    low = middle + 1
+            origin_row = low
+            low, high = max(0, column - cs + 1), column
+            while low < high:
+                middle = (low + high) // 2
+                if view.visualRect(model.index(origin_row, middle)) == rect:
+                    high = middle
+                else:
+                    low = middle + 1
+            origin = (origin_row, low)
+            span_origins[rectangle] = origin
+            return origin
 
         for r in range(first, min(last + 1, row_count)):
             if view.isRowHidden(r):
@@ -3548,14 +3563,12 @@ class Grid(QTableView):
                 break
             target += max(0, int(self.columnWidth(column)))
         if chosen_key == anchor_key:
-            target += max(0, int(anchor.get("intra_column_offset") or 0))
+            target += min(
+                max(0, int(anchor.get("intra_column_offset") or 0)),
+                max(0, int(self.columnWidth(chosen_column)) - 1),
+            )
         maximum = int(self.horizontalScrollBar().maximum())
         target = max(0, min(target, maximum))
-        if target not in self._frozen_scroll_boundaries:
-            target = min(
-                self._frozen_scroll_boundaries,
-                key=lambda boundary: (abs(boundary - target), boundary),
-            )
         self._frozen_scroll_value = target
         self._set_hscroll_value(target)
         self._sync_footer_hscroll()
@@ -3606,11 +3619,7 @@ class Grid(QTableView):
                 self._frozen_scroll_boundaries = boundaries
                 bar.setRange(0, maximum)
                 bar.setPageStep(page_step)
-                target = _snap_frozen_scroll_value(
-                    boundaries,
-                    current,
-                    self._frozen_scroll_value,
-                )
+                target = max(0, min(current, maximum))
             bar.setValue(target)
             self._frozen_scroll_value = target
         finally:
@@ -3618,20 +3627,11 @@ class Grid(QTableView):
         self._sync_footer_hscroll()
 
     def _on_hscroll(self, raw_value: int) -> None:
-        """Keep the scrollable pane aligned to whole columns beside the frozen strip."""
+        """Preserve continuous pixel scrolling beside the fixed frozen strip."""
 
         if self._frozen_scroll_guard:
             return
         value = int(raw_value)
-        if self._frozen_count > 0:
-            snapped = _snap_frozen_scroll_value(
-                self._frozen_scroll_boundaries,
-                value,
-                self._frozen_scroll_value,
-            )
-            if snapped != value:
-                self._set_hscroll_value(snapped)
-            value = snapped
         self._frozen_scroll_value = value
         self._sync_footer_hscroll()
         self.viewport().update()

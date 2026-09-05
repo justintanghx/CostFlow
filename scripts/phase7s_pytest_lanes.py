@@ -13,6 +13,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Any
@@ -168,7 +169,12 @@ def _run_lane(
     lane: str,
     *,
     postgres_mode: str,
+    workers: int = 8,
 ) -> dict[str, Any]:
+    pytest_args = list(LANE_PYTEST_ARGS[lane])
+    if lane == "a":
+        pytest_args[pytest_args.index("-n") + 1] = str(workers)
+    pytest_args.extend(["--durations=10", "--durations-min=0.05"])
     lane_root = evidence_dir / f"lane-{lane}"
     lane_root.mkdir()
     junit = lane_root / "pytest.junit.xml"
@@ -206,12 +212,14 @@ def _run_lane(
                     "-m",
                     "pytest",
                     "-q",
-                    *LANE_PYTEST_ARGS[lane],
+                    *pytest_args,
                     module,
                     f"--junit-xml={shard_junit}",
                 ]
                 commands.append(command)
+                started = time.monotonic()
                 completed = _run_captured(command, repo)
+                elapsed_seconds = time.monotonic() - started
                 _sanitize_evidence_file(shard_junit)
                 stdout_chunks.append(completed.stdout)
                 stderr_chunks.append(completed.stderr)
@@ -223,6 +231,7 @@ def _run_lane(
                 shards.append(
                     {
                         "module": module,
+                        "elapsed_seconds": round(elapsed_seconds, 3),
                         "exit_code": completed.returncode,
                         "counts": counts,
                     }
@@ -237,7 +246,7 @@ def _run_lane(
             "-m",
             "pytest",
             "-q",
-            *LANE_PYTEST_ARGS[lane],
+            *pytest_args,
             f"--junit-xml={junit}",
         ]
         commands.append(command)
@@ -281,6 +290,7 @@ def main() -> int:
     parser.add_argument("--lane", choices=(*LANE_ORDER, "all"), required=True)
     parser.add_argument("--evidence-dir", type=Path, required=True)
     parser.add_argument("--require-postgres", action="store_true")
+    parser.add_argument("--workers", type=int, choices=(2, 4, 8), default=8)
     args = parser.parse_args()
 
     repo = Path(__file__).resolve().parents[1]
@@ -294,7 +304,10 @@ def main() -> int:
         require_postgres=args.require_postgres,
     )
     selected = LANE_ORDER if args.lane == "all" else (args.lane,)
-    lanes = [_run_lane(repo, evidence_dir, lane, postgres_mode=postgres_mode) for lane in selected]
+    lanes = [
+        _run_lane(repo, evidence_dir, lane, postgres_mode=postgres_mode, workers=args.workers)
+        for lane in selected
+    ]
     summary = {
         "schema": "costflow.pytest_lanes.v1",
         "selected": list(selected),

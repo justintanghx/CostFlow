@@ -329,7 +329,7 @@ _FIELD_ALIASES = {
         ("cc_code", ("scope_cost_code",)),
         ("cc_desc_zh", ("cost_code_description_zh",)),
         ("flow_detail", ("flow_details", "desc_details")),
-        ("recognized_cost_code", ("flow_cost_code", "scope_cost_code")),
+        ("recognized_cost_code", ("flow_cost_code",)),
     ),
     "flow": (
         ("recognized_cost_code", ("flow_cost_code", "scope_cost_code")),
@@ -925,7 +925,10 @@ COST_CODE_SHARED_COLUMNS = frozenset(
         "cc_desc_zh",
         "subject_dynamic_cost",
         "subject_incurred_dynamic_cost",
+        "subject_unincurred_dynamic_cost",
         "subject_unincurred_remark",
+        "subject_budget_overrun",
+        "subject_budget_surplus",
         "subject_contract_names",
         "subject_contract_amount",
     }
@@ -1714,6 +1717,9 @@ def cost_code_display_aliases(
             aliases["split_row_type"] = split_row_type_key(
                 _integer(values.get("level"), default=0, field="level")
             )
+        else:
+            aliases["recognized_cost_code"] = ""
+            aliases["sw_cost_code"] = ""
         return aliases
 
     code = _text(values.get("scope_cost_code"))
@@ -1770,7 +1776,7 @@ def cost_code_display_aliases(
         "attributed_contract": values.get("attributed_contract")
         or _joined(values.get("contract_ids")),
         "sw_cost_code": flow_code_display,
-        "recognized_cost_code": recognized_code_display,
+        "recognized_cost_code": recognized_code_display if is_detail else "",
         "flow_detail": _text(values.get("flow_detail"))
         or "\n".join(item for item in detail_parts if item),
         "flow_amount": values.get("flow_amount", ""),
@@ -1920,7 +1926,7 @@ def _legacy_cost_code_display_aliases(values: Mapping[str, Any]) -> dict[str, An
         "attributed_contract": values.get("attributed_contract")
         or _joined(values.get("contract_ids")),
         "sw_cost_code": flow_code_display,
-        "recognized_cost_code": recognized_code_display,
+        "recognized_cost_code": recognized_code_display if is_detail else "",
         "flow_detail": "\n".join(item for item in detail_parts if item)
         or _text(values.get("flow_detail")),
         "flow_amount": values.get("flow_amount", ""),

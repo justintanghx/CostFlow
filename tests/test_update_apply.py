@@ -224,11 +224,6 @@ def test_update_apply_preparation_stops_background_work(monkeypatch):
 
     log_messages = []
     monkeypatch.setattr(velopack_bridge, "log_update_phase", log_messages.append)
-    monkeypatch.setattr(
-        "costflow.services.ollama_runtime.stop_engine",
-        lambda: log_messages.append("ollama_stopped"),
-    )
-
     class _Driver:
         def __init__(self):
             self.calls = []
@@ -313,7 +308,6 @@ def test_update_apply_preparation_stops_background_work(monkeypatch):
         _costflow_load_worker=None,
         _split_precompute_worker=split_worker,
         _data_source_import_worker=None,
-        _translation_worker=None,
         _v2_ai_cost_worker=None,
         _v2_ai_cost_batch_worker=None,
         _v2_grid_build_worker=None,
@@ -329,7 +323,7 @@ def test_update_apply_preparation_stops_background_work(monkeypatch):
     MainWindow._v2_prepare_for_update_apply(window, "manual")
 
     assert driver.calls == ["stop", "push_now_bounded"]
-    assert cache.calls == ["snapshot", "stop"]
+    assert cache.calls == []  # Retirement: shutdown never creates local business backups.
     assert timer.stopped is True
     assert db.truncate is True
     assert window.download_active is False
@@ -339,7 +333,6 @@ def test_update_apply_preparation_stops_background_work(monkeypatch):
     assert window.source_refresh_workers == {}
     assert "presence_stopped" in log_messages
     assert "filters_flushed" in log_messages
-    assert "ollama_stopped" in log_messages
     assert any("update_shutdown start (manual)" in msg for msg in log_messages)
     assert any("update_shutdown done (manual)" in msg for msg in log_messages)
     assert download_worker.calls == [

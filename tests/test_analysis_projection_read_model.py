@@ -2840,8 +2840,7 @@ def test_cost_code_financial_headers_do_not_leak_summary_values_into_details() -
         {
             "pending_amount": 8,
             "dynamic_amount": 38,
-            # Non-L1 variance values can survive in historical facts, but
-            # they never own a visible Cost Code variance cell.
+            # Every subject level now publishes its own authoritative variance.
             "budget_overrun": 9,
             "budget_surplus": 7,
         }
@@ -2878,8 +2877,8 @@ def test_cost_code_financial_headers_do_not_leak_summary_values_into_details() -
     assert l1_header["subject_budget_surplus"] == "4.00"
     assert l3_header["subject_unincurred_dynamic_cost"] == "8.00"
     assert l3_header["subject_dynamic_cost"] == "38.00"
-    assert l3_header["subject_budget_overrun"] == ""
-    assert l3_header["subject_budget_surplus"] == ""
+    assert l3_header["subject_budget_overrun"] == "9.00"
+    assert l3_header["subject_budget_surplus"] == "7.00"
     assert l3_details
     assert all(row["subject_unincurred_dynamic_cost"] == "" for row in l3_details)
     assert all(row["subject_budget_overrun"] == "" for row in l3_details)
@@ -2890,9 +2889,9 @@ def test_cost_code_financial_headers_do_not_leak_summary_values_into_details() -
         "subject_budget_overrun",
         "subject_budget_surplus",
     }
-    assert detail_only_fields.isdisjoint(COST_CODE_SHARED_COLUMNS)
+    assert detail_only_fields.issubset(COST_CODE_SHARED_COLUMNS)
     assert all(
-        detail_only_fields.isdisjoint(row["shared_columns"])
+        detail_only_fields.issubset(row["shared_columns"])
         for row in (l1_header, l3_header, *l3_details)
     )
 

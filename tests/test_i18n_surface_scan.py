@@ -244,7 +244,6 @@ class _GatewayClient:
             "env_defaults": {
                 "vision_providers": ["glm", "qwen"],
                 "chat_providers": ["deepseek", "glm"],
-                "translate_providers": ["tencent", "glm"],
             },
         }
 

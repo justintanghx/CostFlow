@@ -14,7 +14,6 @@ from costflow.db import (
 )
 from costflow.services.analysis_views import UnifiedAnalysisPresenter
 from costflow.services.permissions import (
-    ROLE_EDITOR,
     ROLE_GUEST,
     STATUS_ACTIVE,
     PermissionService,
@@ -23,7 +22,6 @@ from costflow.services.permissions import (
 from costflow.services.project_views import CostSummaryPresenter, FormulaLineage
 from costflow.services.right_click_actions import (
     ACTION_DOWNLOAD,
-    ACTION_TRANSLATE,
     DownloadResult,
     RightClickActionService,
     SelectionResolver,
@@ -133,7 +131,7 @@ class RedesignPhase1415Test(unittest.TestCase):
         )
         self.assertEqual(selected_rows.affected_record_keys, ("rk1", "rk2"))
 
-    def test_phase14_translate_download_ai_and_permissions(self):
+    def test_phase14_download_and_permissions(self):
         rows = self.sample_rows()
         context = SelectionResolver().resolve(
             view_key="flow",
@@ -144,23 +142,7 @@ class RedesignPhase1415Test(unittest.TestCase):
         downloader = MockDownloader()
         service = RightClickActionService(
             self.db,
-            translator=lambda text: f"ZH:{text}",
             downloader=downloader,
-        )
-
-        translated = service.translate_selection(context)
-        self.assertTrue(translated.allowed)
-        self.assertEqual(
-            translated.payload["translations"][0]["translated_text"], "ZH:install framing"
-        )
-        self.assertIsNone(
-            self.db.fetchone(
-                "SELECT value FROM cell_state WHERE record_id=1 AND column='flow_reason'"
-            )
-        )
-        self.assertEqual(
-            self.db.fetchone("SELECT COUNT(*) AS n FROM translation_cache")["n"],
-            len(context.cells),
         )
 
         download_context = SelectionResolver().resolve(
@@ -177,28 +159,12 @@ class RedesignPhase1415Test(unittest.TestCase):
         PermissionService(self.db).set_project_permission(
             ProjectPermission("guest", "P1", can_view=True)
         )
-        denied = service.translate_selection(context, user_id="guest", write_back=True)
-        self.assertFalse(denied.allowed)
-
-        self.create_user("editor", {ROLE_EDITOR})
-        p2_context = SelectionResolver().resolve(
-            view_key="flow",
-            rows=rows,
-            selected_cells=[("2-L1", "flow_reason")],
-        )
-        # 但「写回」类编辑受可编辑范围约束: 圈定仅 P1 → P1 可写回翻译, 范围外 P2 只读。
-        PermissionService(self.db).set_edit_scope("editor", project_ids=["P1"])
-        self.assertTrue(
-            service.translate_selection(context, user_id="editor", write_back=True).allowed
-        )
-        self.assertFalse(
-            service.translate_selection(p2_context, user_id="editor", write_back=True).allowed
-        )
-
         actions = {
             action.action_id: action.allowed for action in service.available_actions(context)
         }
-        self.assertTrue(actions[ACTION_TRANSLATE])
+        self.assertNotIn("translate.selected_cells", actions)
+        self.assertTrue(service.download_selection(download_context, user_id="guest").allowed)
+        self.assertFalse(service.download_selection(download_context, user_id="missing-user").allowed)
         self.assertTrue(actions[ACTION_DOWNLOAD])
 
     def test_phase14_modify_details_manual_formula_override_and_conflict(self):
@@ -330,13 +296,13 @@ class RedesignPhase1415Test(unittest.TestCase):
             reopened.close()
 
     def test_phase15_local_services_without_supabase_and_large_leaf_rollup(self):
-        service = RightClickActionService(self.db, translator=lambda text: text)
+        service = RightClickActionService(self.db)
         context = SelectionResolver().resolve(
             view_key="flow",
             rows=self.sample_rows(),
             selected_cells=[("1-L1", "flow_reason")],
         )
-        self.assertTrue(service.translate_selection(context, user_id="local").allowed)
+        self.assertTrue(service.modify_details(context, user_id="local").allowed)
 
         self.seed_large_rollup()
         summary = CostSummaryPresenter(self.db).build_view()

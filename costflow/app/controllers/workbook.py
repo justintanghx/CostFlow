@@ -74,26 +74,12 @@ class WorkbookMixin:
             return
         try:
             from costflow.db import default_db_path, open_db
-            from costflow.services.cache import AutoCacheService
+            from costflow.services.cache import DevicePreferences
 
             if self._costflow_db is None:
                 db_path = default_db_path(self.script_dir())
                 self._costflow_db = open_db(db_path)
-            self._costflow_cache = AutoCacheService(
-                self.script_dir(), self._costflow_db, parent=self
-            )
-            # Offer crash-recovery prompt if last run was unclean.
-            snap = self._costflow_cache.offer_recovery()
-            if snap:
-                reply = QMessageBox.question(
-                    self,
-                    _ui_t("ui.chrome.last_startup_failed"),
-                    _ui_t("workbook.recovery.previous_exit.prompt").format(snapshot_name=os.path.basename(snap.path)),
-                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                )
-                if reply == QMessageBox.StandardButton.Yes:
-                    os.startfile(os.path.dirname(snap.path))
-            self._costflow_cache.start()
+            self._costflow_cache = DevicePreferences(self.script_dir())
             # ★更新后强制完整重算(owner 2026-06-23): 软件更新后, 算法/代码可能变了。若用户只更新代码
             # 不重算数据, 界面显示的还是「旧逻辑算出来的数」——是错的。这里比对「上次完整重算时的版本」
             # 与当前 __version__: 不一致(=更新过, 或首次装本特性)→ 标记挂起; 等数据加载完成
@@ -181,31 +167,6 @@ class WorkbookMixin:
             except Exception as e:
                 print(f"update checker init warning: {e}")
                 self._costflow_update_checker = None
-            # owner 2026-06-18: 本地翻译模型随软件附带 → 开机后台把附带模型「移植」进用户的 Ollama
-            # 仓库(纯本地文件拷贝, 免 1GB 下载)。未附带(开发态)/已就绪则自动跳过。测试环境不做。
-            # 回调跑在后台线程, 只 print 不碰 UI(Qt 控件须主线程)。详见 services/model_provision。
-            try:
-                if not os.environ.get("PYTEST_CURRENT_TEST"):
-                    from costflow.services.model_provision import ensure_translation_model_async
-
-                    def _on_provision_done(result):
-                        if result.get("provisioned"):
-                            print(f"[translation model] provisioned: {result['provisioned']}")
-                        elif result.get("status") == "error":
-                            print(f"[translation model] provision error: {result.get('detail')}")
-
-                    ensure_translation_model_async(on_done=_on_provision_done)
-            except Exception as e:
-                print(f"translation model provision warning: {e}")
-            # 彻底免装 Ollama(owner 2026-06-18): 有附带运行时则开机后台预热内置引擎, 让首次翻译不等。
-            # 无附带(开发态/用户已自装 Ollama)自动跳过; 测试不做。详见 services/ollama_runtime。
-            try:
-                if not os.environ.get("PYTEST_CURRENT_TEST"):
-                    from costflow.services.ollama_runtime import warm_engine_async
-
-                    warm_engine_async()
-            except Exception as e:
-                print(f"ollama warm warning: {e}")
             # Phase 1.5 — persistent split-row cache service.
             try:
                 from costflow.services.split_cache import SplitCacheService
@@ -1130,9 +1091,6 @@ class WorkbookMixin:
             self._v2_full_recompute_in_flight = False
             self._v2_recompute_kind = None
             self._v2_store_recompute_version()
-        cache = getattr(self, "_costflow_cache", None)
-        if cache is not None and hasattr(cache, "mark_dirty"):
-            cache.mark_dirty()
         try:
             self._v2_apply_filters()
         except Exception as e:

@@ -3,6 +3,11 @@
 # This is intentionally narrower than scripts/check.ps1. It does not replace
 # the full gate and does not run docs checks.
 
+param(
+  [ValidateSet(2, 4, 8)]
+  [int]$Workers = 2
+)
+
 $ErrorActionPreference = "Stop"
 Set-Location (Join-Path $PSScriptRoot "..")
 
@@ -30,12 +35,13 @@ $pytestReport = Join-Path ([System.IO.Path]::GetTempPath()) (
   "costflow-report-fast-{0}.xml" -f [guid]::NewGuid().ToString("N")
 )
 try {
-  python -m pytest -q -n 2 -m "unit and not slow" --junit-xml=$pytestReport $fastTestFiles
+  python -m pytest -q -n $Workers -m "unit and not slow" --durations=10 --durations-min=0.05 --junit-xml=$pytestReport $fastTestFiles
   $pytestExit = $LASTEXITCODE
   python scripts/ci_check_pytest.py $pytestReport
   if ($LASTEXITCODE -ne 0) { Write-Host "pytest fast lane FAILED" -ForegroundColor Red; exit 1 }
   if ($pytestExit -ne 0) {
-    Write-Host "pytest process exited $pytestExit after all fast tests passed; continuing" -ForegroundColor Yellow
+    Write-Host "pytest process FAILED with exit $pytestExit despite the JUnit result" -ForegroundColor Red
+    exit 1
   }
 }
 finally {

@@ -1,11 +1,8 @@
 ﻿; CostFlow 精简迁移包 (老 Inno 用户专用) — 不内嵌 1.1GB 大文件, 改为从老 Inno 目录就地复制。
 ;
 ; 与 Full Setup 的区别:
-;   - Full Setup (新用户): 内嵌 bundles.7z(翻译模型+Ollama ~1.1GB), ~1.3GB, 离线可装。
 ;   - Migrate Setup (老用户): 老机已有这些大文件(在老 Inno 安装目录), 卸载前先就地复制到
-;     %APPDATA%\CostFlow\bundles, 所以本包**只含代码**(~250MB), 下载省 ~1GB。
 ;
-; 流程: 复制老 Inno 的 translation_model+ollama_runtime → %APPDATA%\CostFlow\bundles
 ;       → 卸老 Inno → 装 CA → 装 Velopack 代码 → 启动。数据(%APPDATA%\CostFlow)全程不动。
 ; 若机上无老 Inno / 无大文件: 复制步跳过, app 翻译走云端兜底(不致命)。
 
@@ -50,7 +47,6 @@ UninstallDisplayName={#MyAppName} Migrate Bootstrap
 Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Files]
-; ★不含 bundles.7z — 大文件从老 Inno 目录就地复制。
 Source: "..\dist_full\costflow_ca.cer"; DestDir: "{tmp}"; Flags: deleteafterinstall
 Source: "..\dist_full\InstallCert.ps1"; DestDir: "{tmp}"; Flags: deleteafterinstall
 Source: "..\dist_full\CostFlow-Setup.exe"; DestDir: "{tmp}"; Flags: deleteafterinstall
@@ -146,31 +142,7 @@ begin
   end;
 end;
 
-// ★精简包核心: 卸老 Inno 前, 把它目录里的大文件就地复制到 %APPDATA%\CostFlow\bundles
 //   (避免重下 1.1GB)。best-effort: 没老 Inno / 没大文件 → 跳过, app 翻译走云端兜底, 不致命。
-procedure CopyLocalBundles();
-var
-  loc, dst, rc: String;
-  ec: Integer;
-begin
-  loc := RegReadOldInno('InstallLocation');
-  if loc = '' then
-    exit;  // 无老 Inno → 无本地大文件可复用
-  if Copy(loc, Length(loc), 1) <> '\' then
-    loc := loc + '\';
-  dst := ExpandConstant('{userappdata}\CostFlow\bundles');
-  ForceDirectories(dst);
-  // robocopy 复制(/E 含子目录); translation_model 内含 MODELS.json, app 据此识别。
-  if DirExists(loc + 'translation_model') then
-    Exec(ExpandConstant('{cmd}'),
-      '/c robocopy "' + loc + 'translation_model" "' + dst + '\translation_model" /E /NFL /NDL /NJH /NJS /R:1 /W:1',
-      '', SW_HIDE, ewWaitUntilTerminated, ec);
-  if DirExists(loc + 'ollama_runtime') then
-    Exec(ExpandConstant('{cmd}'),
-      '/c robocopy "' + loc + 'ollama_runtime" "' + dst + '\ollama_runtime" /E /NFL /NDL /NJH /NJS /R:1 /W:1',
-      '', SW_HIDE, ewWaitUntilTerminated, ec);
-end;
-
 procedure InstallCA();
 begin
   RunOrAbort('powershell.exe',
@@ -202,7 +174,7 @@ begin
     // ★先定下安装目标(必须在卸载老 Inno、注册表键被删之前读 InstallLocation)。
     TargetDir := ResolveTargetDir();
     // ★先就地复制大文件(趁老 Inno 目录还在), 再卸老 Inno。
-    CopyLocalBundles();
+
     unins := RegReadOldInno('UninstallString');
     if (unins <> '') and FileExists(unins) then begin
       Exec(unins, '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART', '', SW_HIDE, ewWaitUntilTerminated, rc);

@@ -12,7 +12,8 @@ repos:
   - repo: local
     hooks:
       - id: ruff-check-python
-        name: ruff check (changed Python files)
-        entry: python -m ruff check
+        name: ruff check (staged source delta and strict tests)
+        entry: python scripts/check_touched_ruff.py --staged
         language: system
         types: [python]
+        pass_filenames: false

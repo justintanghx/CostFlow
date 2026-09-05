@@ -98,7 +98,23 @@ class SumThreeColsTest(unittest.TestCase):
 
 
 class LevelRollupTest(unittest.TestCase):
-    """Every subject level owns a scope forecast; only L1 exposes variance."""
+    """Every subject level owns a scope forecast and net variance."""
+
+    def test_screenshot_leaf_shows_400_overrun_and_parent_uses_net_balance(self):
+        result = three_cols_by_level(
+            {"01-45-0020": 17442.30},
+            {"01-45-0020": 24360.00},
+            unincurred_override_by_code={"01-45-0020": 7317.70},
+        )
+        self.assertEqual(result["01-45-0020"], (7317.70, 400.00, None, 24760.00))
+        result = three_cols_by_level(
+            {"01-45-0020": 1400, "01-45-0030": 700, "01-45-0000": 2100},
+            {"01-45-0020": 1000, "01-45-0030": 1000, "01-45-0000": 2000},
+            unincurred_override_by_code={"01-45-0030": 0},
+        )
+        self.assertEqual(result["01-45-0020"][1:3], (400, None))
+        self.assertEqual(result["01-45-0030"][1:3], (None, 300))
+        self.assertEqual(result["01-45-0000"][1:3], (100, None))
 
     def test_same_budget_envelope_is_not_recounted_across_levels(self):
         # One approved 2,000 budget envelope is displayed at every hierarchy
@@ -194,7 +210,7 @@ class LevelRollupTest(unittest.TestCase):
         )
 
         self.assertEqual(out["01-00-0000"], (25.0, None, 35.0, 65.0))
-        self.assertEqual(out["01-10-0000"], (25.0, None, None, 65.0))
+        self.assertEqual(out["01-10-0000"], (25.0, None, 35.0, 65.0))
         self.assertEqual(out["01-10-0010"], (60.0, None, None, 100.0))
 
     def test_each_standard_level_computes_its_scope_pending(self):
@@ -207,13 +223,13 @@ class LevelRollupTest(unittest.TestCase):
         self.assertEqual(out["03-00-0000"], (32094.35, None, None, 250000.0))
         self.assertEqual(out["03-32-0010"], (0.0, None, None, 0.0))
 
-    def test_overrun_surfaces_at_l1_only(self):
+    def test_overrun_surfaces_at_each_subject_level(self):
         out = three_cols_by_level(
             {"07-40-0000": 36794.83, "07-00-0000": 36794.83},
             {"07-40-0000": 31539.75, "07-00-0000": 31539.75},
             target_codes=["07-00-0000"],
         )
-        self.assertEqual(out["07-40-0000"], (0.0, None, None, 36794.83))
+        self.assertEqual(out["07-40-0000"], (0.0, 5255.08, None, 36794.83))
         self.assertEqual(out["07-00-0000"], (0.0, 5255.08, None, 36794.83))
 
     def test_zero_budget_l1_reports_formula_overrun(self):
@@ -222,7 +238,7 @@ class LevelRollupTest(unittest.TestCase):
             {},
             target_codes=["09-00-0000"],
         )
-        self.assertEqual(out["09-60-0000"], (0.0, None, None, 24016.01))
+        self.assertEqual(out["09-60-0000"], (0.0, 24016.01, None, 24016.01))
         self.assertEqual(out["09-00-0000"], (0.0, 24016.01, None, 24016.01))
 
     def test_distinct_l1_categories_preserve_both_overrun_and_surplus(self):
@@ -244,7 +260,7 @@ class LevelRollupTest(unittest.TestCase):
 
         self.assertEqual(out["01-00-0000"][1:3], (50.0, None))
         self.assertEqual(out["06-00-0000"][1:3], (None, 50.0))
-        self.assertEqual(out["01-10-0000"][1:3], (None, None))
+        self.assertEqual(out["01-10-0000"][1:3], (50.0, None))
         self.assertEqual(out["06-10-0000"][1:3], (None, None))
 
     def test_l1_surplus_uses_own_budget_and_dynamic_not_child_sum(self):
@@ -280,7 +296,7 @@ class LevelRollupTest(unittest.TestCase):
             },
             target_codes=["09-00-0000", "09-60-0000"],
         )
-        self.assertEqual(out["09-60-0000"], (0.0, None, None, 20.0))
+        self.assertEqual(out["09-60-0000"], (0.0, 20.0, None, 20.0))
         self.assertEqual(out["09-00-0000"], (80.0, None, None, 100.0))
 
     def test_l1_and_l2_display_the_same_scope_without_summing_each_other(self):
@@ -489,8 +505,8 @@ class Real560RegressionTest(unittest.TestCase):
         self.assertEqual(out["06-11-0000"][0], 24740.05)
         self.assertEqual(out["03-00-0000"][0], 13054.35)
         self.assertEqual(out["06-00-0000"][0], 24740.05)
-        self.assertIsNone(out["07-40-0000"][1])
-        self.assertIsNone(out["01-52-0000"][1])
+        self.assertEqual(out["07-40-0000"][1], 5255.08)
+        self.assertEqual(out["01-52-0000"][1], 493.64)
         self.assertEqual(out["07-00-0000"][1], 5255.08)  # Roofing L1 超支
         self.assertIsNone(out["01-00-0000"][1])
         # 项目合计分别汇总一级超支与结余。

@@ -4,23 +4,19 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from dataclasses import asdict, dataclass, field
 from typing import Any, Protocol
 
 from ..db import (
     AuditLogDAO,
-    CellStateDAO,
     ConflictLogDAO,
     Database,
     DownloadsIndexDAO,
-    TranslationCacheDAO,
 )
 from ..master_data_sync import LOCAL_ORG_ID
-from .permissions import ACTION_EDIT_BUSINESS, ACTION_VIEW, PermissionDecision, PermissionService
-from .translate import TranslationResult, translate_text
+from .permissions import ACTION_VIEW, PermissionDecision, PermissionService
 
-ACTION_TRANSLATE = "translate.selected_cells"
 ACTION_DOWNLOAD = "download.selected_rows"
 ACTION_RECONCILE = "reconcile.local_selection"
 ACTION_MODIFY_DETAILS = "details.modify"
@@ -75,13 +71,6 @@ class MenuAction:
     reason: str = ""
 
 
-@dataclass(frozen=True)
-class TranslationCellResult:
-    cell: SelectionCell
-    translated_text: str
-    provider: str
-    cached: bool
-    wrote_back: bool = False
 
 
 @dataclass(frozen=True)
@@ -230,19 +219,15 @@ class RightClickActionService:
         *,
         org_id: str = LOCAL_ORG_ID,
         permission_service: PermissionService | None = None,
-        translator: Callable[[str], str | TranslationResult] | None = None,
         downloader: Downloader | None = None,
         ai_provider: AISelectionProvider | None = None,
     ):
         self.db = db
         self.org_id = org_id
         self.permissions = permission_service or PermissionService(db, org_id=org_id)
-        self.translator = translator
         self.downloader = downloader
         self.ai_provider = ai_provider
         self.downloads = DownloadsIndexDAO(db)
-        self.translation_cache = TranslationCacheDAO(db)
-        self.cell_state = CellStateDAO(db)
         self.audit = AuditLogDAO(db)
         self.conflicts = ConflictLogDAO(db)
 
@@ -250,52 +235,10 @@ class RightClickActionService:
         self, context: SelectionContext, *, user_id: str = "local"
     ) -> tuple[MenuAction, ...]:
         return (
-            self._menu_action(ACTION_TRANSLATE, "Translate selected cells", context, user_id),
             self._menu_action(ACTION_DOWNLOAD, "Download selected rows", context, user_id),
             self._menu_action(ACTION_MODIFY_DETAILS, "Modify details", context, user_id),
         )
 
-    def translate_selection(
-        self,
-        context: SelectionContext,
-        *,
-        user_id: str = "local",
-        write_back: bool = False,
-    ) -> ActionResult:
-        decision = self._ensure_permission(
-            context,
-            user_id,
-            ACTION_EDIT_BUSINESS if write_back else ACTION_VIEW,
-        )
-        if not decision.allowed:
-            return ActionResult(ACTION_TRANSLATE, False, decision.reason)
-        results = []
-        for cell in context.cells:
-            translated = self._translate(cell.display_text)
-            self.translation_cache.put(
-                _translation_cache_key(cell.display_text),
-                cell.display_text,
-                translated.text,
-                translated.provider,
-            )
-            if write_back:
-                self.cell_state.upsert(
-                    cell.record_id, cell.field_key, translated.text, source="user"
-                )
-            results.append(
-                TranslationCellResult(
-                    cell=cell,
-                    translated_text=translated.text,
-                    provider=translated.provider,
-                    cached=translated.cached,
-                    wrote_back=write_back,
-                )
-            )
-        return ActionResult(
-            ACTION_TRANSLATE,
-            True,
-            payload={"translations": tuple(asdict(result) for result in results)},
-        )
 
     def download_selection(
         self, context: SelectionContext, *, user_id: str = "local"
@@ -399,13 +342,6 @@ class RightClickActionService:
                 return decision
         return decision
 
-    def _translate(self, text: str) -> TranslationResult:
-        if self.translator is None:
-            return translate_text(text, db=self.db)
-        result = self.translator(text)
-        if isinstance(result, TranslationResult):
-            return result
-        return TranslationResult(str(result), "mock", False)
 
 
 def _row_value(row: Mapping[str, Any], key: str) -> Any:
@@ -503,9 +439,6 @@ def _ai_payload(cell: SelectionCell, context: SelectionContext) -> Mapping[str, 
     }
 
 
-def _translation_cache_key(text: str, src: str = "auto", dst: str = "zh") -> str:
-    payload = f"{src}|{dst}|{text}".encode()
-    return hashlib.sha1(payload).hexdigest()
 
 
 def _link_hash(url: str) -> str:

@@ -4,6 +4,7 @@ import threading
 import time
 
 from costflow.services.raw_file_import_client import RawImportFailed
+from costflow.views.source_import_preview_dialog import SourceImportPreviewDialog
 
 
 class _Lifecycle:
@@ -534,6 +535,10 @@ def test_close_cancelled_source_import_signals_do_not_open_dialogs(
 ) -> None:
     from PyQt6.QtWidgets import QMessageBox
 
+    from costflow.views.source_import_preview_dialog import SourceImportPreviewDialog
+    monkeypatch.setattr(SourceImportPreviewDialog, "question", lambda *a, **kw: QMessageBox.question(*a, **kw))
+    monkeypatch.setattr(SourceImportPreviewDialog, "warning", lambda *a, **kw: QMessageBox.warning(*a, **kw))
+
     class Worker:
         close_cancel_requested = True
 
@@ -664,6 +669,9 @@ def test_ambiguous_ramp_preview_is_cancelled_without_confirm_prompt(
     from PyQt6.QtWidgets import QMessageBox
 
     from costflow.services import i18n
+    from costflow.views.source_import_preview_dialog import SourceImportPreviewDialog
+    monkeypatch.setattr(SourceImportPreviewDialog, "question", lambda *a, **kw: QMessageBox.question(*a, **kw))
+    monkeypatch.setattr(SourceImportPreviewDialog, "warning", lambda *a, **kw: QMessageBox.warning(*a, **kw))
 
     class Worker:
         cancelled = 0
@@ -731,6 +739,10 @@ def test_non_ramp_reconciliation_preview_uses_normal_confirmation(
 ) -> None:
     from PyQt6.QtWidgets import QMessageBox
 
+    from costflow.views.source_import_preview_dialog import SourceImportPreviewDialog
+    monkeypatch.setattr(SourceImportPreviewDialog, "question", lambda *a, **kw: QMessageBox.question(*a, **kw))
+    monkeypatch.setattr(SourceImportPreviewDialog, "warning", lambda *a, **kw: QMessageBox.warning(*a, **kw))
+
     class Worker:
         confirmed = 0
 
@@ -776,6 +788,10 @@ def test_non_ramp_reconciliation_preview_uses_normal_confirmation(
 
 def test_ramp_ambiguity_dialog_supports_pair_and_treat_as_new(loaded_window, monkeypatch) -> None:
     from PyQt6.QtWidgets import QInputDialog, QMessageBox
+
+    from costflow.views.source_import_preview_dialog import SourceImportPreviewDialog
+    monkeypatch.setattr(SourceImportPreviewDialog, "question", lambda *a, **kw: QMessageBox.question(*a, **kw))
+    monkeypatch.setattr(SourceImportPreviewDialog, "warning", lambda *a, **kw: QMessageBox.warning(*a, **kw))
 
     selected_indexes = iter((0, -1))
     monkeypatch.setattr(
@@ -826,6 +842,10 @@ def test_ramp_ambiguity_dialog_hides_forbidden_pair_and_shows_summaries(
     loaded_window, monkeypatch
 ) -> None:
     from PyQt6.QtWidgets import QInputDialog, QMessageBox
+
+    from costflow.views.source_import_preview_dialog import SourceImportPreviewDialog
+    monkeypatch.setattr(SourceImportPreviewDialog, "question", lambda *a, **kw: QMessageBox.question(*a, **kw))
+    monkeypatch.setattr(SourceImportPreviewDialog, "warning", lambda *a, **kw: QMessageBox.warning(*a, **kw))
 
     prompts = []
     options_seen = []
@@ -1050,6 +1070,10 @@ def test_ramp_retire_only_preview_uses_one_total_confirmation(
 ) -> None:
     from PyQt6.QtWidgets import QInputDialog, QMessageBox
 
+    from costflow.views.source_import_preview_dialog import SourceImportPreviewDialog
+    monkeypatch.setattr(SourceImportPreviewDialog, "question", lambda *a, **kw: QMessageBox.question(*a, **kw))
+    monkeypatch.setattr(SourceImportPreviewDialog, "warning", lambda *a, **kw: QMessageBox.warning(*a, **kw))
+
     class Worker:
         confirmed = 0
         cancelled = 0
@@ -1117,6 +1141,10 @@ def test_ramp_retire_only_preview_uses_one_total_confirmation(
 def test_resolved_ramp_preview_submits_bound_resolution_to_worker(
     loaded_window, monkeypatch
 ) -> None:
+    from costflow.views.source_import_preview_dialog import SourceImportPreviewDialog
+    monkeypatch.setattr(SourceImportPreviewDialog, "question", lambda *a, **kw: (_ for _ in ()).throw(AssertionError("resolved preview must not prompt again")))
+    monkeypatch.setattr(SourceImportPreviewDialog, "warning", lambda *a, **kw: (_ for _ in ()).throw(AssertionError("resolved preview must not warn")))
+
     resolution = {
         "ambiguity_id": "b" * 64,
         "pairs": [{"existing_record_key": "old", "incoming_index": 0}],
@@ -1202,6 +1230,7 @@ def test_manual_source_button_runs_preview_confirm_off_ui_thread_then_refreshes(
         return QMessageBox.StandardButton.Yes
 
     monkeypatch.setattr(QMessageBox, "question", staticmethod(confirm_prompt))
+    monkeypatch.setattr(SourceImportPreviewDialog, "question", lambda *a, **kw: QMessageBox.question(*a, **kw))
     monkeypatch.setattr(
         QProgressDialog,
         "setObjectName",

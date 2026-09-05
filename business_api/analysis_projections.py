@@ -10,6 +10,8 @@ import re
 import threading
 from collections import OrderedDict, defaultdict
 from collections.abc import Callable, Mapping, Sequence
+from concurrent.futures import Future
+from concurrent.futures import TimeoutError as FutureTimeout
 from datetime import date, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any
@@ -26,6 +28,7 @@ from costflow.services.runtime_presentation import (
     FEE_CATEGORY_DISPLAY_FIELDS,
 )
 
+from .cache_memory import retained_payload_bytes
 from .canonical_cost_facts import canonical_flow_cost_facts_cte
 from .read_models import InvalidReadModelCursor, ReadModelUnavailable
 
@@ -43,10 +46,25 @@ AnalysisRowsCacheKey = tuple[str, str, str, str]
 class RevisionBoundAnalysisRowsCache:
     """Small derived-row cache keyed by exact authority revision and scope."""
 
-    def __init__(self, *, max_entries: int = 4, max_rows: int = 120_000) -> None:
+    def __init__(
+        self,
+        *,
+        max_entries: int = 4,
+        max_rows: int = 120_000,
+        max_bytes: int = 64 * 1024 * 1024,
+        max_constructions: int = 2,
+        wait_seconds: float = 30.0,
+    ) -> None:
         self._max_entries = max(1, int(max_entries))
         self._max_rows = max(1, int(max_rows))
         self._row_count = 0
+        self._max_bytes = max(1, int(max_bytes))
+        self._byte_count = 0
+        self._sizes: dict[AnalysisRowsCacheKey, int] = {}
+        self._generation = 0
+        self._pending: dict[tuple[int, AnalysisRowsCacheKey], Future] = {}
+        self._construction_slots = threading.BoundedSemaphore(max(1, max_constructions))
+        self._wait_seconds = max(0.01, float(wait_seconds))
         self._entries: OrderedDict[AnalysisRowsCacheKey, tuple[dict[str, Any], ...]] = OrderedDict()
         self._lock = threading.Lock()
 
@@ -60,26 +78,61 @@ class RevisionBoundAnalysisRowsCache:
             if cached is not None:
                 self._entries.move_to_end(key)
                 return cached
-        loaded = tuple(dict(row) for row in loader())
-        if len(loaded) > self._max_rows:
+            generation = self._generation
+            pending_key = (generation, key)
+            pending = self._pending.get(pending_key)
+            owner = pending is None
+            if owner:
+                pending = Future()
+                self._pending[pending_key] = pending
+        if not owner:
+            try:
+                return pending.result(timeout=self._wait_seconds)
+            except FutureTimeout as exc:
+                raise ReadModelUnavailable("analysis read is busy; retry the same revision") from exc
+        acquired = False
+        try:
+            acquired = self._construction_slots.acquire(timeout=self._wait_seconds)
+            if not acquired:
+                raise ReadModelUnavailable("analysis construction capacity is busy; retry")
+            loaded = tuple(dict(row) for row in loader())
+            size = retained_payload_bytes(loaded, ceiling=self._max_bytes)
+            with self._lock:
+                if (
+                    generation == self._generation
+                    and len(loaded) <= self._max_rows
+                    and size <= self._max_bytes
+                ):
+                    self._entries[key] = loaded
+                    self._sizes[key] = size
+                    self._row_count += len(loaded)
+                    self._byte_count += size
+                    while (
+                        len(self._entries) > self._max_entries
+                        or self._row_count > self._max_rows
+                        or self._byte_count > self._max_bytes
+                    ):
+                        discarded_key, discarded = self._entries.popitem(last=False)
+                        self._row_count -= len(discarded)
+                        self._byte_count -= self._sizes.pop(discarded_key)
+            pending.set_result(loaded)
             return loaded
-        with self._lock:
-            cached = self._entries.get(key)
-            if cached is not None:
-                self._entries.move_to_end(key)
-                return cached
-            self._entries[key] = loaded
-            self._row_count += len(loaded)
-            self._entries.move_to_end(key)
-            while len(self._entries) > self._max_entries or self._row_count > self._max_rows:
-                _discarded_key, discarded = self._entries.popitem(last=False)
-                self._row_count -= len(discarded)
-        return loaded
+        except BaseException as exc:
+            pending.set_exception(exc)
+            raise
+        finally:
+            with self._lock:
+                self._pending.pop(pending_key, None)
+            if acquired:
+                self._construction_slots.release()
 
     def clear(self) -> None:
         with self._lock:
             self._entries.clear()
             self._row_count = 0
+            self._sizes.clear()
+            self._byte_count = 0
+            self._generation += 1
 
 
 def exact_metrics_widget_payload(
@@ -1800,10 +1853,10 @@ def _build_cost_code_rows(scope: Mapping[str, Any]) -> list[dict[str, Any]]:
                     )
                 },
                 "subject_budget_overrun": _fmt_optional_amount(
-                    fact.get("budget_overrun") if level == 1 else None
+                    fact.get("budget_overrun")
                 ),
                 "subject_budget_surplus": _fmt_optional_amount(
-                    fact.get("budget_surplus") if level == 1 else None
+                    fact.get("budget_surplus")
                 ),
                 "subject_contract_names": _text(contract.get("names")),
                 "subject_contract_amount": _text(contract.get("amount")),
@@ -1838,10 +1891,10 @@ def _build_cost_code_rows(scope: Mapping[str, Any]) -> list[dict[str, Any]]:
                     ),
                     "subject_unincurred_remark": _text(fact.get("pending_remark")),
                     "subject_budget_overrun": _fmt_optional_amount(
-                        fact.get("budget_overrun") if level == 1 else None
+                        fact.get("budget_overrun")
                     ),
                     "subject_budget_surplus": _fmt_optional_amount(
-                        fact.get("budget_surplus") if level == 1 else None
+                        fact.get("budget_surplus")
                     ),
                     "subject_contract_names": _text(contract.get("names")),
                     "subject_contract_amount": _text(contract.get("amount")),
@@ -2156,10 +2209,10 @@ def _build_empty_flow_cost_code_rows(scope: Mapping[str, Any]) -> list[dict[str,
                 )
             },
             "subject_budget_overrun": _fmt_optional_amount(
-                fact.get("budget_overrun") if level == 1 else None
+                fact.get("budget_overrun")
             ),
             "subject_budget_surplus": _fmt_optional_amount(
-                fact.get("budget_surplus") if level == 1 else None
+                fact.get("budget_surplus")
             ),
             "subject_contract_names": _text(contract.get("names")),
             "subject_contract_amount": _text(contract.get("amount")),
@@ -2199,10 +2252,10 @@ def _build_empty_flow_cost_code_rows(scope: Mapping[str, Any]) -> list[dict[str,
                 ),
                 "subject_unincurred_remark": _text(fact.get("pending_remark")),
                 "subject_budget_overrun": _fmt_optional_amount(
-                    fact.get("budget_overrun") if level == 1 else None
+                    fact.get("budget_overrun")
                 ),
                 "subject_budget_surplus": _fmt_optional_amount(
-                    fact.get("budget_surplus") if level == 1 else None
+                    fact.get("budget_surplus")
                 ),
                 "subject_contract_names": _text(contract.get("names")),
                 "subject_contract_amount": _text(contract.get("amount")),

@@ -587,7 +587,7 @@ def test_flow_snapshot_retries_startup_warm_after_projection_becomes_ready() -> 
     assert provider.warm_calls == 2
 
 
-def test_org_analysis_snapshot_is_not_retained_in_process_cache() -> None:
+def test_org_analysis_snapshot_reuses_a_byte_bounded_cached_result() -> None:
     class CountingProvider(_Provider):
         def __init__(self) -> None:
             self.analysis_calls = 0
@@ -611,8 +611,8 @@ def test_org_analysis_snapshot_is_not_retained_in_process_cache() -> None:
     second = client.get("/runtime/snapshots/manifest", params=params, headers=_headers())
 
     assert first.status_code == second.status_code == 200
-    assert provider.analysis_calls == 2
-    assert provider.release_calls == 2
+    assert provider.analysis_calls == 1
+    assert provider.release_calls == 0
 
 
 def test_complete_runtime_flow_uses_the_internal_large_page_reader() -> None:

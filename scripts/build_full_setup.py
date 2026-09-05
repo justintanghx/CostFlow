@@ -1,25 +1,4 @@
-"""一键构建 CostFlow Full Setup (Inno Setup 包装 Velopack Setup + bundles + 自签 CA + InstallCert).
-
-# 大白话
-新用户拿这个 ~1.4GB 的 Full Setup .exe, 双击就能离线装好 CostFlow:
-1. UAC 弹一次 (admin 装 CA 需要)
-2. PowerShell 跑 InstallCert.ps1, 装 CostFlow Internal CA 到 LocalMachine\\TrustedPublisher + Root
-3. 解压 bundles.7z 到 %APPDATA%\\CostFlow\\bundles\\ (translation_model + ollama_runtime)
-4. 调内嵌的 Velopack Setup.exe 静默装代码到 %LOCALAPPDATA%\\CostFlow\\app-x.y.z\\
-5. 启动 CostFlow
-
-老用户照常用 Velopack 增量更新 (~5-20MB delta), 不需要重下 Full Setup.
-Full Setup 只在 bundles 或 CA 更新时才需要重建.
-
-用法:
-    python scripts/build_full_setup.py 2.2.3 \\
-        --cert-thumbprint <Windows CurrentUser\\My certificate thumbprint> \\
-        --ca-cer C:\\CostFlowSigningCerts\\costflow_ca.cer \\
-        --bundle-dir dist/CostFlow_bundles  # 已含 translation_model + ollama_runtime
-
-产物:
-    release_out/CostFlow-Full-Setup-x.y.z.exe (~1.4GB)
-"""
+"""Build the signed CostFlow installer and CA bootstrap without model bundles."""
 
 from __future__ import annotations
 
@@ -35,13 +14,6 @@ ISCC_CANDIDATES = [
     os.path.expandvars(r"%ProgramFiles%\Inno Setup 6\ISCC.exe"),
     r"C:\Program Files (x86)\Inno Setup 6\ISCC.exe",
 ]
-SEVENZIP_CANDIDATES = [
-    os.path.expandvars(r"%LOCALAPPDATA%\Microsoft\WindowsApps\7z.exe"),
-    os.path.expandvars(r"%ProgramFiles%\7-Zip\7z.exe"),
-    os.path.expandvars(r"%ProgramFiles(x86)%\7-Zip\7z.exe"),
-]
-
-
 def find_iscc() -> str | None:
     for p in ISCC_CANDIDATES:
         if os.path.isfile(p):
@@ -49,11 +21,6 @@ def find_iscc() -> str | None:
     return None
 
 
-def find_7z() -> str | None:
-    for p in SEVENZIP_CANDIDATES:
-        if os.path.isfile(p):
-            return p
-    return None
 
 
 def find_signtool() -> str | None:
@@ -80,9 +47,6 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--velopack-setup", required=True, help="Velopack 产物 Setup.exe 路径")
     ap.add_argument("--ca-cer", required=True, help="自签 CA 公钥 costflow_ca.cer 路径")
     ap.add_argument(
-        "--bundle-dir", default="", help="含 translation_model + ollama_runtime 的目录 (--no-bundle 时不需要)"
-    )
-    ap.add_argument(
         "--installer-iss", default="installer/CostFlow-Full-Setup.iss", help="Inno Setup 配置"
     )
     ap.add_argument("--output-dir", default="release_out", help="产物输出目录")
@@ -97,11 +61,6 @@ def main(argv: list[str]) -> int:
         "--cert-thumbprint",
         default="",
         help="可选: 用 Windows CurrentUser\\My 证书库中的 SHA1 thumbprint 签名",
-    )
-    ap.add_argument("--skip-bundle", action="store_true", help="跳过打 bundles.7z (复用上次的)")
-    ap.add_argument(
-        "--no-bundle", action="store_true",
-        help="精简迁移包: 完全不打包/不内嵌大文件 (老用户从本地老 Inno 目录就地复制); 配 installer/CostFlow-Migrate-Setup.iss",
     )
     args = ap.parse_args(argv[1:])
     cert_thumbprint = "".join(str(args.cert_thumbprint or "").split()).upper()
@@ -147,13 +106,6 @@ def main(argv: list[str]) -> int:
         print("[ERROR] Bundled CA must match the signed installer; no packaging started.")
         return 2
 
-    if not args.no_bundle and not os.path.isdir(args.bundle_dir):
-        print(f"[ERROR] bundle dir 找不到: {args.bundle_dir}")
-        return 2
-
-    # ============================================================================
-    # Step 1: 把 bundles 打包成 bundles.7z (compressed ~1.1GB)
-    # ============================================================================
     installer_iss = os.path.abspath(args.installer_iss)
     if not os.path.isfile(installer_iss):
         print(f"[ERROR] Inno Setup 配置找不到: {installer_iss}")
@@ -172,33 +124,6 @@ def main(argv: list[str]) -> int:
     else:
         dist_full = os.path.abspath("dist_full")
     os.makedirs(dist_full, exist_ok=True)
-    bundles_7z = os.path.join(dist_full, "bundles.7z")
-
-    if args.no_bundle:
-        # 精简迁移包: 不打包大文件(老用户从老 Inno 目录就地复制)。清掉可能残留的旧 bundles.7z,
-        # 免得被上次 Full Setup 留下的 1.1GB 误打进精简包。
-        if os.path.isfile(bundles_7z):
-            os.remove(bundles_7z)
-        print("[1/3] SKIP bundles 完全不打包 (精简迁移包, 大文件从老 Inno 就地复制)")
-    elif not args.skip_bundle:
-        # ★统一用 tar (不用真 7z 格式): .iss 解压器是 `tar -xf`, Win 自带 tar 解不了 7z 容器 →
-        # 若这里产真 7z 而用户机 tar 解 → 静默空解压(翻译模型没装上)。tar 是 Win10 1803+ 内置,
-        # 无需装 7-Zip。命名仍叫 bundles.7z 只为对齐 .iss 的 [Files] Source。ISCC lzma2/ultra 会压最终包。
-        print(f"[1/3] tar packing bundles: {args.bundle_dir} → bundles.7z (tar 格式, ~1.1GB, 2-3 min)")
-        if os.path.isfile(bundles_7z):
-            os.remove(bundles_7z)
-        rc = subprocess.call(["tar", "-cf", bundles_7z, "."], cwd=args.bundle_dir)
-        if rc != 0:
-            print(f"[ERROR] tar 打包失败 rc={rc}")
-            return 3
-    else:
-        if not os.path.isfile(bundles_7z):
-            print(f"[ERROR] --skip-bundle 但 {bundles_7z} 不存在")
-            return 2
-        print(
-            f"[1/3] SKIP bundles (复用 {bundles_7z}, {os.path.getsize(bundles_7z) // (1 << 20)} MB)"
-        )
-
     # ============================================================================
     # Step 2: 拷其它素材到 dist_full/
     # ============================================================================

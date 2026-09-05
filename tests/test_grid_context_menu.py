@@ -20,7 +20,6 @@ from costflow.services.i18n import t, t_for_language
 from costflow.services.right_click_actions import (
     ACTION_DOWNLOAD,
     ACTION_MODIFY_DETAILS,
-    ACTION_TRANSLATE,
     MenuAction,
 )
 from costflow.views.excel_header_menu import TEXT_CONTAINS, HeaderFilterSpec
@@ -111,7 +110,6 @@ class GridContextMenuTest(unittest.TestCase):
         parent = QWidget()
         menu_actions = (
             MenuAction(ACTION_MODIFY_DETAILS, "Modify details", True),
-            MenuAction(ACTION_TRANSLATE, "Translate selected cells", True),
             MenuAction(ACTION_DOWNLOAD, "Download selected rows", True),
         )
         from PyQt6.QtWidgets import QMenu
@@ -130,7 +128,7 @@ class GridContextMenuTest(unittest.TestCase):
         labels = [action.text() for action in qmenu.actions() if not action.isSeparator()]
         # 条 6: 标准块已去掉「查看修改详情/公式来源」(并入单元格历史) 与「下载所选行附件」
         # (去重并限到流程/科目视角), 故首项现为「翻译所选单元格」。
-        self.assertEqual(labels[0], ACTION_LABELS_ZH[ACTION_TRANSLATE])
+        self.assertNotIn("translate.selected_cells", [a.property("costflow_action_id") for a in qmenu.actions()])
         self.assertNotIn(ACTION_LABELS_ZH[ACTION_MODIFY_DETAILS], labels)
         self.assertNotIn(ACTION_LABELS_ZH[ACTION_DOWNLOAD], labels)
         self.assertTrue(any("复制" in label for label in labels))
@@ -153,7 +151,7 @@ class GridContextMenuTest(unittest.TestCase):
             GridContextMenuRequest(
                 parent=parent,
                 global_pos=parent.mapToGlobal(parent.rect().topLeft()),
-                service_actions=(MenuAction(ACTION_TRANSLATE, "x", True),),
+                service_actions=(),
                 on_service_action=lambda _aid: None,
                 copy_fn=lambda: None,
                 extra_sections=(
@@ -164,7 +162,7 @@ class GridContextMenuTest(unittest.TestCase):
             ),
         )
         labels = [a.text() for a in qmenu.actions() if not a.isSeparator()]
-        self.assertIn("Translate Selected Cell", labels)
+        self.assertNotIn("Translate Selected Cell", labels)
         self.assertIn("Copy Cell (Ctrl+C)", labels)
         self.assertIn("View This Contract", labels)
 
@@ -174,7 +172,8 @@ class GridContextMenuTest(unittest.TestCase):
             GridContextMenuRequest(
                 parent=parent,
                 global_pos=parent.mapToGlobal(parent.rect().topLeft()),
-                service_actions=(MenuAction(ACTION_TRANSLATE, "t", True),),
+                service_actions=(),
+                copy_fn=lambda: None,
                 on_service_action=lambda _aid: None,
             )
         )

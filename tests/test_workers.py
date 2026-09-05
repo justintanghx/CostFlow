@@ -4,11 +4,9 @@ SplitPrecomputeWorker.run() is invoked directly (not via start()) so the logic
 runs synchronously on the test thread with direct-connected signals.
 """
 
-import sys
-import types
 from pathlib import Path
 
-from costflow.workers import SplitPrecomputeWorker, TranslationWorker
+from costflow.workers import SplitPrecomputeWorker
 
 
 class _FakeRecord:
@@ -220,30 +218,6 @@ def test_split_worker_skips_record_user_modified_midrun(qapp):
     assert isinstance(engine.rows_by_record[2][0], _UserRow)
 
 
-def test_translation_worker_runs(qapp, monkeypatch):
-    mod = types.ModuleType("costflow.services.translate")
-
-    class _Result:
-        def __init__(self, text):
-            self.text = text
-
-    def translate_text(text, **kw):
-        return _Result("ZH:" + text)
-
-    mod.translate_text = translate_text
-    mod.TranslationUnavailable = RuntimeError
-    monkeypatch.setitem(sys.modules, "costflow.services.translate", mod)
-
-    # second item has empty text -> filtered out, leaving a single item
-    worker = TranslationWorker([(1, "原因", "hello"), (2, "明细", "")], timeout_seconds=5)
-    out = []
-    worker.finished_ok.connect(lambda *a: out.append(a))
-    worker.run()
-    assert out
-    translated, source_text, count = out[0]
-    assert translated == "ZH:hello"
-    assert source_text == "hello"
-    assert count == 2  # reports the original item count
 
 
 def test_maybe_start_split_precompute_skips_worker_when_cache_fresh(

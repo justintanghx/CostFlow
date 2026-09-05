@@ -8,7 +8,7 @@ pull/push fallback 的静态可达性和运行时计数必须为零。以下内�
 关软件时再有界地推一把收尾。本地编辑始终瞬时生效, 这个间隔只影响「多久看到别人的改动」。
 
 # 设计要点
-- **仿 ``AutoCacheService``**: QTimer + 重入护栏(``_running``) + daemon 线程。
+- **仿 ``Qt service``**: QTimer + 重入护栏(``_running``) + daemon 线程。
 - **工作线程跑同步, 绝不在 UI 线程**: 网络 I/O(PostgREST 推/拉)可能几百毫秒~数秒, 放 UI 线程会卡死界面。
   ``Database`` 自带 ``RLock`` 线程安全(``check_same_thread=False``), 故工作线程里 SyncEngine 的读写与
   UI 线程**串行化**, 无并发风险。

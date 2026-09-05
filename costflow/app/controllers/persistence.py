@@ -13,66 +13,17 @@ the methods; only the module-level symbols below are needed here.
 from __future__ import annotations
 
 import os
-import subprocess
-import sys
 import time
 
 from PyQt6.QtWidgets import (
-    QAbstractItemView,
     QDialog,
-    QFileDialog,
-    QHBoxLayout,
-    QLabel,
     QMessageBox,
-    QPushButton,
-    QTableWidget,
-    QTableWidgetItem,
-    QVBoxLayout,
 )
 
 from costflow.services.error_guard import (
     safe_error_message as _ui_error_message,
 )
 from costflow.services.i18n import t as _ui_t
-
-
-def _local_save_report_text(report) -> str:
-    """Render a semantic local-save report without exposing backend exceptions."""
-
-    lines = [
-        _ui_t("ui.persistence.save.summary").format(
-            cells=int(getattr(report, "cells_written", 0) or 0),
-            records=int(getattr(report, "records_touched", 0) or 0),
-        ),
-        _ui_t("ui.persistence.save.target").format(
-            path=str(getattr(report, "file_path", "") or "")
-        ),
-    ]
-    backup_path = str(getattr(report, "backup_path", "") or "")
-    if backup_path:
-        lines.append(_ui_t("ui.persistence.save.backup").format(path=backup_path))
-    errors = tuple(getattr(report, "errors", ()) or ())
-    if errors:
-        lines.append(_ui_t("ui.persistence.save.issues"))
-    for error in errors:
-        values = dict(error) if isinstance(error, dict) else {}
-        reason_code = str(values.get("reason_code") or "unexpected")
-        key = f"ui.persistence.save.error.{reason_code}"
-        params = dict(values.get("params") or {})
-        try:
-            message = _ui_t(key).format(**params)
-        except (KeyError, ValueError):
-            message = _ui_t("ui.persistence.save.error.unexpected")
-        diagnostics_id = str(values.get("diagnostics_id") or "")
-        if diagnostics_id:
-            message = _ui_t("error.message.with_diagnostics").format(
-                message=message,
-                diagnostics=_ui_t("error.detail.diagnostics_reference").format(
-                    diagnostics_id=diagnostics_id
-                ),
-            )
-        lines.append(f"  • {message}")
-    return "\n".join(lines)
 
 
 class PersistenceMixin:
@@ -86,13 +37,6 @@ class PersistenceMixin:
             self._v2_contracts_by_row_cache = None
         self._v2_cost_summary_cache = None
         self._v2_grid_rows_cache = {}  # C1: 每视角 base-rows 缓存(sig 已含 data_gen, 此处显式清兜底)
-        cache = getattr(self, "_costflow_cache", None)
-        if cache is not None and hasattr(cache, "mark_dirty"):
-            try:
-                cache.mark_dirty()
-            except Exception as e:
-                print(f"mark auto-cache dirty warning: {e}")
-
     def _v2_bump_data_gen(self) -> None:
         """数据改动后提升 ``_v2_db_generation`` + 清派生输入缓存(预算/合同/手改单元格等按 gen 缓存)。
 
@@ -480,239 +424,10 @@ class PersistenceMixin:
         except Exception as e:
             print(f"_v2_log_bulk_import warning: {e}")
 
-    def _v2_open_cache_folder(self) -> None:
-        cache = getattr(self, "_costflow_cache", None)
-        if cache is None:
-            QMessageBox.information(self, _ui_t("ui.chrome.cache_management"), _ui_t("ui.chrome.cache_service_is_not_ready"))
-            return
-        path = cache.cache_dir_path()
-        if not path or not os.path.isdir(path):
-            QMessageBox.warning(self, _ui_t("ui.chrome.cache_management"), _ui_t("ui.controller.persistence.v2_open_cache_folder.message").format(path=path))
-            return
-        try:
-            if sys.platform.startswith("win"):
-                os.startfile(path)  # type: ignore[attr-defined]
-            elif sys.platform == "darwin":
-                subprocess.Popen(["open", path])
-            else:
-                subprocess.Popen(["xdg-open", path])
-        except Exception as e:
-            QMessageBox.warning(self, _ui_t("ui.chrome.cache_management"), _ui_error_message('ui.cache.open_folder_failed', e, context='persistence._v2_open_cache_folder'))
 
-    def _v2_snapshot_now(self) -> None:
-        cache = getattr(self, "_costflow_cache", None)
-        if cache is None:
-            QMessageBox.information(self, _ui_t("ui.chrome.cache_management"), _ui_t("ui.chrome.cache_service_is_not_ready"))
-            return
-        try:
-            if hasattr(cache, "mark_dirty"):
-                cache.mark_dirty()
-            cache.snapshot_async()
-        except Exception as e:
-            QMessageBox.warning(self, _ui_t("ui.chrome.cache_management"), _ui_error_message('ui.cache.snapshot_start_failed', e, context='persistence._v2_snapshot_now'))
-            return
-        QMessageBox.information(
-            self, _ui_t("ui.chrome.cache_management"), _ui_t("ui.chrome.snapshot_generation_started_in_the_background_it_will_be_written_to_the_auto_cache_directory_upon_completion")
-        )
 
-    def _v2_export_latest_snapshot(self) -> None:
-        cache = getattr(self, "_costflow_cache", None)
-        if cache is None:
-            QMessageBox.information(self, _ui_t("ui.chrome.cache_management"), _ui_t("ui.chrome.cache_service_is_not_ready"))
-            return
-        snaps = cache.list_snapshots()
-        if not snaps:
-            QMessageBox.information(
-                self, _ui_t("ui.chrome.cache_management"), _ui_t("ui.chrome.no_snapshots_available_for_export_please_click_generate_snapshot_now_first")
-            )
-            return
-        latest = snaps[-1]
-        default_name = os.path.basename(latest.path)
-        dest, _ = QFileDialog.getSaveFileName(
-            self,
-            _ui_t("ui.controller.persistence.v2_export_latest_snapshot.title"),
-            default_name,
-            _ui_t("file_dialog.zip_archive.filter"),
-        )
-        if not dest:
-            return
-        try:
-            cache.export_snapshot(latest.path, dest)
-            QMessageBox.information(self, _ui_t("ui.chrome.cache_management"), _ui_t("ui.controller.persistence.v2_export_latest_snapshot.message").format(path=dest))
-        except Exception as e:
-            QMessageBox.warning(self, _ui_t("ui.chrome.cache_management"), _ui_error_message('ui.cache.snapshot_export_failed', e, context='persistence._v2_export_latest_snapshot'))
 
-    def _v2_show_protected_cells_dialog(self) -> None:
-        cache = getattr(self, "_costflow_cache", None)
-        if cache is None:
-            QMessageBox.information(self, _ui_t("ui.chrome.cache_management"), _ui_t("ui.chrome.cache_service_is_not_ready"))
-            return
-        rows = cache.protected_cells_dump()
-        dlg = QDialog(self)
-        dlg.setWindowTitle(_ui_t("ui.chrome.protected_conflict_cells"))
-        dlg.resize(900, 520)
-        layout = QVBoxLayout(dlg)
-        hint = QLabel(
-            _ui_t("ui.controller.persistence.v2_show_protected_cells_dialog.text").format(cell_count=len(rows))
-        )
-        hint.setWordWrap(True)
-        hint.setStyleSheet("color:#5f6368;background:#f1f3f4;border-radius:4px;padding:6px;")
-        layout.addWidget(hint)
-        table = QTableWidget(len(rows), 5, dlg)
-        table.setHorizontalHeaderLabels([_ui_t('ui.protected_cells.column.record_id'), _ui_t('ui.protected_cells.column.column'), _ui_t('ui.protected_cells.column.value'), _ui_t('ui.protected_cells.column.source'), _ui_t('ui.protected_cells.column.updated_at')])
-        table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
-        for i, r in enumerate(rows):
-            for j, key in enumerate(("record_id", "column", "value", "source", "updated_at")):
-                item = QTableWidgetItem(str(r.get(key, "") or ""))
-                table.setItem(i, j, item)
-        table.resizeColumnsToContents()
-        layout.addWidget(table, 1)
-        btns = QHBoxLayout()
-        btn_export = QPushButton(_ui_t("ui.controller.persistence.v2_show_protected_cells_dialog.text_2"), dlg)
-        btn_close = QPushButton(_ui_t("common.close"), dlg)
 
-        def export_csv():
-            if not rows:
-                QMessageBox.information(dlg, _ui_t("common.export"), _ui_t("ui.chrome.no_data_to_export"))
-                return
-            dest, _ = QFileDialog.getSaveFileName(
-                dlg,
-                _ui_t("ui.controller.persistence.export_csv.title"),
-                "protected_cells.csv",
-                _ui_t("file_dialog.csv.filter"),
-            )
-            if not dest:
-                return
-            try:
-                import csv as _csv
-
-                with open(dest, "w", encoding="utf-8-sig", newline="") as f:
-                    writer = _csv.writer(f)
-                    writer.writerow(
-                        [
-                            _ui_t("ui.protected_cells.column.record_id"),
-                            _ui_t("ui.protected_cells.column.column"),
-                            _ui_t("ui.protected_cells.column.value"),
-                            _ui_t("ui.protected_cells.column.source"),
-                            _ui_t("ui.protected_cells.column.updated_at"),
-                        ]
-                    )
-                    for r in rows:
-                        writer.writerow(
-                            [
-                                r.get("record_id", ""),
-                                r.get("column", ""),
-                                r.get("value", ""),
-                                r.get("source", ""),
-                                r.get("updated_at", ""),
-                            ]
-                        )
-                QMessageBox.information(dlg, _ui_t("common.export"), _ui_t("ui.controller.persistence.export_csv.message").format(path=dest))
-            except Exception as e:
-                QMessageBox.warning(dlg, _ui_t("common.export"), _ui_error_message('ui.protected_cells.export_failed', e, context='persistence.export_csv'))
-
-        btn_export.clicked.connect(export_csv)
-        btn_close.clicked.connect(dlg.accept)
-        btns.addStretch()
-        btns.addWidget(btn_export)
-        btns.addWidget(btn_close)
-        layout.addLayout(btns)
-        dlg.exec()
-
-    def _v2_save_local(self) -> None:
-        """Persist user-modified cells back to the active workbook.
-
-        Reads from ``cell_state`` (is_user_modified=1) and rewrites the
-        matching cells in ``Lark&Ramp_total``. The source path is the same
-        one the loader used (`self._costflow_excel_path`).
-
-        Phase 4.5 — runs ``split_engine.validate_for_save`` before writing
-        and refuses to save if any record has < 2 二级 / < 2 三级 rows.
-        """
-        excel_path = getattr(self, "_costflow_excel_path", "") or ""
-        if not excel_path:
-            QMessageBox.warning(
-                self,
-                _ui_t("tb.save.local"),
-                _ui_t("ui.chrome.no_lark_ramp_file_has_been_loaded_cannot_save"),
-            )
-            return
-        if self._costflow_db is None:
-            QMessageBox.warning(self, _ui_t("tb.save.local"), _ui_t("ui.chrome.database_not_initialized"))
-            return
-        records = getattr(self, "_costflow_records", None) or []
-        if not records:
-            QMessageBox.warning(self, _ui_t("tb.save.local"), _ui_t("ui.chrome.no_records_have_been_loaded"))
-            return
-
-        # Phase 4.5 — block saves while split-row counts are invalid.
-        engine = getattr(self, "_costflow_split_engine", None)
-        if engine is not None:
-            try:
-                issues = engine.validate_for_save()
-            except Exception as e:
-                print(f"validate_for_save warning: {e}")
-                issues = []
-            if issues:
-                preview = "\n".join(f"• {iss.message}" for iss in issues[:10])
-                QMessageBox.warning(
-                    self,
-                    _ui_t("ui.chrome.repair_required_before_saving"),
-                    _ui_t('ui.persistence.save.split_structure_incomplete').format(issue_preview=preview) + (_ui_t('ui.persistence.save.additional_issues').format(extra_count=len(issues) - 10) if len(issues) > 10 else ''),
-                )
-                return
-
-        reply = QMessageBox.question(
-            self,
-            _ui_t("tb.save.local"),
-            _ui_t("ui.controller.persistence.v2_save_local.message").format(path=excel_path),
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
-            QMessageBox.StandardButton.Yes,
-        )
-        if reply != QMessageBox.StandardButton.Yes:
-            return
-
-        try:
-            from costflow.services.local_save import save_user_edits_to_workbook
-        except Exception as e:
-            QMessageBox.critical(self, _ui_t("tb.save.local"), _ui_error_message('ui.persistence.save.module_unavailable', e, context='persistence._v2_save_local'))
-            return
-
-        # Heavy openpyxl roundtrip can block the UI on big files. Wrap in a
-        # busy cursor so the user sees feedback.
-        from PyQt6.QtCore import Qt as _Qt
-        from PyQt6.QtGui import QGuiApplication
-
-        QGuiApplication.setOverrideCursor(_Qt.CursorShape.WaitCursor)
-        try:
-            try:
-                report = save_user_edits_to_workbook(
-                    excel_path,
-                    records,
-                    self._costflow_db,
-                )
-            except Exception as error:
-                QMessageBox.warning(
-                    self,
-                    _ui_t("ui.chrome.save_notice"),
-                    _ui_error_message(
-                        "ui.persistence.save.error.unexpected",
-                        error,
-                        context="persistence._v2_save_local",
-                    ),
-                )
-                return
-        finally:
-            QGuiApplication.restoreOverrideCursor()
-
-        summary = _local_save_report_text(report)
-        if report.ok:
-            QMessageBox.information(
-                self, _ui_t("ui.chrome.save_successful"), summary
-            )
-        else:
-            QMessageBox.warning(self, _ui_t("ui.chrome.save_notice"), summary)
 
     def _cloud_sync_action(self, *, direction: str, silent_if_logged_out: bool = False) -> None:
         """Handle ``sync.upload`` / ``sync.pull`` toolbar actions.

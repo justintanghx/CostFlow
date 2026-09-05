@@ -1,7 +1,7 @@
 """Unified standard grid right-click menu (UI redesign §11.1 / §23).
 
 All grids (main workbench and scoped sub-windows) build context menus through
-this module so translate / download / AI / modify-details share one entry layout
+this module so download / AI / modify-details share one entry layout
 and call ``RightClickActionService`` instead of duplicating action wiring.
 """
 
@@ -17,26 +17,23 @@ from costflow.services.i18n import t as _ui_t
 from costflow.services.right_click_actions import (
     ACTION_DOWNLOAD,
     ACTION_MODIFY_DETAILS,
-    ACTION_TRANSLATE,
     MenuAction,
 )
 
 # Chinese labels shown in PyQt menus (service registry keeps English internally).
 ACTION_LABELS_ZH = {
     ACTION_MODIFY_DETAILS: "查看修改详情 / 公式来源",
-    ACTION_TRANSLATE: "翻译所选单元格",
     ACTION_DOWNLOAD: "下载所选行附件",
 }
 ACTION_TRANSLATION_KEYS = {
     ACTION_MODIFY_DETAILS: "menu.table.modify_details",
-    ACTION_TRANSLATE: "menu.table.translate_cell",
     ACTION_DOWNLOAD: "menu.table.download_row_attachments",
 }
 
 # 条 6(右键梳理): 「查看修改详情/公式来源」已并入「查看单元格历史」, 故标准块去掉 MODIFY_DETAILS;
 # 下载附件去重并限到 流程/科目视角(改由额外区的「下载此行附件」单项), 故标准块去掉 DOWNLOAD。
 # 2026-06-24 大改造: 旧「AI 分析所选行」已退役; 新「AI 分析此流程造价」改走额外区右键项。
-STANDARD_ACTION_ORDER = (ACTION_TRANSLATE,)
+STANDARD_ACTION_ORDER = ()
 
 
 @dataclass

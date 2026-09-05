@@ -2,7 +2,7 @@
 
 Presents the visible columns of the current view mode grouped by their
 GroupedHeader band. Each column is a checkbox; unchecked columns are added
-to ``MainWindow._v2_hidden_keys`` and persisted via ``AutoCacheService``.
+to ``MainWindow._v2_hidden_keys`` and persisted via ``device preferences``.
 
 Used by:
     * TopToolbar "列显示/隐藏 ▾" button -> MainWindow._v2_open_column_dialog

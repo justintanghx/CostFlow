@@ -6,7 +6,6 @@ import asyncio
 import re
 import time
 import uuid
-from collections import OrderedDict
 from collections.abc import Awaitable, Callable, Mapping
 from typing import Any
 
@@ -110,6 +109,7 @@ from .repository import (
     UnknownImpact,
     _job_project_ids,
 )
+from .runtime_snapshot_cache import RuntimeSnapshotCache
 from .runtime_snapshots import (
     COST_CODE_DISPLAY_FIELDS,
     attach_financial_contract,
@@ -1434,38 +1434,6 @@ async def _runtime_complete_snapshot_payload(
     )
 
 
-_RUNTIME_SNAPSHOT_CACHE_LIMIT = 16
-_RUNTIME_SNAPSHOT_CACHE_ROW_LIMIT = 5_000
-
-
-def _runtime_snapshot_cacheable(
-    *,
-    view_key: str,
-    scope_key: str,
-    payload: dict[str, Any],
-) -> bool:
-    """Keep the shared API cache bounded for organization-wide analysis views.
-
-    Cost Code and Metrics can legitimately expand the full organization into
-    tens of thousands of presentation rows or a wide project matrix.  Holding
-    several such snapshots in the process-wide LRU makes a sequence of valid
-    user requests consume unbounded memory.  Exact revision/hash identity still
-    governs every response; oversized snapshots are simply recomputed instead
-    of retained.
-    """
-
-    clean_view = canonical_view_key(view_key)
-    if scope_key == ORG_SCOPE_KEY and clean_view in {
-        "cost_code",
-        "fee_category",
-        "metrics",
-        "payment",
-        "supplier",
-    }:
-        return False
-    return int(payload.get("total_count") or 0) <= _RUNTIME_SNAPSHOT_CACHE_ROW_LIMIT
-
-
 def _compact_runtime_payload(view_key: str, payload: dict[str, Any]) -> dict[str, Any]:
     """Remove wire-only duplication after the full runtime contract is validated."""
 
@@ -1522,7 +1490,7 @@ def _compact_runtime_payload(view_key: str, payload: dict[str, Any]) -> dict[str
 
 
 async def _runtime_materialized_snapshot(
-    cache: OrderedDict,
+    cache: RuntimeSnapshotCache,
     provider: ReadModelProvider,
     *,
     view_key: str,
@@ -1550,7 +1518,7 @@ async def _runtime_materialized_snapshot(
     permission_identity = (
         (user.user_id, user.role, tuple(user.project_ids))
         if clean_view in {"permissions", "permission_self"}
-        else ()
+        else (user.role, tuple(sorted(user.project_ids)))
     )
     cache_key = (
         user.org_id,
@@ -1566,45 +1534,31 @@ async def _runtime_materialized_snapshot(
         preference_hash,
         presentation_contract_version,
     )
-    cached = cache.get(cache_key)
-    if cached is not None:
-        cache.move_to_end(cache_key)
-        return cached
-    payload = await _runtime_complete_snapshot_payload(
-        provider,
-        view_key=view_key,
-        scope_key=scope_key,
-        user=user,
-        cursor=cursor,
-        limit=limit,
-        source_keys=source_keys,
-        project_ids=project_ids,
-        preferences=preferences,
-        event_sequence=event_sequence,
-        presentation_contract_version=presentation_contract_version,
-    )
-    payload = _compact_runtime_payload(clean_view, payload)
-    content_hash = canonical_snapshot_content_hash(payload)
-    revision = (
-        str(payload.get("projection_revision") if isinstance(payload, dict) else "").strip()
-        or f"{view_key}:{event_sequence}:{content_hash[:16]}"
-    )
-    generated_at = str(payload.get("generated_at") if isinstance(payload, dict) else "")
-    materialized = (payload, content_hash, revision, generated_at)
-    if _runtime_snapshot_cacheable(
-        view_key=clean_view,
-        scope_key=scope_key,
-        payload=payload,
-    ):
-        cache[cache_key] = materialized
-        cache.move_to_end(cache_key)
-        while len(cache) > _RUNTIME_SNAPSHOT_CACHE_LIMIT:
-            cache.popitem(last=False)
-    else:
-        release = getattr(provider, "release_transient_analysis_cache", None)
-        if callable(release):
-            release()
-    return materialized
+    async def materialize():
+        payload = await _runtime_complete_snapshot_payload(
+            provider,
+            view_key=view_key,
+            scope_key=scope_key,
+            user=user,
+            cursor=cursor,
+            limit=limit,
+            source_keys=source_keys,
+            project_ids=project_ids,
+            preferences=preferences,
+            event_sequence=event_sequence,
+            presentation_contract_version=presentation_contract_version,
+        )
+        payload = _compact_runtime_payload(clean_view, payload)
+        content_hash = canonical_snapshot_content_hash(payload)
+        revision = (
+            str(payload.get("projection_revision") if isinstance(payload, dict) else "").strip()
+            or f"{view_key}:{event_sequence}:{content_hash[:16]}"
+        )
+        generated_at = str(payload.get("generated_at") if isinstance(payload, dict) else "")
+        materialized = (payload, content_hash, revision, generated_at)
+        return materialized
+
+    return await cache.get_or_load(cache_key, materialize)
 
 
 def _requested_presentation_contract_version(request: Request) -> str:
@@ -1735,7 +1689,7 @@ def create_app(
         if settings.business_db_dsn
         else InMemoryChangeEventStore()
     )
-    app.state.runtime_snapshot_cache = OrderedDict()
+    app.state.runtime_snapshot_cache = RuntimeSnapshotCache()
     app.state.flow_projection_warm_task = None
     app.state.flow_projection_warm_lock = asyncio.Lock()
     if app.state.async_postgres_pool is not None:

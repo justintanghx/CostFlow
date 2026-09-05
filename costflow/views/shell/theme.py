@@ -96,17 +96,29 @@ def apply_global_font(app, point_size: int = 9) -> None:
 
 
 def _scrollbars() -> str:
-    """现代细滚动条（圆角拇指、无两端箭头）——全局生效。"""
+    """滚动滑块与两端原生步进箭头，保留鼠标长按和DPI缩放。"""
+    from costflow.paths import asset_path
+
+    arrows = {name: asset_path(f"scroll-{name}.svg").replace("\\", "/")
+              for name in ("up", "down", "left", "right")}
     return f"""
-        QScrollBar:vertical {{ background: transparent; width: 12px; margin: 0; }}
+        QScrollBar:vertical {{ background: transparent; width: 16px; margin: 16px 0; }}
         QScrollBar::handle:vertical {{ background: {SCROLL_HANDLE}; border-radius: 6px; min-height: 30px; }}
         QScrollBar::handle:vertical:hover {{ background: {SCROLL_HANDLE_HOVER}; }}
-        QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{ height: 0; background: none; }}
+        QScrollBar::add-line:vertical {{ height: 16px; subcontrol-origin: margin; subcontrol-position: bottom; background: {SURFACE}; }}
+        QScrollBar::sub-line:vertical {{ height: 16px; subcontrol-origin: margin; subcontrol-position: top; background: {SURFACE}; }}
+        QScrollBar::up-arrow:vertical, QScrollBar::down-arrow:vertical {{ width: 8px; height: 8px; }}
+        QScrollBar::up-arrow:vertical {{ image: url("{arrows['up']}"); }}
+        QScrollBar::down-arrow:vertical {{ image: url("{arrows['down']}"); }}
         QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {{ background: none; }}
-        QScrollBar:horizontal {{ background: transparent; height: 12px; margin: 0; }}
+        QScrollBar:horizontal {{ background: transparent; height: 16px; margin: 0 16px; }}
         QScrollBar::handle:horizontal {{ background: {SCROLL_HANDLE}; border-radius: 6px; min-width: 30px; }}
         QScrollBar::handle:horizontal:hover {{ background: {SCROLL_HANDLE_HOVER}; }}
-        QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal {{ width: 0; background: none; }}
+        QScrollBar::add-line:horizontal {{ width: 16px; subcontrol-origin: margin; subcontrol-position: right; background: {SURFACE}; }}
+        QScrollBar::sub-line:horizontal {{ width: 16px; subcontrol-origin: margin; subcontrol-position: left; background: {SURFACE}; }}
+        QScrollBar::left-arrow:horizontal, QScrollBar::right-arrow:horizontal {{ width: 8px; height: 8px; }}
+        QScrollBar::left-arrow:horizontal {{ image: url("{arrows['left']}"); }}
+        QScrollBar::right-arrow:horizontal {{ image: url("{arrows['right']}"); }}
         QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal {{ background: none; }}
     """
 

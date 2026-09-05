@@ -145,16 +145,6 @@ def main(argv: list[str]) -> int:
             ]
         ):
             return 2
-        if run(
-            [
-                sys.executable,
-                "scripts/bundle_translation_model.py",
-                os.path.join(DIST, "translation_model"),
-            ]
-        ):
-            return 2
-        if run([sys.executable, "scripts/bundle_ollama.py", os.path.join(DIST, "ollama_runtime")]):
-            return 2
 
     print("== 打更新包 + manifest ==")
     mup.build_package(a.version, DIST, OUT, url=url, min_supported=a.min_supported, notes=a.notes)

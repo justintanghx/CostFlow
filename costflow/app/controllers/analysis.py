@@ -5,7 +5,7 @@ intermediate step toward a fully composed controller). ``MainWindow`` mixes
 ``AnalysisMixin`` in, so every ``self`` reference resolves through the normal
 MRO and runtime behavior is unchanged.
 
-Worker threads (``AIAnalyzeWorker``/``TranslationWorker``)
+Worker threads (``AIAnalyzeWorker``)
 already live in ``costflow.workers``; service-layer modules are imported lazily
 inside the methods.
 """
@@ -48,7 +48,6 @@ from costflow.services.error_guard import (
     safe_error_message as _ui_error_message,
 )
 from costflow.services.i18n import t as _ui_t
-from costflow.text_utils import clean_text
 
 
 class AnalysisMixin:
@@ -2023,14 +2022,8 @@ class AnalysisMixin:
             return
 
         # --- AI / 翻译 ---
-        if action_id == "ai.install_translation_model":
-            self._v2_install_local_translation_model()
-            return
         if action_id == "update.check":
             self._v2_manual_check_update()
-            return
-        if action_id == "translate.cell":
-            self._v2_translate_selected_cells()
             return
 
         print(f"unknown toolbar action: {action_id} payload={payload}")
@@ -4117,42 +4110,6 @@ class AnalysisMixin:
         box.exec()
         return box.clickedButton() is go
 
-    def _v2_install_local_translation_model(self):
-        """把「随软件附带」的本地翻译模型移植进 Ollama 仓库(纯本地文件拷贝, 免下载)。
-
-        owner 2026-06-18: 模型随软件发, 用户不必单独 `ollama pull`(1GB 下载很慢)。开发态/未附带
-        模型时给清晰提示。详见 services/model_provision。"""
-        from PyQt6.QtWidgets import QMessageBox
-
-        from costflow.services import model_provision as mp
-
-        if mp.bundle_dir() is None:
-            QMessageBox.information(
-                self,
-                _ui_t("translation.local_model.title"),
-                _ui_t("ui.controller.analysis.v2_install_local_translation_model.message").format(model=mp.DEFAULT_MODEL),
-            )
-            return
-        try:
-            result = mp.provision()
-        except Exception as e:  # noqa: BLE001
-            QMessageBox.warning(self, _ui_t("translation.local_model.title"), _ui_error_message('ui.controller.analysis.v2_install_local_translation_model.message_3', e, context='analysis._v2_install_local_translation_model'))
-            return
-        status = result.get("status")
-        if status == "provisioned":
-            QMessageBox.information(
-                self,
-                _ui_t("translation.local_model.title"),
-                _ui_t("ui.controller.analysis.v2_install_local_translation_model.message_2"),
-            )
-        elif status == "present":
-            QMessageBox.information(self, _ui_t("translation.local_model.title"), _ui_t("ui.controller.analysis.v2_install_local_translation_model.message_4"))
-        elif status == "no_bundle":
-            QMessageBox.information(self, _ui_t("translation.local_model.title"), _ui_t("ui.controller.analysis.v2_install_local_translation_model.message_5"))
-        else:
-            QMessageBox.warning(
-                self, _ui_t("translation.local_model.title"), _ui_t("ui.controller.analysis.v2_install_local_translation_model.message_6").format(detail=result.get('detail') or status)
-            )
 
     def _v2_selected_records(self):
         """当前主网格选中行对应的 Record 列表(去重, 仅有效 record_id)。"""
@@ -5817,37 +5774,6 @@ class AnalysisMixin:
         except Exception as e:  # noqa: BLE001
             print(f"AI 造价分析丢弃 warning: {e}")
 
-    def _v2_translate_selected_cells(self) -> None:
-        """Translate selected v2 grid cells in one provider call."""
-        if self._v2_dyn_grid is None:
-            return
-        try:
-            model = self._v2_dyn_grid.grid_model()
-            cols = model.columns()
-            indexes = []
-            sm = self._v2_dyn_grid.selectionModel()
-            if sm is not None:
-                indexes = sm.selectedIndexes()
-            if not indexes:
-                ix = self._v2_dyn_grid.currentIndex()
-                indexes = [ix] if ix.isValid() else []
-            indexes = sorted(
-                (ix for ix in indexes if ix.isValid()),
-                key=lambda ix: (ix.row(), ix.column()),
-            )
-            items = []
-            for ix in indexes:
-                label = (
-                    cols[ix.column()].label
-                    if 0 <= ix.column() < len(cols)
-                    else f"列{ix.column() + 1}"
-                )
-                text = clean_text(model.data(ix, Qt.ItemDataRole.DisplayRole))
-                if text:
-                    items.append((ix.row() + 1, label, text))
-            self.translate_cell_texts(items)
-        except Exception as e:
-            QMessageBox.warning(self, _ui_t("ui.chrome.translation_failed"), _ui_error_message('ui.controller.analysis.v2_translate_selected_cells.message', e, context='analysis._v2_translate_selected_cells'))
 
     def _v2_reload_cost_code_index(self) -> None:
         """字典(科目释义)增删改/导入后的统一收尾: 用 DB 重建内存 CostCodeIndex,

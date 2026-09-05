@@ -1726,10 +1726,6 @@ class SplitEngine:
 
         return out
 
-    def validate_for_save(self) -> List[Issue]:
-        """方案甲: 不再要求"≥2 个拆分项目行/拆分科目行"——单项目=1 拆分项目行、单科目=
-        1 拆分科目行 都是合法结构(零特例)。当前无强制校验项。"""
-        return []
 
     # ---- "hide split rows" helper (bullet ⑪) ------------------------------
     def rows_to_hide_when_split_hidden(self) -> List[str]:

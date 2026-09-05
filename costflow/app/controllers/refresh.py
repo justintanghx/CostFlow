@@ -32,6 +32,7 @@ from costflow.integrations import (
 from costflow.master_data_sync import LOCAL_ORG_ID
 from costflow.services.error_guard import safe_error_detail, safe_error_message
 from costflow.services.i18n import t as _ui_t
+from costflow.views.source_import_preview_dialog import SourceImportPreviewDialog
 
 _SOURCE_STAGE_KEYS = {
     "idle": "refresh.stage.idle",
@@ -939,7 +940,7 @@ class RefreshMixin:
         """Collect explicit pair/new choices; cancellation leaves authority untouched."""
         from PyQt6.QtWidgets import QInputDialog, QMessageBox
 
-        proceed = QMessageBox.question(
+        proceed = SourceImportPreviewDialog.question(
             self,
             _ui_t('ramp.match.resolve.title'),
             preview_text + '\n\n' + _ui_t('ramp.match.resolve_now.prompt'),
@@ -1115,7 +1116,7 @@ class RefreshMixin:
                 preview_text=preview_text,
             )
             if resolutions is None:
-                QMessageBox.warning(
+                SourceImportPreviewDialog.warning(
                     self,
                     t("import.preview.blocked.title"),
                     preview_text,
@@ -1125,7 +1126,7 @@ class RefreshMixin:
                 worker.confirm_preview(resolutions)
             return
         try:
-            decision = QMessageBox.question(
+            decision = SourceImportPreviewDialog.question(
                 self,
                 t("import.preview.confirm.title"),
                 format_source_import_preview(label, preview),
@@ -1357,15 +1358,6 @@ class RefreshMixin:
             hasattr(self, "_v2_cloud_authority_active")
             and self._v2_cloud_authority_active()
         )
-
-        if not cloud_authority_active:
-            # 刷新前先生成一份完整快照，便于事后查看保护单元格/冲突或回滚。
-            try:
-                cache = getattr(self, "_costflow_cache", None)
-                if cache is not None:
-                    cache.snapshot_async()
-            except Exception as e:
-                print(f"pre-refresh snapshot warning: {e}")
 
         self.refresh_failures = []
         self.refresh_successes = []

@@ -1922,7 +1922,6 @@ def test_cloud_right_click_uses_verified_permissions_without_local_services(
     from costflow.services.right_click_actions import (
         ACTION_DOWNLOAD,
         ACTION_MODIFY_DETAILS,
-        ACTION_TRANSLATE,
         SelectionCell,
         SelectionContext,
         SelectionRow,
@@ -1971,7 +1970,6 @@ def test_cloud_right_click_uses_verified_permissions_without_local_services(
     actions = window._v2_cloud_right_click_actions(context)
 
     assert {action.action_id for action in actions if action.allowed} == {
-        ACTION_TRANSLATE,
         ACTION_DOWNLOAD,
         ACTION_MODIFY_DETAILS,
     }
@@ -2366,38 +2364,3 @@ def test_cell_edit_and_undo(loaded_window, sample_projects):
 
     window._v2_undo_stack.undo()
     assert record.get("remark") == original
-def test_local_save_report_is_bilingual_and_never_renders_raw_error() -> None:
-    from costflow.app.controllers.persistence import _local_save_report_text
-    from costflow.services.i18n import set_language
-    from costflow.services.local_save import LocalSaveReport
-
-    report = LocalSaveReport(
-        cells_written=2,
-        records_touched=1,
-        file_path=r"C:\Business Data\source.xlsm",
-        backup_path=r"C:\Business Data\source.bak.xlsm",
-        errors=[
-            {
-                "reason_code": "workbook_open_failed",
-                "params": {},
-                "diagnostics_id": "diag-local-save-1",
-            },
-            "filesystem-secret-sentinel",
-        ],
-    )
-    set_language("zh")
-    zh = _local_save_report_text(report)
-    assert "已保存 2 处修改" in zh
-    assert "诊断编号：diag-local-save-1" in zh
-    assert "filesystem-secret-sentinel" not in zh
-    assert report.file_path in zh
-
-    set_language("en")
-    try:
-        en = _local_save_report_text(report)
-        assert "Saved 2 change" in en
-        assert "diagnostics ID: diag-local-save-1" in en
-        assert "filesystem-secret-sentinel" not in en
-        assert report.file_path in en
-    finally:
-        set_language("zh")

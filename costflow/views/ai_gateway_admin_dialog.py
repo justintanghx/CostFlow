@@ -28,7 +28,6 @@ from costflow.services.i18n import t
 _TASKS = [
     ("vision", "dlg.ai_gateway.vision", "视觉识别（读小票/发票）"),
     ("chat", "dlg.ai_gateway.chat", "AI 对话"),
-    ("translate", "dlg.ai_gateway.translate", "翻译（云端兜底；单元格翻译已走本地）"),
 ]
 # 内置常用供应商(总显示, 方便)。其它任何 OpenAI 兼容的模型可经「添加供应商」自助加(代号+接口地址+key)。
 _BUILTIN_PROVIDERS = [("glm", "Zhipu GLM"), ("qwen", "Qwen"), ("deepseek", "DeepSeek")]

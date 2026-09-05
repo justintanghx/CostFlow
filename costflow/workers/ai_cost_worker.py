@@ -4,7 +4,7 @@
 ``QThread`` 里跑, 别阻塞 UI。本 worker 只搬运 ``ai_cost_analysis.analyze_one`` 这个**纯逻辑**
 慢调用(注入 ``vision_fn``/``chat_fn``, 不碰 Qt/DB), 完成发 ``done``、异常发 ``failed``。
 
-设计同 ``translate_worker.TranslationWorker``: 控制器在主线程造 worker、连 ``done``/``failed``
+设计同 ``QThread``: 控制器在主线程造 worker、连 ``done``/``failed``
 槽、``start()``; ``done`` 槽里弹确认窗。worker 内**绝不碰 Qt 控件 / DB session**。
 """
 

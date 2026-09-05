@@ -4,12 +4,10 @@
 ;   1. SmartScreen 警告 (首次必经, 即便签名了 Microsoft 信誉库也认不出新 publisher)
 ;   2. UAC 提升 (装 CA 到 LocalMachine 需要 admin)
 ;   3. 跑 InstallCert.ps1: 装 CostFlow Internal CA 到 TrustedPublisher + Root
-;   4. 解压 bundles.7z 到 %APPDATA%\CostFlow\bundles\ (translation_model + ollama_runtime)
 ;   5. 调内嵌的 CostFlow-Setup.exe (Velopack 标准产物) 静默装代码
 ;   6. 启动 CostFlow
 ;
 ; 重建条件:
-;   - bundles 内容变 (新翻译模型 / Ollama 升级)
 ;   - 自签 CA 重新生成 (10 年才一次)
 ;   - Velopack Setup 自身有大变化
 ;   一般 1-3 个月一次. 平时 release 走 Velopack 增量.
@@ -68,11 +66,9 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 ; Build 时通过 scripts/build_full_setup.py 把这些都拷到 ../dist_full/
 Source: "..\dist_full\costflow_ca.cer"; DestDir: "{tmp}"; Flags: deleteafterinstall
 Source: "..\dist_full\InstallCert.ps1"; DestDir: "{tmp}"; Flags: deleteafterinstall
-Source: "..\dist_full\bundles.7z"; DestDir: "{tmp}"; Flags: deleteafterinstall ignoreversion
 Source: "..\dist_full\CostFlow-Setup.exe"; DestDir: "{tmp}"; Flags: deleteafterinstall
 
 [Run]
-; ★只保留"启动" — CA/bundles/Velopack 装码全挪到 [Code] CurStepChanged(ssPostInstall),
 ; 每步检 rc + 失败中止。原因(验证揪出): 老 [Run] runhidden 忽略退出码, CA 装失败会被静默吞
 ; → 装出"无证书的 Velopack" → 以后所有更新永久验签失败(正是要根治的"更新不动"那类)。
 ; 启动用根 stub (Velopack 稳定入口, 自动解析到 current\; 避免直接指 current\CostFlow.exe 换版本后失效)。
@@ -140,76 +136,15 @@ begin
     '安装 CostFlow CA 证书');
 end;
 
-// 停掉可能占用 bundles 的旧进程。Full Setup 本身是安装/修复动作, 如果旧 CostFlow 或内置
-// Ollama 还在跑, Windows 可能无法删除/替换 %APPDATA%\CostFlow\bundles。
 procedure StopCostFlowRuntime();
 var
   rc: Integer;
 begin
   Exec(ExpandConstant('{cmd}'), '/c taskkill /IM CostFlow.exe /F /T >nul 2>nul',
     '', SW_HIDE, ewWaitUntilTerminated, rc);
-  Exec(ExpandConstant('{cmd}'), '/c taskkill /IM ollama.exe /F /T >nul 2>nul',
-    '', SW_HIDE, ewWaitUntilTerminated, rc);
-  Exec(ExpandConstant('{cmd}'), '/c taskkill /IM llama-server.exe /F /T >nul 2>nul',
-    '', SW_HIDE, ewWaitUntilTerminated, rc);
   Sleep(1000);
 end;
 
-// 解压 bundles 到 %APPDATA%\CostFlow\bundles。临时目录→校验内容→原子 rename, 杜绝半成品/写穿到 db 同级。
-procedure InstallBundles();
-var
-  base, incoming, finalDir: String;
-begin
-  StopCostFlowRuntime();
-  base := ExpandConstant('{userappdata}\CostFlow');
-  incoming := base + '\bundles.incoming';
-  finalDir := base + '\bundles';
-  ForceDirectories(base);
-  if DirExists(incoming) then begin
-    if not DelTree(incoming, True, True, True) then begin
-      MsgBox('旧临时翻译模型目录无法删除。请关闭 CostFlow / Ollama 后重试。安装已中止。',
-        mbCriticalError, MB_OK);
-      Abort;
-    end;
-  end;
-  ForceDirectories(incoming);
-  // 解到 incoming(与 finalDir 同卷便于原子 rename); tar 是 Win10 1803+ 内置。
-  RunOrAbort(ExpandConstant('{cmd}'),
-    '/c tar -xf "' + ExpandConstant('{tmp}\bundles.7z') + '" -C "' + incoming + '"',
-    '解压翻译模型 / Ollama 引擎');
-  // 校验内容真落地(防静默空解压 / 打包器-解压器格式不匹配)。
-  if not DirExists(incoming + '\translation_model') then begin
-    DelTree(incoming, True, True, True);
-    MsgBox('翻译模型解压失败(内容缺失)。安装已中止。', mbCriticalError, MB_OK);
-    Abort;
-  end;
-  // 原子替换: 删旧 → rename incoming→bundles (失败即中止, 不留半成品)。
-  if DirExists(finalDir) then begin
-    if not DelTree(finalDir, True, True, True) then begin
-      DelTree(incoming, True, True, True);
-      MsgBox('旧翻译模型目录无法删除。请关闭 CostFlow / Ollama 后重试。安装已中止。',
-        mbCriticalError, MB_OK);
-      Abort;
-    end;
-  end;
-  if DirExists(finalDir) then begin
-    DelTree(incoming, True, True, True);
-    MsgBox('旧翻译模型目录仍被占用。请关闭 CostFlow / Ollama 后重试。安装已中止。',
-      mbCriticalError, MB_OK);
-    Abort;
-  end;
-  if not RenameFile(incoming, finalDir) then begin
-    RunOrAbort(ExpandConstant('{cmd}'),
-      '/c move /Y "' + incoming + '" "' + finalDir + '" >nul',
-      '移动翻译模型到 bundles');
-  end;
-  if not DirExists(finalDir + '\translation_model') then begin
-    MsgBox('翻译模型就位失败(内容缺失)。安装已中止。', mbCriticalError, MB_OK);
-    Abort;
-  end;
-end;
-
-// Velopack 静默装代码到用户选的目录 {app}(默认 %LOCALAPPDATA%\CostFlow)。
 procedure InstallVelopack();
 begin
   RunOrAbort(ExpandConstant('{tmp}\CostFlow-Setup.exe'),
@@ -228,7 +163,6 @@ begin
     '', SW_HIDE, ewWaitUntilTerminated, ec);
 end;
 
-// ★只在 CA+bundles+Velopack 全部成功(走到这一步)才写 = 代表"迁移已完成"。
 // 这样过渡 cmd / 用户取消任一步都不会留下"假完成"标记。is_velopack_installed() 才是真护栏。
 procedure WriteMigrationMarker();
 begin
@@ -254,7 +188,7 @@ begin
   else if CurStep = ssPostInstall then begin
     // 此时 [Files] 已解到 {tmp}。按序装 + 每步检 rc, 任一失败中止(绝不留无证书/缺模型的半成品)。
     InstallCA();
-    InstallBundles();
+    StopCostFlowRuntime();
     InstallVelopack();                            // ★装到用户选的 {app}
     GrantUserWriteAccess(ExpandConstant('{app}')); // ★授写权限 → 之后自动更新静默不弹 UAC
     WriteMigrationMarker();
@@ -263,7 +197,6 @@ end;
 
 function InitializeSetup(): Boolean;
 begin
-  // 不弹"请手动卸载"提示 — 安装时自动静默卸载老 Inno + 装 CA/bundles/Velopack (见 CurStepChanged)。
   // owner 要求: 不允许用户机存在两个 CostFlow + 全程一键。
   Result := True;
 end;

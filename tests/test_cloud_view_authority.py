@@ -9053,7 +9053,7 @@ def test_flow_hash_uses_live_english_cost_code_description_not_stale_snapshot() 
     assert canonical_flow_content_hash([base]) != canonical_flow_content_hash([renamed])
 
 
-def test_cloud_flow_summary_uses_only_verified_fixed_scope_status() -> None:
+def test_cloud_flow_summary_uses_only_verified_fixed_scope_status(monkeypatch) -> None:
     from costflow.app.main_window import MainWindow
 
     class _Summary:
@@ -9071,6 +9071,7 @@ def test_cloud_flow_summary_uses_only_verified_fixed_scope_status() -> None:
         _v2_cloud_runtime=object(),
         _v2_cloud_financial_display=SimpleNamespace(
             view_key="flow",
+            scope_flow_count=12,
             fixed_summary_text=(
                 "Flows 12 | Budget 1,630,774.02 | Dynamic Cost 2,579,102.30"
             ),
@@ -9092,6 +9093,7 @@ def test_cloud_flow_summary_uses_only_verified_fixed_scope_status() -> None:
     )
     fake._v2_cloud_cost_totals_note = lambda: MainWindow._v2_cloud_cost_totals_note(fake)
 
+    monkeypatch.setattr("costflow.services.i18n.current_language", lambda: "en")
     MainWindow._v2_update_grid_summary_bar(fake, rows=[])
 
     assert summary.value == (
@@ -9101,6 +9103,13 @@ def test_cloud_flow_summary_uses_only_verified_fixed_scope_status() -> None:
     assert "631,583.65" not in summary.value
     assert "37,157,682.13" not in summary.value
     assert "299,579,122.26" not in summary.value
+    monkeypatch.setattr("costflow.services.i18n.current_language", lambda: "zh")
+    MainWindow._v2_update_grid_summary_bar(fake, rows=[])
+    assert "流程" in summary.value
+    assert "1,630,774.02" in summary.value
+    monkeypatch.setattr("costflow.services.i18n.current_language", lambda: "en")
+    MainWindow._v2_update_grid_summary_bar(fake, rows=[])
+    assert summary.value.startswith("Flows 12")
 
 
 def test_cloud_flow_summary_omits_totals_when_verified_contract_is_missing() -> None:

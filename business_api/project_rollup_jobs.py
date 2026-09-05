@@ -32,7 +32,7 @@ ORG_ID = "local"
 PROJECT_ROLLUP_JOB_TYPE = "recalculate_project_rollups"
 PROJECT_ROLLUP_KEY = "project_rollup"
 COST_CODE_FINANCIAL_FACT_SCHEMA_VERSION = (
-    "costflow.project_cost_code_financial_fact.v9"
+    "costflow.project_cost_code_financial_fact.v10"
 )
 _COST_CODE_OVERRIDE_FIELDS = frozenset(
     {"incurred", "unincurred", "unincurred_remark"}

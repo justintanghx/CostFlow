@@ -213,7 +213,6 @@ async def admin_get_config(authorization: str = Header(default="")) -> dict:
         "env_defaults": {
             "vision_providers": config.VISION_PROVIDERS,
             "chat_providers": config.CHAT_PROVIDERS,
-            "translate_providers": config.TRANSLATE_PROVIDERS,
         },
     }
 

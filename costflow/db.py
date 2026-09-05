@@ -16,7 +16,6 @@ Historical tables:
     budgets              Per-project budget rows (Phase 2 manual import).
     undo_redo            Edit journal for left/right undo buttons.
     downloads_index      Authoritative "已下载" record (item 17 fix).
-    translation_cache    Translator response cache.
     sync_state           Cloud sync watermarks (Phase 4).
     settings             Device-private key/value config (allowlisted fields).
     data_source_meta     Last cloud import status cached for display.
@@ -178,6 +177,7 @@ class Database:
             self._ensure_device_settings_schema()
         else:
             self._migrate()
+        self._retire_translation_cache_v1()
         # 卡顿根治(2026-06-23 真实库实测: 写锁串行化所有只读查询, replace_source 12s 大事务期间
         # 界面/同步/心跳的读全等 8-13s → 界面冻死)。WAL 支持并发读: 单开一条**只读连接**, 只读查询
         # 经 fetchone_ro/fetchall_ro 走它、**完全不碰写锁** → 写事务再长也不挡读。query_only=ON 物理
@@ -718,6 +718,31 @@ class Database:
             """
         )
 
+    def _retire_translation_cache_v1(self) -> None:
+        """Remove only the retired feature's derived cache and private settings.
+
+        Cloud startup opens device settings only, so this small versioned
+        migration also runs without constructing any local business schema.
+        """
+        key = "app.retired_translation_v1"
+        row = self._conn.execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
+        if row and row["value"] == "1":
+            return
+        self._conn.execute("BEGIN IMMEDIATE")
+        try:
+            self._conn.execute("DROP TABLE IF EXISTS translation_cache")
+            self._conn.executemany(
+                "DELETE FROM settings WHERE key=?",
+                [(name,) for name in ("local_ai_enabled", "local_ai_base_url", "local_ai_model")],
+            )
+            self._conn.execute(
+                "INSERT OR REPLACE INTO settings(key,value) VALUES(?, '1')", (key,)
+            )
+            self._conn.execute("COMMIT")
+        except Exception:
+            self._conn.execute("ROLLBACK")
+            raise
+
     def _migrate(self) -> None:
         cur = self._conn.execute(
             "CREATE TABLE IF NOT EXISTS schema_meta (key TEXT PRIMARY KEY, value TEXT)"
@@ -848,14 +873,6 @@ class Database:
                 file_path TEXT NOT NULL,
                 downloaded_at REAL NOT NULL,
                 PRIMARY KEY (record_id, link_hash)
-            );
-
-            CREATE TABLE IF NOT EXISTS translation_cache (
-                src_hash TEXT PRIMARY KEY,
-                src_text TEXT NOT NULL,
-                dst_text TEXT NOT NULL,
-                provider TEXT,
-                updated_at REAL NOT NULL
             );
 
             CREATE TABLE IF NOT EXISTS sync_state (
@@ -3295,25 +3312,6 @@ class DownloadsIndexDAO:
         self.db.execute("DELETE FROM downloads_index WHERE record_id=?", (record_id,))
 
 
-class TranslationCacheDAO:
-    def __init__(self, db: Database):
-        self.db = db
-
-    def get(self, src_hash: str) -> Optional[str]:
-        row = self.db.fetchone(
-            "SELECT dst_text FROM translation_cache WHERE src_hash=?",
-            (src_hash,),
-        )
-        return row["dst_text"] if row else None
-
-    def put(self, src_hash: str, src_text: str, dst_text: str, provider: str) -> None:
-        self.db.execute(
-            """
-            INSERT OR REPLACE INTO translation_cache(src_hash, src_text, dst_text, provider, updated_at)
-            VALUES(?,?,?,?,?)
-            """,
-            (src_hash, src_text, dst_text, provider, time.time()),
-        )
 
 
 class SettingsDAO:

@@ -119,10 +119,7 @@ class FrozenSingleControlTest(unittest.TestCase):
             self.g._capture_frozen_scroll_anchor()["anchor_key"],
             before_anchor,
         )
-        self.assertIn(
-            self.g.horizontalScrollBar().value(),
-            self.g._frozen_scroll_boundaries,
-        )
+        self.assertLessEqual(self.g.horizontalScrollBar().value(), before)
 
     def test_same_schema_authoritative_refresh_preserves_frozen_column_anchor(self):
         self.g.set_frozen_count(2)
@@ -156,23 +153,17 @@ class FrozenSingleControlTest(unittest.TestCase):
         non = self.g._model.index(0, vis[3])
         self.assertIsNone(self.g.frozen_cell_rect(non))  # 非冻结列无固定 rect
 
-    def test_horizontal_scroll_uses_whole_column_boundaries_beside_frozen_strip(self):
+    def test_horizontal_scroll_preserves_pixels_beside_frozen_strip(self):
         vis = self.g._visible_logical_columns()
         self.g.set_frozen_count(2)
         divider = sum(self.g.columnWidth(column) for column in vis[:2])
 
-        # A pixel movement that previously exposed the tail of a column under
-        # the frozen strip must advance to the next complete column instead.
+        # The frozen strip clips the partly scrolled column; dragging must not
+        # jump to the next complete column.
         self.g.horizontalScrollBar().setValue(37)
         _app.processEvents()
-        self.assertIn(
-            self.g.horizontalScrollBar().value(),
-            self.g._frozen_scroll_boundaries,
-        )
-        for column in vis[2:]:
-            left = self.g.columnViewportPosition(column)
-            right = left + self.g.columnWidth(column)
-            self.assertFalse(left < divider < right)
+        self.assertEqual(self.g.horizontalScrollBar().value(), 37)
+        self.assertEqual(self.g._footer_view.horizontalScrollBar().value(), 37)
 
         # The rounded-up maximum may leave a small blank strip, but the final
         # column itself must be fully visible rather than clipped.

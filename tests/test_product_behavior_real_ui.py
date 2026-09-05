@@ -820,14 +820,12 @@ def test_static_qaction_uses_modal_safe_trigger(real_main_window, tmp_path: Path
     menu_action_ids = {
         "ai.batch_cost_analysis",
         "ai.cost_analysis_summary",
-        "ai.install_translation_model",
         "language.toggle",
         "manual_import.format_help",
         "manual_import.source_file",
         "panels.combined.toggle",
         "splits.hide",
         "splits.open_parents",
-        "translate.cell",
         "update.check",
     }
     menu_bindings = [

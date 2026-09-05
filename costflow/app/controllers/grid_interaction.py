@@ -11,7 +11,6 @@ from costflow.services.i18n import t as _ui_t
 from costflow.services.right_click_actions import (
     ACTION_DOWNLOAD,
     ACTION_MODIFY_DETAILS,
-    ACTION_TRANSLATE,
     MenuAction,
     SelectionResolver,
 )
@@ -163,12 +162,6 @@ class GridInteractionMixin:
         has_download = any(str(row.flow_url or "").strip() for row in context.rows)
         return (
             MenuAction(
-                ACTION_TRANSLATE,
-                "Translate selected cells",
-                allowed and has_cells,
-                reason or ("" if has_cells else "no selected cell"),
-            ),
-            MenuAction(
                 ACTION_DOWNLOAD,
                 "Download selected rows",
                 allowed and has_download,
@@ -199,18 +192,7 @@ class GridInteractionMixin:
                 col_key,
                 view_mode=view_mode,
             )
-        if action_id == ACTION_TRANSLATE:
-            if self._v2_cloud_authority_active():
-                self.translate_cell_texts(
-                    [
-                        (index, cell.field_key, cell.display_text)
-                        for index, cell in enumerate(context.cells, start=1)
-                        if str(cell.display_text or "").strip()
-                    ]
-                )
-            else:
-                self._v2_on_toolbar_action("translate.cell", {})
-        elif action_id == ACTION_DOWNLOAD:
+        if action_id == ACTION_DOWNLOAD:
             if self._v2_cloud_authority_active():
                 self._v2_download_authoritative_selection(context)
                 return

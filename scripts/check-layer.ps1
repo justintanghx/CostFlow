@@ -40,7 +40,6 @@ $layers = @{
     MarkerExpression = "io or slow"
     Targets = @(
       "tests/test_loader.py",
-      "tests/test_local_translate.py",
       "tests/test_velopack_bridge.py",
       "tests/test_update_apply_e2e_sandbox.py"
     )
@@ -48,7 +47,12 @@ $layers = @{
 }
 
 $config = $layers[$Layer]
-$targets = @($config.Targets | Where-Object { Test-Path $_ })
+$targets = @($config.Targets)
+$missingTargets = @($targets | Where-Object { -not (Test-Path -LiteralPath $_ -PathType Leaf) })
+if ($missingTargets) {
+  Write-Error ("Missing retained targets: {0}" -f ($missingTargets -join ", "))
+  exit 1
+}
 if (-not $targets) {
   Write-Error ("No targets resolved for layer '{0}'." -f $Layer)
   exit 1
@@ -70,7 +74,7 @@ $pytestReport = Join-Path ([System.IO.Path]::GetTempPath()) (
 )
 
 try {
-  python -m pytest -q -m $config.MarkerExpression --junit-xml=$pytestReport $targets
+  python -m pytest -q -m $config.MarkerExpression --durations=10 --durations-min=0.05 --junit-xml=$pytestReport $targets
   $pytestExit = $LASTEXITCODE
   python scripts/ci_check_pytest.py $pytestReport
   if ($LASTEXITCODE -ne 0) {
@@ -79,10 +83,11 @@ try {
   }
   if ($pytestExit -ne 0) {
     Write-Host (
-      "pytest process exited {0} after all {1} layer tests passed; continuing" -f
+      "pytest process FAILED with exit {0} despite the {1} JUnit result" -f
       $pytestExit,
       $config.Label
-    ) -ForegroundColor Yellow
+    ) -ForegroundColor Red
+    exit 1
   }
 }
 finally {

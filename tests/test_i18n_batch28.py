@@ -63,7 +63,6 @@ class UiLabelTranslationTest(unittest.TestCase):
         # 条28 Wave2: 合并下拉(t key) + 预算工作簿按钮(t key) + 弹窗/列头(label)。
         i18n.set_language("en")
         self.assertEqual(i18n.t("menu.filter_sort"), "Filter / Sort ▾")
-        self.assertEqual(i18n.t("menu.save_backup"), "Save / Backup ▾")
         self.assertEqual(i18n.t("wd.budget.import"), "Import Budget…")
         self.assertEqual(i18n.t("wd.budget.summary_tab"), "Budget Summary")
         for key in (

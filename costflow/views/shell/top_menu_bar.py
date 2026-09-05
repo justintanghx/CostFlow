@@ -96,8 +96,6 @@ def build_menus(window, parent) -> list:
     add(sub_split, _t("tb.splits.hide", "Hide split rows"), "splits.hide")
     add(sub_split, _t("tb.splits.open_parents", "Open current project split rows"), "splits.open_parents")
     m_tools.addSeparator()
-    add(m_tools, _t("common.translate_cell", "Translate current cell"), "translate.cell")
-    m_tools.addSeparator()
     add_call(
         m_tools,
         _t("menu.legacy_panels", "Combined filter / batch download panels"),
@@ -110,13 +108,6 @@ def build_menus(window, parent) -> list:
     m_ai = QMenu(_t("menu.ai", "AI"), parent)
     add(m_ai, _t("tb.ai.batch_cost_analysis", "Batch AI cost analysis"), "ai.batch_cost_analysis")
     add(m_ai, _t("tb.ai.cost_analysis_summary", "AI cost analysis summary"), "ai.cost_analysis_summary")
-    m_ai.addSeparator()
-    add(
-        m_ai,
-        _t("tb.ai.install_translation_model", "Install local translation model"),
-        "ai.install_translation_model",
-    )
-
     return [
         (_t("menu.data", "Data"), "data", m_data),
         (_t("menu.export", "Export"), "export", m_exp),

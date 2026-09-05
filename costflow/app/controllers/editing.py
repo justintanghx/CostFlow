@@ -3699,9 +3699,6 @@ class EditingMixin:
         tools = QHBoxLayout()
         btn_find = QPushButton(_ui_t("ui.controller.editing.v2_open_current_project_split_parents.text_2"), dlg)
         tools.addWidget(btn_find)
-        btn_translate = QPushButton(_ui_t("menu.table.translate_cell"), dlg)
-        btn_translate.clicked.connect(lambda: self._v2_on_toolbar_action("translate.cell", {}))
-        tools.addWidget(btn_translate)
         btn_columns = QPushButton(_ui_t("ui.controller.editing.v2_open_current_project_split_parents.text_4"), dlg)
         btn_columns.clicked.connect(self._v2_open_column_dialog)
         tools.addWidget(btn_columns)
@@ -3762,7 +3759,6 @@ class EditingMixin:
             btn_find.setText(
                 _ui_t("ui.controller.editing.v2_open_current_project_split_parents.text_2")
             )
-            btn_translate.setText(_ui_t("menu.table.translate_cell"))
             btn_columns.setText(
                 _ui_t("ui.controller.editing.v2_open_current_project_split_parents.text_4")
             )

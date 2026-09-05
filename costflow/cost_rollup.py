@@ -310,7 +310,7 @@ def compute_three_cols(
     *,
     has_budget: Optional[bool] = None,
 ) -> Tuple[Optional[float], Optional[float], Optional[float]]:
-    """Return the L1 ``(pending, overrun, surplus)`` formula result.
+    """Return a subject's ``(pending, overrun, surplus)`` formula result.
 
     Pending defaults to ``max(budget - incurred, 0)`` and therefore remains a
     numeric value for equal, over-budget, and zero-budget cases.  A non-blank
@@ -392,7 +392,7 @@ def three_cols_by_level(
     results overlap and must never be summed together; project/footer totals
     take L1 once.
 
-    Overrun and surplus are exposed only on L1.  Manual pending values are
+    Overrun and surplus use the net balance at each level. Manual pending values are
     sticky scope locks.  Their delta from the default scope formula propagates
     upward through unlocked parents; a manually locked parent ignores later
     descendant deltas.  Propagation is never pushed downward because a parent
@@ -471,8 +471,6 @@ def three_cols_by_level(
                 un,
                 has_budget=_has_budget(c),
             )
-            if lvl != 1:
-                over = sur = None
         else:
             un, over, sur = None, None, None
         dyn = round(inc + (un if un is not None else 0.0), 2)

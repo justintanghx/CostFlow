@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
   Build the signed local CostFlow release asset set.
 
@@ -103,7 +103,6 @@ param(
     [string]$PfxPath = "C:\CostFlowSigningCerts\code-signing.pfx",
     [string]$SignerThumbprint = "",
     [string]$CaCerPath = "C:\CostFlowSigningCerts\costflow_ca.cer",
-    [string]$BundleDir = "dist\CostFlow_bundles",
     [string]$CosPrefix = "costflow/velopack",
     [switch]$ProductOwnerGateWaiver,
     [switch]$ControlledProductRecovery,
@@ -464,7 +463,7 @@ function Invoke-ProductRecoveryBuild {
     Step "3/4" "Build and certificate-store-sign Full Setup"
     python scripts\build_full_setup.py $Version `
         --velopack-setup (Join-Path $releaseDir.FullName "CostFlow-win-Setup.exe") `
-        --ca-cer $CaCerPath --bundle-dir $BundleDir --output-dir $releaseDir.FullName `
+        --ca-cer $CaCerPath --output-dir $releaseDir.FullName `
         --staging-dir $fullSetupStage --cert-thumbprint $thumbprint
     if ($LASTEXITCODE -ne 0) { throw "Full Setup build failed rc=$LASTEXITCODE" }
 
@@ -1378,11 +1377,10 @@ if ($preFullSetupSignature.Status -ne "Valid") {
     throw "appDist 主 EXE 在 Full Setup 构建前必须 Authenticode=Valid"
 }
 if ($FullSetup) {
-    Step "4/6" "Full Setup (Inno Setup + bundles ~1.4GB, ~10-15 分钟)"
+    Step "4/6" "Full Setup (Inno Setup)"
     python scripts\build_full_setup.py $Version `
         --velopack-setup (Join-Path $releaseDir "CostFlow-win-Setup.exe") `
         --ca-cer $CaCerPath `
-        --bundle-dir $BundleDir `
         --output-dir $releaseDir `
         --staging-dir $fullSetupStage `
         --pfx $PfxPath `

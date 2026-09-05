@@ -20,7 +20,6 @@ class _FakeClient:
             "env_defaults": {
                 "vision_providers": ["glm", "qwen"],
                 "chat_providers": ["deepseek", "glm"],
-                "translate_providers": ["tencent", "glm"],
             },
         }
 
@@ -47,7 +46,7 @@ def test_dialog_populates_from_config(qapp):
     assert dlg._provider_edits["vision"].text() == "qwen,glm"
     assert dlg._model_edits["vision"].text() == "qwen-vl-max"
     assert dlg._provider_edits["chat"].text() == "deepseek,glm"
-    assert dlg._provider_edits["translate"].text() == "tencent,glm"
+    assert "translate" not in dlg._provider_edits
     # key 只显打码; 未设的显「未设置」。
     assert "****1234" in dlg._key_status["glm"].text()
     assert dlg._key_status["qwen"].text() == "未设置"
@@ -91,7 +90,6 @@ def test_custom_provider_shows_up(qapp):
                 "env_defaults": {
                     "vision_providers": ["glm"],
                     "chat_providers": ["deepseek"],
-                    "translate_providers": ["tencent"],
                 },
             }
 
