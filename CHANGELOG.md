@@ -1,6 +1,8 @@
 # CostFlow_X 版本演进
 
-## Unreleased
+## 2.2.6
+
+### Unreleased follow-up fixes
 
 - Restore project-rollup rebuilding for legacy pending amounts with valid
   thousands separators, such as `4,691.63`, while preserving stored overrides
@@ -10,8 +12,6 @@
   for split editing.
 - Verify compound source Cost Codes against PostgreSQL's complete display
   value without appending the joined description list a second time.
-
-## 2.2.6
 
 ### Authoritative data lineage
 
