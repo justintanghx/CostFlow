@@ -4,6 +4,7 @@ import json
 from types import SimpleNamespace
 
 import httpx
+import pytest
 
 from costflow.services.cloud_runtime import (
     HttpCloudRuntime,
@@ -73,7 +74,8 @@ def test_worker_refuses_nonatomic_fallback_before_any_child_is_sent(qtbot):
     assert not calls and not completed
 
 
-def test_lost_batch_response_recovers_original_request_from_menu_after_reopen(qtbot, tmp_path):
+@pytest.mark.parametrize("single", [False, True])
+def test_lost_batch_response_recovers_original_request_from_menu_after_reopen(qtbot, tmp_path, single):
     from costflow.app.controllers.cloud_authority import CloudAuthorityMixin
     from costflow.services.edit_history_pending import PendingHistoryStore
     from tests.test_personal_edit_history_ui import HistoryServer, _window
@@ -81,6 +83,8 @@ def test_lost_batch_response_recovers_original_request_from_menu_after_reopen(qt
     server = HistoryServer()
     server.ensure_session_ready = lambda: SimpleNamespace(active=True)
     requests, receipts = [], set()
+    commands = _commands()[:1] if single else _commands()
+    dispatched = commands[0] if single else commands
 
     def submit(commands):
         keys = tuple(command.idempotency_key for command in commands)
@@ -88,13 +92,16 @@ def test_lost_batch_response_recovers_original_request_from_menu_after_reopen(qt
         receipts.add(keys)
         if len(requests) == 1:
             raise TimeoutError("response lost after atomic commit")
-        return (SimpleNamespace(revision="2"), SimpleNamespace(revision="2"))
+        return tuple(SimpleNamespace(revision="2") for _ in commands)
 
-    server.submit_mutations = submit
+    if single:
+        server.submit_mutation = lambda command: submit((command,))[0]
+    else:
+        server.submit_mutations = submit
     window, history = _window(qtbot, tmp_path, server)
     window._v2_undo_stack = history
-    window._v2_take_active_mutation = lambda _generation: {"command": _commands()}
-    worker = CloudMutationWorker(runtime=server, command=_commands(), generation=1,
+    window._v2_take_active_mutation = lambda _generation: {"command": dispatched}
+    worker = CloudMutationWorker(runtime=server, command=dispatched, generation=1,
         pending_store=history.store, pending_identity=("org", "alice"))
     worker.failed.connect(lambda generation, error: CloudAuthorityMixin._v2_on_authoritative_mutation_failed(
         window, generation, error))
@@ -102,7 +109,7 @@ def test_lost_batch_response_recovers_original_request_from_menu_after_reopen(qt
         worker.start()
     qtbot.waitUntil(lambda: bool(history.pending) and history.worker is None)
     pending = history.pending
-    assert pending["kind"] == "mutation_batch"
+    assert pending["kind"] == ("mutation_single" if single else "mutation_batch")
     assert window._v2_cloud_last_mutation_error == ""
     assert b"edit-0" not in PendingHistoryStore(tmp_path).path.read_bytes()
     history.reset()
@@ -111,7 +118,7 @@ def test_lost_batch_response_recovers_original_request_from_menu_after_reopen(qt
     assert reopened.history_items("undo")[0][1] == -1
     reopened.setIndex(-1)
     qtbot.waitUntil(lambda: reopened.worker is None and reopened.pending is None)
-    assert requests == [("edit-0", "edit-1"), ("edit-0", "edit-1")]
+    assert requests == [tuple(command.idempotency_key for command in commands)] * 2
     assert len(receipts) == 1 and reopened.store.read(("org", "alice")) is None
 
 
@@ -175,3 +182,65 @@ def test_confirmed_batch_resumes_queue_even_when_menu_read_fails(qtbot, tmp_path
     assert history.store.read(("org", "alice")) is None
     assert history.pending is None and history.canUndo()
     assert window.refreshes == [{"preserve_verified_surface": True}]
+
+
+def test_invalid_forward_edit_is_rejected_before_claiming_recovery_slot(tmp_path):
+    from dataclasses import replace
+
+    from costflow.services.edit_history_pending import PendingHistoryStore
+    from costflow.services.pending_edit import pending_edit_request, submit_pending_edit
+
+    store = PendingHistoryStore(tmp_path)
+    invalid = replace(_commands()[0], expected_revision="")
+    with pytest.raises(ValueError, match="expected revision"):
+        submit_pending_edit(SimpleNamespace(), pending_edit_request((invalid,)), store, ("org", "alice"))
+    assert store.read(("org", "alice")) is None
+
+
+def test_only_own_active_window_can_queue_behind_an_in_flight_edit(qtbot, tmp_path):
+    from costflow.services.pending_edit import pending_edit_request
+    from tests.test_personal_edit_history_ui import HistoryServer, _window
+
+    server = HistoryServer()
+    first_window, first = _window(qtbot, tmp_path, server)
+    _, second = _window(qtbot, tmp_path, server)
+    command = _commands()[0]
+    request = pending_edit_request((command,))
+    first.store.claim(("org", "alice"), request)
+    first_window._v2_cloud_active_mutation = {"command": command}
+    first_window._v2_cloud_mutation_worker = SimpleNamespace()
+    assert first.blocks_new_edits() is False
+    assert second.blocks_new_edits() is True
+    first.refresh()
+    qtbot.waitUntil(lambda: first.worker is None)
+    assert first.pending is None
+    first_window._v2_cloud_active_mutation = None
+    first_window._v2_cloud_mutation_worker = None
+    assert first.blocks_new_edits() is True
+    assert first.pending == request
+
+
+def test_claim_collision_retains_the_unsent_edit_in_its_window_queue(qtbot, tmp_path):
+    from costflow.app.controllers.cloud_authority import CloudAuthorityMixin
+    from costflow.services.pending_edit import (
+        PendingEditInProgress,
+        pending_edit_request,
+        submit_pending_edit,
+    )
+    from tests.test_personal_edit_history_ui import HistoryServer, _window
+
+    server = HistoryServer()
+    sent = []
+    server.submit_mutation = lambda command: sent.append(command)
+    window, history = _window(qtbot, tmp_path, server)
+    window._v2_undo_stack = history
+    first, second = _commands()
+    entry = {"command": second, "context": {}}
+    window._v2_take_active_mutation = lambda generation: entry
+    history.store.claim(("org", "alice"), pending_edit_request((first,)))
+    with pytest.raises(PendingEditInProgress) as caught:
+        submit_pending_edit(server, pending_edit_request((second,)), history.store, ("org", "alice"))
+    CloudAuthorityMixin._v2_on_authoritative_mutation_failed(window, 1, caught.value)
+    assert not sent
+    assert window._v2_cloud_mutation_queue == [entry]
+    assert history.pending == pending_edit_request((first,))

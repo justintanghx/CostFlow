@@ -1992,9 +1992,11 @@ class HttpCloudRuntime:
         return activated
 
     def submit_mutation(self, command: MutationCommand) -> MutationResult:
-        self.ensure_session_ready()
+        ready = self.ensure_session_ready()
         _validate_mutation(command)
         result = self._adapter.submit_mutation(command)
+        if self.ensure_session_ready().user_id != ready.user_id:
+            raise CloudRuntimeAuthError("account changed while submitting the edit")
         _validate_mutation_result(result)
         self._mark_all_scopes_invalidated()
         return result

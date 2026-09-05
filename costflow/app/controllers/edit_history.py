@@ -10,6 +10,7 @@ from PyQt6.QtWidgets import QApplication, QLineEdit, QMessageBox, QPlainTextEdit
 
 from costflow.services.edit_history_pending import PendingHistoryStore
 from costflow.services.i18n import current_language, t
+from costflow.services.pending_edit import FORWARD_EDIT_KINDS, pending_edit_request
 from costflow.workers.edit_history_worker import EditHistoryWorker
 
 
@@ -77,6 +78,9 @@ class PersonalEditHistory(QObject):
             self._hint(t("undo_history.load_failed"))
             return True
         if pending is not None:
+            if self._owns_active_forward_edit(pending):
+                self.pending = None
+                return False
             self.pending = pending
             self._hint(t("undo_history.resolve_pending"))
             self.request_refresh()
@@ -85,6 +89,16 @@ class PersonalEditHistory(QObject):
             self.pending = None
             self.request_refresh()
         return bool(self.pending)
+
+    def _owns_active_forward_edit(self, pending):
+        """Only this window may queue behind its own still-running request."""
+        state = self.window.__dict__
+        active = state.get("_v2_cloud_active_mutation") or {}
+        command = active.get("command")
+        if command is None or state.get("_v2_cloud_mutation_worker") is None:
+            return False
+        commands = tuple(command) if isinstance(command, (tuple, list)) else (command,)
+        return pending == pending_edit_request(commands)
 
     def refresh(self):
         scope = self._scope()
@@ -116,6 +130,8 @@ class PersonalEditHistory(QObject):
                 if worker.result.get("history") is not None:
                     self.history = worker.result["history"]
                 self.pending = worker.result.get("pending")
+                if self.pending and self._owns_active_forward_edit(self.pending):
+                    self.pending = None
                 if self.pending:
                     self._hint(t("undo_history.resolve_pending"))
                 if moving and worker.result.get("applied", True):
@@ -154,7 +170,7 @@ class PersonalEditHistory(QObject):
                     # Definitive rejection leaves the cursor untouched. A lost
                     # response retains the original request for an exact retry.
                     self._show_error(worker.error)
-                    if (self.pending and self.pending.get("kind") == "mutation_batch"
+                    if (self.pending and self.pending.get("kind") in FORWARD_EDIT_KINDS
                             and getattr(worker.error, "status_code", None) in {400, 403, 404, 405, 409, 410, 413, 422}):
                         resume = getattr(self.window, "_v2_start_next_authoritative_mutation", None)
                         if callable(resume):
@@ -188,8 +204,8 @@ class PersonalEditHistory(QObject):
                     "undo_history.conflict" if code.startswith("edit_history_") or code == "revision_conflict"
                     or status in {400, 403, 405, 409, 413, 422}
                     else "undo_history.retry_required")
-        if self.pending and self.pending.get("kind") == "mutation_batch" and status in {400, 403, 404, 405, 409, 410, 413, 422}:
-            message = t("undo_history.batch_rejected")
+        if self.pending and self.pending.get("kind") in FORWARD_EDIT_KINDS and status in {400, 403, 404, 405, 409, 410, 413, 422}:
+            message = t("undo_history.edit_rejected")
         self._hint(message)
         QMessageBox.warning(self.window, t("undo_history.title"), message)
         self.request_refresh()
@@ -248,7 +264,7 @@ class PersonalEditHistory(QObject):
         if self._scope() is None:
             return None
         if self.pending:
-            label = "undo_history.retry_batch" if self.pending.get("kind") == "mutation_batch" else "undo_history.retry"
+            label = "undo_history.retry_edit" if self.pending.get("kind") in FORWARD_EDIT_KINDS else "undo_history.retry"
             return [(t(label), -1)] if self.pending.get("direction", "undo") == direction else []
         if self.identity != self._scope():
             return [(t("undo_history.load"), -2)] if direction == "undo" else []
@@ -296,10 +312,10 @@ class PersonalEditHistory(QObject):
         scope, runtime = self.identity, self.window.__dict__["_v2_cloud_runtime"]
 
         def move():
-            if request.get("kind") == "mutation_batch":
-                from costflow.services.pending_edit import batch_commands, submit_pending_batch
+            if request.get("kind") in FORWARD_EDIT_KINDS:
+                from costflow.services.pending_edit import edit_commands, submit_pending_edit
 
-                results = submit_pending_batch(runtime, request, self.store, scope[:2])
+                results = submit_pending_edit(runtime, request, self.store, scope[:2])
                 # A separate menu read cannot turn a confirmed business commit
                 # back into an unknown edit or strand later queued commands.
                 try:
@@ -307,7 +323,7 @@ class PersonalEditHistory(QObject):
                 except Exception as exc:
                     loaded, error = None, exc
                 return {"history": loaded, "history_error": error, "pending": self.store.read(scope[:2]),
-                        "confirmed_commands": batch_commands(request), "confirmed_results": results}
+                        "confirmed_commands": edit_commands(request), "confirmed_results": results}
             claimed = self.store.claim(scope[:2], request)
             if claimed != request:
                 return {"history": runtime.get_edit_history(), "pending": claimed, "applied": False}

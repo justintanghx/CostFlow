@@ -401,22 +401,18 @@ class CloudMutationWorker(QThread):
                     entity_id=str(getattr(command, "entity_id", "") or ""),
                     field=str(getattr(command, "field_key", "") or ""),
                 )
-            if len(commands) == 1:
+            if commands and self._pending_store is not None:
+                from costflow.services.pending_edit import pending_edit_request, submit_pending_edit
+
+                results = list(submit_pending_edit(self._runtime, pending_edit_request(commands),
+                                                    self._pending_store, self._pending_identity))
+            elif len(commands) == 1:
                 results = [self._runtime.submit_mutation(commands[0])]
             elif commands:
                 submit_batch = getattr(self._runtime, "submit_mutations", None)
                 if not callable(submit_batch):
                     raise RuntimeError("atomic cloud edits are unavailable; no edits were submitted")
-                if self._pending_store is not None:
-                    from costflow.services.pending_edit import (
-                        pending_batch_request,
-                        submit_pending_batch,
-                    )
-
-                    results = list(submit_pending_batch(self._runtime, pending_batch_request(commands),
-                                                       self._pending_store, self._pending_identity))
-                else:
-                    results = list(submit_batch(commands))
+                results = list(submit_batch(commands))
             else:
                 raise ValueError("no cloud edits were selected")
             result = results[0] if len(results) == 1 else tuple(results)

@@ -26,6 +26,22 @@ The primary checkout and its untracked files remain untouched.
 - [ ] F: focused real integration terminals, documentation regeneration once,
   retained final candidate gate, review, commit/push and release handoff.
 
+### Single-edit response recovery
+
+Single-cell edits now reserve the same encrypted pending slot as batches and
+history moves. A retry preserves both the original API route and idempotency
+key; it does not convert a single request into a batch. Local input validation
+and unavailable-method checks happen before claiming the slot. The HTTP runtime
+also rejects an acknowledgment if its authenticated account changed in flight.
+
+This window may continue queuing behind its own active request. Other windows
+must resolve that shared request first. If two windows race before either worker
+claims the slot, the losing window retains its never-sent edit in its queue.
+Successful recovery advances applicable queued revisions and refreshes the
+original scoped dialog when it is still open. Twenty-three focused Qt/worker/
+HTTP checks passed, including single/batch lost replies, restart retry, account
+boundaries, own-window queuing, claim collision and preflight no-write behavior.
+
 ### Contract history and review corrections after 8d19f409
 
 Contract headers, split lines and per-flow-split contract assignments now use
