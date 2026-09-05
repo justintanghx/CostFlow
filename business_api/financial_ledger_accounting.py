@@ -70,18 +70,69 @@ async def read_ledger(cur, project_id, *, org_id="local"):
     return dict(await cur.fetchone() or {})
 
 
+async def lock_accounting_mutation_scope(cur, body, user):
+    """Lock shared projects before child revisions/rows for manual and batch edits."""
+    from .postgres_mutations import _cell_state_identity, _descriptor_field_key, _require_project
+
+    if body.entity_type not in {"financial_ledger", "off_process_cost", "off_process_payment", "cell_state"}:
+        return
+
+    async def projects():
+        if body.entity_type == "off_process_cost":
+            await cur.execute(
+                "select project_id from cloud_off_process_cost where org_id=%s and id=%s",
+                (user.org_id, body.entity_id),
+            )
+            result = {str(row["project_id"]) for row in await cur.fetchall()}
+            if body.payload.get("project_id"):
+                result.add(str(body.payload["project_id"]))
+            if _descriptor_field_key(body) == "project_id" and body.payload.get("new_value"):
+                result.add(str(body.payload["new_value"]))
+            return result
+        if body.entity_type == "off_process_payment":
+            if body.operation == "upsert":
+                await cur.execute(
+                    "select project_id from cloud_off_process_cost where org_id=%s and off_process_cost_id=%s",
+                    (user.org_id, body.payload.get("off_process_cost_id")),
+                )
+            else:
+                await cur.execute(
+                    """select parent.project_id from cloud_off_process_payments payment
+                    join cloud_off_process_cost parent on parent.org_id=payment.org_id
+                      and parent.off_process_cost_id=payment.off_process_cost_id
+                    where payment.org_id=%s and payment.payment_id=%s""",
+                    (user.org_id, body.entity_id),
+                )
+            return {str(row["project_id"]) for row in await cur.fetchall()}
+        if body.entity_type == "cell_state":
+            record_id, _ = _cell_state_identity(body)
+            await cur.execute(
+                """select distinct recognized_project_id as project_id from business_flow_projection_leaf_rows
+                where org_id=%s and record_id=%s and is_leaf""", (user.org_id, record_id),
+            )
+            return {str(row["project_id"]) for row in await cur.fetchall() if row["project_id"]}
+        return {str(body.payload.get("project_id") or body.entity_id or "")}
+
+    scope = await projects()
+    for project_id in sorted(scope):
+        await _require_project(cur, project_id, user)
+    if await projects() != scope:
+        raise MutationRejected(409, "project_scope_changed", "project changed; refresh and retry")
+
+
 async def _context(cur, request, user, *, committing):
     from .postgres_mutations import _require_project
 
     project_id = str(request.get("project_id") or "").strip()
     if user.org_id != "local":
         raise MutationRejected(403, "ledger_org_denied", "organization is unavailable")
-    await _require_project(cur, project_id, user)
     if committing:
         # Rare bulk accounting must see one stable source generation, including
         # absence checks. Readers remain unblocked; concurrent source writers
         # retry on the short lock deadline rather than racing phantom flows.
         await cur.execute("set local lock_timeout='2s'")
+    await _require_project(cur, project_id, user)
+    if committing:
         await cur.execute(
             "lock table business_flow_projection_leaf_rows,business_vendor_resolution_rows,"
             "cell_state,cloud_cost_code_dict,source_transactions in share row exclusive mode"
@@ -147,7 +198,10 @@ async def _context(cur, request, user, *, committing):
         cost.off_process_cost_id,cost.amount,cost.cost_code,cost.payee,cost.pay_date,
         cost.cost_item,cost.cost_desc,cost.vendor_id,
         payment.revision as current_payment_revision,payment.is_deleted as payment_deleted,
-        payment.amount as payment_amount,payment.paid_at
+        payment.amount as payment_amount,payment.paid_at,
+        exists(select 1 from cloud_off_process_payments extra
+          where extra.org_id=cost.org_id and extra.off_process_cost_id=cost.off_process_cost_id
+            and extra.payment_id<>link.payment_id and coalesce(extra.is_deleted,0)=0) as extra_payment
         from business_financial_ledger_links link
         left join cloud_off_process_cost cost on cost.org_id=link.org_id and cost.id=link.cost_id
         left join cloud_off_process_payments payment on payment.org_id=link.org_id and payment.payment_id=link.payment_id
@@ -179,7 +233,8 @@ async def _context(cur, request, user, *, committing):
 
 def _protected(link):
     return bool(link and (
-        link.get("current_cost_revision") != link.get("applied_cost_revision")
+        link.get("extra_payment")
+        or link.get("current_cost_revision") != link.get("applied_cost_revision")
         or link.get("current_payment_revision") != link.get("applied_payment_revision")
         or (link.get("cost_deleted") and not link.get("retired"))
         or (link.get("payment_deleted") and not link.get("retired"))
@@ -288,7 +343,7 @@ async def prepare_accounting(cur, request, user: UserContext, *, committing=Fals
             if flag["current_revision"] != flag["applied_revision"]:
                 warnings.append({"record_id": record_id, "reason": "manual_dynamic_flag_preserved"})
             else:
-                changes.append({"kind": "restore_flag", "record_id": record_id})
+                warnings.append({"record_id": record_id, "reason": "missing_payment_inclusion_preserved"})
     changes = list({_json(change): change for change in changes}.values())
     revision = int(context["ledger"].get("revision") or 0)
     normalized_request = {**request, "base_ledger_revision": revision,
@@ -303,7 +358,7 @@ async def prepare_accounting(cur, request, user: UserContext, *, committing=Fals
         f"项目 {request['project_id']} · {'完整导入' if request.get('mode') == 'complete' else '部分导入'}\n"
         f"有效流水 {len(effective_lines)} 行\n"
         f"新增或更新无流程成本 {counts['cost']} 行；撤回旧自动成本 {counts['retire_cost']} 行\n"
-        f"恢复计入动态 {counts['include_flow']} 条流程；恢复旧动态设置 {counts['restore_flag']} 条\n"
+        f"恢复计入动态 {counts['include_flow']} 条流程\n"
         f"金额不一致 {sum(item.status == MISMATCH for item in results)} 组\n"
         f"保留人工操作或未识别科目提醒 {len(warnings)} 条；待处理 {len(blocked)} 项"
     )
@@ -313,7 +368,7 @@ async def prepare_accounting(cur, request, user: UserContext, *, committing=Fals
             f"Project {request['project_id']} · {request.get('mode')} import\n"
             f"Effective ledger rows: {len(effective_lines)}\n"
             f"Create/update off-process costs: {counts['cost']}; retire old automatic costs: {counts['retire_cost']}\n"
-            f"Include previously excluded flows: {counts['include_flow']}; restore old inclusion: {counts['restore_flag']}\n"
+            f"Include previously excluded flows: {counts['include_flow']}\n"
             f"Amount differences: {sum(item.status == MISMATCH for item in results)}\n"
             f"Preserved edits/unrecognized codes: {len(warnings)}; review required: {len(blocked)}"
         )
@@ -326,6 +381,7 @@ async def prepare_accounting(cur, request, user: UserContext, *, committing=Fals
         "manual_cost_would_double_count": ("已有人工修改成本与真实流程重复，请先核对并处理无流程成本", "An edited off-process cost overlaps a real flow; resolve that cost first"),
         "cost_code_unrecognized": ("科目代码未识别，保留原文，可在无流程成本中下拉修改", "Cost code unrecognized; raw text retained for correction in off-process costs"),
         "manual_dynamic_flag_preserved": ("保留用户修改的计入动态设置", "Preserving the user's inclusion setting"),
+        "missing_payment_inclusion_preserved": ("新台账缺少对应付款，保留之前的计入动态设置，请核对", "Payment absent from the new ledger; keeping the previous inclusion setting for review"),
     }
     source_lines = {line.line_id: line for line in (*previous, *incoming)}
     for issue in [*blocked, *warnings]:
@@ -479,44 +535,26 @@ async def _apply_flag(cur, parent, user, change, previous):
         "record_id": record_id, "column": "include_in_dynamic", "new_value": "yes",
         "project_id": parent.payload["project_id"], "project_ids": [parent.payload["project_id"]],
     })
-    if change["kind"] == "include_flow":
-        before = previous["before_state"] if previous and not previous["retired"] else {
-            "exists": bool(current), **{key: current.get(key) for key in ("value", "source", "is_user_modified", "is_deleted")},
-        }
-        await apply_cell_state_mutation(cur, body, user, provenance="financial_ledger")
-        await cur.execute(
-            """select revision from cell_state
-            where org_id=%s and record_id=%s and "column"='include_in_dynamic'""",
-            (user.org_id, record_id),
-        )
-        revision = (await cur.fetchone())["revision"]
-        await cur.execute(
-            """insert into business_financial_ledger_flags(
-              org_id,project_id,record_id,source_key,record_key,before_state,applied_revision)
-            values(%s,%s,%s,%s,%s,%s,%s)
-            on conflict(org_id,project_id,record_id) do update set
-              before_state=excluded.before_state,applied_revision=excluded.applied_revision,
-              retired=false,preservation_reason=''""",
-            (user.org_id, parent.payload["project_id"], record_id, change["source_key"],
-             change["record_key"], Jsonb(before), revision),
-        )
-    else:
-        before = previous["before_state"]
-        deleted = not before.get("exists") or bool(before.get("is_deleted"))
-        await cur.execute(
-            """update cell_state set value=%s,source=%s,is_user_modified=%s,
-              is_deleted=%s,deleted_at=case when %s then now() else null end,
-              revision=revision+1,updated_at=extract(epoch from now())
-            where org_id=%s and record_id=%s and "column"='include_in_dynamic' returning revision""",
-            (before.get("value") or "", before.get("source") or "financial_ledger",
-             int(before.get("is_user_modified") or 0), int(deleted), deleted, user.org_id, record_id),
-        )
-        revision = (await cur.fetchone())["revision"]
-        await cur.execute(
-            """update business_financial_ledger_flags set retired=true,applied_revision=%s
-            where org_id=%s and project_id=%s and record_id=%s""",
-            (revision, user.org_id, parent.payload["project_id"], record_id),
-        )
+    before = previous["before_state"] if previous and not previous["retired"] else {
+        "exists": bool(current), **{key: current.get(key) for key in ("value", "source", "is_user_modified", "is_deleted")},
+    }
+    await apply_cell_state_mutation(cur, body, user, provenance="financial_ledger")
+    await cur.execute(
+        """select revision from cell_state
+        where org_id=%s and record_id=%s and "column"='include_in_dynamic'""",
+        (user.org_id, record_id),
+    )
+    revision = (await cur.fetchone())["revision"]
+    await cur.execute(
+        """insert into business_financial_ledger_flags(
+          org_id,project_id,record_id,source_key,record_key,before_state,applied_revision)
+        values(%s,%s,%s,%s,%s,%s,%s)
+        on conflict(org_id,project_id,record_id) do update set
+          before_state=excluded.before_state,applied_revision=excluded.applied_revision,
+          retired=false,preservation_reason=''""",
+        (user.org_id, parent.payload["project_id"], record_id, change["source_key"],
+         change["record_key"], Jsonb(before), revision),
+    )
     await cur.execute(
         "select * from cell_state where org_id=%s and record_id=%s and \"column\"='include_in_dynamic'",
         (user.org_id, record_id),

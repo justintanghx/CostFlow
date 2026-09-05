@@ -234,3 +234,29 @@ shared supplier/fee/payment convergence, release migration readback wiring and
 the final retained gate. User history, persisted lightweight read publication
 and the other outstanding A–F items remain open; this checkpoint is not a
 release or a claim that the approved plan is complete.
+
+### Review corrections after 89dd4312
+
+The fixed checkpoint was reviewed independently along the required Standards
+and Spec axes. Withdrawn hypotheses are not findings.
+
+**Spec:** three confirmed findings are corrected. A complete import missing a
+previously enabled flow now keeps that inclusion and adds a review warning;
+the automatic restoration branch is deleted. An additional active payment
+created manually under an automatic cost now protects the parent and all its
+payment contributions. A foreign-project flow number with a different or
+ambiguous recipient now requires review instead of creating a cost.
+
+**Standards:** accounting previously locked project → cost, while ordinary
+editing locked revision → cost → project. The shared mutation entry now locks
+the authoritative project scope before child revisions and rows for ledger,
+off-process and flow-cell mutations, rechecking project identity after locking.
+This preserves the existing row validation and optimistic revision checks.
+
+Verification: 19 focused local ledger tests passed. The two existing real
+PostgreSQL paths were extended and passed, including retention of a missing
+payment's inclusion and an extra manual payment. A third deterministic,
+two-request PostgreSQL test observes the actual blocking lock, releases the
+ledger transaction, checks the manual edit receives a revision conflict, then
+verifies its retry and ledger idempotent replay each apply once. Ruff passed.
+These are focused checks, not the final product gate or deployment acceptance.

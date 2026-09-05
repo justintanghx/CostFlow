@@ -1036,6 +1036,9 @@ class PostgresBusinessRepository:
                 if existing is not None:
                     _assert_idempotent_replay_matches(existing, body, user=user)
                     return await self._mutation_response_from_row(cur, existing)
+                from .financial_ledger_accounting import lock_accounting_mutation_scope
+
+                await lock_accounting_mutation_scope(cur, body, user)
                 initial_primary_revision = 0
                 if str(body.revision_scope or "row").strip() == "row":
                     initial_primary_revision = _authoritative_row_revision(

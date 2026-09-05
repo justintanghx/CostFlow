@@ -104,6 +104,19 @@ def test_ramp_duplicate_claims_are_not_dropped_or_counted_twice():
     assert {identity for item in results for identity in item.line_ids} == {"one", "two"}
 
 
+def test_foreign_flow_requires_a_unique_recipient_identity():
+    groups = group_flow_leaves([_leaf("foreign", project="p2", payee="Bob")])
+    result = compare_ledger([_line("payment", payee="Alice")], groups,
+                            project_id="p1", complete=True)[0]
+    assert result.status == PENDING
+    assert result.reason == "recipient_or_source_ambiguous"
+    assert not result.group_ids
+    matched = compare_ledger([_line("payment", payee="Bob")], groups,
+                             project_id="p1", complete=True)[0]
+    assert matched.status == OTHER_PROJECT
+    assert matched.project_names == ("p2",)
+
+
 def test_ramp_fuzzy_candidate_requires_confirmation_and_revalidates_identity():
     groups = group_flow_leaves([_leaf("r1", number="", source="ramp", payee="ABC Plumbing Inc")])
     line = _line("one", kind="Ramp - Pending", number="", payee="ABC Plumbng")

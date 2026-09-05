@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from dataclasses import asdict
 from decimal import Decimal
@@ -12,7 +13,7 @@ from business_api.impact import ImpactGraph
 from business_api.models import MutationDryRunRequest, UserContext
 from business_api.postgres_repository import PostgresBusinessRepository
 from business_api.project_rollup_jobs import _load_p1_project_financial_facts
-from business_api.repository import MutationRejected
+from business_api.repository import MutationRejected, RevisionConflict
 from costflow.services.financial_ledger import (
     EXCLUDED,
     MATCHED,
@@ -20,6 +21,7 @@ from costflow.services.financial_ledger import (
     RULE_VERSION,
     PaymentLine,
 )
+from costflow.services.off_process_cost import payment_id_for
 from tests.test_business_api_postgres_roundtrip import _run_async
 from tests.test_business_api_postgres_roundtrip import postgres_dsn as _postgres_dsn
 
@@ -32,6 +34,105 @@ def test_ledger_atomic_cost_refund_replay_and_manual_delete_preservation(postgre
 
 def test_ledger_matches_recipients_enables_excluded_and_partial_keeps_old_lines(postgres_dsn):
     _run_async(_flow_accounting(postgres_dsn))
+
+
+def test_accounting_and_manual_edit_share_project_first_lock_order(postgres_dsn, monkeypatch):
+    _run_async(_concurrent_accounting(postgres_dsn, monkeypatch))
+
+
+async def _concurrent_accounting(dsn, monkeypatch):
+    from business_api import financial_ledger_accounting as accounting
+
+    repository = PostgresBusinessRepository(dsn)
+    user = UserContext(user_id="ledger-editor", role="super_admin", project_ids=["project-1"])
+    line = PaymentLine(str(uuid.uuid4()), "Payments", 3, "-100",
+                       payee="Recipient", payment_date="2026-08-31")
+    request = {"project_id": "project-1", "rule_version": RULE_VERSION,
+               "mode": "complete", "lines": [asdict(line)]}
+
+    async def commit(body):
+        return await repository.commit_mutation(
+            body, user=user, impact=ImpactGraph().resolve(body.operation, body.entity_type),
+            operation_id="concurrent-accounting", diagnostics_id="ledger-test",
+        )
+
+    async def command(payload):
+        preview = await repository.preview_financial_ledger(payload, user=user)
+        assert not preview["blocked"]
+        return MutationDryRunRequest(
+            operation="upsert", entity_type="financial_ledger", entity_id="project-1",
+            base_revision=preview["revision"], client_mutation_id=uuid.uuid4().hex,
+            payload={**preview["request"], "preview_hash": preview["preview_hash"]},
+        )
+
+    await commit(await command(request))
+    observer = await repository._pool.acquire()
+    async with observer:
+        async with observer.cursor() as cur:
+            await cur.execute("select cost_id from business_financial_ledger_links where line_id=%s", (line.line_id,))
+            cost_id = (await cur.fetchone())["cost_id"]
+    update = await command({
+        **request, "lines": [{**asdict(line), "raw_amount": "-120"}],
+        "prior_links": {line.line_id: line.line_id},
+    })
+    manual = MutationDryRunRequest(
+        operation="upsert", entity_type="off_process_cost", entity_id=cost_id,
+        base_revision=1, field_key="amount", client_mutation_id=uuid.uuid4().hex,
+        payload={"project_id": "project-1", "field_key": "amount", "new_value": "150"},
+    )
+    batch_ready, release_batch, manual_ready = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    apply_cost, lock_scope = accounting._apply_cost, accounting.lock_accounting_mutation_scope
+    pids = {}
+
+    async def pause_batch(cur, *args, **kwargs):
+        batch_ready.set()
+        await asyncio.wait_for(release_batch.wait(), timeout=5)
+        return await apply_cost(cur, *args, **kwargs)
+
+    async def observe_manual(cur, body, user):
+        if body.entity_type == "off_process_cost":
+            await cur.execute("select pg_backend_pid() as pid")
+            pids["manual"] = (await cur.fetchone())["pid"]
+            manual_ready.set()
+        return await lock_scope(cur, body, user)
+
+    monkeypatch.setattr(accounting, "_apply_cost", pause_batch)
+    monkeypatch.setattr(accounting, "lock_accounting_mutation_scope", observe_manual)
+    batch_task = asyncio.create_task(commit(update))
+    manual_task = None
+    try:
+        await asyncio.wait_for(batch_ready.wait(), timeout=5)
+        manual_task = asyncio.create_task(commit(manual))
+        await asyncio.wait_for(manual_ready.wait(), timeout=5)
+        # Observe a real PostgreSQL wait, not a guessed scheduling delay.
+        observer = await repository._pool.acquire()
+        async with observer:
+            async with observer.cursor() as cur:
+                async with asyncio.timeout(5):
+                    while True:
+                        await cur.execute("select cardinality(pg_blocking_pids(%s)) as waiting", (pids["manual"],))
+                        if (await cur.fetchone())["waiting"]:
+                            break
+                        await asyncio.sleep(0.01)
+        release_batch.set()
+        batch_result = await asyncio.wait_for(batch_task, timeout=5)
+        with pytest.raises(RevisionConflict):
+            await asyncio.wait_for(manual_task, timeout=5)
+        assert await commit(update) == batch_result
+        retried = manual.model_copy(update={"base_revision": 2, "client_mutation_id": uuid.uuid4().hex})
+        assert (await commit(retried)).revision == 3
+        observer = await repository._pool.acquire()
+        async with observer:
+            async with observer.cursor() as cur:
+                await cur.execute("select amount,revision from cloud_off_process_cost where id=%s", (cost_id,))
+                assert dict(await cur.fetchone()) == {"amount": "150", "revision": 3}
+    finally:
+        release_batch.set()
+        for task in (batch_task, manual_task):
+            if task is not None and not task.done():
+                task.cancel()
+        await asyncio.gather(*(task for task in (batch_task, manual_task) if task is not None),
+                             return_exceptions=True)
 
 
 async def _flow_accounting(dsn):
@@ -128,6 +229,23 @@ async def _flow_accounting(dsn):
             await cur.execute("select count(*) as count from business_change_events where operation_id='stale-preview'")
             assert (await cur.fetchone())["count"] == 0
 
+    # A complete replacement without Gamma is a missing payment, not authority
+    # to revert an already accepted inclusion decision.
+    preview, third = await publish({
+        **request, "lines": [asdict(line) for line in lines[:2]],
+        "prior_links": {line.line_id: line.line_id for line in lines[:2]},
+    })
+    assert not third.queued_jobs
+    assert any(item["reason"] == "missing_payment_inclusion_preserved"
+               for item in preview["warnings"])
+    conn = await repository._pool.acquire()
+    async with conn:
+        async with conn.cursor() as cur:
+            await cur.execute("select value,revision from cell_state where record_id=3")
+            assert dict(await cur.fetchone()) == {"value": "yes", "revision": 2}
+            await cur.execute("select retired from business_financial_ledger_flags where record_id=3")
+            assert not (await cur.fetchone())["retired"]
+
 
 async def _accounting_roundtrip(dsn):
     repository = PostgresBusinessRepository(dsn)
@@ -203,3 +321,35 @@ async def _accounting_roundtrip(dsn):
             facts, _, _, _ = await _load_p1_project_financial_facts(cur, ("ledger-project",))
             assert (facts["ledger-project"].incurred, facts["ledger-project"].paid,
                     facts["ledger-project"].dynamic) == (Decimal("-20"),) * 3
+            await cur.execute(
+                """select cost.off_process_cost_id,cost.id from cloud_off_process_cost cost
+                join business_financial_ledger_links link on link.cost_id=cost.id
+                where link.line_id=%s""", (lines[1].line_id,),
+            )
+            refund_cost = dict(await cur.fetchone())
+    # A user-created payment is not represented by either of the automatic
+    # link's revision tokens. It must still protect the entire parent object.
+    payment_key = uuid.uuid4().hex
+    payment_id = payment_id_for(refund_cost["off_process_cost_id"], payment_key)
+    await commit(MutationDryRunRequest(
+        operation="upsert", entity_type="off_process_payment", entity_id=payment_id,
+        base_revision=0, client_mutation_id=payment_key,
+        payload={"off_process_cost_id": str(refund_cost["off_process_cost_id"]),
+                 "amount": "7", "paid_at": "2026-09-01", "idempotency_key": payment_key},
+    ))
+    _, fourth = await publish({
+        **request, "lines": [asdict(lines[0])],
+        "prior_links": {lines[0].line_id: lines[0].line_id},
+    })
+    assert any(item.get("line_id") == lines[1].line_id and item["reason"] == "manual_change_preserved"
+               for item in fourth.authoritative["import_context"]["warnings"])
+    conn = await repository._pool.acquire()
+    async with conn:
+        async with conn.cursor() as cur:
+            await cur.execute("select is_deleted from cloud_off_process_cost where id=%s", (refund_cost["id"],))
+            assert (await cur.fetchone())["is_deleted"] == 0
+            await cur.execute("select is_deleted from cloud_off_process_payments where payment_id=%s", (payment_id,))
+            assert (await cur.fetchone())["is_deleted"] == 0
+            facts, _, _, _ = await _load_p1_project_financial_facts(cur, ("ledger-project",))
+            assert facts["ledger-project"].incurred == Decimal("-20")
+            assert facts["ledger-project"].paid == Decimal("-13")

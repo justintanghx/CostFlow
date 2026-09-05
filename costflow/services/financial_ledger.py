@@ -321,8 +321,13 @@ def compare_ledger(lines, groups, *, project_id, complete, aliases=None, decisio
         elif any(not group.project_id for group in candidates):
             results.append(replace(base, status=PENDING, reason="project_assignment_unknown"))
         elif candidates:
-            results.append(replace(base, status=OTHER_PROJECT,
-                                   project_names=tuple(sorted({group.project_name for group in candidates}))))
+            foreign = [group for group in candidates if normalize_payee(first.payee)
+                       and recipient_key(group.payee, group.vendor_id, aliases) == key[2]]
+            if len(foreign) == 1:
+                results.append(_compare_group(members, foreign[0], project_id))
+            else:
+                results.append(replace(base, candidate_ids=tuple(group.group_id for group in candidates),
+                                       reason="recipient_or_source_ambiguous"))
         else:
             results.append(replace(base, status=UNKNOWN_FLOW))
     claims = Counter(group_id for item in results for group_id in item.group_ids)
