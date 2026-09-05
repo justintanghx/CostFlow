@@ -72,6 +72,7 @@ from costflow.constants import (
     SAVE_MODE_COST_CODE,
     SAVE_MODE_DIRECT,
     SAVE_MODE_FLAT,
+    SAVE_MODE_SUPPLIER,
     SOURCE_LABELS,
     SOURCE_PAYMENT_LARK,
     SOURCE_RAMP,
@@ -2237,7 +2238,7 @@ class MainWindow(
             self._v2_dyn_grid.cellEdited.connect(self._v2_on_cell_edited)
             self._v2_dyn_grid.zoomChanged.connect(self._v2_on_zoom_changed)  # 状态栏缩放 % 同步
             self._v2_dyn_grid.rowClicked.connect(self._v2_on_row_clicked)
-            self._v2_dyn_grid.rowDoubleClicked.connect(self._v2_on_row_double_clicked)
+            self._v2_dyn_grid.rowDoubleClicked.connect(lambda row_id, key, g=self._v2_dyn_grid: self._v2_on_row_double_clicked(row_id, key, grid=g))
             self._v2_dyn_grid.contextRequest.connect(self._v2_grid_context_stub)
             # Phase 8.2 — Excel-like header menu on section click.
             self._v2_dyn_grid.headerMenuRequested.connect(self._v2_show_grid_header_menu)
@@ -2442,6 +2443,7 @@ class MainWindow(
         self.cmb_save_mode.addItem(_ui_t("download.layout.by_lark_flow"), SAVE_MODE_DIRECT)
         self.cmb_save_mode.addItem(_ui_t("download.layout.by_cost_code_then_lark_flow"), SAVE_MODE_COST_CODE)
         self.cmb_save_mode.addItem(_ui_t("download.layout.flat"), SAVE_MODE_FLAT)
+        self.cmb_save_mode.addItem(_ui_t("download.layout.by_supplier"), SAVE_MODE_SUPPLIER)
         self.chk_show_browser = QCheckBox(_ui_t("download.browser.show"))
         self.btn_start = QPushButton(_ui_t("download.filtered.start"))
         self.btn_pause = QPushButton(_ui_t("download.pause"))
@@ -3271,15 +3273,15 @@ class MainWindow(
     def _v2_on_row_clicked(self, row_id, col_key):
         return
 
-    def _v2_on_row_double_clicked(self, row_id, col_key):
-        """Placeholder double-click handler (Batch B will wire this up
-        properly through the toolbar + context-menu dispatch)."""
+    def _v2_on_row_double_clicked(self, row_id, col_key, *, grid=None):
+        """Open cached links from the grid that received the user gesture."""
+        target_grid = grid if grid is not None else self._v2_dyn_grid
         if (
             str(row_id or "").startswith("offproc-")
             and row_id != "offproc-"
             and col_key == "op_paid_amount"
         ):
-            self._v2_show_off_process_payment_details(self._v2_dyn_grid, row_id)
+            self._v2_show_off_process_payment_details(target_grid, row_id)
             return
         if str(row_id or "").startswith("summary-"):
             if col_key == "summary_project_name":
@@ -3288,12 +3290,12 @@ class MainWindow(
         # owner 2026-06-27: 科目视角双击「合同范围」(subject_contract_names, 只读列) → 打开该合同**预览链接**。
         # 不给「归属合同」(attributed_contract, 可编辑下拉)加双击分支, 保留其编辑行为。
         if col_key == "subject_contract_names":
-            self._v2_open_contract_links(self._v2_dyn_grid, row_id, col_key, "preview_url")
+            self._v2_open_contract_links(target_grid, row_id, col_key, "preview_url")
             return
-        if col_key not in {"attachment", "request_no"}:
+        if col_key not in {"attachment", "request_no", "flow_url"}:
             return
         if self._v2_cloud_authority_active():
-            values = self._v2_grid_row_values_for_context(row_id)
+            values = self._v2_grid_row_values_for_context(row_id, grid=target_grid)
             if not values:
                 QMessageBox.information(
                     self,
@@ -3303,9 +3305,9 @@ class MainWindow(
                 return
             authoritative_row = dict(values)
             authoritative_row["url"] = str(
-                values.get("url")
+                values.get("flow_url")
+                or values.get("url")
                 or values.get("link")
-                or values.get("flow_url")
                 or values.get("attachment")
                 or ""
             )
@@ -4318,7 +4320,7 @@ class MainWindow(
         except Exception:
             pass
         try:
-            grid.rowDoubleClicked.connect(self._v2_on_row_double_clicked)
+            grid.rowDoubleClicked.connect(lambda row_id, key, g=grid: self._v2_on_row_double_clicked(row_id, key, grid=g))
         except Exception:
             pass
 

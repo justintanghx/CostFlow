@@ -5,6 +5,7 @@ are side-effect free and Qt-free, so they can be unit tested directly and reused
 by both the monolith and ``costflow`` modules.
 """
 
+import hashlib
 import os
 import re
 from datetime import datetime
@@ -17,6 +18,7 @@ from costflow.constants import (
     LARK_STATUSES,
     SAVE_MODE_COST_CODE,
     SAVE_MODE_FLAT,
+    SAVE_MODE_SUPPLIER,
 )
 from costflow.filter_terms import parse_filter_terms
 
@@ -76,6 +78,8 @@ def safe_folder_name(value, fallback="Unknown"):
     name = clean_text(value) or fallback
     name = re.sub(r'[\\/:*?"<>|]+', "_", name)
     name = re.sub(r"\s+", " ", name).strip(" .")
+    if re.match(r"^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)", name, re.IGNORECASE):
+        name = "_" + name
     return name or fallback
 
 
@@ -134,6 +138,11 @@ def build_task_dir(save_base_dir, task):
         if not date_token:
             date_token = safe_folder_name(process_id, "UnknownDate")
         task_dir = f"Ramp-{payer}-{date_token}"
+        # A supplier can have several Ramp expenses on the same day. Their
+        # independent receipt sets must not share the count-based skip folder.
+        url = clean_text(task.get("link") or task.get("url"))
+        if url:
+            task_dir += "-" + hashlib.sha256(url.encode("utf-8")).hexdigest()[:8]
     else:
         display_type = clean_text(task.get("display_type", "Speed Lark"))
         if display_type == "Speed Lark":
@@ -146,6 +155,11 @@ def build_task_dir(save_base_dir, task):
     if task.get("save_mode") == SAVE_MODE_COST_CODE:
         cost_code = safe_folder_name(task.get("cost_code", ""), "Unknown Cost Code")
         return os.path.join(save_base_dir, cost_code, task_dir)
+    if task.get("save_mode") == SAVE_MODE_SUPPLIER:
+        supplier = task.get("supplier_folder") or safe_folder_name(
+            task.get("payee", ""), "Unknown Supplier"
+        )
+        return os.path.join(save_base_dir, supplier, task_dir)
     return os.path.join(save_base_dir, task_dir)
 
 

@@ -529,7 +529,7 @@ class GridInteractionMixin:
                 cloud_row_actions.append(
                     (
                         _ui_t("menu.table.open_row_link"),
-                        lambda: self._v2_on_row_double_clicked(row_id, "attachment"),
+                        lambda: self._v2_on_row_double_clicked(row_id, "flow_url", grid=grid),
                         has_authoritative_link,
                         "source_row.open_link",
                     )
@@ -635,7 +635,7 @@ class GridInteractionMixin:
                 [
                     (
                         _ui_t("menu.table.open_row_link"),
-                        lambda: self._v2_on_row_double_clicked(row_id, "attachment"),
+                        lambda: self._v2_on_row_double_clicked(row_id, "flow_url", grid=grid),
                         True,
                         "source_row.open_link",
                     ),

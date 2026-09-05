@@ -20,9 +20,7 @@ from PyQt6.QtWidgets import QFileDialog, QMessageBox
 
 from costflow.constants import (
     SAVE_MODE_DIRECT,
-    SOURCE_LABELS,
     SOURCE_PAYMENT_LARK,
-    SOURCE_RAMP,
     SOURCE_SPEED_LARK,
 )
 from costflow.integrations import DownloadWorker
@@ -98,6 +96,107 @@ def _download_event_text(event: object) -> str:
 
 
 class DownloadMixin:
+    def _v2_enter_download_mode(self, *, grid=None):
+        from costflow.views.grid_columns import ViewMode
+
+        grid = grid or getattr(self, "_v2_dyn_grid", None)
+        if grid is None or grid.grid_model()._mode not in {ViewMode.FLOW, ViewMode.COST_CODE}:
+            self.statusBar().showMessage(_ui_t("download.selection.views"), 5000)
+            return None
+        self._v2_download_grid = grid
+        if not grid.grid_model().download_selection.enabled:
+            grid.set_download_mode(True)
+        return grid
+
+    def _v2_exit_download_mode(self):
+        grid = getattr(self, "_v2_download_grid", None)
+        if grid is not None:
+            grid.set_download_mode(False)
+        self._v2_download_grid = None
+
+    def _v2_invert_download_selection(self):
+        grid = self._v2_enter_download_mode()
+        if grid is not None:
+            grid.invert_download_selection()
+
+    def _v2_select_all_download_rows(self):
+        grid = self._v2_enter_download_mode()
+        if grid is not None:
+            grid.select_all_download_rows(True)
+
+    def _v2_clear_download_selection(self):
+        grid = self._v2_enter_download_mode()
+        if grid is not None:
+            grid.select_all_download_rows(False)
+
+    def _v2_start_checked_download(self):
+        from PyQt6.QtWidgets import QDialog
+
+        from costflow.services.right_click_actions import ACTION_DOWNLOAD, SelectionResolver
+        from costflow.views.download_options_dialog import DownloadOptionsDialog
+
+        grid = self._v2_enter_download_mode()
+        if grid is None:
+            return
+        if self._v2_cloud_authority_active() and not getattr(grid, "_download_scope_complete", False):
+            QMessageBox.information(self, _ui_t("download.menu"), _ui_t("download.selection.incomplete"))
+            return
+        rows = grid.checked_download_rows()
+        if grid.grid_model().download_selection.needs_reselection:
+            QMessageBox.information(self, _ui_t("download.menu"), _ui_t("download.selection.changed"))
+            return
+        selection_binding = grid.grid_model().download_selection.binding
+        if not rows:
+            QMessageBox.information(self, _ui_t("download.menu"), _ui_t("download.selection.empty"))
+            return
+        payloads = []
+        for row in rows:
+            values = {**row.raw_cells, **row.cells}
+            values.update(row_id=row.row_id, record_id=row.record_id,
+                          record_key=row.record_key or values.get("record_key", ""),
+                          source_key=row.source_key or values.get("source_key", ""))
+            payloads.append(values)
+        context = SelectionResolver().resolve(
+            view_key=grid.grid_model()._mode.value, rows=payloads,
+            selected_cells=[(row.row_id, "flow_url") for row in rows],
+        )
+        if self._v2_cloud_authority_active():
+            decision = next(action for action in self._v2_cloud_right_click_actions(context)
+                            if action.action_id == ACTION_DOWNLOAD)
+            if not decision.allowed:
+                QMessageBox.warning(self, _ui_t("download.menu"), decision.reason)
+                return
+        dialog = DownloadOptionsDialog(
+            self, directory=str(getattr(self, "save_dir", "") or ""),
+            mode=self.cmb_save_mode.currentData(), show_browser=self.chk_show_browser.isChecked(),
+        )
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        self.save_dir = dialog.directory.text().strip()
+        self.cmb_save_mode.setCurrentIndex(self.cmb_save_mode.findData(dialog.mode.currentData()))
+        self.chk_show_browser.setChecked(dialog.show_browser.isChecked())
+        # Recheck after the dialog: a source revision or local filter may have changed.
+        if ({row.row_id for row in grid.checked_download_rows()} != {row.row_id for row in rows}
+                or grid.grid_model().download_selection.binding != selection_binding):
+            QMessageBox.information(self, _ui_t("download.menu"), _ui_t("download.selection.changed"))
+            return
+        self._v2_download_authoritative_selection(context)
+
+    def _v2_retry_download_copies(self):
+        if self.download_active:
+            return
+        tasks = [task for task in getattr(self, "_v2_last_download_tasks", ())
+                 if task.get("_download_complete") and task.get("_copy_failures")]
+        if not tasks:
+            self.statusBar().showMessage(_ui_t("download.copy.none"), 5000)
+            return
+        worker = DownloadWorker(tasks, self._v2_last_download_directory)
+        self.worker = self._v2_authoritative_download_worker = worker
+        self.download_active = True
+        worker.log_msg.connect(self._v2_show_authoritative_download_status)
+        worker.finished.connect(lambda active=worker: self._v2_on_authoritative_download_finished(active))
+        worker.start()
+
     """Attachment download orchestration and legacy-table row bridging."""
 
     def _v2_download_state(self) -> dict:
@@ -191,6 +290,7 @@ class DownloadMixin:
                     "download.layout.by_lark_flow",
                     "download.layout.by_cost_code_then_lark_flow",
                     "download.layout.flat",
+                    "download.layout.by_supplier",
                 )
             ):
                 if index < combo.count():
@@ -282,7 +382,7 @@ class DownloadMixin:
     def _v2_can_resolve_record_link(self, record) -> bool:
         from costflow.services.link_opening import normalize_authoritative_url
 
-        return bool(normalize_authoritative_url(_record_value(record, "url", "link")))
+        return bool(normalize_authoritative_url(_record_value(record, "flow_url", "url", "link")))
 
     def _v2_record_link_lookup_fields(self, record) -> tuple[str, str, str, str, str]:
         source_key = clean_text(_record_value(record, "source_key"))
@@ -341,7 +441,7 @@ class DownloadMixin:
     def _v2_authoritative_record_link(self, record) -> str:
         from costflow.services.link_opening import normalize_authoritative_url
 
-        return normalize_authoritative_url(_record_value(record, "url", "link"))
+        return normalize_authoritative_url(_record_value(record, "flow_url", "url", "link"))
 
     def _v2_open_authoritative_record_link(self, record) -> bool:
         from costflow.services.i18n import t
@@ -367,8 +467,6 @@ class DownloadMixin:
 
     def _v2_download_authoritative_selection(self, context) -> None:
         """Download verified cloud-row links without consulting local business DAOs."""
-        from costflow.services.link_opening import normalize_authoritative_url
-
         if self.download_active:
             QMessageBox.information(
                 self,
@@ -395,53 +493,12 @@ class DownloadMixin:
         except (AttributeError, RuntimeError):
             show_browser = False
 
-        supported_sources = {SOURCE_SPEED_LARK, SOURCE_PAYMENT_LARK, SOURCE_RAMP}
-        worker_data = []
-        seen_urls: set[str] = set()
-        rejected = 0
-        for row in tuple(getattr(context, "rows", ()) or ()):
-            source_key = clean_text(getattr(row, "source_key", ""))
-            url = normalize_authoritative_url(getattr(row, "flow_url", ""))
-            if source_key not in supported_sources or not url:
-                rejected += 1
-                continue
-            if url in seen_urls:
-                continue
-            seen_urls.add(url)
-            values = dict(getattr(row, "values", {}) or {})
-            request_no = clean_text(getattr(row, "request_no", ""))
-            record_key = clean_text(getattr(row, "record_key", ""))
-            task = {
-                "record_id": getattr(row, "record_id", -1),
-                "record_key": record_key,
-                "source_key": source_key,
-                "request_no": request_no,
-                "process_id": request_no or record_key,
-                "source_type": "Ramp" if source_key == SOURCE_RAMP else "Lark",
-                "display_type": SOURCE_LABELS[source_key],
-                "link": url,
-                "url": url,
-                "attachment_count": parse_int(
-                    getattr(row, "attachment_count", "")
-                ),
-                "payer": clean_text(
-                    values.get("payer")
-                    or values.get("merchant_name")
-                    or values.get("vendor_name")
-                ),
-                "payee": clean_text(
-                    values.get("payee")
-                    or values.get("merchant_name")
-                    or values.get("vendor_name")
-                ),
-                "cost_code": clean_text(
-                    values.get("cost_code") or values.get("cost_code_name")
-                ),
-                "row_idx": len(worker_data),
-                "save_mode": save_mode or SAVE_MODE_DIRECT,
-            }
-            worker_data.append(task)
+        from costflow.services.download_selection import build_download_tasks
 
+        worker_data, rejected_rows = build_download_tasks(
+            tuple(getattr(context, "rows", ()) or ()), save_mode, target_dir,
+        )
+        rejected = len(rejected_rows)
         if not worker_data:
             QMessageBox.information(
                 self,
@@ -453,9 +510,12 @@ class DownloadMixin:
             QMessageBox.warning(
                 self,
                 _ui_t("ui.controller.download_controller.v2_download_authoritative_selection.title_2"),
-                _ui_t("ui.controller.download_controller.v2_download_authoritative_selection.message_3").format(rejected_count=rejected),
+                _ui_t("ui.controller.download_controller.v2_download_authoritative_selection.message_3").format(rejected_count=rejected)
+                + "\n" + ", ".join(" ".join(value.split())[:100] for value in rejected_rows[:10]),
             )
 
+        self._v2_last_download_tasks = worker_data
+        self._v2_last_download_directory = target_dir
         worker = DownloadWorker(worker_data, target_dir, show_browser)
         self.download_active = True
         self.worker = worker
@@ -469,10 +529,12 @@ class DownloadMixin:
             self._v2_show_authoritative_download_login_warning
         )
         worker.log_msg.connect(self._v2_show_authoritative_download_status)
-        worker.finished_signal.connect(
+        worker.finished.connect(
             lambda active=worker: self._v2_on_authoritative_download_finished(active)
         )
         worker.start()
+        self.statusBar().showMessage(_ui_t("download.selection.started").format(
+            rows=len(tuple(getattr(context, "rows", ()) or ())), tasks=len(worker_data)), 5000)
 
     def _v2_show_authoritative_download_login_warning(self) -> None:
         QMessageBox.information(
@@ -719,6 +781,10 @@ class DownloadMixin:
         self._v2_refresh_download_cells()
 
     def start_download_initial(self):
+        grid = getattr(self, "_v2_download_grid", None)
+        if grid is not None and grid.grid_model().download_selection.enabled:
+            self._v2_start_checked_download()
+            return
         self.auto_retries_current = 0
         self.start_download()
 
@@ -799,7 +865,9 @@ class DownloadMixin:
     def cancel_download(self, silent=False):
         authoritative_worker = self.__dict__.get("_v2_authoritative_download_worker")
         if authoritative_worker is not None and self.__dict__.get("worker") is authoritative_worker:
-            self._v2_authoritative_download_worker = None
+            authoritative_worker.stop()
+            self.statusBar().showMessage(_ui_t("ui.chrome.download_task_cancellation_requested_browser_actions_in_progress_will_stop_as_soon_as_possible"), 5000)
+            return
         if self.worker:
             self.worker.stop()
         if self.__dict__.get("worker") is authoritative_worker:

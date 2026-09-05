@@ -2478,6 +2478,7 @@ class CloudAuthorityMixin:
             ),
             flat_layout=flat_layout,
         )
+        self._v2_bind_download_scope(self._v2_dyn_grid, base, complete=self._v2_snapshot_is_locally_complete(base))
         self._v2_dyn_grid.apply_authoritative_rows(
             rows=display_rows,
             mode=ViewMode.FLOW,
@@ -3059,6 +3060,7 @@ class CloudAuthorityMixin:
             flat_layout,
             complete=presentation_complete,
         )
+        self._v2_bind_download_scope(self._v2_dyn_grid, snapshot, complete=presentation_complete)
         self._v2_dyn_grid.apply_authoritative_rows(
             rows=display_rows,
             mode=mode,
@@ -3291,6 +3293,7 @@ class CloudAuthorityMixin:
                 ),
                 flat_layout=flat_layout,
             )
+            self._v2_bind_download_scope(self._v2_dyn_grid, snapshot, complete=self._v2_snapshot_is_locally_complete(snapshot))
             self._v2_dyn_grid.apply_authoritative_rows(
                 rows=display_rows,
                 mode=ViewMode.FLOW,
@@ -3493,6 +3496,8 @@ class CloudAuthorityMixin:
             return
         state.restore(scope, assembled, generation=generation)
         self._v2_cloud_snapshot = assembled
+        self._v2_bind_download_scope(self._v2_dyn_grid, assembled,
+                                     complete=self._v2_snapshot_is_locally_complete(assembled))
         self._v2_cloud_page_unavailable_reason = ""
         self._v2_base_grid_rows = base_rows
         self._v2_set_cloud_flow_presentation_source(
@@ -3699,6 +3704,15 @@ class CloudAuthorityMixin:
         return projected, footer_scope
 
     @staticmethod
+    def _v2_bind_download_scope(grid, snapshot, *, complete: bool) -> None:
+        bind = getattr(grid, "set_download_scope", None)
+        if callable(bind):
+            bind((_cloud_scope_identity(getattr(snapshot, "scope", None)),
+                  str(getattr(snapshot, "revision", "")), str(getattr(snapshot, "query_hash", "")),
+                  len(tuple(getattr(snapshot, "rows", ()) or ()))),
+                 complete=complete)
+
+    @staticmethod
     def _v2_snapshot_is_locally_complete(snapshot) -> bool:
         """Return whether the snapshot rows are a complete verified working set."""
 
@@ -3901,6 +3915,7 @@ class CloudAuthorityMixin:
                 complete=source_complete,
             )
         captured = _capture_cloud_grid_repaint_state(grid)
+        self._v2_bind_download_scope(grid, snapshot, complete=source_complete)
         grid.apply_authoritative_rows(
             rows=display_rows,
             mode=mode,
@@ -5057,6 +5072,7 @@ class CloudAuthorityMixin:
             stack = getattr(self, "_v2_center_stack", None)
             if stack is not None:
                 stack.setCurrentWidget(grid)
+            self._v2_bind_download_scope(grid, None, complete=False)
             grid.apply_authoritative_rows(
                 rows=[],
                 mode=mode,
@@ -5522,6 +5538,7 @@ class CloudAuthorityMixin:
             complete=working_complete,
         )
         captured = _capture_cloud_grid_repaint_state(grid)
+        self._v2_bind_download_scope(grid, snapshot, complete=working_complete)
         grid.apply_authoritative_rows(
             rows=display_rows,
             mode=ViewMode.FLOW,
@@ -5668,6 +5685,7 @@ class CloudAuthorityMixin:
                 complete=complete,
             )
         captured = _capture_cloud_grid_repaint_state(grid)
+        self._v2_bind_download_scope(grid, snapshot, complete=complete)
         grid.apply_authoritative_rows(
             rows=display_rows,
             mode=mode,
@@ -5811,6 +5829,9 @@ class CloudAuthorityMixin:
                     if display_value == label or raw_value in {label, value}:
                         semantic_edit_values[field_key] = value
                         break
+            contract_ids = source_values.get("contract_ids")
+            if isinstance(contract_ids, list):
+                semantic_edit_values["attributed_contract"] = " | ".join(str(value) for value in contract_ids)
             footer_own = dict(item.get("footer_own") or {})
             raw_cells = {
                 **{str(key): value for key, value in source_values.items()},
@@ -5837,6 +5858,7 @@ class CloudAuthorityMixin:
                 )
                 if flow_url:
                     raw_cells["flow_url"] = flow_url
+                    cells["flow_url"] = flow_url
             cost_code_level = _safe_int(item.get("cost_code_level"), default=0)
             row = GridRow(
                 row_id=row_key,
@@ -5883,6 +5905,8 @@ class CloudAuthorityMixin:
                 parent_row_key=str(item.get("parent_row_key") or ""),
                 footer_own=footer_own,
             )
+            if isinstance(contract_ids, list) and len(contract_ids) > 1:
+                row.tooltips["attributed_contract"] = t("contract.attribution.multiple").format(count=len(contract_ids))
             if cost_code_level or row.parent_row_key or row.level:
                 flat_layout = False
             rows.append(row)
@@ -7531,37 +7555,16 @@ def _display_value(
                     break
         if legacy_parts:
             return "\n".join(legacy_parts)
+    if field_key == "attributed_contract" and "contract_ids" in source:
+        from costflow.services.contract_display import attributed_contract_text
+
+        return attributed_contract_text(source)
     if field_key == "subject_contract_names":
+        from costflow.services.contract_display import contract_scope_text
+
         entries = source.get("subject_contract_entries")
         if isinstance(entries, list):
-            if str(source.get("subject_contract_summary_mode") or "") == "count":
-                try:
-                    count = int(source.get("subject_contract_count") or len(entries))
-                except (TypeError, ValueError):
-                    count = len(entries)
-                return t("presenter.contract_count").format(count=count) if count else ""
-            lines: list[str] = []
-            for entry in entries:
-                if not isinstance(entry, dict):
-                    continue
-                line = str(entry.get("name") or t("contract.unnamed"))
-                try:
-                    total_amount = float(entry.get("total_amount") or 0)
-                except (TypeError, ValueError):
-                    total_amount = 0.0
-                if total_amount:
-                    line += "　　" + t("presenter.contract.amount").format(
-                        value=f"{total_amount:,.2f}"
-                    )
-                details: list[str] = []
-                vendor = str(entry.get("vendor") or "").strip()
-                if vendor:
-                    details.append(t("presenter.contract.vendor").format(value=vendor))
-                method = str(entry.get("contract_method") or "").strip()
-                if method:
-                    details.append(t("presenter.contract.method").format(value=method))
-                lines.append(line + ("\n" + "　".join(details) if details else ""))
-            return "\n".join(lines)
+            return contract_scope_text(entries)
     if field_key in {"project_info_area_type", "summary_area_type", "metric_area_type"}:
         area_key = {
             "building_area": "area.type.building",

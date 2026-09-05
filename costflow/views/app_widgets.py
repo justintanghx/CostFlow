@@ -1095,7 +1095,7 @@ class V2GridDetachedDialog(QDialog):
             except Exception:
                 pass
             try:
-                self.grid.rowDoubleClicked.connect(parent_window._v2_on_row_double_clicked)
+                self.grid.rowDoubleClicked.connect(lambda row_id, key: parent_window._v2_on_row_double_clicked(row_id, key, grid=self.grid))
             except Exception:
                 pass
             layout.addWidget(self.grid, 1)

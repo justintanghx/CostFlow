@@ -2017,6 +2017,34 @@ class PostgresReadModelProvider:
                          as remark_state_revision,
                        coalesce(override.contract_ids_json,
                                 attribution.contract_ids_json, '[]') as contract_ids_json,
+                       (
+                         select coalesce(jsonb_agg(jsonb_build_object(
+                           'id', selected.contract_id,
+                           'resolved', contract.id is not null,
+                           'name', contract.contract_name,
+                           'vendor', coalesce(contract_vendor.vendor_name, contract.vendor_name),
+                           'contract_method', contract.contracting_method,
+                           'total_amount', contract.contract_amount
+                         ) order by selected.position), '[]'::jsonb)
+                         from jsonb_array_elements_text(coalesce(
+                           nullif(override.contract_ids_json, ''),
+                           nullif(attribution.contract_ids_json, ''), '[]'
+                         )::jsonb) with ordinality selected(contract_id, position)
+                         left join cloud_contract_ledger contract
+                           on contract.org_id=leaf.org_id and contract.id=selected.contract_id
+                          and coalesce(contract.is_deleted,0)=0
+                         left join cloud_custom_cell_values contract_vendor_override
+                           on contract_vendor_override.org_id=contract.org_id
+                          and contract_vendor_override.view_key='contract_ledger'
+                          and contract_vendor_override.row_key=contract.id
+                          and contract_vendor_override.column_key='recognized_vendor_id'
+                          and coalesce(contract_vendor_override.is_deleted,0)=0
+                         left join cloud_vendor_master contract_vendor
+                           on contract_vendor.org_id=contract.org_id
+                          and contract_vendor.vendor_id=coalesce(
+                            contract_vendor_override.value,contract.vendor_id)
+                          and coalesce(contract_vendor.is_deleted,0)=0
+                       ) as attributed_contract_entries,
                        coalesce(override.revision, attribution.output_revision, 0)
                          as contract_override_revision,
                        coalesce(vendor_override_revision.revision, 0)
@@ -4175,6 +4203,7 @@ def _flow_detail(row: Mapping[str, Any]) -> dict[str, Any]:
         "cell_state_revision": _int(row.get("cell_state_revision")),
         "remark_state_revision": _int(row.get("remark_state_revision")),
         "contract_ids": _json_value(row.get("contract_ids_json")),
+        "attributed_contract_entries": _json_value(row.get("attributed_contract_entries")) or [],
         "contract_override_revision": _int(row.get("contract_override_revision")),
         "vendor_override_revision": _int(row.get("vendor_override_revision")),
         "flow_amount_override_revision": _int(
@@ -4202,6 +4231,7 @@ def _flow_detail(row: Mapping[str, Any]) -> dict[str, Any]:
         "has_attachment": _text(row.get("has_attachment")),
         "attachment_count": _text(row.get("attachment_count")),
         "attachment": _text(row.get("attachment")),
+        "flow_url": _text(row.get("flow_url") or row.get("attachment")),
         "split_row_type": _text(row.get("split_row_type")),
         "remark": _text(row.get("remark")),
         "adjustment_log": _text(row.get("adjustment_log")),

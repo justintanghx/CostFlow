@@ -101,7 +101,7 @@ def test_cloud_selection_download_uses_only_verified_row_links(
             self.show_browser = show_browser
             self.require_login_signal = _Signal()
             self.log_msg = _Signal()
-            self.finished_signal = _Signal()
+            self.finished = _Signal()
             self.failed_tasks = 0
             self.started = False
             self.stopped = False
@@ -171,7 +171,7 @@ def test_cloud_selection_download_uses_only_verified_row_links(
     assert worker.task_data[0]["source_type"] == "Ramp"
     assert worker.task_data[0]["link"] == row.flow_url
 
-    worker.finished_signal.emit()
+    worker.finished.emit()
 
     assert loaded_window.worker is None
     assert loaded_window.download_active is False

@@ -106,3 +106,46 @@ bytes, with strict full diagnostics for staged tests. Two isolated Git-index
 regressions passed (new errors and unstaged fixes cannot hide staged failures;
 tests never inherit source debt). The first staged check passed across 58 Python
 files with zero introduced diagnostics. No hook or final-gate bypass was used.
+
+## Links, checked downloads and contract presentation checkpoint
+
+Flow Link is a formal read-only FLOW/Cost Code column and export choice, with
+the persisted URL retained after presenter formatting. The former extra export
+link column is removed; Excel emits a real hyperlink. Main, detached and split
+windows dispatch from the grid that raised the event. Presentation v3 declares
+the column; v1/v2 contract payloads were compared against the baseline in every
+view and are unchanged. Field registry uniqueness passed after removing an
+accidentally duplicated existing URL definition.
+
+The top Download menu follows AI and enters a temporary rightmost checkbox
+column. Check/uncheck/all/clear/invert operate on visible actual details,
+including rows below the viewport, excluding parents, groups and collapsed
+rows. Sorting preserves IDs; filtering reselects the new scope. New authority
+versions/pages clear selection and require an explicit reselect. Incomplete
+cloud results cannot start a batch. The options dialog sets a local folder,
+layout and browser visibility. Checkbox state never emits a business edit or
+appears in exports.
+
+Tasks collect all selected supplier destinations before URL deduplication.
+One source download is copied locally to the selected directories; conflicting
+existing files are preserved, copy retry never starts a browser, and source /
+copy hashes are checked. Distinct Ramp receipts on one supplier/day now have
+separate directories so file counts cannot falsely skip another expense.
+Native worker completion retains the running object through cancellation.
+
+Contract scopes now show names/vendor/method/amount at every subject level.
+The FLOW SQL carries contract entries selected by each leaf's actual contract
+IDs; Cost Code propagates those same entries. Client labels are separate from
+semantic edit IDs and canonical hashes. Unknown and multiple historical links
+remain intact with readable warnings. Real PostgreSQL execution of the new
+query and cross-client mutation terminals remain pending.
+
+Focused evidence: 31 link/export/field checks, 63 download/contract/projection
+checks and 43 download/path/index checks passed. The real Qt 320-detail fixture
+created 200 unique URL tasks and exercised Space toggling, sort/filter/hidden
+rows, version reselection and export exclusion. A wider cloud/Qt run took
+518.07 s: 263 passed and one stale test attempted to patch deleted snapshot
+code. It now asserts the retired method is absent; four exact follow-up tests
+passed. This wide module should not be repeated for routine download edits.
+Compileall and tests Ruff passed. Browser/source-site terminal, SQL integration,
+full gate and generated docs remain pending.

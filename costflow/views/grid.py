@@ -29,6 +29,11 @@ from costflow.services.cloud_dropdown_candidates import (
     parse_candidate_source,
     source_key_for_field,
 )
+from costflow.services.download_selection import (
+    DOWNLOAD_CHECK_KEY,
+    DownloadSelection,
+    visible_download_rows,
+)
 from costflow.services.i18n import t as _ui_t
 from costflow.services.i18n import t_for_language as _ui_t_for_language
 
@@ -663,6 +668,15 @@ class GridModel(QAbstractTableModel):
         # spring closed by itself.
         self._expanded_row_ids_by_mode: dict[str, set[str]] = {}
         self._summary_row: int = -1  # 主网格合计走 footer 浮层, 无单一汇总体行
+        self.download_selection = DownloadSelection()
+
+    def _sync_download_column(self) -> None:
+        self._cols = [column for column in self._cols if column.key != DOWNLOAD_CHECK_KEY]
+        if self.download_selection.enabled and self._mode in {ViewMode.FLOW, ViewMode.COST_CODE}:
+            self._cols.append(GridColumn(
+                DOWNLOAD_CHECK_KEY, _ui_t("download.selection.column"), "download_band",
+                width=100, align="center", visible_modes={ViewMode.FLOW, ViewMode.COST_CODE},
+            ))
 
     def set_admin_edit_all(self, enabled: bool) -> None:
         self._admin_edit_all = bool(enabled)
@@ -698,6 +712,7 @@ class GridModel(QAbstractTableModel):
         self._hidden_keys = set(hidden_keys or ())
         self._cols = visible_columns(mode, self._hidden_keys)
         self._matrix_mode = False
+        self._sync_download_column()
         self.endResetModel()
 
     def set_hidden(self, hidden_keys: Set[str]) -> None:
@@ -712,6 +727,7 @@ class GridModel(QAbstractTableModel):
         self.beginResetModel()
         self._cols = list(cols)
         self._matrix_mode = True
+        self._sync_download_column()
         self.endResetModel()
 
     def matrix_mode(self) -> bool:
@@ -744,6 +760,7 @@ class GridModel(QAbstractTableModel):
             preserve_collapsed_row_ids=preserve_collapsed,
             preserve_expanded_row_ids=preserve_expanded,
         )
+        self._sync_download_column()
         self.endResetModel()
         self._remember_collapsed_row_ids()
 
@@ -757,6 +774,7 @@ class GridModel(QAbstractTableModel):
             preserve_collapsed_row_ids=preserve_collapsed,
             preserve_expanded_row_ids=preserve_expanded,
         )
+        self._sync_download_column()
         self.endResetModel()
         self._remember_collapsed_row_ids()
 
@@ -984,6 +1002,10 @@ class GridModel(QAbstractTableModel):
         base = super().flags(index)
         col = self._cols[index.column()]
         row = self._rows[index.row()]
+        if col.key == DOWNLOAD_CHECK_KEY:
+            if row.row_id in self.download_selection.visible:
+                base |= Qt.ItemFlag.ItemIsUserCheckable
+            return base
         if self._cell_editable(col, row):
             base |= Qt.ItemFlag.ItemIsEditable
         return base
@@ -1011,6 +1033,11 @@ class GridModel(QAbstractTableModel):
             return None
         r = self._rows[index.row()]
         c = self._cols[index.column()]
+        if c.key == DOWNLOAD_CHECK_KEY:
+            if role == Qt.ItemDataRole.CheckStateRole and r.row_id in self.download_selection.visible:
+                return (Qt.CheckState.Checked if r.row_id in self.download_selection.checked
+                        else Qt.CheckState.Unchecked)
+            return None
         if role in (Qt.ItemDataRole.DisplayRole, Qt.ItemDataRole.EditRole):
             val = (
                 r.semantic_edit_values.get(c.key, r.cells.get(c.key, ""))
@@ -1083,6 +1110,15 @@ class GridModel(QAbstractTableModel):
         return None
 
     def setData(self, index: QModelIndex, value, role: int = Qt.ItemDataRole.EditRole) -> bool:
+        if index.isValid() and role == Qt.ItemDataRole.CheckStateRole:
+            row = self._rows[index.row()]
+            if self._cols[index.column()].key != DOWNLOAD_CHECK_KEY:
+                return False
+            checked = value in (Qt.CheckState.Checked, Qt.CheckState.Checked.value)
+            if not self.download_selection.toggle(row.row_id, checked):
+                return False
+            self.dataChanged.emit(index, index, [Qt.ItemDataRole.CheckStateRole])
+            return True
         if not index.isValid() or role != Qt.ItemDataRole.EditRole:
             return False
         r = self._rows[index.row()]
@@ -2473,8 +2509,79 @@ class Grid(QTableView):
         self._frozen_footer_view = None
 
         self._apply_column_widths()
+        self._model.modelReset.connect(self._queue_download_rebind)
+        self._model.rowsInserted.connect(self._queue_download_rebind)
 
     # ---- public API -------------------------------------------------------
+    def set_download_scope(self, token, *, complete: bool) -> None:
+        self._download_scope_token = token
+        self._download_scope_complete = bool(complete)
+        self._queue_download_rebind()
+
+    def set_download_mode(self, enabled: bool) -> None:
+        for model in (self._model, self._footer_model):
+            model.beginResetModel()
+            model.download_selection.enabled = bool(enabled)
+            model.download_selection.binding = None
+            model.download_selection.needs_reselection = False
+            model.download_selection.visible = frozenset()
+            model.download_selection.checked.clear()
+            model._sync_download_column()
+            model.endResetModel()
+        self._header.set_columns(self._model.columns())
+        self._frozen_header.set_columns(self._model.columns())
+        self._apply_column_widths()
+        self._apply_spans()
+        self._update_footer_geometry()
+        self._rebind_download_rows()
+        if enabled and self._model.columnCount():
+            self.setColumnHidden(self._model.columnCount() - 1, False)
+
+    def _queue_download_rebind(self, *_args) -> None:
+        if not self._model.download_selection.enabled or getattr(self, "_download_rebind_pending", False):
+            return
+        self._download_rebind_pending = True
+        QTimer.singleShot(0, self._rebind_download_rows)
+
+    def _rebind_download_rows(self) -> None:
+        self._download_rebind_pending = False
+        selection = self._model.download_selection
+        if not selection.enabled:
+            return
+        rows = visible_download_rows(self._model.rows(), self.isRowHidden)
+        changed = selection.rebind(
+            (row.row_id for row in rows),
+            (self._model._mode, getattr(self, "_download_scope_token", None)),
+        )
+        if changed and self._model.rowCount() and self._model.columnCount():
+            column = self._model.columnCount() - 1
+            self._model.dataChanged.emit(
+                self._model.index(0, column), self._model.index(self._model.rowCount() - 1, column),
+                [Qt.ItemDataRole.CheckStateRole],
+            )
+
+    def invert_download_selection(self) -> None:
+        self._rebind_download_rows()
+        self._model.download_selection.invert()
+        self.viewport().update()
+
+    def select_all_download_rows(self, checked: bool) -> None:
+        self._rebind_download_rows()
+        self._model.download_selection.select_all(checked)
+        self.viewport().update()
+
+    def checked_download_rows(self) -> list[GridRow]:
+        self._rebind_download_rows()
+        checked = self._model.download_selection.checked
+        return [row for row in visible_download_rows(self._model.rows(), self.isRowHidden)
+                if row.row_id in checked]
+
+    def setRowHidden(self, row: int, hide: bool) -> None:
+        changed = self.isRowHidden(row) != bool(hide)
+        super().setRowHidden(row, hide)
+        if changed:
+            self._queue_download_rebind()
+
     def set_view_mode(self, mode: ViewMode, hidden_keys: Optional[Set[str]] = None) -> None:
         # 视角切换时清理旧 overlay 状态：不同视角的列结构不同，沿用旧 _frozen_count
         # 会让另一视角的冻结列“漏”到当前视角里。调用方（MainWindow._v2_apply_frozen_count_for_mode）
@@ -2718,7 +2825,7 @@ class Grid(QTableView):
         keys = column_level_keys(mode, n, custom)
         cols = self._model.columns()
         for i, c in enumerate(cols):
-            hide = keys is not None and c.key not in keys
+            hide = keys is not None and c.key not in keys and c.key != DOWNLOAD_CHECK_KEY
             self.setColumnHidden(i, hide)
             self._footer_view.setColumnHidden(i, hide)
         visible_count = len(self._visible_logical_columns())
@@ -2845,7 +2952,7 @@ class Grid(QTableView):
                     return None
 
         model = self._model
-        cols = model.columns()
+        cols = [column for column in model.columns() if column.key != DOWNLOAD_CHECK_KEY]
         ncols = len(cols)
         nrows = model.rowCount()
         grows = model.rows()
@@ -2859,22 +2966,6 @@ class Grid(QTableView):
             )
             for c, col in enumerate(cols)
         ]
-        is_cost_code = getattr(model._mode, "value", "") == "cost_code"
-        if is_cost_code:
-            from costflow.services.link_opening import normalize_authoritative_url
-
-            out_cols.append(
-                ExportColumn(
-                    key="__authoritative_link",
-                    label=t_for_language(
-                        "grid.column.authoritative_link",
-                        lang,
-                        _ui_t_for_language("ui.chrome.link", lang),
-                    ),
-                    width_chars=32.0,
-                    align="left",
-                )
-            )
         # 条10: Qt 的 rowSpan/columnSpan 对合并块内**任意**格都返回整块尺寸(非左上角也 >1) →
         # 旧版每格都 append 合并 → 重叠/越界的合并(多被 _write_sheet 的 try/except 吞掉, 脆弱)。
         # 改用 span_origin_map: 覆盖格在图里, 跳过; 只在真左上角记一次合并(并钳到表范围内)。
@@ -2909,15 +3000,6 @@ class Grid(QTableView):
                         merges.append(
                             (r, c, min(r + rs - 1, nrows - 1), min(c + cs - 1, ncols - 1))
                         )
-            if is_cost_code:
-                raw_url = str((getattr(grow, "raw_cells", None) or {}).get("url") or "").strip()
-                authoritative_url = normalize_authoritative_url(raw_url)
-                cells.append(
-                    ExportCell(
-                        value=authoritative_url,
-                        hyperlink=authoritative_url or None,
-                    )
-                )
             rows_out.append(cells)
             outline_levels.append(int(getattr(grow, "cost_code_level", 0) or 0) if grow else 0)
             collapsed_rows.append(bool(self.isRowHidden(r)))
@@ -2944,8 +3026,6 @@ class Grid(QTableView):
                         bold=key in fbold,
                     )
                 )
-            if is_cost_code:
-                fcells.append(ExportCell(value=""))
             rows_out.append(fcells)
             outline_levels.append(0)
             collapsed_rows.append(False)

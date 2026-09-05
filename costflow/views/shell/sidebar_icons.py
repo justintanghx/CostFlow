@@ -232,6 +232,18 @@ def _draw_export(p: QPainter, r: QRectF) -> None:
     p.drawLine(QPointF(r.x(), r.bottom()), QPointF(r.right(), r.bottom()))
 
 
+def _draw_download(p: QPainter, r: QRectF) -> None:
+    cx = r.center().x()
+    tip = r.center().y() + r.height() * 0.15
+    d = r.width() * 0.2
+    p.drawLine(QPointF(cx, r.y()), QPointF(cx, tip))
+    p.drawLine(QPointF(cx, tip), QPointF(cx - d, tip - d))
+    p.drawLine(QPointF(cx, tip), QPointF(cx + d, tip - d))
+    p.drawLine(QPointF(r.x(), r.bottom() - d), QPointF(r.x(), r.bottom()))
+    p.drawLine(QPointF(r.right(), r.bottom() - d), QPointF(r.right(), r.bottom()))
+    p.drawLine(QPointF(r.x(), r.bottom()), QPointF(r.right(), r.bottom()))
+
+
 def _draw_save(p: QPainter, r: QRectF) -> None:
     """保存/同步：云 + 双向箭头。"""
     cloud = QRectF(r.x(), r.y() + r.height() * 0.1, r.width(), r.height() * 0.5)
@@ -402,6 +414,7 @@ _DRAWERS = {
     "report": _draw_report,
     "data": _draw_data,
     "export": _draw_export,
+    "download": _draw_download,
     "save": _draw_save,
     "tools": _draw_tools,
     "ai": _draw_ai,

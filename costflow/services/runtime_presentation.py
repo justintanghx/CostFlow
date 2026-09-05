@@ -31,9 +31,10 @@ from costflow.text_utils import attachment_present, parse_int
 
 RUNTIME_PRESENTATION_SCHEMA = "runtime_presentation.v1"
 LEGACY_PRESENTATION_CONTRACT_VERSION = "costflow.view_presentation.v1"
-PRESENTATION_CONTRACT_VERSION = "costflow.view_presentation.v2"
+PREVIOUS_PRESENTATION_CONTRACT_VERSION = "costflow.view_presentation.v2"
+PRESENTATION_CONTRACT_VERSION = "costflow.view_presentation.v3"
 SUPPORTED_PRESENTATION_CONTRACT_VERSIONS = frozenset(
-    {LEGACY_PRESENTATION_CONTRACT_VERSION, PRESENTATION_CONTRACT_VERSION}
+    {LEGACY_PRESENTATION_CONTRACT_VERSION, PREVIOUS_PRESENTATION_CONTRACT_VERSION, PRESENTATION_CONTRACT_VERSION}
 )
 RUNTIME_PRESENTATION_STATES = frozenset(
     {"ready", "verified_empty", "building", "incomplete", "failed"}
@@ -99,6 +100,7 @@ COST_CODE_DISPLAY_FIELDS = (
     "recognized_project_name",
     "flow_type",
     "request_no",
+    "flow_url",
     "flow_status",
     "attachment",
     "split_row_type",
@@ -579,11 +581,17 @@ def presentation_contract_payload(
     contract = view_presentation_contract(view_key)
     widget_fields = presentation_widget_fields(view_key, version)
     wire_nonempty_fields = _wire_nonempty_fields(view_key, contract, version)
+    display_fields = tuple(contract.display_fields) if contract is not None else ()
+    aliases = dict(contract.field_aliases) if contract is not None else {}
+    if version != PRESENTATION_CONTRACT_VERSION:
+        display_fields = tuple(field for field in display_fields if field != "flow_url")
+        if view_key == "cost_code":
+            aliases["recognized_cost_code"] = ("flow_cost_code", "scope_cost_code")
     return {
         "version": version,
         "view_key": str(view_key or "").strip(),
         "scope_kind": contract.scope_kind if contract is not None else "internal",
-        "display_fields": list(contract.display_fields) if contract is not None else [],
+        "display_fields": list(display_fields),
         "widget_fields": list(widget_fields),
         "row_kind_fields": (
             {row_kind: list(fields) for row_kind, fields in contract.row_kind_fields}
@@ -591,15 +599,15 @@ def presentation_contract_payload(
             else {}
         ),
         "field_aliases": (
-            {canonical: list(aliases) for canonical, aliases in contract.field_aliases}
+            {canonical: list(fields) for canonical, fields in aliases.items()}
             if contract is not None
             else {}
         ),
-        "required_fields": list(contract.display_fields) if contract is not None else [],
+        "required_fields": list(display_fields),
         "optional_value_fields": (
             [
                 field
-                for field in contract.display_fields
+                for field in display_fields
                 if field not in wire_nonempty_fields
             ]
             if contract is not None
@@ -610,7 +618,7 @@ def presentation_contract_payload(
         "link_fields": list(contract.link_fields) if contract is not None else [],
         "title_key": f"view.{str(view_key or '').strip()}.title",
         "column_title_keys": (
-            {field: f"column.{field}" for field in contract.display_fields}
+            {field: f"column.{field}" for field in display_fields}
             if contract is not None
             else {}
         ),
@@ -940,6 +948,7 @@ COST_CODE_SOURCE_SHARED_COLUMNS = frozenset(
         "flow_detail",
         "flow_status",
         "flow_type",
+        "flow_url",
         "payee",
         "payer",
         "request_no",
@@ -1023,7 +1032,7 @@ def normalize_runtime_presentation_row(
         # ``attachment`` is the released wire name for the authoritative URL,
         # but the visible cell is deliberately rendered as a localized
         # yes/no/count value below.  Preserve the validated URL under an
-        # additive, non-display identity key before that presentation rewrite.
+        # dedicated link column before that presentation rewrite.
         # Existing 2.2.3 clients keep consuming ``attachment`` unchanged while
         # current clients can dispatch the exact persisted link without parsing
         # the display text or reopening an imported workbook.
@@ -1656,7 +1665,7 @@ def cost_code_display_aliases(
     *,
     presentation_contract_version: str = PRESENTATION_CONTRACT_VERSION,
 ) -> dict[str, Any]:
-    """Return the complete 38-field Cost Code desktop display contract."""
+    """Return the complete Cost Code desktop display contract."""
 
     if (
         _presentation_contract_version(presentation_contract_version)
@@ -1720,6 +1729,7 @@ def cost_code_display_aliases(
         else:
             aliases["recognized_cost_code"] = ""
             aliases["sw_cost_code"] = ""
+        aliases["flow_url"] = normalize_authoritative_url(values.get("flow_url") or values.get("url") or values.get("attachment")) if _text(values.get("row_kind")) == "detail" else ""
         return aliases
 
     code = _text(values.get("scope_cost_code"))
@@ -1814,6 +1824,7 @@ def cost_code_display_aliases(
             values.get("download_info") or "0 / —" if is_detail else values.get("download_info", "")
         ),
     }
+    aliases["flow_url"] = normalize_authoritative_url(values.get("flow_url") or values.get("url") or values.get("attachment")) if is_detail else ""
     return {field: aliases.get(field, "") for field in COST_CODE_DISPLAY_FIELDS}
 
 
@@ -1965,6 +1976,7 @@ def _legacy_cost_code_display_aliases(values: Mapping[str, Any]) -> dict[str, An
             else values.get("download_info", "")
         ),
     }
+    aliases["flow_url"] = normalize_authoritative_url(values.get("flow_url") or values.get("url") or values.get("attachment")) if is_detail else ""
     return {field: aliases.get(field, "") for field in COST_CODE_DISPLAY_FIELDS}
 
 

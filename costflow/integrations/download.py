@@ -169,7 +169,22 @@ class DownloadWorker(QThread):
         )
 
     def get_task_dir(self, task):
+        if task.get("target_dirs"):
+            return task["target_dirs"][0]
         return build_task_dir(self.save_base_dir, task)
+
+    def complete_local_archive(self, task):
+        from costflow.integrations.download_archive import copy_download_targets
+
+        task["_download_complete"] = True
+        failures = copy_download_targets(task, self.save_base_dir, is_running=lambda: self.is_running)
+        if failures:
+            event = download_event("download.copy.failed", severity="error",
+                                   document_id=task.get("process_id", ""), count=len(failures))
+            self.log_msg.emit(event)
+            self.update_task_status.emit(task.get("row_idx", 0), event)
+            return False
+        return True
 
     def is_task_already_downloaded(self, task, expected_count=0):
         target_dir = self.get_task_dir(task)
@@ -603,6 +618,10 @@ class DownloadWorker(QThread):
             os.makedirs(target_dir, exist_ok=True)
             existing_files = self.count_existing_files(target_dir)
             if existing_files >= target_download_count:
+                if not self.complete_local_archive(task):
+                    self.failed_tasks += 1
+                    self.emit_global_stats()
+                    return
                 self.update_actual_count.emit(row_idx, existing_files)
                 self.update_task_status.emit(
                     row_idx, download_event("download.task.already_downloaded")
@@ -690,6 +709,10 @@ class DownloadWorker(QThread):
                     download_event("download.validation.missing", severity="error"),
                 )
             else:
+                if not self.complete_local_archive(task):
+                    self.failed_tasks += 1
+                    self.emit_global_stats()
+                    return
                 self.completed_tasks += 1
                 self.update_validation.emit(
                     row_idx, download_event("download.validation.match")
@@ -729,6 +752,23 @@ class DownloadWorker(QThread):
 
     def run(self):
         self.start_time = time.time()
+        if self.task_data and all(task.get("_download_complete") for task in self.task_data):
+            try:
+                for task in self.task_data:
+                    if not self.is_running:
+                        break
+                    if self.complete_local_archive(task):
+                        self.completed_tasks += 1
+                    else:
+                        self.failed_tasks += 1
+                if not self.failed_tasks and self.is_running:
+                    self.log_msg.emit(download_event("download.copy.complete"))
+            except Exception as exc:
+                self.log_msg.emit(download_error_event("download.log.engine_failed", exc,
+                                                       context="download.local_archive.retry"))
+            finally:
+                self.finished_signal.emit()
+            return
         try:
             with sync_playwright() as p:
                 self.log_msg.emit(download_event("download.log.browser_starting"))
@@ -873,6 +913,10 @@ class DownloadWorker(QThread):
                         # 如果文件夹里已经存在符合数量的文件
                         existing_files = self.count_existing_files(target_dir)
                         if existing_files >= target_download_count and target_download_count > 0:
+                            if not self.complete_local_archive(task):
+                                self.failed_tasks += 1
+                                self.emit_global_stats()
+                                continue
                             self.update_actual_count.emit(row_idx, existing_files)
                             self.update_task_status.emit(
                                 row_idx, download_event("download.task.already_downloaded")
@@ -1023,6 +1067,10 @@ class DownloadWorker(QThread):
                                 ),
                             )
                         else:
+                            if not self.complete_local_archive(task):
+                                self.failed_tasks += 1
+                                self.emit_global_stats()
+                                continue
                             self.completed_tasks += 1
                             self.update_validation.emit(
                                 row_idx, download_event("download.validation.match")

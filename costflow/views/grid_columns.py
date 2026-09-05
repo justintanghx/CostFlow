@@ -861,6 +861,14 @@ COLUMNS: List[GridColumn] = [
         visible_modes={ViewMode.COST_CODE, ViewMode.FLOW, ViewMode.SUPPLIER},
     ),
     GridColumn(
+        "flow_url",
+        "流程链接",
+        G_PAYMENT,
+        editable=False,
+        width=280,
+        visible_modes={ViewMode.COST_CODE, ViewMode.FLOW},
+    ),
+    GridColumn(
         "flow_status",
         "流程状态",
         G_PAYMENT,
@@ -2118,6 +2126,7 @@ COST_CODE_LAYOUT: List[Tuple[str, List[str]]] = [
             "recognized_project_name",
             "flow_type",
             "request_no",
+            "flow_url",
             "flow_status",
             "attachment",
             "split_row_type",

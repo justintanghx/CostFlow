@@ -3774,7 +3774,7 @@ class EditingMixin:
         grid.cellEdited.connect(self._v2_on_cell_edited)
         grid.contextRequest.connect(self._v2_grid_context_stub)
         grid.headerMenuRequested.connect(self._v2_show_grid_header_menu)
-        grid.rowDoubleClicked.connect(self._v2_on_row_double_clicked)
+        grid.rowDoubleClicked.connect(lambda row_id, key, g=grid: self._v2_on_row_double_clicked(row_id, key, grid=g))
         refresh_rows()
         retranslate()
         dlg.show()

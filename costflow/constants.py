@@ -12,6 +12,7 @@ LARK_STATUSES = ["Approved", "Recalled", "Rejected", "Under Review"]
 SAVE_MODE_DIRECT = "direct"
 SAVE_MODE_COST_CODE = "cost_code"
 SAVE_MODE_FLAT = "flat"
+SAVE_MODE_SUPPLIER = "supplier"
 
 # Data-source identifiers and their human-readable labels.
 SOURCE_SPEED_LARK = "speed_lark"

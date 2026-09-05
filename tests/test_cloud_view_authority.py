@@ -10140,13 +10140,7 @@ def test_cloud_source_refresh_entry_starts_desktop_collectors_with_api_adapter(
             AssertionError("automatic collection must not open the manual file picker")
         ),
     )
-    monkeypatch.setattr(
-        window._costflow_cache,
-        "snapshot_async",
-        lambda: (_ for _ in ()).throw(
-            AssertionError("cloud source entry wrote a local business snapshot")
-        ),
-    )
+    assert not hasattr(window._costflow_cache, "snapshot_async")
     monkeypatch.setattr(
         window,
         "_r13_all_flow_keys",

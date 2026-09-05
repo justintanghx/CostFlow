@@ -1600,6 +1600,7 @@ def _empty_cost_code_source_values() -> dict[str, Any]:
         "project_name": "",
         "recognized_project_name": "",
         "request_no": "",
+        "flow_url": "",
         "flow_type": "",
         "flow_status": "",
         "vendor_name": "",
@@ -1666,6 +1667,7 @@ def _cost_code_source_values(flow: Mapping[str, Any]) -> dict[str, Any]:
         "project_name": process_project_name,
         "recognized_project_name": recognized_project_name,
         "request_no": _text(flow.get("request_no")),
+        "flow_url": _text(flow.get("flow_url") or flow.get("url") or flow.get("attachment")),
         "flow_type": _text(flow.get("flow_type")),
         "flow_status": _text(flow.get("flow_status")),
         "vendor_name": _text(flow.get("vendor_name")),
@@ -1694,6 +1696,7 @@ def _cost_code_source_values(flow: Mapping[str, Any]) -> dict[str, Any]:
         "split_basis": _text(flow.get("projection_split_basis") or flow.get("split_basis")),
         "remark": _text(flow.get("remark")),
         "contract_ids": list(flow.get("contract_ids") or ()),
+        "attributed_contract_entries": list(flow.get("attributed_contract_entries") or ()),
     }
 
 
@@ -1979,6 +1982,7 @@ def _build_cost_code_rows(scope: Mapping[str, Any]) -> list[dict[str, Any]]:
                     "project_name",
                     "recognized_project_name",
                     "flow_project",
+                    "flow_url",
                 )
             }
         )
@@ -2703,11 +2707,10 @@ def _contract_display_by_code(
             2,
         )
         paid = round(sum(_to_float(item.get("paid")) for item in deduped), 2)
+        names = "\n".join(_format_contract_scope_line(item) for item in deduped)
         if code_level(code) == 1 and deduped:
-            names = f"{len(deduped)} 份合同"
             amount = f"{_fmt_amount(commitment)} / {_format_amount_or_dash(paid)}"
         else:
-            names = "\n".join(_format_contract_scope_line(item) for item in deduped)
             amount = "\n".join(
                 f"{_fmt_amount(item.get('commitment'))} / "
                 f"{_format_amount_or_dash(_to_float(item.get('paid')))}"
@@ -2728,7 +2731,7 @@ def _contract_display_by_code(
                 }
                 for item in deduped
             ],
-            "summary_mode": "count" if code_level(code) == 1 and deduped else "details",
+            "summary_mode": "details",
             "count": len(deduped),
         }
     return out

@@ -108,11 +108,31 @@ def build_menus(window, parent) -> list:
     m_ai = QMenu(_t("menu.ai", "AI"), parent)
     add(m_ai, _t("tb.ai.batch_cost_analysis", "Batch AI cost analysis"), "ai.batch_cost_analysis")
     add(m_ai, _t("tb.ai.cost_analysis_summary", "AI cost analysis summary"), "ai.cost_analysis_summary")
+    m_download = QMenu(_t("download.menu", "Download"), parent)
+    enter = getattr(window, "_v2_enter_download_mode", None)
+    if enter is not None:
+        m_download.aboutToShow.connect(enter)
+    add_call(m_download, _t("download.start", "Start download"),
+             "_v2_start_checked_download", action_id="download.checked.start")
+    add_call(m_download, _t("download.selection.all", "Check visible rows"),
+             "_v2_select_all_download_rows", action_id="download.checked.all")
+    add_call(m_download, _t("download.selection.clear", "Uncheck all"),
+             "_v2_clear_download_selection", action_id="download.checked.clear")
+    add_call(m_download, _t("download.selection.invert", "Invert visible selection"),
+             "_v2_invert_download_selection", action_id="download.checked.invert")
+    add_call(m_download, _t("download.copy.retry", "Retry local copies"),
+             "_v2_retry_download_copies", action_id="download.copy.retry")
+    add_call(m_download, _t("download.cancel", "Cancel download"),
+             "cancel_download", action_id="download.cancel")
+    m_download.addSeparator()
+    add_call(m_download, _t("download.selection.exit", "Exit selection"),
+             "_v2_exit_download_mode", action_id="download.checked.exit")
     return [
         (_t("menu.data", "Data"), "data", m_data),
         (_t("menu.export", "Export"), "export", m_exp),
         (_t("menu.tools", "Tools"), "tools", m_tools),
         (_t("menu.ai", "AI"), "ai", m_ai),
+        (_t("download.menu", "Download"), "download", m_download),
     ]
 
 

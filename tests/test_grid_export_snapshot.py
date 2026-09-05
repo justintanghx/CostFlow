@@ -54,7 +54,7 @@ class GridExportSnapshotTest(unittest.TestCase):
         self.assertEqual(ws.cell(2, 1).value, "01-00-0000")
         self.assertEqual(ws.cell(2, 2).hyperlink.target, "https://lark.example/req/1")
 
-    def test_cost_code_export_appends_authoritative_row_link_column(self):
+    def test_cost_code_export_uses_the_visible_flow_link_column(self):
         from costflow.views.grid_columns import ViewMode
 
         g = Grid()
@@ -99,11 +99,15 @@ class GridExportSnapshotTest(unittest.TestCase):
                 shared_columns={"cc_code"},
             ),
         ]
+        for row in rows:
+            row.cells["flow_url"] = row.raw_cells["url"]
         g.set_rows(rows)
 
         snap_zh = g.export_snapshot("科目视角", language="zh")
         snap_en = g.export_snapshot("科目视角", language="en")
 
+        link_index = next(i for i, column in enumerate(snap_zh.columns) if column.key == "flow_url")
+        self.assertNotIn("__authoritative_link", {column.key for column in snap_zh.columns})
         zh_labels = {column.key: column.label for column in snap_zh.columns}
         en_labels = {column.key: column.label for column in snap_en.columns}
         self.assertEqual(zh_labels["sw_cost_code"], "流程科目代码")
@@ -111,21 +115,21 @@ class GridExportSnapshotTest(unittest.TestCase):
         self.assertEqual(en_labels["sw_cost_code"], "Flow Cost Code")
         self.assertEqual(en_labels["recognized_cost_code"], "Recognized Cost Code")
         self.assertNotIn("Cost Code", " ".join(zh_labels.values()))
-        self.assertEqual(snap_zh.columns[-1].label, "链接")
-        self.assertEqual(snap_en.columns[-1].label, "Link")
-        self.assertEqual(snap_zh.rows[1][-1].value, rows[1].raw_cells["url"])
-        self.assertEqual(snap_zh.rows[1][-1].hyperlink, rows[1].raw_cells["url"])
-        self.assertEqual(snap_zh.rows[2][-1].hyperlink, rows[2].raw_cells["url"])
-        self.assertEqual(snap_zh.rows[3][-1].value, "")
-        self.assertIsNone(snap_zh.rows[3][-1].hyperlink)
-        self.assertTrue(all(merge[1] != len(snap_zh.columns) - 1 for merge in snap_zh.merges))
+        self.assertEqual(snap_zh.columns[link_index].label, "流程链接")
+        self.assertEqual(snap_en.columns[link_index].label, "Flow Link")
+        self.assertEqual(snap_zh.rows[1][link_index].value, rows[1].raw_cells["url"])
+        self.assertEqual(snap_zh.rows[1][link_index].hyperlink, rows[1].raw_cells["url"])
+        self.assertEqual(snap_zh.rows[2][link_index].hyperlink, rows[2].raw_cells["url"])
+        self.assertEqual(snap_zh.rows[3][link_index].value, "")
+        self.assertIsNone(snap_zh.rows[3][link_index].hyperlink)
+        self.assertTrue(all(merge[1] != link_index for merge in snap_zh.merges))
 
         export_views([snap_zh], self.path)
         wb = load_workbook(self.path)
         ws = wb[wb.sheetnames[0]]
-        self.assertEqual(ws.cell(3, len(snap_zh.columns)).value, rows[1].raw_cells["url"])
+        self.assertEqual(ws.cell(3, link_index + 1).value, rows[1].raw_cells["url"])
         self.assertEqual(
-            ws.cell(3, len(snap_zh.columns)).hyperlink.target,
+            ws.cell(3, link_index + 1).hyperlink.target,
             rows[1].raw_cells["url"],
         )
 

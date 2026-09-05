@@ -2799,6 +2799,11 @@ def test_cost_scope_reads_total_flow_contract_ids_without_secondary_query() -> N
     runner = _AnalysisRunner()
     runner.flow_metadata["contract_rollup_revision"] = 99
     runner.flow_rows[0]["contract_ids_json"] = '["contract-from-current-row"]'
+    runner.flow_rows[0]["attachment"] = "https://example.test/persisted-flow"
+    runner.flow_rows[0]["attributed_contract_entries"] = [{
+        "id": "contract-from-current-row", "name": "Demolition",
+        "vendor": "Randazzo", "contract_method": "Labor and Materials", "total_amount": 51000,
+    }]
 
     payload = read_analysis_projection(
         runner,
@@ -2816,6 +2821,8 @@ def test_cost_scope_reads_total_flow_contract_ids_without_secondary_query() -> N
     )
     assert detail["values"]["contract_ids"] == ["contract-from-current-row"]
     assert detail["values"]["attributed_contract"] == "contract-from-current-row"
+    assert detail["values"]["flow_url"] == "https://example.test/persisted-flow"
+    assert detail["values"]["attributed_contract_entries"] == runner.flow_rows[0]["attributed_contract_entries"]
     assert not any(
         "with candidate_row_ids as materialized" in query
         for query, _params in runner.calls

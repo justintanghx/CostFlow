@@ -88,6 +88,74 @@ def test_link_entry_never_reopens_source_workbook_for_missing_link(monkeypatch) 
     assert messages
 
 
+def test_detached_grid_link_gesture_uses_its_own_authorized_cache(loaded_window, monkeypatch):
+    from costflow.services.link_opening import LinkDispatchResult
+    from costflow.views.app_widgets import V2GridDetachedDialog
+    from costflow.views.grid import GridRow
+    from costflow.views.grid_columns import ViewMode
+
+    window = loaded_window
+    monkeypatch.setattr(window, "_v2_cloud_authority_active", lambda: True)
+    window._v2_view_mode = ViewMode.FLOW
+    window._v2_dyn_grid.set_view_mode(ViewMode.FLOW)
+    window._v2_dyn_grid.set_rows(
+        [
+            GridRow(
+                "same-row",
+                1,
+                0,
+                cells={"request_no": "MAIN"},
+                raw_cells={"flow_url": "https://example.test/main"},
+            ),
+        ]
+    )
+    detached = V2GridDetachedDialog(window)
+    detached.grid.set_rows(
+        [
+            GridRow(
+                "same-row",
+                1,
+                0,
+                cells={"request_no": "DETACHED"},
+                raw_cells={"flow_url": "https://example.test/detached"},
+            ),
+        ]
+    )
+    opened = []
+
+    def dispatch(values):
+        opened.extend(values)
+        return LinkDispatchResult(True, tuple(values))
+
+    monkeypatch.setattr("costflow.services.link_opening.dispatch_authoritative_links", dispatch)
+    monkeypatch.setattr(
+        window,
+        "_v2_resolve_record_link",
+        lambda *_: (_ for _ in ()).throw(AssertionError("link click must not resolve source data")),
+    )
+    try:
+        detached.grid.rowDoubleClicked.emit("same-row", "request_no")
+        assert opened == ["https://example.test/detached"]
+    finally:
+        detached.close()
+        detached.deleteLater()
+
+
+def test_formal_link_column_negotiation_preserves_previous_contract_shape():
+    from costflow.services.runtime_presentation import (
+        PRESENTATION_CONTRACT_VERSION,
+        presentation_contract_payload,
+    )
+
+    for view in ("flow", "cost_code"):
+        current = presentation_contract_payload(view)
+        previous = presentation_contract_payload(view, "costflow.view_presentation.v2")
+        assert current["version"] == PRESENTATION_CONTRACT_VERSION
+        assert "flow_url" in current["display_fields"]
+        assert "flow_url" not in previous["display_fields"]
+        assert "flow_url" not in previous["required_fields"]
+
+
 @pytest.mark.parametrize("source_key", ["speed_lark", "payment_lark", "ramp"])
 def test_link_user_entry_dispatches_each_source_without_slow_lookup(
     monkeypatch,
