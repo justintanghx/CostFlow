@@ -1,8 +1,8 @@
 # CostFlow_X 版本演进
 
-## 2.2.6
+## 2.2.7
 
-### Unreleased follow-up fixes
+### Restore authoritative view loading
 
 - Restore project-rollup rebuilding for legacy pending amounts with valid
   thousands separators, such as `4,691.63`, while preserving stored overrides
@@ -12,6 +12,10 @@
   for split editing.
 - Verify compound source Cost Codes against PostgreSQL's complete display
   value without appending the joined description list a second time.
+- Publish new 2.2.7 assets through the retained signed-build and feed-last
+  release path, using immutable 2.2.6 packages as the update and rollback baseline.
+
+## 2.2.6
 
 ### Authoritative data lineage
 

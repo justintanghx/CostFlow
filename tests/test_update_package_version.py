@@ -192,10 +192,10 @@ def test_226_operator_entry_is_gate_build_then_independent_tail() -> None:
     assert "--pfx" not in current_manual
     assert "COSTFLOW_PFX_PASSWORD" not in current_manual
 
-    assert "2.2.6 candidate" in development
+    assert "2.2.7 candidate" in development
     assert "scripts/release_226_tail.py" in development
-    assert changelog.startswith("# CostFlow_X 版本演进\n\n## 2.2.6\n")
-    assert "2.2.5" in changelog.split("## 2.2.5", 1)[0]
+    assert changelog.startswith("# CostFlow_X 版本演进\n\n## 2.2.7\n")
+    assert "2.2.6" in changelog.split("## 2.2.6", 1)[0]
 
 
 def test_touched_ruff_compares_structured_diagnostics_not_only_added_lines(

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fail-closed, 2.2.6-only release-tail adapter for CostFlow.
+"""Fail-closed, 2.2.7-only release-tail adapter for CostFlow.
 
 The module deliberately separates immutable local preparation from external
 effects.  Object-store writes are possible only through an injected adapter,
@@ -21,8 +21,8 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Protocol
 
-RELEASE_VERSION = "2.2.6"
-PREVIOUS_VERSION = "2.2.5"
+RELEASE_VERSION = "2.2.7"
+PREVIOUS_VERSION = "2.2.6"
 SIGNED_BUILD_SCHEMA = "costflow.product_recovery_signed_build.v1"
 PROMOTION_SCHEMA = "costflow.product_recovery_promotion.v1"
 FEED_READBACK_SCHEMA = "costflow.product_recovery_feed_readback.v1"
@@ -31,8 +31,8 @@ CANARY_SCHEMA = "costflow.product_recovery_canary.v1"
 RELEASE_SCHEMA = "costflow.product_recovery_release.v1"
 FEED_NAME = "releases.win.json"
 PROMOTION_LOCK_NAME = "release-promotion.lock.json"
-APPLY_CONFIRMATION = "PROMOTE COSTFLOW 2.2.6 FEED LAST"
-RESTORE_CONFIRMATION = "RESTORE COSTFLOW 2.2.5 FEED"
+APPLY_CONFIRMATION = "PROMOTE COSTFLOW 2.2.7 FEED LAST"
+RESTORE_CONFIRMATION = "RESTORE COSTFLOW 2.2.6 FEED"
 _HEX40 = re.compile(r"[0-9a-f]{40}")
 _HEX64 = re.compile(r"[0-9a-f]{64}")
 _FEED_HEX40 = re.compile(r"[0-9a-fA-F]{40}")
@@ -369,9 +369,7 @@ def _validate_signed_build(
         Path(previous_feed["path"]), label="signed build previous feed"
     )
     if max(_version_key(row["version"], label="previous feed") for row in previous_rows) != (
-        2,
-        2,
-        5,
+        _version_key(PREVIOUS_VERSION, label="previous release")
     ):
         raise ValueError(f"signed build previous feed latest version must equal {PREVIOUS_VERSION}")
     previous_full = _single_feed_row(
@@ -385,7 +383,7 @@ def _validate_signed_build(
         previous_full["bytes"] != baseline["bytes"]
         or previous_full["sha256"] != baseline["sha256"]
     ):
-        raise ValueError("signed build 2.2.5 baseline bytes do not match the previous feed")
+        raise ValueError("signed build 2.2.6 baseline bytes do not match the previous feed")
 
     current_raw, current_rows = _load_feed_rows(
         Path(by_label["feed"]["path"]), label="signed build release feed"
@@ -396,7 +394,7 @@ def _validate_signed_build(
         (RELEASE_VERSION, "Full"),
         (RELEASE_VERSION, "Delta"),
     ]:
-        raise ValueError("signed build release feed must begin with the 2.2.6 Full and Delta")
+        raise ValueError("signed build release feed must begin with the 2.2.7 Full and Delta")
     _require_feed_matches_local(
         _single_feed_row(
             current_rows,
@@ -505,7 +503,7 @@ def _validate_feed_baseline(
     if payload.get("release_version") != RELEASE_VERSION:
         raise ValueError(f"feed baseline release_version must equal {RELEASE_VERSION}")
     if payload.get("previous_release_version") != PREVIOUS_VERSION:
-        raise ValueError("feed baseline previous release must equal 2.2.5")
+        raise ValueError("feed baseline previous release must equal 2.2.6")
     if _normalize_binding(payload.get("binding"), label="feed baseline") != dict(binding):
         raise ValueError("feed baseline release binding mismatch")
     if (
@@ -556,7 +554,7 @@ def _validate_feed_baseline(
         or baseline_remote.get("cache_bypassed") is not True
         or not str(baseline_remote.get("verified_at") or "").strip()
     ):
-        raise ValueError("feed baseline 2.2.5 full-package identity is incomplete or drifted")
+        raise ValueError("feed baseline 2.2.6 full-package identity is incomplete or drifted")
     return {
         **_file_descriptor(resolved),
         "schema": FEED_BASELINE_SCHEMA,

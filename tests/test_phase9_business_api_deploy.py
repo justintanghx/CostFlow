@@ -51,9 +51,9 @@ def _sha256(path: Path) -> str:
 
 
 def _successor_binding(tmp_path: Path) -> dict[str, str]:
-    archive = tmp_path / "CostFlow-2.2.6-source.zip"
+    archive = tmp_path / "CostFlow-2.2.7-source.zip"
     if not archive.exists():
-        archive.write_bytes(b"exact 2.2.6 source")
+        archive.write_bytes(b"exact 2.2.7 source")
     return {
         "commit": "a" * 40,
         "tree": "b" * 40,
@@ -79,7 +79,7 @@ def _successor_floor_chain(tmp_path: Path) -> dict[str, object]:
             "asset_set_sha256": SUCCESSOR_ASSET_SET_SHA256,
             "feed": {"sha256": "b" * 64},
         },
-        "feed_receipt": {"feed_readback": {"release_version": "2.2.6"}},
+        "feed_receipt": {"feed_readback": {"release_version": "2.2.7"}},
         "feed_descriptor": {
             "path": str((tmp_path / "feed-readback.json").resolve()),
             "bytes": 1,
@@ -113,21 +113,21 @@ def _strict_product_recovery_floor_files(tmp_path: Path) -> dict[str, object]:
     binding = _successor_binding(tmp_path)
     gate = tmp_path / "full-gate.json"
     gate.write_text('{"terminal_status":"passed"}\n', encoding="utf-8")
-    baseline_bytes = _package_bytes(b"baseline-full-2.2.5")
-    full_bytes = _package_bytes(b"full-package-2.2.6")
-    delta_bytes = b"delta-package-2.2.6"
+    baseline_bytes = _package_bytes(b"baseline-full-2.2.6")
+    full_bytes = _package_bytes(b"full-package-2.2.7")
+    delta_bytes = b"delta-package-2.2.7"
     baseline_remote_name = (
-        f"CostFlow-2.2.5-{hashlib.sha256(baseline_bytes).hexdigest()[:12]}-full.nupkg"
+        f"CostFlow-2.2.6-{hashlib.sha256(baseline_bytes).hexdigest()[:12]}-full.nupkg"
     )
     full_name = (
-        f"CostFlow-2.2.6-{hashlib.sha256(full_bytes).hexdigest()[:12]}-full.nupkg"
+        f"CostFlow-2.2.7-{hashlib.sha256(full_bytes).hexdigest()[:12]}-full.nupkg"
     )
     delta_name = (
-        f"CostFlow-2.2.6-{hashlib.sha256(delta_bytes).hexdigest()[:12]}-delta.nupkg"
+        f"CostFlow-2.2.7-{hashlib.sha256(delta_bytes).hexdigest()[:12]}-delta.nupkg"
     )
     previous_rows = [
         _release_feed_row(
-            version="2.2.5",
+            version="2.2.6",
             package_type="Full",
             name=baseline_remote_name,
             content=baseline_bytes,
@@ -140,13 +140,13 @@ def _strict_product_recovery_floor_files(tmp_path: Path) -> dict[str, object]:
     )
     feed_rows = [
         _release_feed_row(
-            version="2.2.6",
+            version="2.2.7",
             package_type="Full",
             name=full_name,
             content=full_bytes,
         ),
         _release_feed_row(
-            version="2.2.6",
+            version="2.2.7",
             package_type="Delta",
             name=delta_name,
             content=delta_bytes,
@@ -155,10 +155,10 @@ def _strict_product_recovery_floor_files(tmp_path: Path) -> dict[str, object]:
     ]
     feed_bytes = (json.dumps({"Assets": feed_rows}, separators=(",", ":")) + "\n").encode()
     asset_specs = [
-        ("setup", "CostFlow-win-Setup-2.2.6.exe", b"setup-2.2.6"),
-        ("portable", "CostFlow-win-Portable-2.2.6.zip", b"portable-2.2.6"),
-        ("full_setup", "CostFlow-Full-Setup-2.2.6.exe", b"full-setup-2.2.6"),
-        ("baseline_full_nupkg", "CostFlow-2.2.5-full.nupkg", baseline_bytes),
+        ("setup", "CostFlow-win-Setup-2.2.7.exe", b"setup-2.2.7"),
+        ("portable", "CostFlow-win-Portable-2.2.7.zip", b"portable-2.2.7"),
+        ("full_setup", "CostFlow-Full-Setup-2.2.7.exe", b"full-setup-2.2.7"),
+        ("baseline_full_nupkg", "CostFlow-2.2.6-full.nupkg", baseline_bytes),
         ("full_nupkg", full_name, full_bytes),
         ("delta_nupkg", delta_name, delta_bytes),
         ("feed", "releases.win.json", feed_bytes),
@@ -175,13 +175,13 @@ def _strict_product_recovery_floor_files(tmp_path: Path) -> dict[str, object]:
                 "sha256": _sha256(path),
             }
         )
-    signed_path = tmp_path / "signed-build-2.2.6.json"
+    signed_path = tmp_path / "signed-build-2.2.7.json"
     signed_path.write_text(
         json.dumps(
             {
                 "schema": "costflow.product_recovery_signed_build.v1",
                 "ready": True,
-                "release_version": "2.2.6",
+                "release_version": "2.2.7",
                 "binding": binding,
                 "signer_thumbprint": "c" * 40,
                 "full_gate": {
@@ -204,8 +204,8 @@ def _strict_product_recovery_floor_files(tmp_path: Path) -> dict[str, object]:
     _signed, normalized_binding, _normalized_assets, asset_set_sha256 = (
         deploy.release_226_tail._validate_signed_build(signed_path)
     )
-    deploy_path = tmp_path / "deploy-2.2.6.json"
-    smoke_path = tmp_path / "smoke-2.2.6.json"
+    deploy_path = tmp_path / "deploy-2.2.7.json"
+    smoke_path = tmp_path / "smoke-2.2.7.json"
     for phase, path in (("deploy", deploy_path), ("smoke", smoke_path)):
         path.write_text(
             json.dumps(
@@ -213,22 +213,22 @@ def _strict_product_recovery_floor_files(tmp_path: Path) -> dict[str, object]:
                     "schema": f"costflow.product_recovery_{phase}.v1",
                     "ready": True,
                     "terminal_status": "passed",
-                    "release_version": "2.2.6",
+                    "release_version": "2.2.7",
                     "binding": normalized_binding,
                     "asset_set_sha256": asset_set_sha256,
                 }
             ),
             encoding="utf-8",
         )
-    baseline_path = tmp_path / "feed-baseline-2.2.6.json"
+    baseline_path = tmp_path / "feed-baseline-2.2.7.json"
     baseline_path.write_text(
         json.dumps(
             {
                 "schema": "costflow.product_recovery_feed_baseline.v1",
                 "ready": True,
                 "terminal_status": "passed",
-                "release_version": "2.2.6",
-                "previous_release_version": "2.2.5",
+                "release_version": "2.2.7",
+                "previous_release_version": "2.2.6",
                 "binding": normalized_binding,
                 "asset_set_sha256": asset_set_sha256,
                 "destination": SUCCESSOR_DESTINATION,
@@ -250,7 +250,7 @@ def _strict_product_recovery_floor_files(tmp_path: Path) -> dict[str, object]:
         ),
         encoding="utf-8",
     )
-    prepared_path = tmp_path / "prepared-2.2.6.json"
+    prepared_path = tmp_path / "prepared-2.2.7.json"
     prepared = deploy.release_226_tail.prepare_promotion(
         signed_build_path=signed_path,
         deploy_path=deploy_path,
@@ -279,7 +279,7 @@ def _strict_product_recovery_floor_files(tmp_path: Path) -> dict[str, object]:
             }
         )
     feed_readback = readbacks[-1]
-    feed_receipt_path = tmp_path / "feed-readback-2.2.6.json"
+    feed_receipt_path = tmp_path / "feed-readback-2.2.7.json"
     feed_receipt_path.write_text(
         json.dumps(
             {
@@ -298,7 +298,7 @@ def _strict_product_recovery_floor_files(tmp_path: Path) -> dict[str, object]:
                         "target_feed_sha256": feed_readback["sha256"],
                     },
                 },
-                "release_version": "2.2.6",
+                "release_version": "2.2.7",
                 "binding": normalized_binding,
                 "asset_set_sha256": asset_set_sha256,
                 "prepared_manifest": deploy.release_226_tail._file_descriptor(
@@ -309,7 +309,7 @@ def _strict_product_recovery_floor_files(tmp_path: Path) -> dict[str, object]:
                 "upload_order": prepared["upload_order"],
                 "asset_readbacks": readbacks,
                 "feed_readback": {
-                    "release_version": "2.2.6",
+                    "release_version": "2.2.7",
                     **{
                         key: feed_readback[key]
                         for key in (
@@ -328,7 +328,7 @@ def _strict_product_recovery_floor_files(tmp_path: Path) -> dict[str, object]:
         ),
         encoding="utf-8",
     )
-    canary_path = tmp_path / "post-promotion-canary-2.2.6.json"
+    canary_path = tmp_path / "post-promotion-canary-2.2.7.json"
     canary_path.write_text(
         json.dumps(_shipping_canary_payload(tmp_path, prepared)),
         encoding="utf-8",
@@ -494,7 +494,7 @@ def test_successor_apply_cli_uses_signed_manifest_and_passes_release_version(
                 "--path",
                 str(tmp_path / "phase9.env"),
                 "--release-version",
-                "2.2.6",
+                "2.2.7",
                 "--target",
                 "prod",
                 "--apply",
@@ -530,7 +530,7 @@ def test_successor_apply_cli_uses_signed_manifest_and_passes_release_version(
     )
 
     payload = json.loads(report_path.read_text(encoding="utf-8"))
-    assert captured["release_version"] == "2.2.6"
+    assert captured["release_version"] == "2.2.7"
     assert captured["expected_business_current_image_id"] == CURRENT_IMAGE
     assert captured["expected_business_image_id"] == CANDIDATE_IMAGE
     assert captured["expected_business_rollback_image_id"] == ROLLBACK_IMAGE
@@ -548,7 +548,7 @@ def test_successor_apply_cli_uses_signed_manifest_and_passes_release_version(
     assert payload["asset_set_sha256"] == SUCCESSOR_ASSET_SET_SHA256
 
 
-@pytest.mark.parametrize("image", ["costflow/business:2.2.6", "latest", ""])
+@pytest.mark.parametrize("image", ["costflow/business:2.2.7", "latest", ""])
 def test_business_image_cli_rejects_mutable_reference_before_any_remote_operation(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, image: str
 ) -> None:
@@ -725,7 +725,7 @@ def _write_provider_firewall_snapshot(tmp_path: Path, *, case: str = "valid") ->
 def test_product_recovery_backup_and_rollback_bind_the_successor_version(
     tmp_path: Path,
 ) -> None:
-    source_archive = tmp_path / "CostFlow-2.2.6-source.zip"
+    source_archive = tmp_path / "CostFlow-2.2.7-source.zip"
     source_archive.write_bytes(b"exact successor source")
     binding = {
         "commit": "a" * 40,
@@ -736,13 +736,13 @@ def test_product_recovery_backup_and_rollback_bind_the_successor_version(
     backup = _write_production_backup_evidence(
         tmp_path,
         binding=binding,
-        release_version="2.2.6",
+        release_version="2.2.7",
     )
 
     loaded = deploy._load_production_prewrite_backup(
         backup,
         expected_binding=binding,
-        expected_release_version="2.2.6",
+        expected_release_version="2.2.7",
     )
     assert loaded["binding"] == binding
     rollback = deploy._rollback_payload(
@@ -752,7 +752,7 @@ def test_product_recovery_backup_and_rollback_bind_the_successor_version(
             "compose_path": "/srv/supabase/docker/docker-compose.yml",
             "kong_path": "/srv/supabase/docker/volumes/api/kong.yml",
         },
-        cutover_run_id="cutover-2.2.6-001",
+        cutover_run_id="cutover-2.2.7-001",
         operator_identity="release-operator",
         reopen={"path": str(_write_provider_firewall_snapshot(tmp_path)), "sha256": "e" * 64},
         preserved={
@@ -765,10 +765,10 @@ def test_product_recovery_backup_and_rollback_bind_the_successor_version(
             "timestamp": "20260903T000000Z",
         },
         rollback_business_image_id="sha256:" + "d" * 64,
-        release_version="2.2.6",
+        release_version="2.2.7",
         generated_at=datetime(2026, 9, 3, tzinfo=UTC),
     )
-    assert rollback["release_version"] == "2.2.6"
+    assert rollback["release_version"] == "2.2.7"
 
 
 def _write_deploy_gate(tmp_path: Path, *, candidate: str | None = None) -> tuple[Path, str]:
@@ -1210,7 +1210,7 @@ def test_deploy_env_updates_skip_blank_business_db_dsn():
 @pytest.mark.parametrize(
     ("remote_env", "expected_floor_line"),
     [
-        ("MIN_CLIENT_VERSION=2.2.5\nEXISTING=value\n", "MIN_CLIENT_VERSION=2.2.5\n"),
+        ("MIN_CLIENT_VERSION=2.2.6\nEXISTING=value\n", "MIN_CLIENT_VERSION=2.2.6\n"),
         ("EXISTING=value\n", ""),
     ],
 )
@@ -1393,7 +1393,7 @@ def test_successor_floor_requires_post_promotion_canary_before_remote_access(
                 "--path",
                 str(env_path),
                 "--release-version",
-                "2.2.6",
+                "2.2.7",
                 "--promote-min-client-floor",
                 "--signed-build-manifest",
                 str(signed),
@@ -1553,8 +1553,8 @@ def test_successor_floor_rejects_feed_drift_before_any_network_or_environment_wr
             business_api_base_url="https://api.costflowx.com/business-api",
             production_deploy_gate=_loaded_gate_summary(),
             expected_business_image_id=CURRENT_IMAGE,
-            target_version="2.2.6",
-            expected_current_version="2.2.5",
+            target_version="2.2.7",
+            expected_current_version="2.2.6",
             signed_build_manifest_path=files["signed"],
             post_promotion_canary_path=files["canary"],
             read_remote=lambda *_args: events.append("read-env") or "",
@@ -1601,8 +1601,8 @@ def test_successor_floor_rejects_canary_drift_before_any_network_or_environment_
             business_api_base_url="https://api.costflowx.com/business-api",
             production_deploy_gate=_loaded_gate_summary(),
             expected_business_image_id=CURRENT_IMAGE,
-            target_version="2.2.6",
-            expected_current_version="2.2.5",
+            target_version="2.2.7",
+            expected_current_version="2.2.6",
             signed_build_manifest_path=files["signed"],
             post_promotion_canary_path=files["canary"],
             read_remote=lambda *_args: events.append("read-env") or "",
@@ -1783,9 +1783,9 @@ def test_min_client_floor_accepts_verified_successor_binding_and_checks_three_po
     remote_state = {
         "env": (
             f"COSTFLOW_BUSINESS_IMAGE={CURRENT_IMAGE}\n"
-            "MIN_CLIENT_VERSION=2.2.5\n"
+            "MIN_CLIENT_VERSION=2.2.6\n"
         ),
-        "container_floor": "2.2.5",
+        "container_floor": "2.2.6",
     }
     events: list[str] = []
     ssh_commands: list[str] = []
@@ -1850,8 +1850,8 @@ def test_min_client_floor_accepts_verified_successor_binding_and_checks_three_po
         business_api_base_url="https://api.costflowx.com/business-api",
         production_deploy_gate=_loaded_gate_summary(),
         expected_business_image_id=CURRENT_IMAGE,
-        target_version="2.2.6",
-        expected_current_version="2.2.5",
+        target_version="2.2.7",
+        expected_current_version="2.2.6",
         signed_build_manifest_path=tmp_path / "signed-build.json",
         post_promotion_canary_path=tmp_path / "post-promotion-canary.json",
         read_remote=read_remote,
@@ -1865,13 +1865,13 @@ def test_min_client_floor_accepts_verified_successor_binding_and_checks_three_po
     assert events.index("read-env") < first_write
     assert events.index("read-container-floor") < first_write
     assert events.index("read-public-floor") < first_write
-    assert report["release_version"] == "2.2.6"
+    assert report["release_version"] == "2.2.7"
     assert report["schema"] == "costflow.product_recovery_floor.v1"
     assert report["binding"] == binding
     assert report["asset_set_sha256"] == SUCCESSOR_ASSET_SET_SHA256
-    assert report["min_client_floor"]["before"] == "2.2.5"
-    assert report["min_client_floor"]["requested"] == "2.2.6"
-    assert report["container_env_readback"] == "2.2.6"
+    assert report["min_client_floor"]["before"] == "2.2.6"
+    assert report["min_client_floor"]["requested"] == "2.2.7"
+    assert report["container_env_readback"] == "2.2.7"
     compose_commands = [command for command in ssh_commands if "docker compose" in command]
     assert compose_commands
     for command in compose_commands:
@@ -1890,9 +1890,9 @@ def test_min_client_floor_accepts_verified_successor_binding_and_checks_three_po
 @pytest.mark.parametrize(
     ("remote_floor", "container_floor", "public_floor"),
     [
-        ("2.2.4", "2.2.5", "2.2.5"),
-        ("2.2.5", "2.2.4", "2.2.5"),
-        ("2.2.5", "2.2.5", "2.2.4"),
+        ("2.2.4", "2.2.6", "2.2.6"),
+        ("2.2.6", "2.2.4", "2.2.6"),
+        ("2.2.6", "2.2.6", "2.2.4"),
     ],
 )
 def test_min_client_floor_refuses_any_prechange_readback_mismatch_before_write(
@@ -1941,8 +1941,8 @@ def test_min_client_floor_refuses_any_prechange_readback_mismatch_before_write(
             business_api_base_url="https://api.costflowx.com/business-api",
             production_deploy_gate=_loaded_gate_summary(),
             expected_business_image_id=CURRENT_IMAGE,
-            target_version="2.2.6",
-            expected_current_version="2.2.5",
+            target_version="2.2.7",
+            expected_current_version="2.2.6",
             signed_build_manifest_path=tmp_path / "signed-build.json",
             post_promotion_canary_path=tmp_path / "post-promotion-canary.json",
             read_remote=lambda _values, _path: (
@@ -2078,11 +2078,11 @@ def test_min_client_floor_fails_closed_when_any_rollback_readback_is_not_restore
     )
     original = (
         f"COSTFLOW_BUSINESS_IMAGE={CURRENT_IMAGE}\n"
-        "MIN_CLIENT_VERSION=2.2.5\nPRIVATE_VALUE=must-not-leak\n"
+        "MIN_CLIENT_VERSION=2.2.6\nPRIVATE_VALUE=must-not-leak\n"
     )
     remote_state = {
         "env": original,
-        "container_floor": "2.2.5",
+        "container_floor": "2.2.6",
         "restarts": 0,
         "public_reads": 0,
     }
@@ -2090,7 +2090,7 @@ def test_min_client_floor_fails_closed_when_any_rollback_readback_is_not_restore
     def read_remote(_values, _path):
         if failed_restore_point == "remote_env" and remote_state["restarts"] == 2:
             return remote_state["env"].replace(
-                "MIN_CLIENT_VERSION=2.2.5", "MIN_CLIENT_VERSION=2.2.6"
+                "MIN_CLIENT_VERSION=2.2.6", "MIN_CLIENT_VERSION=2.2.7"
             )
         return remote_state["env"]
 
@@ -2126,7 +2126,7 @@ def test_min_client_floor_fails_closed_when_any_rollback_readback_is_not_restore
             stdout = ""
         elif "printenv MIN_CLIENT_VERSION" in command:
             if failed_restore_point == "container" and remote_state["restarts"] == 2:
-                stdout = "2.2.6\n"
+                stdout = "2.2.7\n"
             else:
                 stdout = remote_state["container_floor"] + "\n"
         elif "printenv BUSINESS_API_TRUSTED_PROXY_IPS" in command:
@@ -2140,8 +2140,8 @@ def test_min_client_floor_fails_closed_when_any_rollback_readback_is_not_restore
         if remote_state["public_reads"] == 2:
             return "readback-failure"
         if failed_restore_point == "business_api" and remote_state["public_reads"] == 3:
-            return "2.2.6"
-        return "2.2.5"
+            return "2.2.7"
+        return "2.2.6"
 
     with pytest.raises(RuntimeError, match=expected_error):
         deploy.promote_min_client_floor(
@@ -2156,8 +2156,8 @@ def test_min_client_floor_fails_closed_when_any_rollback_readback_is_not_restore
             business_api_base_url="https://api.costflowx.com/business-api",
             production_deploy_gate=_loaded_gate_summary(),
             expected_business_image_id=CURRENT_IMAGE,
-            target_version="2.2.6",
-            expected_current_version="2.2.5",
+            target_version="2.2.7",
+            expected_current_version="2.2.6",
             signed_build_manifest_path=tmp_path / "signed-build.json",
             post_promotion_canary_path=tmp_path / "post-promotion-canary.json",
             read_remote=read_remote,
@@ -2808,7 +2808,7 @@ def test_successor_apply_uses_candidate_and_rolls_back_to_verified_current(
     gate_path, gate_digest = _write_deploy_gate(tmp_path, candidate=CANDIDATE_IMAGE)
     snapshot = _write_provider_firewall_snapshot(tmp_path, case=snapshot_case)
     backup = _write_production_backup_evidence(
-        tmp_path, binding=binding, release_version="2.2.6", firewall_snapshot=snapshot
+        tmp_path, binding=binding, release_version="2.2.7", firewall_snapshot=snapshot
     )
     if snapshot_case == "backup-mismatch":
         backup_payload = json.loads(backup.read_text(encoding="utf-8"))
@@ -2926,12 +2926,12 @@ def test_successor_apply_uses_candidate_and_rolls_back_to_verified_current(
         "env_changed": True,
         "compose_changed": True,
         "kong_changed": False,
-        "env_new": "MIN_CLIENT_VERSION=2.2.5\n",
+        "env_new": "MIN_CLIENT_VERSION=2.2.6\n",
         "compose_new": "services: {}\n",
         "kong_new": "",
     }
     kwargs = {
-        "cutover_run_id": "cutover-2.2.6-001",
+        "cutover_run_id": "cutover-2.2.7-001",
         "operator_identity": "release-operator",
         "public_8443_reopen_evidence": None,
         "provider_firewall_snapshot": None if snapshot_case == "missing" else snapshot,
@@ -2947,7 +2947,7 @@ def test_successor_apply_uses_candidate_and_rolls_back_to_verified_current(
         "expected_business_rollback_image_id": ROLLBACK_IMAGE,
         "rollback_evidence_out": rollback_out,
         "release_source_binding": binding,
-        "release_version": "2.2.6",
+        "release_version": "2.2.7",
         "generated_at": datetime(2026, 7, 14, 2, 0, tzinfo=UTC),
     }
     if snapshot_case.startswith("label-"):
