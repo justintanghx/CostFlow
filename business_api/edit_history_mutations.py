@@ -132,6 +132,9 @@ async def move_history(repository, request, *, user, operation_id, diagnostics_i
                     effects = [effect for effect in action["effects"] if effect["command_index"] == command_index]
                     if not effects:
                         continue
+                    from .financial_ledger_accounting import lock_accounting_mutation_scope
+
+                    await lock_accounting_mutation_scope(cur, original, user)
                     current = await read_effects(cur, original, user, lock=True)
                     check_effect_guards(current, effects, side=expected_side)
                     entity_key = _entity_key(original, user_id=user.user_id)

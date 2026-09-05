@@ -2,6 +2,7 @@
 
 import asyncio
 import uuid
+from decimal import Decimal
 
 import pytest
 
@@ -13,6 +14,111 @@ from tests.test_business_api_postgres_roundtrip import _run_async
 from tests.test_business_api_postgres_roundtrip import postgres_dsn as _postgres_dsn
 
 postgres_dsn = _postgres_dsn
+
+
+def test_split_history_restores_automatic_inputs_and_refreshes_before_next_edit(postgres_dsn):
+    _run_async(_split_history(postgres_dsn))
+
+
+async def _split_history(dsn):
+    from business_api.flow_leaf_projection import _manual_rows
+
+    repository = PostgresBusinessRepository(dsn)
+    user = UserContext(user_id="alice", role="super_admin", project_ids=["project-1"])
+    conn = await repository._pool.acquire()
+    async with conn:
+        async with conn.cursor() as cur:
+            await cur.execute("update cloud_project_master set project_name='History project' where project_id='project-1'")
+            await cur.execute(
+                """insert into cloud_cost_code_dict(org_id,code,description,level)
+                values('local','01-00-0000','General',1),('local','02-00-0000','Site',1)"""
+            )
+            await cur.execute(
+                """insert into source_transactions(source_key,record_key,request_no,payee,amount,flow_type,status)
+                values('speed_lark','history-split','S001','Recipient','200','Speed Lark','Approved')"""
+            )
+            for index in range(2):
+                await cur.execute(
+                    """insert into business_flow_projection_leaf_rows(
+                    org_id,source_key,record_key,record_id,row_id,level,sort_order,is_leaf,
+                    project_name,cost_code,recognized_project_id,recognized_project_name,
+                    recognized_project_state,recognized_cost_code,recognized_cost_code_state,
+                    recognized_cost_code_desc,split_amount,output_revision)
+                    values('local','speed_lark','history-split',901,%s,0,%s,true,'Raw project','Raw code',
+                    'project-1','History project','auto','01-00-0000','auto','General',100,1)""",
+                    (f"history-split-{index}", index),
+                )
+
+    async def edit(field, value, revision):
+        body = MutationDryRunRequest(
+            operation="update", entity_type="split_row", entity_id="history-split-0",
+            base_revision=revision, expected_revision=revision, revision_scope="row",
+            field_key=field, client_mutation_id=uuid.uuid4().hex,
+            payload={"row_id": "history-split-0", "project_id": "project-1",
+                     "field_key": field, "new_value": value},
+        )
+        return await repository.commit_mutation(
+            body, user=user, impact=ImpactGraph().resolve(body.operation, body.entity_type),
+            operation_id="split-history", diagnostics_id="history-test",
+        )
+
+    async def state():
+        conn = await repository._pool.acquire()
+        async with conn:
+            async with conn.cursor() as cur:
+                await cur.execute("select * from split_rows where row_id='history-split-0'")
+                row = dict(await cur.fetchone())
+                manual, _ = await _manual_rows(cur, sources=[{"record_key": "history-split"}])
+                return row, manual
+
+    await edit("split_amount", "150", 1)
+    await edit("recognized_cost_code", "02-00-0000", 2)
+    await edit("split_amount", "180", 3)
+    history = await repository.edit_history(user=user)
+    assert len(history["undo"]) == 3
+    assert "History project · 流程 S001 · 拆分行 1" in history["undo"][0]["description"]["zh"]
+    undone = await _move(repository, user, direction="undo", target=history["undo"][-1]["action_id"], revision=3)
+    row, manual = await state()
+    assert Decimal(row["split_amount"]) == 100
+    assert row["recognized_cost_code"] == "01-00-0000"
+    assert row["is_user_modified"] == 0
+    assert not manual
+    assert (row["project_name"], row["cost_code"]) == ("Raw project", "Raw code")
+    redone = await _move(repository, user, direction="redo",
+                         target=undone["history"]["redo"][-1]["action_id"], revision=4)
+    row, manual = await state()
+    assert Decimal(row["split_amount"]) == 180 and row["recognized_cost_code"] == "02-00-0000"
+    assert [item["row_id"] for item in manual["history-split"]] == ["history-split-0"]
+    undone = await _move(repository, user, direction="undo",
+                         target=redone["history"]["undo"][-1]["action_id"], revision=5)
+    row, _ = await state()
+    conn = await repository._pool.acquire()
+    async with conn:
+        async with conn.cursor() as cur:
+            # A new source generation publishes a changed automatic amount.
+            await cur.execute("update source_transactions set amount='240',revision=revision+1 where record_key='history-split'")
+            await cur.execute(
+                "update business_flow_projection_leaf_rows set split_amount=120,output_revision=2 where record_key='history-split'"
+            )
+    with pytest.raises(MutationRejected, match="changed after your edit"):
+        await _move(repository, user, direction="redo", target=undone["history"]["redo"][0]["action_id"], revision=6)
+    await edit("recognized_cost_code", "02-00-0000", row["revision"])
+    row, _ = await state()
+    assert Decimal(row["split_amount"]) == 120
+    assert row["recognized_cost_code"] == "02-00-0000"
+    assert not (await repository.edit_history(user=user))["redo"]
+    conn = await repository._pool.acquire()
+    async with conn:
+        async with conn.cursor() as cur:
+            await cur.execute(
+                """insert into split_rows(org_id,row_id,record_id,record_key,parent_row_id,
+                level,sort_order,split_amount,is_user_modified,revision,is_deleted)
+                values('local','user-child',901,'history-split','history-split-1',1,2,40,1,1,0)"""
+            )
+            manual, _ = await _manual_rows(cur, sources=[{"record_key": "history-split"}])
+            assert {item["row_id"] for item in manual["history-split"]} == {
+                "history-split-0", "history-split-1", "user-child",
+            }
 
 
 async def _commit(repository, user, *, row="history-cost", value=None, revision=0,

@@ -1,0 +1,71 @@
+"""Editable split inputs and their automatic mode, separate from raw source fields."""
+
+from __future__ import annotations
+
+import json
+
+from .repository import MutationRejected
+
+SPLIT_INPUT_FIELDS = (
+    "recognized_project_id", "recognized_project_state", "recognized_project_name",
+    "recognized_cost_code", "recognized_cost_code_state", "recognized_cost_code_desc",
+    "split_amount", "is_user_modified", "is_deleted",
+)
+SPLIT_EDIT_FIELDS = {"recognized_project_name", "recognized_cost_code", "split_amount"}
+
+
+def projection_materialization(row):
+    raw = row.get("raw_json") or {}
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except (TypeError, ValueError):
+            return False
+    return isinstance(raw, dict) and raw.get("materialized_from") == "flow_projection"
+
+
+def automatic_materialization(row):
+    return not row.get("is_user_modified") and not row.get("is_deleted") and projection_materialization(row)
+
+
+async def automatic_input(cur, body, user):
+    await cur.execute(
+        """select * from business_flow_projection_leaf_rows
+        where org_id=%s and row_id=%s and is_leaf""", (user.org_id, body.entity_id),
+    )
+    rows = [dict(row) for row in await cur.fetchall()]
+    if len(rows) != 1:
+        raise MutationRejected(409, "split_automatic_input_unavailable",
+                               "the automatic split changed; refresh and retry")
+    row = rows[0]
+    if row.get("is_user_modified"):
+        raise MutationRejected(409, "split_projection_pending",
+                               "the restored automatic split is still being published; retry after refresh")
+    return {**{key: row.get(key) for key in SPLIT_INPUT_FIELDS},
+            "is_user_modified": 0, "is_deleted": 0}
+
+
+async def prepare_split_input(cur, body, user):
+    """Refresh a dormant materialization before a new forward field edit.
+
+    Revisions stay attached to the physical input row. Only the already
+    published automatic input values are refreshed; source fields are untouched.
+    History restoration deliberately bypasses this forward-only preparation.
+    """
+    from psycopg import sql
+
+    from .postgres_mutations import _descriptor_field_key
+
+    if body.entity_type != "split_row" or body.operation != "update" or _descriptor_field_key(body) not in SPLIT_EDIT_FIELDS:
+        return
+    await cur.execute("select * from split_rows where org_id=%s and row_id=%s for update",
+                      (user.org_id, body.entity_id))
+    row = dict(await cur.fetchone() or {})
+    if not automatic_materialization(row):
+        return
+    values = await automatic_input(cur, body, user)
+    await cur.execute(
+        sql.SQL("update split_rows set {} where org_id=%s and row_id=%s").format(
+            sql.SQL(",").join(sql.SQL("{}=%s").format(sql.Identifier(key)) for key in values),
+        ), (*values.values(), user.org_id, body.entity_id),
+    )

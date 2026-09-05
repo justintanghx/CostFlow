@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import json
 from copy import deepcopy
+from decimal import Decimal
 
 from .repository import MutationRejected
+from .split_edit_inputs import SPLIT_EDIT_FIELDS, SPLIT_INPUT_FIELDS, automatic_input
 
 # Every SQL identifier below is server-owned. Only the original typed mutation
 # can choose a supported field; stored history never grants a broader write.
@@ -22,6 +24,7 @@ _LABELS = {
     "unincurred_remark": ("待发生成本备注", "Pending cost note"),
     "override_pending_cost_note": ("待发生成本备注", "Pending cost note"),
     "recognized_vendor_name": ("识别供应商", "Recognized supplier"),
+    "recognized_project_name": ("识别项目", "Recognized project"),
 }
 
 
@@ -37,6 +40,9 @@ def targets_for(body):
     )
 
     field = _descriptor_field_key(body)
+    if body.entity_type == "split_row" and body.operation == "update" and field in SPLIT_EDIT_FIELDS:
+        return [{"table": "split_rows", "keys": {"row_id": body.entity_id},
+                 "fields": list(SPLIT_INPUT_FIELDS), "value_field": field}]
     if body.entity_type == "off_process_cost":
         if body.operation in {"delete", "restore"}:
             fields = ["is_deleted"]
@@ -86,7 +92,7 @@ def _where(target, org_id):
     return sql.SQL(" and ").join(sql.SQL("{}=%s").format(sql.Identifier(key)) for key in keys), tuple(keys.values())
 
 
-async def read_effects(cur, body, user, *, lock=False):
+async def read_effects(cur, body, user, *, lock=False, before_forward=False):
     from psycopg import sql
 
     result = []
@@ -98,6 +104,15 @@ async def read_effects(cur, body, user, *, lock=False):
         await cur.execute(query, values)
         row = dict(await cur.fetchone() or {})
         state = _json_value({key: row.get(key) for key in target["fields"]}) if row else None
+        if not row and target["table"] == "split_rows" and before_forward:
+            state = _json_value(await automatic_input(cur, body, user))
+        if target["table"] == "split_rows" and state is not None:
+            # Projection NUMERIC and legacy input DOUBLE/TEXT can encode the
+            # same amount differently; preserve one exact decimal history form.
+            if state.get("split_amount") is not None:
+                state["split_amount"] = str(Decimal(str(state["split_amount"])).normalize())
+            if row:
+                row["split_amount"] = state["split_amount"]
         related = []
         if target["table"] == "cloud_off_process_cost" and row:
             await cur.execute(
@@ -106,18 +121,20 @@ async def read_effects(cur, body, user, *, lock=False):
                 (user.org_id, row["off_process_cost_id"]),
             )
             related = _json_value([dict(item) for item in await cur.fetchall()])
-        elif target["table"] == "cell_state":
+        elif target["table"] in {"cell_state", "split_rows"}:
             # Source revisions protect same-value changes and record identity
             # replacement without binding history to disposable projections.
+            identity_clause = ("leaf.row_id=%s" if target["table"] == "split_rows" else "leaf.record_id=%s")
+            identity = target["keys"].get("row_id", target["keys"].get("record_id"))
             await cur.execute(
                 """select source.source_key,source.record_key,source.revision,source.is_deleted,source.payee
                 from source_transactions source where source.org_id=%s and exists(
                   select 1 from business_flow_projection_leaf_rows leaf where source.org_id=leaf.org_id
                     and source.source_key=leaf.source_key and source.record_key=leaf.record_key
-                    and leaf.record_id=%s)
+                    and """ + identity_clause + """)
                 order by source.source_key,source.record_key"""
                 + (" for share" if lock else ""),
-                (user.org_id, target["keys"]["record_id"]),
+                (user.org_id, identity),
             )
             related = _json_value([dict(item) for item in await cur.fetchall()])
         result.append({"target": target, "state": state, "row_state": _json_value(row),
@@ -144,6 +161,11 @@ async def describe_edit(cur, body, before, after, user):
     from .repository import _job_project_ids
 
     project_ids = sorted(set(_job_project_ids(body)))
+    if body.entity_type == "split_row":
+        project_ids = sorted(set(project_ids) | {
+            str(item["state"]["recognized_project_id"]) for item in (*before, *after)
+            if item["state"] and item["state"].get("recognized_project_id")
+        })
     project_names = []
     if project_ids:
         await cur.execute(
@@ -161,16 +183,23 @@ async def describe_edit(cur, body, before, after, user):
         label = " / ".join(str(row[key]) for key in ("cost_item", "payee") if row.get(key))
         identity_zh = f"无流程成本 {label}".strip()
         identity_en = f"Off-process cost {label}".strip()
-    elif body.entity_type in {"cell_state", "vendor_resolution_override"}:
-        record_id = before[0]["target"]["keys"]["record_id"]
+    elif body.entity_type in {"cell_state", "vendor_resolution_override", "split_row"}:
+        identity_clause = "leaf.row_id=%s" if body.entity_type == "split_row" else "leaf.record_id=%s"
+        identity = before[0]["target"]["keys"].get("row_id", before[0]["target"]["keys"].get("record_id"))
         await cur.execute(
             """select distinct source.request_no from business_flow_projection_leaf_rows leaf
             join source_transactions source on source.org_id=leaf.org_id and source.source_key=leaf.source_key
-              and source.record_key=leaf.record_key where leaf.org_id=%s and leaf.record_id=%s""",
-            (user.org_id, record_id),
+              and source.record_key=leaf.record_key where leaf.org_id=%s and """ + identity_clause,
+            (user.org_id, identity),
         )
         numbers = " / ".join(str(row["request_no"] or "") for row in await cur.fetchall())
         identity_zh, identity_en = f"流程 {numbers}".strip(), f"Flow {numbers}".strip()
+        if body.entity_type == "split_row":
+            await cur.execute("select sort_order from split_rows where org_id=%s and row_id=%s",
+                              (user.org_id, body.entity_id))
+            split_number = int((await cur.fetchone() or {}).get("sort_order") or 0) + 1
+            identity_zh += f" · 拆分行 {split_number}"
+            identity_en += f" · Split row {split_number}"
     elif body.entity_type == "cost_code_override":
         code = before[0]["target"]["keys"]["cost_code"]
         identity_zh, identity_en = f"科目 {code}", f"Cost code {code}"
@@ -273,5 +302,9 @@ def check_effect_guards(current, effects, *, side):
         equivalent = actual == desired or desired is None and bool(actual and actual.get("is_deleted"))
         if (row["target"] != effect["target"] or row["revision"] != effect["guard_revision"]
                 or not equivalent or row["related"] != effect["related"]):
+            changed_fields = [key for key in effect["target"]["fields"]
+                              if (actual or {}).get(key) != (desired or {}).get(key)]
             raise MutationRejected(409, "edit_history_conflict",
-                                   "a record or its related payments changed after your edit; nothing was restored")
+                                   "a record or its related payments changed after your edit; nothing was restored"
+                                   f" (fields={','.join(changed_fields)}, revision={row['revision']},"
+                                   f" expected={effect['guard_revision']})")

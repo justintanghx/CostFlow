@@ -323,3 +323,23 @@ gets a stale-revision rejection and succeeds once on an explicit fresh retry.
 The supplier path checks the project/flow prefix and automatic old supplier.
 The original five history PostgreSQL paths passed before these review fixes;
 new or changed paths were checked separately. No full gate/deployment occurred.
+
+### Split field history and automatic mode
+
+Recognized project/code and split amount edits now use the same personal
+history transaction. History stores the allowlisted recognized inputs and their
+manual mode, never raw project/code fields. A first automatic edit records its
+published input values; undo returns the input to automatic mode while retaining
+its physical revision. Dormant projection materializations no longer freeze
+automatic sibling amounts. A later forward edit refreshes dormant inputs from
+the current published automatic leaf, and visibly rejects a still-pending leaf.
+
+Project locks precede per-record split serialization and row locks, including
+history restoration. Source revisions still reject replay after an import.
+Focused PostgreSQL coverage performs amount → code → amount, cumulative undo/
+redo, checks raw fields and automatic mode, then changes the source and verifies
+old redo conflicts while a new edit keeps the newly published amount.
+The initial test exposed NUMERIC versus legacy DOUBLE/TEXT representation in
+history; split amounts now use one decimal representation for guard comparison.
+Eleven retained manual/automatic projection tests also passed. Structural split
+creation/deletion, atomic forward batches and the desktop menu remain open.

@@ -1614,6 +1614,8 @@ async def _manual_rows(
     manual_only: bool = False,
     full_scope: bool = False,
 ) -> tuple[dict[str, list[dict[str, Any]]], dict[int, list[dict[str, Any]]]]:
+    from .split_edit_inputs import automatic_materialization, projection_materialization
+
     record_keys = [_text(row.get("record_key")) for row in sources if _text(row.get("record_key"))]
     record_ids = [record_id_for_key(key) for key in record_keys]
     active_rows: list[dict[str, Any]] | None = None
@@ -1623,7 +1625,7 @@ async def _manual_rows(
               project_name,cost_code,split_amount,recognized_project_id,
               recognized_project_state,recognized_project_name,recognized_cost_code,
               recognized_cost_code_state,recognized_cost_code_desc,split_basis,warning_flags,
-              is_user_modified
+              is_user_modified,raw_json
             from split_rows selected
             where selected.org_id=%s and coalesce(selected.is_deleted,0)=0
             order by record_id,sort_order,row_id""",
@@ -1666,7 +1668,7 @@ async def _manual_rows(
               project_name,cost_code,split_amount,recognized_project_id,
               recognized_project_state,recognized_project_name,recognized_cost_code,
               recognized_cost_code_state,recognized_cost_code_desc,split_basis,warning_flags,
-              is_user_modified
+              is_user_modified,raw_json
             from split_rows selected
             where selected.org_id=%s and coalesce(selected.is_deleted,0)=0
               and (record_key=any(%s) or record_id=any(%s))
@@ -1690,7 +1692,14 @@ async def _manual_rows(
     source_key_by_record_id = {
         record_id_for_key(record_key): record_key for record_key in record_keys
     }
+    # An explicit restructure needs its complete persisted topology, including
+    # unchanged materialized ancestors. Field-only edits can overlay individual
+    # leaves and let their automatic siblings be regenerated.
+    restructured_records = {_int(row.get("record_id")) for row in selected_rows
+                            if not projection_materialization(row)}
     for row in selected_rows:
+        if automatic_materialization(row) and _int(row.get("record_id")) not in restructured_records:
+            continue
         record_id = _int(row.get("record_id"))
         by_record_id.setdefault(record_id, []).append(row)
         source_record_key = source_key_by_record_id.get(record_id, "")

@@ -81,10 +81,28 @@ async def lock_accounting_mutation_scope(cur, body, user):
 
     if body.entity_type not in {"financial_ledger", "off_process_cost", "off_process_payment",
                                 "cell_state", "vendor_resolution_override",
-                                "cost_code_override", "project_cost_override"}:
+                                "cost_code_override", "project_cost_override", "split_row"}:
         return
 
     async def projects():
+        if body.entity_type == "split_row":
+            await cur.execute(
+                """select recognized_project_id as project_id from split_rows where org_id=%s and row_id=%s
+                union select recognized_project_id from business_flow_projection_leaf_rows
+                where org_id=%s and row_id=%s""",
+                (user.org_id, body.entity_id, user.org_id, body.entity_id),
+            )
+            result = {str(row["project_id"]) for row in await cur.fetchall() if row["project_id"]}
+            if body.payload.get("recognized_project_id"):
+                result.add(str(body.payload["recognized_project_id"]))
+            if _descriptor_field_key(body) == "recognized_project_name":
+                await cur.execute(
+                    """select project_id from cloud_project_master where org_id=%s
+                    and project_name=%s and coalesce(is_deleted,0)=0""",
+                    (user.org_id, str(body.payload.get("new_value") or "")),
+                )
+                result.update(str(row["project_id"]) for row in await cur.fetchall())
+            return result
         if body.entity_type == "cost_code_override":
             project_id, _, _ = _canonical_entity_parts(
                 body, "project_id", "cost_code", "field_key", require_payload_keys=True,
@@ -133,6 +151,20 @@ async def lock_accounting_mutation_scope(cur, body, user):
         await _require_project(cur, project_id, user)
     if await projects() != scope:
         raise MutationRejected(409, "project_scope_changed", "project changed; refresh and retry")
+    if body.entity_type == "split_row":
+        # First edit materializes siblings. Serialize the record before any row
+        # lock so edits of two siblings cannot hold opposite tree/row locks.
+        await cur.execute(
+            """select record_id from split_rows where org_id=%s and row_id=%s
+            union select record_id from business_flow_projection_leaf_rows where org_id=%s and row_id=%s""",
+            (user.org_id, body.entity_id, user.org_id, body.entity_id),
+        )
+        record_ids = sorted({int(row["record_id"]) for row in await cur.fetchall()})
+        if body.payload.get("record_id"):
+            record_ids = sorted(set(record_ids) | {int(body.payload["record_id"])})
+        for record_id in record_ids:
+            await cur.execute("select pg_advisory_xact_lock(hashtextextended(%s,0))",
+                              (f"costflow-split:{user.org_id}:{record_id}",))
 
 
 async def _context(cur, request, user, *, committing):

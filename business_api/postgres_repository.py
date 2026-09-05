@@ -1125,8 +1125,11 @@ class PostgresBusinessRepository:
         }:
             await lock_cost_code_dictionary(cur)
         from .edit_history_effects import apply_inverse, read_effects
+        from .split_edit_inputs import prepare_split_input
 
-        before_effects = await read_effects(cur, body, user, lock=True) if history is not None else []
+        if restore is None:
+            await prepare_split_input(cur, body, user)
+        before_effects = await read_effects(cur, body, user, lock=True, before_forward=True) if history is not None else []
         if restore is None:
             await apply_typed_mutation(cur, body, user)
         else:
