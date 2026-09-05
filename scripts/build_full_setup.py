@@ -135,6 +135,18 @@ def main(argv: list[str]) -> int:
         print("        先跑 scripts/gen_signing_cert.ps1 生成")
         return 2
 
+    ca_check = [
+        "powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+        "-File", os.path.join(os.path.dirname(__file__), "Test-SigningCa.ps1"),
+        "-CaCerPath", os.path.abspath(args.ca_cer),
+        "-SignedFilePath", os.path.abspath(args.velopack_setup),
+    ]
+    if cert_thumbprint:
+        ca_check.extend(["-SignerThumbprint", cert_thumbprint])
+    if subprocess.call(ca_check) != 0:
+        print("[ERROR] Bundled CA must match the signed installer; no packaging started.")
+        return 2
+
     if not args.no_bundle and not os.path.isdir(args.bundle_dir):
         print(f"[ERROR] bundle dir 找不到: {args.bundle_dir}")
         return 2

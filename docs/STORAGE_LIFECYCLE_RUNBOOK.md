@@ -123,7 +123,7 @@ readback; a provider record instead includes provider name, backup ID, and the
 provider's verified-completion state. Validate it with
 `scripts/production_deploy_gate.py`; evidence older than 10 minutes is rejected.
 
-For a 2.2.7 image replacement, `images.current` identifies the images running
+For a 2.2.8 image replacement, `images.current` identifies the images running
 before deployment and `images.rollback` identifies the previously retained
 rollback. The optional `images.candidate` set identifies the preloaded new image;
 all three sets must be disjoint and `images.installed` must equal their exact

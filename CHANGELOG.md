@@ -1,6 +1,6 @@
 # CostFlow_X 版本演进
 
-## 2.2.7
+## 2.2.8
 
 ### Restore authoritative view loading
 
@@ -12,11 +12,17 @@
   for split editing.
 - Verify compound source Cost Codes against PostgreSQL's complete display
   value without appending the joined description list a second time.
-- Publish new 2.2.7 assets through the retained signed-build and feed-last
+- Publish new 2.2.8 assets through the retained signed-build and feed-last
   release path, using immutable 2.2.6 packages as the update and rollback baseline.
 - Run the deployment upgrade with Docker Compose 2.27-compatible options;
   clear inherited source builds, forbid image pulls, and validate the merged
   immutable-image policy before stopping the running API.
+- Verify the bundled root CA against the actual code-signing certificate chain
+  before building or packaging. Reject unrelated CAs even when the build machine
+  already trusts the signer; retain the normal signed-file verification.
+- Keep the accepted 2.2.6 update baseline after the 2.2.7 candidate was withdrawn
+  because its bundled CA did not match the signer. Preserve all 2.2.7 assets and
+  failed acceptance evidence without overwriting them.
 
 ## 2.2.6
 

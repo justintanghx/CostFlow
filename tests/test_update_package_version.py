@@ -126,7 +126,8 @@ def test_223_release_is_exact_gate_and_certificate_store_only() -> None:
     assert 'Move-Item -LiteralPath $setupExe -Destination $versionedSetupExe' in recovery
     assert 'Move-Item -LiteralPath $portableZip -Destination $versionedPortableZip' in recovery
     assert '$requestedReleaseVersion.Build -le 0' in recovery
-    assert '$baselineVersion = "{0}.{1}.{2}"' in recovery
+    assert 'from scripts.release_226_feed import PREVIOUS_VERSION' in recovery
+    assert '[version]$baselineVersion -ge $requestedReleaseVersion' in recovery
     assert '$baselineName = "CostFlow-$baselineVersion-full.nupkg"' in recovery
     assert 'delta baseline must be the preceding full nupkg' in recovery
     assert "2.2.3+ Build requires the previous public feed" in recovery
@@ -192,9 +193,9 @@ def test_226_operator_entry_is_gate_build_then_independent_tail() -> None:
     assert "--pfx" not in current_manual
     assert "COSTFLOW_PFX_PASSWORD" not in current_manual
 
-    assert "2.2.7 candidate" in development
+    assert "2.2.8 candidate" in development
     assert "scripts/release_226_tail.py" in development
-    assert changelog.startswith("# CostFlow_X 版本演进\n\n## 2.2.7\n")
+    assert changelog.startswith("# CostFlow_X 版本演进\n\n## 2.2.8\n")
     assert "2.2.6" in changelog.split("## 2.2.6", 1)[0]
 
 

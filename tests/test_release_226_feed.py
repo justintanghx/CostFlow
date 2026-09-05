@@ -32,11 +32,11 @@ def _asset(path: Path, *, version: str, package_type: str) -> dict[str, object]:
 
 def _inputs(tmp_path: Path) -> dict[str, Path]:
     baseline = tmp_path / "CostFlow-2.2.6-full.nupkg"
-    full = tmp_path / "CostFlow-2.2.7-full.nupkg"
-    delta = tmp_path / "CostFlow-2.2.7-delta.nupkg"
+    full = tmp_path / "CostFlow-2.2.8-full.nupkg"
+    delta = tmp_path / "CostFlow-2.2.8-delta.nupkg"
     baseline.write_bytes(b"accepted 2.2.6 full")
-    full.write_bytes(b"new 2.2.7 full")
-    delta.write_bytes(b"new 2.2.7 delta")
+    full.write_bytes(b"new 2.2.8 full")
+    delta.write_bytes(b"new 2.2.8 delta")
     remote_baseline = {
         **_asset(baseline, version="2.2.6", package_type="Full"),
         "FileName": f"CostFlow-2.2.6-{_sha256(baseline)[:12]}-full.nupkg",
@@ -71,8 +71,8 @@ def _inputs(tmp_path: Path) -> dict[str, Path]:
         tmp_path / "releases.win.json",
         {
             "Assets": [
-                _asset(full, version="2.2.7", package_type="Full"),
-                _asset(delta, version="2.2.7", package_type="Delta"),
+                _asset(full, version="2.2.8", package_type="Full"),
+                _asset(delta, version="2.2.8", package_type="Delta"),
                 _asset(baseline, version="2.2.6", package_type="Full"),
             ]
         },
@@ -99,14 +99,14 @@ def test_prepare_release_feed_content_addresses_new_packages_and_preserves_histo
         delta_nupkg_path=paths["delta"],
     )
 
-    expected_full = tmp_path / f"CostFlow-2.2.7-{_sha256(result['full'])[:12]}-full.nupkg"
-    expected_delta = tmp_path / f"CostFlow-2.2.7-{_sha256(result['delta'])[:12]}-delta.nupkg"
+    expected_full = tmp_path / f"CostFlow-2.2.8-{_sha256(result['full'])[:12]}-full.nupkg"
+    expected_delta = tmp_path / f"CostFlow-2.2.8-{_sha256(result['delta'])[:12]}-delta.nupkg"
     assert result["full"] == expected_full
     assert result["delta"] == expected_delta
     assert expected_full.is_file() and expected_delta.is_file()
     assert not paths["full"].exists() and not paths["delta"].exists()
     feed = json.loads(paths["generated"].read_text(encoding="utf-8"))
-    assert [row["Version"] for row in feed["Assets"]] == ["2.2.7", "2.2.7", "2.2.6", "2.2.6", "2.2.4"]
+    assert [row["Version"] for row in feed["Assets"]] == ["2.2.8", "2.2.8", "2.2.6", "2.2.6", "2.2.4"]
     assert feed["Assets"][0]["FileName"] == expected_full.name
     assert feed["Assets"][1]["FileName"] == expected_delta.name
     assert feed["Assets"][2:] == json.loads(paths["previous"].read_text(encoding="utf-8"))["Assets"]
@@ -146,7 +146,7 @@ def test_prepare_release_feed_rejects_drift_before_renaming(
 
 def test_prepare_release_feed_refuses_existing_content_addressed_target(tmp_path: Path) -> None:
     paths = _inputs(tmp_path)
-    target = tmp_path / f"CostFlow-2.2.7-{_sha256(paths['full'])[:12]}-full.nupkg"
+    target = tmp_path / f"CostFlow-2.2.8-{_sha256(paths['full'])[:12]}-full.nupkg"
     target.write_bytes(b"existing")
 
     with pytest.raises(ValueError, match="already exists"):
@@ -172,7 +172,7 @@ def test_baseline_preflight_needs_no_built_assets_and_never_writes(
         if mutation == "hash":
             payload["Assets"][0]["SHA256"] = "0" * 64
         elif mutation == "version":
-            payload["Assets"][0]["Version"] = "2.2.7"
+            payload["Assets"][0]["Version"] = "2.2.8"
         else:
             payload = {"Assets": []}
         _write_json(paths["previous"], payload)

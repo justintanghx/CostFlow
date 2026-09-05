@@ -1,8 +1,8 @@
-"""Fail-closed Windows update canary for the CostFlow 2.2.7 release.
+"""Fail-closed Windows update canary for the CostFlow 2.2.8 release.
 
 The canary never reuses the user's installed CostFlow root.  Its concrete
 runner stages immutable inputs into a new repository-external directory and
-runs the 2.2.6 -> 2.2.7 Velopack transition inside Windows Sandbox.  The
+runs the 2.2.6 -> 2.2.8 Velopack transition inside Windows Sandbox.  The
 sandbox is the isolation boundary for shortcuts, registry entries, application
 data, processes, and the single-instance mutex.
 
@@ -37,12 +37,12 @@ except ImportError:  # Direct ``python scripts/release_226_canary.py`` execution
 
 
 ROOT = Path(__file__).resolve().parents[1]
-RELEASE_VERSION = "2.2.7"
+RELEASE_VERSION = "2.2.8"
 PREVIOUS_VERSION = "2.2.6"
 PLAN_SCHEMA = "costflow.product_recovery_canary_plan.v1"
 RUNNER_SCHEMA = "costflow.product_recovery_canary_runner.v1"
 CANARY_SCHEMA = "costflow.product_recovery_canary.v1"
-APPLY_CONFIRMATION = "RUN COSTFLOW 2.2.6 TO 2.2.7 WINDOWS SANDBOX CANARY"
+APPLY_CONFIRMATION = "RUN COSTFLOW 2.2.6 TO 2.2.8 WINDOWS SANDBOX CANARY"
 DEFAULT_SANDBOX_EXE = Path(r"C:\Windows\System32\WindowsSandbox.exe")
 DEFAULT_CA_CERTIFICATE = Path(r"C:\CostFlowSigningCerts\costflow_ca.cer")
 BASELINE_SETUP_NAME = "CostFlow-win-Setup-2.2.6.exe"
@@ -290,7 +290,7 @@ def build_canary_context(
         "operator_steps": [
             "In Windows Sandbox, sign in to the verified 2.2.6 CostFlow client.",
             "Use Check for updates and accept Download/Install, or accept the update prompt.",
-            "Allow the shipping updater to restart 2.2.7; sign in again if requested.",
+            "Allow the shipping updater to restart 2.2.8; sign in again if requested.",
             "Do not run Update.exe or copy packages manually; logs and exact bytes decide acceptance.",
         ],
         "remote_writes": False,
@@ -350,7 +350,6 @@ $failedStep = 'bootstrap'
 $first = $null
 $second = $null
 $baselineProcess = $null
-$notepad = $null
 $canaryObservations = [ordered]@{ powershell_version=$PSVersionTable.PSVersion.ToString() }
 $utf8 = New-Object System.Text.UTF8Encoding($false)
 
@@ -543,7 +542,10 @@ try {
   $env:COSTFLOW_MANIFEST_URL = ([string]$canaryInput.feed_url).Substring(0, ([string]$canaryInput.feed_url).LastIndexOf('/'))
   $instructionsPath = Join-Path $workRoot 'ATTENDED-CANARY.txt'
   [System.IO.File]::WriteAllText($instructionsPath, (($canaryInput.operator_steps -join "`r`n") + "`r`nTimeout: 15 minutes. Only use this isolated Sandbox client."), $utf8)
-  $notepad = Start-Process notepad.exe -ArgumentList $instructionsPath -PassThru
+  $canaryObservations.operator_instructions = [ordered]@{
+    mode='written-file-and-attended-operator'
+    sha256=(Get-FileHash -LiteralPath $instructionsPath -Algorithm SHA256).Hash.ToLowerInvariant()
+  }
   $baselineProcess = Start-Process -FilePath $appExe -PassThru
   $deadline = [DateTime]::UtcNow.AddSeconds(900)
   $baselineHwnd = 0
@@ -622,7 +624,14 @@ try {
 
   $failedStep = 'second_launch_activation'
   if (-not [CostFlowCanaryWindowProbe]::Minimize($mainHwnd)) { throw 'first GUI did not minimize' }
-  [CostFlowCanaryWindowProbe]::SetForegroundWindow($notepad.MainWindowHandle) | Out-Null
+  $preconditionDeadline = [DateTime]::UtcNow.AddSeconds(5)
+  while ([DateTime]::UtcNow -lt $preconditionDeadline -and [CostFlowCanaryWindowProbe]::GetForegroundWindow().ToInt64() -eq $mainHwnd) {
+    Start-Sleep -Milliseconds 100
+  }
+  if (-not [CostFlowCanaryWindowProbe]::IsIconic([IntPtr]$mainHwnd) -or [CostFlowCanaryWindowProbe]::GetForegroundWindow().ToInt64() -eq $mainHwnd) {
+    throw 'first GUI must remain minimized and not foreground before second launch'
+  }
+  $canaryObservations.second_launch_precondition = [ordered]@{main_window_minimized=$true; foreground_is_not_main=$true}
   $second = Start-Process -FilePath $appExe -PassThru
   $secondExited = $second.WaitForExit(20000)
   if (-not $secondExited -or $second.ExitCode -ne 0) { throw 'second launch did not exit cleanly' }
@@ -677,14 +686,14 @@ catch {
 }
 finally {
   $cleanupOk = $true
-  foreach ($process in @($second,$first,$baselineProcess,$notepad)) {
+  foreach ($process in @($second,$first,$baselineProcess)) {
     if ($null -ne $process) { Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue }
   }
   if ($appExe) {
     foreach ($process in @(Get-InstalledProcesses $appExe)) { Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue }
   }
   Start-Sleep -Milliseconds 500
-  foreach ($process in @($second,$first,$baselineProcess,$notepad)) {
+  foreach ($process in @($second,$first,$baselineProcess)) {
     if ($null -ne $process -and (Get-Process -Id $process.Id -ErrorAction SilentlyContinue)) { $cleanupOk = $false }
   }
   if ($appExe -and @(Get-InstalledProcesses $appExe).Count -gt 0) { $cleanupOk = $false }
@@ -779,7 +788,7 @@ def stage_windows_sandbox(context: Mapping[str, Any]) -> dict[str, Path]:
     script_path = input_dir / "run-canary.ps1"
     script_path.write_text(_SANDBOX_POWERSHELL, encoding="utf-8", newline="\n")
 
-    config_name = "CostFlow-2.2.6-baseline-rehearsal.wsb" if context.get("baseline_only") else "CostFlow-2.2.7-canary.wsb"
+    config_name = "CostFlow-2.2.6-baseline-rehearsal.wsb" if context.get("baseline_only") else "CostFlow-2.2.8-canary.wsb"
     config_path = root / config_name
     networking = "Disable" if context.get("baseline_only") else "Enable"
     config = f"""<Configuration>
@@ -1212,7 +1221,7 @@ def _validate_runner_evidence(
     if evidence.get("update_applied") is not True:
         raise CanaryError("Velopack update was not applied")
     if evidence.get("installed_release_version") != RELEASE_VERSION:
-        raise CanaryError("installed release version is not 2.2.7")
+        raise CanaryError("installed release version is not 2.2.8")
 
     image = _mapping(evidence.get("installed_image"), field="installed image")
     if image.get("authenticode_status") != "Valid":
@@ -1275,7 +1284,7 @@ def run_canary(
     runner: Callable[[dict[str, Any]], Mapping[str, Any]] | None = None,
     timeout_seconds: int = 1200,
 ) -> dict[str, Any]:
-    """Plan or execute one exact 2.2.6 -> 2.2.7 Windows update canary."""
+    """Plan or execute one exact 2.2.6 -> 2.2.8 Windows update canary."""
 
     if output_path is not None and Path(output_path).resolve().exists():
         raise CanaryError(f"output already exists: {Path(output_path).resolve()}")

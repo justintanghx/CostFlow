@@ -16,7 +16,7 @@ import pytest
 from scripts import release_226_canary as canary
 from scripts import release_226_tail as real_tail
 
-VERSION = "2.2.7"
+VERSION = "2.2.8"
 PREVIOUS_VERSION = "2.2.6"
 SIGNER = "A" * 40
 SIGNED_EXE_BYTES = b"exact signed CostFlow executable"
@@ -51,10 +51,10 @@ def _fixture(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     baseline = tmp_path / "CostFlow-2.2.6-full.nupkg"
     with zipfile.ZipFile(baseline, "w") as package:
         package.writestr("lib/app/CostFlow.exe", BASELINE_EXE_BYTES)
-    full = tmp_path / "CostFlow-2.2.7-aaaaaaaaaaaa-full.nupkg"
+    full = tmp_path / "CostFlow-2.2.8-aaaaaaaaaaaa-full.nupkg"
     with zipfile.ZipFile(full, "w") as package:
         package.writestr("lib/app/CostFlow.exe", SIGNED_EXE_BYTES)
-    delta = tmp_path / "CostFlow-2.2.7-bbbbbbbbbbbb-delta.nupkg"
+    delta = tmp_path / "CostFlow-2.2.8-bbbbbbbbbbbb-delta.nupkg"
     delta.write_bytes(b"delta package")
     feed = tmp_path / "releases.win.json"
     feed.write_bytes(b'{"Assets":[]}\n')
@@ -119,7 +119,7 @@ def _fixture(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
 def _runner_evidence(context: dict[str, Any]) -> dict[str, Any]:
     package = context["packages"]["delta_nupkg"]
     full = context["packages"]["full_nupkg"]
-    reconstructed_name = "CostFlow-2.2.7-full.nupkg"
+    reconstructed_name = "CostFlow-2.2.8-full.nupkg"
     evidence_dir = Path(context["test_root"]) / "evidence"
     evidence_dir.mkdir(parents=True, exist_ok=True)
     update_log = evidence_dir / "client-update.log"
@@ -398,7 +398,7 @@ def test_raw_package_apply_cannot_qualify_without_shipping_client_update_chain(
         ("prefer_delta=True", "prefer_delta=False"),
         ("pid=123", "pid=999"),
         ("patch base=2.2.6", "patch base=2.2.4"),
-        ("CostFlow-2.2.7-bbbbbbbbbbbb-delta.nupkg", "CostFlow-2.2.7-wrong-delta.nupkg"),
+        ("CostFlow-2.2.8-bbbbbbbbbbbb-delta.nupkg", "CostFlow-2.2.8-wrong-delta.nupkg"),
         ("on_finished apply_spawned (manual)", "missing apply spawn callback"),
         ("on_finished os_exit (manual)", "missing old process exit"),
         ("waitPid=123", "waitPid=999"),
@@ -443,7 +443,7 @@ def test_shipping_client_explicit_full_fallback_retains_exact_package_proof(
             f"2026-09-03T08:00:01 pid=123 vp_download delta attempt failed → full fallback: {reason}",
             f"2026-09-03T08:00:02 pid=123 vp_download direct full asset {full['name']}",
         ]
-        path.write_text("\n".join(lines).replace("pkg=CostFlow-2.2.7-full.nupkg", f"pkg={full['name']}") + "\n", encoding="utf-8")
+        path.write_text("\n".join(lines).replace("pkg=CostFlow-2.2.8-full.nupkg", f"pkg={full['name']}") + "\n", encoding="utf-8")
         witness["update_log"] = _descriptor(path)
         witness["applied_package"]["name"] = full["name"]
         evidence["downloaded_package"] = {field: full[field] for field in ("name", "bytes", "sha256")}
@@ -583,7 +583,7 @@ def test_sandbox_appx_launcher_exit_keeps_waiting_for_its_exact_remote_session(
     ca = tmp_path / "ca.cer"
     ca.write_bytes(b"public CA")
     context["ca_certificate"] = _descriptor(ca)
-    config = inputs["test_root"] / "CostFlow-2.2.7-canary.wsb"
+    config = inputs["test_root"] / "CostFlow-2.2.8-canary.wsb"
     remote_exe = r"C:\Program Files\WindowsApps\MicrosoftWindows.WindowsSandbox_test\WindowsSandboxRemoteSession.exe"
     own = {"pid": 1234, "created_at": "2026-09-04T01:00:00Z", "executable": remote_exe,
            "command_line": subprocess.list2cmdline([remote_exe, str(config)])}
@@ -621,7 +621,7 @@ def test_sandbox_timeout_closes_only_the_matching_config_session(
     ca = tmp_path / "ca.cer"
     ca.write_bytes(b"public CA")
     context["ca_certificate"] = _descriptor(ca)
-    config = inputs["test_root"] / "CostFlow-2.2.7-canary.wsb"
+    config = inputs["test_root"] / "CostFlow-2.2.8-canary.wsb"
     remote_exe = r"C:\Program Files\WindowsApps\MicrosoftWindows.WindowsSandbox_test\WindowsSandboxRemoteSession.exe"
     own = {"pid": 321, "created_at": "2026-09-04T01:00:00Z", "executable": remote_exe,
            "command_line": subprocess.list2cmdline([remote_exe, str(config)])}

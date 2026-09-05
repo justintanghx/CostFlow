@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tencent COS adapter for the fail-closed CostFlow 2.2.7 release tail."""
+"""Tencent COS adapter for the fail-closed CostFlow 2.2.8 release tail."""
 
 from __future__ import annotations
 
@@ -715,7 +715,7 @@ def _attach_public_readback_evidence(
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Run the 2.2.7 promotion tail with an explicitly selected COS target."""
+    """Run the 2.2.8 promotion tail with an explicitly selected COS target."""
 
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)

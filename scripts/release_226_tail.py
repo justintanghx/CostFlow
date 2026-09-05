@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fail-closed, 2.2.7-only release-tail adapter for CostFlow.
+"""Fail-closed, 2.2.8-only release-tail adapter for CostFlow.
 
 The module deliberately separates immutable local preparation from external
 effects.  Object-store writes are possible only through an injected adapter,
@@ -21,7 +21,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Protocol
 
-RELEASE_VERSION = "2.2.7"
+RELEASE_VERSION = "2.2.8"
 PREVIOUS_VERSION = "2.2.6"
 SIGNED_BUILD_SCHEMA = "costflow.product_recovery_signed_build.v1"
 PROMOTION_SCHEMA = "costflow.product_recovery_promotion.v1"
@@ -31,7 +31,7 @@ CANARY_SCHEMA = "costflow.product_recovery_canary.v1"
 RELEASE_SCHEMA = "costflow.product_recovery_release.v1"
 FEED_NAME = "releases.win.json"
 PROMOTION_LOCK_NAME = "release-promotion.lock.json"
-APPLY_CONFIRMATION = "PROMOTE COSTFLOW 2.2.7 FEED LAST"
+APPLY_CONFIRMATION = "PROMOTE COSTFLOW 2.2.8 FEED LAST"
 RESTORE_CONFIRMATION = "RESTORE COSTFLOW 2.2.6 FEED"
 _HEX40 = re.compile(r"[0-9a-f]{40}")
 _HEX64 = re.compile(r"[0-9a-f]{64}")
@@ -394,7 +394,7 @@ def _validate_signed_build(
         (RELEASE_VERSION, "Full"),
         (RELEASE_VERSION, "Delta"),
     ]:
-        raise ValueError("signed build release feed must begin with the 2.2.7 Full and Delta")
+        raise ValueError("signed build release feed must begin with the 2.2.8 Full and Delta")
     _require_feed_matches_local(
         _single_feed_row(
             current_rows,

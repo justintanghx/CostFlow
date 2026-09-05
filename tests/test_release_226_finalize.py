@@ -13,7 +13,7 @@ from tests.test_release_226_tail import _package_bytes, _shipping_canary_payload
 H = "1" * 40
 TREE = "2" * 40
 OLD_MAIN = "3" * 40
-TAG = "v2.2.7"
+TAG = "v2.2.8"
 
 
 def _sha256(path: Path) -> str:
@@ -66,14 +66,14 @@ def _build_inputs(tmp_path: Path) -> dict[str, Path]:
         }
 
     baseline_bytes = _package_bytes(b"baseline-exe-2.2.6")
-    full_bytes = _package_bytes(b"exe-2.2.7")
-    delta_bytes = b"delta-2.2.7"
+    full_bytes = _package_bytes(b"exe-2.2.8")
+    delta_bytes = b"delta-2.2.8"
     baseline_remote_name = (
         f"CostFlow-2.2.6-{hashlib.sha256(baseline_bytes).hexdigest()[:12]}-full.nupkg"
     )
-    full_name = f"CostFlow-2.2.7-{hashlib.sha256(full_bytes).hexdigest()[:12]}-full.nupkg"
+    full_name = f"CostFlow-2.2.8-{hashlib.sha256(full_bytes).hexdigest()[:12]}-full.nupkg"
     delta_name = (
-        f"CostFlow-2.2.7-{hashlib.sha256(delta_bytes).hexdigest()[:12]}-delta.nupkg"
+        f"CostFlow-2.2.8-{hashlib.sha256(delta_bytes).hexdigest()[:12]}-delta.nupkg"
     )
     previous_rows = [
         feed_row(
@@ -90,13 +90,13 @@ def _build_inputs(tmp_path: Path) -> dict[str, Path]:
         {
             "Assets": [
                 feed_row(
-                    version="2.2.7",
+                    version="2.2.8",
                     package_type="Full",
                     name=full_name,
                     content=full_bytes,
                 ),
                 feed_row(
-                    version="2.2.7",
+                    version="2.2.8",
                     package_type="Delta",
                     name=delta_name,
                     content=delta_bytes,
@@ -107,9 +107,9 @@ def _build_inputs(tmp_path: Path) -> dict[str, Path]:
         separators=(",", ":"),
     ).encode()
     asset_specs = [
-        ("setup", "CostFlow-win-Setup-2.2.7.exe", b"setup-2.2.7"),
-        ("portable", "CostFlow-win-Portable-2.2.7.zip", b"portable-2.2.7"),
-        ("full_setup", "CostFlow-Full-Setup-2.2.7.exe", b"full-setup-2.2.7"),
+        ("setup", "CostFlow-win-Setup-2.2.8.exe", b"setup-2.2.8"),
+        ("portable", "CostFlow-win-Portable-2.2.8.zip", b"portable-2.2.8"),
+        ("full_setup", "CostFlow-Full-Setup-2.2.8.exe", b"full-setup-2.2.8"),
         ("baseline_full_nupkg", "CostFlow-2.2.6-full.nupkg", baseline_bytes),
         ("full_nupkg", full_name, full_bytes),
         ("delta_nupkg", delta_name, delta_bytes),
@@ -135,7 +135,7 @@ def _build_inputs(tmp_path: Path) -> dict[str, Path]:
         {
             "schema": release_226_tail.SIGNED_BUILD_SCHEMA,
             "ready": True,
-            "release_version": "2.2.7",
+            "release_version": "2.2.8",
             "remote_writes": False,
             "pfx_used": False,
             "binding": binding,
@@ -182,7 +182,7 @@ def _build_inputs(tmp_path: Path) -> dict[str, Path]:
                 "schema": f"costflow.product_recovery_{phase}.v1",
                 "ready": True,
                 "terminal_status": "passed",
-                "release_version": "2.2.7",
+                "release_version": "2.2.8",
                 "binding": binding,
                 "asset_set_sha256": asset_set_sha256,
             },
@@ -195,7 +195,7 @@ def _build_inputs(tmp_path: Path) -> dict[str, Path]:
             "schema": release_226_tail.FEED_BASELINE_SCHEMA,
             "ready": True,
             "terminal_status": "passed",
-            "release_version": "2.2.7",
+            "release_version": "2.2.8",
             "previous_release_version": "2.2.6",
             "binding": binding,
             "asset_set_sha256": asset_set_sha256,
@@ -247,7 +247,7 @@ def _build_inputs(tmp_path: Path) -> dict[str, Path]:
                     "target_feed_sha256": feed["sha256"],
                 },
             },
-            "release_version": "2.2.7",
+            "release_version": "2.2.8",
             "binding": binding,
             "asset_set_sha256": asset_set_sha256,
             "prepared_manifest": _descriptor(prepared),
@@ -259,7 +259,7 @@ def _build_inputs(tmp_path: Path) -> dict[str, Path]:
             "upload_order": list(prepared_payload["upload_order"]),
             "feed_published_last": True,
             "feed_readback": {
-                "release_version": "2.2.7",
+                "release_version": "2.2.8",
                 "remote_key": "costflow/velopack/releases.win.json",
                 "bytes": feed["bytes"],
                 "sha256": feed["sha256"],
@@ -299,13 +299,13 @@ def _build_inputs(tmp_path: Path) -> dict[str, Path]:
         {
             "schema": "costflow.product_recovery_floor.v1",
             "ready": True,
-            "release_version": "2.2.7",
+            "release_version": "2.2.8",
             "binding": binding,
             "asset_set_sha256": asset_set_sha256,
             "before": "2.2.6",
-            "requested": "2.2.7",
-            "remote_env_readback": "2.2.7",
-            "business_api_readback": "2.2.7",
+            "requested": "2.2.8",
+            "remote_env_readback": "2.2.8",
+            "business_api_readback": "2.2.8",
             "changed_after_feed_readback": True,
             "service_restart_readback": True,
             "feed_sha256": feed["sha256"],
@@ -383,7 +383,7 @@ class FakeRunner:
             "isPrerelease": False,
             "isImmutable": self.immutable,
             "publishedAt": "2026-09-03T12:03:00Z" if self.published else None,
-            "url": "https://github.com/example/CostFlow/releases/tag/v2.2.7",
+            "url": "https://github.com/example/CostFlow/releases/tag/v2.2.8",
             "assets": assets,
         }
 

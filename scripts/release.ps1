@@ -3,19 +3,19 @@
   Build the signed local CostFlow release asset set.
 
 .DESCRIPTION
-  The current 2.2.7 release is deliberately split into three authorities:
+  The current 2.2.8 release is deliberately split into three authorities:
   1. Run the retained Gate once against the final committed candidate.
   2. Run -ReleasePhase Build with a CurrentUser certificate store thumbprint;
      this creates, signs, hashes and reads back local assets only.
   3. Run scripts/release_226_tail.py as the separately authorized release-tail
      controller after exact-H deploy/smoke and a no-cache 2.2.6 feed baseline.
-     It keeps the feed last, then requires a real 2.2.6-to-2.2.7 update canary
+     It keeps the feed last, then requires a real 2.2.6-to-2.2.8 update canary
      before the minimum-version floor and final main/tag/GitHub readbacks.
      Production writes require the exclusive-lock COS adapter and explicit apply
      confirmation.
 
   The public v2.2.6 tag, versioned assets and captured feed/release evidence are
-  immutable and must never be overwritten or relabelled as 2.2.7. The live feed
+  immutable and must never be overwritten or relabelled as 2.2.8. The live feed
   may advance only as the final write under the channel lock. Current release work never
   clears user data and never performs a recursive directory upload.
 
@@ -36,7 +36,7 @@
     Cert:\CurrentUser\My, then pass its 40-hex thumbprint.
 
 .PARAMETER Version
-  Committed release version. The current candidate is 2.2.7.
+  Committed release version. The current candidate is 2.2.8.
 
 .PARAMETER FullSetup
   Required for the complete current release asset set.
@@ -48,7 +48,7 @@
   Required for the 2.2.3+ Build path: proves that Build has no remote writes.
 
 .EXAMPLE
-  .\scripts\release.ps1 -Version 2.2.7 -ReleasePhase Build -DryRun -FullSetup `
+  .\scripts\release.ps1 -Version 2.2.8 -ReleasePhase Build -DryRun -FullSetup `
     -ReleaseWorkspace <external-empty-directory> `
     -SourceArchivePath <exact-H-source-archive> `
     -DeltaBaselineNupkgPath <CostFlow-2.2.6-full.nupkg> `
@@ -203,7 +203,7 @@ function Get-Sha256([string]$Path) {
 
 function Invoke-ProductRecoveryBuild {
     if ($ReleasePhase -ne "Build") {
-        throw "2.2.3+ accepts -ReleasePhase Build only; run scripts/release_226_tail.py for the separately authorized 2.2.7 release tail"
+        throw "2.2.3+ accepts -ReleasePhase Build only; run scripts/release_226_tail.py for the separately authorized 2.2.8 release tail"
     }
     if (-not $DryRun) {
         throw "2.2.3+ Build creates local signed bytes only; remote upload is never implicit"
@@ -236,6 +236,12 @@ function Invoke-ProductRecoveryBuild {
     $certificate = Get-Item -LiteralPath "Cert:\CurrentUser\My\$thumbprint" -ErrorAction SilentlyContinue
     if ($null -eq $certificate -or -not $certificate.HasPrivateKey) {
         throw "the selected CurrentUser certificate/private key is unavailable"
+    }
+    & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass `
+        -File (Join-Path $PSScriptRoot "Test-SigningCa.ps1") `
+        -CaCerPath $CaCerPath -SignerThumbprint $thumbprint
+    if ($LASTEXITCODE -ne 0) {
+        throw "bundled CA and release signer preflight failed; no build started"
     }
     [Environment]::SetEnvironmentVariable("COSTFLOW_PFX_PASSWORD", $null, "Process")
 
@@ -352,11 +358,10 @@ function Invoke-ProductRecoveryBuild {
     if ($requestedReleaseVersion.Build -le 0) {
         throw "2.2.3+ Build requires a patch release with a preceding version"
     }
-    $baselineVersion = "{0}.{1}.{2}" -f @(
-        $requestedReleaseVersion.Major,
-        $requestedReleaseVersion.Minor,
-        ($requestedReleaseVersion.Build - 1)
-    )
+    $baselineVersion = python -c "from scripts.release_226_feed import PREVIOUS_VERSION; print(PREVIOUS_VERSION)"
+    if ($LASTEXITCODE -ne 0 -or [version]$baselineVersion -ge $requestedReleaseVersion) {
+        throw "release baseline must be the frozen preceding published version"
+    }
     $baselineName = "CostFlow-$baselineVersion-full.nupkg"
     if ([System.IO.Path]::GetFileName($baseline) -cne $baselineName) {
         throw "2.2.3+ delta baseline must be the preceding full nupkg: $baselineName"
@@ -398,7 +403,7 @@ function Invoke-ProductRecoveryBuild {
         --previous-feed $previousFeed --generated-feed $feedPath `
         --baseline-full-nupkg $baselineCopy --full-nupkg $fullNupkg `
         --delta-nupkg $deltaNupkg
-    if ($LASTEXITCODE -ne 0) { throw "2.2.7 immutable feed preparation failed rc=$LASTEXITCODE" }
+    if ($LASTEXITCODE -ne 0) { throw "2.2.8 immutable feed preparation failed rc=$LASTEXITCODE" }
     $fullNupkg = Join-Path $releaseDir.FullName $fullContentName
     $deltaNupkg = Join-Path $releaseDir.FullName $deltaContentName
     foreach ($asset in @($fullNupkg, $deltaNupkg, $feedPath)) {

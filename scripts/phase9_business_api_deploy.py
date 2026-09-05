@@ -163,7 +163,7 @@ def _load_product_recovery_signed_build(
     *,
     git_output: Callable[[list[str]], str] = _git_output,
 ) -> dict[str, Any]:
-    """Validate the 2.2.7 signed manifest and the current exact-H checkout."""
+    """Validate the 2.2.8 signed manifest and the current exact-H checkout."""
 
     signed, binding, _assets, asset_set_sha256 = release_226_tail._validate_signed_build(
         path
@@ -194,7 +194,7 @@ def _load_product_recovery_floor_chain(
     feed_promotion_readback_path: Path,
     post_promotion_canary_path: Path,
 ) -> dict[str, Any]:
-    """Validate the complete 2.2.7 feed and canary chain before a floor write."""
+    """Validate the complete 2.2.8 feed and canary chain before a floor write."""
 
     signed = _load_product_recovery_signed_build(signed_build_manifest_path)
     prepared = release_226_tail.load_prepared_manifest(prepared_manifest_path)
@@ -250,11 +250,11 @@ def _product_recovery_deploy_report(
     deployment_readback: Mapping[str, Any],
     rollback_report: Mapping[str, Any],
 ) -> dict[str, Any]:
-    """Build the detailed outer deploy receipt consumed by the 2.2.7 tail."""
+    """Build the detailed outer deploy receipt consumed by the 2.2.8 tail."""
 
     return {
         "schema": PRODUCT_RECOVERY_DEPLOY_SCHEMA,
-        "release_version": "2.2.7",
+        "release_version": "2.2.8",
         "generated_at": generated_at,
         "terminal_status": "passed",
         "ready": True,
@@ -793,10 +793,10 @@ def promote_min_client_floor(
     if not target_floor or not expected_floor or target_floor == expected_floor:
         raise ValueError("MIN_CLIENT_VERSION promotion requires distinct current and target versions")
     successor_chain: dict[str, Any] | None = None
-    if target_floor == "2.2.7":
+    if target_floor == "2.2.8":
         if signed_build_manifest_path is None or post_promotion_canary_path is None:
             raise ValueError(
-                "2.2.7 floor promotion requires signed build and post-promotion canary"
+                "2.2.8 floor promotion requires signed build and post-promotion canary"
             )
         successor_chain = _load_product_recovery_floor_chain(
             signed_build_manifest_path=signed_build_manifest_path,
@@ -881,7 +881,7 @@ def promote_min_client_floor(
     compose_plan: dict[str, Any] = {
         "server_dir": server_dir, "compose_path": f"{server_dir}/{compose_file}",
     }
-    if target_floor == "2.2.7":
+    if target_floor == "2.2.8":
         services = _verify_running_business_services(
             values, compose_plan, expected_image_id=approved_image, run_ssh=run_ssh
         )
@@ -916,7 +916,7 @@ def promote_min_client_floor(
         "business_api": expected_floor,
     }:
         raise RuntimeError("MIN_CLIENT_VERSION pre-change readback mismatch")
-    if target_floor == "2.2.7":
+    if target_floor == "2.2.8":
         _verify_compose_chain(values, compose_plan["compose_chain"], run_ssh=run_ssh)
     copy_remote(values, env_path, backup_path)
     restart = (
@@ -1571,14 +1571,14 @@ def _validate_apply_rollback_inputs(
 ) -> tuple[str, str, Path, Path, dict[str, Any]]:
     run_id = _required_apply_value(cutover_run_id, option="--cutover-run-id")
     operator = _required_apply_value(operator_identity, option="--operator-identity")
-    if release_version == "2.2.7":
+    if release_version == "2.2.8":
         if public_8443_reopen_evidence is not None:
-            raise ValueError("2.2.7 provider firewall snapshot cannot use public 8443 reopen evidence")
+            raise ValueError("2.2.8 provider firewall snapshot cannot use public 8443 reopen evidence")
         if provider_firewall_snapshot is None:
-            raise SystemExit("--provider-firewall-snapshot is required for release 2.2.7")
+            raise SystemExit("--provider-firewall-snapshot is required for release 2.2.8")
         reopen_path = provider_firewall_snapshot.expanduser().resolve()
     elif provider_firewall_snapshot is not None or expected_provider_firewall_snapshot_sha256:
-        raise ValueError("provider firewall snapshot is only supported for release 2.2.7")
+        raise ValueError("provider firewall snapshot is only supported for release 2.2.8")
     elif public_8443_reopen_evidence is None:
         raise SystemExit("--public-8443-reopen-evidence is required with --apply")
     else:
@@ -1595,7 +1595,7 @@ def _validate_apply_rollback_inputs(
             expected_public_ip=expected_public_ip,
             now=now or datetime.now(UTC),
         )
-        if release_version == "2.2.7"
+        if release_version == "2.2.8"
         else _load_public_reopen_evidence(reopen_path)
     )
     return run_id, operator, reopen_path, rollback_path, reopen
@@ -1717,7 +1717,7 @@ def _load_production_prewrite_backup(
             label="production pre-write backup binding",
             require_archive_file=True,
         )
-    elif release_version == "2.2.7":
+    elif release_version == "2.2.8":
         raw_binding = payload.get("binding")
         if not isinstance(raw_binding, dict) or set(raw_binding) != {
             "commit",
@@ -1882,7 +1882,7 @@ def _rollback_payload(
     release_version: str = "2.2.2",
     generated_at: datetime,
 ) -> dict[str, Any]:
-    if release_version not in {"2.2.2", "2.2.7"}:
+    if release_version not in {"2.2.2", "2.2.8"}:
         raise ValueError("rollback release version is unsupported")
     server_dir = str(plan["server_dir"]).rstrip("/")
     source_archive = str(preserved["source_archive"])
@@ -2042,7 +2042,7 @@ def _rollback_payload(
             ),
         },
     }
-    if release_version == "2.2.7":
+    if release_version == "2.2.8":
         payload.pop("public_8443_reopen_evidence")
         payload["provider_firewall_snapshot"] = reopen
         payload["firewall_unchanged"] = True
@@ -2664,7 +2664,7 @@ def _deploy_restart_readback(
 
     compose_command = _compose_command(plan)
     remote_prefix = f"cd {shlex.quote(server_dir)} && "
-    successor_release = release_version == "2.2.7"
+    successor_release = release_version == "2.2.8"
     config_options = "--format json" if successor_release else "--services"
     services_stdout = run_remote(
         "verify:compose",
@@ -2898,7 +2898,7 @@ def apply_plan(
         expected_binding=release_source_binding,
         expected_release_version=release_version,
     )
-    if release_version == "2.2.7":
+    if release_version == "2.2.8":
         firewall_backup = production_backup["backups"]["provider_firewall"]
         backup_path = Path(firewall_backup["reference"]).resolve()
         if (
@@ -2916,7 +2916,7 @@ def apply_plan(
         field="expected business rollback image",
     )
     current_image_id = business_image_id
-    if release_version == "2.2.7":
+    if release_version == "2.2.8":
         current_image_id = _clean_image_id(
             _required_apply_value(
                 expected_business_current_image_id,
@@ -2936,7 +2936,7 @@ def apply_plan(
         expected_backup_target_sha256=expected_backup_target_sha256,
         **(
             {"expected_candidate_image_ids": {business_image_id}}
-            if release_version == "2.2.7"
+            if release_version == "2.2.8"
             else {}
         ),
         now=created_at,
@@ -2949,7 +2949,7 @@ def apply_plan(
         )
     )
     current_services: dict[str, dict[str, Any]] | None = None
-    if release_version == "2.2.7":
+    if release_version == "2.2.8":
         current_services = _verify_running_business_services(
             values, plan, expected_image_id=current_image_id
         )
@@ -2967,11 +2967,11 @@ def apply_plan(
         expected_image_id=business_image_id,
         **(
             {"release_source_binding": release_source_binding}
-            if release_version == "2.2.7"
+            if release_version == "2.2.8"
             else {}
         ),
     )
-    if release_version == "2.2.7":
+    if release_version == "2.2.8":
         _verify_compose_chain(values, plan["compose_chain"])
     results.append(
         _step(
@@ -2979,7 +2979,7 @@ def apply_plan(
             "pass",
             (
                 "immutable candidate image and its source labels match the approved release"
-                if release_version == "2.2.7"
+                if release_version == "2.2.8"
                 else "immutable image reference resolves to the approved current image"
             ),
         )
@@ -2996,7 +2996,7 @@ def apply_plan(
         reopen=reopen,
         preserved=preserved,
         rollback_business_image_id=(
-            current_image_id if release_version == "2.2.7" else rollback_image_id
+            current_image_id if release_version == "2.2.8" else rollback_image_id
         ),
         release_version=release_version,
         generated_at=created_at,
@@ -3032,7 +3032,7 @@ def apply_plan(
             _step("patch:env", "skip", "remote env already contains business_api settings")
         )
 
-    if release_version == "2.2.7":
+    if release_version == "2.2.8":
         override_text = _candidate_compose_override(business_image_id, release_source_binding)
         override_path = f"{preserved['root']}/candidate.override.yml"
         absent = _ssh(values, f"test ! -e {shlex.quote(override_path)}", timeout=60)
@@ -3096,7 +3096,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--release-version",
-        choices=("2.2.2", "2.2.7"),
+        choices=("2.2.2", "2.2.8"),
         default="2.2.2",
     )
     parser.add_argument("--path", type=Path, default=DEFAULT_ENV_PATH)
@@ -3160,10 +3160,10 @@ def main(argv: list[str] | None = None) -> int:
                 "and --feed-promotion-readback"
             )
         successor_floor: dict[str, Any] | None = None
-        if args.release_version == "2.2.7":
+        if args.release_version == "2.2.8":
             if args.signed_build_manifest is None or args.post_promotion_canary is None:
                 raise SystemExit(
-                    "2.2.7 MIN_CLIENT_VERSION promotion requires "
+                    "2.2.8 MIN_CLIENT_VERSION promotion requires "
                     "--signed-build-manifest and --post-promotion-canary"
                 )
             successor_floor = _load_product_recovery_floor_chain(
@@ -3267,7 +3267,7 @@ def main(argv: list[str] | None = None) -> int:
             expected_business_image_id=promotion_business_image,
             target_version=args.release_version,
             expected_current_version=(
-                "2.2.6" if args.release_version == "2.2.7" else "2.2.1"
+                "2.2.6" if args.release_version == "2.2.8" else "2.2.1"
             ),
             signed_build_manifest_path=args.signed_build_manifest,
             post_promotion_canary_path=args.post_promotion_canary,
@@ -3338,7 +3338,7 @@ def main(argv: list[str] | None = None) -> int:
             field="expected business rollback image",
         )
         product_recovery: dict[str, Any] | None = None
-        if args.release_version == "2.2.7":
+        if args.release_version == "2.2.8":
             expected_business_current_image_id = _clean_image_id(
                 _required_apply_value(
                     args.expected_business_current_image_id,
@@ -3347,7 +3347,7 @@ def main(argv: list[str] | None = None) -> int:
                 field="expected current business image",
             )
             if args.signed_build_manifest is None:
-                raise SystemExit("--signed-build-manifest is required for release 2.2.7")
+                raise SystemExit("--signed-build-manifest is required for release 2.2.8")
             product_recovery = _load_product_recovery_signed_build(
                 args.signed_build_manifest
             )
@@ -3433,7 +3433,7 @@ def main(argv: list[str] | None = None) -> int:
                     "provider_firewall_snapshot": args.provider_firewall_snapshot,
                     "expected_provider_firewall_snapshot_sha256": args.expected_provider_firewall_snapshot_sha256,
                 }
-                if args.release_version == "2.2.7"
+                if args.release_version == "2.2.8"
                 else {}
             ),
         )
@@ -3457,7 +3457,7 @@ def main(argv: list[str] | None = None) -> int:
         assert release_source_binding is not None
         assert deployment_readback is not None
         assert rollback_report is not None
-        if args.release_version == "2.2.7":
+        if args.release_version == "2.2.8":
             assert product_recovery is not None
             report = _product_recovery_deploy_report(
                 generated_at=generated_at,
