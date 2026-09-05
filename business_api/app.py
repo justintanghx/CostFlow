@@ -63,6 +63,7 @@ from .models import (
     HealthInfo,
     ImpactManifest,
     LoginRequest,
+    MutationBatchRequest,
     MutationCommitResponse,
     MutationDryRunRequest,
     MutationDryRunResponse,
@@ -2637,6 +2638,37 @@ def create_app(
         except RevisionConflict as exc:
             raise HTTPException(409, detail={"code": "edit_history_conflict",
                                             "message": "a selected record changed; nothing was restored"}) from exc
+
+    @app.post("/mutations/batch")
+    async def commit_mutation_batch(
+        body: MutationBatchRequest, request: Request,
+        idempotency_key: str = Header(default="", alias="Idempotency-Key"),
+        actor_session_id: str = Header(default="", alias="X-CostFlow-Actor-Session-Id"),
+        user: UserContext = Depends(_require_user),
+    ) -> dict:
+        if not actor_session_id or idempotency_key != body.idempotency_key:
+            raise HTTPException(400, detail={"code": "batch_identity_required",
+                                            "message": "the active session and exact batch identity are required"})
+        for command in body.commands:
+            command.actor_session_id = actor_session_id
+            _apply_mutation_write_contract(command, idempotency_key=command.idempotency_key,
+                                           actor_session_id=actor_session_id)
+            _require_project_access(list(_job_project_ids(command)), user)
+        commit = getattr(app.state.repository, "commit_mutation_batch", None)
+        if not callable(commit):
+            raise HTTPException(503, detail={"code": "atomic_batch_unavailable"})
+        operation_id, diagnostics_id = _ids(request)
+        try:
+            return await commit(body, user=user, operation_id=operation_id, diagnostics_id=diagnostics_id)
+        except MutationRejected as exc:
+            raise HTTPException(exc.status_code, detail={"code": exc.code, "message": exc.message}) from exc
+        except RevisionConflict as exc:
+            raise HTTPException(409, detail={"code": "batch_revision_conflict",
+                                            "message": "a selected row changed; no edits were saved",
+                                            "entity_key": exc.entity_key}) from exc
+        except (UnknownImpact, ValueError) as exc:
+            raise HTTPException(400, detail={"code": "invalid_batch_edit",
+                                            "message": "a selected edit is invalid; no edits were saved"}) from exc
 
     @app.post("/mutations", response_model=MutationCommitResponse)
     async def commit_mutation(

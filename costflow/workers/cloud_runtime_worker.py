@@ -397,7 +397,15 @@ class CloudMutationWorker(QThread):
                     entity_id=str(getattr(command, "entity_id", "") or ""),
                     field=str(getattr(command, "field_key", "") or ""),
                 )
-                results.append(self._runtime.submit_mutation(command))
+            if len(commands) == 1:
+                results = [self._runtime.submit_mutation(commands[0])]
+            elif commands:
+                submit_batch = getattr(self._runtime, "submit_mutations", None)
+                if not callable(submit_batch):
+                    raise RuntimeError("atomic cloud edits are unavailable; no edits were submitted")
+                results = list(submit_batch(commands))
+            else:
+                raise ValueError("no cloud edits were selected")
             result = results[0] if len(results) == 1 else tuple(results)
         except Exception as exc:  # noqa: BLE001 - emit diagnosable cloud failure
             if not self._cancelled.is_set():

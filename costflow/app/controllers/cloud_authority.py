@@ -6550,7 +6550,7 @@ class CloudAuthorityMixin:
         self,
         actions: list[dict[str, Any]],
     ) -> bool:
-        """Run ordered typed mutations in one background worker, never the UI loop."""
+        """Submit one atomic typed batch from the background worker."""
         runtime = self._v2_cloud_runtime_instance()
         snapshot = self.__dict__.get("_v2_cloud_snapshot")
         if runtime is None:

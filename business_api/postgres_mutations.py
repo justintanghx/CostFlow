@@ -1743,7 +1743,12 @@ async def apply_off_process_cost_mutation(
             await _require_project(cur, value, user)
         elif field_key == "include_in_dynamic":
             value = normalised_in_dynamic(value)
-        elif field_key != "amount":
+        elif field_key == "amount":
+            try:
+                value = _normalize_financial_decimal(value)
+            except ValueError as exc:
+                raise MutationRejected(400, "invalid_amount", "amount must be a finite number") from exc
+        else:
             value = _stringify(value)
         await cur.execute(
             f"""update cloud_off_process_cost set {column}=%s,updated_at=now(),

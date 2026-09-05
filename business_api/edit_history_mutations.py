@@ -172,6 +172,9 @@ async def move_history(repository, request, *, user, operation_id, diagnostics_i
             await save_history(cur, user, history)
             await publish_history_revision(cur, user, history, operation_id=operation_id, diagnostics_id=diagnostics_id)
             jobs = await coalesce_history_jobs(cur, responses)
+            retained_job_ids = {job["job_id"] for job in jobs}
+            for response in responses:
+                response.queued_jobs = [job for job in response.queued_jobs if job.job_id in retained_job_ids]
             result = {"history": history.public(), "direction": direction,
                       "restored_actions": len(indices), "queued_jobs": jobs,
                       "mutations": [response.model_dump(mode="json") for response in responses]}

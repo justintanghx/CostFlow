@@ -116,6 +116,7 @@ class _Runtime:
         self.discarded = []
         self.session_calls = 0
         self.mutations = []
+        self.mutation_batches = []
         self.jobs = []
 
     def ensure_session_ready(self):
@@ -132,6 +133,12 @@ class _Runtime:
     def submit_mutation(self, command):
         self.mutations.append(command)
         return SimpleNamespace(revision="field-r2", content_hash="hash-r2", event_sequence=8)
+
+    def submit_mutations(self, commands):
+        self.mutation_batches.append(tuple(commands))
+        self.mutations.extend(commands)
+        return tuple(SimpleNamespace(revision="field-r2", content_hash="hash-r2", event_sequence=8)
+                     for _command in commands)
 
     def start_job(self, command):
         self.jobs.append(command)
@@ -9910,7 +9917,7 @@ def test_structural_split_and_ledger_entries_submit_typed_cloud_mutations_only(
     assert deleted_line.expected_revision == "line-r1"
 
 
-def test_cloud_batch_action_submits_every_item_in_order_off_ui_thread(loaded_window, qapp) -> None:
+def test_cloud_batch_action_submits_one_atomic_request_off_ui_thread(loaded_window, qapp) -> None:
     window = loaded_window
     scope = _Scope("acct", "org", "project", "worker_roster")
     payload = _payload(
@@ -9957,6 +9964,7 @@ def test_cloud_batch_action_submits_every_item_in_order_off_ui_thread(loaded_win
     )
     assert (time.perf_counter() - started) * 1000 < 100
     assert _wait_until(qapp, lambda: len(runtime.mutations) == 2, timeout=8.0)
+    assert len(runtime.mutation_batches) == 1
     assert [command.entity_id for command in runtime.mutations] == ["W1", "W2"]
     assert [command.expected_revision for command in runtime.mutations] == [
         "worker-r1",

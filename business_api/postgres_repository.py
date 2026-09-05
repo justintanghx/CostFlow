@@ -1025,6 +1025,11 @@ class PostgresBusinessRepository:
                     diagnostics_id=diagnostics_id, history=history,
                 )
 
+    async def commit_mutation_batch(self, body, *, user, operation_id, diagnostics_id):
+        from .mutation_batches import commit_batch
+
+        return await commit_batch(self, body, user=user, operation_id=operation_id, diagnostics_id=diagnostics_id)
+
     async def _commit_mutation_in_transaction(
         self,
         cur,
@@ -1036,6 +1041,7 @@ class PostgresBusinessRepository:
         diagnostics_id: str,
         history=None,
         restore=None,
+        history_actions=None,
     ) -> MutationCommitResponse:
         if impact.operation == "*":
             raise UnknownImpact
@@ -1155,19 +1161,32 @@ class PostgresBusinessRepository:
             effects = effects_between(before_effects, after_effects)
             if effects:
                 description, history_projects = await describe_edit(cur, body, before_effects, after_effects, user)
-                history.append({
+                action = {
                     "action_id": audit_id, "description": description, "project_ids": history_projects,
                     "created_at": datetime.now(UTC).isoformat(), "edit_count": 1,
                     "commands": [body.model_dump(mode="json")],
                     "effects": [{**effect, "command_index": 0} for effect in effects],
-                })
+                }
+                if history_actions is None:
+                    history.append(action)
+                else:
+                    history_actions.append(action)
             else:
                 for previous, current in zip(before_effects, after_effects, strict=True):
                     history.rebase_guard(target=current["target"], previous_revision=previous["revision"],
                                          revision=current["revision"], state=current["state"],
                                          row_state=current["row_state"], related=current["related"])
-            await save_history(cur, user, history)
-            if effects:
+                    if history_actions:
+                        from .edit_history import EditHistory
+
+                        EditHistory(cursor=len(history_actions), actions=history_actions).rebase_guard(
+                            target=current["target"], previous_revision=previous["revision"],
+                            revision=current["revision"], state=current["state"],
+                            row_state=current["row_state"], related=current["related"],
+                        )
+            if history_actions is None:
+                await save_history(cur, user, history)
+            if effects and history_actions is None:
                 await publish_history_revision(cur, user, history, operation_id=operation_id,
                                                diagnostics_id=diagnostics_id)
         revision_scope = str(body.revision_scope or "row")

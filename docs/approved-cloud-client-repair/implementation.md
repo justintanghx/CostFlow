@@ -54,6 +54,36 @@ multi-client publication convergence, the final retained gate and deployment
 remain open. In particular, event allocation versus transaction commit order
 needs separate verification before claiming full SSE convergence.
 
+### Atomic forward edit checkpoint (partial item 13)
+
+Migration 047 stores a scoped batch receipt. `/mutations/batch` now validates
+the active session, actual before/after project permissions and every supported
+child, locks the personal history head, then commits all writes and one history
+action together. Repeated fields from the same original row version are rebased
+only through earlier successful children in that transaction. Failed children
+roll back rows, revisions, audits, queued jobs and the redo branch. A retry in
+a new active session reads the original receipt; changed retry payloads fail.
+
+The shared lock helper acquires all project scopes, source guards and split
+record locks in stable order before child edits. Compatible jobs are coalesced;
+responses omit cancelled duplicate jobs. The new failure test also exposed
+off-process amount edits accepting arbitrary text; they now use the retained
+finite decimal validator.
+
+The desktop worker sends one batch HTTP request and never falls back to a
+partially committed loop. This checkpoint supports the existing personal
+field/delete adapters. Other master-data and structural adapters remain open;
+the batch endpoint visibly refuses unsupported children before any write.
+Completing those adapters is required before this candidate can replace the
+current product's full set of batch actions.
+
+Focused evidence: three real PostgreSQL/API batch paths passed for mixed-field
+undo/redo, no-op branch retention, second-child rollback, permissions, active
+session binding and exact retries. Both retained Ramp/edit lock interleavings
+passed after the lock refactor. Fifty-two worker/HTTP/migration-catalog checks
+and ten actual MainWindow/personal-menu Qt checks passed. No final gate or
+production migration/deployment has run.
+
 2026-09-05: fetched and verified origin/main, created one isolated task worktree
 (four active task worktrees total), copied the approved design. No product or
 production mutation at that point. Initial implementation targets duplicate

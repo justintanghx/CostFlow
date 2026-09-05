@@ -121,6 +121,20 @@ class EditHistoryMoveRequest(BaseModel):
     actor_session_id: str = Field(default="", max_length=200)
 
 
+class MutationBatchRequest(BaseModel):
+    model_config = {"extra": "forbid"}
+
+    idempotency_key: str = Field(min_length=1, max_length=200)
+    commands: list[MutationDryRunRequest] = Field(min_length=1, max_length=2000)
+
+    @model_validator(mode="after")
+    def unique_commands(self):
+        identities = [command.idempotency_key or command.client_mutation_id for command in self.commands]
+        if len(set(identities)) != len(identities):
+            raise ValueError("batch commands require distinct retry identities")
+        return self
+
+
 class QueuedJob(BaseModel):
     job_id: str
     job_type: str

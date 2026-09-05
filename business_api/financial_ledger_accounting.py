@@ -70,19 +70,18 @@ async def read_ledger(cur, project_id, *, org_id="local"):
     return dict(await cur.fetchone() or {})
 
 
-async def lock_accounting_mutation_scope(cur, body, user):
-    """Lock shared projects before child revisions/rows for manual and batch edits."""
+async def accounting_mutation_projects(cur, body, user):
+    """Resolve actual before/after scope without acquiring child locks."""
     from .postgres_mutations import (
         _canonical_entity_parts,
         _cell_state_identity,
         _descriptor_field_key,
-        _require_project,
     )
 
     if body.entity_type not in {"financial_ledger", "off_process_cost", "off_process_payment",
                                 "cell_state", "vendor_resolution_override",
                                 "cost_code_override", "project_cost_override", "split_row"}:
-        return
+        return set()
 
     async def projects():
         if body.entity_type == "split_row":
@@ -146,39 +145,53 @@ async def lock_accounting_mutation_scope(cur, body, user):
             return {str(row["project_id"]) for row in await cur.fetchall() if row["project_id"]}
         return {str(body.payload.get("project_id") or body.entity_id or "")}
 
-    scope = await projects()
-    for project_id in sorted(scope):
+    return await projects()
+
+
+async def lock_accounting_mutation_scope(cur, body, user):
+    await lock_accounting_mutation_scopes(cur, (body,), user)
+
+
+async def lock_accounting_mutation_scopes(cur, bodies, user):
+    """Acquire all projects, then sources, then split records in stable order."""
+    from .postgres_mutations import _cell_state_identity, _require_project
+
+    scopes = [await accounting_mutation_projects(cur, body, user) for body in bodies]
+    for project_id in sorted(set().union(*scopes)):
         await _require_project(cur, project_id, user)
-    if await projects() != scope:
-        raise MutationRejected(409, "project_scope_changed", "project changed; refresh and retry")
-    if body.entity_type in {"split_row", "cell_state", "vendor_resolution_override"}:
-        identity_clause = "leaf.row_id=%s" if body.entity_type == "split_row" else "leaf.record_id=%s"
-        identity = (body.entity_id if body.entity_type == "split_row" else
-                    _cell_state_identity(body)[0] if body.entity_type == "cell_state" else int(body.entity_id))
+    for body, scope in zip(bodies, scopes, strict=True):
+        if await accounting_mutation_projects(cur, body, user) != scope:
+            raise MutationRejected(409, "project_scope_changed", "project changed; refresh and retry")
+    split_ids = [body.entity_id for body in bodies if body.entity_type == "split_row"]
+    source_record_ids = [(_cell_state_identity(body)[0] if body.entity_type == "cell_state" else int(body.entity_id))
+                         for body in bodies if body.entity_type in {"cell_state", "vendor_resolution_override"}]
+    if split_ids or source_record_ids:
         # Source import locks sources before manual inputs. Acquire this shared
         # source guard before revisions, split/cell rows or record serialization.
         await cur.execute(
             """select source.source_key,source.record_key from source_transactions source
             where source.org_id=%s and exists(select 1 from business_flow_projection_leaf_rows leaf
               where leaf.org_id=source.org_id and leaf.source_key=source.source_key
-                and leaf.record_key=source.record_key and """ + identity_clause + """)
-            order by source.source_key,source.record_key for share""", (user.org_id, identity),
+                and leaf.record_key=source.record_key
+                and (leaf.row_id=any(%s::text[]) or leaf.record_id=any(%s::bigint[])))
+            order by source.source_key,source.record_key for share""", (user.org_id, split_ids, source_record_ids),
         )
         await cur.fetchall()
-    if body.entity_type == "split_row":
+    if split_ids:
         # First edit materializes siblings. Serialize the record before any row
         # lock so edits of two siblings cannot hold opposite tree/row locks.
         await cur.execute(
-            """select record_id from split_rows where org_id=%s and row_id=%s
-            union select record_id from business_flow_projection_leaf_rows where org_id=%s and row_id=%s""",
-            (user.org_id, body.entity_id, user.org_id, body.entity_id),
+            """select record_id from split_rows where org_id=%s and row_id=any(%s::text[])
+            union select record_id from business_flow_projection_leaf_rows where org_id=%s and row_id=any(%s::text[])""",
+            (user.org_id, split_ids, user.org_id, split_ids),
         )
         record_ids = sorted({int(row["record_id"]) for row in await cur.fetchall()})
-        if body.payload.get("record_id"):
-            record_ids = sorted(set(record_ids) | {int(body.payload["record_id"])})
+        record_ids = sorted(set(record_ids) | {int(body.payload["record_id"]) for body in bodies
+                            if body.entity_type == "split_row" and body.payload.get("record_id")})
         for record_id in record_ids:
             await cur.execute("select pg_advisory_xact_lock(hashtextextended(%s,0))",
                               (f"costflow-split:{user.org_id}:{record_id}",))
+    return scopes
 
 
 async def _context(cur, request, user, *, committing):

@@ -275,6 +275,8 @@ class CloudRuntime(Protocol):
 
     def submit_mutation(self, command: MutationCommand) -> MutationResult: ...
 
+    def submit_mutations(self, commands: tuple[MutationCommand, ...]) -> tuple[MutationResult, ...]: ...
+
     def get_edit_history(self) -> dict[str, Any]: ...
 
     def move_edit_history(self, request: dict[str, Any]) -> dict[str, Any]: ...
@@ -307,6 +309,8 @@ class CloudRuntimeAdapter(Protocol):
     def fetch_snapshot(self, manifest: SnapshotManifest) -> SnapshotEnvelope: ...
 
     def submit_mutation(self, command: MutationCommand) -> MutationResult: ...
+
+    def submit_mutations(self, commands: tuple[MutationCommand, ...]) -> tuple[MutationResult, ...]: ...
 
     def get_edit_history(self) -> dict[str, Any]: ...
 
@@ -2004,6 +2008,22 @@ class HttpCloudRuntime:
             raise CloudRuntimeAuthError("account changed while loading personal history")
         return result
 
+    def submit_mutations(self, commands: tuple[MutationCommand, ...]) -> tuple[MutationResult, ...]:
+        ready = self.ensure_session_ready()
+        if not commands:
+            raise ValueError("an atomic edit batch cannot be empty")
+        for command in commands:
+            _validate_mutation(command)
+        results = tuple(self._adapter.submit_mutations(commands))
+        if self.ensure_session_ready().user_id != ready.user_id:
+            raise CloudRuntimeAuthError("account changed while submitting the edit batch")
+        if len(results) != len(commands):
+            raise SnapshotVerificationError("atomic edit response omitted a result")
+        for result in results:
+            _validate_mutation_result(result)
+        self._mark_all_scopes_invalidated()
+        return results
+
     def move_edit_history(self, request: dict[str, Any]) -> dict[str, Any]:
         ready = self.ensure_session_ready()
         from costflow.services.edit_history_protocol import verified_history
@@ -2424,6 +2444,22 @@ class HttpxCloudRuntimeAdapter:
             },
             idempotency_key=command.idempotency_key,
         )
+        return self._mutation_result(payload)
+
+    def submit_mutations(self, commands: tuple[MutationCommand, ...]) -> tuple[MutationResult, ...]:
+        batch_id = "batch-" + canonical_content_hash([command.idempotency_key for command in commands])
+        response = self._request(
+            "POST", "/mutations/batch", idempotency_key=batch_id,
+            json_body={"idempotency_key": batch_id, "commands": [asdict(command) for command in commands]},
+        )
+        if response.get("batch_id") != batch_id or not isinstance(response.get("mutations"), list):
+            raise SnapshotVerificationError("atomic edit response identity mismatch")
+        if len(response["mutations"]) != len(commands):
+            raise SnapshotVerificationError("atomic edit response omitted a result")
+        return tuple(self._mutation_result(item) for item in response["mutations"])
+
+    @staticmethod
+    def _mutation_result(payload) -> MutationResult:
         if "payload" in payload:
             authoritative = payload["payload"]
         elif "authoritative" in payload:
@@ -2768,6 +2804,16 @@ class MemoryCloudRuntime:
             event_sequence=sequence,
             payload=dict(command.payload),
         )
+
+    def submit_mutations(self, commands: tuple[MutationCommand, ...]) -> tuple[MutationResult, ...]:
+        for command in commands:
+            _validate_mutation(command)
+        before = dict(self._recoverable_mutations)
+        try:
+            return tuple(self.submit_mutation(command) for command in commands)
+        except Exception:
+            self._recoverable_mutations = before
+            raise
 
     def list_recoverable_mutations(
         self,
