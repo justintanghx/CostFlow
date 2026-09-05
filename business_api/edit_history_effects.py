@@ -146,7 +146,9 @@ async def read_effects(cur, body, user, *, lock=False, before_forward=False):
                 row["split_amount"] = state["split_amount"]
         related = []
         if target["table"] == "cloud_contract_row_overrides":
-            await cur.execute("""select leaf.source_key,leaf.record_key,leaf.record_id,leaf.recognized_project_id,
+            await cur.execute("""select leaf.source_key,leaf.record_key,leaf.record_id,
+                case when manual.row_id is not null and coalesce(manual.is_deleted,0)=0
+                     then manual.recognized_project_id else leaf.recognized_project_id end as recognized_project_id,
                 source.revision as source_revision,source.is_deleted as source_deleted,
                 coalesce(manual.revision,0) as split_revision,coalesce(manual.is_deleted,0) as split_deleted
                 from business_flow_projection_leaf_rows leaf join source_transactions source

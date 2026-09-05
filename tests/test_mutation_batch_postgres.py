@@ -131,6 +131,10 @@ async def _http_batch(dsn):
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
         unauthenticated = {name: value for name, value in headers.items() if name != "Authorization"}
         assert (await client.post("/mutations/batch", headers=unauthenticated, json=body)).status_code == 401
+        switched = await client.post("/mutations/batch", headers={**headers, "X-CostFlow-Expected-User-Id": "bob"}, json=body)
+        assert switched.status_code == 401 and switched.json()["code"] == "account_changed"
+        assert (await _row(repository))["amount"] == "100"
+        assert (await repository.edit_history(user=alice))["undo"] == []
         assert (await client.post("/mutations/batch", headers=headers, json={**body, "user_id": "bob"})).status_code == 422
         failed = {**body, "commands": [*body["commands"], _edit("amount", "NaN").model_dump()]}
         assert (await client.post("/mutations/batch", headers=headers, json=failed)).status_code == 400

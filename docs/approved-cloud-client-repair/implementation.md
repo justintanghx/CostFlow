@@ -26,6 +26,31 @@ The primary checkout and its untracked files remain untouched.
 - [ ] F: focused real integration terminals, documentation regeneration once,
   retained final candidate gate, review, commit/push and release handoff.
 
+### Identity and queue review after 26236e90
+
+Queued single/batch edits and history moves now pass their original account to
+the runtime. A switch during the encrypted-slot claim is rejected before HTTP;
+the adapter pins that account in a request header through credential refresh
+and session retry. The server compares it with the authenticated bearer user
+before any business transaction. Account-change exceptions retain their proper
+authentication error type. Personal-history reads use the same account binding.
+Unknown responses retain the original account's encrypted request and retry key.
+
+An edit that loses the shared-slot claim remains queued even if the other window
+has already cleared that slot before the error callback arrives. A later normal
+history refresh resumes its original OCC-protected command; it cannot silently
+borrow the other window's updated revision. Contract assignment history now reads
+effective split inputs when a prior project edit is restored while its published
+leaf is still at the later project. New forward assignments refresh dormant
+automatic materializations through the same preparation used by split editing.
+
+Focused evidence: 27 Qt/worker/HTTP checks passed, including eight single/batch
+account-switch timings. Six retained runtime mutation/session checks passed.
+Two real PostgreSQL checks passed for the authenticated batch rejection before
+write and repeated mixed project/assignment undo-redo after a projection update.
+These checks close the concrete review findings; the larger implementation and
+final candidate gate remain open.
+
 ### Single-edit response recovery
 
 The subsequent contract checkpoint closes the two review findings at

@@ -56,7 +56,9 @@ async def prepare_split_input(cur, body, user):
 
     from .postgres_mutations import _descriptor_field_key
 
-    if body.entity_type != "split_row" or body.operation != "update" or _descriptor_field_key(body) not in SPLIT_EDIT_FIELDS:
+    split_edit = body.entity_type == "split_row" and body.operation == "update" and _descriptor_field_key(body) in SPLIT_EDIT_FIELDS
+    assignment = body.entity_type == "contract_row_override" and body.operation == "upsert"
+    if not split_edit and not assignment:
         return
     await cur.execute("select * from split_rows where org_id=%s and row_id=%s for update",
                       (user.org_id, body.entity_id))

@@ -29,10 +29,11 @@ class HistoryServer:
         self.release.set()
         self.lose_reply = False
 
-    def get_edit_history(self):
+    def get_edit_history(self, *, expected_user_id=""):
         return deepcopy(self.history)
 
-    def move_edit_history(self, request):
+    def move_edit_history(self, request, *, expected_user_id=""):
+        assert expected_user_id == "alice"
         self.requests.append(deepcopy(request))
         assert self.release.wait(5), "test did not release the pending request"
         key = request["idempotency_key"]
@@ -208,7 +209,8 @@ def test_definitively_rejected_history_request_does_not_block_future_edits(qtbot
     server = HistoryServer()
     window, history = _window(qtbot, tmp_path, server)
 
-    def rejected(_request):
+    def rejected(_request, *, expected_user_id=""):
+        assert expected_user_id == "alice"
         error = RuntimeError("selected record cannot be restored")
         error.status_code = status
         error.code = "entity_not_found" if status == 404 else "edit_history_conflict"

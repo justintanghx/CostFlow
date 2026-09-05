@@ -245,6 +245,33 @@ def test_full_contract_undo_restores_empty_links_and_null_inputs(postgres_dsn):
     _run_async(_empty_links(postgres_dsn))
 
 
+def test_assignment_history_survives_project_projection_publishing_between_edits(postgres_dsn):
+    from tests.test_edit_history_postgres import _split_history
+
+    async def scenario(repository, user, edit, state):
+        async with repository._pool.connection() as conn:
+            async with conn.cursor() as cur:
+                await cur.execute("insert into cloud_project_master(org_id,project_id,project_name) values('local','project-2','New project')")
+                await cur.execute("insert into cloud_contract_ledger(id,org_id,project_id,contract_name) "
+                                  "values('assigned','local','project-1','Assigned contract')")
+        await _commit(repository, user, "contract_row_override", "history-split-0", payload={
+            "project_id": "project-1", "field_key": "contract_ids", "new_value": ["assigned"]})
+        await edit("recognized_project_name", "New project", 1)
+        async with repository._pool.connection() as conn:
+            async with conn.cursor() as cur:
+                await cur.execute("update business_flow_projection_leaf_rows set recognized_project_id='project-2',"
+                                  "recognized_project_name='New project',is_user_modified=true,output_revision=2 where row_id='history-split-0'")
+        for _ in range(2):
+            history = await repository.edit_history(user=user)
+            await _move(repository, user, direction="undo", target=history["undo"][-1]["action_id"], revision=history["revision"])
+            assert (await state())[0]["recognized_project_id"] == "project-1"
+            history = await repository.edit_history(user=user)
+            await _move(repository, user, direction="redo", target=history["redo"][-1]["action_id"], revision=history["revision"])
+            assert (await state())[0]["recognized_project_id"] == "project-2"
+
+    _run_async(_split_history(postgres_dsn, scenario=scenario))
+
+
 async def _empty_links(dsn):
     repository, user = await _fixture(dsn)
     async with repository._pool.connection() as conn:

@@ -273,13 +273,13 @@ class CloudRuntime(Protocol):
 
     def load_authoritative_snapshot(self, scope: CloudScope) -> SnapshotEnvelope: ...
 
-    def submit_mutation(self, command: MutationCommand) -> MutationResult: ...
+    def submit_mutation(self, command: MutationCommand, *, expected_user_id: str = "") -> MutationResult: ...
 
-    def submit_mutations(self, commands: tuple[MutationCommand, ...]) -> tuple[MutationResult, ...]: ...
+    def submit_mutations(self, commands: tuple[MutationCommand, ...], *, expected_user_id: str = "") -> tuple[MutationResult, ...]: ...
 
-    def get_edit_history(self) -> dict[str, Any]: ...
+    def get_edit_history(self, *, expected_user_id: str = "") -> dict[str, Any]: ...
 
-    def move_edit_history(self, request: dict[str, Any]) -> dict[str, Any]: ...
+    def move_edit_history(self, request: dict[str, Any], *, expected_user_id: str = "") -> dict[str, Any]: ...
 
     def list_recoverable_mutations(
         self, *, limit: int = 100
@@ -308,13 +308,13 @@ class CloudRuntimeAdapter(Protocol):
 
     def fetch_snapshot(self, manifest: SnapshotManifest) -> SnapshotEnvelope: ...
 
-    def submit_mutation(self, command: MutationCommand) -> MutationResult: ...
+    def submit_mutation(self, command: MutationCommand, *, expected_user_id: str = "") -> MutationResult: ...
 
-    def submit_mutations(self, commands: tuple[MutationCommand, ...]) -> tuple[MutationResult, ...]: ...
+    def submit_mutations(self, commands: tuple[MutationCommand, ...], *, expected_user_id: str = "") -> tuple[MutationResult, ...]: ...
 
-    def get_edit_history(self) -> dict[str, Any]: ...
+    def get_edit_history(self, *, expected_user_id: str = "") -> dict[str, Any]: ...
 
-    def move_edit_history(self, request: dict[str, Any]) -> dict[str, Any]: ...
+    def move_edit_history(self, request: dict[str, Any], *, expected_user_id: str = "") -> dict[str, Any]: ...
 
     def list_recoverable_mutations(
         self, *, limit: int = 100
@@ -1991,34 +1991,37 @@ class HttpCloudRuntime:
         self._memory_snapshot_pages[cache_key] = activated
         return activated
 
-    def submit_mutation(self, command: MutationCommand) -> MutationResult:
+    def submit_mutation(self, command: MutationCommand, *, expected_user_id: str = "") -> MutationResult:
         ready = self.ensure_session_ready()
+        _require_edit_user(ready, expected_user_id)
         _validate_mutation(command)
-        result = self._adapter.submit_mutation(command)
+        result = self._adapter.submit_mutation(command, expected_user_id=ready.user_id)
         if self.ensure_session_ready().user_id != ready.user_id:
-            raise CloudRuntimeAuthError("account changed while submitting the edit")
+            raise CloudRuntimeAuthError("account changed while submitting the edit", code="account_changed")
         _validate_mutation_result(result)
         self._mark_all_scopes_invalidated()
         return result
 
-    def get_edit_history(self) -> dict[str, Any]:
+    def get_edit_history(self, *, expected_user_id: str = "") -> dict[str, Any]:
         ready = self.ensure_session_ready()
+        _require_edit_user(ready, expected_user_id)
         from costflow.services.edit_history_protocol import verified_history
 
-        result = verified_history(self._adapter.get_edit_history())
+        result = verified_history(self._adapter.get_edit_history(expected_user_id=ready.user_id))
         if self.ensure_session_ready().user_id != ready.user_id:
-            raise CloudRuntimeAuthError("account changed while loading personal history")
+            raise CloudRuntimeAuthError("account changed while loading personal history", code="account_changed")
         return result
 
-    def submit_mutations(self, commands: tuple[MutationCommand, ...]) -> tuple[MutationResult, ...]:
+    def submit_mutations(self, commands: tuple[MutationCommand, ...], *, expected_user_id: str = "") -> tuple[MutationResult, ...]:
         ready = self.ensure_session_ready()
+        _require_edit_user(ready, expected_user_id)
         if not commands:
             raise ValueError("an atomic edit batch cannot be empty")
         for command in commands:
             _validate_mutation(command)
-        results = tuple(self._adapter.submit_mutations(commands))
+        results = tuple(self._adapter.submit_mutations(commands, expected_user_id=ready.user_id))
         if self.ensure_session_ready().user_id != ready.user_id:
-            raise CloudRuntimeAuthError("account changed while submitting the edit batch")
+            raise CloudRuntimeAuthError("account changed while submitting the edit batch", code="account_changed")
         if len(results) != len(commands):
             raise SnapshotVerificationError("atomic edit response omitted a result")
         for result in results:
@@ -2026,13 +2029,14 @@ class HttpCloudRuntime:
         self._mark_all_scopes_invalidated()
         return results
 
-    def move_edit_history(self, request: dict[str, Any]) -> dict[str, Any]:
+    def move_edit_history(self, request: dict[str, Any], *, expected_user_id: str = "") -> dict[str, Any]:
         ready = self.ensure_session_ready()
+        _require_edit_user(ready, expected_user_id)
         from costflow.services.edit_history_protocol import verified_history
 
-        result = self._adapter.move_edit_history(request)
+        result = self._adapter.move_edit_history(request, expected_user_id=ready.user_id)
         if self.ensure_session_ready().user_id != ready.user_id:
-            raise CloudRuntimeAuthError("account changed while restoring personal history")
+            raise CloudRuntimeAuthError("account changed while restoring personal history", code="account_changed")
         verified = verified_history(result.get("history"))
         if result.get("direction") != request.get("direction") or verified["revision"] != request["expected_revision"] + 1:
             raise SnapshotVerificationError("history move response does not match the request")
@@ -2422,14 +2426,14 @@ class HttpxCloudRuntimeAdapter:
             raise SnapshotVerificationError("snapshot page response omitted payload")
         return SnapshotEnvelope(manifest=server_manifest, payload=payload.get("payload"))
 
-    def get_edit_history(self) -> dict[str, Any]:
-        return self._request("GET", "/edit-history")
+    def get_edit_history(self, *, expected_user_id: str = "") -> dict[str, Any]:
+        return self._request("GET", "/edit-history", expected_user_id=expected_user_id)
 
-    def move_edit_history(self, request: dict[str, Any]) -> dict[str, Any]:
+    def move_edit_history(self, request: dict[str, Any], *, expected_user_id: str = "") -> dict[str, Any]:
         return self._request("POST", "/edit-history/move", json_body=dict(request),
-                             idempotency_key=str(request["idempotency_key"]))
+                             idempotency_key=str(request["idempotency_key"]), expected_user_id=expected_user_id)
 
-    def submit_mutation(self, command: MutationCommand) -> MutationResult:
+    def submit_mutation(self, command: MutationCommand, *, expected_user_id: str = "") -> MutationResult:
         payload = self._request(
             "POST",
             "/mutations",
@@ -2445,13 +2449,15 @@ class HttpxCloudRuntimeAdapter:
                 "client_mutation_id": command.client_mutation_id,
             },
             idempotency_key=command.idempotency_key,
+            expected_user_id=expected_user_id,
         )
         return self._mutation_result(payload)
 
-    def submit_mutations(self, commands: tuple[MutationCommand, ...]) -> tuple[MutationResult, ...]:
+    def submit_mutations(self, commands: tuple[MutationCommand, ...], *, expected_user_id: str = "") -> tuple[MutationResult, ...]:
         batch_id = "batch-" + canonical_content_hash([command.idempotency_key for command in commands])
         response = self._request(
             "POST", "/mutations/batch", idempotency_key=batch_id,
+            expected_user_id=expected_user_id,
             json_body={"idempotency_key": batch_id, "commands": [asdict(command) for command in commands]},
         )
         if response.get("batch_id") != batch_id or not isinstance(response.get("mutations"), list):
@@ -2622,9 +2628,12 @@ class HttpxCloudRuntimeAdapter:
         params: Mapping[str, str] | Iterable[tuple[str, str]] | None = None,
         json_body: dict[str, Any] | None = None,
         idempotency_key: str = "",
+        expected_user_id: str = "",
         _session_retry: bool = True,
     ) -> dict[str, Any]:
         headers = self._headers()
+        if expected_user_id:
+            headers["X-CostFlow-Expected-User-Id"] = expected_user_id
         if idempotency_key:
             headers["Idempotency-Key"] = idempotency_key
         try:
@@ -2648,6 +2657,7 @@ class HttpxCloudRuntimeAdapter:
         code = str(payload.get("code") or "http_error")
         if status == 401 and code == "session_unknown" and _session_retry:
             ready = self._session_registrar()
+            _require_edit_user(ready, expected_user_id)
             if not ready.active:
                 raise CloudRuntimeAuthError(
                     "active cloud session was not re-established",
@@ -2661,6 +2671,7 @@ class HttpxCloudRuntimeAdapter:
                 params=params,
                 json_body=json_body,
                 idempotency_key=idempotency_key,
+                expected_user_id=expected_user_id,
                 _session_retry=False,
             )
         raise self._error_from_response(status, payload)
@@ -2781,7 +2792,8 @@ class MemoryCloudRuntime:
         )
         return envelope
 
-    def submit_mutation(self, command: MutationCommand) -> MutationResult:
+    def submit_mutation(self, command: MutationCommand, *, expected_user_id: str = "") -> MutationResult:
+        _require_edit_user(self._session, expected_user_id)
         _validate_mutation(command)
         sequence = len(self._events) + 1
         revision = f"memory-r{sequence}"
@@ -2807,7 +2819,8 @@ class MemoryCloudRuntime:
             payload=dict(command.payload),
         )
 
-    def submit_mutations(self, commands: tuple[MutationCommand, ...]) -> tuple[MutationResult, ...]:
+    def submit_mutations(self, commands: tuple[MutationCommand, ...], *, expected_user_id: str = "") -> tuple[MutationResult, ...]:
+        _require_edit_user(self._session, expected_user_id)
         for command in commands:
             _validate_mutation(command)
         before = dict(self._recoverable_mutations)
@@ -3564,6 +3577,11 @@ def _validate_presentation_project_identity(
         raise SnapshotVerificationError(
             "cloud UI snapshot project identity does not match requested scope"
         )
+
+
+def _require_edit_user(ready: SessionReady, expected_user_id: str) -> None:
+    if expected_user_id and ready.user_id != expected_user_id:
+        raise CloudRuntimeAuthError("edit belongs to a different signed-in account", code="account_changed")
 
 
 def _validate_mutation(command: MutationCommand) -> None:

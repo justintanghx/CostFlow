@@ -46,7 +46,8 @@ def submit_pending_edit(runtime, request, store, identity):
     if claimed != request:
         raise PendingEditInProgress("another edit result must be confirmed first")
     try:
-        results = (submit(commands[0]),) if request["kind"] == "mutation_single" else submit(commands)
+        results = ((submit(commands[0], expected_user_id=identity[1]),) if request["kind"] == "mutation_single"
+                   else submit(commands, expected_user_id=identity[1]))
     except Exception as error:
         if getattr(error, "status_code", None) in DEFINITIVE_REJECTION_STATUSES:
             store.clear(identity, request)

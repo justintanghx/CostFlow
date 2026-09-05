@@ -111,7 +111,7 @@ class PersonalEditHistory(QObject):
         runtime = self.window.__dict__["_v2_cloud_runtime"]
         if not callable(getattr(runtime, "get_edit_history", None)):
             return
-        self._run(scope, lambda: {"history": runtime.get_edit_history(), "pending": self.store.read(scope[:2])})
+        self._run(scope, lambda: {"history": runtime.get_edit_history(expected_user_id=scope[1]), "pending": self.store.read(scope[:2])})
 
     def _run(self, scope, operation, *, moving=False):
         worker = EditHistoryWorker(operation, self.window)
@@ -165,6 +165,13 @@ class PersonalEditHistory(QObject):
                         resume()
                 elif moving:
                     self._hint(t("undo_history.resolve_pending"))
+                elif not self.pending and self.window.__dict__.get("_v2_cloud_mutation_queue"):
+                    # Another window may have resolved the shared request.
+                    # Keep original OCC tokens: unknown intervening edits must
+                    # conflict visibly, never be rebased as our own work.
+                    resume = getattr(self.window, "_v2_start_next_authoritative_mutation", None)
+                    if callable(resume):
+                        resume()
             elif valid and worker.error is not None:
                 if moving:
                     # Definitive rejection leaves the cursor untouched. A lost
@@ -319,16 +326,16 @@ class PersonalEditHistory(QObject):
                 # A separate menu read cannot turn a confirmed business commit
                 # back into an unknown edit or strand later queued commands.
                 try:
-                    loaded, error = runtime.get_edit_history(), None
+                    loaded, error = runtime.get_edit_history(expected_user_id=scope[1]), None
                 except Exception as exc:
                     loaded, error = None, exc
                 return {"history": loaded, "history_error": error, "pending": self.store.read(scope[:2]),
                         "confirmed_commands": edit_commands(request), "confirmed_results": results}
             claimed = self.store.claim(scope[:2], request)
             if claimed != request:
-                return {"history": runtime.get_edit_history(), "pending": claimed, "applied": False}
+                return {"history": runtime.get_edit_history(expected_user_id=scope[1]), "pending": claimed, "applied": False}
             try:
-                result = runtime.move_edit_history(request)
+                result = runtime.move_edit_history(request, expected_user_id=scope[1])
             except Exception as error:
                 if getattr(error, "status_code", None) in {400, 403, 404, 405, 409, 410, 413, 422}:
                     self.store.clear(scope[:2], request)

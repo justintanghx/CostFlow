@@ -7239,15 +7239,19 @@ class CloudAuthorityMixin:
             return
         personal_history = self.__dict__.get("_v2_undo_stack")
         history_gate = getattr(personal_history, "blocks_new_edits", None)
-        if callable(history_gate) and history_gate():
-            from costflow.services.pending_edit import PendingEditInProgress
+        from costflow.services.pending_edit import PendingEditInProgress
 
-            if isinstance(error, PendingEditInProgress):
-                # This command was never sent. Keep it behind the other
-                # window's confirmed result rather than lose the user's edit.
-                self.__dict__.setdefault("_v2_cloud_mutation_queue", []).insert(0, entry)
-            else:
-                self._v2_cloud_pending_retry_entry = entry
+        if isinstance(error, PendingEditInProgress):
+            # The other window can finish before this callback is delivered.
+            # This command was never sent regardless of the current slot state.
+            self.__dict__.setdefault("_v2_cloud_mutation_queue", []).insert(0, entry)
+            if callable(history_gate):
+                history_gate()
+                personal_history.request_refresh()
+            self._v2_cloud_last_mutation_error = ""
+            return
+        if callable(history_gate) and history_gate():
+            self._v2_cloud_pending_retry_entry = entry
             personal_history.request_refresh()
             self._v2_cloud_last_mutation_error = ""
             # The shared encrypted request is the retry authority. Do not call

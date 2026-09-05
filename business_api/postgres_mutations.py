@@ -1651,7 +1651,7 @@ async def apply_contract_row_override_mutation(
     project_id = str(body.payload.get("project_id") or "").strip()
     await _require_project(cur, project_id, user)
     await cur.execute("""select leaf.recognized_project_id,coalesce(manual.is_deleted,0) as split_deleted,
-        case when coalesce(manual.is_user_modified,0)=1 then manual.recognized_project_id
+        case when manual.row_id is not null and coalesce(manual.is_deleted,0)=0 then manual.recognized_project_id
              else leaf.recognized_project_id end as current_project_id
         from business_flow_projection_leaf_rows leaf join source_transactions source
           on source.org_id=leaf.org_id and source.source_key=leaf.source_key and source.record_key=leaf.record_key

@@ -1606,6 +1606,9 @@ async def _require_user(
             status_code=401,
             detail={"code": "invalid_token", "message": str(exc)},
         ) from exc
+    expected_user = str(request.headers.get("X-CostFlow-Expected-User-Id") or "").strip()
+    if expected_user and expected_user != user.user_id:
+        raise HTTPException(status_code=401, detail={"code": "account_changed", "message": "request belongs to a different signed-in account"})
     checker: SessionChecker = request.app.state.session_checker
     try:
         await checker.require_active(user=user, session_id=actor_session_id)

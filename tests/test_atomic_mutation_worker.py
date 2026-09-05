@@ -86,7 +86,8 @@ def test_lost_batch_response_recovers_original_request_from_menu_after_reopen(qt
     commands = _commands()[:1] if single else _commands()
     dispatched = commands[0] if single else commands
 
-    def submit(commands):
+    def submit(commands, *, expected_user_id=""):
+        assert expected_user_id == "alice"
         keys = tuple(command.idempotency_key for command in commands)
         requests.append(keys)
         receipts.add(keys)
@@ -95,7 +96,7 @@ def test_lost_batch_response_recovers_original_request_from_menu_after_reopen(qt
         return tuple(SimpleNamespace(revision="2") for _ in commands)
 
     if single:
-        server.submit_mutation = lambda command: submit((command,))[0]
+        server.submit_mutation = lambda command, **kwargs: submit((command,), **kwargs)[0]
     else:
         server.submit_mutations = submit
     window, history = _window(qtbot, tmp_path, server)
@@ -152,7 +153,7 @@ def test_confirmed_batch_resumes_queue_even_when_menu_read_fails(qtbot, tmp_path
     from tests.test_personal_edit_history_ui import HistoryServer, _window
 
     server = HistoryServer()
-    server.submit_mutations = lambda commands: (SimpleNamespace(revision="2"), SimpleNamespace(revision="2"))
+    server.submit_mutations = lambda commands, **kwargs: (SimpleNamespace(revision="2"), SimpleNamespace(revision="2"))
     window, history = _window(qtbot, tmp_path, server)
     request = pending_batch_request(_commands())
     history.store.claim(("org", "alice"), request)
@@ -161,11 +162,11 @@ def test_confirmed_batch_resumes_queue_even_when_menu_read_fails(qtbot, tmp_path
     original_read = server.get_edit_history
     failures = [True]
 
-    def flaky_history_read():
+    def flaky_history_read(**kwargs):
         if failures:
             failures.pop()
             raise TimeoutError("menu read failed after successful batch response")
-        return original_read()
+        return original_read(**kwargs)
 
     server.get_edit_history = flaky_history_read
     window._v2_cloud_mutation_queue = [{"command": _commands()[0]}]
@@ -220,7 +221,8 @@ def test_only_own_active_window_can_queue_behind_an_in_flight_edit(qtbot, tmp_pa
     assert first.pending == request
 
 
-def test_claim_collision_retains_the_unsent_edit_in_its_window_queue(qtbot, tmp_path):
+@pytest.mark.parametrize("cleared_before_callback", [False, True])
+def test_claim_collision_retains_the_unsent_edit_in_its_window_queue(qtbot, tmp_path, cleared_before_callback):
     from costflow.app.controllers.cloud_authority import CloudAuthorityMixin
     from costflow.services.pending_edit import (
         PendingEditInProgress,
@@ -240,7 +242,18 @@ def test_claim_collision_retains_the_unsent_edit_in_its_window_queue(qtbot, tmp_
     history.store.claim(("org", "alice"), pending_edit_request((first,)))
     with pytest.raises(PendingEditInProgress) as caught:
         submit_pending_edit(server, pending_edit_request((second,)), history.store, ("org", "alice"))
+    if cleared_before_callback:
+        history.store.clear(("org", "alice"), pending_edit_request((first,)))
     CloudAuthorityMixin._v2_on_authoritative_mutation_failed(window, 1, caught.value)
     assert not sent
     assert window._v2_cloud_mutation_queue == [entry]
-    assert history.pending == pending_edit_request((first,))
+    if not cleared_before_callback:
+        assert history.pending == pending_edit_request((first,))
+    history.store.clear(("org", "alice"), pending_edit_request((first,)))
+    resumed = []
+    window._v2_start_next_authoritative_mutation = lambda: resumed.append(window._v2_cloud_mutation_queue.pop(0))
+    history.refresh()
+    qtbot.waitUntil(lambda: history.worker is None and not history.pending and bool(resumed))
+    assert resumed == [entry]
+    assert resumed[0]["command"].expected_revision == second.expected_revision
+    assert history.canUndo()

@@ -223,7 +223,7 @@ class _Adapter:
             raise value
         return value
 
-    def submit_mutation(self, command):
+    def submit_mutation(self, command, *, expected_user_id=""):
         raise AssertionError("unused")
 
     def start_job(self, command):
@@ -1375,7 +1375,7 @@ def test_mutation_job_and_session_boundary_invalidate_before_refresh(tmp_path):
         def set_session_boundary_callback(self, callback):
             self.boundary = callback
 
-        def submit_mutation(self, command):
+        def submit_mutation(self, command, *, expected_user_id=""):
             del command
             return MutationResult("mutation-r2", "mutation-h2", 2, {})
 
