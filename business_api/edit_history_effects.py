@@ -200,9 +200,10 @@ async def describe_edit(cur, body, before, after, user):
             return "自动/未设置" if language == "zh" else "Automatic / unset"
         return str(state.get(value_field) if state.get(value_field) is not None else "")
 
-    prefix = " · ".join(name for name in project_names if name)
     result = {}
     for language, identity, label in (("zh", identity_zh, labels[0]), ("en", identity_en, labels[1])):
+        prefix = " · ".join(name or ("未命名项目" if language == "zh" else "Unnamed project")
+                            for name in project_names)
         action = (("删除" if language == "zh" else "Delete") if body.operation == "delete"
                   else ("恢复" if language == "zh" else "Restore") if body.operation == "restore"
                   else f"{label} {value(before[value_index], language)} → {value(after[value_index], language)}")

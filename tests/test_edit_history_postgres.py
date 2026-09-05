@@ -255,6 +255,7 @@ async def _supplier_history(dsn):
     conn = await repository._pool.acquire()
     async with conn:
         async with conn.cursor() as cur:
+            await cur.execute("update cloud_project_master set project_name='History project' where project_id='project-1'")
             for number, name in enumerate(("ABC", "DEF", "GHI"), 1):
                 await cur.execute(
                     "insert into cloud_vendor_master(org_id,vendor_id,vendor_name) values('local',%s,%s)",
