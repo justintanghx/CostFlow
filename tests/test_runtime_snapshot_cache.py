@@ -2,6 +2,7 @@ import asyncio
 
 import pytest
 
+from business_api.read_models import ReadModelUnavailable
 from business_api.runtime_snapshot_cache import RuntimeSnapshotCache
 
 
@@ -30,6 +31,28 @@ def test_cancelled_reader_does_not_cancel_other_readers_shared_construction() ->
         assert await cache.get_or_load(("org", "p1", "r1"), load) is result
         await cache.get_or_load(("org", "p2", "r1"), load)
         assert calls == 2
+
+    asyncio.run(scenario())
+
+
+def test_overload_rejects_new_scope_but_keeps_shared_read_and_releases_capacity():
+    async def scenario():
+        cache = RuntimeSnapshotCache(max_pending=1)
+        entered, release = asyncio.Event(), asyncio.Event()
+
+        async def load():
+            entered.set()
+            await release.wait()
+            return ({"rows": []}, "hash", "revision", "time")
+
+        first = asyncio.create_task(cache.get_or_load(("p1",), load))
+        await entered.wait()
+        with pytest.raises(ReadModelUnavailable, match="capacity"):
+            await cache.get_or_load(("p2",), load)
+        shared = asyncio.create_task(cache.get_or_load(("p1",), load))
+        release.set()
+        assert await first is await shared
+        assert await cache.get_or_load(("p2",), load)
 
     asyncio.run(scenario())
 

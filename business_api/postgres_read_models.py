@@ -35,6 +35,11 @@ from .financial_authority import p1_effective_in_dynamic_sql
 from .financial_consistency import build_financial_contract
 from .models import UserContext
 from .postgres_mutations import source_project_tokens
+from .project_analysis_outputs import (
+    PROJECT_ANALYSIS_VIEWS,
+    read_contract_links,
+    read_project_analysis_page,
+)
 from .read_models import InvalidReadModelCursor, ReadModelUnavailable
 from .vendor_supplier_jobs import (
     VENDOR_RESOLUTION_COVERAGE_SQL,
@@ -3159,6 +3164,29 @@ class PostgresReadModelProvider:
         return payload
 
     def analysis_projection(
+        self, *, view_key: str, project_ids: tuple[str, ...], limit: int = 100,
+        cursor: str = "", granularity: str = "month", record_keys: tuple[str, ...] = (),
+        max_limit: int = 250, _include_payment_widget: bool = True,
+    ) -> dict[str, Any]:
+        clean_projects = tuple(sorted({_text(item) for item in project_ids if _text(item)}))
+        if len(clean_projects) == 1 and view_key in PROJECT_ANALYSIS_VIEWS and (view_key != "payment" or not record_keys):
+            try:
+                return read_project_analysis_page(
+                    self._fetchall, org_id=self._org_id, project_id=clean_projects[0], view_key=view_key,
+                    limit=max(1, min(int(limit or 100), int(max_limit))), cursor=cursor,
+                    granularity=granularity, include_payment_widget=_include_payment_widget,
+                )
+            except Exception as exc:
+                if _is_projection_schema_unavailable(exc):
+                    raise ReadModelUnavailable("project analysis migration 048 is unavailable") from exc
+                raise
+        return self._scoped_analysis_projection(
+            view_key=view_key, project_ids=project_ids, limit=limit, cursor=cursor,
+            granularity=granularity, record_keys=record_keys, max_limit=max_limit,
+            _include_payment_widget=_include_payment_widget,
+        )
+
+    def _scoped_analysis_projection(
         self,
         *,
         view_key: str,
@@ -3288,42 +3316,7 @@ class PostgresReadModelProvider:
             return dict(self._payment_widget_cache_payload)
 
     def _contract_links(self, *, project_ids: tuple[str, ...]) -> dict[str, Any]:
-        project_scope = tuple(
-            sorted({_text(project_id) for project_id in project_ids if _text(project_id)})
-        )
-        rows = (
-            self._fetchall(
-                """select id as contract_id, contract_name, preview_url, download_url,
-                          revision
-                   from cloud_contract_ledger
-                   where org_id=%s and project_id=any(%s)
-                     and coalesce(is_deleted,0)=0
-                   order by id""",
-                (self._org_id, list(project_scope)),
-            )
-            if project_scope
-            else []
-        )
-        items = [
-            {
-                "contract_id": _text(row.get("contract_id")),
-                "contract_name": _text(row.get("contract_name")),
-                "preview_url": _text(row.get("preview_url")),
-                "download_url": _text(row.get("download_url")),
-                "revision": _int(row.get("revision")),
-            }
-            for row in rows
-            if _text(row.get("contract_id"))
-        ]
-        identity = {
-            "schema_version": "contract_links.v1",
-            "project_ids": list(project_scope),
-            "items": items,
-        }
-        return {
-            **identity,
-            "revision": _a8_canonical_hash(identity)[:24],
-        }
+        return read_contract_links(self._fetchall, org_id=self._org_id, project_ids=project_ids)
 
     def _project_rows(
         self,

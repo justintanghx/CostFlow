@@ -53,6 +53,7 @@ class RevisionBoundAnalysisRowsCache:
         max_rows: int = 120_000,
         max_bytes: int = 64 * 1024 * 1024,
         max_constructions: int = 2,
+        max_pending: int = 16,
         wait_seconds: float = 30.0,
     ) -> None:
         self._max_entries = max(1, int(max_entries))
@@ -63,6 +64,7 @@ class RevisionBoundAnalysisRowsCache:
         self._sizes: dict[AnalysisRowsCacheKey, int] = {}
         self._generation = 0
         self._pending: dict[tuple[int, AnalysisRowsCacheKey], Future] = {}
+        self._max_pending = max(1, int(max_pending))
         self._construction_slots = threading.BoundedSemaphore(max(1, max_constructions))
         self._wait_seconds = max(0.01, float(wait_seconds))
         self._entries: OrderedDict[AnalysisRowsCacheKey, tuple[dict[str, Any], ...]] = OrderedDict()
@@ -83,6 +85,8 @@ class RevisionBoundAnalysisRowsCache:
             pending = self._pending.get(pending_key)
             owner = pending is None
             if owner:
+                if len(self._pending) >= self._max_pending:
+                    raise ReadModelUnavailable("analysis request capacity is busy; retry")
                 pending = Future()
                 self._pending[pending_key] = pending
         if not owner:

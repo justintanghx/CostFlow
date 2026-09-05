@@ -20,6 +20,7 @@ class RuntimeSnapshotCache:
         max_bytes: int = 128 * 1024 * 1024,
         max_entries: int = 16,
         max_constructions: int = 2,
+        max_pending: int = 16,
         wait_seconds: float = 30.0,
     ) -> None:
         self._max_bytes = max(1, int(max_bytes))
@@ -27,6 +28,7 @@ class RuntimeSnapshotCache:
         self._bytes = 0
         self._entries: OrderedDict[tuple, tuple[MaterializedSnapshot, int]] = OrderedDict()
         self._pending: dict[tuple, asyncio.Task[MaterializedSnapshot]] = {}
+        self._max_pending = max(1, int(max_pending))
         self._slots = asyncio.Semaphore(max(1, int(max_constructions)))
         self._wait_seconds = max(0.01, float(wait_seconds))
 
@@ -41,6 +43,8 @@ class RuntimeSnapshotCache:
             return cached[0]
         pending = self._pending.get(key)
         if pending is None:
+            if len(self._pending) >= self._max_pending:
+                raise ReadModelUnavailable("snapshot request capacity is busy; retry")
             pending = asyncio.create_task(self._load(key, loader))
             self._pending[key] = pending
             pending.add_done_callback(self._finished)

@@ -54,11 +54,12 @@ from .job_control import (
     reset_job_runtime_control,
 )
 from .models import ComputeJobRunItem, ComputeJobRunResponse
+from .project_analysis_outputs import SCHEMA_VERSION as PROJECT_ANALYSIS_SCHEMA_VERSION
+from .project_analysis_outputs import rebuild_project_analysis
 from .project_rollup_jobs import (
     COST_CODE_FINANCIAL_FACT_SCHEMA_VERSION,
     PROJECT_ROLLUP_JOB_TYPE,
     ProjectRollupResult,
-    rebuild_project_rollup,
 )
 from .vendor_supplier_jobs import (
     SUPPLIER_ROLLUP_JOB_TYPE,
@@ -356,7 +357,7 @@ PERSISTED_OUTPUT_HANDLERS: dict[str, ProjectionHandler] = {
     FLOW_JOB_TYPE: rebuild_flow_projection,
     PROJECT_RESOLUTION_JOB_TYPE: rebuild_flow_projection,
     VENDOR_RESOLUTION_JOB_TYPE: rebuild_vendor_resolution,
-    PROJECT_ROLLUP_JOB_TYPE: rebuild_project_rollup,
+    PROJECT_ROLLUP_JOB_TYPE: rebuild_project_analysis,
     SUPPLIER_ROLLUP_JOB_TYPE: recalculate_supplier_rollups,
     CONTRACT_ROLLUP_JOB_TYPE: recalculate_contract_rollups,
     REPORT_SNAPSHOT_JOB_TYPE: capture_cost_report_snapshot,
@@ -568,6 +569,15 @@ async def ensure_required_projection_bootstrap_jobs(cur: Any) -> tuple[str, ...]
              where org_id='local'
                and coalesce(values->>'financial_by_cost_code_schema_version','')<>%s)
               as project_financial_schema_mismatch_count,
+            (select count(*) from cloud_project_master project
+             left join business_project_analysis_heads head
+               on head.org_id=project.org_id and head.project_id=project.project_id
+             where project.org_id='local' and coalesce(project.is_deleted,0)=0
+               and (head.schema_version is distinct from %s or
+                 (select count(*) from business_project_analysis_rows output
+                  where output.org_id=head.org_id and output.project_id=head.project_id and output.revision=head.revision)
+                 <> (select coalesce(sum((item.value->>'row_count')::bigint),0)+2
+                     from jsonb_each(head.manifest->'views') item))) as project_analysis_missing_count,
             (select count(*) from business_contract_rollup_rows
              where org_id='local') as contract_row_count,
             revisions.*,
@@ -610,13 +620,15 @@ async def ensure_required_projection_bootstrap_jobs(cur: Any) -> tuple[str, ...]
             or supplier_row_count is distinct from supplier_output_rows as supplier_missing,
           project_revision is distinct from project_output_revision
             or project_row_count is distinct from project_output_rows
-            or project_financial_schema_mismatch_count<>0 as project_rollup_missing,
+            or project_financial_schema_mismatch_count<>0
+            or project_analysis_missing_count<>0 as project_rollup_missing,
           contract_output_rows is null
             or contract_row_count is distinct from contract_output_rows as contract_rollup_missing
         from coverage
         """,
         (
             COST_CODE_FINANCIAL_FACT_SCHEMA_VERSION,
+            PROJECT_ANALYSIS_SCHEMA_VERSION,
             list(foundational_types),
         ),
     )

@@ -135,7 +135,11 @@ def test_zero_budget_l1_uses_formula_overrun() -> None:
 
     assert enriched.overrun == Decimal("100")
     assert enriched.surplus == Decimal("0")
-    assert sum(float(row["budget_overrun"] or 0) for row in enriched.cost_codes) == 100.0
+    # Each subject level displays its own net result; only L1 contributes to
+    # the footer. Summing visible parent and child cells would count it thrice.
+    assert {row["level"] for row in enriched.cost_codes} == {1, 2, 3}
+    assert all(row["budget_overrun"] == 100.0 for row in enriched.cost_codes)
+    assert sum(row["footer_budget_overrun"] for row in enriched.cost_codes) == 100.0
     assert all(row["budget_surplus"] is None for row in enriched.cost_codes)
 
 

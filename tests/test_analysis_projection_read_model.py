@@ -61,6 +61,12 @@ from costflow.services.runtime_presentation import (
 from costflow.views.grid_columns import ViewMode, visible_columns
 
 
+class _ScopedAnalysisProvider(PostgresReadModelProvider):
+    """Retained scope/record-filter builders; published project routing has a real PG test."""
+
+    analysis_projection = PostgresReadModelProvider._scoped_analysis_projection
+
+
 def test_supplier_projection_uses_exact_p1_display_rounding() -> None:
     row = _supplier_row(
         {
@@ -1181,7 +1187,7 @@ class _AnalysisRunner:
 
 
 def _client(runner: _AnalysisRunner) -> TestClient:
-    provider = PostgresReadModelProvider("postgresql://offline", query_runner=runner)
+    provider = _ScopedAnalysisProvider("postgresql://offline", query_runner=runner)
     app = create_app(
         Settings(
             api_version="0.1.0",
@@ -2657,7 +2663,7 @@ def test_payment_provider_reuses_revision_bound_widget_across_pages(
         raise AssertionError(normalized)
 
     monkeypatch.setattr(postgres_read_models, "payment_widget_payload", payment_widget)
-    provider = PostgresReadModelProvider(
+    provider = _ScopedAnalysisProvider(
         "",
         org_id="local",
         query_runner=payment_runner,

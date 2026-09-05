@@ -26,6 +26,46 @@ The primary checkout and its untracked files remain untouched.
 - [ ] F: focused real integration terminals, documentation regeneration once,
   retained final candidate gate, review, commit/push and release handoff.
 
+### Persisted project analysis and bounded pending builds
+
+Migration 048 adds shared project heads and immutable paged rows, retaining the
+current and previous generation. The existing project-rollup worker now publishes
+subject, fee-category, supplier and all four payment periods in the same business
+transaction as its financial summary. Supplier totals use the subject detail set,
+including manual and ledger off-process costs; payment chronology uses payment
+children rather than counting their parent cost again. Contract links and payment
+widgets are published with the same generation. Startup queues a project rebuild
+for a missing/schema-stale head or missing stored rows.
+
+Single-project reads now use the stored head plus an indexed page (and stored
+contract/widget supplement where needed). They do not call the subject builder.
+The same project revision binds all sibling views; old cursors, missing ordinals,
+changed row hashes and malformed manifest hashes fail visibly. A committed input
+revision change during a job aborts the whole publication for retry. This uses
+monotonic retained input/OCC revisions and output generations, excluding progress
+and heartbeat writes, so cancellation remains available. Threaded builders drain
+before transaction release, including repeated cancellation.
+
+Both snapshot and derived-row caches now bound distinct pending keys to 16,
+in addition to their existing build concurrency and byte limits; duplicate keys
+still join the same build. Generation clears cannot bypass the pending bound.
+
+Focused evidence: the PostgreSQL publication/API path checks split deduplication,
+supplier totals including off-process costs, refunds, common revisions, HTTP
+authentication and ETag, atomic rollback, stale cursors and concurrent payment
+changes. The latter keeps the previous published total 85 when an input changes
+mid-build, then publishes 90 on retry. Ten focused cancellation/cache/formula
+checks passed. Retained scope/record-filter builders remain exercised separately;
+the zero-budget test now checks each L1/L2/L3 net overrun and only L1's footer
+contribution, matching the approved subject semantics.
+
+This is an implementation checkpoint, not a resource or release terminal. The
+runtime manifest still assembles the normalized desktop payload, and multi-project
+or payment-record-filter reads retain their scope builders. Lightweight desktop
+manifests, measured worker memory limits, real client convergence and the final
+product gate remain open. Migration 048 has only run in the isolated local test
+database; no production migration or deployment has occurred.
+
 ### Identity and queue review after 26236e90
 
 Queued single/batch edits and history moves now pass their original account to
