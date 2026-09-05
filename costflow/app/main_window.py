@@ -22,7 +22,6 @@ from PyQt6.QtGui import (
     QIcon,
     QKeySequence,
     QShortcut,
-    QUndoStack,
 )
 from PyQt6.QtWidgets import (
     QAbstractItemView,
@@ -956,6 +955,8 @@ class MainWindow(
             "_split_precompute_worker",
             "_manual_source_import_worker",
             "_v2_business_import_worker",
+            "_v2_edit_history_worker",
+            "_v2_financial_ledger_worker",
             "_business_api_source_read_worker",
             "_business_api_flow_projection_worker",
             "_business_api_analysis_projection_worker",
@@ -2288,11 +2289,12 @@ class MainWindow(
         )
         # owner: 与下方「选区」合并成一条底栏, 此处不单独入布局(见 _v2_bottom_bar)。
 
-        # Batch A5: undo/redo stack for cell edits. The TopToolbar buttons
-        # are toggled via the canUndoChanged / canRedoChanged signals.
-        self._v2_undo_stack = QUndoStack(self)
-        # owner 2026-06-26: 撤销历史限 10 步(下拉最多显示最近 10 个, 控制内存; 含深快照命令)。
-        # 必须在栈为空(clean)时设, 此处刚构造未 push, 满足 Qt 要求。
+        # The personal history controller supplies the existing toolbar/menu
+        # interface; cloud edits move only after the server acknowledges them.
+        from costflow.app.controllers.edit_history import PersonalEditHistory
+
+        self._v2_undo_stack = PersonalEditHistory(self)
+        # Local draft history shares the same ten-step limit as cloud history.
         self._v2_undo_stack.setUndoLimit(10)
         if self._v2_top_toolbar is not None:
             self._v2_undo_stack.canUndoChanged.connect(self._v2_top_toolbar.btn_undo.setEnabled)

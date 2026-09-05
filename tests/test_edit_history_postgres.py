@@ -16,11 +16,12 @@ from tests.test_business_api_postgres_roundtrip import postgres_dsn as _postgres
 postgres_dsn = _postgres_dsn
 
 
-def test_split_history_restores_automatic_inputs_and_refreshes_before_next_edit(postgres_dsn):
-    _run_async(_split_history(postgres_dsn))
+@pytest.mark.parametrize("initial_code", ["01-00-0000", "", "unmatched source code"])
+def test_split_history_restores_automatic_inputs_and_refreshes_before_next_edit(postgres_dsn, initial_code):
+    _run_async(_split_history(postgres_dsn, initial_code))
 
 
-async def _split_history(dsn):
+async def _split_history(dsn, initial_code="01-00-0000", scenario=None):
     from business_api.flow_leaf_projection import _manual_rows
 
     repository = PostgresBusinessRepository(dsn)
@@ -35,7 +36,7 @@ async def _split_history(dsn):
             )
             await cur.execute(
                 """insert into source_transactions(source_key,record_key,request_no,payee,amount,flow_type,status)
-                values('speed_lark','history-split','S001','Recipient','200','Speed Lark','Approved')"""
+                values('ramp','history-split','S001','Recipient','200','Ramp','Approved')"""
             )
             for index in range(2):
                 await cur.execute(
@@ -44,9 +45,9 @@ async def _split_history(dsn):
                     project_name,cost_code,recognized_project_id,recognized_project_name,
                     recognized_project_state,recognized_cost_code,recognized_cost_code_state,
                     recognized_cost_code_desc,split_amount,output_revision)
-                    values('local','speed_lark','history-split',901,%s,0,%s,true,'Raw project','Raw code',
-                    'project-1','History project','auto','01-00-0000','auto','General',100,1)""",
-                    (f"history-split-{index}", index),
+                    values('local','ramp','history-split',901,%s,0,%s,true,'Raw project','Raw code',
+                    'project-1','History project','auto',%s,'auto','General',100,1)""",
+                    (f"history-split-{index}", index, initial_code),
                 )
 
     async def edit(field, value, revision):
@@ -71,6 +72,8 @@ async def _split_history(dsn):
                 manual, _ = await _manual_rows(cur, sources=[{"record_key": "history-split"}])
                 return row, manual
 
+    if scenario is not None:
+        return await scenario(repository, user, edit, state)
     await edit("split_amount", "150", 1)
     await edit("recognized_cost_code", "02-00-0000", 2)
     await edit("split_amount", "180", 3)
@@ -80,7 +83,7 @@ async def _split_history(dsn):
     undone = await _move(repository, user, direction="undo", target=history["undo"][-1]["action_id"], revision=3)
     row, manual = await state()
     assert Decimal(row["split_amount"]) == 100
-    assert row["recognized_cost_code"] == "01-00-0000"
+    assert row["recognized_cost_code"] == initial_code
     assert row["is_user_modified"] == 0
     assert not manual
     assert (row["project_name"], row["cost_code"]) == ("Raw project", "Raw code")
@@ -119,6 +122,126 @@ async def _split_history(dsn):
             assert {item["row_id"] for item in manual["history-split"]} == {
                 "history-split-0", "history-split-1", "user-child",
             }
+    history = await repository.edit_history(user=user)
+    with pytest.raises(MutationRejected) as conflict:
+        await _move(repository, user, direction="undo", target=history["undo"][0]["action_id"],
+                    revision=history["revision"])
+    assert conflict.value.code == "edit_history_conflict"
+
+
+def test_split_project_move_rechecks_both_projects_and_can_restore_unknown_project(postgres_dsn):
+    async def scenario(repository, user, edit, state):
+        from business_api.permissions import ACTION_EDIT_SCOPE
+
+        conn = await repository._pool.acquire()
+        async with conn:
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    "insert into cloud_project_master(org_id,project_id,project_name) values('local','project-2','Project Two')"
+                )
+        await edit("recognized_project_name", "Project Two", 1)
+        history = await repository.edit_history(user=user)
+        assert set(history["undo"][0]["project_ids"]) == {"project-1", "project-2"}
+        conn = await repository._pool.acquire()
+        async with conn:
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    """insert into cloud_permission_rules(org_id,id,subject_type,subject_id,action,
+                    effect,scope_type,scope_value) values('local','history-scope','user','alice',%s,'allow','project','project-1')""",
+                    (ACTION_EDIT_SCOPE,),
+                )
+        restricted = user.model_copy(update={"role": "editor", "project_ids": ["project-1", "project-2"]})
+        with pytest.raises(MutationRejected) as denied:
+            await _move(repository, restricted, direction="undo", target=history["undo"][0]["action_id"], revision=1)
+        assert denied.value.code == "edit_history_permission_denied"
+        assert (await state())[0]["recognized_project_id"] == "project-2"
+        await _move(repository, user, direction="undo", target=history["undo"][0]["action_id"], revision=1)
+        row, _ = await state()
+        conn = await repository._pool.acquire()
+        async with conn:
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    """update business_flow_projection_leaf_rows set recognized_project_id='',
+                    recognized_project_name='Unknown source project',recognized_project_state='unmatched'
+                    where row_id='history-split-0'"""
+                )
+        await edit("recognized_project_name", "Project Two", row["revision"])
+        history = await repository.edit_history(user=user)
+        await _move(repository, user, direction="undo", target=history["undo"][0]["action_id"], revision=history["revision"])
+        row, _ = await state()
+        assert row["recognized_project_id"] == ""
+        assert row["recognized_project_name"] == "Unknown source project"
+        assert row["recognized_project_state"] == "unmatched"
+
+    _run_async(_split_history(postgres_dsn, scenario=scenario))
+
+
+@pytest.mark.parametrize("action", ["edit", "undo"])
+def test_split_edit_and_ramp_import_share_source_before_manual_row_lock_order(postgres_dsn, action):
+    async def scenario(repository, user, edit, state):
+        from business_api.postgres_repository import _load_ramp_repository_rows
+
+        await edit("split_amount", "150", 1)
+        history = await repository.edit_history(user=user)
+        sources_locked, release_import = asyncio.Event(), asyncio.Event()
+        importer_pid = None
+
+        async def importing():
+            nonlocal importer_pid
+            conn = await repository._pool.acquire()
+            async with conn:
+                async with conn.cursor() as cur:
+                    await cur.execute("select pg_backend_pid() as pid")
+                    importer_pid = (await cur.fetchone())["pid"]
+
+                    class PausedCursor:
+                        async def execute(self, query, params=None):
+                            if str(query).lstrip().startswith("select row_id,record_id,record_key,parent_row_id"):
+                                sources_locked.set()
+                                await release_import.wait()
+                            return await cur.execute(query, params)
+
+                        async def fetchall(self):
+                            return await cur.fetchall()
+
+                    return await _load_ramp_repository_rows(PausedCursor(), lock_manual_rows=True)
+
+        import_task = asyncio.create_task(importing())
+        edit_task = None
+        try:
+            await asyncio.wait_for(sources_locked.wait(), 5)
+            edit_task = asyncio.create_task(
+                edit("split_amount", "175", 2) if action == "edit" else
+                _move(repository, user, direction="undo", target=history["undo"][0]["action_id"], revision=1)
+            )
+            observer = await repository._pool.acquire()
+            async with observer:
+                async with observer.cursor() as cur:
+                    async with asyncio.timeout(5):
+                        while True:
+                            if edit_task.done():
+                                await edit_task
+                                raise AssertionError("split edit bypassed the held source lock")
+                            await cur.execute("select pg_stat_clear_snapshot()")
+                            await cur.execute(
+                                "select count(*) as count from pg_stat_activity where %s=any(pg_blocking_pids(pid))",
+                                (importer_pid,),
+                            )
+                            if (await cur.fetchone())["count"]:
+                                break
+                            await asyncio.sleep(0.01)
+            release_import.set()
+            await asyncio.wait_for(import_task, 5)
+            await asyncio.wait_for(edit_task, 5)
+            assert Decimal((await state())[0]["split_amount"]) == (175 if action == "edit" else 100)
+        finally:
+            release_import.set()
+            for task in (import_task, edit_task):
+                if task is not None and not task.done():
+                    task.cancel()
+            await asyncio.gather(*(task for task in (import_task, edit_task) if task is not None), return_exceptions=True)
+
+    _run_async(_split_history(postgres_dsn, scenario=scenario))
 
 
 async def _commit(repository, user, *, row="history-cost", value=None, revision=0,
@@ -181,6 +304,17 @@ async def _history_roundtrip(dsn):
     assert len(history["undo"]) == 2
     assert "150 → 200" in history["undo"][0]["description"]["zh"]
     assert not (await repository.edit_history(user=bob))["undo"]
+    conn = await repository._pool.acquire()
+    async with conn:
+        async with conn.cursor() as cur:
+            await cur.execute(
+                """select scope_key,actor_id,authoritative_result from business_change_events
+                where entity_type='edit_history' order by event_sequence"""
+            )
+            assert [dict(row) for row in await cur.fetchall()] == [
+                {"scope_key": "__org__", "actor_id": "alice", "authoritative_result": {"revision": revision}}
+                for revision in (1, 2)
+            ]
     target, key = history["undo"][-1]["action_id"], uuid.uuid4().hex
     undone = await _move(repository, alice, direction="undo", target=target, revision=2, key=key)
     assert await _row(repository) == {"amount": "100", "revision": 5, "is_deleted": 0}

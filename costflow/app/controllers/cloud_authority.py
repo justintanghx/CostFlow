@@ -363,6 +363,9 @@ class CloudAuthorityMixin:
         reset_ledger = getattr(self, "_v2_reset_financial_ledger", None)
         if callable(reset_ledger):
             reset_ledger()
+        personal_history = self.__dict__.get("_v2_undo_stack")
+        if callable(getattr(personal_history, "reset", None)):
+            personal_history.reset()
         self._v2_cloud_runtime = runtime
         self._v2_cloud_transport_epoch = (
             int(self.__dict__.get("_v2_cloud_transport_epoch") or 0) + 1
@@ -372,6 +375,8 @@ class CloudAuthorityMixin:
         self._v2_cloud_fail_closed_reason = ""
         self._v2_cloud_account_id = clean_account_id
         self._v2_cloud_org_id = clean_org_id
+        if callable(getattr(personal_history, "request_refresh", None)):
+            personal_history.request_refresh()
         self._v2_cloud_project_id = clean_project_id
         self._v2_cloud_selected_project_ids = (
             () if clean_project_id == "__org__" else (clean_project_id,)
@@ -583,6 +588,9 @@ class CloudAuthorityMixin:
         if bool(self.__dict__.get("_v2_cloud_session_loss_applied")):
             return
         self._v2_cloud_session_loss_applied = True
+        personal_history = self.__dict__.get("_v2_undo_stack")
+        if callable(getattr(personal_history, "reset", None)):
+            personal_history.reset()
         reset_ledger = getattr(self, "_v2_reset_financial_ledger", None)
         if callable(reset_ledger):
             reset_ledger()
@@ -4021,11 +4029,15 @@ class CloudAuthorityMixin:
         if state is None:
             return
         payload = getattr(event, "payload", None)
+        personal_history = self.__dict__.get("_v2_undo_stack")
+        if (str(getattr(event, "actor_id", "") or "") == str(self.__dict__.get("_v2_cloud_account_id") or "")
+                and callable(getattr(personal_history, "request_refresh", None))):
+            personal_history.request_refresh()
         if isinstance(payload, dict) and isinstance(payload.get("source_meta"), dict):
             accept_source_meta = getattr(self, "_v2_accept_source_meta", None)
             if callable(accept_source_meta):
                 accept_source_meta(payload["source_meta"])
-        if str(getattr(event, "entity_type", "") or "") == "source_metadata":
+        if str(getattr(event, "entity_type", "") or "") in {"source_metadata", "edit_history"}:
             return
         if bool(getattr(event, "source_status_refresh", False)):
             request_source_status = getattr(self, "_v2_request_source_status", None)
@@ -6600,6 +6612,12 @@ class CloudAuthorityMixin:
         runtime = self._v2_cloud_runtime_instance()
         if runtime is None:
             return False
+        personal_history = self.__dict__.get("_v2_undo_stack")
+        if getattr(personal_history, "pending", None):
+            hint = getattr(self, "lbl_table_hint", None)
+            if hint is not None:
+                hint.setText(t("undo_history.resolve_pending"))
+            return False
         mutation_context = dict(self.__dict__.get("_v2_cloud_mutation_context") or {})
         scoped_dialog = mutation_context.get("refresh_scoped_dialog")
         if scoped_dialog is None and (
@@ -7136,6 +7154,9 @@ class CloudAuthorityMixin:
         entry = self._v2_take_active_mutation(generation)
         if entry is None:
             return
+        personal_history = self.__dict__.get("_v2_undo_stack")
+        if callable(getattr(personal_history, "request_refresh", None)):
+            personal_history.request_refresh()
         is_preference_mutation = bool(
             str(
                 dict(entry.get("context") or {}).get("preference_view_key")

@@ -1,0 +1,195 @@
+"""Real Qt menu entry and asynchronous personal-history completion."""
+
+import json
+from copy import deepcopy
+from threading import Event
+
+import pytest
+from PyQt6.QtWidgets import QLabel, QLineEdit, QWidget
+
+from costflow.app.controllers.edit_history import PersonalEditHistory
+from costflow.services.edit_history_pending import PendingHistoryStore
+from costflow.services.edit_history_protocol import verified_history
+from costflow.views.undo_history_menu import UndoHistoryMenu
+
+
+def _history():
+    return {"revision": 4, "undo": [
+        {"action_id": str(index), "description": {"zh": f"项目 · 流程 {index} · 编辑", "en": f"Project · Flow {index} · Edit"}}
+        for index in (4, 3, 2, 1)
+    ], "redo": []}
+
+
+class HistoryServer:
+    def __init__(self):
+        self.history = _history()
+        self.receipts = {}
+        self.requests = []
+        self.release = Event()
+        self.release.set()
+        self.lose_reply = False
+
+    def get_edit_history(self):
+        return deepcopy(self.history)
+
+    def move_edit_history(self, request):
+        self.requests.append(deepcopy(request))
+        assert self.release.wait(5), "test did not release the pending request"
+        key = request["idempotency_key"]
+        if key not in self.receipts:
+            direction = request["direction"]
+            actions = self.history[direction]
+            count = next(index for index, item in enumerate(actions) if item["action_id"] == request["target_action_id"]) + 1
+            other = "redo" if direction == "undo" else "undo"
+            self.history = {
+                "revision": self.history["revision"] + 1, direction: actions[count:],
+                other: [*reversed(actions[:count]), *self.history[other]],
+            }
+            self.receipts[key] = {"history": deepcopy(self.history), "direction": direction}
+        if self.lose_reply:
+            self.lose_reply = False
+            raise TimeoutError("test lost the response after commit")
+        return deepcopy(self.receipts[key])
+
+
+def _window(qtbot, tmp_path, server):
+    window = QWidget()
+    qtbot.addWidget(window)
+    window.script_dir = lambda: tmp_path
+    window._v2_cloud_runtime = server
+    window._v2_cloud_org_id = "org"
+    window._v2_cloud_account_id = "alice"
+    window._v2_cloud_transport_epoch = 1
+    window._v2_cloud_project_id = "project-1"
+    window.lbl_table_hint = QLabel(window)
+    window.refreshes = []
+    window._v2_request_authoritative_view = lambda **kwargs: window.refreshes.append(kwargs)
+    controller = PersonalEditHistory(window)
+    controller.refresh()
+    qtbot.waitUntil(lambda: controller.worker is None and controller.identity is not None)
+    return window, controller
+
+
+def test_cloud_menu_moves_cumulative_range_only_after_ack_and_keeps_cross_view_history(qtbot, tmp_path):
+    server = HistoryServer()
+    window, history = _window(qtbot, tmp_path, server)
+    window._v2_cloud_project_id = "project-2"
+    history.clear()
+    assert history.index() == 4
+    menu = UndoHistoryMenu(history, "undo", window)
+    menu._populate()
+    assert menu._content._list.count() == 4
+    server.release.clear()
+    try:
+        menu._on_step_chosen(menu._content._targets[2])
+        assert history.index() == 4
+        assert not history.canUndo() and not history.canRedo()
+        assert not window.refreshes
+    finally:
+        server.release.set()
+    qtbot.waitUntil(lambda: history.worker is None)
+    assert history.index() == 1 and len(history.history["redo"]) == 3
+    assert window.refreshes == [{"preserve_verified_surface": True}]
+    redo = UndoHistoryMenu(history, "redo", window)
+    redo._populate()
+    redo._on_step_chosen(redo._content._targets[-1])
+    qtbot.waitUntil(lambda: history.worker is None)
+    assert history.index() == 4
+    assert server.requests[0]["target_action_id"] == "2"
+
+
+def test_lost_history_reply_reuses_encrypted_pending_request_after_reopen(qtbot, tmp_path):
+    server = HistoryServer()
+    window, history = _window(qtbot, tmp_path, server)
+    server.lose_reply = True
+    history.setIndex(3)
+    qtbot.waitUntil(lambda: bool(history.pending) and history.worker is None)
+    original = deepcopy(history.pending)
+    history.timer.stop()
+    history.reset()
+    window._v2_cloud_transport_epoch = 2
+    history.refresh()
+    qtbot.waitUntil(lambda: history.worker is None and history.identity is not None)
+    assert history.pending == original
+    history.undo()
+    qtbot.waitUntil(lambda: history.worker is None)
+    assert len(server.receipts) == 1
+    assert server.requests == [original, original]
+    assert history.pending is None and history.index() == 3
+    assert PendingHistoryStore(tmp_path).read(("org", "alice")) is None
+    assert PendingHistoryStore(tmp_path).read(("org", "bob")) is None
+    assert original["idempotency_key"].encode() not in PendingHistoryStore(tmp_path).path.read_bytes()
+
+
+def test_old_account_ack_cannot_populate_new_account_and_text_undo_stays_local(qtbot, tmp_path):
+    server = HistoryServer()
+    window, history = _window(qtbot, tmp_path, server)
+    server.release.clear()
+    history.setIndex(3)
+    history.reset()
+    window._v2_cloud_account_id = "bob"
+    window._v2_cloud_transport_epoch = 2
+    server.release.set()
+    qtbot.waitUntil(lambda: history.worker is None)
+    assert history.identity is None and history.index() == 0
+    assert not window.refreshes
+    editor = QLineEdit(window)
+    window.show()
+    editor.show()
+    window.activateWindow()
+    editor.setFocus()
+    qtbot.waitUntil(editor.hasFocus)
+    qtbot.keyClicks(editor, "draft text")
+    assert editor.text() == "draft text"
+    history.undo()
+    assert editor.text() == ""
+    assert len(server.requests) <= 1
+
+
+def test_history_protocol_rejects_unbounded_or_duplicate_actions():
+    value = _history()
+    value["redo"] = [value["undo"][0]]
+    with pytest.raises(ValueError, match="identity"):
+        verified_history(value)
+    value["redo"] = value["undo"] * 3
+    with pytest.raises(ValueError, match="bound"):
+        verified_history(value)
+
+
+def test_history_http_boundary_sends_session_and_retry_identity(tmp_path):
+    import httpx
+
+    from costflow.services.cloud_runtime import (
+        HttpCloudRuntime,
+        HttpxCloudRuntimeAdapter,
+        SessionReady,
+        VerifiedSnapshotStore,
+    )
+
+    requests = []
+    original = {"direction": "undo", "target_action_id": "4", "expected_revision": 4, "idempotency_key": "history-request"}
+
+    def handle(request):
+        requests.append(request)
+        history = _history()
+        if request.method == "POST":
+            assert json.loads(request.content) == original
+            history["revision"] = 5
+            return httpx.Response(200, json={"direction": "undo", "history": history})
+        return httpx.Response(200, json=history)
+
+    client = httpx.Client(transport=httpx.MockTransport(handle))
+    adapter = HttpxCloudRuntimeAdapter(
+        base_url="https://history.invalid", token_provider=lambda: "test-token",
+        session_id_provider=lambda: "test-session",
+        session_registrar=lambda: SessionReady(user_id="alice", session_id="test-session", active=True),
+        client=client,
+    )
+    runtime = HttpCloudRuntime(adapter, cache=VerifiedSnapshotStore(tmp_path / "history-runtime.sqlite"))
+    assert runtime.get_edit_history()["revision"] == 4
+    assert runtime.move_edit_history(original)["history"]["revision"] == 5
+    assert [request.url.path for request in requests] == ["/edit-history", "/edit-history/move"]
+    assert all(request.headers.get("X-CostFlow-Actor-Session-Id") == "test-session" for request in requests)
+    assert all(request.headers.get("X-CostFlow-Client-Version") for request in requests)
+    assert requests[-1].headers["Idempotency-Key"] == "history-request"
+    client.close()

@@ -7,12 +7,12 @@ import json
 import uuid
 from copy import deepcopy
 
-from .edit_history import load_history, save_history
+from .edit_history import load_history, publish_history_revision, save_history
 from .edit_history_effects import check_effect_guards, inverse_command, read_effects
 from .impact import ImpactGraph
 from .models import MutationDryRunRequest
 from .permissions import PermissionRule, check_business_permission, mutation_action
-from .repository import MutationRejected, _entity_key, _job_project_ids
+from .repository import MutationRejected, _entity_key
 
 
 def request_hash(request):
@@ -125,7 +125,7 @@ async def move_history(repository, request, *, user, operation_id, diagnostics_i
                     decision = await check_business_permission(
                         TransactionPermissions(cur, user.org_id), user,
                         action=mutation_action(original.operation, original.entity_type),
-                        project_ids=list(_job_project_ids(original)),
+                        project_ids=list(action["project_ids"]),
                     )
                     if not decision.allowed:
                         raise MutationRejected(403, "edit_history_permission_denied", "you can no longer edit a selected record")
@@ -170,6 +170,7 @@ async def move_history(repository, request, *, user, operation_id, diagnostics_i
                 history.cursor = index if direction == "undo" else index + 1
             history.revision += 1
             await save_history(cur, user, history)
+            await publish_history_revision(cur, user, history, operation_id=operation_id, diagnostics_id=diagnostics_id)
             jobs = await coalesce_history_jobs(cur, responses)
             result = {"history": history.public(), "direction": direction,
                       "restored_actions": len(indices), "queued_jobs": jobs,

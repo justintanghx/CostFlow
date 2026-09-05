@@ -1148,7 +1148,7 @@ class PostgresBusinessRepository:
         )
         content_hash = _authoritative_content_hash(authoritative)
         if history is not None:
-            from .edit_history import save_history
+            from .edit_history import publish_history_revision, save_history
             from .edit_history_effects import describe_edit, effects_between
 
             after_effects = await read_effects(cur, body, user)
@@ -1167,6 +1167,9 @@ class PostgresBusinessRepository:
                                          revision=current["revision"], state=current["state"],
                                          row_state=current["row_state"], related=current["related"])
             await save_history(cur, user, history)
+            if effects:
+                await publish_history_revision(cur, user, history, operation_id=operation_id,
+                                               diagnostics_id=diagnostics_id)
         revision_scope = str(body.revision_scope or "row")
         field_key = str(body.field_key or body.payload.get("field_key") or "").strip()
         current_value = body.payload.get("new_value", authoritative)

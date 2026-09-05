@@ -274,6 +274,10 @@ class CloudRuntime(Protocol):
 
     def submit_mutation(self, command: MutationCommand) -> MutationResult: ...
 
+    def get_edit_history(self) -> dict[str, Any]: ...
+
+    def move_edit_history(self, request: dict[str, Any]) -> dict[str, Any]: ...
+
     def list_recoverable_mutations(
         self, *, limit: int = 100
     ) -> tuple[RecoverableMutation, ...]: ...
@@ -302,6 +306,10 @@ class CloudRuntimeAdapter(Protocol):
     def fetch_snapshot(self, manifest: SnapshotManifest) -> SnapshotEnvelope: ...
 
     def submit_mutation(self, command: MutationCommand) -> MutationResult: ...
+
+    def get_edit_history(self) -> dict[str, Any]: ...
+
+    def move_edit_history(self, request: dict[str, Any]) -> dict[str, Any]: ...
 
     def list_recoverable_mutations(
         self, *, limit: int = 100
@@ -1986,6 +1994,28 @@ class HttpCloudRuntime:
         self._mark_all_scopes_invalidated()
         return result
 
+    def get_edit_history(self) -> dict[str, Any]:
+        ready = self.ensure_session_ready()
+        from costflow.services.edit_history_protocol import verified_history
+
+        result = verified_history(self._adapter.get_edit_history())
+        if self.ensure_session_ready().user_id != ready.user_id:
+            raise CloudRuntimeAuthError("account changed while loading personal history")
+        return result
+
+    def move_edit_history(self, request: dict[str, Any]) -> dict[str, Any]:
+        ready = self.ensure_session_ready()
+        from costflow.services.edit_history_protocol import verified_history
+
+        result = self._adapter.move_edit_history(request)
+        if self.ensure_session_ready().user_id != ready.user_id:
+            raise CloudRuntimeAuthError("account changed while restoring personal history")
+        verified = verified_history(result.get("history"))
+        if result.get("direction") != request.get("direction") or verified["revision"] != request["expected_revision"] + 1:
+            raise SnapshotVerificationError("history move response does not match the request")
+        self._mark_all_scopes_invalidated()
+        return {**result, "history": verified}
+
     def list_recoverable_mutations(
         self,
         *,
@@ -2086,8 +2116,8 @@ class HttpCloudRuntime:
                         continue
                     known_hash = self._known_hashes.get(_scope_key(scope), "")
                     gap = event.sequence != last_sequence + 1
-                    if event.entity_type == "source_metadata":
-                        # Source completion time is not a business-view hash. A
+                    if event.entity_type in {"source_metadata", "edit_history"}:
+                        # Metadata notifications are not business-view hashes. A
                         # missing sequence still requires normal reconciliation.
                         if gap:
                             self._mark_scope_invalidated(scope)
@@ -2367,6 +2397,13 @@ class HttpxCloudRuntimeAdapter:
         if "payload" not in payload:
             raise SnapshotVerificationError("snapshot page response omitted payload")
         return SnapshotEnvelope(manifest=server_manifest, payload=payload.get("payload"))
+
+    def get_edit_history(self) -> dict[str, Any]:
+        return self._request("GET", "/edit-history")
+
+    def move_edit_history(self, request: dict[str, Any]) -> dict[str, Any]:
+        return self._request("POST", "/edit-history/move", json_body=dict(request),
+                             idempotency_key=str(request["idempotency_key"]))
 
     def submit_mutation(self, command: MutationCommand) -> MutationResult:
         payload = self._request(

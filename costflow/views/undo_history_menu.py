@@ -1,9 +1,6 @@
-"""WPS 式撤销/重做历史下拉 (owner 2026-06-26)。
+"""Cumulative ten-step menus for personal cloud history and local drafts.
 
-数据工具条上撤销/重做按钮(``QToolButton``, ``MenuButtonPopup``)的箭头弹出本菜单:
-列出最近 ≤10 个修改步骤(最新在上), 悬停第 k 项累积高亮前 k 项 + 底部显示「撤销 k 步」/
-「重做 k 步」, 点击第 k 项一次撤/重做到那一步(``QUndoStack.setIndex`` 只发一次 indexChanged,
-触发主窗口的跳转高亮)。撤销历史本身由 ``setUndoLimit(10)`` 限到 10 步, 故菜单天然 ≤10 条。
+The provider keeps the cursor unchanged until its authoritative move completes.
 """
 
 from __future__ import annotations
@@ -15,6 +12,7 @@ from PyQt6.QtWidgets import (
     QListWidget,
     QListWidgetItem,
     QMenu,
+    QMessageBox,
     QVBoxLayout,
     QWidget,
     QWidgetAction,
@@ -43,7 +41,9 @@ class _UndoHistoryContent(QWidget):
         self._list = QListWidget(self)
         self._list.setMouseTracking(True)
         self._list.setSelectionMode(QListWidget.SelectionMode.NoSelection)
-        self._list.setMinimumWidth(240)
+        self._list.setMinimumWidth(420)
+        self._list.setMaximumWidth(720)
+        self._list.setTextElideMode(Qt.TextElideMode.ElideRight)
         self._list.itemEntered.connect(self._on_hover)
         self._list.itemClicked.connect(self._on_click)
         lay.addWidget(self._list)
@@ -58,12 +58,14 @@ class _UndoHistoryContent(QWidget):
         self._list.clear()
         self._targets = []
         for label, target in items:
-            self._list.addItem(QListWidgetItem(str(label)))
+            item = QListWidgetItem(str(label))
+            item.setToolTip(str(label))
+            self._list.addItem(item)
             self._targets.append(int(target))
         if items:
             self._apply_highlight(0)  # 默认高亮首项 = 撤/重做 1 步
             rows = min(len(items), MAX_STEPS)
-            self._list.setFixedHeight(rows * 24 + 4)
+            self._list.setFixedHeight(rows * max(24, self._list.fontMetrics().height() + 8) + 4)
         else:
             self._footer.setText(t(f"undo_history.empty.{direction}"))
             self._list.setFixedHeight(28)
@@ -98,12 +100,24 @@ class UndoHistoryMenu(QMenu):
         act.setDefaultWidget(self._content)
         self.addAction(act)
         self.aboutToShow.connect(self._populate)
+        refresh = getattr(stack, "refresh", None)
+        if callable(refresh):
+            self.aboutToShow.connect(refresh)
+        changed = getattr(stack, "changed", None)
+        if changed is not None:
+            changed.connect(lambda: self._populate() if self.isVisible() else None)
 
     def _populate(self) -> None:
         stack = self._stack
         if stack is None:
             self._content.set_items([], self._direction)
             return
+        history_items = getattr(stack, "history_items", None)
+        if callable(history_items):
+            items = history_items(self._direction)
+            if items is not None:
+                self._content.set_items(items, self._direction)
+                return
         idx = stack.index()
         count = stack.count()
         items: list[tuple] = []
@@ -126,4 +140,8 @@ class UndoHistoryMenu(QMenu):
         try:
             self._stack.setIndex(int(target_index))
         except Exception as e:  # pragma: no cover - defensive
-            print(f"UndoHistoryMenu setIndex warning: {e}")
+            report = getattr(self._stack, "_show_error", None)
+            if callable(report):
+                report(e)
+            else:
+                QMessageBox.warning(self.parentWidget(), t("undo_history.title"), t("undo_history.retry_required"))

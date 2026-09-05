@@ -151,6 +151,20 @@ async def lock_accounting_mutation_scope(cur, body, user):
         await _require_project(cur, project_id, user)
     if await projects() != scope:
         raise MutationRejected(409, "project_scope_changed", "project changed; refresh and retry")
+    if body.entity_type in {"split_row", "cell_state", "vendor_resolution_override"}:
+        identity_clause = "leaf.row_id=%s" if body.entity_type == "split_row" else "leaf.record_id=%s"
+        identity = (body.entity_id if body.entity_type == "split_row" else
+                    _cell_state_identity(body)[0] if body.entity_type == "cell_state" else int(body.entity_id))
+        # Source import locks sources before manual inputs. Acquire this shared
+        # source guard before revisions, split/cell rows or record serialization.
+        await cur.execute(
+            """select source.source_key,source.record_key from source_transactions source
+            where source.org_id=%s and exists(select 1 from business_flow_projection_leaf_rows leaf
+              where leaf.org_id=source.org_id and leaf.source_key=source.source_key
+                and leaf.record_key=source.record_key and """ + identity_clause + """)
+            order by source.source_key,source.record_key for share""", (user.org_id, identity),
+        )
+        await cur.fetchall()
     if body.entity_type == "split_row":
         # First edit materializes siblings. Serialize the record before any row
         # lock so edits of two siblings cannot hold opposite tree/row locks.

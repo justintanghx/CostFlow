@@ -343,3 +343,55 @@ The initial test exposed NUMERIC versus legacy DOUBLE/TEXT representation in
 history; split amounts now use one decimal representation for guard comparison.
 Eleven retained manual/automatic projection tests also passed. Structural split
 creation/deletion, atomic forward batches and the desktop menu remain open.
+
+### Review corrections after cefef34a
+
+**Standards:** returning to an automatic/unknown recognized value no longer
+passes that old text through today's master dropdown validation. The guarded
+row is validated through its typed amount input before restoring the allowed
+recognized inputs. Source locks now precede split/cell input locks, matching
+the existing Ramp import order.
+
+**Spec:** automatic/unknown restoration is corrected as above. Split history
+also protects its record topology and latest structural audit identity; adding
+a child prevents old parent-field history from replaying. Restoration checks
+edit permission against the action's stored before/after project union, rather
+than only the original command payload.
+
+New PostgreSQL paths cover blank/unmatched cost codes, unknown project
+restoration, revoked destination-project edit permission and child insertion.
+A deterministic interleaving pauses the real Ramp import loader after its
+source lock, observes the ordinary edit or undo waiting, then releases the
+import and verifies both terminate. Initial test-only failures used an
+incorrect permission fixture column and a cached pg_stat_activity snapshot;
+these were corrected without changing the business assertions.
+
+### Personal history desktop checkpoint (still partial item 13)
+
+The existing buttons, cumulative dropdown and shortcuts now use the personal
+cloud history controller. Project/view navigation shares the same history;
+uncommitted text editing remains local. HTTP and encrypted retry IO run in a
+Qt worker retained through native completion and included in window shutdown.
+The cursor changes after acknowledgment. An uncertain move is stored with its
+original idempotency key under the org/user identity; other business edits wait
+until that result is resolved. Switching accounts rejects old worker results.
+
+History revision notifications use the org SSE scope so the owner's other
+project windows can refresh their own history. Notifications contain only the
+revision, skip FLOW enrichment and preserve business caches; other users do not
+load the owner's history. Opening the menu also refreshes its bounded metadata.
+The HTTP path retains actor-session and client-version headers.
+
+Focused Qt checks cover cumulative menu selection, no optimistic cursor change,
+acknowledged repaint request, encrypted exact retry after reopening, account
+switching and local text undo. Two retained real MainWindow menu/limit paths
+passed. Metadata event and gap checks cover both source timestamps and edit
+history. Atomic forward paste/batch history, structural/master edit coverage,
+full independent-client convergence, final gate and release remain open.
+
+Checkpoint validation: 14 history PostgreSQL paths passed (one first, then
+the remaining 13 in 48 seconds). Adding the metadata notification initially
+failed its typed envelope's required client_mutation_id; the notification now
+has its own stable in-transaction identity. Nine focused Qt/HTTP/metadata-cache
+checks passed together. Ruff and whitespace checks passed. These results do
+not replace the final product gate or production-equivalent acceptance.

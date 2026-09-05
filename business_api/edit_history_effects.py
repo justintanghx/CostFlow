@@ -121,7 +121,24 @@ async def read_effects(cur, body, user, *, lock=False, before_forward=False):
                 (user.org_id, row["off_process_cost_id"]),
             )
             related = _json_value([dict(item) for item in await cur.fetchall()])
-        elif target["table"] in {"cell_state", "split_rows"}:
+        if target["table"] == "split_rows":
+            await cur.execute(
+                """select sibling.row_id,sibling.parent_row_id,sibling.level,sibling.sort_order,sibling.is_deleted
+                from split_rows sibling where sibling.org_id=%s and sibling.record_id in(
+                  select record_id from split_rows where org_id=%s and row_id=%s)
+                order by sibling.row_id""", (user.org_id, user.org_id, body.entity_id),
+            )
+            topology = [dict(item) for item in await cur.fetchall()]
+            await cur.execute(
+                """select audit_id from business_mutations where entity_type='split_row'
+                and entity_id=any(%s::text[]) and (operation in('insert','delete','restore')
+                  or operation='update' and coalesce(field_key,'')='')
+                order by created_at desc,audit_id desc limit 1""",
+                ([item["row_id"] for item in topology],),
+            )
+            topology_edit = dict(await cur.fetchone() or {})
+            related.append(_json_value({"topology": topology, "last_structure_edit": topology_edit.get("audit_id")}))
+        if target["table"] in {"cell_state", "split_rows"}:
             # Source revisions protect same-value changes and record identity
             # replacement without binding history to disposable projections.
             identity_clause = ("leaf.row_id=%s" if target["table"] == "split_rows" else "leaf.record_id=%s")
@@ -136,7 +153,7 @@ async def read_effects(cur, body, user, *, lock=False, before_forward=False):
                 + (" for share" if lock else ""),
                 (user.org_id, identity),
             )
-            related = _json_value([dict(item) for item in await cur.fetchall()])
+            related.extend(_json_value([dict(item) for item in await cur.fetchall()]))
         result.append({"target": target, "state": state, "row_state": _json_value(row),
                        "revision": int(row.get("revision") or 0),
                        "related": related})
@@ -268,6 +285,18 @@ async def apply_inverse(cur, body, user, effects, *, side):
     if [item["target"] for item in effects] != expected_targets:
         raise MutationRejected(409, "edit_history_rules_changed", "this edit's restoration rules changed")
     replay = inverse_command(body, effects, side=side)
+    if body.entity_type == "split_row":
+        target = effects[0][side]
+        mode = {"recognized_project_name": "recognized_project_state",
+                "recognized_cost_code": "recognized_cost_code_state"}.get(effects[0]["target"]["value_field"])
+        if target and mode and target.get(mode) not in {"user", "manual_override"}:
+            # Returning to automatic/unknown is not selecting that old text in
+            # today's master dropdown. Validate the existing typed row through
+            # its amount setter; restore only the guarded recognized inputs.
+            replay = replay.model_copy(update={
+                "field_key": "split_amount",
+                "payload": {**replay.payload, "field_key": "split_amount", "new_value": target["split_amount"]},
+            })
     await apply_typed_mutation(cur, replay, user)
     # The typed handler already advanced the row revision and validated present
     # permissions, dictionary/parent identity, values and deletion state.

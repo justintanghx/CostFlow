@@ -1,0 +1,239 @@
+"""One personal cloud history across projects and views, with a local draft stack."""
+
+from __future__ import annotations
+
+import uuid
+
+from PyQt6.QtCore import QObject, QTimer, pyqtSignal
+from PyQt6.QtGui import QUndoStack
+from PyQt6.QtWidgets import QApplication, QLineEdit, QMessageBox, QPlainTextEdit, QTextEdit
+
+from costflow.services.edit_history_pending import PendingHistoryStore
+from costflow.services.i18n import current_language, t
+from costflow.workers.edit_history_worker import EditHistoryWorker
+
+
+class PersonalEditHistory(QObject):
+    canUndoChanged = pyqtSignal(bool)
+    canRedoChanged = pyqtSignal(bool)
+    indexChanged = pyqtSignal(int)
+    changed = pyqtSignal()
+
+    def __init__(self, window, *, store=None):
+        super().__init__(window)
+        self.window = window
+        self.local = QUndoStack(self)
+        self.store = store or PendingHistoryStore(window.script_dir())
+        self.history = {"revision": 0, "undo": [], "redo": []}
+        self.identity = None
+        self.pending = None
+        self.worker = None
+        self.refresh_again = False
+        self.timer = QTimer(self)
+        self.timer.setSingleShot(True)
+        self.timer.setInterval(100)
+        self.timer.timeout.connect(self.refresh)
+        self.local.canUndoChanged.connect(self._notify)
+        self.local.canRedoChanged.connect(self._notify)
+        self.local.indexChanged.connect(self._local_index)
+
+    def _scope(self):
+        state = self.window.__dict__
+        if state.get("_v2_cloud_runtime") is None:
+            return None
+        return (str(state.get("_v2_cloud_org_id") or ""), str(state.get("_v2_cloud_account_id") or ""),
+                int(state.get("_v2_cloud_transport_epoch") or 0))
+
+    def _available(self):
+        state = self.window.__dict__
+        return (self.identity is not None and self.identity == self._scope()
+                and not state.get("_v2_cloud_session_loss_applied") and self.worker is None
+                and not state.get("_v2_cloud_mutation_worker") and not state.get("_v2_cloud_mutation_queue"))
+
+    def reset(self):
+        self.timer.stop()
+        if self.worker is not None:
+            self.worker.cancel()
+        self.identity = None
+        self.history = {"revision": 0, "undo": [], "redo": []}
+        self.pending = None
+        self.local.clear()
+        self._notify()
+
+    def request_refresh(self):
+        self.timer.start()
+
+    def refresh(self):
+        scope = self._scope()
+        if scope is None or not all(scope[:2]) or self.window.__dict__.get("_v2_cloud_session_loss_applied"):
+            self.reset()
+            return
+        if self.worker is not None:
+            self.refresh_again = True
+            return
+        runtime = self.window.__dict__["_v2_cloud_runtime"]
+        if not callable(getattr(runtime, "get_edit_history", None)):
+            return
+        self._run(scope, lambda: {"history": runtime.get_edit_history(), "pending": self.store.read(scope[:2])})
+
+    def _run(self, scope, operation, *, moving=False):
+        worker = EditHistoryWorker(operation, self.window)
+        self.worker = worker
+        self.window._v2_edit_history_worker = worker
+        self._notify()
+
+        def finished():
+            if self.worker is worker:
+                self.worker = None
+            if self.window.__dict__.get("_v2_edit_history_worker") is worker:
+                self.window._v2_edit_history_worker = None
+            valid = scope == self._scope() and not worker.isInterruptionRequested()
+            if valid and worker.error is None and worker.result is not None:
+                self.identity = scope
+                self.history = worker.result["history"]
+                self.pending = worker.result.get("pending")
+                if moving:
+                    self._hint(t("undo_history.saved_refreshing"))
+                    self.window._v2_request_authoritative_view(preserve_verified_surface=True)
+            elif valid and worker.error is not None:
+                if moving:
+                    # Definitive rejection leaves the cursor untouched. A lost
+                    # response retains the original request for an exact retry.
+                    self._show_error(worker.error)
+                else:
+                    self.identity = None
+                    self._hint(t("undo_history.load_failed"))
+            self._notify()
+            worker.deleteLater()
+            if self.refresh_again:
+                self.refresh_again = False
+                self.request_refresh()
+
+        worker.finished.connect(finished)
+        worker.start()
+
+    def _hint(self, message):
+        hint = getattr(self.window, "lbl_table_hint", None)
+        if hint is not None:
+            hint.setText(message)
+
+    def _show_error(self, error):
+        code = str(getattr(error, "code", "") or "")
+        message = t("undo_history.conflict" if code.startswith("edit_history_") or code == "revision_conflict"
+                    else "undo_history.retry_required")
+        self._hint(message)
+        QMessageBox.warning(self.window, t("undo_history.title"), message)
+        self.request_refresh()
+
+    def _notify(self, *_args):
+        self.canUndoChanged.emit(self.canUndo())
+        self.canRedoChanged.emit(self.canRedo())
+        self.changed.emit()
+
+    def _local_index(self, index):
+        if self._scope() is None:
+            self.indexChanged.emit(index)
+
+    def setUndoLimit(self, count):
+        self.local.setUndoLimit(count)
+
+    def clear(self):
+        # Navigating or replacing a view must never clear personal cloud history.
+        self.local.clear()
+
+    def push(self, command):
+        if self._scope() is not None:
+            raise RuntimeError("cloud edits must use an authoritative business command")
+        self.local.push(command)
+
+    def command(self, index):
+        return None if self._scope() is not None else self.local.command(index)
+
+    def index(self):
+        return len(self.history["undo"]) if self._scope() is not None else self.local.index()
+
+    def count(self):
+        return self.index() + len(self.history["redo"]) if self._scope() is not None else self.local.count()
+
+    def text(self, index):
+        if self._scope() is None:
+            return self.local.text(index)
+        actions = [*reversed(self.history["undo"]), *self.history["redo"]]
+        return actions[index]["description"].get(current_language(), "")
+
+    def canUndo(self):
+        if self._scope() is None:
+            return self.local.canUndo()
+        if self.identity != self._scope():
+            return bool(self.worker is None and not self.window.__dict__.get("_v2_cloud_session_loss_applied"))
+        return bool(self._available() and (self.pending and self.pending["direction"] == "undo"
+                                          or not self.pending and self.history["undo"]))
+
+    def canRedo(self):
+        if self._scope() is None:
+            return self.local.canRedo()
+        return bool(self._available() and (self.pending and self.pending["direction"] == "redo"
+                                          or not self.pending and self.history["redo"]))
+
+    def history_items(self, direction):
+        if self._scope() is None:
+            return None
+        if self.pending:
+            return [(t("undo_history.retry"), -1)] if self.pending["direction"] == direction else []
+        if self.identity != self._scope():
+            return [(t("undo_history.load"), -2)] if direction == "undo" else []
+        index = self.index()
+        return [(item["description"].get(current_language(), t("undo_history.fallback_edit")),
+                 index - offset - 1 if direction == "undo" else index + offset + 1)
+                for offset, item in enumerate(self.history[direction])]
+
+    def _text_edit(self, direction):
+        editor = QApplication.focusWidget()
+        if isinstance(editor, (QLineEdit, QPlainTextEdit, QTextEdit)) and not editor.isReadOnly():
+            getattr(editor, direction)()
+            return True
+        return False
+
+    def undo(self):
+        if not self._text_edit("undo"):
+            self.setIndex(self.index() - 1)
+
+    def redo(self):
+        if not self._text_edit("redo"):
+            self.setIndex(self.index() + 1)
+
+    def setIndex(self, target):
+        if self._scope() is None:
+            self.local.setIndex(target)
+            return
+        if self.identity != self._scope():
+            self.request_refresh()
+            return
+        if not self._available():
+            self._hint(t("undo_history.wait"))
+            return
+        if self.pending:
+            request = dict(self.pending)
+        else:
+            index = self.index()
+            if target == index or target < 0 or target > self.count():
+                return
+            direction = "undo" if target < index else "redo"
+            offset = index - target - 1 if direction == "undo" else target - index - 1
+            request = {"direction": direction, "target_action_id": self.history[direction][offset]["action_id"],
+                       "expected_revision": self.history["revision"], "idempotency_key": uuid.uuid4().hex}
+        self.pending = request
+        scope, runtime = self.identity, self.window.__dict__["_v2_cloud_runtime"]
+
+        def move():
+            self.store.write(scope[:2], request)
+            try:
+                result = runtime.move_edit_history(request)
+            except Exception as error:
+                if getattr(error, "status_code", None) in {400, 403, 409, 422}:
+                    self.store.write(scope[:2], None)
+                raise
+            self.store.write(scope[:2], None)
+            return {"history": result["history"], "pending": None}
+
+        self._run(scope, move, moving=True)

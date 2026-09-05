@@ -113,3 +113,22 @@ async def save_history(cur, user, history):
         where org_id=%s and user_id=%s""",
         (history.revision, history.cursor, Jsonb(history.actions), user.org_id, user.user_id),
     )
+
+
+async def publish_history_revision(cur, user, history, *, operation_id, diagnostics_id):
+    """Wake the owner's other windows without broadcasting edit descriptions."""
+    import uuid
+
+    from .change_events import canonical_content_hash
+    from .models import MutationDryRunRequest
+    from .postgres_repository import _append_change_event
+
+    payload = {"revision": history.revision}
+    notification_id = f"history-{uuid.uuid4().hex}"
+    await _append_change_event(
+        cur, body=MutationDryRunRequest(operation="refresh", entity_type="edit_history", entity_id=user.user_id,
+                                       client_mutation_id=notification_id),
+        user=user, audit_id=notification_id, operation_id=operation_id,
+        diagnostics_id=diagnostics_id, revision=history.revision, authoritative=payload,
+        content_hash=canonical_content_hash(payload),
+    )
