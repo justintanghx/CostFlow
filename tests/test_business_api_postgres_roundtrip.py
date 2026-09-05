@@ -502,6 +502,14 @@ def postgres_dsn():
                     created_at text,updated_at text,revision integer not null default 1,
                     is_deleted integer not null default 0,deleted_at text,raw_json text
                 );
+                -- Existing permission-rule schema from costflow/db.py migration.
+                create table cloud_permission_rules(
+                    id text primary key,org_id text not null,subject_type text not null default 'user',
+                    subject_id text not null,scope_type text not null default 'global',scope_value text,
+                    action text not null,effect text not null default 'allow',created_at text,updated_at text,
+                    revision integer not null default 1,is_deleted integer not null default 0,
+                    deleted_at text,raw_json text
+                );
                 create table cloud_cost_code_dict(
                     org_id text not null, code text not null, description text,
                     desc_zh text, scope_en text, scope_zh text,

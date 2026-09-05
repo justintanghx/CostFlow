@@ -995,14 +995,47 @@ class PostgresBusinessRepository:
                 public, _, _, _ = await prepare_accounting(cur, payload, user)
                 return public
 
+    async def edit_history(self, *, user: UserContext) -> dict:
+        from .edit_history import load_history
+
+        conn = await self._pool.acquire()
+        async with conn:
+            async with conn.cursor() as cur:
+                return (await load_history(cur, user)).public()
+
+    async def move_edit_history(self, request, *, user, operation_id, diagnostics_id) -> dict:
+        from .edit_history_mutations import move_history
+
+        return await move_history(self, request, user=user, operation_id=operation_id,
+                                  diagnostics_id=diagnostics_id)
+
     async def commit_mutation(
+        self, body: MutationDryRunRequest, *, user: UserContext, impact: ImpactRule,
+        operation_id: str, diagnostics_id: str,
+    ) -> MutationCommitResponse:
+        from .edit_history import load_history
+        from .edit_history_effects import targets_for
+
+        conn = await self._pool.acquire()
+        async with conn:
+            async with conn.cursor() as cur:
+                history = await load_history(cur, user, lock=True) if targets_for(body) else None
+                return await self._commit_mutation_in_transaction(
+                    cur, body, user=user, impact=impact, operation_id=operation_id,
+                    diagnostics_id=diagnostics_id, history=history,
+                )
+
+    async def _commit_mutation_in_transaction(
         self,
+        cur,
         body: MutationDryRunRequest,
         *,
         user: UserContext,
         impact: ImpactRule,
         operation_id: str,
         diagnostics_id: str,
+        history=None,
+        restore=None,
     ) -> MutationCommitResponse:
         if impact.operation == "*":
             raise UnknownImpact
@@ -1022,229 +1055,257 @@ class PostgresBusinessRepository:
         }
         from psycopg.types.json import Jsonb
 
-        conn = await self._pool.acquire()
-        async with conn:
-            async with conn.cursor() as cur:
-                idempotency_key = str(
-                    body.idempotency_key or body.client_mutation_id or ""
-                ).strip()
-                await self._lock_mutation_idempotency_key(cur, idempotency_key)
-                existing = await self._mutation_by_idempotency_key(
-                    cur,
-                    idempotency_key,
-                )
-                if existing is not None:
-                    _assert_idempotent_replay_matches(existing, body, user=user)
-                    return await self._mutation_response_from_row(cur, existing)
-                from .financial_ledger_accounting import lock_accounting_mutation_scope
+        idempotency_key = str(
+            body.idempotency_key or body.client_mutation_id or ""
+        ).strip()
+        await self._lock_mutation_idempotency_key(cur, idempotency_key)
+        existing = await self._mutation_by_idempotency_key(
+            cur,
+            idempotency_key,
+        )
+        if existing is not None:
+            _assert_idempotent_replay_matches(existing, body, user=user)
+            return await self._mutation_response_from_row(cur, existing)
+        from .financial_ledger_accounting import lock_accounting_mutation_scope
 
-                await lock_accounting_mutation_scope(cur, body, user)
-                initial_primary_revision = 0
-                if str(body.revision_scope or "row").strip() == "row":
-                    initial_primary_revision = _authoritative_row_revision(
-                        await read_authoritative_mutation(cur, body, user=user)
-                    )
-                for revision_key in sorted(expected_revisions):
-                    initial_revision = (
-                        initial_primary_revision if revision_key == entity_key else 0
-                    )
-                    await cur.execute(
-                        """
-                        insert into business_revisions(entity_key, revision)
-                        values (%s, %s)
-                        on conflict(entity_key) do nothing
-                        """,
-                        (revision_key, initial_revision),
-                    )
-                current_revisions: dict[str, int] = {}
-                for revision_key in sorted(expected_revisions):
-                    await cur.execute(
-                        """
-                        select revision
-                        from business_revisions
-                        where entity_key = %s
-                        for update
-                        """,
-                        (revision_key,),
-                    )
-                    row = await cur.fetchone()
-                    current_revision = int(row["revision"]) if row else 0
-                    expected_revision = expected_revisions[revision_key]
-                    if expected_revision != current_revision:
-                        await cur.execute(
-                            """select current_value,modified_by,modified_at
-                            from business_revisions where entity_key=%s""",
-                            (revision_key,),
-                        )
-                        conflict_row = await cur.fetchone() or {}
-                        raise RevisionConflict(
-                            current_revision,
-                            entity_key=revision_key,
-                            expected_revision=expected_revision,
-                            current_value=conflict_row.get("current_value"),
-                            current_actor=str(conflict_row.get("modified_by") or ""),
-                            current_modified_at=str(conflict_row.get("modified_at") or ""),
-                        )
-                    current_revisions[revision_key] = current_revision
-                next_revision = current_revisions.get(entity_key, 0) + 1
-                audit_id = uuid.uuid4().hex
-                if body.entity_type in {
-                    "cost_code_dict",
-                    "project_mapping",
-                    "project_master",
-                }:
-                    await lock_cost_code_dictionary(cur)
-                await apply_typed_mutation(cur, body, user)
-                for revision_key in sorted(current_revisions):
-                    await cur.execute(
-                        """
-                        update business_revisions
-                        set revision = %s, updated_at = now()
-                        where entity_key = %s
-                        """,
-                        (current_revisions[revision_key] + 1, revision_key),
-                    )
-                authoritative = _normalize_authoritative_snapshot(
-                    await read_authoritative_mutation(cur, body, user=user)
-                )
-                content_hash = _authoritative_content_hash(authoritative)
-                revision_scope = str(body.revision_scope or "row")
-                field_key = str(body.field_key or body.payload.get("field_key") or "").strip()
-                current_value = body.payload.get("new_value", authoritative)
+        await lock_accounting_mutation_scope(cur, body, user)
+        initial_primary_revision = 0
+        if str(body.revision_scope or "row").strip() == "row":
+            initial_primary_revision = _authoritative_row_revision(
+                await read_authoritative_mutation(cur, body, user=user)
+            )
+        for revision_key in sorted(expected_revisions):
+            initial_revision = (
+                initial_primary_revision if revision_key == entity_key else 0
+            )
+            await cur.execute(
+                """
+                insert into business_revisions(entity_key, revision)
+                values (%s, %s)
+                on conflict(entity_key) do nothing
+                """,
+                (revision_key, initial_revision),
+            )
+        current_revisions: dict[str, int] = {}
+        for revision_key in sorted(expected_revisions):
+            await cur.execute(
+                """
+                select revision
+                from business_revisions
+                where entity_key = %s
+                for update
+                """,
+                (revision_key,),
+            )
+            row = await cur.fetchone()
+            current_revision = int(row["revision"]) if row else 0
+            expected_revision = expected_revisions[revision_key]
+            if expected_revision != current_revision:
                 await cur.execute(
-                    """update business_revisions
-                    set revision_scope=%s,entity_type=%s,entity_id=%s,field_key=%s,
-                        current_value=%s,modified_by=%s,modified_at=now(),content_hash=%s
-                    where entity_key=%s""",
-                    (
-                        revision_scope,
-                        body.entity_type,
-                        str(body.entity_id or ""),
-                        field_key,
-                        Jsonb(current_value),
-                        str(user.display_name or user.user_id),
-                        content_hash,
-                        entity_key,
-                    ),
+                    """select current_value,modified_by,modified_at
+                    from business_revisions where entity_key=%s""",
+                    (revision_key,),
                 )
-                await cur.execute(
-                    """
-                    insert into business_mutations(
-                        audit_id,
-                        operation_id,
-                        diagnostics_id,
-                        user_id,
-                        entity_key,
-                        client_mutation_id,
-                        actor_session_id,
-                        idempotency_key,
-                        operation,
-                        entity_type,
-                        entity_id,
-                        base_revision,
-                        revision,
-                        guard_revisions,
-                        payload,
-                        impact,
-                        authoritative_result,
-                        expected_revision,
-                        revision_scope,
-                        field_key
-                    )
-                    values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
-                    """,
-                    (
-                        audit_id,
-                        operation_id,
-                        diagnostics_id,
-                        user.user_id,
-                        entity_key,
-                        str(body.client_mutation_id or "").strip(),
-                        str(body.actor_session_id or "").strip(),
-                        str(body.idempotency_key or body.client_mutation_id or "").strip(),
-                        body.operation,
-                        body.entity_type,
-                        body.entity_id,
-                        body.base_revision,
-                        next_revision,
-                        Jsonb(guard_revisions),
-                        Jsonb(body.payload),
-                        Jsonb(impact.model_dump()),
-                        Jsonb(authoritative),
-                        _expected_revision_value(body),
-                        revision_scope,
-                        field_key,
-                    ),
+                conflict_row = await cur.fetchone() or {}
+                raise RevisionConflict(
+                    current_revision,
+                    entity_key=revision_key,
+                    expected_revision=expected_revision,
+                    current_value=conflict_row.get("current_value"),
+                    current_actor=str(conflict_row.get("modified_by") or ""),
+                    current_modified_at=str(conflict_row.get("modified_at") or ""),
                 )
-                event_sequence = await _append_change_event(
-                    cur,
-                    body=body,
-                    user=user,
-                    audit_id=audit_id,
-                    operation_id=operation_id,
-                    diagnostics_id=diagnostics_id,
-                    revision=next_revision,
-                    authoritative=authoritative,
-                    content_hash=content_hash,
+            current_revisions[revision_key] = current_revision
+        next_revision = current_revisions.get(entity_key, 0) + 1
+        audit_id = uuid.uuid4().hex
+        if body.entity_type in {
+            "cost_code_dict",
+            "project_mapping",
+            "project_master",
+        }:
+            await lock_cost_code_dictionary(cur)
+        from .edit_history_effects import apply_inverse, read_effects
+
+        before_effects = await read_effects(cur, body, user, lock=True) if history is not None else []
+        if restore is None:
+            await apply_typed_mutation(cur, body, user)
+        else:
+            await apply_inverse(cur, body, user, restore["effects"], side=restore["side"])
+        for revision_key in sorted(current_revisions):
+            await cur.execute(
+                """
+                update business_revisions
+                set revision = %s, updated_at = now()
+                where entity_key = %s
+                """,
+                (current_revisions[revision_key] + 1, revision_key),
+            )
+        authoritative = _normalize_authoritative_snapshot(
+            await read_authoritative_mutation(cur, body, user=user)
+        )
+        content_hash = _authoritative_content_hash(authoritative)
+        if history is not None:
+            from .edit_history import save_history
+            from .edit_history_effects import describe_edit, effects_between
+
+            after_effects = await read_effects(cur, body, user)
+            effects = effects_between(before_effects, after_effects)
+            if effects:
+                description, history_projects = await describe_edit(cur, body, before_effects, after_effects, user)
+                history.append({
+                    "action_id": audit_id, "description": description, "project_ids": history_projects,
+                    "created_at": datetime.now(UTC).isoformat(), "edit_count": 1,
+                    "commands": [body.model_dump(mode="json")],
+                    "effects": [{**effect, "command_index": 0} for effect in effects],
+                })
+            else:
+                for previous, current in zip(before_effects, after_effects, strict=True):
+                    history.rebase_guard(target=current["target"], previous_revision=previous["revision"],
+                                         revision=current["revision"], state=current["state"])
+            await save_history(cur, user, history)
+        revision_scope = str(body.revision_scope or "row")
+        field_key = str(body.field_key or body.payload.get("field_key") or "").strip()
+        current_value = body.payload.get("new_value", authoritative)
+        if restore is not None:
+            value_index = 1 if body.entity_type == "vendor_resolution_override" else 0
+            effect = restore["effects"][value_index]
+            restored_state = effect[restore["side"]]
+            current_value = (restored_state.get(effect["target"]["value_field"])
+                             if restored_state and not restored_state.get("is_deleted") else None)
+        await cur.execute(
+            """update business_revisions
+            set revision_scope=%s,entity_type=%s,entity_id=%s,field_key=%s,
+                current_value=%s,modified_by=%s,modified_at=now(),content_hash=%s
+            where entity_key=%s""",
+            (
+                revision_scope,
+                body.entity_type,
+                str(body.entity_id or ""),
+                field_key,
+                Jsonb(current_value),
+                str(user.display_name or user.user_id),
+                content_hash,
+                entity_key,
+            ),
+        )
+        await cur.execute(
+            """
+            insert into business_mutations(
+                audit_id,
+                operation_id,
+                diagnostics_id,
+                user_id,
+                entity_key,
+                client_mutation_id,
+                actor_session_id,
+                idempotency_key,
+                operation,
+                entity_type,
+                entity_id,
+                base_revision,
+                revision,
+                guard_revisions,
+                payload,
+                impact,
+                authoritative_result,
+                expected_revision,
+                revision_scope,
+                field_key
+            )
+            values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            """,
+            (
+                audit_id,
+                operation_id,
+                diagnostics_id,
+                user.user_id,
+                entity_key,
+                str(body.client_mutation_id or "").strip(),
+                str(body.actor_session_id or "").strip(),
+                str(body.idempotency_key or body.client_mutation_id or "").strip(),
+                body.operation,
+                body.entity_type,
+                body.entity_id,
+                body.base_revision,
+                next_revision,
+                Jsonb(guard_revisions),
+                Jsonb(body.payload),
+                Jsonb(impact.model_dump()),
+                Jsonb(authoritative),
+                _expected_revision_value(body),
+                revision_scope,
+                field_key,
+            ),
+        )
+        event_sequence = await _append_change_event(
+            cur,
+            body=body,
+            user=user,
+            audit_id=audit_id,
+            operation_id=operation_id,
+            diagnostics_id=diagnostics_id,
+            revision=next_revision,
+            authoritative=authoritative,
+            content_hash=content_hash,
+        )
+        queued_jobs: list[QueuedJob] = []
+        project_ids, request_scope = await _derive_mutation_job_scope(
+            cur,
+            body=body,
+            authoritative=authoritative,
+        )
+        source_key, source_batch_id = _job_source_scope(body)
+        compute_jobs = impact.compute_jobs
+        if body.entity_type == "financial_ledger" and not authoritative.get("financial_changed"):
+            compute_jobs = []
+        for job_type in compute_jobs:
+            job = QueuedJob(
+                job_id=uuid.uuid4().hex,
+                job_type=job_type,
+                cache_scopes=list(impact.cache_scopes),
+                project_ids=project_ids,
+                source_key=source_key,
+                source_batch_id=source_batch_id,
+                request_scope=request_scope,
+            )
+            queued_jobs.append(job)
+            await cur.execute(
+                """
+                insert into business_compute_jobs(
+                    job_id,
+                    audit_id,
+                    operation_id,
+                    diagnostics_id,
+                    job_type,
+                    cache_scopes,
+                    project_ids,
+                    source_key,
+                    source_batch_id,
+                    request_scope,
+                    source_detail,
+                    rows_imported,
+                    rows_skipped,
+                    status
                 )
-                queued_jobs: list[QueuedJob] = []
-                project_ids, request_scope = await _derive_mutation_job_scope(
-                    cur,
-                    body=body,
-                    authoritative=authoritative,
-                )
-                source_key, source_batch_id = _job_source_scope(body)
-                compute_jobs = impact.compute_jobs
-                if body.entity_type == "financial_ledger" and not authoritative.get("financial_changed"):
-                    compute_jobs = []
-                for job_type in compute_jobs:
-                    job = QueuedJob(
-                        job_id=uuid.uuid4().hex,
-                        job_type=job_type,
-                        cache_scopes=list(impact.cache_scopes),
-                        project_ids=project_ids,
-                        source_key=source_key,
-                        source_batch_id=source_batch_id,
-                        request_scope=request_scope,
-                    )
-                    queued_jobs.append(job)
-                    await cur.execute(
-                        """
-                        insert into business_compute_jobs(
-                            job_id,
-                            audit_id,
-                            operation_id,
-                            diagnostics_id,
-                            job_type,
-                            cache_scopes,
-                            project_ids,
-                            source_key,
-                            source_batch_id,
-                            request_scope,
-                            source_detail,
-                            rows_imported,
-                            rows_skipped,
-                            status
-                        )
-                        values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
-                        """,
-                        (
-                            job.job_id,
-                            audit_id,
-                            operation_id,
-                            diagnostics_id,
-                            job.job_type,
-                            Jsonb(job.cache_scopes),
-                            Jsonb(job.project_ids),
-                            job.source_key,
-                            job.source_batch_id,
-                            Jsonb(job.request_scope),
-                            "",
-                            0,
-                            0,
-                            job.status,
-                        ),
-                    )
+                values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                """,
+                (
+                    job.job_id,
+                    audit_id,
+                    operation_id,
+                    diagnostics_id,
+                    job.job_type,
+                    Jsonb(job.cache_scopes),
+                    Jsonb(job.project_ids),
+                    job.source_key,
+                    job.source_batch_id,
+                    Jsonb(job.request_scope),
+                    "",
+                    0,
+                    0,
+                    job.status,
+                ),
+            )
         return MutationCommitResponse(
             revision=next_revision,
             audit_id=audit_id,

@@ -260,3 +260,44 @@ two-request PostgreSQL test observes the actual blocking lock, releases the
 ledger transaction, checks the manual edit receives a revision conflict, then
 verifies its retry and ledger idempotent replay each apply once. Ruff passed.
 These are focused checks, not the final product gate or deployment acceptance.
+
+### Personal history server checkpoint (partial item 13)
+
+Migration 046 adds a bounded organization/user history head and idempotent move
+receipts. Existing typed mutation transactions now record supported input
+differences with their automatic/manual mode; imports and ledger accounting
+remain outside personal history. The existing transaction body is extracted
+for reuse, retaining typed validation, revisions, audits, events and jobs.
+
+At this checkpoint, supported inputs are off-process cost field edits and
+delete/restore, flow dynamic inclusion and remarks, recognized supplier
+overrides, subject pending values/notes and project pending notes. Split edits,
+other editable entities, atomic forward paste/batch actions and desktop
+history/menu wiring remain in progress. This is not completion of item 13.
+
+GET /edit-history reads only the authenticated user's head. POST
+/edit-history/move accepts an action identity and expected history revision,
+checks current permissions, locks the user's head, restores a consecutive
+range in one transaction and saves a receipt. Own restoration rebases only
+the exact previous revision boundary; equal values cannot bypass another
+writer's revision. A later conflict rolls back earlier restores and the cursor.
+Compatible dependent jobs are coalesced before commit. Retry after a new active
+session reads the original receipt rather than repeating the move.
+
+The inverse adapters restore only their allowlisted editable fields and input
+mode after the typed business validation. Pending-cost absence becomes a
+tombstone, preserving automatic calculation rather than an active zero lock.
+Supplier restoration protects source identity/revision and preserves raw
+payees and other recipients. Its real PostgreSQL path exposed and corrected
+an existing unterminated quoted column in supplier authoritative readback.
+
+Focused verification includes four pure history contracts and the migration
+catalog suite (54 passed together); retained ledger/pending PostgreSQL paths
+also passed after the transaction extraction. New real PostgreSQL history
+paths cover multi-step undo/redo, no-op branch retention, replay, other-user
+conflicts, second-step atomic rollback, current permission rejection, pending
+automatic-state recovery and independent recipients. The HTTP/ASGI path uses
+the real repository with explicit test authentication/session boundaries to
+verify unauthenticated rejection, own-history reads, foreign action rejection,
+forged user-id rejection, active-session retry and revoked-session rejection.
+Real desktop/auth/TLS/SSE acceptance and the final retained gate remain open.

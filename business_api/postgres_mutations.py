@@ -220,7 +220,8 @@ async def read_authoritative_mutation(
             """select "column",coalesce(value,'') as value
             from cell_state where org_id=%s and record_id=%s
               and "column"=any(%s::text[]) and coalesce(is_deleted,0)=0
-            order by "column""" ,
+            order by "column"
+            """,
             (ORG_ID, record_id, ["recognized_vendor_id", "recognized_vendor_name"]),
         )
         values = {

@@ -1,0 +1,275 @@
+"""Domain-owned inverses for editable inputs, never database snapshot replay."""
+
+from __future__ import annotations
+
+import json
+from copy import deepcopy
+
+from .repository import MutationRejected
+
+# Every SQL identifier below is server-owned. Only the original typed mutation
+# can choose a supported field; stored history never grants a broader write.
+_OFF_PROCESS_FIELDS = {
+    "project_id", "project_name", "cost_code", "amount", "cost_item", "cost_desc",
+    "vendor_id", "payee", "pay_date", "include_in_dynamic",
+}
+_LABELS = {
+    "amount": ("金额", "Amount"), "split_amount": ("拆分金额", "Split amount"),
+    "cost_code": ("科目代码", "Cost code"), "recognized_cost_code": ("识别科目", "Recognized cost code"),
+    "payee": ("收款单位", "Recipient"), "vendor_id": ("供应商", "Supplier"),
+    "include_in_dynamic": ("计入动态", "Include in dynamic cost"),
+    "remark": ("备注", "Note"), "unincurred": ("待发生成本", "Pending cost"),
+    "unincurred_remark": ("待发生成本备注", "Pending cost note"),
+    "override_pending_cost_note": ("待发生成本备注", "Pending cost note"),
+    "recognized_vendor_name": ("识别供应商", "Recognized supplier"),
+}
+
+
+def _json_value(value):
+    return json.loads(json.dumps(value, ensure_ascii=False, default=str))
+
+
+def targets_for(body):
+    from .postgres_mutations import (
+        _canonical_entity_parts,
+        _cell_state_identity,
+        _descriptor_field_key,
+    )
+
+    field = _descriptor_field_key(body)
+    if body.entity_type == "off_process_cost":
+        if body.operation in {"delete", "restore"}:
+            fields = ["is_deleted"]
+        elif field in _OFF_PROCESS_FIELDS and "new_value" in body.payload:
+            fields = [field, "is_deleted"]
+        else:
+            return []
+        return [{"table": "cloud_off_process_cost", "keys": {"id": body.entity_id},
+                 "fields": fields, "value_field": field or "is_deleted"}]
+    if body.entity_type == "cell_state" and body.operation == "upsert":
+        record_id, column = _cell_state_identity(body)
+        if column not in {"include_in_dynamic", "remark"}:
+            return []
+        return [{"table": "cell_state", "keys": {"record_id": record_id, "column": column},
+                 "fields": ["value", "source", "is_user_modified", "is_deleted"],
+                 "value_field": "value"}]
+    if (body.entity_type == "vendor_resolution_override" and body.operation == "upsert"
+            and field == "recognized_vendor_name"):
+        return [{"table": "cell_state", "keys": {"record_id": int(body.entity_id), "column": column},
+                 "fields": ["value", "source", "is_user_modified", "is_deleted"], "value_field": "value"}
+                for column in ("recognized_vendor_id", "recognized_vendor_name")]
+    if body.entity_type == "cost_code_override" and body.operation == "upsert":
+        project_id, cost_code, field_key = _canonical_entity_parts(
+            body, "project_id", "cost_code", "field_key", require_payload_keys=True,
+        )
+        if field_key not in {"unincurred", "unincurred_remark"}:
+            return []
+        return [{"table": "cloud_cost_code_overrides",
+                 "keys": {"project_id": project_id, "cost_code": cost_code, "field_key": field_key},
+                 "fields": ["override_value", "default_value_at_edit", "reason", "is_deleted"],
+                 "value_field": "override_value"}]
+    if body.entity_type == "project_cost_override" and body.operation == "upsert":
+        project_id, field_key = _canonical_entity_parts(body, "project_id", "field_key")
+        if field_key != "override_pending_cost_note":
+            return []
+        return [{"table": "cloud_project_cost_overrides",
+                 "keys": {"project_id": project_id, "field_key": field_key},
+                 "fields": ["override_value", "default_value_at_edit", "reason", "is_deleted"],
+                 "value_field": "override_value"}]
+    return []
+
+
+def _where(target, org_id):
+    from psycopg import sql
+
+    keys = {"org_id": org_id, **target["keys"]}
+    return sql.SQL(" and ").join(sql.SQL("{}=%s").format(sql.Identifier(key)) for key in keys), tuple(keys.values())
+
+
+async def read_effects(cur, body, user, *, lock=False):
+    from psycopg import sql
+
+    result = []
+    for target in targets_for(body):
+        where, values = _where(target, user.org_id)
+        query = sql.SQL("select * from {} where {}{}").format(
+            sql.Identifier(target["table"]), where, sql.SQL(" for update" if lock else ""),
+        )
+        await cur.execute(query, values)
+        row = dict(await cur.fetchone() or {})
+        state = _json_value({key: row.get(key) for key in target["fields"]}) if row else None
+        related = []
+        if target["table"] == "cloud_off_process_cost" and row:
+            await cur.execute(
+                """select payment_id,revision,is_deleted from cloud_off_process_payments
+                where org_id=%s and off_process_cost_id=%s order by payment_id""",
+                (user.org_id, row["off_process_cost_id"]),
+            )
+            related = _json_value([dict(item) for item in await cur.fetchall()])
+        elif target["table"] == "cell_state":
+            # Source revisions protect same-value changes and record identity
+            # replacement without binding history to disposable projections.
+            await cur.execute(
+                """select source.source_key,source.record_key,source.revision,source.is_deleted,source.payee
+                from source_transactions source where source.org_id=%s and exists(
+                  select 1 from business_flow_projection_leaf_rows leaf where source.org_id=leaf.org_id
+                    and source.source_key=leaf.source_key and source.record_key=leaf.record_key
+                    and leaf.record_id=%s)
+                order by source.source_key,source.record_key"""
+                + (" for share" if lock else ""),
+                (user.org_id, target["keys"]["record_id"]),
+            )
+            related = _json_value([dict(item) for item in await cur.fetchall()])
+        result.append({"target": target, "state": state, "revision": int(row.get("revision") or 0),
+                       "related": related})
+    return result
+
+
+def effects_between(before, after):
+    result = []
+    for previous, current in zip(before, after, strict=True):
+        if previous["target"] != current["target"]:
+            raise MutationRejected(409, "edit_history_identity_changed", "edit identity changed")
+        result.append({
+            "target": previous["target"], "before": previous["state"], "after": current["state"],
+            "before_revision": previous["revision"], "after_revision": current["revision"],
+            "guard_revision": current["revision"], "related": current["related"],
+        })
+    return result if any(item["before"] != item["after"] for item in result) else []
+
+
+async def describe_edit(cur, body, before, after, user):
+    from .postgres_mutations import _descriptor_field_key
+    from .repository import _job_project_ids
+
+    project_ids = sorted(set(_job_project_ids(body)))
+    names = []
+    if project_ids:
+        await cur.execute(
+            "select project_name from cloud_project_master where org_id=%s and project_id=any(%s::text[]) order by project_id",
+            (user.org_id, project_ids),
+        )
+        names = [str(row["project_name"] or "") for row in await cur.fetchall()]
+    identity_zh, identity_en = "业务记录", "Business record"
+    if body.entity_type == "off_process_cost":
+        await cur.execute(
+            "select cost_item,payee from cloud_off_process_cost where org_id=%s and id=%s",
+            (user.org_id, body.entity_id),
+        )
+        row = dict(await cur.fetchone() or {})
+        label = " / ".join(str(row[key]) for key in ("cost_item", "payee") if row.get(key))
+        identity_zh = f"无流程成本 {label}".strip()
+        identity_en = f"Off-process cost {label}".strip()
+    elif body.entity_type in {"cell_state", "vendor_resolution_override"}:
+        record_id = before[0]["target"]["keys"]["record_id"]
+        await cur.execute(
+            """select distinct source.request_no from business_flow_projection_leaf_rows leaf
+            join source_transactions source on source.org_id=leaf.org_id and source.source_key=leaf.source_key
+              and source.record_key=leaf.record_key where leaf.org_id=%s and leaf.record_id=%s""",
+            (user.org_id, record_id),
+        )
+        numbers = " / ".join(str(row["request_no"] or "") for row in await cur.fetchall())
+        identity_zh, identity_en = f"流程 {numbers}".strip(), f"Flow {numbers}".strip()
+    elif body.entity_type == "cost_code_override":
+        code = before[0]["target"]["keys"]["cost_code"]
+        identity_zh, identity_en = f"科目 {code}", f"Cost code {code}"
+    field = _descriptor_field_key(body)
+    labels = _LABELS.get(field, ("编辑", "Edit"))
+    value_index = 1 if body.entity_type == "vendor_resolution_override" else 0
+    value_field = before[value_index]["target"]["value_field"]
+    automatic_value = ""
+    if body.entity_type == "vendor_resolution_override":
+        record_id = before[0]["target"]["keys"]["record_id"]
+        await cur.execute(
+            """select distinct coalesce(nullif(vendor.recognized_vendor_name,''),source.payee,'') as name
+            from business_flow_projection_leaf_rows leaf join source_transactions source
+              on source.org_id=leaf.org_id and source.source_key=leaf.source_key and source.record_key=leaf.record_key
+            left join business_vendor_resolution_rows vendor on vendor.org_id=source.org_id
+              and vendor.source_key=source.source_key and vendor.record_key=source.record_key
+            where leaf.org_id=%s and leaf.record_id=%s""", (user.org_id, record_id),
+        )
+        names = [row["name"] for row in await cur.fetchall()]
+        automatic_value = names[0] if len(names) == 1 else ""
+
+    def value(snapshot, language):
+        state = snapshot["state"]
+        if not state or state.get("is_deleted"):
+            if automatic_value:
+                return f"{automatic_value}（自动）" if language == "zh" else f"{automatic_value} (automatic)"
+            return "自动/未设置" if language == "zh" else "Automatic / unset"
+        return str(state.get(value_field) if state.get(value_field) is not None else "")
+
+    prefix = " · ".join(name for name in names if name)
+    result = {}
+    for language, identity, label in (("zh", identity_zh, labels[0]), ("en", identity_en, labels[1])):
+        action = (("删除" if language == "zh" else "Delete") if body.operation == "delete"
+                  else ("恢复" if language == "zh" else "Restore") if body.operation == "restore"
+                  else f"{label} {value(before[value_index], language)} → {value(after[value_index], language)}")
+        result[language] = " · ".join(part for part in (prefix, identity, action) if part)[:1200]
+    return result, project_ids
+
+
+def inverse_command(body, effects, *, side):
+    """Make the audit command describe the value actually being restored."""
+    value_index = 1 if body.entity_type == "vendor_resolution_override" else 0
+    target_state = effects[value_index][side]
+    payload = deepcopy(body.payload)
+    operation = body.operation
+    if body.entity_type == "off_process_cost" and body.operation in {"delete", "restore"}:
+        operation = "delete" if target_state and target_state.get("is_deleted") else "restore"
+    else:
+        field = effects[value_index]["target"]["value_field"]
+        payload["new_value"] = target_state.get(field) if target_state else (
+            body.payload["new_value"] if body.entity_type == "vendor_resolution_override" else
+            "0" if body.entity_type == "cost_code_override" else
+            "no" if body.entity_type == "cell_state" and body.payload.get("column") == "include_in_dynamic" else ""
+        )
+    return body.model_copy(update={"operation": operation, "payload": payload})
+
+
+async def apply_inverse(cur, body, user, effects, *, side):
+    """Validate through the typed path, then restore its precise input mode."""
+    from psycopg import sql
+
+    from .postgres_mutations import apply_typed_mutation
+
+    expected_targets = targets_for(body)
+    if [item["target"] for item in effects] != expected_targets:
+        raise MutationRejected(409, "edit_history_rules_changed", "this edit's restoration rules changed")
+    replay = inverse_command(body, effects, side=side)
+    await apply_typed_mutation(cur, replay, user)
+    # The typed handler already advanced the row revision and validated present
+    # permissions, dictionary/parent identity, values and deletion state.
+    for effect in effects:
+        target = effect["target"]
+        desired = effect[side]
+        values = dict(desired) if desired is not None else {"is_deleted": 1}
+        if desired is None and target["table"] == "cell_state":
+            values.update(source="auto", is_user_modified=0)
+        if "is_deleted" in values:
+            deleted = bool(values["is_deleted"])
+            deleted_expression = sql.SQL("now()" if deleted else "null")
+        else:
+            deleted_expression = sql.SQL("null")
+        assignments = [sql.SQL("{}=%s").format(sql.Identifier(key)) for key in values]
+        assignments.append(sql.SQL("deleted_at={}").format(deleted_expression))
+        where, keys = _where(target, user.org_id)
+        await cur.execute(
+            sql.SQL("update {} set {} where {}").format(
+                sql.Identifier(target["table"]), sql.SQL(",").join(assignments), where,
+            ), (*values.values(), *keys),
+        )
+
+
+def check_effect_guards(current, effects, *, side):
+    if len(current) != len(effects):
+        raise MutationRejected(409, "edit_history_rules_changed", "this edit's scope changed")
+    for row, effect in zip(current, effects, strict=True):
+        desired = effect[side]
+        actual = row["state"]
+        # Undo of first creation preserves a tombstone and its revision.
+        equivalent = actual == desired or desired is None and bool(actual and actual.get("is_deleted"))
+        if (row["target"] != effect["target"] or row["revision"] != effect["guard_revision"]
+                or not equivalent or row["related"] != effect["related"]):
+            raise MutationRejected(409, "edit_history_conflict",
+                                   "a record or its related payments changed after your edit; nothing was restored")

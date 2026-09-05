@@ -111,6 +111,16 @@ class MutationDryRunResponse(BaseModel):
     reason: str = ""
 
 
+class EditHistoryMoveRequest(BaseModel):
+    model_config = {"extra": "forbid"}
+
+    direction: Literal["undo", "redo"]
+    target_action_id: str = Field(min_length=1, max_length=100)
+    expected_revision: NonNegativeInt
+    idempotency_key: str = Field(min_length=1, max_length=200)
+    actor_session_id: str = Field(default="", max_length=200)
+
+
 class QueuedJob(BaseModel):
     job_id: str
     job_type: str

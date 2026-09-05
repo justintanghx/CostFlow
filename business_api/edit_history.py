@@ -1,0 +1,106 @@
+"""Bounded personal business-edit history, independent of presentation widgets."""
+
+from __future__ import annotations
+
+from copy import deepcopy
+from dataclasses import dataclass, field
+
+from .repository import MutationRejected
+
+HISTORY_LIMIT = 10
+
+
+@dataclass
+class EditHistory:
+    revision: int = 0
+    cursor: int = 0
+    actions: list[dict] = field(default_factory=list)
+
+    @classmethod
+    def from_record(cls, record):
+        result = cls(int(record.get("revision") or 0), int(record.get("cursor") or 0),
+                     deepcopy(record.get("actions") or []))
+        if not 0 <= result.cursor <= len(result.actions) <= HISTORY_LIMIT:
+            raise MutationRejected(409, "edit_history_invalid", "edit history requires recovery")
+        if len({item["action_id"] for item in result.actions}) != len(result.actions):
+            raise MutationRejected(409, "edit_history_invalid", "edit history identity is inconsistent")
+        return result
+
+    def public(self):
+        def item(action):
+            return {key: deepcopy(action[key]) for key in
+                    ("action_id", "description", "project_ids", "created_at", "edit_count")}
+
+        return {"revision": self.revision,
+                "undo": [item(action) for action in reversed(self.actions[:self.cursor])],
+                "redo": [item(action) for action in self.actions[self.cursor:]],
+                "limit": HISTORY_LIMIT}
+
+    def append(self, action):
+        """Called only after a successful, semantically changed business edit."""
+        if not action.get("effects"):
+            return False
+        self.actions = self.actions[:self.cursor]
+        self.actions.append(deepcopy(action))
+        self.actions = self.actions[-HISTORY_LIMIT:]
+        self.cursor = len(self.actions)
+        self.revision += 1
+        return True
+
+    def selected(self, *, direction, target_action_id, expected_revision):
+        if expected_revision != self.revision:
+            raise MutationRejected(409, "edit_history_stale", "your edit history changed; refresh it")
+        if direction not in {"undo", "redo"}:
+            raise MutationRejected(400, "invalid_history_direction", "direction must be undo or redo")
+        indices = (range(self.cursor - 1, -1, -1) if direction == "undo"
+                   else range(self.cursor, len(self.actions)))
+        selected = []
+        for index in indices:
+            selected.append(index)
+            if self.actions[index]["action_id"] == target_action_id:
+                return tuple(selected)
+        raise MutationRejected(409, "edit_history_target_missing",
+                               "that edit is outside the current undo/redo range")
+
+    def finish_move(self, indices, *, direction):
+        """Advance once after the complete selected transaction succeeds."""
+        self.cursor = indices[-1] if direction == "undo" else indices[-1] + 1
+        self.revision += 1
+
+    def rebase_guard(self, *, target, previous_revision, revision, state):
+        """Only bridge the exact earlier boundary restored by our own action.
+
+        Equal values alone never authorize an ABA overwrite. A different
+        writer's intervening revision cannot be bridged by this operation.
+        """
+        for index, action in enumerate(self.actions):
+            side = "after" if index < self.cursor else "before"
+            for effect in action["effects"]:
+                if (effect["target"] == target
+                        and effect["guard_revision"] == previous_revision
+                        and effect[side] == state):
+                    effect["guard_revision"] = revision
+                    effect[f"{side}_revision"] = revision
+
+
+async def load_history(cur, user, *, lock=False):
+    if lock:
+        await cur.execute(
+            """insert into business_edit_history(org_id,user_id) values(%s,%s)
+            on conflict(org_id,user_id) do nothing""", (user.org_id, user.user_id),
+        )
+    await cur.execute(
+        "select revision,cursor,actions from business_edit_history where org_id=%s and user_id=%s"
+        + (" for update" if lock else ""), (user.org_id, user.user_id),
+    )
+    return EditHistory.from_record(dict(await cur.fetchone() or {}))
+
+
+async def save_history(cur, user, history):
+    from psycopg.types.json import Jsonb
+
+    await cur.execute(
+        """update business_edit_history set revision=%s,cursor=%s,actions=%s,updated_at=now()
+        where org_id=%s and user_id=%s""",
+        (history.revision, history.cursor, Jsonb(history.actions), user.org_id, user.user_id),
+    )

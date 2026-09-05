@@ -59,6 +59,7 @@ from .models import (
     ComputeJobResponse,
     ComputeJobRunResponse,
     ComputeJobStartRequest,
+    EditHistoryMoveRequest,
     HealthInfo,
     ImpactManifest,
     LoginRequest,
@@ -2604,6 +2605,38 @@ def create_app(
             raise HTTPException(exc.status_code, detail={"code": exc.code, "message": exc.message}) from exc
         except (ValueError, TypeError) as exc:
             raise HTTPException(400, detail={"code": "invalid_ledger_request", "message": str(exc)}) from exc
+
+    @app.get("/edit-history")
+    async def read_edit_history(user: UserContext = Depends(_require_user)) -> dict:
+        read_history = getattr(app.state.repository, "edit_history", None)
+        if not callable(read_history):
+            raise HTTPException(503, detail={"code": "edit_history_unavailable",
+                                            "message": "personal edit history is unavailable"})
+        return await read_history(user=user)
+
+    @app.post("/edit-history/move")
+    async def move_edit_history(
+        body: EditHistoryMoveRequest, request: Request,
+        user: UserContext = Depends(_require_user),
+    ) -> dict:
+        session_id = request.headers.get("x-costflow-actor-session-id", "").strip()
+        if not session_id:
+            raise HTTPException(400, detail={"code": "actor_session_id_required",
+                                            "message": "an active actor session is required"})
+        body.actor_session_id = session_id
+        move = getattr(app.state.repository, "move_edit_history", None)
+        if not callable(move):
+            raise HTTPException(503, detail={"code": "edit_history_unavailable",
+                                            "message": "personal edit history is unavailable"})
+        operation_id, diagnostics_id = _ids(request)
+        try:
+            return await move(body.model_dump(), user=user, operation_id=operation_id,
+                              diagnostics_id=diagnostics_id)
+        except MutationRejected as exc:
+            raise HTTPException(exc.status_code, detail={"code": exc.code, "message": exc.message}) from exc
+        except RevisionConflict as exc:
+            raise HTTPException(409, detail={"code": "edit_history_conflict",
+                                            "message": "a selected record changed; nothing was restored"}) from exc
 
     @app.post("/mutations", response_model=MutationCommitResponse)
     async def commit_mutation(

@@ -1,0 +1,274 @@
+"""Business-edit history runs against the retained real PostgreSQL lane."""
+
+import uuid
+
+import pytest
+
+from business_api.impact import ImpactGraph
+from business_api.models import MutationDryRunRequest, UserContext
+from business_api.postgres_repository import PostgresBusinessRepository
+from business_api.repository import MutationRejected
+from tests.test_business_api_postgres_roundtrip import _run_async
+from tests.test_business_api_postgres_roundtrip import postgres_dsn as _postgres_dsn
+
+postgres_dsn = _postgres_dsn
+
+
+async def _commit(repository, user, *, row="history-cost", value=None, revision=0, operation="upsert"):
+    payload = {"project_id": "project-1"}
+    if value is not None:
+        payload.update(field_key="amount", new_value=value)
+    body = MutationDryRunRequest(
+        operation=operation, entity_type="off_process_cost", entity_id=row,
+        base_revision=revision, field_key="amount" if value is not None else None,
+        client_mutation_id=uuid.uuid4().hex, payload=payload,
+    )
+    return await repository.commit_mutation(
+        body, user=user, impact=ImpactGraph().resolve(operation, "off_process_cost"),
+        operation_id="edit-history-test", diagnostics_id="edit-history-test",
+    )
+
+
+async def _seed(repository, user, row="history-cost"):
+    body = MutationDryRunRequest(
+        operation="upsert", entity_type="off_process_cost", entity_id=row,
+        client_mutation_id=uuid.uuid4().hex,
+        payload={"project_id": "project-1", "row_id": row, "amount": "100",
+                 "cost_item": "Material delivery", "payee": "Recipient"},
+    )
+    await repository.commit_mutation(
+        body, user=user, impact=ImpactGraph().resolve("upsert", "off_process_cost"),
+        operation_id="seed", diagnostics_id="edit-history-test",
+    )
+
+
+async def _row(repository, row="history-cost"):
+    conn = await repository._pool.acquire()
+    async with conn:
+        async with conn.cursor() as cur:
+            await cur.execute("select amount,revision,is_deleted from cloud_off_process_cost where id=%s", (row,))
+            return dict(await cur.fetchone())
+
+
+async def _move(repository, user, *, direction, target, revision, key=None):
+    request = {"direction": direction, "target_action_id": target, "expected_revision": revision,
+               "idempotency_key": key or uuid.uuid4().hex}
+    return await repository.move_edit_history(
+        request, user=user, operation_id="move-history-test", diagnostics_id="edit-history-test",
+    )
+
+
+def test_personal_history_persists_multistep_undo_redo_noop_and_conflict(postgres_dsn):
+    _run_async(_history_roundtrip(postgres_dsn))
+
+
+async def _history_roundtrip(dsn):
+    repository = PostgresBusinessRepository(dsn)
+    alice = UserContext(user_id="alice", role="super_admin", project_ids=["project-1"])
+    bob = alice.model_copy(update={"user_id": "bob"})
+    await _seed(repository, alice)
+    await _commit(repository, alice, value="150", revision=1)
+    await _commit(repository, alice, value="200", revision=2)
+    history = await repository.edit_history(user=alice)
+    assert len(history["undo"]) == 2
+    assert "150 → 200" in history["undo"][0]["description"]["zh"]
+    assert not (await repository.edit_history(user=bob))["undo"]
+    target, key = history["undo"][-1]["action_id"], uuid.uuid4().hex
+    undone = await _move(repository, alice, direction="undo", target=target, revision=2, key=key)
+    assert await _row(repository) == {"amount": "100", "revision": 5, "is_deleted": 0}
+    assert not undone["history"]["undo"]
+    assert len(undone["history"]["redo"]) == 2
+    assert len(undone["queued_jobs"]) == 1
+    assert await _move(repository, alice, direction="undo", target=target, revision=2, key=key) == undone
+    redone = await _move(repository, alice, direction="redo",
+                         target=undone["history"]["redo"][-1]["action_id"], revision=3)
+    assert await _row(repository) == {"amount": "200", "revision": 7, "is_deleted": 0}
+    one_undo = await _move(repository, alice, direction="undo",
+                           target=redone["history"]["undo"][0]["action_id"], revision=4)
+    await _commit(repository, alice, value="150", revision=8)
+    after_noop = await repository.edit_history(user=alice)
+    assert after_noop == one_undo["history"]
+    await _move(repository, alice, direction="redo",
+                target=after_noop["redo"][0]["action_id"], revision=5)
+    assert (await _row(repository))["amount"] == "200"
+    await _commit(repository, bob, value="175", revision=10)
+    before = await repository.edit_history(user=alice)
+    with pytest.raises(MutationRejected) as conflict:
+        await _move(repository, alice, direction="undo", target=before["undo"][0]["action_id"], revision=6)
+    assert conflict.value.code == "edit_history_conflict"
+    assert (await _row(repository))["amount"] == "175"
+    assert await repository.edit_history(user=alice) == before
+    assert len((await repository.edit_history(user=bob))["undo"]) == 1
+
+
+def test_history_second_conflict_rolls_back_first_undo_and_cursor(postgres_dsn):
+    _run_async(_history_atomic_conflict(postgres_dsn))
+
+
+async def _history_atomic_conflict(dsn):
+    repository = PostgresBusinessRepository(dsn)
+    alice = UserContext(user_id="alice", role="super_admin", project_ids=["project-1"])
+    bob = alice.model_copy(update={"user_id": "bob"})
+    for row in ("history-cost", "another-cost"):
+        await _seed(repository, alice, row)
+        await _commit(repository, alice, row=row, value="150", revision=1)
+    await _commit(repository, bob, value="200", revision=2)
+    history = await repository.edit_history(user=alice)
+    before = await _row(repository, "another-cost")
+    with pytest.raises(MutationRejected) as conflict:
+        await _move(repository, alice, direction="undo", target=history["undo"][-1]["action_id"], revision=2)
+    assert conflict.value.code == "edit_history_conflict"
+    assert await _row(repository, "another-cost") == before
+    assert await repository.edit_history(user=alice) == history
+    guest = alice.model_copy(update={"role": "guest"})
+    with pytest.raises(MutationRejected) as denied:
+        await _move(repository, guest, direction="undo", target=history["undo"][0]["action_id"], revision=2)
+    assert denied.value.code == "edit_history_permission_denied"
+    assert await _row(repository, "another-cost") == before
+
+
+def test_pending_cost_undo_restores_automatic_state_instead_of_numeric_zero(postgres_dsn):
+    _run_async(_pending_history(postgres_dsn))
+
+
+async def _pending_history(dsn):
+    repository = PostgresBusinessRepository(dsn)
+    user = UserContext(user_id="alice", role="super_admin", project_ids=["project-1"])
+    conn = await repository._pool.acquire()
+    async with conn:
+        async with conn.cursor() as cur:
+            await cur.execute(
+                """insert into cloud_cost_code_dict(org_id,code,description,level)
+                values('local','01-00-0000','General Requirements',1)"""
+            )
+    body = MutationDryRunRequest(
+        operation="upsert", entity_type="cost_code_override", entity_id="project-1:01-00-0000:unincurred",
+        client_mutation_id=uuid.uuid4().hex,
+        payload={"project_id": "project-1", "cost_code": "01-00-0000", "cost_code_level": 1,
+                 "field_key": "unincurred", "new_value": "600"},
+    )
+    await repository.commit_mutation(body, user=user, impact=ImpactGraph().resolve("upsert", "cost_code_override"),
+                                     operation_id="pending", diagnostics_id="history-test")
+    history = await repository.edit_history(user=user)
+    result = await _move(repository, user, direction="undo", target=history["undo"][0]["action_id"], revision=1)
+    assert result["mutations"][0]["authoritative"]["is_deleted"] == 1
+    redone = await _move(repository, user, direction="redo", target=result["history"]["redo"][0]["action_id"], revision=2)
+    assert redone["mutations"][0]["authoritative"]["is_deleted"] == 0
+    assert redone["mutations"][0]["authoritative"]["override_value"] == "600"
+
+
+def test_history_http_api_uses_active_identity_and_rejects_foreign_action(postgres_dsn):
+    _run_async(_history_http(postgres_dsn))
+
+
+async def _history_http(dsn):
+    import httpx
+
+    from business_api.app import create_app
+    from business_api.auth import AuthError
+    from tests.test_business_api_contracts import FakeSessionChecker, _settings
+
+    alice = UserContext(user_id="alice", role="super_admin", project_ids=["project-1"])
+    bob = alice.model_copy(update={"user_id": "bob"})
+
+    class Auth:
+        async def user_from_bearer(self, token):
+            if token not in {"alice", "bob"}:
+                raise AuthError("invalid")
+            return alice if token == "alice" else bob
+
+    repository = PostgresBusinessRepository(dsn)
+    await _seed(repository, alice)
+    checker = FakeSessionChecker()
+    app = create_app(_settings(), auth_backend=Auth(), repository=repository, session_checker=checker)
+    headers = {"Authorization": "Bearer alice", "X-CostFlow-Actor-Session-Id": "alice-session",
+               "X-CostFlow-Client-Version": "2.2.6"}
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        assert (await client.get("/edit-history", headers={"X-CostFlow-Client-Version": "2.2.6"})).status_code == 401
+        command_id = uuid.uuid4().hex
+        response = await client.post("/mutations", headers=headers, json={
+            "operation": "upsert", "entity_type": "off_process_cost", "entity_id": "history-cost",
+            "base_revision": 1, "field_key": "amount", "client_mutation_id": command_id,
+            "payload": {"project_id": "project-1", "field_key": "amount", "new_value": "150"},
+        })
+        assert response.status_code == 200, response.text
+        own = (await client.get("/edit-history", headers=headers)).json()
+        other_headers = {**headers, "Authorization": "Bearer bob", "X-CostFlow-Actor-Session-Id": "bob-session"}
+        other = (await client.get("/edit-history?user_id=alice", headers=other_headers)).json()
+        assert not other["undo"]
+        move = {"direction": "undo", "target_action_id": own["undo"][0]["action_id"],
+                "expected_revision": 0, "idempotency_key": uuid.uuid4().hex}
+        denied = await client.post("/edit-history/move", headers=other_headers, json=move)
+        assert denied.status_code == 409
+        assert denied.json()["code"] == "edit_history_target_missing"
+        assert (await client.post("/edit-history/move", headers=other_headers,
+                                  json={**move, "user_id": "alice"})).status_code == 422
+        own_move = {**move, "expected_revision": own["revision"]}
+        first = await client.post("/edit-history/move", headers=headers, json=own_move)
+        assert first.status_code == 200, first.text
+        replay = await client.post("/edit-history/move",
+                                   headers={**headers, "X-CostFlow-Actor-Session-Id": "alice-new-session"},
+                                   json=own_move)
+        assert replay.status_code == 200
+        assert replay.json() == first.json()
+        assert (await _row(repository))["amount"] == "100"
+        checker.revoked = True
+        assert (await client.get("/edit-history", headers=headers)).status_code == 401
+
+
+def test_supplier_undo_restores_recognition_without_touching_other_recipients(postgres_dsn):
+    _run_async(_supplier_history(postgres_dsn))
+
+
+async def _supplier_history(dsn):
+    repository = PostgresBusinessRepository(dsn)
+    user = UserContext(user_id="alice", role="super_admin", project_ids=["project-1"])
+    conn = await repository._pool.acquire()
+    async with conn:
+        async with conn.cursor() as cur:
+            for number, name in enumerate(("ABC", "DEF", "GHI"), 1):
+                await cur.execute(
+                    "insert into cloud_vendor_master(org_id,vendor_id,vendor_name) values('local',%s,%s)",
+                    (f"history-vendor-{number}", name),
+                )
+            for record_id, name in ((1, "ABC"), (2, "GHI")):
+                await cur.execute(
+                    """insert into source_transactions(source_key,record_key,request_no,payee,amount,flow_type,status)
+                    values('speed_lark',%s,'001',%s,'100','Speed Lark','Approved')""",
+                    (f"recipient-{record_id}", name),
+                )
+                await cur.execute(
+                    """insert into business_flow_projection_leaf_rows(
+                    org_id,source_key,record_key,record_id,row_id,level,sort_order,is_leaf,
+                    recognized_project_id,recognized_project_name,split_amount,output_revision)
+                    values('local','speed_lark',%s,%s,%s,0,0,true,'project-1','Project 1',100,1)""",
+                    (f"recipient-{record_id}", record_id, f"leaf-{record_id}"),
+                )
+    body = MutationDryRunRequest(
+        operation="upsert", entity_type="vendor_resolution_override", entity_id="1",
+        field_key="recognized_vendor_name", client_mutation_id=uuid.uuid4().hex,
+        payload={"record_id": 1, "source_key": "speed_lark", "record_key": "recipient-1",
+                 "project_id": "project-1", "project_ids": ["project-1"],
+                 "field_key": "recognized_vendor_name", "new_value": "DEF"},
+    )
+    await repository.commit_mutation(body, user=user, impact=ImpactGraph().resolve(body.operation, body.entity_type),
+                                     operation_id="supplier", diagnostics_id="history-test")
+    history = await repository.edit_history(user=user)
+    undone = await _move(repository, user, direction="undo", target=history["undo"][0]["action_id"], revision=1)
+    conn = await repository._pool.acquire()
+    async with conn:
+        async with conn.cursor() as cur:
+            await cur.execute("select is_deleted,is_user_modified from cell_state where record_id=1 order by \"column\"")
+            assert [dict(row) for row in await cur.fetchall()] == [
+                {"is_deleted": 1, "is_user_modified": 0}, {"is_deleted": 1, "is_user_modified": 0},
+            ]
+    await _move(repository, user, direction="redo", target=undone["history"]["redo"][0]["action_id"], revision=2)
+    conn = await repository._pool.acquire()
+    async with conn:
+        async with conn.cursor() as cur:
+            await cur.execute("select value,is_deleted from cell_state where record_id=1 and \"column\"='recognized_vendor_name'")
+            assert dict(await cur.fetchone()) == {"value": "DEF", "is_deleted": 0}
+            await cur.execute("select count(*) as count from cell_state where record_id=2")
+            assert (await cur.fetchone())["count"] == 0
+            await cur.execute("select payee from source_transactions order by record_key")
+            assert [row["payee"] for row in await cur.fetchall()] == ["ABC", "GHI"]

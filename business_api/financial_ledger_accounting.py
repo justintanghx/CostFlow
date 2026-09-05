@@ -74,7 +74,8 @@ async def lock_accounting_mutation_scope(cur, body, user):
     """Lock shared projects before child revisions/rows for manual and batch edits."""
     from .postgres_mutations import _cell_state_identity, _descriptor_field_key, _require_project
 
-    if body.entity_type not in {"financial_ledger", "off_process_cost", "off_process_payment", "cell_state"}:
+    if body.entity_type not in {"financial_ledger", "off_process_cost", "off_process_payment",
+                                "cell_state", "vendor_resolution_override"}:
         return
 
     async def projects():
@@ -104,8 +105,9 @@ async def lock_accounting_mutation_scope(cur, body, user):
                     (user.org_id, body.entity_id),
                 )
             return {str(row["project_id"]) for row in await cur.fetchall()}
-        if body.entity_type == "cell_state":
-            record_id, _ = _cell_state_identity(body)
+        if body.entity_type in {"cell_state", "vendor_resolution_override"}:
+            record_id = (_cell_state_identity(body)[0] if body.entity_type == "cell_state"
+                         else int(body.entity_id))
             await cur.execute(
                 """select distinct recognized_project_id as project_id from business_flow_projection_leaf_rows
                 where org_id=%s and record_id=%s and is_leaf""", (user.org_id, record_id),

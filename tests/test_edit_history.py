@@ -1,0 +1,72 @@
+from copy import deepcopy
+
+import pytest
+
+from business_api.edit_history import EditHistory
+from business_api.repository import MutationRejected
+
+
+def _edit(identity, before, after, revision):
+    return {"action_id": identity, "description": {"zh": f"金额 {before} → {after}"},
+            "project_ids": ["p1"], "created_at": "2026-09-06", "edit_count": 1,
+            "effects": [{"target": ["cost", "row-1", "amount"], "before": before,
+                         "after": after, "before_revision": revision - 1,
+                         "after_revision": revision, "guard_revision": revision}]}
+
+
+def test_twelve_edits_keep_ten_without_refilling_older_audit_entries():
+    history = EditHistory()
+    for i in range(12):
+        history.append(_edit(str(i), i, i + 1, i + 1))
+    assert [item["action_id"] for item in history.public()["undo"]] == [str(i) for i in range(11, 1, -1)]
+    selected = history.selected(direction="undo", target_action_id="2", expected_revision=12)
+    history.finish_move(selected, direction="undo")
+    assert not history.public()["undo"]
+    assert len(history.public()["redo"]) == 10
+    with pytest.raises(MutationRejected, match="outside"):
+        history.selected(direction="undo", target_action_id="1", expected_revision=13)
+
+
+def test_menu_selects_cumulative_range_and_new_success_replaces_only_redo_branch():
+    history = EditHistory()
+    for i in range(4):
+        history.append(_edit(str(i), i, i + 1, i + 1))
+    indices = history.selected(direction="undo", target_action_id="2", expected_revision=4)
+    assert indices == (3, 2)
+    history.finish_move(indices, direction="undo")
+    before_noop = deepcopy(history.public())
+    assert not history.append({"effects": []})
+    assert history.public() == before_noop
+    assert history.selected(direction="redo", target_action_id="3", expected_revision=5) == (2, 3)
+    history.append(_edit("new", 2, 9, 7))
+    assert not history.public()["redo"]
+    assert [item["action_id"] for item in history.public()["undo"]] == ["new", "1", "0"]
+
+
+def test_guard_rebase_bridges_own_restoration_but_never_equal_value_aba():
+    history = EditHistory()
+    history.append(_edit("first", "A", "B", 1))
+    history.append(_edit("second", "B", "C", 2))
+    # Undoing C restores the exact B boundary, with a new monotonically
+    # increasing physical revision. The earlier action can now be undone.
+    history.rebase_guard(target=["cost", "row-1", "amount"], previous_revision=1,
+                         revision=3, state="B")
+    assert history.actions[0]["effects"][0]["guard_revision"] == 3
+    # Another writer changed B -> D -> B at revisions 4 and 5. Even though the
+    # value equals B, it cannot advance our guard through that writer's history.
+    history.rebase_guard(target=["cost", "row-1", "amount"], previous_revision=5,
+                         revision=6, state="B")
+    assert history.actions[0]["effects"][0]["guard_revision"] == 3
+
+
+def test_other_device_cannot_select_an_old_index_after_history_changes():
+    history = EditHistory()
+    history.append(_edit("first", "A", "B", 1))
+    history.append(_edit("second", "B", "C", 2))
+    with pytest.raises(MutationRejected) as error:
+        history.selected(direction="undo", target_action_id="first", expected_revision=1)
+    assert error.value.code == "edit_history_stale"
+    snapshot = EditHistory.from_record({"revision": history.revision, "cursor": history.cursor,
+                                        "actions": history.actions})
+    snapshot.actions.clear()
+    assert len(history.actions) == 2
