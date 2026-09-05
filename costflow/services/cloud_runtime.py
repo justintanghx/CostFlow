@@ -262,6 +262,7 @@ class ChangeEvent:
     actor_display_name: str = ""
     is_deleted: bool = False
     created_at: str = ""
+    source_status_refresh: bool = False
 
 
 class CloudRuntime(Protocol):
@@ -2035,6 +2036,7 @@ class HttpCloudRuntime:
                         content_hash=snapshot.manifest.content_hash,
                         event_type="snapshot_reloaded",
                         payload=snapshot.payload,
+                        source_status_refresh=True,
                         previous_content_hash=known_hash,
                     )
                     continue
@@ -2055,6 +2057,27 @@ class HttpCloudRuntime:
                         continue
                     known_hash = self._known_hashes.get(_scope_key(scope), "")
                     gap = event.sequence != last_sequence + 1
+                    if event.entity_type == "source_metadata":
+                        # Source completion time is not a business-view hash. A
+                        # missing sequence still requires normal reconciliation.
+                        if gap:
+                            self._mark_scope_invalidated(scope)
+                            snapshot = self.load_authoritative_snapshot(scope)
+                            last_sequence = snapshot.manifest.event_sequence
+                            yield ChangeEvent(
+                                sequence=last_sequence,
+                                scope=scope,
+                                revision=snapshot.manifest.revision,
+                                content_hash=snapshot.manifest.content_hash,
+                                event_type="snapshot_reloaded",
+                                payload=snapshot.payload,
+                                source_status_refresh=True,
+                                previous_content_hash=known_hash,
+                            )
+                        else:
+                            last_sequence = event.sequence
+                        yield event
+                        continue
                     hash_mismatch = bool(
                         known_hash
                         and event.previous_content_hash
@@ -2071,6 +2094,7 @@ class HttpCloudRuntime:
                             content_hash=snapshot.manifest.content_hash,
                             event_type="snapshot_reloaded",
                             payload=snapshot.payload,
+                            source_status_refresh=True,
                             previous_content_hash=known_hash,
                         )
                         continue
@@ -2130,6 +2154,7 @@ class HttpCloudRuntime:
                     content_hash=snapshot.manifest.content_hash,
                     event_type="snapshot_reloaded",
                     payload=snapshot.payload,
+                    source_status_refresh=True,
                     previous_content_hash=known_hash,
                 )
             except CloudRuntimeAuthError:

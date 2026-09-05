@@ -202,7 +202,17 @@ def _seed_inmemory_legacy_ramp(
     )
 
 
-def test_inmemory_ramp_replay_is_audit_only_and_ignores_provisional_key() -> None:
+def test_inmemory_ramp_replay_is_audit_only_and_ignores_provisional_key(monkeypatch) -> None:
+    from datetime import datetime
+
+    clock = [100.0]
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime.fromtimestamp(clock[0], tz=tz)
+
+    monkeypatch.setattr("business_api.repository.datetime", Clock)
     repository = InMemoryBusinessRepository()
     first_row = _row()
     first_row["raw_json"] = {"unknown_column": "before"}
@@ -214,6 +224,7 @@ def test_inmemory_ramp_replay_is_audit_only_and_ignores_provisional_key() -> Non
         raw_hash="e" * 64,
         provisional_key="ramp:another-provisional-key",
     )
+    clock[0] = 200.0
     replay_row["raw_json"] = {"unknown_column": "after"}
     preview = asyncio.run(
         repository.preview_source_import(
@@ -243,6 +254,8 @@ def test_inmemory_ramp_replay_is_audit_only_and_ignores_provisional_key() -> Non
     assert replay.revision == 1
     assert replay.rows_imported == 0
     assert replay.queued_jobs == []
+    assert first.source_meta.updated_at == 100.0
+    assert replay.source_meta.updated_at == 200.0
     stored = repository.source_imports["ramp"].rows_by_record_key
     assert list(stored) == [f"ramp:txn:{'a' * 64}:line:{'b' * 64}:occ:1"]
     assert stored[next(iter(stored))]["raw_row_hash"] == "e" * 64

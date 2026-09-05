@@ -1760,8 +1760,6 @@ class InMemoryBusinessRepository:
                     updated_at=updated_at,
                     source_kind=source_kind,
                 )
-                if business_changed or stored is None
-                else stored.source_meta
             )
             queued_jobs = (
                 [

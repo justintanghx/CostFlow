@@ -73,10 +73,6 @@ from costflow.constants import (
     SAVE_MODE_DIRECT,
     SAVE_MODE_FLAT,
     SAVE_MODE_SUPPLIER,
-    SOURCE_LABELS,
-    SOURCE_PAYMENT_LARK,
-    SOURCE_RAMP,
-    SOURCE_SPEED_LARK,
 )
 from costflow.paths import (
     asset_path,
@@ -1390,67 +1386,9 @@ class MainWindow(
             detail = " ".join(f"{k}={v}" for k, v in fields.items())
             print(f"[perf] {label} {elapsed_ms:.1f}ms" + (f" {detail}" if detail else ""))
 
-    def _load_source_meta(self):
-        self.source_meta = {}
-        if self._costflow_db is None:
-            return {}
-        try:
-            from costflow.db import DataSourceMetaDAO
 
-            self.source_meta = DataSourceMetaDAO(self._costflow_db).all()
-        except Exception as e:
-            print(f"load source meta warning: {e}")
-            self.source_meta = {}
-        self._update_source_meta_label()
-        return self.source_meta
 
-    def _set_source_meta(self, source_key, *, status, detail="", excel_path=""):
-        if self._costflow_db is None:
-            return
-        try:
-            from costflow.db import DataSourceMetaDAO
 
-            DataSourceMetaDAO(self._costflow_db).set(
-                source_key,
-                status=status,
-                detail=detail,
-                excel_path=excel_path,
-            )
-            self._load_source_meta()
-        except Exception as e:
-            print(f"set source meta warning: {e}")
-
-    def _format_source_meta_text(self):
-        self._load_source_meta()
-        parts = []
-        for key in (SOURCE_SPEED_LARK, SOURCE_PAYMENT_LARK, SOURCE_RAMP):
-            meta = self.source_meta.get(key) or {}
-            ts = meta.get("updated_at")
-            if ts:
-                label = SOURCE_LABELS.get(key, key)
-                parts.append(
-                    f"{label}: {datetime.fromtimestamp(float(ts)).strftime('%Y-%m-%d %H:%M')}"
-                )
-        return " | ".join(parts)
-
-    def _update_source_meta_label(self):
-        label = getattr(self, "lbl_source_meta_status", None)
-        if label is None:
-            return
-        parts = []
-        for key in (SOURCE_SPEED_LARK, SOURCE_PAYMENT_LARK, SOURCE_RAMP):
-            meta = self.source_meta.get(key) or {}
-            ts = meta.get("updated_at")
-            if ts:
-                parts.append(
-                    f"{SOURCE_LABELS.get(key, key)} {datetime.fromtimestamp(float(ts)).strftime('%m-%d %H:%M')}"
-                )
-        if parts:
-            label.setText(
-                _ui_t("status.source.last_updated").format(details=" | ".join(parts))
-            )
-        else:
-            label.setText(_ui_t("status.source.never_updated"))
 
     def closeEvent(self, event):
         # Production asks explicitly before exit. The default pytest fixture close stays
@@ -1575,11 +1513,7 @@ class MainWindow(
         self.lbl_excel_status = QLabel(_ui_t("status.cloud.not_refreshed"))
         # 闲置态用柔和灰(非刺眼红); 成功/失败的动态着色在加载流程里仍会覆盖。
         self.lbl_excel_status.setStyleSheet("color: #8A94A6; font-weight: 600;")
-        self.lbl_source_meta_status = QLabel(_ui_t("status.source.never_updated"))
-        self.lbl_source_meta_status.setStyleSheet("color: #5f6368;")
-        self.lbl_lark_refresh_status = QLabel(_ui_t("status.source.lark_idle"))
-        self.lbl_lark_refresh_status.setStyleSheet("color: #5f6368; font-weight: bold;")
-        self.lbl_speed_refresh_status = QLabel(_ui_t("status.source.speed_idle"))
+        self.lbl_speed_refresh_status = QLabel("Speed Lark: --")
         self.lbl_speed_refresh_status.setStyleSheet("color: #5f6368; font-weight: bold;")
         self.speed_refresh_progress = QProgressBar()
         self.speed_refresh_progress.setRange(0, 100)
@@ -1592,7 +1526,7 @@ class MainWindow(
             "background: #eef3fb; text-align: center; color: #174ea6; font-weight: bold; }"
             "QProgressBar::chunk { border-radius: 6px; background: #1a73e8; }"
         )
-        self.lbl_payment_refresh_status = QLabel(_ui_t("status.source.payment_idle"))
+        self.lbl_payment_refresh_status = QLabel("Payment Lark: --")
         self.lbl_payment_refresh_status.setStyleSheet("color: #5f6368; font-weight: bold;")
         self.payment_refresh_progress = QProgressBar()
         self.payment_refresh_progress.setRange(0, 100)
@@ -1616,7 +1550,7 @@ class MainWindow(
             "background: #eef3fb; text-align: center; color: #174ea6; font-weight: bold; }"
             "QProgressBar::chunk { border-radius: 6px; background: #1a73e8; }"
         )
-        self.lbl_ramp_refresh_status = QLabel(_ui_t("status.source.ramp_idle"))
+        self.lbl_ramp_refresh_status = QLabel("Ramp: --")
         self.lbl_ramp_refresh_status.setStyleSheet("color: #5f6368; font-weight: bold;")
         self.btn_ramp_manual_done = QPushButton(_ui_t("status.download.manual_link_sent"))
         self.btn_ramp_manual_done.setVisible(False)
@@ -1659,18 +1593,15 @@ class MainWindow(
         self.btn_refresh_lark_data.setVisible(False)  # 已在「数据」菜单, 状态栏不重复
         self._v2_status_bar.addWidget(self.lbl_excel_status, 1)
         for _w in (
-            self.lbl_lark_refresh_status,
             self.lark_refresh_progress,
-            self.lbl_speed_refresh_status,
             self.speed_refresh_progress,
-            self.lbl_payment_refresh_status,
             self.payment_refresh_progress,
-            self.lbl_ramp_refresh_status,
             self.btn_ramp_manual_done,
             self.ramp_refresh_progress,
         ):
             self._v2_status_bar.addWidget(_w)
-        self._v2_status_bar.addPermanentWidget(self.lbl_source_meta_status)
+        for label in (self.lbl_speed_refresh_status, self.lbl_payment_refresh_status, self.lbl_ramp_refresh_status):
+            self._v2_status_bar.addPermanentWidget(label)
         # 视角内缩放指示(Excel 式, owner 2026-06-20): 右下角显示当前 %; 点击复位 100%。
         # 实际缩放由 Grid.wheelEvent(Ctrl+滚轮)/快捷键(Ctrl±、Ctrl0)驱动, 本标签订阅 zoomChanged 更新。
         self.lbl_zoom = QLabel(_ui_t("status.zoom.percent_100"))

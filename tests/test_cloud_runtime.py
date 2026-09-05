@@ -1261,6 +1261,49 @@ def test_sse_event_invalidates_verified_warm_cache_before_next_load(tmp_path):
     assert adapter.manifest_calls == 2
 
 
+def test_source_timestamp_event_keeps_verified_business_cache(tmp_path):
+    from costflow.services.cloud_runtime import ChangeEvent, HttpCloudRuntime, VerifiedSnapshotStore
+
+    payload = _ui_payload([{"id": "1", "amount": "1"}])
+    manifest = _manifest("r1", payload, 1)
+    event = ChangeEvent(
+        sequence=2, scope=_scope(), revision="2", content_hash="metadata-hash",
+        previous_content_hash="unrelated-metadata-hash", event_type="mutation",
+        entity_type="source_metadata",
+        payload={"source_meta": {"source_key": "ramp", "status": "success", "updated_at": 100}},
+    )
+    adapter = _Adapter([manifest], [_envelope(manifest, payload)], [[event]])
+    runtime = HttpCloudRuntime(
+        adapter, cache=VerifiedSnapshotStore(tmp_path / "cache.sqlite", protector=_Protector()),
+    )
+    assert runtime.load_authoritative_snapshot(_scope()).payload == payload
+    assert next(runtime.subscribe_scope_changes(_scope(), last_event_id=1)) == event
+    assert runtime.load_authoritative_snapshot(_scope()).payload == payload
+    assert adapter.manifest_calls == 1
+
+
+def test_source_timestamp_gap_reconciles_missed_business_events(tmp_path):
+    from costflow.services.cloud_runtime import ChangeEvent, HttpCloudRuntime, VerifiedSnapshotStore
+
+    payload = _ui_payload([{"id": "1", "amount": "2"}])
+    manifest = _manifest("r5", payload, 5)
+    event = ChangeEvent(
+        sequence=5, scope=_scope(), revision="2", content_hash="metadata-hash",
+        event_type="mutation", entity_type="source_metadata", payload={},
+    )
+    adapter = _Adapter([manifest], [_envelope(manifest, payload)], [[event]])
+    runtime = HttpCloudRuntime(
+        adapter, cache=VerifiedSnapshotStore(tmp_path / "cache.sqlite", protector=_Protector()),
+    )
+    stream = runtime.subscribe_scope_changes(_scope(), last_event_id=1)
+    recovered = next(stream)
+    assert recovered.event_type == "snapshot_reloaded"
+    assert recovered.source_status_refresh
+    assert recovered.payload == payload
+    assert next(stream) == event
+    assert adapter.manifest_calls == 1
+
+
 def test_one_view_event_invalidates_warm_cache_for_other_views(tmp_path):
     from costflow.services.cloud_runtime import ChangeEvent, HttpCloudRuntime, VerifiedSnapshotStore
 

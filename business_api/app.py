@@ -2456,6 +2456,8 @@ def create_app(
             ) from exc
 
         async def enrich_flow_event(item) -> dict[str, Any]:
+            if str(item.entity_type or "") == "source_metadata":
+                return {}
             if canonical_view_key(view_key) != "flow":
                 return {}
             await await_flow_projection_warm(view_key)

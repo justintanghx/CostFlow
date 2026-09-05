@@ -357,6 +357,9 @@ class CloudAuthorityMixin:
         )
         self._v2_cancel_cloud_change_listener()
         self._v2_cancel_navigation_project_catalog()
+        reset_source_status = getattr(self, "_v2_reset_source_status", None)
+        if callable(reset_source_status):
+            reset_source_status()
         self._v2_cloud_runtime = runtime
         self._v2_cloud_transport_epoch = (
             int(self.__dict__.get("_v2_cloud_transport_epoch") or 0) + 1
@@ -4012,6 +4015,16 @@ class CloudAuthorityMixin:
         if state is None:
             return
         payload = getattr(event, "payload", None)
+        if isinstance(payload, dict) and isinstance(payload.get("source_meta"), dict):
+            accept_source_meta = getattr(self, "_v2_accept_source_meta", None)
+            if callable(accept_source_meta):
+                accept_source_meta(payload["source_meta"])
+        if str(getattr(event, "entity_type", "") or "") == "source_metadata":
+            return
+        if bool(getattr(event, "source_status_refresh", False)):
+            request_source_status = getattr(self, "_v2_request_source_status", None)
+            if callable(request_source_status):
+                request_source_status(force=True)
         if str(getattr(event, "entity_type", "") or "") in {
             "project_master",
             "project_profile",

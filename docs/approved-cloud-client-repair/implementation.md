@@ -149,3 +149,28 @@ code. It now asserts the retired method is absent; four exact follow-up tests
 passed. This wide module should not be repeated for routine download edits.
 Compileall and tests Ruff passed. Browser/source-site terminal, SQL integration,
 full gate and generated docs remain pending.
+
+
+## Shared source success times checkpoint
+
+Server imports now record successful completion with the PostgreSQL clock,
+including an unchanged Ramp import. An idempotent retry returns its original
+receipt and time. Metadata-only SSE events bypass FLOW enrichment and client
+business-cache invalidation; gaps still reconcile the verified snapshot and
+refresh the small source metadata view. Initial login loads the same authorized
+metadata off the UI thread. Account/transport generations reject stale results.
+Failure/cancellation retain successful times; permanent labels are exactly
+Speed Lark, Payment Lark and Ramp with compact times and full timestamps in
+tooltips. Generic Lark, idle and combined last-update labels/code are removed.
+
+Focused runtime/UI checks passed (5 SSE/status, 9 real Qt/status/refresh).
+A task-owned local Docker PostgreSQL 16 instance uses loopback only, an exact
+cached image and distinct admin/runtime roles. Initial setup lacked Supabase
+base roles; these were added to the disposable test database. Real imports then
+found a missing metadata-event client mutation ID; fixed before the exact
+failing test passed. Three real PostgreSQL paths passed across the focused
+runs: unchanged Ramp time/event/no-jobs, idempotent receipt, ordinary source
+import jobs. No production migration or product deployment occurred. The local
+fixture is not the final production-equivalent PostgreSQL gate. Speed/Payment
+unchanged-import optimization and persisted lightweight business reads remain
+part of A; these results do not imply all resource work is complete.

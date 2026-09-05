@@ -3554,9 +3554,9 @@ class PostgresReadModelProvider:
                 "source_key,updated_at,status,detail,excel_path,revision,source_key as cursor_key"
             ),
             cursor_expression="source_key",
-            where_sql="coalesce(is_deleted,0)=0",
-            params=(),
-            revision_expression="coalesce(max(revision),0)::text",
+            where_sql="org_id=%s and coalesce(is_deleted,0)=0",
+            params=(self._org_id,),
+            revision_expression="coalesce(sum(revision),0)::text",
             generated_expression="coalesce(max(updated_at),0)::text",
             limit=limit,
             cursor=cursor,

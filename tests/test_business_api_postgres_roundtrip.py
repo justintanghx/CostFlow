@@ -194,7 +194,11 @@ async def _assert_postgres_global_vendor_repair_scope(postgres_dsn: str):
         await repository._pool.close()
 
 
-async def _assert_postgres_usd_source_import(postgres_dsn: str):
+def test_postgres_unchanged_ramp_refresh_updates_time_without_business_jobs(postgres_dsn):
+    _run_async(_assert_postgres_usd_source_import(postgres_dsn, reimport=True))
+
+
+async def _assert_postgres_usd_source_import(postgres_dsn: str, *, reimport=False):
     repository = PostgresBusinessRepository(postgres_dsn)
     try:
         request = SourceImportRequest(
@@ -256,6 +260,34 @@ async def _assert_postgres_usd_source_import(postgres_dsn: str):
                     (f"ramp:txn:{'a' * 64}:line:{'b' * 64}:occ:1",),
                 )
                 assert (await cur.fetchone())["raw_json"]["currency"] == "USD"
+        if reimport:
+            preview = await repository.preview_source_import(
+                source_key="ramp", import_mode="snapshot",
+                incoming_rows=tuple(dict(row) for row in request.rows), form_key="other_ramp",
+            )
+            unchanged = request.model_copy(update={
+                "base_revision": response.revision,
+                "client_import_id": "second-successful-refresh",
+                "idempotency_key": "second-successful-refresh",
+                "reconciliation_plan_hash": preview["reconciliation_plan_hash"],
+            })
+            repeated = await repository.import_source(
+                unchanged, user=UserContext(user_id="user-1", org_id="local"),
+                impact=ImpactGraph().resolve("import", "source_rows"),
+                operation_id="second-refresh-op", diagnostics_id="second-refresh-diag",
+            )
+            assert repeated.business_changed is False
+            assert repeated.revision == response.revision
+            assert repeated.queued_jobs == []
+            assert repeated.source_meta.updated_at > response.source_meta.updated_at
+            async with await AsyncConnection.connect(postgres_dsn, row_factory=dict_row) as conn:
+                event = await (await conn.execute(
+                    "select entity_type,authoritative_result from business_change_events "
+                    "where operation_id='second-refresh-op'"
+                )).fetchone()
+                assert event["entity_type"] == "source_metadata"
+                assert event["authoritative_result"]["source_meta"]["updated_at"] == repeated.source_meta.updated_at
+                assert event["authoritative_result"]["source_meta"]["revision"] == 2
         return response
     finally:
         await repository._pool.close()

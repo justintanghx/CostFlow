@@ -8,6 +8,7 @@ compute jobs derived from the impact graph in the same transaction.
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import uuid
 from collections.abc import Mapping
@@ -709,6 +710,28 @@ def _event_scope_key(body: MutationDryRunRequest) -> str:
         or ""
     ).strip()
     return project_id if project_id else "__org__"
+
+
+async def _persist_source_success(cur, *, source_key: str, source_detail: str, rows_imported: int):
+    """The database clock records successful completion, including unchanged imports."""
+    await cur.execute(
+        """insert into business_source_metadata(source_key,updated_at,status,detail,excel_path)
+        values (%s,extract(epoch from clock_timestamp()),'success',%s,%s)
+        on conflict(source_key) do update set
+          updated_at=excluded.updated_at,status='success',detail=excluded.detail,
+          excel_path=excluded.excel_path,revision=business_source_metadata.revision+1,
+          is_deleted=0,deleted_at=null
+        returning source_key,updated_at,status,detail,excel_path,revision""",
+        (source_key, f"imported {rows_imported} source rows", source_detail),
+    )
+    row = await cur.fetchone()
+    return SourceMetaRecord(**{key: row[key] for key in (
+        "source_key", "updated_at", "status", "detail", "excel_path")}), int(row["revision"])
+
+
+def _source_success_values(meta: SourceMetaRecord, revision: int) -> dict[str, object]:
+    return {"source_key": meta.source_key, "updated_at": meta.updated_at,
+            "status": meta.status, "revision": int(revision)}
 
 
 async def _append_change_event(
@@ -1965,67 +1988,10 @@ class PostgresBusinessRepository:
                     ),
                 )
 
-                if business_changed:
-                    source_meta = SourceMetaRecord(
-                        source_key=SOURCE_RAMP,
-                        updated_at=current_ts,
-                        status="success",
-                        detail=(
-                            f"applied {rows_imported} Ramp source row changes "
-                            f"from {int(plan.get('input_row_count') or 0)} rows"
-                        ),
-                        excel_path=str(body.source_detail or "").strip(),
-                    )
-                    await cur.execute(
-                        """
-                        insert into business_source_metadata(
-                          source_key,updated_at,status,detail,excel_path
-                        ) values (%s,%s,%s,%s,%s)
-                        on conflict(source_key) do update set
-                          updated_at=excluded.updated_at,
-                          status=excluded.status,detail=excluded.detail,
-                          excel_path=excluded.excel_path,
-                          revision=business_source_metadata.revision+1,
-                          is_deleted=0,deleted_at=null
-                        """,
-                        (
-                            source_meta.source_key,
-                            float(source_meta.updated_at),
-                            source_meta.status,
-                            source_meta.detail,
-                            source_meta.excel_path,
-                        ),
-                    )
-                else:
-                    await cur.execute(
-                        """select source_key,updated_at,status,detail,excel_path
-                        from business_source_metadata where source_key=%s""",
-                        (SOURCE_RAMP,),
-                    )
-                    source_meta_row = await cur.fetchone()
-                    source_meta = (
-                        SourceMetaRecord(
-                            source_key=str(
-                                source_meta_row["source_key"] or ""
-                            ),
-                            updated_at=float(
-                                source_meta_row["updated_at"] or 0
-                            ),
-                            status=str(source_meta_row["status"] or ""),
-                            detail=str(source_meta_row["detail"] or ""),
-                            excel_path=str(
-                                source_meta_row["excel_path"] or ""
-                            ),
-                        )
-                        if source_meta_row is not None
-                        else _source_meta_record(
-                            source_key=SOURCE_RAMP,
-                            source_detail=str(body.source_detail or ""),
-                            rows_imported=0,
-                            updated_at=current_ts,
-                            source_kind=source_kind,
-                        )
-                    )
+                source_meta, source_meta_revision = await _persist_source_success(
+                    cur, source_key=SOURCE_RAMP, source_detail=str(body.source_detail or ""),
+                    rows_imported=rows_imported,
+                )
 
                 client_id = str(
                     body.client_import_id or idempotency_key
@@ -2147,7 +2113,7 @@ class PostgresBusinessRepository:
                         operation_id=operation_id,
                         diagnostics_id=diagnostics_id,
                         revision=next_revision,
-                        authoritative=authoritative,
+                        authoritative={**authoritative, "source_meta": _source_success_values(source_meta, source_meta_revision)},
                         content_hash=source_content_hash,
                     )
                     for job_type in impact.compute_jobs:
@@ -2190,6 +2156,18 @@ class PostgresBusinessRepository:
                                 Jsonb(job_request_scope),
                             ),
                         )
+                if not business_changed:
+                    meta_values = _source_success_values(source_meta, source_meta_revision)
+                    await _append_change_event(
+                        cur, body=MutationDryRunRequest(
+                            operation="refresh", entity_type="source_metadata", entity_id=SOURCE_RAMP,
+                            client_mutation_id=body.client_import_id,
+                            revision_scope="collection", payload={"source_key": SOURCE_RAMP},
+                        ), user=user, audit_id=audit_id, operation_id=operation_id,
+                        diagnostics_id=diagnostics_id, revision=source_meta_revision,
+                        authoritative={"source_meta": meta_values},
+                        content_hash=hashlib.sha256(_authoritative_json_dump(meta_values).encode()).hexdigest(),
+                    )
                 response = SourceImportResponse(
                     revision=next_revision,
                     source_kind=body.source_kind,
@@ -2536,39 +2514,9 @@ class PostgresBusinessRepository:
                         ),
                     ),
                 )
-                source_meta = SourceMetaRecord(
-                    source_key=source_key,
-                    updated_at=current_ts,
-                    status="success",
-                    detail=f"imported {rows_imported} source rows",
-                    excel_path=str(body.source_detail or "").strip(),
-                )
-                await cur.execute(
-                    """
-                    insert into business_source_metadata(
-                        source_key,
-                        updated_at,
-                        status,
-                        detail,
-                        excel_path
-                    )
-                    values (%s, %s, %s, %s, %s)
-                    on conflict(source_key) do update set
-                        updated_at = excluded.updated_at,
-                        status = excluded.status,
-                        detail = excluded.detail,
-                        excel_path = excluded.excel_path,
-                        revision = business_source_metadata.revision + 1,
-                        is_deleted = 0,
-                        deleted_at = null
-                    """,
-                    (
-                        source_meta.source_key,
-                        float(source_meta.updated_at),
-                        source_meta.status,
-                        source_meta.detail,
-                        source_meta.excel_path,
-                    ),
+                source_meta, source_meta_revision = await _persist_source_success(
+                    cur, source_key=source_key, source_detail=str(body.source_detail or ""),
+                    rows_imported=rows_imported,
                 )
                 client_id = str(body.client_import_id or idempotency_key).strip()
                 await cur.execute(
@@ -2671,6 +2619,7 @@ class PostgresBusinessRepository:
                     diagnostics_id=diagnostics_id,
                     revision=next_revision,
                     authoritative={
+                        "source_meta": _source_success_values(source_meta, source_meta_revision),
                         "source_key": source_key,
                         "source_batch_id": source_batch_id,
                         "row_count": len(authoritative_rows),

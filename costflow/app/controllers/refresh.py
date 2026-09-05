@@ -17,6 +17,7 @@ import os
 from PyQt6.QtCore import QTimer
 from PyQt6.QtWidgets import QDialog, QMessageBox
 
+from costflow.app.controllers.source_status import SourceStatusMixin
 from costflow.constants import (
     SOURCE_LABELS,
     SOURCE_PAYMENT_LARK,
@@ -306,7 +307,7 @@ def format_source_import_failure(error: Exception) -> str:
     return _render_source_import_failure(_source_import_failure_facts(error))
 
 
-class RefreshMixin:
+class RefreshMixin(SourceStatusMixin):
     """Sequences Lark/Ramp refresh workers and reacts to their Qt signals."""
 
     def _v2_source_refresh_states(self) -> dict:
@@ -361,21 +362,13 @@ class RefreshMixin:
             source=source_text,
             stage=stage_text,
         )
-        label = None
-        bar = None
-        if source_key == SOURCE_SPEED_LARK:
-            label = getattr(self, "lbl_speed_refresh_status", None)
-            bar = getattr(self, "speed_refresh_progress", None)
-        elif source_key == SOURCE_PAYMENT_LARK:
-            label = getattr(self, "lbl_payment_refresh_status", None)
-            bar = getattr(self, "payment_refresh_progress", None)
-        elif source_key == SOURCE_RAMP:
-            label = getattr(self, "lbl_ramp_refresh_status", None)
-            bar = getattr(self, "ramp_refresh_progress", None)
-        if label is not None:
-            label.setText(text)
-            label.setStyleSheet(self._v2_source_status_style(str(state.get("tone") or "active")))
+        bar = getattr(self, {
+            SOURCE_SPEED_LARK: "speed_refresh_progress",
+            SOURCE_PAYMENT_LARK: "payment_refresh_progress",
+            SOURCE_RAMP: "ramp_refresh_progress",
+        }.get(source_key, ""), None)
         if bar is not None:
+            bar.setToolTip(text)
             bar.setVisible(bool(state.get("visible")))
             percent = state.get("percent")
             if percent is not None:
@@ -398,30 +391,6 @@ class RefreshMixin:
             )
         for source_key in tuple(states):
             self._v2_render_source_refresh_state(source_key)
-        lark_state = getattr(self, "_v2_lark_refresh_ui_state", None)
-        lark_label = getattr(self, "lbl_lark_refresh_status", None)
-        if lark_label is not None:
-            lark_state = lark_state or {
-                "source_key": "",
-                "stage_id": "idle",
-                "stage_params": {},
-                "tone": "idle",
-            }
-            source_key = str(lark_state.get("source_key") or "")
-            stage_key = _SOURCE_STAGE_KEYS.get(
-                str(lark_state.get("stage_id") or ""),
-                "refresh.stage.unknown",
-            )
-            source_text = SOURCE_LABELS.get(source_key, source_key) if source_key else "Lark"
-            lark_label.setText(
-                _ui_t("refresh.source.status").format(
-                    source=source_text,
-                    stage=_ui_t(stage_key).format(**dict(lark_state.get("stage_params") or {})),
-                )
-            )
-            lark_label.setStyleSheet(
-                self._v2_source_status_style(str(lark_state.get("tone") or "active"))
-            )
         render_overall = getattr(self, "_v2_render_refresh_overall_state", None)
         if callable(render_overall):
             render_overall()
