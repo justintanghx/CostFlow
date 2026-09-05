@@ -72,13 +72,26 @@ async def read_ledger(cur, project_id, *, org_id="local"):
 
 async def lock_accounting_mutation_scope(cur, body, user):
     """Lock shared projects before child revisions/rows for manual and batch edits."""
-    from .postgres_mutations import _cell_state_identity, _descriptor_field_key, _require_project
+    from .postgres_mutations import (
+        _canonical_entity_parts,
+        _cell_state_identity,
+        _descriptor_field_key,
+        _require_project,
+    )
 
     if body.entity_type not in {"financial_ledger", "off_process_cost", "off_process_payment",
-                                "cell_state", "vendor_resolution_override"}:
+                                "cell_state", "vendor_resolution_override",
+                                "cost_code_override", "project_cost_override"}:
         return
 
     async def projects():
+        if body.entity_type == "cost_code_override":
+            project_id, _, _ = _canonical_entity_parts(
+                body, "project_id", "cost_code", "field_key", require_payload_keys=True,
+            )
+            return {project_id}
+        if body.entity_type == "project_cost_override":
+            return {_canonical_entity_parts(body, "project_id", "field_key")[0]}
         if body.entity_type == "off_process_cost":
             await cur.execute(
                 "select project_id from cloud_off_process_cost where org_id=%s and id=%s",

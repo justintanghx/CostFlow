@@ -301,3 +301,25 @@ the real repository with explicit test authentication/session boundaries to
 verify unauthenticated rejection, own-history reads, foreign action rejection,
 forged user-id rejection, active-session retry and revoked-session rejection.
 Real desktop/auth/TLS/SSE acceptance and the final retained gate remain open.
+
+### Review corrections after 8711db3b
+
+**Standards:** the review found a mixed-field false conflict and a remaining
+project/override lock-order inversion. Restoration now bridges the same
+physical row only after checking each candidate field state, exact revision
+boundary and related-record guards; full row values are temporary reads, not
+stored history snapshots. Ordinary subject/project pending overrides now join
+the shared project-first lock order.
+
+**Spec:** the same mixed-field issue and a supplier summary that reused its
+project-name variable were confirmed. The summary now retains the project name
+and separately displays the recognized automatic supplier.
+
+Focused real PostgreSQL evidence: amount → recipient → amount can be undone
+and redone across all three steps; another user's amount → different amount →
+original amount still conflicts. Both pending value and project pending-note
+paths were interleaved with another user's ordinary edit: the edit waits, then
+gets a stale-revision rejection and succeeds once on an explicit fresh retry.
+The supplier path checks the project/flow prefix and automatic old supplier.
+The original five history PostgreSQL paths passed before these review fixes;
+new or changed paths were checked separately. No full gate/deployment occurred.

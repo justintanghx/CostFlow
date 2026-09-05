@@ -67,7 +67,7 @@ class EditHistory:
         self.cursor = indices[-1] if direction == "undo" else indices[-1] + 1
         self.revision += 1
 
-    def rebase_guard(self, *, target, previous_revision, revision, state):
+    def rebase_guard(self, *, target, previous_revision, revision, state, row_state=None, related=None):
         """Only bridge the exact earlier boundary restored by our own action.
 
         Equal values alone never authorize an ABA overwrite. A different
@@ -76,9 +76,18 @@ class EditHistory:
         for index, action in enumerate(self.actions):
             side = "after" if index < self.cursor else "before"
             for effect in action["effects"]:
-                if (effect["target"] == target
+                candidate = effect["target"]
+                same_target = candidate == target
+                candidate_state = state
+                if row_state is not None and isinstance(candidate, dict) and isinstance(target, dict):
+                    same_target = candidate["table"] == target["table"] and candidate["keys"] == target["keys"]
+                    candidate_state = {key: row_state.get(key) for key in candidate["fields"]}
+                    if effect[side] is None and row_state.get("is_deleted"):
+                        candidate_state = None
+                if (same_target
                         and effect["guard_revision"] == previous_revision
-                        and effect[side] == state):
+                        and effect[side] == candidate_state
+                        and (related is None or effect.get("related") == related)):
                     effect["guard_revision"] = revision
                     effect[f"{side}_revision"] = revision
 

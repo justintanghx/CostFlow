@@ -1161,7 +1161,8 @@ class PostgresBusinessRepository:
             else:
                 for previous, current in zip(before_effects, after_effects, strict=True):
                     history.rebase_guard(target=current["target"], previous_revision=previous["revision"],
-                                         revision=current["revision"], state=current["state"])
+                                         revision=current["revision"], state=current["state"],
+                                         row_state=current["row_state"], related=current["related"])
             await save_history(cur, user, history)
         revision_scope = str(body.revision_scope or "row")
         field_key = str(body.field_key or body.payload.get("field_key") or "").strip()

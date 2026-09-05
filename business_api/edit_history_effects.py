@@ -120,7 +120,8 @@ async def read_effects(cur, body, user, *, lock=False):
                 (user.org_id, target["keys"]["record_id"]),
             )
             related = _json_value([dict(item) for item in await cur.fetchall()])
-        result.append({"target": target, "state": state, "revision": int(row.get("revision") or 0),
+        result.append({"target": target, "state": state, "row_state": _json_value(row),
+                       "revision": int(row.get("revision") or 0),
                        "related": related})
     return result
 
@@ -143,13 +144,13 @@ async def describe_edit(cur, body, before, after, user):
     from .repository import _job_project_ids
 
     project_ids = sorted(set(_job_project_ids(body)))
-    names = []
+    project_names = []
     if project_ids:
         await cur.execute(
             "select project_name from cloud_project_master where org_id=%s and project_id=any(%s::text[]) order by project_id",
             (user.org_id, project_ids),
         )
-        names = [str(row["project_name"] or "") for row in await cur.fetchall()]
+        project_names = [str(row["project_name"] or "") for row in await cur.fetchall()]
     identity_zh, identity_en = "业务记录", "Business record"
     if body.entity_type == "off_process_cost":
         await cur.execute(
@@ -188,8 +189,8 @@ async def describe_edit(cur, body, before, after, user):
               and vendor.source_key=source.source_key and vendor.record_key=source.record_key
             where leaf.org_id=%s and leaf.record_id=%s""", (user.org_id, record_id),
         )
-        names = [row["name"] for row in await cur.fetchall()]
-        automatic_value = names[0] if len(names) == 1 else ""
+        vendor_names = [row["name"] for row in await cur.fetchall()]
+        automatic_value = vendor_names[0] if len(vendor_names) == 1 else ""
 
     def value(snapshot, language):
         state = snapshot["state"]
@@ -199,7 +200,7 @@ async def describe_edit(cur, body, before, after, user):
             return "自动/未设置" if language == "zh" else "Automatic / unset"
         return str(state.get(value_field) if state.get(value_field) is not None else "")
 
-    prefix = " · ".join(name for name in names if name)
+    prefix = " · ".join(name for name in project_names if name)
     result = {}
     for language, identity, label in (("zh", identity_zh, labels[0]), ("en", identity_en, labels[1])):
         action = (("删除" if language == "zh" else "Delete") if body.operation == "delete"

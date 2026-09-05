@@ -157,7 +157,8 @@ async def move_history(repository, request, *, user, operation_id, diagnostics_i
                         # Bridge only the exact original boundary of this action.
                         boundary_revision = effect[f"{side}_revision"]
                         history.rebase_guard(target=effect["target"], previous_revision=boundary_revision,
-                                             revision=row["revision"], state=effect[side])
+                                             revision=row["revision"], state=effect[side],
+                                             row_state=row["row_state"], related=row["related"])
                         effect["guard_revision"] = row["revision"]
                         effect["related"] = deepcopy(row["related"])
                         effect[f"{side}_revision"] = row["revision"]
