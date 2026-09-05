@@ -403,13 +403,17 @@ async def read_authoritative_mutation(
         return projected[0] if projected else {}
     if body.entity_type == "contract_ledger":
         await cur.execute(
-            "select * from cloud_contract_ledger where org_id=%s and id=%s",
+            "select contract.*,coalesce(r.revision,contract.revision) as authoritative_revision "
+            "from cloud_contract_ledger contract left join business_revisions r on r.entity_key='contract_ledger:'||contract.id "
+            "where contract.org_id=%s and contract.id=%s",
             (ORG_ID, str(body.entity_id or "").strip()),
         )
         return dict(await cur.fetchone() or {})
     if body.entity_type == "contract_ledger_line":
         await cur.execute(
-            "select * from cloud_contract_ledger_lines where org_id=%s and id=%s",
+            "select line.*,coalesce(r.revision,line.revision) as authoritative_revision "
+            "from cloud_contract_ledger_lines line left join business_revisions r on r.entity_key='contract_ledger_line:'||line.id "
+            "where line.org_id=%s and line.id=%s",
             (ORG_ID, str(body.entity_id or "").strip()),
         )
         return dict(await cur.fetchone() or {})

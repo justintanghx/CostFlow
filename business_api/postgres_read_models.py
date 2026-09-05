@@ -2950,7 +2950,9 @@ class PostgresReadModelProvider:
                       contract_plan_no, contract_plan_name, contract_type, contract_status,
                       contract_kind, contracting_method, award_status,
                       attachment_url, preview_url, download_url,
-                      revision, updated_at""",
+                      coalesce((select business.revision from business_revisions business
+                        where business.entity_key='contract_ledger:' || cloud_contract_ledger.id),
+                        revision) as revision, updated_at""",
             order_by="project_id asc, id asc",
             cursor_columns=("project_id", "id"),
             rows_key="contracts",

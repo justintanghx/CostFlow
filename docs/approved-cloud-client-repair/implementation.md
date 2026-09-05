@@ -28,6 +28,18 @@ The primary checkout and its untracked files remain untouched.
 
 ### Single-edit response recovery
 
+The subsequent contract checkpoint closes the two review findings at
+`02dfc70f`: cumulative assignment/amount history bridges only the exact prior
+own split revision, and full contract inverses preserve explicit empty links
+and null inputs while advancing retained OCC versions. Project name resolution
+uses the same case/whitespace normalization before locks and during validation.
+Contract file import takes the shared sorted project/parent locks before its
+first row write and advances canonical edit revisions. A stale editor can no
+longer overwrite an import using its pre-import token. Nine real PostgreSQL
+contract checks passed in 33.80 seconds, including deterministic import versus
+opposite project moves, repeated undo/redo, another user's conflicting edit,
+and actual read-model tokens used for subsequent editing.
+
 Single-cell edits now reserve the same encrypted pending slot as batches and
 history moves. A retry preserves both the original API route and idempotency
 key; it does not convert a single request into a batch. Local input validation

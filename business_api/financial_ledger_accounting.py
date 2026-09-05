@@ -107,7 +107,7 @@ async def accounting_mutation_projects(cur, body, user):
             if _descriptor_field_key(body) == "recognized_project_name":
                 await cur.execute(
                     """select project_id from cloud_project_master where org_id=%s
-                    and project_name=%s and coalesce(is_deleted,0)=0""",
+                    and lower(btrim(project_name))=lower(btrim(%s)) and coalesce(is_deleted,0)=0""",
                     (user.org_id, str(body.payload.get("new_value") or "")),
                 )
                 result.update(str(row["project_id"]) for row in await cur.fetchall())

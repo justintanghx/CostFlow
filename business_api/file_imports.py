@@ -936,7 +936,7 @@ async def _apply_rows(cur: Any, parsed: ParsedImportFile, *, user: UserContext) 
     if parsed.import_type == "off_process_cost":
         return await _apply_off_process_cost(cur, parsed.rows)
     if parsed.import_type == "contract_ledger":
-        return await _apply_contract_ledger(cur, parsed.rows)
+        return await _apply_contract_ledger(cur, parsed.rows, user=user)
     if parsed.import_type == "project_budget":
         return await _apply_project_budget(cur, parsed.rows, user=user)
     raise ValueError(f"unsupported business file import apply: {parsed.import_type}")
@@ -1002,7 +1002,7 @@ async def _apply_project_master(cur: Any, rows: list[dict[str, Any]]) -> int:
         """select project_id,project_number,project_name,raw_json,source,revision,is_deleted
         from cloud_project_master
         where org_id=%s
-        for update""",
+        order by project_id collate "C" for update""",
         (ORG_ID,),
     )
     existing_by_name: dict[str, list[dict[str, Any]]] = {}
@@ -1352,9 +1352,15 @@ async def _apply_off_process_cost(cur: Any, rows: list[dict[str, Any]]) -> int:
     return count
 
 
-async def _apply_contract_ledger(cur: Any, rows: list[dict[str, Any]]) -> int:
+async def _apply_contract_ledger(cur: Any, rows: list[dict[str, Any]], *, user: UserContext) -> int:
+    from .contract_edit_history import publish_cascade_line_revisions
+    from .financial_ledger_accounting import lock_accounting_mutation_scopes
+    from .models import MutationDryRunRequest
+    from .repository import MutationRejected
+
     count = 0
     now = _now()
+    prepared = []
     for row in rows:
         project_id = await _resolve_project_id(cur, row.get("project_name"))
         vendor_id = await _resolve_vendor_id(cur, row.get("vendor_name"))
@@ -1367,6 +1373,15 @@ async def _apply_contract_ledger(cur: Any, rows: list[dict[str, Any]]) -> int:
             }
         )
         contract_id = "contract-" + hashlib.sha1(basis.encode("utf-8")).hexdigest()[:16]
+        prepared.append((row, project_id, vendor_id, contract_id))
+    await lock_accounting_mutation_scopes(cur, [MutationDryRunRequest(
+        operation="upsert", entity_type="contract_ledger", entity_id=identity, client_mutation_id=f"import-lock:{identity}",
+        payload={"project_id": project_id, "project_name": row.get("project_name")})
+        for row, project_id, _vendor, identity in prepared], user)
+    for row, project_id, _vendor, _identity in prepared:
+        if await _resolve_project_id(cur, row.get("project_name")) != project_id:
+            raise MutationRejected(409, "project_scope_changed", "project changed; refresh the import preview")
+    for row, project_id, vendor_id, contract_id in prepared:
         await cur.execute(
             """
             insert into cloud_contract_ledger(
@@ -1392,6 +1407,7 @@ async def _apply_contract_ledger(cur: Any, rows: list[dict[str, Any]]) -> int:
                 is_deleted = 0,
                 deleted_at = null,
                 raw_json = excluded.raw_json
+            returning id,revision
             """,
             (
                 contract_id,
@@ -1412,6 +1428,7 @@ async def _apply_contract_ledger(cur: Any, rows: list[dict[str, Any]]) -> int:
                 _json(row),
             ),
         )
+        await publish_cascade_line_revisions(cur, await cur.fetchall(), entity_type="contract_ledger")
         count += 1
     return count
 

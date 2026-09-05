@@ -163,6 +163,11 @@ async def move_history(repository, request, *, user, operation_id, diagnostics_i
                     )
                     responses.append(response)
                     updated = await read_effects(cur, original, user)
+                    if original.entity_type == "split_row":
+                        from .contract_edit_history import rebase_assignment_split_guard
+
+                        await rebase_assignment_split_guard(cur, history, row_id=original.entity_id,
+                            previous_revision=effects[0][f"{side}_revision"], desired=effects[0][side], user=user)
                     for effect, row in zip(effects, updated, strict=True):
                         # Bridge only the exact original boundary of this action.
                         boundary_revision = effect[f"{side}_revision"]
