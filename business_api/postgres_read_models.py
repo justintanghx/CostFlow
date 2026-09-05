@@ -2991,7 +2991,9 @@ class PostgresReadModelProvider:
                                 limit 1
                               ), '') as scope_cost_code_description,
                               split_amount, raw_json as line_raw_json,
-                              revision, updated_at
+                              coalesce((select business.revision from business_revisions business
+                                where business.entity_key='contract_ledger_line:' || cloud_contract_ledger_lines.id),
+                                revision) as revision, updated_at
                        from cloud_contract_ledger_lines
                        where org_id=%s and contract_id=any(%s)
                          and coalesce(is_deleted, 0)=0

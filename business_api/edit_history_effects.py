@@ -32,6 +32,10 @@ _LABELS = {
     "project_info_project_name": ("项目名称", "Project name"), "project_info_project_id": ("项目编号", "Project number"),
     "description": ("科目释义", "Cost code description"), "desc_zh": ("中文释义", "Chinese description"),
     "scope_en": ("英文范围", "English scope"), "scope_zh": ("中文范围", "Chinese scope"),
+    "contract_no": ("合同编号", "Contract number"), "contract_name": ("合同名称", "Contract name"),
+    "contract_amount": ("合同金额", "Contract amount"), "signed_date": ("签订日期", "Signing date"),
+    "contract_kind": ("合同类型", "Contract type"), "contracting_method": ("承包方式", "Contracting method"),
+    "award_status": ("发包状态", "Award status"), "project_id": ("项目", "Project"),
 }
 
 
@@ -40,6 +44,7 @@ def _json_value(value):
 
 
 def targets_for(body):
+    from .contract_edit_history import contract_target
     from .master_edit_history import master_target
     from .postgres_mutations import (
         _canonical_entity_parts,
@@ -51,6 +56,12 @@ def targets_for(body):
     master = master_target(body)
     if master:
         return [master]
+    contract = contract_target(body)
+    if contract:
+        return [contract]
+    if body.entity_type == "contract_row_override" and body.operation == "upsert":
+        return [{"table": "cloud_contract_row_overrides", "keys": {"row_id": body.entity_id},
+                 "fields": ["contract_ids_json", "is_deleted"], "value_field": "contract_ids_json"}]
     if body.entity_type == "split_row" and body.operation == "update" and field in SPLIT_EDIT_FIELDS:
         return [{"table": "split_rows", "keys": {"row_id": body.entity_id},
                  "fields": list(SPLIT_INPUT_FIELDS), "value_field": field}]
@@ -107,7 +118,10 @@ async def read_effects(cur, body, user, *, lock=False, before_forward=False):
     from psycopg import sql
 
     result = []
-    for target in targets_for(body):
+    from .contract_edit_history import contract_targets
+
+    targets = await contract_targets(cur, body, user) or targets_for(body)
+    for target in targets:
         where, values = _where(target, user.org_id)
         query = sql.SQL("select * from {} where {}{}").format(
             sql.Identifier(target["table"]), where, sql.SQL(" for update" if lock else ""),
@@ -131,6 +145,16 @@ async def read_effects(cur, body, user, *, lock=False, before_forward=False):
             if row:
                 row["split_amount"] = state["split_amount"]
         related = []
+        if target["table"] == "cloud_contract_row_overrides":
+            await cur.execute("""select leaf.source_key,leaf.record_key,leaf.record_id,leaf.recognized_project_id,
+                source.revision as source_revision,source.is_deleted as source_deleted,
+                coalesce(manual.revision,0) as split_revision,coalesce(manual.is_deleted,0) as split_deleted
+                from business_flow_projection_leaf_rows leaf join source_transactions source
+                  on source.org_id=leaf.org_id and source.source_key=leaf.source_key and source.record_key=leaf.record_key
+                left join split_rows manual on manual.org_id=leaf.org_id and manual.row_id=leaf.row_id
+                where leaf.org_id=%s and leaf.row_id=%s and leaf.is_leaf
+                order by leaf.source_key,leaf.record_key""", (user.org_id, body.entity_id))
+            related = _json_value([dict(item) for item in await cur.fetchall()])
         if target["table"] == "cloud_off_process_cost" and row:
             await cur.execute(
                 """select payment_id,revision,is_deleted from cloud_off_process_payments
@@ -197,6 +221,9 @@ async def describe_edit(cur, body, before, after, user):
     project_ids = sorted(set(_job_project_ids(body)))
     if body.entity_type == "project_master":
         project_ids = sorted(set(project_ids) | {body.entity_id})
+    if body.entity_type in {"contract_ledger", "contract_ledger_line"}:
+        project_ids = sorted(set(project_ids) | {str(item["state"]["project_id"]) for item in (*before, *after)
+                                                if item["state"] and item["state"].get("project_id")})
     if body.entity_type == "split_row":
         project_ids = sorted(set(project_ids) | {
             str(item["state"]["recognized_project_id"]) for item in (*before, *after)
@@ -215,6 +242,17 @@ async def describe_edit(cur, body, before, after, user):
     master_identity = await master_label(cur, body, user)
     if master_identity:
         identity_zh, identity_en = master_identity
+    if body.entity_type in {"contract_ledger", "contract_ledger_line"}:
+        state = after[0]["state"] or before[0]["state"] or {}
+        if body.entity_type == "contract_ledger_line":
+            await cur.execute("select contract_no,contract_name from cloud_contract_ledger where org_id=%s and id=%s",
+                              (user.org_id, state.get("contract_id")))
+            state = dict(await cur.fetchone() or {})
+        label = " / ".join(str(state[key]) for key in ("contract_no", "contract_name") if state.get(key))
+        identity_zh, identity_en = f"合同 {label}", f"Contract {label}"
+        if body.entity_type == "contract_ledger_line":
+            identity_zh += " · 拆分行"
+            identity_en += " · Split row"
     if body.entity_type == "off_process_cost":
         await cur.execute(
             "select cost_item,payee from cloud_off_process_cost where org_id=%s and id=%s",
@@ -224,8 +262,8 @@ async def describe_edit(cur, body, before, after, user):
         label = " / ".join(str(row[key]) for key in ("cost_item", "payee") if row.get(key))
         identity_zh = f"无流程成本 {label}".strip()
         identity_en = f"Off-process cost {label}".strip()
-    elif body.entity_type in {"cell_state", "vendor_resolution_override", "split_row"}:
-        identity_clause = "leaf.row_id=%s" if body.entity_type == "split_row" else "leaf.record_id=%s"
+    elif body.entity_type in {"cell_state", "vendor_resolution_override", "split_row", "contract_row_override"}:
+        identity_clause = "leaf.row_id=%s" if body.entity_type in {"split_row", "contract_row_override"} else "leaf.record_id=%s"
         identity = before[0]["target"]["keys"].get("row_id", before[0]["target"]["keys"].get("record_id"))
         await cur.execute(
             """select distinct source.request_no from business_flow_projection_leaf_rows leaf
@@ -249,6 +287,16 @@ async def describe_edit(cur, body, before, after, user):
     value_index = 1 if body.entity_type == "vendor_resolution_override" else 0
     value_field = before[value_index]["target"]["value_field"]
     automatic_value = ""
+    contract_labels = {}
+    if body.entity_type == "contract_row_override":
+        labels = ("归属合同", "Assigned contract")
+        ids = {identity for item in (before[0], after[0]) for identity in
+               json.loads((item["state"] or {}).get("contract_ids_json") or "[]")}
+        if ids:
+            await cur.execute("select id,contract_no,contract_name from cloud_contract_ledger where org_id=%s and id=any(%s::text[])",
+                              (user.org_id, sorted(ids)))
+            contract_labels = {row["id"]: " / ".join(str(row[key]) for key in ("contract_no", "contract_name") if row[key])
+                               for row in await cur.fetchall()}
     if body.entity_type == "vendor_resolution_override":
         record_id = before[0]["target"]["keys"]["record_id"]
         await cur.execute(
@@ -268,6 +316,9 @@ async def describe_edit(cur, body, before, after, user):
             if automatic_value:
                 return f"{automatic_value}（自动）" if language == "zh" else f"{automatic_value} (automatic)"
             return "自动/未设置" if language == "zh" else "Automatic / unset"
+        if body.entity_type == "contract_row_override":
+            return " / ".join(contract_labels.get(identity) or ("合同已不可用" if language == "zh" else "Unavailable contract")
+                              for identity in json.loads(state.get("contract_ids_json") or "[]")) or ("未归属" if language == "zh" else "Unassigned")
         return str(state.get(value_field) if state.get(value_field) is not None else "")
 
     result = {}
@@ -283,16 +334,23 @@ async def describe_edit(cur, body, before, after, user):
 
 def inverse_command(body, effects, *, side):
     """Make the audit command describe the value actually being restored."""
+    from .contract_edit_history import contract_inverse
     from .master_edit_history import master_inverse
 
     master = master_inverse(body, effects, side=side)
     if master is not None:
         return master
+    contract = contract_inverse(body, effects, side=side)
+    if contract is not None:
+        return contract
     value_index = 1 if body.entity_type == "vendor_resolution_override" else 0
     target_state = effects[value_index][side]
     payload = deepcopy(body.payload)
     operation = body.operation
-    if body.entity_type == "off_process_cost" and body.operation in {"delete", "restore"}:
+    if body.entity_type == "contract_row_override":
+        value = json.loads((target_state or {}).get("contract_ids_json") or "[]")
+        payload.update(contract_ids=value, new_value=value)
+    elif body.entity_type == "off_process_cost" and body.operation in {"delete", "restore"}:
         operation = "delete" if target_state and target_state.get("is_deleted") else "restore"
     else:
         field = effects[value_index]["target"]["value_field"]
@@ -308,11 +366,15 @@ async def apply_inverse(cur, body, user, effects, *, side):
     """Validate through the typed path, then restore its precise input mode."""
     from psycopg import sql
 
+    from .contract_edit_history import CONTRACT_INPUTS, apply_contract_inverse, contract_targets
     from .postgres_mutations import apply_typed_mutation
 
-    expected_targets = targets_for(body)
+    expected_targets = await contract_targets(cur, body, user) or targets_for(body)
     if [item["target"] for item in effects] != expected_targets:
         raise MutationRejected(409, "edit_history_rules_changed", "this edit's restoration rules changed")
+    if body.entity_type in CONTRACT_INPUTS:
+        await apply_contract_inverse(cur, body, user, effects, side=side)
+        return
     replay = inverse_command(body, effects, side=side)
     from .master_edit_history import prepare_master_inverse
 

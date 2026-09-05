@@ -26,6 +26,45 @@ The primary checkout and its untracked files remain untouched.
 - [ ] F: focused real integration terminals, documentation regeneration once,
   retained final candidate gate, review, commit/push and release handoff.
 
+### Contract history and review corrections after 8d19f409
+
+Contract headers, split lines and per-flow-split contract assignments now use
+the same personal history transaction. Parent deletion records the complete
+retained child set; undo preserves lines deleted before the parent action.
+Contract inverses use the existing OCC-aware typed handlers, including current
+project/contract validation, rather than writing an old database row back.
+Creating a header and its lines can be one atomic edit with repeated undo/redo.
+Assigning different contracts to siblings remains independent; an unavailable
+contract during cumulative redo rolls back every earlier child in that move.
+Assignment also checks the live leaf's project and protects source/split identity.
+
+Parent cascades advance child edit revisions so stale child editors conflict.
+The read model supplies the canonical business revision for continued editing.
+Contract project changes compute and notify the before/after project union;
+scoped notifications carry only identity, revision and deletion state.
+Idempotent readback uses the last event emitted for that mutation.
+
+**Standards review:** full worker upsert now merges only its allowed recognized
+name into retained raw JSON, preserving imported fields during undo. Full worker
+and dictionary recreation no longer performs an unnecessary prior restore that
+advanced the physical version twice. A worker can be edited again after redo.
+
+**Spec review:** queued paste commands inherit only a confirmed preceding own
+edit's version; unrelated version boundaries remain unchanged. Recovering a
+confirmed batch also rebases and resumes its queue when the separate history
+menu read fails. Existing scoped-dialog refresh context is retained in-process.
+
+Focused evidence: 5 real PostgreSQL contract paths passed, including the real
+contract read model followed by an edit, unavailable-contract atomic rollback,
+and two-project notification/job scope. Four master history paths passed,
+including source JSON preservation and editing after redo. Fourteen Qt/worker
+checks passed. The retained mutation boundary file passed 73 checks; its first
+run exposed preflight revision validation moving behind connection acquisition,
+which was restored and its specific check rerun before the file passed.
+These checks do not complete structural split/other-domain history, single-edit
+unknown-response recovery, persisted read outputs, independent desktop/client
+terminals, final documentation generation or the retained final candidate gate.
+
 ### Review corrections after 28c32835
 
 **Standards:** a definitive missing-record/project rejection (404/410), like

@@ -65,9 +65,13 @@ async def prepare_master_inverse(cur, body, user, effects, *, side):
     """Revive a guarded tombstone before editing its retained input values."""
     from psycopg import sql
 
-    from .postgres_mutations import apply_typed_mutation
+    from .postgres_mutations import _descriptor_field_key, apply_typed_mutation
 
     if body.entity_type not in MASTER_INPUTS or body.operation != "upsert":
+        return
+    if not _descriptor_field_key(body):
+        # Full worker/dictionary upserts already revive their retained row.
+        # Advancing twice here would disagree with the one business revision.
         return
     desired = effects[0][side]
     if not desired or desired.get("is_deleted"):

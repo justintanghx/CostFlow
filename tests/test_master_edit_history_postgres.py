@@ -55,6 +55,37 @@ async def _workers(dsn):
         async with conn.cursor() as cur:
             await cur.execute("select count(*) as count from cloud_worker_master where is_deleted=0")
             assert (await cur.fetchone())["count"] == 2
+            await cur.execute("select revision from cloud_worker_master where id='worker-0'")
+            displayed_revision = (await cur.fetchone())["revision"]
+    # The next ordinary edit uses the roster's displayed revision after redo.
+    await _commit(repository, user, "worker_master", "worker-0", revision=displayed_revision,
+                  payload={"field_key": "day_rate", "new_value": 210})
+
+
+def test_full_worker_history_preserves_original_import_fields(postgres_dsn):
+    _run_async(_worker_source_fields(postgres_dsn))
+
+
+async def _worker_source_fields(dsn):
+    import json
+
+    repository = PostgresBusinessRepository(dsn)
+    user = UserContext(user_id="alice", role="super_admin")
+    async with repository._pool.connection() as conn:
+        async with conn.cursor() as cur:
+            await cur.execute("insert into cloud_worker_master(id,org_id,worker_name,day_rate,raw_json) "
+                              "values('import-worker','local','Imported worker',200,%s)",
+                              (json.dumps({"recognized_name": "Acme", "original_invoice": "preserve this source field"}),))
+    await _commit(repository, user, "worker_master", "import-worker", revision=1,
+                  payload={"worker_name": "Imported worker", "day_rate": 250})
+    history = await repository.edit_history(user=user)
+    await _move(repository, user, direction="undo", target=history["undo"][0]["action_id"], revision=history["revision"])
+    async with repository._pool.connection() as conn:
+        async with conn.cursor() as cur:
+            await cur.execute("select raw_json,day_rate from cloud_worker_master where id='import-worker'")
+            row = await cur.fetchone()
+            assert row["day_rate"] == 200
+            assert json.loads(row["raw_json"]) == {"recognized_name": "Acme", "original_invoice": "preserve this source field"}
 
 
 @pytest.mark.parametrize("entity,identity,field,new_name", [

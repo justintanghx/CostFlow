@@ -744,6 +744,7 @@ async def _append_change_event(
     revision: int,
     authoritative: dict[str, object],
     content_hash: str,
+    scope_key: str | None = None,
 ) -> int:
     from psycopg.types.json import Jsonb
 
@@ -752,6 +753,12 @@ async def _append_change_event(
         # SSE carries a revision signal, never imported bank/payment details.
         authoritative = {key: authoritative.get(key) for key in
                          ("project_id", "revision", "version_id", "financial_changed")}
+    if body.entity_type in {"contract_ledger", "contract_ledger_line"}:
+        # Cross-project movement invalidates both surfaces without revealing
+        # the destination contract's contents to the former project's readers.
+        authoritative = {"id": body.entity_id, "revision": revision,
+                         "is_deleted": bool(authoritative.get("is_deleted"))}
+        content_hash = _authoritative_content_hash(authoritative)
     await cur.execute(
         """
         insert into business_change_events(
@@ -763,7 +770,7 @@ async def _append_change_event(
         """,
         (
             event_id,
-            _event_scope_key(body),
+            scope_key if scope_key is not None else _event_scope_key(body),
             audit_id,
             operation_id,
             diagnostics_id,
@@ -788,11 +795,11 @@ async def _append_change_event(
 
 async def _event_sequence_for_audit(cur, audit_id: str) -> int:
     await cur.execute(
-        "select event_sequence from business_change_events where audit_id=%s",
+        "select max(event_sequence) as event_sequence from business_change_events where audit_id=%s",
         (audit_id,),
     )
     row = await cur.fetchone()
-    return int(row["event_sequence"] if row else 0)
+    return int((row or {}).get("event_sequence") or 0)
 
 
 async def _derive_mutation_job_scope(
@@ -1015,6 +1022,8 @@ class PostgresBusinessRepository:
         from .edit_history import load_history
         from .edit_history_effects import targets_for
 
+        _validate_typed_mutation_revision_contract(body)
+        _expected_revisions(body, primary_entity_key=_entity_key(body, user_id=user.user_id))
         conn = await self._pool.acquire()
         async with conn:
             async with conn.cursor() as cur:
@@ -1074,6 +1083,11 @@ class PostgresBusinessRepository:
         from .financial_ledger_accounting import lock_accounting_mutation_scope
 
         await lock_accounting_mutation_scope(cur, body, user)
+        contract_projects = set()
+        if body.entity_type in {"contract_ledger", "contract_ledger_line"}:
+            from .contract_edit_history import contract_project_scope
+
+            contract_projects = await contract_project_scope(cur, body, user)
         initial_primary_revision = 0
         if str(body.revision_scope or "row").strip() == "row":
             initial_primary_revision = _authoritative_row_revision(
@@ -1132,7 +1146,7 @@ class PostgresBusinessRepository:
         if restore is None:
             await apply_typed_mutation(cur, body, user)
         else:
-            await apply_inverse(cur, body, user, restore["effects"], side=restore["side"])
+            await apply_inverse(cur, restore.get("original", body), user, restore["effects"], side=restore["side"])
         for revision_key in sorted(current_revisions):
             await cur.execute(
                 """
@@ -1256,23 +1270,23 @@ class PostgresBusinessRepository:
                 field_key,
             ),
         )
-        event_sequence = await _append_change_event(
-            cur,
-            body=body,
-            user=user,
-            audit_id=audit_id,
-            operation_id=operation_id,
-            diagnostics_id=diagnostics_id,
-            revision=next_revision,
-            authoritative=authoritative,
-            content_hash=content_hash,
-        )
+        if body.entity_type in {"contract_ledger", "contract_ledger_line"}:
+            contract_projects.update(await contract_project_scope(cur, body, user))
+        event_sequence = 0
+        for publication_scope in sorted(contract_projects) or [None]:
+            event_sequence = await _append_change_event(
+                cur, body=body, user=user, audit_id=audit_id, operation_id=operation_id,
+                diagnostics_id=diagnostics_id, revision=next_revision, authoritative=authoritative,
+                content_hash=content_hash, scope_key=publication_scope,
+            )
         queued_jobs: list[QueuedJob] = []
         project_ids, request_scope = await _derive_mutation_job_scope(
             cur,
             body=body,
             authoritative=authoritative,
         )
+        if contract_projects:
+            project_ids = sorted(set(project_ids) | contract_projects)
         source_key, source_batch_id = _job_source_scope(body)
         compute_jobs = impact.compute_jobs
         if body.entity_type == "financial_ledger" and not authoritative.get("financial_changed"):

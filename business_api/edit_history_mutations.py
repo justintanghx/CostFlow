@@ -159,7 +159,7 @@ async def move_history(repository, request, *, user, operation_id, diagnostics_i
                     response = await repository._commit_mutation_in_transaction(
                         cur, body, user=user, impact=ImpactGraph().resolve(body.operation, body.entity_type),
                         operation_id=operation_id, diagnostics_id=diagnostics_id,
-                        restore={"effects": effects, "side": side},
+                        restore={"effects": effects, "side": side, "original": original},
                     )
                     responses.append(response)
                     updated = await read_effects(cur, original, user)

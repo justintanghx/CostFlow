@@ -6804,48 +6804,49 @@ class CloudAuthorityMixin:
 
     def _v2_rebase_queued_entity_mutations(self, entry, result) -> None:
         """Advance queued edits that share the completed revision authority."""
+        from dataclasses import replace
+
         completed = entry.get("command") if isinstance(entry, dict) else None
-        if completed is None or isinstance(completed, (list, tuple)):
+        if completed is None:
             return
-        previous_revision = str(getattr(completed, "expected_revision", "") or "")
-        context = dict(entry.get("context") or {})
-        next_revision = str(
-            context.get("ack_superseded_revision")
-            or getattr(result, "revision", "")
-            or ""
-        )
-        entity_type = str(getattr(completed, "entity_type", "") or "")
-        entity_id = str(getattr(completed, "entity_id", "") or "")
-        revision_scope = str(getattr(completed, "revision_scope", "row") or "row")
-        field_key = str(getattr(completed, "field_key", "") or "")
-        if not all((previous_revision, next_revision, entity_type, entity_id)):
+        commands = tuple(completed) if isinstance(completed, (list, tuple)) else (completed,)
+        results = tuple(result) if isinstance(result, (list, tuple)) else (result,)
+        if len(commands) != len(results):
             return
+
+        def authority(command):
+            scope = str(command.revision_scope or "row")
+            return command.entity_type, command.entity_id, scope, command.field_key if scope == "field" else ""
+
+        boundaries, final_revisions = {}, {}
+        for command, response in zip(commands, results, strict=True):
+            key = authority(command)
+            previous = str(command.expected_revision or "")
+            following = str(getattr(response, "revision", "") or "")
+            if len(commands) == 1:
+                following = str(dict(entry.get("context") or {}).get("ack_superseded_revision") or following)
+            if previous and following:
+                boundaries.setdefault(key, set()).add(previous)
+                final_revisions[key] = following
+
         for queued in self.__dict__.get("_v2_cloud_mutation_queue") or ():
-            command = queued.get("command") if isinstance(queued, dict) else None
-            if command is None or isinstance(command, (list, tuple)):
+            pending = queued.get("command") if isinstance(queued, dict) else None
+            if pending is None:
                 continue
-            if (
-                str(getattr(command, "entity_type", "") or "") != entity_type
-                or str(getattr(command, "entity_id", "") or "") != entity_id
-                or str(getattr(command, "revision_scope", "row") or "row")
-                != revision_scope
-                or str(getattr(command, "expected_revision", "") or "")
-                != previous_revision
-            ):
-                continue
-            if revision_scope == "field" and str(
-                getattr(command, "field_key", "") or ""
-            ) != field_key:
-                continue
-            context = dict(queued.get("context") or {})
-            factory = context.get("factory")
-            kwargs = dict(context.get("kwargs") or {})
-            if factory is None or not kwargs:
-                continue
-            kwargs["expected_revision"] = next_revision
-            context["kwargs"] = kwargs
-            queued["context"] = context
-            queued["command"] = factory(**kwargs)
+            sequence = tuple(pending) if isinstance(pending, (list, tuple)) else (pending,)
+            updated = []
+            for command in sequence:
+                key = authority(command)
+                following = final_revisions.get(key)
+                if following and str(command.expected_revision or "") in boundaries.get(key, ()):
+                    command = replace(command, expected_revision=following)
+                updated.append(command)
+            queued["command"] = tuple(updated) if isinstance(pending, (list, tuple)) else updated[0]
+            if not isinstance(pending, (list, tuple)) and updated[0] != pending:
+                context = dict(queued.get("context") or {})
+                if context.get("kwargs"):
+                    context["kwargs"] = {**context["kwargs"], "expected_revision": updated[0].expected_revision}
+                    queued["context"] = context
 
     def _v2_amount_ack_contract(self, entry) -> dict[str, str] | None:
         """Return the explicit local-ACK contract for supported amount fields."""
@@ -7239,6 +7240,7 @@ class CloudAuthorityMixin:
         personal_history = self.__dict__.get("_v2_undo_stack")
         history_gate = getattr(personal_history, "blocks_new_edits", None)
         if callable(history_gate) and history_gate():
+            self._v2_cloud_pending_retry_entry = entry
             personal_history.request_refresh()
             self._v2_cloud_last_mutation_error = ""
             # The shared encrypted request is the retry authority. Do not call

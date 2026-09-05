@@ -112,13 +112,37 @@ class PersonalEditHistory(QObject):
                 self.window._v2_edit_history_worker = None
             valid = scope == self._scope() and not worker.isInterruptionRequested()
             if valid and worker.error is None and worker.result is not None:
-                self.identity = scope
-                self.history = worker.result["history"]
+                self.identity = scope if worker.result.get("history") is not None else None
+                if worker.result.get("history") is not None:
+                    self.history = worker.result["history"]
                 self.pending = worker.result.get("pending")
                 if self.pending:
                     self._hint(t("undo_history.resolve_pending"))
                 if moving and worker.result.get("applied", True):
+                    confirmed = worker.result.get("confirmed_commands")
+                    if confirmed:
+                        recovered = self.window.__dict__.get("_v2_cloud_pending_retry_entry") or {}
+                        prior = recovered.get("command") or ()
+                        prior = tuple(prior) if isinstance(prior, (tuple, list)) else (prior,)
+                        if tuple(command.idempotency_key for command in prior) != tuple(command.idempotency_key for command in confirmed):
+                            recovered = {"command": confirmed, "context": {}}
+                        else:
+                            self.window.__dict__.pop("_v2_cloud_pending_retry_entry", None)
+                        rebase = getattr(self.window, "_v2_rebase_queued_entity_mutations", None)
+                        if callable(rebase):
+                            rebase(recovered, worker.result["confirmed_results"])
+                        refresh_dialog = getattr(self.window, "_v2_refresh_scoped_dialog_after_mutation", None)
+                        if callable(refresh_dialog):
+                            refresh_dialog(recovered)
                     self._hint(t("undo_history.saved_refreshing"))
+                    history_error = worker.result.get("history_error")
+                    if history_error is not None:
+                        if getattr(history_error, "status_code", None) == 401:
+                            self._show_error(history_error)
+                            self._notify()
+                            worker.deleteLater()
+                            return
+                        self.request_refresh()
                     self.window._v2_request_authoritative_view(preserve_verified_surface=True)
                     resume = getattr(self.window, "_v2_start_next_authoritative_mutation", None)
                     if callable(resume):
@@ -130,6 +154,11 @@ class PersonalEditHistory(QObject):
                     # Definitive rejection leaves the cursor untouched. A lost
                     # response retains the original request for an exact retry.
                     self._show_error(worker.error)
+                    if (self.pending and self.pending.get("kind") == "mutation_batch"
+                            and getattr(worker.error, "status_code", None) in {400, 403, 404, 405, 409, 410, 413, 422}):
+                        resume = getattr(self.window, "_v2_start_next_authoritative_mutation", None)
+                        if callable(resume):
+                            resume()
                 else:
                     self.identity = None
                     self._hint(t("undo_history.load_failed"))
@@ -268,10 +297,17 @@ class PersonalEditHistory(QObject):
 
         def move():
             if request.get("kind") == "mutation_batch":
-                from costflow.services.pending_edit import submit_pending_batch
+                from costflow.services.pending_edit import batch_commands, submit_pending_batch
 
-                submit_pending_batch(runtime, request, self.store, scope[:2])
-                return {"history": runtime.get_edit_history(), "pending": self.store.read(scope[:2])}
+                results = submit_pending_batch(runtime, request, self.store, scope[:2])
+                # A separate menu read cannot turn a confirmed business commit
+                # back into an unknown edit or strand later queued commands.
+                try:
+                    loaded, error = runtime.get_edit_history(), None
+                except Exception as exc:
+                    loaded, error = None, exc
+                return {"history": loaded, "history_error": error, "pending": self.store.read(scope[:2]),
+                        "confirmed_commands": batch_commands(request), "confirmed_results": results}
             claimed = self.store.claim(scope[:2], request)
             if claimed != request:
                 return {"history": runtime.get_edit_history(), "pending": claimed, "applied": False}

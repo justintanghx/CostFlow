@@ -80,6 +80,14 @@ async def accounting_mutation_projects(cur, body, user):
 
     if body.entity_type == "project_master":
         return {body.entity_id}
+    if body.entity_type in {"contract_ledger", "contract_ledger_line"}:
+        from .contract_edit_history import contract_project_scope
+
+        return await contract_project_scope(cur, body, user)
+    if body.entity_type == "contract_row_override":
+        await cur.execute("select recognized_project_id as project_id from business_flow_projection_leaf_rows where org_id=%s and row_id=%s",
+                          (user.org_id, body.entity_id))
+        return {str(row["project_id"]) for row in await cur.fetchall() if row["project_id"]} | {str(body.payload.get("project_id") or "")}
     if body.entity_type not in {"financial_ledger", "off_process_cost", "off_process_payment",
                                 "cell_state", "vendor_resolution_override",
                                 "cost_code_override", "project_cost_override", "split_row"}:
@@ -181,7 +189,10 @@ async def lock_accounting_mutation_scopes(cur, bodies, user, *, extra_project_id
     for body, scope in zip(bodies, scopes, strict=True):
         if await accounting_mutation_projects(cur, body, user) != scope:
             raise MutationRejected(409, "project_scope_changed", "project changed; refresh and retry")
-    split_ids = [body.entity_id for body in bodies if body.entity_type == "split_row"]
+    from .contract_edit_history import lock_contract_parents
+
+    await lock_contract_parents(cur, bodies, user)
+    split_ids = [body.entity_id for body in bodies if body.entity_type in {"split_row", "contract_row_override"}]
     source_record_ids = [(_cell_state_identity(body)[0] if body.entity_type == "cell_state" else int(body.entity_id))
                          for body in bodies if body.entity_type in {"cell_state", "vendor_resolution_override"}]
     if split_ids or source_record_ids:

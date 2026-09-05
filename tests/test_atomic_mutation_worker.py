@@ -113,3 +113,65 @@ def test_lost_batch_response_recovers_original_request_from_menu_after_reopen(qt
     qtbot.waitUntil(lambda: reopened.worker is None and reopened.pending is None)
     assert requests == [("edit-0", "edit-1"), ("edit-0", "edit-1")]
     assert len(receipts) == 1 and reopened.store.read(("org", "alice")) is None
+
+
+def test_queued_paste_and_following_edit_use_the_last_confirmed_own_revision():
+    from dataclasses import replace
+
+    from costflow.app.controllers.cloud_authority import CloudAuthorityMixin
+
+    initial = _commands()[0]
+    pasted = (replace(initial, field_key="cost_item", idempotency_key="paste-item"),
+              replace(initial, field_key="payee", idempotency_key="paste-payee"))
+    other = replace(initial, expected_revision="9", idempotency_key="external-version")
+    window = SimpleNamespace(_v2_cloud_mutation_queue=[{"command": pasted}, {"command": other}])
+    CloudAuthorityMixin._v2_rebase_queued_entity_mutations(window, {"command": initial}, SimpleNamespace(revision="2"))
+    pending = window._v2_cloud_mutation_queue[0]["command"]
+    assert [command.expected_revision for command in pending] == ["2", "2"]
+    assert [command.idempotency_key for command in pending] == ["paste-item", "paste-payee"]
+    assert window._v2_cloud_mutation_queue[1]["command"] == other
+    following = replace(initial, expected_revision="2", field_key="remark", idempotency_key="following")
+    window._v2_cloud_mutation_queue = [{"command": following}]
+    CloudAuthorityMixin._v2_rebase_queued_entity_mutations(window, {"command": pending},
+                                                         (SimpleNamespace(revision="3"), SimpleNamespace(revision="4")))
+    assert window._v2_cloud_mutation_queue[0]["command"].expected_revision == "4"
+
+
+def test_confirmed_batch_resumes_queue_even_when_menu_read_fails(qtbot, tmp_path):
+    from types import MethodType
+
+    from costflow.app.controllers.cloud_authority import CloudAuthorityMixin
+    from costflow.services.pending_edit import pending_batch_request
+    from tests.test_personal_edit_history_ui import HistoryServer, _window
+
+    server = HistoryServer()
+    server.submit_mutations = lambda commands: (SimpleNamespace(revision="2"), SimpleNamespace(revision="2"))
+    window, history = _window(qtbot, tmp_path, server)
+    request = pending_batch_request(_commands())
+    history.store.claim(("org", "alice"), request)
+    history.refresh()
+    qtbot.waitUntil(lambda: history.pending == request and history.worker is None)
+    original_read = server.get_edit_history
+    failures = [True]
+
+    def flaky_history_read():
+        if failures:
+            failures.pop()
+            raise TimeoutError("menu read failed after successful batch response")
+        return original_read()
+
+    server.get_edit_history = flaky_history_read
+    window._v2_cloud_mutation_queue = [{"command": _commands()[0]}]
+    window._v2_rebase_queued_entity_mutations = MethodType(CloudAuthorityMixin._v2_rebase_queued_entity_mutations, window)
+    resumed = []
+
+    def resume():
+        resumed.append(window._v2_cloud_mutation_queue.pop()["command"])
+
+    window._v2_start_next_authoritative_mutation = resume
+    history.setIndex(-1)
+    qtbot.waitUntil(lambda: bool(resumed) and history.worker is None and history.identity is not None)
+    assert resumed[0].expected_revision == "2"
+    assert history.store.read(("org", "alice")) is None
+    assert history.pending is None and history.canUndo()
+    assert window.refreshes == [{"preserve_verified_surface": True}]

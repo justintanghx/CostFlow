@@ -1168,7 +1168,7 @@ def test_cost_code_job_scope_freezes_dictionary_revision_hash_and_rules_version(
             "attributed_contract",
             ["contract-2"],
             [{"exists": 1}],
-            [[{"id": "contract-2"}]],
+            [[{"current_project_id": "p1", "split_deleted": 0}], [{"id": "contract-2"}]],
             USER,
             "insert into cloud_contract_row_overrides",
         ),
@@ -2223,7 +2223,7 @@ def test_postgres_budget_rename_requires_target_revision_guard_before_connecting
 def test_contract_override_validates_contract_scope_and_persists_forced_empty() -> None:
     populated = _Cursor(
         fetchones=[{"exists": 1}],
-        fetchalls=[[{"id": "c1"}, {"id": "c2"}]],
+        fetchalls=[[{"current_project_id": "p1", "split_deleted": 0}], [{"id": "c1"}, {"id": "c2"}]],
     )
     body = _body(
         "upsert",
@@ -2234,7 +2234,7 @@ def test_contract_override_validates_contract_scope_and_persists_forced_empty() 
     asyncio.run(apply_typed_mutation(populated, body, USER))
     assert "insert into cloud_contract_row_overrides" in populated.calls[-1][0].lower()
 
-    forced_empty = _Cursor(fetchones=[{"exists": 1}])
+    forced_empty = _Cursor(fetchones=[{"exists": 1}], fetchalls=[[{"current_project_id": "p1", "split_deleted": 0}]])
     asyncio.run(
         apply_typed_mutation(
             forced_empty,
@@ -2243,6 +2243,10 @@ def test_contract_override_validates_contract_scope_and_persists_forced_empty() 
         )
     )
     assert forced_empty.calls[-1][1][2] == "[]"
+    other_project = _Cursor(fetchones=[{"exists": 1}], fetchalls=[[{"current_project_id": "p2", "split_deleted": 0}]])
+    with pytest.raises(MutationRejected, match="different project"):
+        asyncio.run(apply_typed_mutation(other_project, body, USER))
+    assert not any("insert into cloud_contract_row_overrides" in sql for sql, _ in other_project.calls)
 
 
 def test_off_process_cost_upsert_and_delete_stay_project_authorized() -> None:

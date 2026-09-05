@@ -1646,6 +1646,19 @@ async def apply_contract_row_override_mutation(
         raise MutationRejected(400, "invalid_entity_id", "row_id must match entity_id")
     project_id = str(body.payload.get("project_id") or "").strip()
     await _require_project(cur, project_id, user)
+    await cur.execute("""select leaf.recognized_project_id,coalesce(manual.is_deleted,0) as split_deleted,
+        case when coalesce(manual.is_user_modified,0)=1 then manual.recognized_project_id
+             else leaf.recognized_project_id end as current_project_id
+        from business_flow_projection_leaf_rows leaf join source_transactions source
+          on source.org_id=leaf.org_id and source.source_key=leaf.source_key and source.record_key=leaf.record_key
+          and source.is_deleted=0
+        left join split_rows manual on manual.org_id=leaf.org_id and manual.row_id=leaf.row_id
+        where leaf.org_id=%s and leaf.row_id=%s and leaf.is_leaf""", (user.org_id, row_id))
+    leaves = await cur.fetchall()
+    if len(leaves) != 1 or leaves[0]["split_deleted"]:
+        raise MutationRejected(409, "contract_flow_changed", "the flow split is no longer available; refresh before assigning a contract")
+    if leaves[0]["current_project_id"] != project_id:
+        raise MutationRejected(409, "contract_flow_project_changed", "the flow split belongs to a different project")
     raw_contract_ids = body.payload.get("contract_ids")
     if raw_contract_ids is None and _descriptor_field_key(body) == "contract_ids":
         raw_contract_ids = body.payload.get("new_value")
@@ -2218,12 +2231,17 @@ async def apply_contract_ledger_mutation(
         )
         await cur.execute(
             f"""update cloud_contract_ledger_lines set {deleted_sql},updated_at=now(),revision=revision+1
-            where org_id=%s and contract_id=%s""",
-            (ORG_ID, contract_id),
+            where org_id=%s and contract_id=%s and is_deleted<>%s returning id,revision""",
+            (ORG_ID, contract_id, int(target_deleted)),
         )
+        from .contract_edit_history import publish_cascade_line_revisions
+
+        await publish_cascade_line_revisions(cur, await cur.fetchall())
         return
     field_key = _descriptor_field_key(body)
     if existing and field_key:
+        if existing.get("is_deleted"):
+            raise MutationRejected(404, "entity_not_found", "contract row no longer exists")
         field_columns = {
             "contract_no": "contract_no",
             "contract_name": "contract_name",
@@ -2252,7 +2270,7 @@ async def apply_contract_ledger_mutation(
     contract_name = str(body.payload.get("contract_name") or "").strip()
     if not contract_name:
         raise MutationRejected(400, "contract_name_required", "contract name is required")
-    raw = body.payload.get("raw_json")
+    raw = body.payload.get("raw_json", existing.get("raw_json"))
     raw_json = _json_payload_value(raw, default={}) if not isinstance(raw, str) else raw
     await cur.execute(
         """insert into cloud_contract_ledger(
@@ -2324,7 +2342,7 @@ async def apply_contract_ledger_line_mutation(
     project_name = str(body.payload.get("project_name") or "").strip()
     if project_name:
         project_id = await _project_id_for_name(cur, project_name, user)
-    if not is_field_update and project_id != str(contract.get("project_id") or "").strip():
+    if body.operation == "upsert" and not is_field_update and project_id != str(contract.get("project_id") or "").strip():
         raise MutationRejected(400, "project_mismatch", "contract line project differs from parent")
     await _require_project(cur, project_id, user)
     if body.operation in {"delete", "restore"}:
@@ -2365,7 +2383,7 @@ async def apply_contract_ledger_line_mutation(
             (value, ORG_ID, line_id),
         )
         return
-    raw = body.payload.get("raw_json")
+    raw = body.payload.get("raw_json", existing.get("raw_json"))
     raw_json = _json_payload_value(raw, default={}) if not isinstance(raw, str) else raw
     scope_cost_code = _stringify(body.payload.get("scope_cost_code")).strip()
     if scope_cost_code:
@@ -2491,7 +2509,8 @@ async def apply_worker_master_mutation(
         on conflict(id) do update set worker_name=excluded.worker_name,
             labor_trade=excluded.labor_trade,day_rate=excluded.day_rate,
             hour_rate=excluded.hour_rate,scope_cost_code=excluded.scope_cost_code,
-            raw_json=case when %s then cloud_worker_master.raw_json else excluded.raw_json end,
+            raw_json=case when %s then cloud_worker_master.raw_json else
+                (coalesce(nullif(cloud_worker_master.raw_json,''),'{}')::jsonb || excluded.raw_json::jsonb)::text end,
             updated_at=now(),revision=cloud_worker_master.revision+1,is_deleted=0,deleted_at=null""",
         (
             worker_id,

@@ -569,6 +569,12 @@ def postgres_dsn():
                     is_deleted integer not null default 0, deleted_at text, raw_json text,
                     project_id text, content_hash text
                 );
+                create table cloud_contract_row_overrides(
+                    org_id text not null, row_id text not null, contract_ids_json text,
+                    created_at text, updated_at text, revision integer not null default 1,
+                    is_deleted integer not null default 0, deleted_at text, raw_json text,
+                    primary key(org_id,row_id)
+                );
                 create table cell_state(
                     record_id bigint not null, "column" text not null, value text,
                     source text not null default 'user', updated_at double precision not null,
