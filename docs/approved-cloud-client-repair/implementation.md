@@ -47,6 +47,14 @@ project event. Assignment and flow-level input history after an entirely empty
 projection, structural creation/update history and installed UI acceptance remain
 open; this checkpoint does not close the full history workstream.
 
+Both review axes found the same mixed net-zero boundary: field edits before or
+after delete/restore could hide the structural command from the row summary.
+The batch now preserves structural read commands and bridges the first topology
+boundary once per record, independent of the last field command. Three real
+PostgreSQL cases passed in 18.13 s, covering both mixed orders and the retained
+five-action deletion/restoration cycle. The history result stays unchanged and
+the prior undo/redo remains usable.
+
 ### Record-local structure history guard
 
 Successful insert/delete/restore/full structural writes advance a record-local

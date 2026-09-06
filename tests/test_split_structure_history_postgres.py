@@ -98,3 +98,26 @@ def test_own_field_subtree_delete_and_exact_restore_history_is_continuous(postgr
         await repository._pool.close()
 
     _run_async(_deleted_tree(postgres_dsn, "speed_lark", first_delete="history", scenario=scenario))
+
+
+@pytest.mark.parametrize("field_last", [True, False])
+def test_mixed_net_zero_split_batch_preserves_existing_history(postgres_dsn, field_last):
+    async def scenario(repository, user, edit, state):
+        await edit("split_amount", "150", 1)
+        history = await repository.edit_history(user=user)
+        changes = [("update", 151), ("delete", None), ("restore", None), ("update", 150)] if field_last else [
+            ("update", 151), ("update", 150), ("delete", None), ("restore", None)]
+        batch = MutationBatchRequest(idempotency_key=uuid.uuid4().hex, commands=[MutationDryRunRequest(
+            operation=operation, entity_type="split_row", entity_id="history-split-0", expected_revision=2,
+            client_mutation_id=uuid.uuid4().hex,
+            payload={"field_key": "split_amount", "new_value": value} if value is not None else {})
+            for operation, value in changes])
+        result = await repository.commit_mutation_batch(batch, user=user, operation_id="mixed-net-zero", diagnostics_id="test")
+        assert result["history"] == history
+        undone = await _move(repository, user, direction="undo", target=history["undo"][-1]["action_id"], revision=history["revision"])
+        assert (await state())[0]["split_amount"] == 100
+        await _move(repository, user, direction="redo", target=undone["history"]["redo"][-1]["action_id"], revision=undone["history"]["revision"])
+        assert (await state())[0]["split_amount"] == 150
+        await repository._pool.close()
+
+    _run_async(_split_history(postgres_dsn, scenario=scenario))

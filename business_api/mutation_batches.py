@@ -46,8 +46,9 @@ def net_effects(actions):
             key = json.dumps([target["table"], target["keys"]], sort_keys=True)
             row = rows.setdefault(key, {"before": {}, "after": {}, "revision": effect["before_revision"],
                                         "absent": effect["before"] is None, "command": action["commands"][0],
-                                        "before_versions": effect.get("before_versions", []), "target": target,
-                                        "before_related": effect.get("before_related", [])})
+                                        "before_versions": effect.get("before_versions", []), "target": target})
+            if target.get("split_structure"):
+                row.setdefault("structure_command", action["commands"][0])
             for field in target["fields"]:
                 row["before"].setdefault(field, (effect["before"] or {}).get(field))
                 row["after"][field] = (effect["after"] or {}).get(field)
@@ -117,18 +118,20 @@ async def commit_batch(repository, body, *, user, operation_id, diagnostics_id):
             else:
                 from .budget_edit_history import rebase_budget_relations
                 from .budget_selection_history import rebase_selection_versions
+                from .contract_edit_history import rebase_assignment_split_guard
                 from .custom_column_history import rebase_column_relations
                 from .models import MutationDryRunRequest
                 from .off_process_edit_history import rebase_off_process_relations
-                from .split_structure_history import rebase_structure_relations, structure_target
+                from .split_structure_history import rebase_structure_relations
 
                 structural_reads = {}
                 for row in touched:
                     command = MutationDryRunRequest.model_validate(row["command"])
-                    if structure_target(command):
-                        key = (command.entity_id, command.operation)
+                    if row.get("structure_command"):
+                        structural_command = MutationDryRunRequest.model_validate(row["structure_command"])
+                        key = (structural_command.entity_id, structural_command.operation)
                         if key not in structural_reads:
-                            structural_reads[key] = await read_effects(cur, command, user)
+                            structural_reads[key] = await read_effects(cur, structural_command, user)
                         matching = [current for current in structural_reads[key]
                                     if (current["target"]["table"], current["target"]["keys"])
                                     == (row["target"]["table"], row["target"]["keys"])]
@@ -138,8 +141,9 @@ async def commit_batch(repository, body, *, user, operation_id, diagnostics_id):
                         history.rebase_guard(target=current["target"], previous_revision=row["revision"],
                                              revision=current["revision"], state=current["state"],
                                              row_state=current["row_state"], related=None)
-                        rebase_structure_relations(history, [{"target": row["target"], "before_related": row["before_related"]}],
-                                                   matching, side="before")
+                        if current["target"]["table"] == "split_rows":
+                            await rebase_assignment_split_guard(cur, history, row_id=current["target"]["keys"]["row_id"],
+                                previous_revision=row["revision"], desired=row["before"], user=user)
                         continue
                     current_rows = await read_effects(cur, command, user)
                     related_cost = command.entity_type in {"off_process_cost", "off_process_payment"}
@@ -149,7 +153,11 @@ async def commit_batch(repository, body, *, user, operation_id, diagnostics_id):
                         history.rebase_guard(target=current["target"], previous_revision=row["revision"],
                                              revision=current["revision"], state=current["state"],
                                              row_state=current["row_state"],
-                                             related=None if related_cost or related_column or related_budget else current["related"])
+                                             related=None if related_cost or related_column or related_budget
+                                             or command.entity_type in {"split_row", "contract_row_override"} else current["related"])
+                        if current["target"]["table"] == "split_rows":
+                            await rebase_assignment_split_guard(cur, history, row_id=current["target"]["keys"]["row_id"],
+                                previous_revision=row["revision"], desired=row["before"], user=user)
                     if related_cost or related_column or related_budget:
                         boundaries = [{"target": current["target"], "before_revision": row["revision"],
                                        "before": None if row["absent"] else row["before"],
@@ -161,6 +169,22 @@ async def commit_batch(repository, body, *, user, operation_id, diagnostics_id):
                     if related_budget:
                         rebase_budget_relations(history, command, boundaries, current_rows, side="before")
                         await rebase_selection_versions(cur, history, command, boundaries, current_rows, side="before", user=user)
+                # A record may have several structural roots and field edits in
+                # any order. Its first structural boundary is the batch's
+                # original topology; intermediate subtree boundaries are not.
+                bridged_records = set()
+                for action in actions:
+                    for effect in action["effects"]:
+                        target = effect["target"]
+                        if not target.get("split_structure") or target.get("split_descendant"):
+                            continue
+                        record_id = effect["before_related"][0]["split_structure"]["record_id"]
+                        if record_id in bridged_records:
+                            continue
+                        command = MutationDryRunRequest.model_validate(action["commands"][0])
+                        current = structural_reads[(command.entity_id, command.operation)][0]
+                        rebase_structure_relations(history, [effect], [current], side="before")
+                        bridged_records.add(record_id)
             await save_history(cur, user, history)
             if changed:
                 await publish_history_revision(cur, user, history, operation_id=operation_id,
