@@ -63,6 +63,47 @@ def test_profile_equal_numeric_save_preserves_redo(postgres_dsn):
     _run_async(_profile_noop(postgres_dsn))
 
 
+def test_initial_empty_profile_and_cell_saves_do_not_clear_redo_or_revive_old_inputs(postgres_dsn):
+    _run_async(_empty_inputs(postgres_dsn))
+
+
+async def _empty_inputs(dsn):
+    repository = PostgresBusinessRepository(dsn)
+    user = UserContext(user_id="alice", role="super_admin", project_ids=["project-1"])
+    await _column(repository, user)
+    await _cell(repository, user, "25", metrics=True)
+    history = await repository.edit_history(user=user)
+    await _move(repository, user, direction="undo", target=history["undo"][0]["action_id"],
+                revision=history["revision"])
+    history = await repository.edit_history(user=user)
+    await _commit(repository, user, "project_profile", "project-1",
+                  payload={"field_key": "plot_area", "new_value": None})
+    await _cell(repository, user, "")
+    assert await repository.edit_history(user=user) == history
+    profile = (await _state(repository, "cloud_project_profile"))[0]
+    cell = (await _state(repository, "cloud_custom_cell_values", "view_key='project_info'"))[0]
+    assert profile["revision"] == 1 and profile["is_deleted"] == 1
+    assert cell["revision"] == 1 and cell["is_deleted"] == 1
+    await _move(repository, user, direction="redo", target=history["redo"][0]["action_id"],
+                revision=history["revision"])
+    await _commit(repository, user, "project_profile", "project-1", revision=profile["revision"],
+                  payload={"field_key": "plot_area", "new_value": 100})
+    history = await repository.edit_history(user=user)
+    await _move(repository, user, direction="undo", target=history["undo"][0]["action_id"],
+                revision=history["revision"])
+    history = await repository.edit_history(user=user)
+    profile = (await _state(repository, "cloud_project_profile"))[0]
+    await _commit(repository, user, "project_profile", "project-1", revision=profile["revision"],
+                  payload={"field_key": "cost_owner", "new_value": ""})
+    assert await repository.edit_history(user=user) == history
+    profile = (await _state(repository, "cloud_project_profile"))[0]
+    await _commit(repository, user, "project_profile", "project-1", revision=profile["revision"],
+                  payload={"field_key": "cost_owner", "new_value": "Alice"})
+    profile = (await _state(repository, "cloud_project_profile"))[0]
+    assert profile["cost_owner"] == "Alice" and profile["plot_area"] is None and not profile["is_deleted"]
+    assert not (await repository.edit_history(user=user))["redo"]
+
+
 async def _profile_noop(dsn):
     repository = PostgresBusinessRepository(dsn)
     user = UserContext(user_id="alice", role="editor", project_ids=["project-1"])

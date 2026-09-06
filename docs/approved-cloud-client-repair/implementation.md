@@ -51,6 +51,14 @@ project-profile roundtrip/cross-project checks and 17 typed schema compatibility
 checks passed. Structural split, budget and custom-column history, native UI and
 published cross-client convergence remain separate open work.
 
+Checkpoint review found that the first empty save could create a false edit and
+clear redo. Empty writes to absent/undone profile and custom-cell inputs now
+retain an OCC tombstone without adding history. Starting a new profile edit after
+undo clears the inactive retained inputs before setting the new field, so an old
+undone area cannot reappear when entering a cost owner. Three real PostgreSQL
+checks passed (14.63 s), covering the reproduced empty-write/new-edit path and
+retained repeated profile/custom-cell cycles; 17 schema checks passed again.
+
 ### Personal history for created costs and payment children
 
 Full manual off-process cost creation/update and payment creation/update/delete/

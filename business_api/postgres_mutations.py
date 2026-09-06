@@ -545,8 +545,22 @@ async def apply_project_profile_mutation(
     value: Any = body.payload.get("new_value")
     if field_key == "area_type":
         value = _normalize_area_type(value)
+    unset = value is None or value == ""
+    deleted = "1" if unset else "0"
+    cleared = ",".join(
+        f"{field}=case when cloud_project_profile.is_deleted=1 then null else cloud_project_profile.{field} end"
+        for field in sorted(PROJECT_PROFILE_FIELDS - {field_key})
+    )
+    # A retained history tombstone has no active profile inputs. Starting a new
+    # edit must not resurrect fields from the undone creation. An initial empty
+    # save retains only an OCC tombstone and is not a user-visible edit.
     await cur.execute(
-        f"insert into cloud_project_profile(org_id, project_id, {field_key}, created_at, updated_at, revision, is_deleted, deleted_at) values (%s, %s, %s, now(), now(), 1, 0, null) on conflict(org_id, project_id) do update set {field_key}=excluded.{field_key}, updated_at=excluded.updated_at, revision=cloud_project_profile.revision+1, is_deleted=0, deleted_at=null",
+        f"""insert into cloud_project_profile(org_id,project_id,{field_key},created_at,updated_at,revision,is_deleted,deleted_at)
+        values(%s,%s,%s,now(),now(),1,{deleted},case when {deleted}=1 then now() else null end)
+        on conflict(org_id,project_id) do update set {field_key}=excluded.{field_key},{cleared},
+        updated_at=excluded.updated_at,revision=cloud_project_profile.revision+1,
+        is_deleted=case when cloud_project_profile.is_deleted=1 then {deleted} else 0 end,
+        deleted_at=case when cloud_project_profile.is_deleted=1 and {deleted}=1 then now() else null end""",
         (ORG_ID, project_id, value),
     )
 
@@ -944,17 +958,18 @@ async def apply_custom_cell_mutation(cur, body: MutationDryRunRequest, user: Use
         "value": _stringify(body.payload.get("new_value")),
         "source_window": str(body.payload.get("source_window") or view_key).strip(),
     }
+    deleted = "1" if metadata["value"] == "" else "0"
     await cur.execute(
-        """insert into cloud_custom_cell_values(
+        f"""insert into cloud_custom_cell_values(
             org_id, view_key, row_key, column_key, value, created_at, updated_at,
             revision, is_deleted, deleted_at, raw_json
-        ) values (%s,%s,%s,%s,%s,now(),now(),1,0,null,%s)
+        ) values (%s,%s,%s,%s,%s,now(),now(),1,{deleted},case when {deleted}=1 then now() else null end,%s)
         on conflict(org_id,view_key,row_key,column_key) do update set
             value=excluded.value,
             revision=cloud_custom_cell_values.revision+1,
             updated_at=now(),
-            is_deleted=0,
-            deleted_at=null,
+            is_deleted=case when cloud_custom_cell_values.is_deleted=1 then {deleted} else 0 end,
+            deleted_at=case when cloud_custom_cell_values.is_deleted=1 and {deleted}=1 then now() else null end,
             raw_json=excluded.raw_json""",
         (
             ORG_ID,

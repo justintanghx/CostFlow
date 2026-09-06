@@ -135,6 +135,8 @@ async def read_effects(cur, body, user, *, lock=False, before_forward=False):
             if row:
                 row[name] = raw.get(name, "")
         state = _json_value({key: row.get(key) for key in target["fields"]}) if row else None
+        if target["table"] in {"cloud_project_profile", "cloud_custom_cell_values"} and row.get("is_deleted"):
+            state = None
         if not row and target["table"] == "split_rows" and before_forward:
             state = _json_value(await automatic_input(cur, body, user))
         if target["table"] == "split_rows" and state is not None:
