@@ -397,8 +397,6 @@ def normalize_runtime_snapshot(
             allow_external_parents=(clean_view == "flow" and bool(native.get("page_cursor"))),
         )
     )
-    pref = dict(preferences or {})
-    pref_payload = _json_object(pref.get("preferences") or pref.get("preferences_json"))
     presentation = _presentation(
         clean_view,
         native,
@@ -433,12 +431,6 @@ def normalize_runtime_snapshot(
         total_count=total_count,
         missing_requirements=missing_requirements,
     )
-    preference_envelope = {
-        "view_key": clean_view,
-        "preferences": pref_payload,
-        "revision": _int(pref.get("revision")),
-    }
-    preference_envelope["content_hash"] = canonical_preferences_hash(preference_envelope)
     normalized = {
         "schema_version": SCHEMA_VERSION,
         "view_key": clean_view,
@@ -455,7 +447,7 @@ def normalize_runtime_snapshot(
         "generated_at": str(native.get("generated_at") or ""),
         "rows": rows,
         "presentation": presentation,
-        "preferences": preference_envelope,
+        "preferences": normalize_runtime_preferences(clean_view, preferences),
     }
     if candidate_sources:
         normalized["candidate_sources"] = {
@@ -484,6 +476,18 @@ def normalize_runtime_snapshot(
             ),
         }
     return normalized
+
+
+def normalize_runtime_preferences(view_key: str, preferences: Mapping[str, Any] | None) -> dict[str, Any]:
+    """Account preferences are a small overlay, independent of shared rows."""
+    pref = dict(preferences or {})
+    envelope = {
+        "view_key": canonical_view_key(view_key),
+        "preferences": _json_object(pref.get("preferences") or pref.get("preferences_json")),
+        "revision": _int(pref.get("revision")),
+    }
+    envelope["content_hash"] = canonical_preferences_hash(envelope)
+    return envelope
 
 
 def _runtime_project_row_counts(

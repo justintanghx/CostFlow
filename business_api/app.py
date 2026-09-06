@@ -117,6 +117,7 @@ from .runtime_snapshots import (
     attach_financial_contract,
     canonical_view_key,
     merge_runtime_pages,
+    normalize_runtime_preferences,
     normalize_runtime_snapshot,
 )
 from .scope_status_summary import build_scope_status_summary
@@ -1505,18 +1506,18 @@ async def _runtime_materialized_snapshot(
     source_keys: tuple[str, ...] = (),
     project_ids: tuple[str, ...] = (),
     presentation_contract_version: str = PRESENTATION_CONTRACT_VERSION,
+    include_preferences: bool = True,
 ) -> tuple[dict[str, Any], str, str, str]:
     """Reuse one exact-hash snapshot while its durable event cursor is unchanged."""
 
     clean_view = canonical_view_key(view_key)
     preference_reader = getattr(provider, "user_column_preferences", None)
-    if callable(preference_reader):
+    if include_preferences and callable(preference_reader):
         preferences = await run_in_threadpool(
             lambda: preference_reader(user_id=user.user_id, view_key=clean_view)
         )
     else:
         preferences = {}
-    preference_hash = canonical_content_hash(preferences)
     permission_identity = (
         (user.user_id, user.role, tuple(user.project_ids))
         if clean_view in {"permissions", "permission_self"}
@@ -1533,7 +1534,6 @@ async def _runtime_materialized_snapshot(
         project_ids,
         event_scope_keys,
         int(event_sequence),
-        preference_hash,
         presentation_contract_version,
     )
     async def materialize():
@@ -1546,7 +1546,7 @@ async def _runtime_materialized_snapshot(
             limit=limit,
             source_keys=source_keys,
             project_ids=project_ids,
-            preferences=preferences,
+            preferences={},
             event_sequence=event_sequence,
             presentation_contract_version=presentation_contract_version,
         )
@@ -1560,7 +1560,12 @@ async def _runtime_materialized_snapshot(
         materialized = (payload, content_hash, revision, generated_at)
         return materialized
 
-    return await cache.get_or_load(cache_key, materialize)
+    payload, content_hash, revision, generated_at = await cache.get_or_load(cache_key, materialize)
+    if include_preferences:
+        # Hashing already excludes preferences. Keep the large immutable row set
+        # shared and attach only this request's own small preference envelope.
+        payload = {**payload, "preferences": normalize_runtime_preferences(clean_view, preferences)}
+    return payload, content_hash, revision, generated_at
 
 
 def _requested_presentation_contract_version(request: Request) -> str:
@@ -2277,6 +2282,7 @@ def create_app(
                 source_keys=tuple(source_keys),
                 project_ids=tuple(project_ids),
                 presentation_contract_version=presentation_contract_version,
+                include_preferences=False,
             )
         except (ReadModelUnavailable, InvalidReadModelCursor) as exc:
             raise HTTPException(

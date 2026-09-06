@@ -1,5 +1,6 @@
 """Source refreshes preserve unchanged rows, generations and personal edits."""
 
+import asyncio
 import uuid
 
 import pytest
@@ -23,7 +24,8 @@ async def _refresh(dsn, source_key):
     repository = PostgresBusinessRepository(dsn)
     user = UserContext(user_id="alice", role="super_admin")
     rows = [{"record_key": f"{source_key}:request:{key}", "request_no": f"20260906{index:02}",
-             "amount": str(10 * index), "payee": "Acme", "status": "Approved", "flow_type": "Payment",
+             "amount": str(10 * index), "flow_split_amount": str(10 * index), "payee": "Acme", "status": "Approved",
+             "flow_type": "Speed Lark" if source_key == "speed_lark" else "Payment - Project Expense (Hard Cost)",
              "desc_project": "16970 Cypress Way", "desc_cost_code": "01-01-0010",
              "sw_project_addr": "16970 Cypress Way", "sw_cost_code": "01-01-0010",
              "source_artifact_path": "first.xlsx", "imported_at": 1, "updated_at": 1}
@@ -37,9 +39,20 @@ async def _refresh(dsn, source_key):
     async def read(sql, params=()):
         async with repository._pool.connection() as conn:
             return [dict(row) for row in await (await conn.execute(sql, params)).fetchall()]
-    async def finish():
+    async def finish(expected_cost):
         result = await repository.run_queued_compute_jobs(max_jobs=5)
         assert result.attempted == 5 and result.completed == 5, result.model_dump()
+        def verify_readback():
+            from business_api.postgres_read_models import PostgresReadModelProvider
+            provider = PostgresReadModelProvider(dsn)
+            try:
+                coverage = provider.source_projection_coverage()
+                assert coverage["complete"], coverage
+                financial = provider.financial_summary(project_ids=("project-1",), scope_key="project-1")
+                assert financial["metrics"]["dynamic_cost"] == expected_cost
+            finally:
+                provider.close()
+        await asyncio.to_thread(verify_readback)
     try:
         async with repository._pool.connection() as conn:
             await conn.execute("update cloud_project_master set project_name='16970 Cypress Way' where project_id='project-1'")
@@ -48,7 +61,7 @@ async def _refresh(dsn, source_key):
             await conn.execute("insert into business_contract_rollup_outputs(output_revision,job_id,job_type,row_count) "
                                "values(1,'contracts','recalculate_contract_rollups',0)")
         first, _ = await commit(rows, 0)
-        await finish()
+        await finish(60)
         original = await read("select * from source_transactions order by record_key")
         original_leaves = await read("select * from business_flow_projection_leaf_rows order by record_key,row_id")
         manifest = await read("select * from business_source_snapshot_manifests")
@@ -76,11 +89,11 @@ async def _refresh(dsn, source_key):
         partial, _ = await commit([same[0]], second.revision, mode="incremental")
         assert not partial.business_changed and not partial.queued_jobs
         # Change A, remove C, preserve B and its published leaf byte for byte.
-        changed, _ = await commit([{**rows[0], "amount": "15"}, rows[1]], partial.revision)
+        changed, _ = await commit([{**rows[0], "amount": "15", "flow_split_amount": "15"}, rows[1]], partial.revision)
         assert changed.business_changed and changed.revision == 2
         expected_scope = [{"source_key": source_key, "record_key": rows[index]["record_key"]} for index in (0, 2)]
         assert all(job.request_scope["source_records"] == expected_scope for job in changed.queued_jobs if job.job_type != "rebuild_vendor_resolution")
-        await finish()
+        await finish(35)
         stored = {row["record_key"]: row for row in await read("select * from source_transactions")}
         assert stored[rows[1]["record_key"]] == original[1]
         assert stored[rows[0]["record_key"]]["amount"] == "15"
@@ -91,7 +104,7 @@ async def _refresh(dsn, source_key):
         # Reappearing source identities must be restored and recalculated.
         restored, _ = await commit([rows[2]], changed.revision, mode="incremental")
         assert restored.business_changed and restored.revision == 3
-        await finish()
+        await finish(65)
         assert (await read("select is_deleted from source_transactions where record_key=%s", (rows[2]["record_key"],)))[0]["is_deleted"] == 0
     finally:
         await repository._pool.close()

@@ -563,6 +563,31 @@ def test_runtime_snapshot_materialization_is_reused_for_the_same_durable_cursor(
     assert manifest.json()["content_hash"] == snapshot.json()["content_hash"]
 
 
+def test_runtime_api_manifest_shares_data_and_snapshot_attaches_only_own_preferences():
+    class Auth(_Auth):
+        async def user_from_bearer(self, token):
+            return UserContext(user_id=token, role="editor", project_ids=["p1"])
+    class Provider(_Provider):
+        flow_calls = 0
+        preference_calls = 0
+        def flow_projection(self, **kwargs):
+            self.flow_calls += 1
+            return super().flow_projection(**kwargs)
+        def user_column_preferences(self, *, user_id, view_key):
+            self.preference_calls += 1
+            return {"preferences": {"width": 150 if user_id == "alice" else 220}, "revision": 1}
+    provider = Provider()
+    client = _client(InMemoryChangeEventStore([_event()]), provider=provider, auth_backend=Auth())
+    params = {"scope_key": "p1", "view_key": "flow"}
+    manifest = client.get("/runtime/snapshots/manifest", params=params, headers={**_headers(), "Authorization": "Bearer alice"})
+    assert manifest.status_code == 200 and provider.preference_calls == 0
+    responses = [client.get("/runtime/snapshots", params=params, headers={**_headers(), "Authorization": f"Bearer {user}"}) for user in ("alice", "bob")]
+    assert all(response.status_code == 200 for response in responses)
+    assert [response.json()["payload"]["preferences"]["preferences"]["width"] for response in responses] == [150, 220]
+    assert all(response.json()["content_hash"] == manifest.json()["content_hash"] for response in responses)
+    assert provider.flow_calls == 1 and provider.preference_calls == 2
+
+
 def test_flow_snapshot_retries_startup_warm_after_projection_becomes_ready() -> None:
     class RecoveringWarmProvider(_Provider):
         def __init__(self) -> None:

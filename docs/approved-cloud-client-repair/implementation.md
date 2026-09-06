@@ -26,6 +26,19 @@ The primary checkout and its untracked files remain untouched.
 - [ ] F: focused real integration terminals, documentation regeneration once,
   retained final candidate gate, review, commit/push and release handoff.
 
+### Shared business snapshots with personal display preferences
+
+Column widths and other user display preferences no longer form part of the
+large runtime cache key. Requests share one immutable business payload and attach
+only their own small, independently hashed preference envelope. Manifest reads
+do not query personal preferences. Business hashes already exclude preferences;
+permission-dependent views still partition their business data by user identity.
+
+Focused cache and API checks passed: concurrent Alice/Bob reads build once,
+preserve different column widths and preference revisions, and keep the same
+business hash. A later width change does not rebuild or alter the other user's
+settings. The HTTP manifest reads no preferences and matches both snapshots.
+
 ### Unchanged Lark refresh and changed-record imports
 
 Speed Lark and Payment Lark compare normalized source values in batches of 512
@@ -48,7 +61,11 @@ retain the visible grid instead of restarting projection polling or a full reloa
 Evidence: two real PostgreSQL source lifecycles passed through all five production
 worker stages for initial, changed/deleted and restored inputs. They verify
 metadata-only no-op/partial refresh, exact replay, OCC, and unchanged source/leaf
-preservation. Four retained PostgreSQL import/Ramp cases passed. Twenty-four
+preservation. Additional authoritative readback proves complete source coverage
+and dynamic cost 60, then 35 after change/deletion, then 65 after restoration for
+each source. Test inputs use the actual allowed Speed Lark and hard-cost Payment
+types; the generic Payment type correctly remains excluded. Four retained
+PostgreSQL import/Ramp cases passed. Twenty-four
 desktop adapter and Qt checks passed, including actual manual and collected-file
 confirmation without a view reload. This remains a local development checkpoint;
 real remote browser collection and final candidate validation remain open.
