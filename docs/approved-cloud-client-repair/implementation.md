@@ -11,6 +11,33 @@ Baseline: GitHub main `1b498dbb310ecc818bdbdd70b7f85edab18bdd16`, tree
 `C:/Users/thuai/.codex/worktrees/20260905-cloud-client-repair/CostFlow`.
 The primary checkout and its untracked files remain untouched.
 
+## Verified candidate closure
+
+The 18-item source candidate is frozen and pushed on `codex/cloud-client-repair`
+at `8f9774a54f2f06986e4058ccc2c6f91962d6a3ad`, tree
+`aa88d5fd37e69be130779aa3f9a6145e63cfa5c8`. Its complete quality gate passed
+with exit 0: 6,261 passing JUnit cases, one retained opt-in skip, zero failures
+or errors. Qt isolation recorded 677 passes; real local PostgreSQL recorded
+189 passes. Compile, maintained/touched-source Ruff and generated docs passed.
+The receipt is
+`C:/Users/thuai/.costflow-release/cloud-client-repair-20260906-gate-8f9774a5/quality-gate.json`.
+Source and gate identities were read back with a clean tracked worktree and
+matching remote branch. Historical format/lint debt remains advisory.
+
+This closes source-candidate verification. Signed installation, actual
+independent desktops/browser downloads, 4 GiB production-equivalent load and
+data-bearing production-version migration/rollback remain release acceptance
+boundaries, with no candidate deployment or production migration claimed.
+The four separately authorized log-reader cancellations are already recorded.
+The checklists and earlier pending statements below are historical checkpoints,
+not a replacement for this final candidate receipt.
+
+The user then approved a separate follow-up batch of nine requirements,
+recorded in [the supplier unification plan](../supplier-unification/plan.md).
+That work continues from this candidate on `codex/supplier-unification`, keeping
+the validated branch unchanged. Its future changes are not covered by the
+8f9774a5 quality receipt.
+
 ## Implementation progress
 
 - [ ] A: coalesce concurrent reads, bound memory and construction, lightweight
