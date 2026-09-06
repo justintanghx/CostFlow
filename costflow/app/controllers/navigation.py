@@ -15,6 +15,7 @@ from __future__ import annotations
 # 视角 → (内容页眉标题, 副标题)。premium 卡片式数据区的页眉文案。
 _VIEW_HEADER = {
     "cost_summary": ("成本汇总", "所有项目成本汇总"),
+    "cost_summary_detail": ("成本汇总明细", "项目一级科目成本比较"),
     "project_info": ("项目信息", "项目资料和面积信息"),
     "project_budget": ("项目预算", "各项目预算工作簿"),
     "cost_code": ("科目视角", "按 Cost Code 的动态成本"),

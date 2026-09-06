@@ -29,6 +29,7 @@ from costflow.services.i18n import t as _ui_t
 
 class ViewMode(str, Enum):
     COST_SUMMARY = "cost_summary"  # 跨项目成本汇总视角
+    COST_SUMMARY_DETAIL = "cost_summary_detail"
     PROJECT_INFO = "project_info"  # 项目信息表
     COST_CODE = "cost_code"  # 动态成本科目视角
     FLOW = "flow"  # 流程视角 (Phase 2.1) — flat single-group columns
@@ -208,6 +209,7 @@ def group_title(group_id: str, default: str) -> str:
 # ---------------------------------------------------------------------------
 
 GROUPS: List[GridGroup] = [
+    GridGroup("cost_summary_detail", "成本汇总明细", visible_modes={ViewMode.COST_SUMMARY_DETAIL}),
     # ----- 科目视角专属（最左两栏）-----
     GridGroup(
         G_COST_CODE, "科目代码栏", visible_modes={ViewMode.COST_CODE}, bg="#E8ECEF", fg="#263238"
@@ -2080,6 +2082,19 @@ COLUMNS: List[GridColumn] = [
     ),
 ]
 
+
+for _key, _label, _width in (
+    ("csd_sequence", "序号", 60), ("csd_code", "一级科目代码", 160),
+    ("csd_budget", "预算金额", 130), ("csd_cost", "成本", 130),
+    ("csd_difference", "差异金额", 130), ("csd_rate", "差异率", 100),
+    ("csd_building_budget", "预算建面指标", 130), ("csd_building_cost", "成本建面指标", 130),
+    ("csd_building_difference", "建面指标差异", 130), ("csd_living_budget", "预算生活面积指标", 140),
+    ("csd_living_cost", "成本生活面积指标", 140), ("csd_living_difference", "生活面积指标差异", 140),
+):
+    COLUMNS.append(GridColumn(_key, _label, "cost_summary_detail", width=_width,
+        visible_modes={ViewMode.COST_SUMMARY_DETAIL}, align="left" if _key == "csd_code" else "right",
+        is_amount=_key not in {"csd_code", "csd_sequence", "csd_rate"}, is_percent=_key == "csd_rate",
+        no_footer_sum=_key.startswith(("csd_building_", "csd_living_"))))
 
 COLUMN_BY_KEY = {c.key: c for c in COLUMNS}
 GROUP_BY_ID = {g.group_id: g for g in GROUPS}

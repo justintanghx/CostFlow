@@ -16,6 +16,7 @@ VIEW_NAMES: dict[str, dict[str, str]] = {
     },
     "view.data": {"zh": "数据", "en": "Data"},
     "view.cost_summary": {"zh": "成本汇总", "en": "Cost Summary"},
+    "view.cost_summary_detail": {"zh": "成本汇总明细", "en": "Cost Summary Details"},
     "view.project_info": {"zh": "项目信息", "en": "Project Info"},
     "view.project_budget": {"zh": "项目预算", "en": "Project Budget"},
     "view.flow": {"zh": "流程视角", "en": "Workflow"},
@@ -5393,6 +5394,23 @@ FINANCIAL_LEDGER_STRINGS = {
 
 
 SUPPLIER_RECODE_STRINGS = {
+    "summary_detail.unclassified": {"zh": "未归类到一级科目", "en": "Unclassified costs"},
+    "summary_detail.unclassified_note": {"zh": "包含未归入当前科目字典一级科目的金额，并计入合计。", "en": "Includes amounts outside the current level-one cost-code dictionary and keeps them in the total."},
+    "summary_detail.zero_budget": {"zh": "预算为0，无法计算差异率。", "en": "The budget is zero; a variance rate cannot be calculated."},
+    "summary_detail.area_missing": {"zh": "项目面积缺失或不大于0，无法计算面积指标。", "en": "The project area is missing or nonpositive; an area metric cannot be calculated."},
+    "grid.group.cost_summary_detail": {"zh": "成本汇总明细", "en": "Cost Summary Details"},
+    "grid.column.csd_sequence": {"zh": "序号", "en": "No."},
+    "grid.column.csd_code": {"zh": "一级科目代码", "en": "Level-one cost code"},
+    "grid.column.csd_budget": {"zh": "预算金额", "en": "Budget"},
+    "grid.column.csd_cost": {"zh": "成本", "en": "Dynamic cost"},
+    "grid.column.csd_difference": {"zh": "差异金额", "en": "Cost - budget"},
+    "grid.column.csd_rate": {"zh": "差异率", "en": "Variance rate"},
+    "grid.column.csd_building_budget": {"zh": "预算建面指标", "en": "Budget / building area"},
+    "grid.column.csd_building_cost": {"zh": "成本建面指标", "en": "Cost / building area"},
+    "grid.column.csd_building_difference": {"zh": "建面指标差异", "en": "Building metric variance"},
+    "grid.column.csd_living_budget": {"zh": "预算生活面积指标", "en": "Budget / living area"},
+    "grid.column.csd_living_cost": {"zh": "成本生活面积指标", "en": "Cost / living area"},
+    "grid.column.csd_living_difference": {"zh": "生活面积指标差异", "en": "Living metric variance"},
     "supplier_recode.title": {"zh": "按供应商专业识别科目代码", "en": "Assign cost codes by supplier scope"},
     "supplier_recode.capacity": {"zh": "当前选择涉及 {count} 行，超过现有单次编辑上限2000行。请减少勾选范围；本次尚未提交。", "en": "The selection affects {count} rows, exceeding the current 2,000-row edit limit. Select fewer suppliers; nothing was submitted."},
     "supplier_recode.intro": {

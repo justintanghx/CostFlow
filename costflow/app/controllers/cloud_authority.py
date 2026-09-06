@@ -7603,7 +7603,7 @@ def _display_value(
 
     source = source_values or {}
     if value is None:
-        return ""
+        return "—" if field_key.startswith("csd_") else ""
     if field_key in {
         "include_in_dynamic",
         "contract_standalone",
@@ -7738,6 +7738,8 @@ def _display_value(
         if str(value or "").strip() in {"子行", "sub", "sub_row", "yes", "true", "1"}:
             return t("project.row_type.sub")
         return ""
+    if field_key == "csd_code" and source.get("unclassified"):
+        return t("summary_detail.unclassified")
     if (is_amount or is_percent) and not isinstance(value, bool):
         raw_number = "" if value is None else str(value).strip()
         already_percent = raw_number.endswith("%")

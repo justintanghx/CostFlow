@@ -28,6 +28,7 @@ WIDTH = 164  # 逐级变窄: 第一(210) > 第二(186) > 窄菜单(164)
 # (view_mode, label, sub_mode, icon)
 NARROW_VIEWS = (
     ("cost_summary", "成本汇总", "", "summary"),
+    ("cost_summary_detail", "成本汇总明细", "", "summary"),
     ("project_info", "项目信息", "", "project"),
     ("project_budget", "项目预算", "", "budget"),
     ("cost_code", "科目视角", "", "dict"),
@@ -119,6 +120,9 @@ class NarrowViewMenu(QFrame):
         self._scope_value = text
         self._scope_template_key = template_key
         self._render_scope_label()
+        for button, key, _icon in self._rows:
+            if key == "cost_summary_detail:":
+                button.setVisible(template_key is None)
 
     def _render_scope_label(self) -> None:
         if self._scope_template_key:

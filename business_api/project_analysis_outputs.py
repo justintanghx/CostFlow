@@ -11,8 +11,8 @@ from threading import Event
 from .change_events import canonical_content_hash
 from .read_models import InvalidReadModelCursor, ReadModelUnavailable
 
-SCHEMA_VERSION = "project_analysis.v5"
-PROJECT_ANALYSIS_VIEWS = frozenset({"cost_code", "fee_category", "supplier", "payment"})
+SCHEMA_VERSION = "project_analysis.v6"
+PROJECT_ANALYSIS_VIEWS = frozenset({"cost_code", "fee_category", "supplier", "payment", "cost_summary_detail"})
 PAYMENT_VARIANTS = ("month", "week", "half_month", "quarter")
 
 
@@ -21,7 +21,7 @@ def _validated_manifest(value):
         raise ReadModelUnavailable("published project analysis manifest is malformed")
     if canonical_content_hash({key: item for key, item in value.items() if key != "content_hash"}) != value.get("content_hash"):
         raise ReadModelUnavailable("published project analysis manifest hash mismatch")
-    expected = {"cost_code", "fee_category", "supplier", *(f"payment:{item}" for item in PAYMENT_VARIANTS)}
+    expected = {"cost_code", "fee_category", "supplier", "cost_summary_detail", *(f"payment:{item}" for item in PAYMENT_VARIANTS)}
     if set(value["views"]) != expected or any(
         not isinstance(item, dict) or type(item.get("row_count")) is not int or item["row_count"] < 0
         for item in value["views"].values()
@@ -272,6 +272,12 @@ async def publish_project_analysis(cur, *, org_id: str, project_id: str, revisio
     await write("cost_code", "", await _build_with_transaction_reader(cur, lambda _: _build_cost_code_rows(scope)))
     await write("fee_category", "", await _build_with_transaction_reader(cur, lambda _: _build_fee_category_rows(scope)))
     await write("supplier", "", build_subject_supplier_rows(scope, masters))
+    from costflow.services.cost_summary_detail import build_cost_summary_detail
+
+    await cur.execute("select main_living_area,main_garage_area,adu_living_area,adu_garage_area "
+                      "from cloud_project_profile where org_id=%s and project_id=%s and coalesce(is_deleted,0)=0",
+                      (org_id, project_id))
+    await write("cost_summary_detail", "", build_cost_summary_detail(scope, dict(await cur.fetchone() or {})))
     # Reuse the retained payment chronology with the same transaction's Flow
     # leaves and off-process payment children; never add parent cost twice.
     for variant in PAYMENT_VARIANTS:

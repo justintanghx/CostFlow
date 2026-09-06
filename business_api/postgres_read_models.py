@@ -3172,6 +3172,8 @@ class PostgresReadModelProvider:
         max_limit: int = 250, _include_payment_widget: bool = True,
     ) -> dict[str, Any]:
         clean_projects = tuple(sorted({_text(item) for item in project_ids if _text(item)}))
+        if view_key == "cost_summary_detail" and len(clean_projects) != 1:
+            raise ReadModelUnavailable("cost summary detail requires one project")
         if len(clean_projects) == 1 and view_key in PROJECT_ANALYSIS_VIEWS and (view_key != "payment" or not record_keys):
             try:
                 return read_project_analysis_page(

@@ -617,6 +617,7 @@ async def _runtime_complete_snapshot_payload(
     flow_derived_views = {
         "flow",
         "cost_summary",
+        "cost_summary_detail",
         "cost_code",
         "supplier",
         "metrics",
@@ -758,7 +759,7 @@ def _compact_runtime_payload(view_key: str, payload: dict[str, Any]) -> dict[str
             row["values"] = {
                 key: value
                 for key, value in values.items()
-                if (key in COST_CODE_DISPLAY_FIELDS or key in editable)
+                if (key in COST_CODE_DISPLAY_FIELDS or key in editable or key == "vendor_id")
                 and (key in editable or value not in ("", None, [], {}))
             }
             compact_rows.append(row)

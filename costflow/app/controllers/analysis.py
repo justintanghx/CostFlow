@@ -1946,6 +1946,9 @@ class AnalysisMixin(FinancialLedgerMixin, SupplierRecodeMixin):
         if action_id == "view.cost_code" and ViewMode is not None:
             self._v2_on_view_mode_changed(ViewMode.COST_CODE)
             return
+        if action_id == "view.cost_summary_detail" and ViewMode is not None:
+            self._v2_on_view_mode_changed(ViewMode.COST_SUMMARY_DETAIL)
+            return
         if action_id == "view.contract_ledger" and ViewMode is not None:
             self._v2_on_view_mode_changed(ViewMode.CONTRACT_LEDGER)
             return

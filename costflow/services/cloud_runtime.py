@@ -42,6 +42,7 @@ CLOUD_UI_SNAPSHOT_SCHEMA = "cloud_ui_snapshot.v1"
 CLOUD_UI_VIEW_KEYS = frozenset(
     {
         "cost_summary",
+        "cost_summary_detail",
         "project_info",
         "cost_code",
         "flow",

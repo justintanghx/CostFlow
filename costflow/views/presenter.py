@@ -1311,6 +1311,25 @@ def build_footer_row(
         footer.cells[first_key] = _ui_t("status.current_filter_total")
         footer.cell_bold.add(first_key)
         footer.cell_fg[first_key] = ui_colors.FOOTER_FG
+    if view_mode == ViewMode.COST_SUMMARY_DETAIL:
+        from costflow.services.cost_summary_detail import financial_values, number
+
+        areas = {(number(row.raw_cells.get("building_area")), number(row.raw_cells.get("living_area"))) for row in rows}
+        if len(areas) != 1:
+            raise ValueError("cost summary detail rows have inconsistent project areas")
+        values = financial_values(sum(number(row.raw_cells.get("csd_budget")) for row in rows),
+                                  sum(number(row.raw_cells.get("csd_cost")) for row in rows), *next(iter(areas)))
+        footer.raw_cells.update(values)
+        for column in columns:
+            key = column.key
+            if key not in values:
+                continue
+            value = values[key]
+            footer.cells[key] = "—" if value is None else f"{value * 100:.2f}%" if key == "csd_rate" else _ff(value)
+            footer.cell_bold.add(key)
+            if value is None:
+                footer.tooltips[key] = _ui_t("summary_detail.zero_budget" if key == "csd_rate" else "summary_detail.area_missing")
+        return footer
     parent_row_ids: Set[str] = set()
     row_ids = {str(r.row_id or "") for r in rows}
     for row in rows:

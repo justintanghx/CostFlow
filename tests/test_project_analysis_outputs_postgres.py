@@ -311,7 +311,7 @@ async def _publication(dsn):
             await rebuild_project_analysis(cur, {"job_id": uuid.uuid4().hex, "project_ids": ["project-1"]})
             await cur.execute("select manifest from business_project_analysis_heads where project_id='project-1'")
             manifest = (await cur.fetchone())["manifest"]
-    assert set(manifest["views"]) == {"cost_code", "fee_category", "supplier", "payment:month", "payment:week", "payment:half_month", "payment:quarter"}
+    assert set(manifest["views"]) == {"cost_code", "cost_summary_detail", "fee_category", "supplier", "payment:month", "payment:week", "payment:half_month", "payment:quarter"}
     supplier = await asyncio.to_thread(_read, dsn, view_key="supplier", limit=1)
     first = supplier
     rows = []
@@ -435,6 +435,37 @@ async def _foreign_ledger_change(dsn):
 
 def test_vendor_master_change_reaches_published_project_through_real_worker(postgres_dsn):
     _run_async(_vendor_worker(postgres_dsn))
+
+
+def test_summary_detail_republishes_area_with_subject_revision(postgres_dsn):
+    _run_async(_summary_detail_area(postgres_dsn))
+
+
+async def _summary_detail_area(dsn):
+    from business_api.models import UserContext
+    from tests.test_master_edit_history_postgres import _commit
+
+    repository = PostgresBusinessRepository(dsn)
+    await _seed(repository)
+    async with repository._pool.connection() as conn:
+        async with conn.cursor() as cur:
+            await rebuild_project_analysis(cur, {"job_id": uuid.uuid4().hex, "project_ids": ["project-1"]})
+    before = await asyncio.to_thread(_read, dsn, view_key="cost_summary_detail")
+    assert before["rows"][0]["values"]["csd_cost"] == 120
+    assert before["rows"][0]["values"]["csd_living_cost"] is None
+    result = await _commit(repository, UserContext(user_id="alice", role="super_admin"), "project_profile", "project-1",
+                           payload={"field_key": "main_living_area", "new_value": 100})
+    assert result.queued_jobs
+    terminal = await repository.run_queued_compute_jobs(max_jobs=10)
+    assert terminal.items and all(item.status == "succeeded" for item in terminal.items), terminal.model_dump()
+    after = await asyncio.to_thread(_read, dsn, view_key="cost_summary_detail")
+    assert after["projection_revision"] != before["projection_revision"]
+    subject = await asyncio.to_thread(_read, dsn, view_key="cost_code")
+    assert after["projection_revision"] == subject["projection_revision"]
+    assert after["rows"][0]["values"]["csd_cost"] == 120
+    assert after["rows"][0]["values"]["csd_living_cost"] == 1.2
+    assert after["rows"][0]["values"]["csd_building_cost"] == 1.2
+    await repository._pool.close()
 
 
 async def _vendor_worker(dsn):

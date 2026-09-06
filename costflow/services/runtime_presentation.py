@@ -385,6 +385,12 @@ VIEW_PRESENTATION_CONTRACTS = MappingProxyType(
         contract.view_key: contract
         for contract in (
             ViewPresentationContract(
+                "cost_summary_detail", "project_only",
+                ("csd_sequence", "csd_code", "csd_budget", "csd_cost", "csd_difference", "csd_rate",
+                 "csd_building_budget", "csd_building_cost", "csd_building_difference",
+                 "csd_living_budget", "csd_living_cost", "csd_living_difference"),
+            ),
+            ViewPresentationContract(
                 "cost_summary",
                 "project_or_org",
                 _COST_SUMMARY_FIELDS,
@@ -682,6 +688,8 @@ def missing_presentation_requirements(
         missing.add("source.incomplete")
     expected_projects = _expected_project_ids(native)
     actual_projects = _row_project_ids(view_key, rows)
+    if contract.scope_kind == "project_only" and len(expected_projects) != 1:
+        missing.add("scope.single_project_required")
     if contract.scope_kind == "project_or_org" and not (
         "project_ids" in native or str(native.get("project_id") or "").strip()
     ):
@@ -1420,6 +1428,14 @@ def _runtime_style_defaults(
             backgrounds.setdefault("op_cost_code", ui_colors.RECOGNITION_UNMATCHED)
             tip("op_cost_code", "grid.tooltip.cost_code.unmatched")
 
+    elif view_key == "cost_summary_detail":
+        for field in ("csd_rate", "csd_building_budget", "csd_building_cost", "csd_building_difference",
+                      "csd_living_budget", "csd_living_cost", "csd_living_difference"):
+            if value(field) is None:
+                tip(field, "summary_detail.zero_budget" if field == "csd_rate" else "summary_detail.area_missing")
+        if value("unclassified"):
+            backgrounds.setdefault("csd_code", ui_colors.RECOGNITION_UNMATCHED)
+            tip("csd_code", "summary_detail.unclassified_note")
     elif view_key == "cost_summary":
         if not clean_background:
             clean_background = (

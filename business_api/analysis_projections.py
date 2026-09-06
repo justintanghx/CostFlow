@@ -32,7 +32,7 @@ from .cache_memory import retained_payload_bytes
 from .canonical_cost_facts import canonical_flow_cost_facts_cte
 from .read_models import InvalidReadModelCursor, ReadModelUnavailable
 
-ANALYSIS_VIEW_KEYS = frozenset({"cost_code", "fee_category", "metrics", "supplier", "payment"})
+ANALYSIS_VIEW_KEYS = frozenset({"cost_code", "fee_category", "metrics", "supplier", "payment", "cost_summary_detail"})
 SCHEMA_VERSION = "analysis_projection.v2"
 _ANALYSIS_INPUT_ROW_LIMIT = 100_000
 _SUPPLIER_CURSOR_ORDER_VERSION = "supplier_cursor_order.v2"
@@ -1252,6 +1252,7 @@ def _load_cost_scope(
         "cost_code_rows": [dict(row) for row in cost_code_rows],
         "contract_rows": [dict(row) for row in contract_rows],
         "project_master_rows": [dict(row) for row in project_master_rows],
+        "project_financial_rows": [dict(row) for row in project_rows],
         "project_ids": project_ids,
         "cost_code_override_revisions": cost_code_override_revisions,
         "contract_displays": contract_displays,

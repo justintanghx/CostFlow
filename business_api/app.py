@@ -786,7 +786,7 @@ async def _runtime_materialized_snapshot(
         else (user.role, tuple(sorted(user.project_ids)))
     )
     published_reader = getattr(provider, "project_runtime_snapshot", None)
-    if (callable(published_reader) and clean_view in {"cost_code", "supplier", "fee_category", "payment"}
+    if (callable(published_reader) and clean_view in {"cost_code", "supplier", "fee_category", "payment", "cost_summary_detail"}
             and scope_key != ORG_SCOPE_KEY and presentation_contract_version == PRESENTATION_CONTRACT_VERSION):
         if cursor or project_ids not in ((), (scope_key,)):
             raise ValueError("runtime project scope or cursor is invalid")
