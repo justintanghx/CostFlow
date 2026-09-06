@@ -100,7 +100,7 @@ def test_supplier_projection_query_is_limited_to_the_selected_projects() -> None
     sql, params = observed[-1]
     assert "fact.project_id=any(%s)" in sql
     assert ["project-1"] in params
-    assert "from cloud_vendor_master vendor" not in sql
+    assert "vendor.org_id=%s and vendor.vendor_id=grouped.vendor_id" in sql
     assert "canonical_flow_cost_facts.v1" in sql
     assert "fact.include_in_dynamic='yes'" in sql
 
@@ -1015,6 +1015,7 @@ class _AnalysisRunner:
                 "vendor_name": "Home Depot",
                 "vendor_scope_of_work": "Materials",
                 "vendor_scope_cost_codes": "",
+                "retirement_notes": [],
                 "flow_count": 2,
                 "split_amount": 15,
             },
@@ -1028,6 +1029,7 @@ class _AnalysisRunner:
                 "vendor_name": "Zero Flow Vendor",
                 "vendor_scope_of_work": "Other",
                 "vendor_scope_cost_codes": "",
+                "retirement_notes": [],
                 "flow_count": 0,
                 "split_amount": 0,
             },
@@ -1041,6 +1043,7 @@ class _AnalysisRunner:
                 "vendor_name": "Window Vendor",
                 "vendor_scope_of_work": "Windows",
                 "vendor_scope_cost_codes": "",
+                "retirement_notes": [],
                 "flow_count": 1,
                 "split_amount": 3,
             },
@@ -1054,6 +1057,7 @@ class _AnalysisRunner:
                 "vendor_name": "Mystery Payee",
                 "vendor_scope_of_work": "",
                 "vendor_scope_cost_codes": "",
+                "retirement_notes": [],
                 "flow_count": 1,
                 "split_amount": 7,
             },
@@ -1282,6 +1286,7 @@ def test_supplier_projection_is_scoped_keyset_revisioned_and_cacheable() -> None
                 "vendor_name": "Home Depot",
                 "vendor_scope_of_work": "Materials",
                 "vendor_scope_cost_codes": "",
+                "retirement_notes": [],
                 "flow_count": 2,
                 "split_amount": 15.0,
             },
@@ -1296,6 +1301,7 @@ def test_supplier_projection_is_scoped_keyset_revisioned_and_cacheable() -> None
                 "vendor_name": "Window Vendor",
                 "vendor_scope_of_work": "Windows",
                 "vendor_scope_cost_codes": "",
+                "retirement_notes": [],
                 "flow_count": 1,
                 "split_amount": 3.0,
             },
@@ -1332,6 +1338,7 @@ def test_supplier_projection_is_scoped_keyset_revisioned_and_cacheable() -> None
                 "vendor_name": "Mystery Payee",
                 "vendor_scope_of_work": "",
                 "vendor_scope_cost_codes": "",
+                "retirement_notes": [],
                 "flow_count": 1,
                 "split_amount": 7.0,
             },
@@ -1434,6 +1441,7 @@ def test_supplier_runtime_presentation_accepts_named_unmatched_rows_without_vend
                     "vendor_name": "Mystery Payee",
                     "vendor_scope_of_work": "",
                     "vendor_scope_cost_codes": "",
+                "retirement_notes": [],
                     "flow_count": 1,
                     "split_amount": 7.0,
                 },

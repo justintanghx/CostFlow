@@ -1414,7 +1414,13 @@ def test_release_contract_expands_to_exactly_73_structured_scenarios() -> None:
                 "search, sort, refresh, export, link, and typed mutation entries remain required."
             ),
             "user_instruction_ref": "confirmed-read-only-derived-view-crud",
-        }
+        },
+        {
+            "views": ["cost_summary_detail"],
+            "operations": ["edit"],
+            "reason": "Cost summary detail contains only calculated project financial and area indicators; edit their authoritative source views.",
+            "user_instruction_ref": "supplier-unification-requirement-27",
+        },
     ]
 
 
@@ -1564,7 +1570,13 @@ def test_entry_inventory_marks_only_confirmed_read_only_crud_not_applicable(
             "operations": ["create", "delete", "restore"],
             "reason": "The mature UI exposes flow as a read-only derived view.",
             "user_instruction_ref": "confirmed-read-only-derived-view-crud",
-        }
+        },
+        {
+            "views": ["cost_summary_detail"],
+            "operations": ["edit"],
+            "reason": "Cost summary detail contains only calculated project financial and area indicators; edit their authoritative source views.",
+            "user_instruction_ref": "supplier-unification-requirement-27",
+        },
     ]
 
     inventory = gate.build_entry_inventory(repo=repo, ref=old_commit, contract=contract)
@@ -1686,7 +1698,13 @@ def test_not_applicable_operations_remain_explicit_in_terminal_matrix(
             "operations": ["create", "delete", "restore"],
             "reason": "The generic CRUD operations are confirmed not applicable.",
             "user_instruction_ref": "confirmed-read-only-derived-view-crud",
-        }
+        },
+        {
+            "views": ["cost_summary_detail"],
+            "operations": ["edit"],
+            "reason": "Cost summary detail contains only calculated project financial and area indicators; edit their authoritative source views.",
+            "user_instruction_ref": "supplier-unification-requirement-27",
+        },
     ]
     old_asset = _write_old_asset(tmp_path / "CostFlow-2.1.27-full.nupkg")
     current_asset = tmp_path / "CostFlow-2.2.2.exe"

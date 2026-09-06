@@ -3043,6 +3043,7 @@ def test_business_api_sqlite_bridge_vendor_create_accepts_explicit_uid(tmp_path)
             "vendor_name": "",
             "payee_name": "",
             "scope_of_work": "",
+            "scope_cost_codes": "",
             "revision": 1,
         }
     ]

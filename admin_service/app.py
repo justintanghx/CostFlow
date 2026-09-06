@@ -76,7 +76,6 @@ IMPORT_PERMISSION_ACTIONS = {
     "import_project_area",
     "import_contract_scope",
     "import_contract_ledger",
-    "import_worker_roster",
     "import_budget",
 }
 

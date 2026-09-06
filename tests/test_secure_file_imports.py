@@ -1227,8 +1227,8 @@ async def _all_import_types_corrupt_or_parser_failure_leave_no_success(
     assert run.result is None
 
 
-def test_import_manifest_covers_current_11_type_registry_without_policy_holes() -> None:
-    assert len(IMPORT_MANIFEST) == 11
+def test_import_manifest_covers_current_10_type_registry_without_policy_holes() -> None:
+    assert len(IMPORT_MANIFEST) == 10
     assert not POLICY_REQUIRED_IMPORT_TYPES
     assert set(IMPORT_MANIFEST) == set(SOURCE_IMPORT_TYPES) | set(BUSINESS_IMPORT_ENTITY_TYPES)
     assert all(IMPORT_MANIFEST[item].entity_type == "source_rows" for item in SOURCE_IMPORT_TYPES)

@@ -33,7 +33,7 @@ def _arm_cloud_completion(window, monkeypatch):
 
 def test_master_fingerprints_cover_all_types(loaded_window):
     fp = loaded_window._v2_master_data_fingerprints()
-    assert set(fp.keys()) == {"project", "vendor", "cost_code_dict", "contract", "budget", "worker"}
+    assert set(fp.keys()) == {"project", "vendor", "cost_code_dict", "contract", "budget"}
 
 
 def test_sync_down_master_change_propagates_only_changed_types(loaded_window, monkeypatch):

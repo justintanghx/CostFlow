@@ -223,7 +223,7 @@ def operation_load_kind(
 
 
 def performance_crud_routes() -> dict[str, dict[str, str]]:
-    """Return the frozen 24 direct plus eight derived PRODUCT CRUD routes."""
+    """Return the 20 direct plus eight derived PRODUCT CRUD routes."""
     routes = {
         f"view:{view}:{action}": {
             "kind": "direct_crud",
@@ -271,7 +271,7 @@ def _operation_family_spec(operation: Mapping[str, Any]) -> _OperationFamilySpec
         _prefix, view, action = parts
         routes = performance_crud_routes()
         route = routes.get(operation_id)
-        known_views = frozenset(DIRECT_CRUD_VIEW_ENTITIES) | DERIVED_EDIT_VIEWS
+        known_views = frozenset(DIRECT_CRUD_VIEW_ENTITIES) | DERIVED_EDIT_VIEWS | {"cost_summary_detail"}
         if view not in known_views:
             raise HarnessError(f"view operation family is unresolved: {operation_id}")
         if route is not None:
@@ -4533,7 +4533,7 @@ class _TrackedCostFlowProbe:
         ).strip()
         if controlled_project_id:
             self.window._v2_cloud_project_id = (
-                controlled_project_id if view == "project_budget" else "__org__"
+                controlled_project_id if view in {"project_budget", "cost_summary_detail"} else "__org__"
             )
             self.window._v2_cloud_selected_project_ids = (
                 () if view == "metrics" else (controlled_project_id,)

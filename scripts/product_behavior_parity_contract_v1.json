@@ -78,6 +78,12 @@
       "operations": ["create", "delete", "restore"],
       "reason": "These derived or read-only views do not expose generic row create/delete/restore operations; their real edit, import, version, filter, search, sort, refresh, export, link, and typed mutation entries remain required.",
       "user_instruction_ref": "confirmed-read-only-derived-view-crud"
+    },
+    {
+      "views": ["cost_summary_detail"],
+      "operations": ["edit"],
+      "reason": "Cost summary detail contains only calculated project financial and area indicators; edit their authoritative source views.",
+      "user_instruction_ref": "supplier-unification-requirement-27"
     }
   ],
   "performance_contract": {

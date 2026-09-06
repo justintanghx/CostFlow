@@ -40,7 +40,6 @@ EXTERNAL_BUSINESS_BASELINE_TABLES = {
     "cloud_report_versions",
     "cloud_vendor_mapping",
     "cloud_vendor_master",
-    "cloud_worker_master",
     "split_rows",
 }
 
@@ -119,7 +118,7 @@ def test_production_readiness_requires_exact_external_business_schema_baseline()
         if line.strip().startswith("'")
     }
     assert declared == EXTERNAL_BUSINESS_BASELINE_TABLES
-    assert len(declared) == 25
+    assert len(declared) == 24
     assert "external_business_baseline_ready" in source
 
 

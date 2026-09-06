@@ -2454,6 +2454,7 @@ raise SystemExit(98)
 
 def test_quality_lane_contract_is_shared_by_local_and_ci() -> None:
     from scripts.phase7s_pytest_lanes import (
+        DEFAULT_WORKERS,
         LANE_PYTEST_ARGS,
         LaneConfigurationError,
         collected_lane_modules,
@@ -2464,7 +2465,7 @@ def test_quality_lane_contract_is_shared_by_local_and_ci() -> None:
         "a": (
             "--strict-markers",
             "-n",
-            "8",
+            str(DEFAULT_WORKERS),
             "--dist",
             "loadfile",
             "--max-worker-restart=0",

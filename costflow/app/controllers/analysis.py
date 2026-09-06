@@ -79,6 +79,7 @@ class AnalysisMixin(FinancialLedgerMixin, SupplierRecodeMixin, IndependentViewsM
         self._v2_home_view_buttons = {}
         for mode_value, label, action_id in (
             ("cost_summary", "成本汇总", "view.cost_summary"),
+            ("cost_summary_detail", "成本汇总明细", "view.cost_summary_detail"),
             ("project_info", "项目信息", "view.project_info"),
             ("project_budget", "项目预算", "view.project_budget"),
             ("flow", "流程视角", "view.flow"),

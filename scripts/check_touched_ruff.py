@@ -241,10 +241,11 @@ def _new_diagnostics(
     unmatched: list[tuple[dict[str, Any], str]] = []
     for item in current:
         relative = _relative_path(item, root=current_root)
-        line_map = line_maps.setdefault(
-            relative,
-            _unchanged_line_map(current_root / relative, baseline_root / relative),
-        )
+        if relative not in line_maps:
+            line_maps[relative] = _unchanged_line_map(
+                current_root / relative, baseline_root / relative,
+            )
+        line_map = line_maps[relative]
         mapped_span = _mapped_baseline_span(item, line_map=line_map)
         identity = (
             relative,

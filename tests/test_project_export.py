@@ -38,7 +38,7 @@ def test_export_menu_routes_to_hierarchy_not_new_button(main_window, monkeypatch
 
 
 def test_export_grid_view_specs_are_grid_views_in_owner_order(loaded_window):
-    # 导出的 9 个 grid 视角(成本汇总…工人名单)必须都走主 grid(可 export_snapshot), 不混入栈页视图。
+    # 导出的 9 个 grid 视角（含成本汇总明细）必须都走主 grid(可 export_snapshot), 不混入栈页视图。
     from costflow.views.grid_columns import ViewMode
 
     win = loaded_window
@@ -46,6 +46,7 @@ def test_export_grid_view_specs_are_grid_views_in_owner_order(loaded_window):
     names = [n for _vm, n in specs]
     assert names == [
         "成本汇总",
+        "成本汇总明细",
         "项目信息",
         "科目视角",
         "合同台账",
@@ -53,7 +54,6 @@ def test_export_grid_view_specs_are_grid_views_in_owner_order(loaded_window):
         "无流程成本",
         "供应商视角",
         "费用类别视角",
-        "工人名单",
     ]
     # 每个都用主 grid(否则 export_snapshot 取不到) —— 复用控制器的 _v2_freeze_target 判据。
     saved = win._v2_view_mode

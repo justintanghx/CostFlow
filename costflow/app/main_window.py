@@ -5519,6 +5519,7 @@ class MainWindow(
     # payment=付款控件。成本报告 owner 决定**跳过**(富文本非表格, 不进 Excel)。
     _V2_EXPORT_VIEWS = (
         ("grid", "cost_summary", "view.cost_summary"),
+        ("grid", "cost_summary_detail", "view.cost_summary_detail"),
         ("grid", "project_info", "view.project_info"),
         ("budget", "", "view.project_budget"),
         ("grid", "cost_code", "view.cost_code"),

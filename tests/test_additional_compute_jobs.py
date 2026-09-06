@@ -786,6 +786,7 @@ def test_shipping_claim_orders_projection_dependencies_before_uuid_ties() -> Non
 def test_projection_worker_bootstrap_enqueues_missing_required_outputs_once() -> None:
     cursor = _Cursor(
         fetchones=[
+            {"summary": {"completed": True}},
             {
                 "foundational_job_active": False,
                 "vendor_missing": False,

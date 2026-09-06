@@ -1522,7 +1522,10 @@ def test_source_import_incremental_keeps_missing_rows_and_explicit_snapshot_tomb
     asyncio.run(scenario())
 
 
-def test_apply_ai_analysis_job_is_leased_idempotent_revision_guarded_and_multi_project() -> None:
+def test_apply_ai_analysis_job_is_leased_idempotent_revision_guarded_and_multi_project(postgres_dsn) -> None:
+    from psycopg.conninfo import conninfo_to_dict, make_conninfo
+
+    admin_dsn = make_conninfo(POSTGRES_ADMIN_DSN, options=conninfo_to_dict(postgres_dsn)['options'])
     if os.name == "nt":
         asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
 
@@ -1538,9 +1541,9 @@ def test_apply_ai_analysis_job_is_leased_idempotent_revision_guarded_and_multi_p
         cost_codes = (f"91-01-{token[:4]}", f"91-02-{token[:4]}")
         idempotency_key = f"ai-job-{token}"
         stale_idempotency_key = f"ai-job-stale-{token}"
-        pool = AsyncPostgresPool(POSTGRES_DSN, min_size=1, max_size=2)
-        repository = PostgresBusinessRepository(POSTGRES_DSN, connection_pool=pool)
-        admin = await AsyncConnection.connect(POSTGRES_ADMIN_DSN, row_factory=dict_row)
+        pool = AsyncPostgresPool(postgres_dsn, min_size=1, max_size=2)
+        repository = PostgresBusinessRepository(postgres_dsn, connection_pool=pool)
+        admin = await AsyncConnection.connect(admin_dsn, row_factory=dict_row)
         runtime = None
         first_job_id = ""
         stale_job_id = ""
@@ -1639,7 +1642,7 @@ def test_apply_ai_analysis_job_is_leased_idempotent_revision_guarded_and_multi_p
                 )
             await admin.commit()
 
-            runtime = await AsyncConnection.connect(POSTGRES_DSN, row_factory=dict_row)
+            runtime = await AsyncConnection.connect(postgres_dsn, row_factory=dict_row)
             run = await run_compute_projection_jobs(
                 runtime,
                 max_jobs=1,

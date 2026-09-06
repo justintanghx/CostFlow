@@ -32,7 +32,7 @@ declare tbls text[] := array[
   'cloud_project_profile','cloud_project_cost_overrides','cloud_project_mapping',
   'cloud_project_master','cloud_vendor_master','cloud_vendor_mapping',
   'cloud_cost_code_dict','cloud_custom_cell_values','cloud_contract_ledger',
-  'cloud_contract_ledger_lines','cloud_worker_master','cloud_permission_rules',
+  'cloud_contract_ledger_lines','cloud_permission_rules',
   'cloud_cost_code_overrides',
   'cell_state'
 ];
@@ -98,7 +98,7 @@ declare handshake_tbls text[] := array[
   'cloud_project_profile','cloud_project_cost_overrides','cloud_project_mapping',
   'cloud_project_master','cloud_vendor_master','cloud_vendor_mapping','cloud_cost_code_dict',
   'cloud_custom_cell_values','cloud_contract_ledger','cloud_contract_ledger_lines',
-  'cloud_worker_master','cloud_off_process_cost','cloud_permission_rules',
+  'cloud_off_process_cost','cloud_permission_rules',
   'cloud_project_budget_versions','cloud_project_budget_tabs','cloud_budget_import_batches',
   'cloud_budget_rows','cloud_cost_snapshots','cloud_report_versions',
   'cloud_contract_row_overrides','cloud_custom_columns','cloud_user_column_preferences',

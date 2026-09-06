@@ -488,7 +488,7 @@ def test_cost_code_projection_publishes_revision_bound_postgres_contract_links()
     assert calls[0][1] == ("org-1", ["project-1"], ["project-1"])
     manifest = {
         "views": {key: {"row_count": 0, "content_hash": canonical_content_hash([])}
-                  for key in ("cost_code", "supplier", "fee_category", *("payment:" + value for value in PAYMENT_VARIANTS))},
+                  for key in ("cost_code", "supplier", "fee_category", "cost_summary_detail", *("payment:" + value for value in PAYMENT_VARIANTS))},
         "component_revisions": {"project_rollup": 17},
         "extras": {"contract_links": canonical_content_hash(published_links)},
     }

@@ -27,7 +27,6 @@ with expected(table_name) as (
     ('cloud_custom_cell_values'),
     ('cloud_contract_ledger'),
     ('cloud_contract_ledger_lines'),
-    ('cloud_worker_master'),
     ('cloud_permission_rules'),
     ('cloud_cost_code_overrides'),
     ('cell_state')
@@ -56,7 +55,6 @@ with expected(table_name) as (
     ('cloud_custom_cell_values'),
     ('cloud_contract_ledger'),
     ('cloud_contract_ledger_lines'),
-    ('cloud_worker_master'),
     ('cloud_off_process_cost'),
     ('cloud_permission_rules'),
     ('cloud_project_budget_versions'),

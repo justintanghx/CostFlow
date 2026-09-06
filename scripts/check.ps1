@@ -8,7 +8,9 @@ param(
   [string]$EvidenceDir = "",
   [switch]$RequirePostgres,
   [switch]$AllowMissingPostgres,
-  [string]$RuffBaseRef = ""
+  [string]$RuffBaseRef = "",
+  [ValidateSet(2, 4, 8)]
+  [int]$Workers = 2
 )
 
 $ErrorActionPreference = "Stop"
@@ -148,7 +150,8 @@ $pytestEvidenceRoot = Join-Path $evidenceRoot "pytest-lanes"
 $pytestArgs = @(
   "scripts/phase7s_pytest_lanes.py",
   "--lane", "all",
-  "--evidence-dir", $pytestEvidenceRoot
+  "--evidence-dir", $pytestEvidenceRoot,
+  "--workers", "$Workers"
 )
 if ($RequirePostgres) {
   $pytestArgs += "--require-postgres"

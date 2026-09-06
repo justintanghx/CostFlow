@@ -7,6 +7,14 @@ def test_staged_lint_uses_index_and_rejects_new_errors(tmp_path, monkeypatch):
     monkeypatch.setattr(check_touched_ruff, "ROOT", tmp_path)
     subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
     (tmp_path / "pyproject.toml").write_text('[tool.ruff.lint]\nselect = ["F"]\n')
+    original_line_map = check_touched_ruff._unchanged_line_map
+    mapped_files = []
+
+    def track_line_map(current, baseline):
+        mapped_files.append(current.name)
+        return original_line_map(current, baseline)
+
+    monkeypatch.setattr(check_touched_ruff, "_unchanged_line_map", track_line_map)
     source = tmp_path / "app.py"
     source.write_text("import os\nvalue = 1\n")  # Unchanged historical source debt.
 
@@ -24,6 +32,8 @@ def test_staged_lint_uses_index_and_rejects_new_errors(tmp_path, monkeypatch):
     git("add", "app.py")
     source.write_text("import os\nvalue = 3\n")  # Unstaged repair must not hide index failure.
     assert check_touched_ruff._check_staged() == 1
+    # One comparison per file per run, even when a file has multiple diagnostics.
+    assert mapped_files == ["app.py", "app.py"]
 
 
 def test_staged_tests_never_inherit_legacy_lint_waiver(tmp_path, monkeypatch):

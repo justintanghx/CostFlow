@@ -18,11 +18,14 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Any
 
+# Eight full test imports exhausted Windows commit memory on a 16 GiB desktop.
+# Keep every test and isolation boundary; larger machines can opt in explicitly.
+DEFAULT_WORKERS = 2 if os.name == "nt" else 8
 LANE_PYTEST_ARGS = {
     "a": (
         "--strict-markers",
         "-n",
-        "8",
+        str(DEFAULT_WORKERS),
         "--dist",
         "loadfile",
         "--max-worker-restart=0",
@@ -169,7 +172,7 @@ def _run_lane(
     lane: str,
     *,
     postgres_mode: str,
-    workers: int = 8,
+    workers: int = DEFAULT_WORKERS,
 ) -> dict[str, Any]:
     pytest_args = list(LANE_PYTEST_ARGS[lane])
     if lane == "a":
@@ -290,7 +293,7 @@ def main() -> int:
     parser.add_argument("--lane", choices=(*LANE_ORDER, "all"), required=True)
     parser.add_argument("--evidence-dir", type=Path, required=True)
     parser.add_argument("--require-postgres", action="store_true")
-    parser.add_argument("--workers", type=int, choices=(2, 4, 8), default=8)
+    parser.add_argument("--workers", type=int, choices=(2, 4, 8), default=DEFAULT_WORKERS)
     args = parser.parse_args()
 
     repo = Path(__file__).resolve().parents[1]
