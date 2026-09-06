@@ -44,7 +44,7 @@ def _json_value(value):
 
 
 def targets_for(body):
-    from .budget_edit_history import budget_tab_target
+    from .budget_edit_history import budget_tab_target, budget_update_target
     from .contract_edit_history import contract_target
     from .custom_column_history import column_target
     from .master_edit_history import master_target
@@ -57,7 +57,7 @@ def targets_for(body):
     from .project_input_history import project_input_target
 
     field = _descriptor_field_key(body)
-    budget_tab = budget_tab_target(body)
+    budget_tab = budget_tab_target(body) or budget_update_target(body)
     if budget_tab:
         return [budget_tab]
     column = column_target(body)
@@ -125,9 +125,10 @@ async def read_effects(cur, body, user, *, lock=False, before_forward=False):
     from psycopg import sql
 
     result = []
+    from .budget_edit_history import budget_current_targets
     from .contract_edit_history import contract_targets
 
-    targets = await contract_targets(cur, body, user) or targets_for(body)
+    targets = await contract_targets(cur, body, user) or await budget_current_targets(cur, body, user) or targets_for(body)
     for target in targets:
         where, values = _where(target, user.org_id)
         query = sql.SQL("select * from {} where {}{}").format(
@@ -135,6 +136,10 @@ async def read_effects(cur, body, user, *, lock=False, before_forward=False):
         )
         await cur.execute(query, values)
         row = dict(await cur.fetchone() or {})
+        if row and target["table"] == "cloud_project_budget_versions":
+            from .budget_edit_history import prepare_budget_inputs
+
+            prepare_budget_inputs(row)
         if row and target["table"] == "cloud_project_master":
             from .master_edit_history import project_master_inputs
 
@@ -160,6 +165,10 @@ async def read_effects(cur, body, user, *, lock=False, before_forward=False):
             if row:
                 row["split_amount"] = state["split_amount"]
         related = []
+        if target["table"] == "cloud_project_budget_versions":
+            from .budget_edit_history import budget_tab_guard
+
+            related = await budget_tab_guard(cur, target, user)
         if target["table"] == "cloud_project_budget_tabs":
             from .budget_edit_history import budget_versions_guard
 
@@ -244,10 +253,15 @@ def effects_between(before, after):
             "before_revision": previous["revision"], "after_revision": current["revision"],
             "guard_revision": current["revision"], "related": current["related"],
         })
+        if previous["target"]["table"] == "cloud_project_budget_versions" and previous["state"] != current["state"]:
+            from .budget_edit_history import budget_values
+            from .budget_input_delta import budget_input_delta
+
+            result[-1]["budget_delta"] = budget_input_delta(budget_values(previous["row_state"]), budget_values(current["row_state"]))
     return result if any(item["before"] != item["after"] for item in result) else []
 
 
-async def describe_edit(cur, body, before, after, user):
+async def describe_edit(cur, body, before, after, user, *, effects=None):
     from .postgres_mutations import _descriptor_field_key
     from .repository import _job_project_ids
 
@@ -280,6 +294,10 @@ async def describe_edit(cur, body, before, after, user):
         project_names = [str(row["project_name"] or "") for row in await cur.fetchall()]
     identity_zh, identity_en = "业务记录", "Business record"
     if body.entity_type == "project_budget_version":
+        if body.operation == "update_current":
+            from .budget_edit_history import budget_update_description
+
+            return budget_update_description(before, after, effects, project_names), project_ids
         label = (after[0]["state"] or before[0]["state"] or {}).get("tab_alias") or " / ".join(project_names)
         return {"zh": f"预算工作表 {label} · {'删除' if body.operation == 'soft_delete' else '恢复'}",
                 "en": f"Budget sheet {label} · {'Delete' if body.operation == 'soft_delete' else 'Restore'}"}, project_ids
@@ -417,6 +435,9 @@ def inverse_command(body, effects, *, side):
     budget_tab = budget_tab_inverse(body, effects, side=side)
     if budget_tab is not None:
         return budget_tab
+    if body.entity_type == "project_budget_version" and body.operation == "update_current":
+        return body.model_copy(update={"payload": {"project_id": effects[0]["target"]["keys"]["project_id"],
+            "budget_amount": effects[0][side]["budget_amount"], "restored_input_count": len(effects[0]["budget_delta"])}})
     column = column_inverse(body, effects, side=side)
     if column is not None:
         return column
@@ -451,12 +472,16 @@ async def apply_inverse(cur, body, user, effects, *, side):
     """Validate through the typed path, then restore its precise input mode."""
     from psycopg import sql
 
+    from .budget_edit_history import apply_budget_update_inverse, budget_current_targets
     from .contract_edit_history import CONTRACT_INPUTS, apply_contract_inverse, contract_targets
     from .postgres_mutations import apply_typed_mutation
 
-    expected_targets = await contract_targets(cur, body, user) or targets_for(body)
+    expected_targets = await contract_targets(cur, body, user) or await budget_current_targets(cur, body, user) or targets_for(body)
     if [item["target"] for item in effects] != expected_targets:
         raise MutationRejected(409, "edit_history_rules_changed", "this edit's restoration rules changed")
+    if body.entity_type == "project_budget_version" and body.operation == "update_current":
+        await apply_budget_update_inverse(cur, body, user, effects, side=side)
+        return
     if body.entity_type in CONTRACT_INPUTS:
         await apply_contract_inverse(cur, body, user, effects, side=side)
         return

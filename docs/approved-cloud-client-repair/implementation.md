@@ -26,6 +26,24 @@ The primary checkout and its untracked files remain untouched.
 - [ ] F: focused real integration terminals, documentation regeneration once,
   retained final candidate gate, review, commit/push and release handoff.
 
+### Budget cell and input history
+
+Current-budget edits now retain only changed input cells/settings and guarded
+input hashes, without copying each workbook into personal history. Original
+imported JSON and original columns remain untouched. Disjoint row insertions,
+deletions and cell changes use indexed row matches rather than a quadratic
+sequence comparison. A 10,000-row sheet with separated changes retains under
+2 KB in the tested case. History is bounded to 20,000 changed inputs/2 MiB per
+budget action; an excess visibly rejects and rolls back the edit.
+
+The dropdown includes cell addresses and old/new values. Exact version/tab
+relations support continuous sheet edits and delete/restore steps, including
+equal saves and net-zero batches, while refusing another user's ABA edit or a
+newly imported version. Four focused checks passed (14.71 s), followed by the
+menu-description and two net-zero batch paths (three PostgreSQL checks,
+14.89 s). Current-version selection and structural split history, native UI
+acceptance, final documentation regeneration and final gate remain open.
+
 ### Project child flag in personal edit history
 
 The existing project child-flag edit now participates in the same ten-step

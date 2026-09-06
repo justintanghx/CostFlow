@@ -169,6 +169,9 @@ async def move_history(repository, request, *, user, operation_id, diagnostics_i
                     from .custom_column_history import rebase_column_relations
 
                     rebase_column_relations(history, original, effects, updated, side=side)
+                    from .budget_edit_history import rebase_budget_relations
+
+                    rebase_budget_relations(history, original, effects, updated, side=side)
                     if original.entity_type == "split_row":
                         from .contract_edit_history import rebase_assignment_split_guard
 
@@ -181,7 +184,7 @@ async def move_history(repository, request, *, user, operation_id, diagnostics_i
                                              revision=row["revision"], state=effect[side],
                                              row_state=row["row_state"],
                                              related=None if original.entity_type in {
-                                                 "off_process_cost", "off_process_payment", "custom_column", "custom_cell_value"}
+                                                 "off_process_cost", "off_process_payment", "custom_column", "custom_cell_value", "project_budget_version"}
                                              else row["related"])
                         effect["guard_revision"] = row["revision"]
                         effect["related"] = deepcopy(row["related"])

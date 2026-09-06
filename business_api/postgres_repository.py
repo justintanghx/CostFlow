@@ -1151,11 +1151,13 @@ class PostgresBusinessRepository:
             after_effects = await read_effects(cur, body, user)
             effects = effects_between(before_effects, after_effects)
             if effects:
-                description, history_projects = await describe_edit(cur, body, before_effects, after_effects, user)
+                from .budget_edit_history import budget_history_command
+
+                description, history_projects = await describe_edit(cur, body, before_effects, after_effects, user, effects=effects)
                 action = {
                     "action_id": audit_id, "description": description, "project_ids": history_projects,
                     "created_at": datetime.now(UTC).isoformat(), "edit_count": 1,
-                    "commands": [body.model_dump(mode="json")],
+                    "commands": [budget_history_command(body, effects)],
                     "effects": [{**effect, "command_index": 0} for effect in effects],
                 }
                 if history_actions is None:
@@ -1168,7 +1170,7 @@ class PostgresBusinessRepository:
                                          revision=current["revision"], state=current["state"],
                                          row_state=current["row_state"],
                                          related=None if body.entity_type in {
-                                             "off_process_cost", "off_process_payment", "custom_column", "custom_cell_value"}
+                                             "off_process_cost", "off_process_payment", "custom_column", "custom_cell_value", "project_budget_version"}
                                          else current["related"])
                     if history_actions:
                         EditHistory(cursor=len(history_actions), actions=history_actions).rebase_guard(
@@ -1176,7 +1178,7 @@ class PostgresBusinessRepository:
                             revision=current["revision"], state=current["state"],
                             row_state=current["row_state"],
                             related=None if body.entity_type in {
-                                "off_process_cost", "off_process_payment", "custom_column", "custom_cell_value"}
+                                "off_process_cost", "off_process_payment", "custom_column", "custom_cell_value", "project_budget_version"}
                             else current["related"],
                         )
                 if body.entity_type in {"off_process_cost", "off_process_payment"}:
@@ -1196,6 +1198,15 @@ class PostgresBusinessRepository:
                     rebase_column_relations(history, body, boundaries, after_effects, side="before")
                     if history_actions:
                         rebase_column_relations(EditHistory(cursor=len(history_actions), actions=history_actions),
+                            body, boundaries, after_effects, side="before")
+                if body.entity_type == "project_budget_version":
+                    from .budget_edit_history import rebase_budget_relations
+
+                    boundaries = [{"target": row["target"], "before": row["state"], "before_revision": row["revision"]}
+                                  for row in before_effects]
+                    rebase_budget_relations(history, body, boundaries, after_effects, side="before")
+                    if history_actions:
+                        rebase_budget_relations(EditHistory(cursor=len(history_actions), actions=history_actions),
                             body, boundaries, after_effects, side="before")
             if history_actions is None:
                 await save_history(cur, user, history)
