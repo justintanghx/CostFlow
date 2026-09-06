@@ -100,11 +100,7 @@ async def split_history_relations(cur, row_id, *, org_id, lock=False):
     token = await cur.fetchone()
     result = [{"split_structure": {"record_id": record_id, "revision": token["revision"] if token else 0,
                                    "topology": sorted(topology, key=lambda row: row["row_id"])}}]
-    await cur.execute("""select source.source_key,source.record_key,source.revision,source.is_deleted,source.payee
-        from source_transactions source where source.org_id=%s and source.record_key in (
-          select record_key from split_rows where org_id=%s and record_id=%s and record_key<>''
-          union select record_key from business_flow_projection_leaf_rows where org_id=%s and record_id=%s)
-        order by source.source_key,source.record_key""" + (" for share" if lock else ""),
-        (org_id, org_id, record_id, org_id, record_id))
-    result.extend(dict(row) for row in await cur.fetchall())
+    from .flow_history_identity import source_relations
+
+    result.extend(await source_relations(cur, record_id, org_id=org_id, lock=lock))
     return result

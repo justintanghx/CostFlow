@@ -824,13 +824,19 @@ async def _derive_mutation_job_scope(
             # from the recalculation fan-out.
             project_ids.extend(str(value or "").strip() for value in raw_projects)
         return _ordered_unique(project_ids), {}
-    if entity_type == "split_row":
-        project_ids = []
+    if entity_type in {"split_row", "cell_state", "contract_row_override"}:
+        project_ids = list(_job_project_ids(body)) if entity_type == "contract_row_override" else []
         row_id = str(body.entity_id or "").strip()
+        record_id = -1
+        if entity_type == "cell_state":
+            from .postgres_mutations import _cell_state_identity
+
+            record_id = _cell_state_identity(body)[0]
+            row_id = ""
         await cur.execute(
             """with records as (
-              select record_id,record_key from split_rows where org_id='local' and row_id=%s
-              union select record_id,record_key from business_flow_projection_leaf_rows where org_id='local' and row_id=%s
+              select record_id,record_key from split_rows where org_id='local' and (row_id=%s or record_id=%s)
+              union select record_id,record_key from business_flow_projection_leaf_rows where org_id='local' and (row_id=%s or record_id=%s)
             ), affected as (
               select source.source_key,source.record_key,input.recognized_project_id as project_id
               from records join split_rows input on input.org_id='local' and input.record_id=records.record_id
@@ -839,16 +845,17 @@ async def _derive_mutation_job_scope(
               union select leaf.source_key,leaf.record_key,leaf.recognized_project_id
               from records join business_flow_projection_leaf_rows leaf on leaf.org_id='local' and leaf.record_id=records.record_id
             ) select distinct source_key,record_key,project_id from affected order by source_key,record_key,project_id""",
-            (row_id, row_id),
+            (row_id, record_id, row_id, record_id),
         )
         leaf_rows = [dict(row) for row in await cur.fetchall()]
-        project_ids.extend(
-            str(value or "").strip()
-            for value in (
-                authoritative.get("recognized_project_id"),
-                *(row.get("project_id") for row in leaf_rows),
+        if entity_type != "contract_row_override":
+            project_ids.extend(
+                str(value or "").strip()
+                for value in (
+                    authoritative.get("recognized_project_id"),
+                    *(row.get("project_id") for row in leaf_rows),
+                )
             )
-        )
         records = sorted(_source_record_pairs(leaf_rows))
         return sorted(set(_ordered_unique(project_ids))), {
             "source_records": [
@@ -1138,7 +1145,19 @@ class PostgresBusinessRepository:
         from .split_edit_inputs import prepare_split_input
 
         if restore is None:
-            await prepare_split_input(cur, body, user)
+            materialized_ids = await prepare_split_input(cur, body, user)
+            if materialized_ids and history is not None:
+                from .contract_edit_history import rebase_assignment_split_guard
+
+                # First deletion retains automatic inputs before capturing its
+                # inverse. This copy is not an intervening edit of assignments.
+                assigned_ids = {effect["target"]["keys"]["row_id"] for action in (*history.actions, *(history_actions or ()))
+                                for effect in action["effects"]
+                                if effect["target"]["table"] == "cloud_contract_row_overrides"
+                                and not effect["target"].get("split_assignment_guard")}
+                for row_id in sorted(assigned_ids.intersection(materialized_ids)):
+                    await rebase_assignment_split_guard(cur, history, row_id=row_id, previous_revision=0,
+                                                        desired={"is_deleted": 0}, user=user, extra_actions=history_actions or ())
         before_effects = await read_effects(cur, body, user, lock=True, before_forward=True) if history is not None else []
         if restore is None:
             await apply_typed_mutation(cur, body, user)

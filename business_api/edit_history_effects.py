@@ -201,17 +201,9 @@ async def read_effects(cur, body, user, *, lock=False, before_forward=False):
 
             related = await payment_parent_guard(cur, body, row, user)
         if target["table"] == "cloud_contract_row_overrides" and not target.get("split_assignment_guard"):
-            await cur.execute("""select leaf.source_key,leaf.record_key,leaf.record_id,
-                case when manual.row_id is not null and coalesce(manual.is_deleted,0)=0
-                     then manual.recognized_project_id else leaf.recognized_project_id end as recognized_project_id,
-                source.revision as source_revision,source.is_deleted as source_deleted,
-                coalesce(manual.revision,0) as split_revision,coalesce(manual.is_deleted,0) as split_deleted
-                from business_flow_projection_leaf_rows leaf join source_transactions source
-                  on source.org_id=leaf.org_id and source.source_key=leaf.source_key and source.record_key=leaf.record_key
-                left join split_rows manual on manual.org_id=leaf.org_id and manual.row_id=leaf.row_id
-                where leaf.org_id=%s and leaf.row_id=%s and leaf.is_leaf
-                order by leaf.source_key,leaf.record_key""", (user.org_id, body.entity_id))
-            related = _json_value([dict(item) for item in await cur.fetchall()])
+            from .flow_history_identity import assignment_relations
+
+            related = _json_value(await assignment_relations(cur, body.entity_id, org_id=user.org_id))
         if target["table"] == "cloud_off_process_cost" and row:
             await cur.execute(
                 """select payment_id,revision,is_deleted from cloud_off_process_payments
@@ -226,19 +218,9 @@ async def read_effects(cur, body, user, *, lock=False, before_forward=False):
         if target["table"] == "cell_state":
             # Source revisions protect same-value changes and record identity
             # replacement without binding history to disposable projections.
-            identity_clause = "leaf.record_id=%s"
-            identity = target["keys"]["record_id"]
-            await cur.execute(
-                """select source.source_key,source.record_key,source.revision,source.is_deleted,source.payee
-                from source_transactions source where source.org_id=%s and exists(
-                  select 1 from business_flow_projection_leaf_rows leaf where source.org_id=leaf.org_id
-                    and source.source_key=leaf.source_key and source.record_key=leaf.record_key
-                    and """ + identity_clause + """)
-                order by source.source_key,source.record_key"""
-                + (" for share" if lock else ""),
-                (user.org_id, identity),
-            )
-            related.extend(_json_value([dict(item) for item in await cur.fetchall()]))
+            from .flow_history_identity import source_relations
+
+            related = _json_value(await source_relations(cur, target["keys"]["record_id"], org_id=user.org_id, lock=lock))
         result.append({"target": target, "state": state, "row_state": _json_value(row),
                        "revision": int(row.get("revision") or 0),
                        "related": related})
@@ -540,7 +522,19 @@ async def apply_inverse(cur, body, user, effects, *, side):
                 "field_key": "split_amount",
                 "payload": {**replay.payload, "field_key": "split_amount", "new_value": target["split_amount"]},
             })
-    await apply_typed_mutation(cur, replay, user)
+    if body.entity_type in {"contract_row_override", "cell_state", "vendor_resolution_override"}:
+        from .postgres_mutations import (
+            apply_cell_state_mutation,
+            apply_contract_row_override_mutation,
+            apply_vendor_resolution_override_mutation,
+        )
+
+        handler = {"contract_row_override": apply_contract_row_override_mutation,
+                   "cell_state": apply_cell_state_mutation,
+                   "vendor_resolution_override": apply_vendor_resolution_override_mutation}[body.entity_type]
+        await handler(cur, replay, user, restoring_history=True)
+    else:
+        await apply_typed_mutation(cur, replay, user)
     if body.entity_type == "custom_column":
         return  # Typed column upsert/deletion restores exactly its input fields.
     if body.entity_type == "project_master":

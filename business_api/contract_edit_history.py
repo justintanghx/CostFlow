@@ -176,12 +176,12 @@ async def lock_contract_parents(cur, bodies, user):
         await cur.fetchone()
 
 
-async def rebase_assignment_split_guard(cur, history, *, row_id, previous_revision, desired, user):
+async def rebase_assignment_split_guard(cur, history, *, row_id, previous_revision, desired, user, extra_actions=()):
     """Bridge only the exact input revision restored by this user's own move."""
     from .edit_history_effects import read_effects
     from .models import MutationDryRunRequest
 
-    candidates = [effect for action in history.actions for effect in action["effects"]
+    candidates = [effect for action in (*history.actions, *extra_actions) for effect in action["effects"]
                   if effect["target"]["table"] == "cloud_contract_row_overrides"
                   and not effect["target"].get("split_assignment_guard")
                   and effect["target"]["keys"]["row_id"] == row_id]

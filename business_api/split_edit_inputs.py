@@ -60,6 +60,9 @@ async def prepare_split_input(cur, body, user):
         await cur.execute("select row_id from split_rows where org_id=%s and row_id=%s", (user.org_id, body.entity_id))
         if await cur.fetchone() is None:
             await _materialize_automatic_projection_tree(cur, body, row_id=body.entity_id, allow_parent=True)
+            await cur.execute("select row_id from split_rows where org_id=%s and record_id=(select record_id from split_rows where org_id=%s and row_id=%s)",
+                              (user.org_id, user.org_id, body.entity_id))
+            return [row["row_id"] for row in await cur.fetchall()]
         return
 
     split_edit = body.entity_type == "split_row" and body.operation == "update" and _descriptor_field_key(body) in SPLIT_EDIT_FIELDS

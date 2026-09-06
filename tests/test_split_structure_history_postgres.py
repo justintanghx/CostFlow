@@ -101,7 +101,7 @@ def test_own_field_subtree_delete_and_exact_restore_history_is_continuous(postgr
 
 
 @pytest.mark.parametrize("field_last", [True, False])
-def test_mixed_net_zero_split_batch_preserves_existing_history(postgres_dsn, field_last):
+def test_mixed_net_zero_split_batch_preserves_existing_history(postgres_dsn, field_last, monkeypatch):
     async def scenario(repository, user, edit, state):
         await edit("split_amount", "150", 1)
         history = await repository.edit_history(user=user)
@@ -112,7 +112,18 @@ def test_mixed_net_zero_split_batch_preserves_existing_history(postgres_dsn, fie
             client_mutation_id=uuid.uuid4().hex,
             payload={"field_key": "split_amount", "new_value": value} if value is not None else {})
             for operation, value in changes])
+        from business_api import mutation_batches
+
+        reads = []
+        original_read = mutation_batches.read_effects
+
+        async def count_reads(*args, **kwargs):
+            reads.append(args[1].entity_id)
+            return await original_read(*args, **kwargs)
+
+        monkeypatch.setattr(mutation_batches, "read_effects", count_reads)
         result = await repository.commit_mutation_batch(batch, user=user, operation_id="mixed-net-zero", diagnostics_id="test")
+        assert reads == ["history-split-0"]  # Assignment guards share the bounded tree read.
         assert result["history"] == history
         undone = await _move(repository, user, direction="undo", target=history["undo"][-1]["action_id"], revision=history["revision"])
         assert (await state())[0]["split_amount"] == 100

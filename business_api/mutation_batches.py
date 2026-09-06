@@ -47,7 +47,7 @@ def net_effects(actions):
             row = rows.setdefault(key, {"before": {}, "after": {}, "revision": effect["before_revision"],
                                         "absent": effect["before"] is None, "command": action["commands"][0],
                                         "before_versions": effect.get("before_versions", []), "target": target})
-            if target.get("split_structure"):
+            if target.get("split_structure") or target.get("split_assignment_guard"):
                 row.setdefault("structure_command", action["commands"][0])
             for field in target["fields"]:
                 row["before"].setdefault(field, (effect["before"] or {}).get(field))

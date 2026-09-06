@@ -240,6 +240,10 @@ async def read_authoritative_mutation(
             (ORG_ID, record_id),
         )
         identities = [dict(row) for row in await cur.fetchall()]
+        if not identities:
+            from .flow_history_identity import retained_flow_identities
+
+            identities = await retained_flow_identities(cur, record_id, org_id=user.org_id if user else ORG_ID)
         await cur.execute(
             "select revision from business_revisions where entity_key=%s",
             (f"vendor_resolution_override:{record_id}",),
@@ -1045,6 +1049,7 @@ async def apply_cell_state_mutation(
     user: UserContext,
     *,
     provenance: str = "user",
+    restoring_history: bool = False,
 ) -> None:
     if provenance not in {"user", "financial_ledger"}:
         raise ValueError("invalid internal cell provenance")
@@ -1066,6 +1071,10 @@ async def apply_cell_state_mutation(
         (ORG_ID, record_id),
     )
     identity_rows = [dict(row) for row in await cur.fetchall()]
+    if not identity_rows and restoring_history:
+        from .flow_history_identity import retained_flow_identities
+
+        identity_rows = await retained_flow_identities(cur, record_id, org_id=user.org_id)
     if not identity_rows:
         raise MutationRejected(404, "entity_not_found", "flow record is unavailable")
     project_ids = sorted(
@@ -1274,6 +1283,8 @@ async def apply_vendor_resolution_override_mutation(
     cur: Any,
     body: MutationDryRunRequest,
     user: UserContext,
+    *,
+    restoring_history: bool = False,
 ) -> None:
     record_id = _required_int(body.entity_id, field="record_id")
     if "record_id" in body.payload and _required_int(
@@ -1313,6 +1324,10 @@ async def apply_vendor_resolution_override_mutation(
         (ORG_ID, record_id),
     )
     identities = [dict(row) for row in await cur.fetchall()]
+    if not identities and restoring_history:
+        from .flow_history_identity import retained_flow_identities
+
+        identities = await retained_flow_identities(cur, record_id, org_id=user.org_id)
     if not identities:
         raise MutationRejected(404, "entity_not_found", "flow record is unavailable")
     source_records = {
@@ -1666,6 +1681,8 @@ async def apply_contract_row_override_mutation(
     cur: Any,
     body: MutationDryRunRequest,
     user: UserContext,
+    *,
+    restoring_history: bool = False,
 ) -> None:
     row_id = str(body.entity_id or "").strip()
     if not row_id or str(body.payload.get("row_id") or row_id).strip() != row_id:
@@ -1681,6 +1698,15 @@ async def apply_contract_row_override_mutation(
         left join split_rows manual on manual.org_id=leaf.org_id and manual.row_id=leaf.row_id
         where leaf.org_id=%s and leaf.row_id=%s and leaf.is_leaf""", (user.org_id, row_id))
     leaves = await cur.fetchall()
+    if not leaves and restoring_history:
+        from .flow_history_identity import retained_flow_identities
+
+        await cur.execute("select record_id from split_rows where org_id=%s and row_id=%s", (user.org_id, row_id))
+        retained = await cur.fetchone()
+        if retained is not None:
+            identities = await retained_flow_identities(cur, retained["record_id"], org_id=user.org_id)
+            leaves = [{"current_project_id": row["project_id"], "split_deleted": 0}
+                      for row in identities if row["row_id"] == row_id]
     if len(leaves) != 1 or leaves[0]["split_deleted"]:
         raise MutationRejected(409, "contract_flow_changed", "the flow split is no longer available; refresh before assigning a contract")
     if leaves[0]["current_project_id"] != project_id:

@@ -28,6 +28,27 @@ The primary checkout and its untracked files remain untouched.
 
 ### Personal split deletion and exact restoration
 
+Durable source guards now also cover supplier, remark/inclusion and contract
+assignment history after a whole-flow rebuild publishes no rows. Internal
+history restoration validates bounded retained leaves, live parent ancestry,
+one live source, current projects and current contracts/vendors. A client
+payload cannot enable this restoration path. First automatic materialization
+bridges only exact assignment guards, including earlier commands in the same
+atomic batch; legacy blank record keys still resolve through published identity.
+Project/source/record locks retain their order when projections are absent.
+Point cell edits and contract assignments now queue their exact source record;
+contract recalculation retains only its assigned project scope.
+
+Seven focused PostgreSQL cases passed in 32.91 s, including mixed net-zero tree
+read-count verification and retained assignment/supplier contracts. Five further
+cases passed in 26.81 s: the supplier/remark/assignment/delete history repeated
+after empty projection for first automatic materialization, legacy blank keys
+and one combined assignment/delete action, plus two retained import/edit lock
+interleavings. They verify denied-project/source-change atomic rejection,
+unpublished forward edits cannot use the internal inverse, and source-bounded
+jobs. Review's assignment-guard repeated-read finding is fixed: those guards
+share the same structural command cache and physical-row match.
+
 Delete and restore now enter the owner's shared ten-action history. The inverse
 changes only guarded deletion flags, restores precisely the children previously
 active, and leaves source, recognized and monetary fields intact. Both directions

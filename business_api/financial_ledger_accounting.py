@@ -97,8 +97,9 @@ async def accounting_mutation_projects(cur, body, user):
 
         return await contract_project_scope(cur, body, user)
     if body.entity_type == "contract_row_override":
-        await cur.execute("select recognized_project_id as project_id from business_flow_projection_leaf_rows where org_id=%s and row_id=%s",
-                          (user.org_id, body.entity_id))
+        await cur.execute("select recognized_project_id as project_id from business_flow_projection_leaf_rows where org_id=%s and row_id=%s "
+                          "union select recognized_project_id from split_rows where org_id=%s and row_id=%s",
+                          (user.org_id, body.entity_id, user.org_id, body.entity_id))
         return {str(row["project_id"]) for row in await cur.fetchall() if row["project_id"]} | {str(body.payload.get("project_id") or "")}
     if body.entity_type not in {"financial_ledger", "off_process_cost", "off_process_payment",
                                 "cell_state", "vendor_resolution_override",
@@ -167,7 +168,9 @@ async def accounting_mutation_projects(cur, body, user):
                          else int(body.entity_id))
             await cur.execute(
                 """select distinct recognized_project_id as project_id from business_flow_projection_leaf_rows
-                where org_id=%s and record_id=%s and is_leaf""", (user.org_id, record_id),
+                where org_id=%s and record_id=%s and is_leaf
+                union select recognized_project_id from split_rows where org_id=%s and record_id=%s
+                  and coalesce(is_deleted,0)=0""", (user.org_id, record_id, user.org_id, record_id),
             )
             return {str(row["project_id"]) for row in await cur.fetchall() if row["project_id"]}
         return {str(body.payload.get("project_id") or body.entity_id or "")}
@@ -227,11 +230,11 @@ async def lock_accounting_mutation_scopes(cur, bodies, user, *, extra_project_id
               or exists(select 1 from split_rows target join split_rows input
                 on input.org_id=target.org_id and input.record_id=target.record_id
                 where target.org_id=source.org_id and input.record_key=source.record_key
-                  and target.row_id=any(%s::text[])))
-            order by source.source_key,source.record_key for share""", (user.org_id, split_ids, source_record_ids, split_ids),
+                  and (target.row_id=any(%s::text[]) or target.record_id=any(%s::bigint[]))))
+            order by source.source_key,source.record_key for share""", (user.org_id, split_ids, source_record_ids, split_ids, source_record_ids),
         )
         await cur.fetchall()
-    if split_ids:
+    if split_ids or source_record_ids:
         # First edit materializes siblings. Serialize the record before any row
         # lock so edits of two siblings cannot hold opposite tree/row locks.
         await cur.execute(
@@ -240,7 +243,7 @@ async def lock_accounting_mutation_scopes(cur, bodies, user, *, extra_project_id
             (user.org_id, split_ids, user.org_id, split_ids),
         )
         record_ids = sorted({int(row["record_id"]) for row in await cur.fetchall()})
-        record_ids = sorted(set(record_ids) | {int(body.payload["record_id"]) for body in bodies
+        record_ids = sorted(set(record_ids) | set(source_record_ids) | {int(body.payload["record_id"]) for body in bodies
                             if body.entity_type == "split_row" and body.payload.get("record_id")})
         for record_id in record_ids:
             await cur.execute("select pg_advisory_xact_lock(hashtextextended(%s,0))",
@@ -248,7 +251,7 @@ async def lock_accounting_mutation_scopes(cur, bodies, user, *, extra_project_id
         # Parentage can change while waiting for record serialization. Never
         # acquire a newly discovered project lock after taking the record lock.
         for body, scope in zip(bodies, scopes, strict=True):
-            if body.entity_type == "split_row" and await accounting_mutation_projects(cur, body, user) != scope:
+            if body.entity_type in {"split_row", "contract_row_override", "cell_state", "vendor_resolution_override"} and await accounting_mutation_projects(cur, body, user) != scope:
                 raise MutationRejected(409, "project_scope_changed", "split project scope changed; refresh and retry")
     return scopes
 
