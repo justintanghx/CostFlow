@@ -64,13 +64,17 @@ async def _large_http_accounting(dsn, monkeypatch):
     app = create_app(_settings(), auth_backend=Auth(), repository=repository, session_checker=checker)
     lines = [asdict(PaymentLine(uuid.uuid4().hex, "Payments", i + 1, "-1", flow_no="001", payee="Recipient",
                                other2="detail" * 900)) for i in range(250)]
-    request = {"project_id": "project-1", "rule_version": RULE_VERSION, "mode": "complete", "lines": lines}
+    request = {"project_id": "project-1", "rule_version": RULE_VERSION, "currency": "USD", "currency_confirmed": True, "mode": "complete", "lines": lines}
     assert len(limits.encode_ledger_request(request)) > 1024 * 1024
     headers = {"Authorization": "Bearer ledger-http", "X-CostFlow-Actor-Session-Id": "session",
                "X-CostFlow-Client-Version": "2.2.6", "Idempotency-Key": "large-ledger-commit"}
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
         assert (await client.post("/financial-ledgers/preview", headers={key: value for key, value in headers.items()
                                                                      if key != "Authorization"}, json=request)).status_code == 401
+        for currency, confirmed in ((None, True), ("USD", False), ("CAD", True)):
+            rejected = await client.post("/financial-ledgers/preview", headers=headers,
+                                        json={**request, "currency": currency, "currency_confirmed": confirmed})
+            assert rejected.status_code == 400 and rejected.json()["code"] == "ledger_currency_required"
         preview = await client.post("/financial-ledgers/preview", headers=headers, json=request)
         assert preview.status_code == 200, preview.text
         preview = preview.json()
@@ -123,7 +127,7 @@ async def _concurrent_accounting(dsn, monkeypatch):
     user = UserContext(user_id="ledger-editor", role="super_admin", project_ids=["project-1"])
     line = PaymentLine(str(uuid.uuid4()), "Payments", 3, "-100",
                        payee="Recipient", payment_date="2026-08-31")
-    request = {"project_id": "project-1", "rule_version": RULE_VERSION,
+    request = {"project_id": "project-1", "rule_version": RULE_VERSION, "currency": "USD", "currency_confirmed": True,
                "mode": "complete", "lines": [asdict(line)]}
 
     async def commit(body):
@@ -239,7 +243,7 @@ async def _flow_accounting(dsn):
                          flow_no=number, payee=payee, payment_date="2026-08-31")
              for index, (number, payee, amount) in enumerate(
                  (("001", "Alpha", "-100"), ("001", "Beta", "-80"), ("002", "Gamma", "-100")))]
-    request = {"project_id": "project-1", "rule_version": RULE_VERSION, "mode": "complete",
+    request = {"project_id": "project-1", "rule_version": RULE_VERSION, "currency": "USD", "currency_confirmed": True, "mode": "complete",
                "lines": [asdict(line) for line in lines]}
 
     async def publish(payload):
@@ -339,7 +343,7 @@ async def _accounting_roundtrip(dsn):
         ledger_type="Bank transfer",
     ) for index, amount in enumerate(("-100.00", "20.00"), 3)]
     request = {
-        "project_id": "ledger-project", "mode": "complete", "rule_version": RULE_VERSION,
+        "project_id": "ledger-project", "mode": "complete", "rule_version": RULE_VERSION, "currency": "USD", "currency_confirmed": True,
         "lines": [asdict(line) for line in lines], "prior_links": {}, "decisions": {},
     }
 

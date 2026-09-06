@@ -26,6 +26,67 @@ The primary checkout and its untracked files remain untouched.
 - [ ] F: focused real integration terminals, documentation regeneration once,
   retained final candidate gate, review, commit/push and release handoff.
 
+### Final runtime, history location and ledger confirmation closure
+
+The gate on 967f3de1/tree af90e0d3 was intentionally interrupted before these
+source changes. Its preserved interruption receipt is not a green gate.
+The following four final scope findings are now implemented and reviewed:
+
+- Current-contract FLOW pages and remaining organization/desktop views publish
+  shared compressed transfers in the existing background job executor. The four
+  optimized single-project financial views retain their existing publication
+  path. API startup opens its pool without constructing a whole FLOW graph;
+  old-client first-access warm/retry behavior remains covered.
+- Migration 053 adds a replaceable cache bounded to 128 entries and 512 MiB of
+  compressed data per organization (64 MiB maximum per payload), with at most
+  16 active preparation jobs and one constructing worker at a time. Cache
+  identities bind scope, query, cursor and committed delivery generation;
+  permission pages additionally bind the authenticated actor. Ordinary view
+  bytes are shared across users; private preferences are attached separately.
+- Generation checks reject committed events awaiting delivery and use delivered
+  order, so an earlier allocated event committing late cannot preserve stale
+  data. API reads, worker construction and same-generation reuse also check
+  current project output heads, schema and uncovered failed/cancelled jobs.
+  A failed upstream rollup cannot certify an older summary as current. Transfer
+  publication emits no business SSE event and does not invalidate its own pages.
+- The desktop waits up to 90 seconds only for explicit shared preparation,
+  preserving the requested identity and actor. Closing the adapter cancels the
+  wait; other failures remain visible immediately. Invalid views, unsupported
+  cursors and stale/malformed FLOW cursors are rejected before job admission.
+- Personal history now exposes an explicit location action, selecting the first
+  affected location for a batch. Stable identities cover ordinary grids,
+  custom columns, budget versions, metrics and off-process payment details.
+  It preserves filters/folds; unavailable or hidden targets show a message.
+  Budget moves are found by version identity in their actual current project,
+  including after undo/redo. Location performs no business mutation.
+- Each new ledger import requires explicit confirmation that all amounts are
+  USD, the existing accounting base currency. Local and server guards reject
+  missing/false/non-USD confirmation before accounting. Preview shows payments,
+  refunds, ledger net, created/updated/retired cost, newly included flow cost and
+  cost-detail amount delta. The last value is not presented as dynamic-cost
+  change: the common pending-cost/contract rules still determine subject totals.
+  Preview confirmation binds the currency and these amounts.
+
+Focused evidence: history/composite UI plus cloud runtime recorded 174 passed;
+ledger/history UI 21 passed; real ledger/budget move integration and explicit
+currency guards passed. The final generic-transfer PostgreSQL run recorded
+8 passed in 36.80 seconds, covering real 201-row FLOW paging (200 + 1), two
+independent desktop cache stores, concurrent admission, provider restart,
+late commit visibility and failed-upstream rejection. After adding request
+preflight, its FLOW and query identity rerun recorded 2 passed in 12.53 seconds.
+The retained API/migration selection recorded 189 passes and one obsolete
+startup-warm assertion; that assertion was updated to the new startup contract
+and passed its focused rerun. Two transport wait/cancel checks passed. The
+read-only standards/spec reviewers closed all identified findings; they did
+not substitute for running tests or installation acceptance.
+
+Migration 053 was exercised only against isolated/local PostgreSQL. Actual
+4 GiB simultaneous-login/import RSS and CPU, installed two-desktop convergence,
+real browser downloads, signed installation/upgrade, and data-bearing
+production-version migration/rollback remain release acceptance work. No
+production deployment, database migration or installed resource deletion is
+claimed. The retained full candidate gate must still pass on a frozen commit.
+
 ### Installed translation resource retirement and interrupted candidate
 
 The third gate on 37a745de/tree 2970bef3 was intentionally interrupted when

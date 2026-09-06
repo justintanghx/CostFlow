@@ -56,9 +56,12 @@ class EditHistory:
         return result
 
     def public(self):
+        from .edit_history_location import first_edit_location
+
         def item(action):
-            return {key: deepcopy(action[key]) for key in
-                    ("action_id", "description", "project_ids", "created_at", "edit_count")}
+            return {**{key: deepcopy(action[key]) for key in
+                    ("action_id", "description", "project_ids", "created_at", "edit_count")},
+                    "location": first_edit_location(action)}
 
         return {"revision": self.revision,
                 "undo": [item(action) for action in reversed(self.actions[:self.cursor])],

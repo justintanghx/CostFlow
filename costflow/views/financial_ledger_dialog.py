@@ -17,6 +17,7 @@ from PyQt6.QtCore import (
 from PyQt6.QtGui import QColor
 from PyQt6.QtWidgets import (
     QAbstractItemView,
+    QCheckBox,
     QComboBox,
     QDialog,
     QDialogButtonBox,
@@ -265,6 +266,11 @@ class LedgerAnalysisDialog(QDialog):
         self.summary.setWordWrap(True)
         outer.addWidget(self.phase)
         outer.addWidget(self.summary)
+        self.currency_confirm = QCheckBox(t("ledger.confirm_usd"), self)
+        self.currency_confirm.setChecked(draft.get("currency") == "USD" and draft.get("currency_confirmed") is True)
+        self.currency_confirm.setEnabled(not draft.get("accounting_command"))
+        self.currency_confirm.toggled.connect(lambda _: self._recalculate())
+        outer.addWidget(self.currency_confirm)
         splitter = QSplitter(self)
         self.left, self.right = QTableView(splitter), QTableView(splitter)
         self.left_model = LedgerTableModel(("source", "ledger_type", "payment_date", "flow_no",
@@ -311,7 +317,8 @@ class LedgerAnalysisDialog(QDialog):
         _bound(self, 1320, 740)
 
     def current_draft(self):
-        return {**self.draft, "decisions": dict(self.decisions), "prior_links": dict(self.prior_links)}
+        return {**self.draft, "decisions": dict(self.decisions), "prior_links": dict(self.prior_links),
+                "currency": "USD", "currency_confirmed": self.currency_confirm.isChecked()}
 
     def _recalculate(self, *, reject_invalid_mapping=False):
         merged = None
@@ -373,7 +380,7 @@ class LedgerAnalysisDialog(QDialog):
         if not self.draft.get("complete"):
             text += "\n" + t("ledger.scope_incomplete")
         self.summary.setText(text)
-        self.next_button.setEnabled(not merged.unresolved and not any(line.issues for line in effective))
+        self.next_button.setEnabled(self.currency_confirm.isChecked() and not merged.unresolved and not any(line.issues for line in effective))
         self.draftChanged.emit(self.current_draft())
 
     def _selected_line(self):

@@ -186,6 +186,27 @@ class MetricsViewWidget(QWidget):
         idx = {"building": 0, "benchmark": 1, "contract": 2}.get(kind)
         return self._tabs.widget(idx) if idx is not None else None
 
+    def locate_authoritative_cell(self, kind: str, row_id: str, column_key: str) -> bool:
+        """Select a visible, verified metric cell while retaining its filters."""
+        view = self.table_view(kind)
+        if view is None or view.model() is None:
+            return False
+        model = view.model()
+        for row in range(model.rowCount()):
+            if view.isRowHidden(row):
+                continue
+            for column in range(model.columnCount()):
+                index = model.index(row, column)
+                data = index.data(_EDIT_ROLE) or {}
+                if (not view.isColumnHidden(column) and data.get("key") == column_key
+                        and (data.get("ident") or {}).get("_cloud_row_id") == row_id):
+                    self._tabs.setCurrentIndex({"building": 0, "benchmark": 1, "contract": 2}[kind])
+                    view.setCurrentIndex(index)
+                    view.scrollTo(index)
+                    view.setFocus()
+                    return True
+        return False
+
     def set_benchmark_options(self, options) -> None:
         """更新基准指标下拉候选(req#13: 随项目信息表面积列动态变化)。下次 ``load`` 生效。"""
         self._area_delegate.set_options(options)

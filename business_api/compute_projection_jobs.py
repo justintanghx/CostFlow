@@ -61,6 +61,8 @@ from .project_rollup_jobs import (
     PROJECT_ROLLUP_JOB_TYPE,
     ProjectRollupResult,
 )
+from .runtime_query_jobs import RuntimeTransferResult, publish_runtime_query
+from .runtime_query_transfers import RUNTIME_TRANSFER_JOB
 from .vendor_supplier_jobs import (
     SUPPLIER_ROLLUP_JOB_TYPE,
     VENDOR_RESOLUTION_JOB_TYPE,
@@ -81,6 +83,7 @@ ProjectionResult = (
     | ReportSnapshotResult
     | ApplyAiCostAnalysisResult
     | CostCodeProjectionScanResult
+    | RuntimeTransferResult
 )
 ProjectionHandler = Callable[[Any, dict[str, Any]], Awaitable[ProjectionResult]]
 
@@ -101,6 +104,7 @@ _COMPUTE_JOB_DEPENDENCY_ORDER = (
     PROJECT_ROLLUP_JOB_TYPE,
     REPORT_SNAPSHOT_JOB_TYPE,
     APPLY_AI_COST_ANALYSIS_JOB_TYPE,
+    RUNTIME_TRANSFER_JOB,
 )
 
 
@@ -184,7 +188,7 @@ async def _append_projection_change_events(
 
     job_type = str(job.get("job_type") or "").strip()
     if (
-        job_type == APPLY_AI_COST_ANALYSIS_JOB_TYPE
+        job_type in {APPLY_AI_COST_ANALYSIS_JOB_TYPE, RUNTIME_TRANSFER_JOB}
         or result.output_revision <= 0
         or (
             isinstance(result, CostCodeProjectionScanResult)
@@ -353,6 +357,7 @@ async def _stop_cancellation_monitor(
             raise
 
 PERSISTED_OUTPUT_HANDLERS: dict[str, ProjectionHandler] = {
+    RUNTIME_TRANSFER_JOB: publish_runtime_query,
     SOURCE_FINGERPRINT_JOB_TYPE: fingerprint_source_rows,
     FLOW_JOB_TYPE: rebuild_flow_projection,
     PROJECT_RESOLUTION_JOB_TYPE: rebuild_flow_projection,
@@ -796,6 +801,15 @@ async def claim_compute_job(
           where {terminal_gate}
             and candidate_job.attempts < candidate_job.max_attempts
             and candidate_job.cancel_requested_at is null
+            and (candidate_job.job_type<>'publish_runtime_transfer' or not exists (
+              select 1 from business_compute_jobs inputs
+              where inputs.job_type in ('fingerprint_source_rows','rebuild_split_rows','rebuild_project_resolution',
+                'rebuild_vendor_resolution','recalculate_supplier_rollups','recalculate_contract_rollups',
+                'scan_cost_code_projection_changes','recalculate_project_rollups')
+                and inputs.status in ('queued','failed','leased','running')
+                and (candidate_job.project_ids='[]'::jsonb or inputs.project_ids='[]'::jsonb
+                  or exists(select 1 from jsonb_array_elements_text(inputs.project_ids) project
+                            where candidate_job.project_ids ? project))))
             {target_clause}
             and (
               (
@@ -939,7 +953,16 @@ async def complete_compute_job(
     if result.output_revision <= 0 and not isinstance(result, CostCodeProjectionScanResult):
         raise RuntimeError("compute job cannot succeed without an output revision")
 
-    if job_type == COST_CODE_SCAN_JOB_TYPE:
+    if job_type == RUNTIME_TRANSFER_JOB:
+        await cur.execute("select generation,byte_count from business_runtime_query_transfers where job_id=%s", (job_id,))
+        manifest = await cur.fetchone()
+        if (not isinstance(result, RuntimeTransferResult) or manifest is None
+                or int(manifest["generation"]) + 1 != result.output_revision
+                or int(manifest["byte_count"]) != result.byte_count):
+            raise RuntimeError("compute job cannot succeed without its persisted runtime transfer")
+        output_detail_sql = "jsonb_build_object('byte_count',%s::bigint)"
+        output_params = (result.byte_count,)
+    elif job_type == COST_CODE_SCAN_JOB_TYPE:
         await cur.execute(
             """select output_revision,scanned_records,changed_records,
               affected_project_ids,candidate_revision,candidate_hash,

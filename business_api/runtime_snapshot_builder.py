@@ -294,18 +294,18 @@ async def _runtime_project_ids(
 ) -> tuple[str, ...]:
     del user
     try:
-        projects = await run_in_threadpool(provider.project_master)
+        identity_reader = getattr(provider, "active_project_ids", None)
+        if callable(identity_reader):
+            active = tuple(await run_in_threadpool(identity_reader))
+        else:
+            projects = await run_in_threadpool(provider.project_master)
+            active = tuple(dict.fromkeys(
+                str(row.get("project_uid") or row.get("project_id") or "").strip()
+                for row in projects if str(row.get("project_uid") or row.get("project_id") or "").strip()))
     except ReadModelUnavailable:
         raise
     except Exception as exc:
         raise ReadModelUnavailable("project master is unavailable") from exc
-    active = tuple(
-        dict.fromkeys(
-            str(row.get("project_uid") or row.get("project_id") or "").strip()
-            for row in projects
-            if str(row.get("project_uid") or row.get("project_id") or "").strip()
-        )
-    )
     if scope_key == ORG_SCOPE_KEY:
         return active
     if scope_key not in active:

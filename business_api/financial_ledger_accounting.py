@@ -409,7 +409,43 @@ def _protected(link):
     ))
 
 
+def accounting_amounts(changes, context, lines):
+    """Cost impact counts authoritative parents once, never their payment children."""
+    from costflow.services.financial_ledger import money
+
+    zero = Decimal("0.00")
+    payments = sum((line.cost for line in lines if line.cost > 0), zero)
+    refunds = -sum((line.cost for line in lines if line.cost < 0), zero)
+    created = updated = retired = zero
+    included_ids = set()
+    for change in changes:
+        if change["kind"] == "include_flow":
+            included_ids.add(change["record_id"])
+            continue
+        link = context["links"].get(change["line_id"]) or {}
+        present = bool(link.get("cost_id") and not link.get("retired") and not link.get("cost_deleted"))
+        before = money(link["amount"]) if present else zero
+        if change["kind"] == "retire_cost":
+            retired += before
+        elif present:
+            updated += money(change["amount"]) - before
+        else:
+            created += money(change["amount"])
+    leaves = {row["row_id"]: money(row["split_amount"]) for row in context["rows"]
+              if int(row["record_id"]) in included_ids}
+    included = sum(leaves.values(), zero)
+    return {key: f"{value:.2f}" for key, value in {
+        "payments": payments, "refunds": refunds, "ledger_net": payments - refunds,
+        "created_cost": created, "updated_cost_delta": updated, "retired_cost": retired,
+        "included_flow_cost": included, "detail_amount_delta": created + updated - retired + included,
+    }.items()}
+
+
 async def prepare_accounting(cur, request, user: UserContext, *, committing=False):
+    from .currency import BASE_CURRENCY
+
+    if request.get("currency") != BASE_CURRENCY or request.get("currency_confirmed") is not True:
+        raise MutationRejected(400, "ledger_currency_required", "Confirm that every ledger amount is USD; other currencies are unsupported")
     if request.get("rule_version") != RULE_VERSION:
         raise MutationRejected(409, "ledger_rules_changed", "ledger comparison rules changed")
     incoming = _lines(request.get("lines"))
@@ -517,7 +553,9 @@ async def prepare_accounting(cur, request, user: UserContext, *, committing=Fals
     normalized_request = {**request, "base_ledger_revision": revision,
                           "flow_content_hash": context["flow_hash"]}
     normalized_request.pop("preview_hash", None)
+    amounts = accounting_amounts(changes, context, effective_lines)
     digest = _hash({"request": normalized_request, "changes": changes, "warnings": warnings,
+                    "amounts": amounts,
                     "links": context["links"], "flags": context["flags"],
                     "authority_hash": context["authority_hash"],
                     "comparisons": [asdict(item) for item in results]})
@@ -540,6 +578,13 @@ async def prepare_accounting(cur, request, user: UserContext, *, committing=Fals
             f"Amount differences: {sum(item.status == MISMATCH for item in results)}\n"
             f"Preserved edits/unrecognized codes: {len(warnings)}; review required: {len(blocked)}"
         )
+    labels = (
+        ("Payments", "Refunds", "Ledger net", "New costs", "Cost update delta", "Retired costs", "Included flow costs", "Cost detail amount delta")
+        if english else ("付款", "退款", "流水净额", "新增成本", "更新成本净变化", "撤回旧成本", "恢复计入流程成本", "成本明细金额净变化")
+    )
+    summary += "\nUSD\n" + "\n".join(f"{label}: {Decimal(amount):,.2f}" for label, amount in zip(labels, amounts.values(), strict=True))
+    summary += ("\nSubject totals apply the shared pending-cost and contract rules." if english
+                else "\n科目汇总仍按统一的待发生成本与合同规则计算。")
     reasons = {
         "prior_identity_required": ("请确认新流水与上次导入行的对应关系", "Confirm the relationship to previously imported rows"),
         "candidate_version_changed": ("匹配候选已更新，请重新确认", "Candidates changed; confirm matches again"),
@@ -561,7 +606,8 @@ async def prepare_accounting(cur, request, user: UserContext, *, committing=Fals
         summary += "\n" + label + message
     public = {
         "revision": revision, "request": normalized_request, "preview_hash": digest,
-        "summary": summary, "blocked": blocked, "warnings": warnings, "changes": changes,
+        "summary": summary, "amounts": amounts, "currency": BASE_CURRENCY,
+        "blocked": blocked, "warnings": warnings, "changes": changes,
         "previous_lines": [asdict(line) for line in previous],
         "groups": [{**asdict(group), "amount": str(group.amount)} for group in context["groups"]],
         "aliases": context["aliases"], "comparisons": json.loads(_json([asdict(item) for item in results])),

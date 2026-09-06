@@ -50,8 +50,11 @@ def test_budget_move_and_content_history_repeats_across_projects(postgres_dsn, a
         await _command(repository, user, "project-2", payload={"budget_amount": 4000})
         history = await repository.edit_history(user=user)
         assert len(history["undo"]) == 3 and "重挂项目" in history["undo"][1]["description"]["zh"]
+        location = history["undo"][1]["location"]
+        assert location["project_id"] == "__org__" and location["version_id"] == original["version_id"]
         for _ in range(2):
             undone = await _move(repository, user, direction="undo", target=history["undo"][-1]["action_id"], revision=history["revision"])
+            assert undone["history"]["redo"][1]["location"] == location
             restored = (await _state(repository, "cloud_project_budget_versions"))[0]
             assert restored["project_id"] == "project-1" and restored["budget_amount"] == original["budget_amount"]
             assert restored["raw_json"] == original["raw_json"] and restored["snapshot_json"] == original["snapshot_json"]

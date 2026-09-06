@@ -3186,6 +3186,52 @@ class PostgresReadModelProvider:
             _include_payment_widget=_include_payment_widget,
         )
 
+    def active_project_ids(self):
+        """Scope validation reads identities only, without decoding project data."""
+        return tuple(str(row["project_id"]) for row in self._fetchall(
+            "select project_id from cloud_project_master where org_id=%s and coalesce(is_deleted,0)=0 order by project_id",
+            (self._org_id,)))
+
+    def require_runtime_project_inputs(self, query):
+        """Reuse publication-head and terminal-job guards before certifying a view."""
+        active = self.active_project_ids()
+        selected = tuple(query["project_ids"]) or ((query["scope_key"],) if query["scope_key"] != "__org__" else active)
+        if not set(selected).issubset(active):
+            raise ValueError("runtime scope references an unknown project")
+        for project_id in selected:
+            self.project_runtime_snapshot(project_id=project_id, view_key="cost_code")
+
+    def runtime_query_snapshot(self, *, query_key, query, encoded=False, expected_hash=""):
+        from .runtime_query_transfers import (
+            RuntimeTransferPending,
+            queue_runtime_query,
+            read_runtime_query,
+        )
+
+        if query["view_key"] == "flow" and query["cursor"]:
+            outputs = self._fetchall(
+                "select output_revision from business_flow_projection_outputs order by output_revision desc limit 1", ())
+            if not outputs:
+                raise ReadModelUnavailable("flow projection output is unavailable")
+            projects = tuple(query["project_ids"]) or ((query["scope_key"],) if query["scope_key"] != "__org__" else ())
+            identity = dict(output_revision=_int(outputs[0]["output_revision"]), scope_hash=_flow_scope_hash(projects))
+            flow_query, _offset = _decode_flow_query_cursor(query["cursor"], **identity)
+            if flow_query is None:
+                _decode_flow_cursor(query["cursor"], **identity)
+        self.require_runtime_project_inputs(query)
+        snapshot, _generation = read_runtime_query(self._fetchall, query_key=query_key, query=query,
+                                                    encoded=encoded, expected_hash=expected_hash)
+        if snapshot is not None:
+            return snapshot
+        with self._connection_pool().connection(timeout=self._pool_timeout_seconds) as conn:
+            state = queue_runtime_query(conn, query_key=query_key, query=query)
+        if state == "ready":
+            snapshot, _generation = read_runtime_query(self._fetchall, query_key=query_key, query=query,
+                                                        encoded=encoded, expected_hash=expected_hash)
+            if snapshot is not None:
+                return snapshot
+        raise RuntimeTransferPending("desktop transfer publication " + state + "; retry after preparation")
+
     def project_runtime_snapshot(self, *, project_id, view_key, metadata_only=True, expected_hash="", encoded=False):
         from .project_runtime_outputs import read_project_runtime
 

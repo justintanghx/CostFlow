@@ -822,7 +822,7 @@ class GridInteractionMixin:
         # 条 6: 右键「批量替换…」已按 owner 要求移除(所有视角)。
         return sections
 
-    def _v2_show_off_process_payment_details(self, grid, row_id: str) -> None:
+    def _v2_show_off_process_payment_details(self, grid, row_id: str, *, payment_id: str = "") -> bool:
         from costflow.services.off_process_payment_edit import payment_actions
         from costflow.views.off_process_payment_dialog import OffProcessPaymentDialog
 
@@ -852,8 +852,12 @@ class GridInteractionMixin:
             on_delete=lambda payment: submit([payment], delete=True),
             parent=self,
         )
+        if payment_id and not dialog.locate_payment(payment_id):
+            dialog.deleteLater()
+            return False
         dialog.exec()
         dialog.deleteLater()
+        return True
 
     def _v2_open_contract_links(
         self,

@@ -805,6 +805,25 @@ async def _runtime_materialized_snapshot(
         payload, digest, revision, generated = await cache.get_or_load(key, load_published)
         return ({**payload, "preferences": normalize_runtime_preferences(clean_view, preferences)},
                 digest, revision, generated)
+    query_reader = getattr(provider, "runtime_query_snapshot", None)
+    if callable(query_reader) and presentation_contract_version == PRESENTATION_CONTRACT_VERSION:
+        from .runtime_query_transfers import runtime_query
+
+        query_key, query = runtime_query(view_key=clean_view, scope_key=scope_key, user=user,
+                                        cursor=cursor, limit=limit, source_keys=source_keys,
+                                        project_ids=project_ids, event_scope_keys=event_scope_keys)
+        published = await run_in_threadpool(lambda: query_reader(query_key=query_key, query=query))
+        if not include_preferences:
+            return published
+        key = ("published-runtime", user.org_id, query_key, published[1], published[2])
+
+        async def load_runtime_transfer():
+            return await run_in_threadpool(lambda: query_reader(
+                query_key=query_key, query=query, encoded=True, expected_hash=published[1]))
+
+        payload, digest, revision, generated = await cache.get_or_load(key, load_runtime_transfer)
+        return ({**payload, "preferences": normalize_runtime_preferences(clean_view, preferences)},
+                digest, revision, generated)
     cache_key = (
         user.org_id,
         permission_identity,
@@ -1047,12 +1066,13 @@ def create_app(
         open_provider = getattr(app.state.read_model_provider, "open", None)
         if callable(open_provider):
             await run_in_threadpool(open_provider)
-        await start_flow_projection_warm(retry_failed=False)
 
     async def await_flow_projection_warm(view_key: str) -> None:
         if canonical_view_key(view_key) != "flow":
             return
         warm_task = app.state.flow_projection_warm_task
+        if warm_task is None:
+            warm_task = await start_flow_projection_warm(retry_failed=False)
         if warm_task is None:
             return
         try:
@@ -1520,7 +1540,8 @@ def create_app(
         scope = _require_runtime_scope_access(scope_key, user)
         provider: ReadModelProvider = app.state.read_model_provider
         try:
-            await await_flow_projection_warm(view_key)
+            if presentation_contract_version != PRESENTATION_CONTRACT_VERSION:
+                await await_flow_projection_warm(view_key)
             event_store: ChangeEventStore = app.state.change_event_store
             event_scope_keys = await _runtime_event_scope_keys(
                 provider,
@@ -1558,7 +1579,7 @@ def create_app(
         except (ReadModelUnavailable, InvalidReadModelCursor) as exc:
             raise HTTPException(
                 status_code=503,
-                detail={"code": "runtime_snapshot_unavailable", "message": str(exc)},
+                detail={"code": getattr(exc, "code", "runtime_snapshot_unavailable"), "message": str(exc)},
             ) from exc
         except ValueError as exc:
             raise HTTPException(
@@ -1631,7 +1652,8 @@ def create_app(
         scope = _require_runtime_scope_access(scope_key, user)
         provider: ReadModelProvider = app.state.read_model_provider
         try:
-            await await_flow_projection_warm(view_key)
+            if presentation_contract_version != PRESENTATION_CONTRACT_VERSION:
+                await await_flow_projection_warm(view_key)
             event_store: ChangeEventStore = app.state.change_event_store
             event_scope_keys = await _runtime_event_scope_keys(
                 provider,
@@ -1662,7 +1684,7 @@ def create_app(
         except (ReadModelUnavailable, InvalidReadModelCursor) as exc:
             raise HTTPException(
                 status_code=503,
-                detail={"code": "runtime_snapshot_unavailable", "message": str(exc)},
+                detail={"code": getattr(exc, "code", "runtime_snapshot_unavailable"), "message": str(exc)},
             ) from exc
         except ValueError as exc:
             raise HTTPException(
@@ -1748,7 +1770,8 @@ def create_app(
                 return {}
             if canonical_view_key(view_key) != "flow":
                 return {}
-            await await_flow_projection_warm(view_key)
+            if presentation_contract_version != PRESENTATION_CONTRACT_VERSION:
+                await await_flow_projection_warm(view_key)
             if not callable(getattr(provider, "complete_flow_projection_at_event", None)):
                 raise ReadModelUnavailable("incremental FLOW reader is unavailable")
             native = await _runtime_complete_snapshot_payload(

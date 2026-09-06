@@ -30,6 +30,9 @@ class PersonalEditHistory(QObject):
         self.pending = None
         self.worker = None
         self.refresh_again = False
+        from costflow.app.controllers.edit_history_location import EditHistoryLocator
+
+        self.locator = EditHistoryLocator(self)
         self.timer = QTimer(self)
         self.timer.setSingleShot(True)
         self.timer.setInterval(100)
@@ -53,6 +56,7 @@ class PersonalEditHistory(QObject):
                 and (self.pending is not None or not state.get("_v2_cloud_mutation_queue")))
 
     def reset(self):
+        self.locator.cancel()
         self.timer.stop()
         if self.worker is not None:
             self.worker.cancel()
@@ -297,6 +301,15 @@ class PersonalEditHistory(QObject):
         return [(item["description"].get(current_language(), t("undo_history.fallback_edit")),
                  index - offset - 1 if direction == "undo" else index + offset + 1)
                 for offset, item in enumerate(self.history[direction])]
+
+    def locate_action(self, action_id):
+        if not self._available() or self.pending:
+            self._hint(t("undo_history.wait"))
+            return
+        action = next((item for item in (*self.history["undo"], *self.history["redo"])
+                       if item["action_id"] == action_id), None)
+        if action is not None:
+            self.locator.locate(action)
 
     def _text_edit(self, direction):
         editor = QApplication.focusWidget()

@@ -562,6 +562,7 @@ def _project_rollup_fetchalls(
 
 def test_registry_contains_only_truthful_persisted_output_handlers() -> None:
     assert set(PERSISTED_OUTPUT_HANDLERS) == {
+        "publish_runtime_transfer",
         "fingerprint_source_rows",
         "rebuild_split_rows",
         "rebuild_project_resolution",

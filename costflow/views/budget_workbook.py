@@ -353,7 +353,22 @@ class ProjectBudgetWorkbookWidget(QWidget):
             editable=editable,
         )
         sheet.setProperty("project_id", project_id)
+        sheet.setProperty("costflow_authoritative_version_id", version_id)
         return sheet
+
+    def locate_authoritative_version(self, project_id: str, version_id: str = "") -> bool:
+        """Focus the exact published budget tab without changing its version."""
+        for index in range(1, self.tabs.count()):
+            widget = self.tabs.widget(index)
+            if not self.tabs.isTabVisible(index) or (project_id and str(widget.property("project_id")) != project_id):
+                continue
+            if version_id and str(widget.property("costflow_authoritative_version_id")) != version_id:
+                continue
+            self.tabs.setCurrentIndex(index)
+            self._materialize_authoritative_tab(index)
+            self.tabs.currentWidget().setFocus()
+            return True
+        return False
 
     def _materialize_authoritative_tab(self, index: int) -> None:
         """Build only the selected cloud budget sheet, never all project sheets."""

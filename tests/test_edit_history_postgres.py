@@ -79,6 +79,10 @@ async def _split_history(dsn, initial_code="01-00-0000", scenario=None):
     await edit("split_amount", "180", 3)
     history = await repository.edit_history(user=user)
     assert len(history["undo"]) == 3
+    assert history["undo"][0]["location"] == {
+        "view_key": "flow", "entity_type": "split_row", "entity_id": "history-split-0",
+        "field_key": "split_amount", "row_id": "history-split-0",
+    }
     assert "History project · 流程 S001 · 拆分行 1" in history["undo"][0]["description"]["zh"]
     undone = await _move(repository, user, direction="undo", target=history["undo"][-1]["action_id"], revision=3)
     row, manual = await state()

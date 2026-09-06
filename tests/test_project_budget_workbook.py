@@ -288,7 +288,9 @@ def test_authoritative_org_workbook_renders_each_project_current_budget(qapp, db
             "100.00",
             "200.00",
         ]
-        assert wb.select_project_tab("P2")
+        assert wb.locate_authoritative_version("", "P2-v1")
+        assert not wb.locate_authoritative_version("P2", "deleted-version")
+        assert wb.locate_authoritative_version("P2", "P2-v1")
         qapp.processEvents()
         assert wb.tabs.widget(2).__class__.__name__ == "BudgetSheetWidget"
         assert wb.tabs.widget(1).__class__.__name__ == "QWidget"

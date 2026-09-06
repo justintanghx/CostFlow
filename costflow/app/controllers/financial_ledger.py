@@ -258,6 +258,9 @@ class FinancialLedgerMixin:
     def _v2_account_financial_ledger(self, identity, draft):
         if identity != self._v2_financial_ledger_identity():
             return
+        if draft.get("currency") != "USD" or draft.get("currency_confirmed") is not True:
+            QMessageBox.warning(self, t("ledger.title"), t("ledger.confirm_usd"))
+            return
         from costflow.services.business_api_client import build_business_api_client_from_cloud
 
         client = build_business_api_client_from_cloud(
@@ -275,6 +278,7 @@ class FinancialLedgerMixin:
             "project_id", "mode", "rule_version", "file_name", "file_sha256", "mappings",
             "lines", "base_ledger_revision", "decisions", "prior_links",
             "flow_revision", "flow_content_hash",
+            "currency", "currency_confirmed",
         )}
         from costflow.services.i18n import current_language
 

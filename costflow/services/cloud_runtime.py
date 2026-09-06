@@ -2322,6 +2322,7 @@ class HttpxCloudRuntimeAdapter:
                 trust_env=False,
             )
         self._client = client
+        self._publication_stop = threading.Event()
 
     def set_session_boundary_callback(
         self,
@@ -2335,6 +2336,7 @@ class HttpxCloudRuntimeAdapter:
             callback(ready)
 
     def close(self) -> None:
+        self._publication_stop.set()
         close = getattr(self._client, "close", None)
         if callable(close):
             close()
@@ -2348,9 +2350,23 @@ class HttpxCloudRuntimeAdapter:
             )
         return ready
 
+    def _request_published_snapshot(self, scope, path, *, params):
+        """Wait only for shared transfer preparation, without changing page identity."""
+        deadline = time.monotonic() + 90
+        while True:
+            if self._publication_stop.is_set():
+                raise CloudRuntimeError("snapshot preparation cancelled")
+            try:
+                return self._request("GET", path, params=params, expected_user_id=scope.account_id)
+            except CloudRuntimeError as exc:
+                if getattr(exc, "code", "") != "runtime_transfer_pending" or time.monotonic() >= deadline:
+                    raise
+                if self._publication_stop.wait(1.0):
+                    raise CloudRuntimeError("snapshot preparation cancelled") from exc
+
     def fetch_snapshot_manifest(self, scope: CloudScope) -> SnapshotManifest:
-        payload = self._request(
-            "GET",
+        payload = self._request_published_snapshot(
+            scope,
             "/runtime/snapshots/manifest",
             params=_snapshot_scope_params(scope),
         )
@@ -2380,8 +2396,8 @@ class HttpxCloudRuntimeAdapter:
         return _manifest_from_payload(scope, selected)
 
     def fetch_snapshot(self, manifest: SnapshotManifest) -> SnapshotEnvelope:
-        payload = self._request(
-            "GET",
+        payload = self._request_published_snapshot(
+            manifest.scope,
             "/runtime/snapshots",
             params=_snapshot_scope_params(manifest.scope),
         )
@@ -2396,8 +2412,8 @@ class HttpxCloudRuntimeAdapter:
 
     def fetch_authoritative_snapshot(self, scope: CloudScope) -> SnapshotEnvelope:
         """Fetch one response whose embedded manifest binds its complete payload."""
-        payload = self._request(
-            "GET",
+        payload = self._request_published_snapshot(
+            scope,
             "/runtime/snapshots",
             params=_snapshot_scope_params(scope),
         )
@@ -2412,8 +2428,8 @@ class HttpxCloudRuntimeAdapter:
 
     def fetch_authoritative_page(self, scope: CloudScope, *, cursor: str) -> SnapshotEnvelope:
         """Fetch one revision-bound continuation page for a large flow view."""
-        payload = self._request(
-            "GET",
+        payload = self._request_published_snapshot(
+            scope,
             "/runtime/snapshots",
             params=_page_scope_params(scope, cursor=cursor),
         )

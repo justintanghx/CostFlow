@@ -452,7 +452,8 @@ def test_business_api_health_and_version_are_public() -> None:
     try:
         with TestClient(warm_app) as live_client:
             assert time.perf_counter() - startup_started < 1.0
-            assert warm_started.wait(timeout=1.0)
+            assert not warm_started.is_set()
+            assert warm_app.state.flow_projection_warm_task is None
             assert live_client.get("/health").status_code == 200
             release_warm.set()
     finally:

@@ -115,6 +115,71 @@ def test_window_teardown_drains_late_history_refresh_before_parent_deletion(qtbo
     assert not any(worker.isRunning() for worker in window.findChildren(QThread))
 
 
+def test_location_menu_navigates_explicitly_then_selects_the_verified_cell(qtbot, tmp_path):
+    from costflow.app.controllers.filtering import FilteringMixin
+    from costflow.services.cloud_runtime import CloudScope
+    from costflow.services.cloud_view_authority import ValidatedViewSnapshot
+    from costflow.services.i18n import t
+    from costflow.views.grid import Grid, GridRow
+    from costflow.views.grid_columns import ViewMode
+
+    server = HistoryServer()
+    server.history["undo"][0].update(project_ids=["project-2"], location={
+        "view_key": "flow", "entity_type": "split_row", "entity_id": "leaf", "field_key": "split_amount"})
+    window, history = _window(qtbot, tmp_path, server)
+    grid = Grid(parent=window)
+    grid.set_view_mode(ViewMode.FLOW)
+    window._v2_dyn_grid, window._v2_view_mode = grid, ViewMode.COST_CODE
+    window.show()
+    window._v2_jump_to_cell = lambda *args: FilteringMixin._v2_jump_to_cell(window, *args)
+    navigation = []
+
+    def navigate(scope, mode):
+        navigation.append((scope.keys(), mode))
+        window._v2_cloud_project_id = scope.scope_key
+        window._v2_view_mode = ViewMode(mode)
+
+    window._nav_apply_scoped = navigate
+    menu = UndoHistoryMenu(history, "undo", window)
+    menu._populate()
+    menu._location_menu.actions()[0].trigger()
+    assert navigation == [(("project-2",), "flow")] and not server.requests
+    assert history.locator.timer.isActive()
+    row = {"row_key": "leaf", "entity_type": "split_row", "entity_id": "leaf", "values": {}}
+    scope = CloudScope("alice", "org", "project-2", "flow")
+    window._v2_cloud_snapshot = ValidatedViewSnapshot(
+        scope=scope, revision="new", content_hash="hash", event_sequence=1, projection_revision="new",
+        state="ready", presentation_contract_version="v3", missing_requirements=(), payload={"rows": [row]},
+        rows=(row,), presentation={}, preferences={}, preferences_revision="")
+    grid.set_rows([GridRow(row_id="leaf", record_id=2, level=0, cells={"split_amount": "150"})])
+    qtbot.waitUntil(lambda: not history.locator.timer.isActive())
+    assert grid.currentIndex().row() == 0 and window.lbl_table_hint.text() == t("undo_history.located")
+    assert history.index() == 4 and not server.requests  # Navigation never moves the history cursor.
+    grid.setRowHidden(0, True)  # Folding hides a row without removing it from the model.
+    menu._location_menu.actions()[0].trigger()
+    assert window.lbl_table_hint.text() == t("undo_history.location_unavailable")
+    grid.setRowHidden(0, False)
+    column = next(i for i, col in enumerate(grid.grid_model().columns()) if col.key == "split_amount")
+    grid.setColumnHidden(column, True)
+    menu._location_menu.actions()[0].trigger()
+    assert window.lbl_table_hint.text() == t("undo_history.location_unavailable")
+    grid.setColumnHidden(column, False)
+    grid.set_rows([])  # The matching authoritative row is now filtered out.
+    menu._location_menu.actions()[0].trigger()
+    assert window.lbl_table_hint.text() == t("undo_history.location_unavailable")
+    assert grid.grid_model().rows() == [] and len(navigation) == 1
+    # Column edits locate their header even when filtering leaves no data rows.
+    from costflow.app.controllers.edit_history_location import EditHistoryLocator
+    location = {"entity_type": "custom_column", "entity_id": "col-id", "column_key": "split_amount"}
+    assert EditHistoryLocator._select(window, window._v2_cloud_snapshot, location, "project-2", ViewMode.FLOW)
+    grid.setColumnHidden(column, True)
+    assert not EditHistoryLocator._select(window, window._v2_cloud_snapshot, location, "project-2", ViewMode.FLOW)
+    window._v2_cloud_snapshot = None
+    menu._location_menu.actions()[0].trigger()
+    history.reset()
+    assert not history.locator.timer.isActive() and history.locator.target is None
+
+
 def test_cloud_menu_moves_cumulative_range_only_after_ack_and_keeps_cross_view_history(qtbot, tmp_path):
     server = HistoryServer()
     window, history = _window(qtbot, tmp_path, server)

@@ -65,6 +65,9 @@ def test_payment_dialog_waits_for_atomic_save_ack_and_preserves_failed_input(qap
         on_save=lambda rows: saved.append(rows) or True, on_delete=lambda row: True,
     )
     dialog.show()
+    assert dialog.locate_payment("p2") and dialog.table.currentRow() == 1
+    assert not dialog.locate_payment("deleted")
+    assert not saved
     dialog.table.item(0, 2).setText("1250")
     dialog.add_button.click()
     dialog.table.item(2, 2).setText("300")

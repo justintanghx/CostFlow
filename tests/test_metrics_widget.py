@@ -416,3 +416,23 @@ class MetricsWidgetSmokeTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_history_location_selects_real_metric_cell_and_preserves_hidden_columns(qtbot):
+    widget = MetricsViewWidget()
+    qtbot.addWidget(widget)
+    tables = _tables()
+    for row in tables[1].rows:
+        row.raw_cells["_cloud_row_id"] = row.row_id
+    widget.load(*tables)
+    widget.show()
+    edits = []
+    widget.edited.connect(lambda *args: edits.append(args))
+    row = next(row for row in tables[1].rows if not row.is_group)
+    assert widget.locate_authoritative_cell("benchmark", row.row_id, "mx_benchmark")
+    assert widget._tabs.currentIndex() == 1
+    view = widget.table_view("benchmark")
+    column = view.currentIndex().column()
+    view.setColumnHidden(column, True)
+    assert not widget.locate_authoritative_cell("benchmark", row.row_id, "mx_benchmark")
+    assert not edits

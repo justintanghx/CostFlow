@@ -1553,6 +1553,68 @@ class _HttpClient:
         return None
 
 
+def test_published_snapshot_wait_preserves_request_and_does_not_retry_other_failures():
+    from costflow.services.cloud_runtime import (
+        CloudRuntimeError,
+        HttpxCloudRuntimeAdapter,
+        SessionReady,
+    )
+    client = _HttpClient([
+        _Response(503, {"code": "runtime_transfer_pending", "message": "preparing"}),
+        _Response(200, {"ready": True}),
+        _Response(503, {"code": "runtime_snapshot_unavailable", "message": "upstream failed"}),
+    ])
+    adapter = HttpxCloudRuntimeAdapter(base_url="https://api.costflowx.com/business-api",
+        token_provider=lambda: "token", session_id_provider=lambda: "s1",
+        session_registrar=lambda: SessionReady("u1", "s1", True), client=client)
+    params = {"scope_key": "p1", "view_key": "flow", "cursor": "same-page"}
+    try:
+        assert adapter._request_published_snapshot(_scope(), "/runtime/snapshots", params=params) == {"ready": True}
+        assert len(client.calls) == 2 and client.calls[0][:2] == client.calls[1][:2]
+        for _method, _url, request in client.calls:
+            assert request["params"] == params
+            assert request["headers"]["X-CostFlow-Expected-User-Id"] == "u1"
+            assert request["headers"]["X-CostFlow-Actor-Session-Id"] == "s1"
+        with pytest.raises(CloudRuntimeError, match="upstream failed"):
+            adapter._request_published_snapshot(_scope(), "/runtime/snapshots", params=params)
+        assert len(client.calls) == 3
+    finally:
+        adapter.close()
+
+
+def test_close_interrupts_shared_publication_wait_without_another_request():
+    from costflow.services.cloud_runtime import (
+        CloudRuntimeError,
+        HttpxCloudRuntimeAdapter,
+        SessionReady,
+    )
+    entered = threading.Event()
+    class Client(_HttpClient):
+        def request(self, *args, **kwargs):
+            response = super().request(*args, **kwargs)
+            entered.set()
+            return response
+    client = Client([_Response(503, {"code": "runtime_transfer_pending", "message": "preparing"})])
+    adapter = HttpxCloudRuntimeAdapter(base_url="https://api.costflowx.com/business-api",
+        token_provider=lambda: "token", session_id_provider=lambda: "s1",
+        session_registrar=lambda: SessionReady("u1", "s1", True), client=client)
+    errors = []
+    def wait():
+        try:
+            adapter._request_published_snapshot(_scope(), "/runtime/snapshots", params={})
+        except CloudRuntimeError as exc:
+            errors.append(str(exc))
+    worker = threading.Thread(target=wait)
+    worker.start()
+    try:
+        assert entered.wait(2)
+    finally:
+        adapter.close()
+        worker.join(2)
+    assert not worker.is_alive() and errors == ["snapshot preparation cancelled"]
+    assert len(client.calls) == 1
+
+
 class _StreamResponse(_Response):
     def __init__(self, lines, *, status=200, payload=None):
         super().__init__(status, payload or {})

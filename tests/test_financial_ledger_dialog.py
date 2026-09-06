@@ -16,6 +16,25 @@ from costflow.views.grid_columns import ViewMode
 from costflow.views.source_import_preview_dialog import SourceImportPreviewDialog
 
 
+def test_currency_confirmation_is_explicit_persisted_and_required_before_accounting(qtbot):
+    draft = _draft()
+    draft.pop("currency_confirmed")
+    dialog = LedgerAnalysisDialog(draft)
+    qtbot.addWidget(dialog)
+    requests, saved = [], []
+    dialog.accountingRequested.connect(requests.append)
+    dialog.draftChanged.connect(saved.append)
+    assert not dialog.next_button.isEnabled()
+    dialog.next_button.click()
+    assert not requests
+    dialog.currency_confirm.setChecked(True)
+    assert saved[-1]["currency"] == "USD" and saved[-1]["currency_confirmed"] is True
+    dialog.next_button.click()
+    assert requests[-1]["currency_confirmed"] is True
+    dialog.currency_confirm.setChecked(False)
+    assert not dialog.next_button.isEnabled() and saved[-1]["currency_confirmed"] is False
+
+
 def _draft():
     line = PaymentLine("one", "Details", 3, "-100", flow_no="001", payee="ABC",
                        bank_card="0011223344556677", payment_date="2026-09-01")
@@ -25,7 +44,8 @@ def _draft():
         "split_amount": "120", "include_in_dynamic": "yes",
     }])[0]
     return {"lines": [asdict(line)], "groups": [{**asdict(group), "amount": str(group.amount)}],
-            "mode": "partial", "complete": True, "project_id": "p1", "previous_lines": []}
+            "mode": "partial", "complete": True, "project_id": "p1", "previous_lines": [],
+            "currency": "USD", "currency_confirmed": True}
 
 
 def test_mapping_dialog_keeps_actions_bounded_and_requires_explicit_sheet_ranges(qapp, tmp_path):

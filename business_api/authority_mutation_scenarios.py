@@ -140,7 +140,7 @@ def _upsert_delete_restore(
 _MUTATIONS: list[dict[str, Any]] = [
     _mutation(
         "upsert", "financial_ledger", _PROJECT,
-        {"project_id": _PROJECT, "mode": "complete", "rule_version": LEDGER_RULE_VERSION, "lines": []},
+        {"project_id": _PROJECT, "mode": "complete", "rule_version": LEDGER_RULE_VERSION, "currency": "USD", "currency_confirmed": True, "lines": []},
         setup=("project:authority-project:active", "financial_ledger:authority-project:absent"),
         evidence=("tests/test_financial_ledger_postgres.py", "tests/test_financial_ledger_desktop_postgres.py"),
     ),

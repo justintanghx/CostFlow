@@ -112,7 +112,7 @@ async def _ledger_publication(dsn, *, terminal=None, monkeypatch=None, keep_open
 
     async def publish(amount, source_row, prior=False):
         nonlocal selected_group
-        payload = {"project_id": "project-1", "rule_version": RULE_VERSION, "mode": "complete",
+        payload = {"project_id": "project-1", "rule_version": RULE_VERSION, "currency": "USD", "currency_confirmed": True, "mode": "complete",
                    "lines": [{**asdict(line), "raw_amount": amount, "row_number": source_row}],
                    "prior_links": {line.line_id: line.line_id} if prior else {}}
         preview = await repository.preview_financial_ledger(payload, user=user)
@@ -380,7 +380,7 @@ async def _foreign_ledger_change(dsn):
     line = PaymentLine(str(uuid.uuid4()), "Payments", 8, "-50", flow_no="999",
                        payee="Recipient A", payment_date="2026-08-31", raw_cost_code="01-01-0010")
     preview = await repository.preview_financial_ledger(
-        {"project_id": "project-1", "rule_version": RULE_VERSION, "mode": "complete", "lines": [asdict(line)]}, user=user)
+        {"project_id": "project-1", "rule_version": RULE_VERSION, "currency": "USD", "currency_confirmed": True, "mode": "complete", "lines": [asdict(line)]}, user=user)
     assert not preview["blocked"], preview
     body = MutationDryRunRequest(operation="upsert", entity_type="financial_ledger", entity_id="project-1",
         base_revision=preview["revision"], client_mutation_id=uuid.uuid4().hex,

@@ -18,7 +18,7 @@ from PyQt6.QtWidgets import (
     QWidgetAction,
 )
 
-from costflow.services.i18n import t
+from costflow.services.i18n import current_language, t
 
 #: 下拉最多显示的步骤数(与 QUndoStack.setUndoLimit 一致, 控制内存)。
 MAX_STEPS = 10
@@ -99,6 +99,7 @@ class UndoHistoryMenu(QMenu):
         act = QWidgetAction(self)
         act.setDefaultWidget(self._content)
         self.addAction(act)
+        self._location_menu = self.addMenu(t("undo_history.locate")) if callable(getattr(stack, "locate_action", None)) else None
         self.aboutToShow.connect(self._populate)
         refresh = getattr(stack, "refresh", None)
         if callable(refresh):
@@ -109,6 +110,13 @@ class UndoHistoryMenu(QMenu):
 
     def _populate(self) -> None:
         stack = self._stack
+        if self._location_menu is not None:
+            self._location_menu.clear()
+            self._location_menu.setTitle(t("undo_history.locate"))
+            for item in stack.history[self._direction]:
+                action = self._location_menu.addAction(item["description"].get(current_language(), t("undo_history.fallback_edit")))
+                action.setEnabled(bool(item.get("location")) and stack._available() and not stack.pending)
+                action.triggered.connect(lambda _checked=False, identity=item["action_id"]: stack.locate_action(identity))
         if stack is None:
             self._content.set_items([], self._direction)
             return

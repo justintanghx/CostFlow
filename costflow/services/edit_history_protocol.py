@@ -21,6 +21,11 @@ def verified_history(value):
         if not isinstance(identity, str) or not identity or len(identity) > 100 or identity in identities:
             raise ValueError("invalid personal history action identity")
         identities.add(identity)
+        location = action.get("location")
+        if location is not None and (not isinstance(location, dict) or len(location) > 12
+                                    or any(not isinstance(key, str) or not isinstance(item, str) or len(item) > 2048
+                                           for key, item in location.items())):
+            raise ValueError("invalid personal history location")
         labels = action.get("description")
         if not isinstance(labels, dict) or any(not isinstance(labels.get(lang), str) or len(labels[lang]) > 1200
                                                for lang in ("zh", "en")):

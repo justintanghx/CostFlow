@@ -114,7 +114,9 @@ def test_file_mapping_private_reopen_then_accounting_reaches_postgres(qtbot, pos
         qtbot.waitUntil(lambda: hasattr(window, "_v2_financial_ledger_dialog") or bool(warnings), timeout=10000)
         assert not warnings
         dialog = window._v2_financial_ledger_dialog
-        assert dialog.left_model.rowCount() == 2 and dialog.next_button.isEnabled()
+        assert dialog.left_model.rowCount() == 2 and not dialog.next_button.isEnabled()
+        dialog.currency_confirm.setChecked(True)
+        assert dialog.next_button.isEnabled()
         assert dialog.draft["blank_rows"] == 1
         assert not requests and http.portal.call(database_state)[:2] == (0, 0)
         dialog.close()

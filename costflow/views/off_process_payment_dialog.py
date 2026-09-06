@@ -74,6 +74,17 @@ class OffProcessPaymentDialog(QDialog):
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
 
+    def locate_payment(self, payment_id: str) -> bool:
+        for row in range(self.table.rowCount()):
+            item = self.table.item(row, 0)
+            if str((item.data(Qt.ItemDataRole.UserRole) or {}).get("payment_id")) == payment_id:
+                self.table.setCurrentCell(row, 0)
+                self.table.selectRow(row)
+                self.table.scrollToItem(item)
+                self.table.setFocus()
+                return True
+        return False
+
     def _append_row(self, payment: Mapping[str, object]) -> None:
         row = self.table.rowCount()
         self.table.insertRow(row)
