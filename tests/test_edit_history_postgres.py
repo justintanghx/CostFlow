@@ -261,6 +261,9 @@ async def _commit(repository, user, *, row="history-cost", value=None, revision=
 
 
 async def _seed(repository, user, row="history-cost"):
+    # Fixture creation is an independent user's edit. Tests below begin at the
+    # existing row; user-created rows have their own structural-history cases.
+    user = user.model_copy(update={"user_id": "fixture-seed"})
     body = MutationDryRunRequest(
         operation="upsert", entity_type="off_process_cost", entity_id=row,
         client_mutation_id=uuid.uuid4().hex,
@@ -309,7 +312,7 @@ async def _history_roundtrip(dsn):
         async with conn.cursor() as cur:
             await cur.execute(
                 """select scope_key,actor_id,authoritative_result from business_change_events
-                where entity_type='edit_history' order by event_sequence"""
+                where entity_type='edit_history' and actor_id='alice' order by event_sequence"""
             )
             assert [dict(row) for row in await cur.fetchall()] == [
                 {"scope_key": "__org__", "actor_id": "alice", "authoritative_result": {"revision": revision}}

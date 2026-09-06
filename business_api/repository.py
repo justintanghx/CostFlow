@@ -921,6 +921,10 @@ def _ramp_plan_receipt(plan: dict[str, object]) -> dict[str, object]:
 
 def _entity_key(body: MutationDryRunRequest, *, user_id: str = "") -> str:
     entity_id = (body.entity_id or "__global__").strip() or "__global__"
+    if body.entity_type == "off_process_payment" and body.operation == "upsert":
+        from .off_process_edit_history import payment_identity
+
+        entity_id = payment_identity(body)
     if body.entity_type == "user_column_pref":
         clean_user_id = str(user_id or "").strip()
         if not clean_user_id:

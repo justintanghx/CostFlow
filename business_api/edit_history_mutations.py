@@ -163,6 +163,9 @@ async def move_history(repository, request, *, user, operation_id, diagnostics_i
                     )
                     responses.append(response)
                     updated = await read_effects(cur, original, user)
+                    from .off_process_edit_history import rebase_off_process_relations
+
+                    await rebase_off_process_relations(cur, history, original, effects, updated, side=side, user=user)
                     if original.entity_type == "split_row":
                         from .contract_edit_history import rebase_assignment_split_guard
 
@@ -173,7 +176,9 @@ async def move_history(repository, request, *, user, operation_id, diagnostics_i
                         boundary_revision = effect[f"{side}_revision"]
                         history.rebase_guard(target=effect["target"], previous_revision=boundary_revision,
                                              revision=row["revision"], state=effect[side],
-                                             row_state=row["row_state"], related=row["related"])
+                                             row_state=row["row_state"],
+                                             related=None if original.entity_type in {"off_process_cost", "off_process_payment"}
+                                             else row["related"])
                         effect["guard_revision"] = row["revision"]
                         effect["related"] = deepcopy(row["related"])
                         effect[f"{side}_revision"] = row["revision"]

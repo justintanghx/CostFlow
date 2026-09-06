@@ -26,6 +26,32 @@ The primary checkout and its untracked files remain untouched.
 - [ ] F: focused real integration terminals, documentation regeneration once,
   retained final candidate gate, review, commit/push and release handoff.
 
+### Personal history for created costs and payment children
+
+Full manual off-process cost creation/update and payment creation/update/delete/
+restore now have explicit domain inverses. Creation is undone by a retained
+tombstone; redo restores the same cost UUID, payment UUID and idempotency identity.
+The legacy payment `new` input uses that canonical identity for its OCC token.
+History descriptions show the actual changed recipient/date/amount fields and
+derive the owning project from the authoritative parent even for a delete command.
+
+Cost history guards the exact child payment set. Payment history guards its
+parent's identity, project, deletion state and revision. Own cumulative moves
+bridge only the original revision boundary, including the retained tombstone on
+later cycles; they do not accept another writer's equal-value changes. Related
+guards remain independent of the row's own revision guard. Seven real PostgreSQL
+checks passed, covering two full create/edit/delete undo-redo cycles, partial
+restore, canonical alias identity, independent users, related new payments,
+parent/payment ABA conflicts and rollback without cursor movement. Five retained
+personal-history/batch PostgreSQL checks also passed. Existing-row fixtures now
+create rows under a distinct fixture user so they do not erase the new creation
+history behavior from the assertions.
+
+Desktop payment-dialog writes still use their retained synchronous adapter and
+full grid refresh. Routing that real entry through the existing acknowledged
+mutation queue and showing its personal history immediately remain open, as do
+the other structural split/budget input operations in the approved history scope.
+
 ### Shared business snapshots with personal display preferences
 
 Column widths and other user display preferences no longer form part of the

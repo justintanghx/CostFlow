@@ -11,10 +11,6 @@ from .split_edit_inputs import SPLIT_EDIT_FIELDS, SPLIT_INPUT_FIELDS, automatic_
 
 # Every SQL identifier below is server-owned. Only the original typed mutation
 # can choose a supported field; stored history never grants a broader write.
-_OFF_PROCESS_FIELDS = {
-    "project_id", "project_name", "cost_code", "amount", "cost_item", "cost_desc",
-    "vendor_id", "payee", "pay_date", "include_in_dynamic",
-}
 _LABELS = {
     "amount": ("金额", "Amount"), "split_amount": ("拆分金额", "Split amount"),
     "cost_code": ("科目代码", "Cost code"), "recognized_cost_code": ("识别科目", "Recognized cost code"),
@@ -36,6 +32,9 @@ _LABELS = {
     "contract_amount": ("合同金额", "Contract amount"), "signed_date": ("签订日期", "Signing date"),
     "contract_kind": ("合同类型", "Contract type"), "contracting_method": ("承包方式", "Contracting method"),
     "award_status": ("发包状态", "Award status"), "project_id": ("项目", "Project"),
+    "paid_at": ("付款日期", "Payment date"), "pay_date": ("付款日期", "Payment date"),
+    "source_link": ("链接", "Link"), "cost_item": ("成本事项", "Cost item"),
+    "cost_desc": ("成本说明", "Cost description"), "project_name": ("项目名称", "Project name"),
 }
 
 
@@ -46,6 +45,7 @@ def _json_value(value):
 def targets_for(body):
     from .contract_edit_history import contract_target
     from .master_edit_history import master_target
+    from .off_process_edit_history import off_process_target
     from .postgres_mutations import (
         _canonical_entity_parts,
         _cell_state_identity,
@@ -59,21 +59,15 @@ def targets_for(body):
     contract = contract_target(body)
     if contract:
         return [contract]
+    off_process = off_process_target(body)
+    if off_process:
+        return [off_process]
     if body.entity_type == "contract_row_override" and body.operation == "upsert":
         return [{"table": "cloud_contract_row_overrides", "keys": {"row_id": body.entity_id},
                  "fields": ["contract_ids_json", "is_deleted"], "value_field": "contract_ids_json"}]
     if body.entity_type == "split_row" and body.operation == "update" and field in SPLIT_EDIT_FIELDS:
         return [{"table": "split_rows", "keys": {"row_id": body.entity_id},
                  "fields": list(SPLIT_INPUT_FIELDS), "value_field": field}]
-    if body.entity_type == "off_process_cost":
-        if body.operation in {"delete", "restore"}:
-            fields = ["is_deleted"]
-        elif field in _OFF_PROCESS_FIELDS and "new_value" in body.payload:
-            fields = [field, "is_deleted"]
-        else:
-            return []
-        return [{"table": "cloud_off_process_cost", "keys": {"id": body.entity_id},
-                 "fields": fields, "value_field": field or "is_deleted"}]
     if body.entity_type == "cell_state" and body.operation == "upsert":
         record_id, column = _cell_state_identity(body)
         if column not in {"include_in_dynamic", "remark"}:
@@ -145,6 +139,10 @@ async def read_effects(cur, body, user, *, lock=False, before_forward=False):
             if row:
                 row["split_amount"] = state["split_amount"]
         related = []
+        if target["table"] == "cloud_off_process_payments":
+            from .off_process_edit_history import payment_parent_guard
+
+            related = await payment_parent_guard(cur, body, row, user)
         if target["table"] == "cloud_contract_row_overrides":
             await cur.execute("""select leaf.source_key,leaf.record_key,leaf.record_id,
                 case when manual.row_id is not null and coalesce(manual.is_deleted,0)=0
@@ -221,6 +219,11 @@ async def describe_edit(cur, body, before, after, user):
     from .repository import _job_project_ids
 
     project_ids = sorted(set(_job_project_ids(body)))
+    if body.entity_type in {"off_process_cost", "off_process_payment"}:
+        project_ids = sorted(set(project_ids) | {
+            str(item["row_state"]["project_id"]) for item in (*before, *after) if item["row_state"].get("project_id")
+        } | {str(related["parent"]["project_id"]) for item in (*before, *after) for related in item["related"]
+             if related.get("parent", {}).get("project_id")})
     if body.entity_type == "project_master":
         project_ids = sorted(set(project_ids) | {body.entity_id})
     if body.entity_type in {"contract_ledger", "contract_ledger_line"}:
@@ -264,6 +267,10 @@ async def describe_edit(cur, body, before, after, user):
         label = " / ".join(str(row[key]) for key in ("cost_item", "payee") if row.get(key))
         identity_zh = f"无流程成本 {label}".strip()
         identity_en = f"Off-process cost {label}".strip()
+    elif body.entity_type == "off_process_payment":
+        state = after[0]["state"] or before[0]["state"] or {}
+        label = " / ".join(str(state[key]) for key in ("payee", "paid_at") if state.get(key))
+        identity_zh, identity_en = f"付款 {label}".strip(), f"Payment {label}".strip()
     elif body.entity_type in {"cell_state", "vendor_resolution_override", "split_row", "contract_row_override"}:
         identity_clause = "leaf.row_id=%s" if body.entity_type in {"split_row", "contract_row_override"} else "leaf.record_id=%s"
         identity = before[0]["target"]["keys"].get("row_id", before[0]["target"]["keys"].get("record_id"))
@@ -329,7 +336,19 @@ async def describe_edit(cur, body, before, after, user):
                             for name in project_names)
         action = (("删除" if language == "zh" else "Delete") if body.operation == "delete"
                   else ("恢复" if language == "zh" else "Restore") if body.operation == "restore"
+                  else ("新增" if language == "zh" else "Add") if before[value_index]["state"] is None
+                  and body.entity_type in {"off_process_cost", "off_process_payment"}
                   else f"{label} {value(before[value_index], language)} → {value(after[value_index], language)}")
+        if (body.entity_type in {"off_process_cost", "off_process_payment"} and body.operation == "upsert"
+                and not field and before[0]["state"] is not None):
+            from .off_process_edit_history import COST_FIELDS, PAYMENT_FIELDS
+
+            fields = COST_FIELDS if body.entity_type == "off_process_cost" else PAYMENT_FIELDS
+            previous, current = before[0]["state"], after[0]["state"] or {}
+            changes = [f"{_LABELS[key][0 if language == 'zh' else 1]} {previous.get(key) or ''} → {current.get(key) or ''}"
+                       for key in fields if key in _LABELS and previous.get(key) != current.get(key)]
+            if changes:
+                action = "; ".join(changes)
         result[language] = " · ".join(part for part in (prefix, identity, action) if part)[:1200]
     return result, project_ids
 
@@ -338,6 +357,7 @@ def inverse_command(body, effects, *, side):
     """Make the audit command describe the value actually being restored."""
     from .contract_edit_history import contract_inverse
     from .master_edit_history import master_inverse
+    from .off_process_edit_history import off_process_inverse
 
     master = master_inverse(body, effects, side=side)
     if master is not None:
@@ -345,6 +365,9 @@ def inverse_command(body, effects, *, side):
     contract = contract_inverse(body, effects, side=side)
     if contract is not None:
         return contract
+    off_process = off_process_inverse(body, effects, side=side)
+    if off_process is not None:
+        return off_process
     value_index = 1 if body.entity_type == "vendor_resolution_override" else 0
     target_state = effects[value_index][side]
     payload = deepcopy(body.payload)
@@ -352,8 +375,6 @@ def inverse_command(body, effects, *, side):
     if body.entity_type == "contract_row_override":
         value = json.loads((target_state or {}).get("contract_ids_json") or "[]")
         payload.update(contract_ids=value, new_value=value)
-    elif body.entity_type == "off_process_cost" and body.operation in {"delete", "restore"}:
-        operation = "delete" if target_state and target_state.get("is_deleted") else "restore"
     else:
         field = effects[value_index]["target"]["value_field"]
         payload["new_value"] = target_state.get(field) if target_state else (
@@ -417,6 +438,10 @@ async def apply_inverse(cur, body, user, effects, *, side):
                 parameters.extend(([key], json.dumps(value)))
             else:
                 assignments.append(sql.SQL("{}=%s").format(sql.Identifier(key)))
+                if key in target.get("jsonb_fields", ()):
+                    from psycopg.types.json import Jsonb
+
+                    value = Jsonb(value)
                 parameters.append(value)
         assignments.append(sql.SQL("deleted_at={}").format(deleted_expression))
         where, keys = _where(target, user.org_id)
