@@ -55,6 +55,12 @@ revoked session rejection and cumulative-capacity rejection. Initial HTTP testin
 exposed the consumed-stream/empty-body forwarding issue, fixed via the request
 cache. This checkpoint does not replace full deployment/load/UI acceptance.
 
+Both review axes found a recoverable mapping regression: swallowing all merge
+errors bypassed the prior-payment editor's rollback. Tentative invalid choices
+now return to that editor before changing the previous tables. The duplicate
+claim is removed, no draft change is emitted, and choosing a new payment can
+continue. Its Qt terminal and retained capacity/draft terminal passed (1.70 s).
+
 ### Parent-bound split creation
 
 Creation now participates in personal history with a readable added-row label.

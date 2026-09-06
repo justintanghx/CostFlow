@@ -131,6 +131,35 @@ def test_partial_capacity_failure_is_visible_and_preserves_saved_draft(qapp, tmp
     window.deleteLater()
 
 
+def test_duplicate_prior_choice_rolls_back_and_allows_correction(qapp, monkeypatch):
+    draft = _draft()
+    draft["lines"].append({**draft["lines"][0], "line_id": "two", "row_number": 4})
+    draft["previous_lines"] = [{**draft["lines"][0], "line_id": "prior"}]
+    warnings, saved = [], []
+    monkeypatch.setattr(QMessageBox, "warning", lambda *_args: warnings.append(True))
+    dialog = LedgerAnalysisDialog(draft)
+    dialog.draftChanged.connect(lambda value: saved.append(deepcopy(value)))
+    dialog.left.setCurrentIndex(dialog.left_model.index(0, 0))
+    dialog.prior.setCurrentIndex(dialog.prior.findData("prior"))
+    dialog._confirm_prior()
+    assert dialog.prior_links == {"one": "prior"}
+    assert dialog.left_model.rowCount() == 2
+    previous_saved = deepcopy(saved)
+    dialog.left.setCurrentIndex(dialog.left_model.index(1, 0))
+    dialog.prior.setCurrentIndex(dialog.prior.findData("prior"))
+    dialog._confirm_prior()
+    assert warnings and dialog.prior_links == {"one": "prior"}
+    assert dialog.left_model.rowCount() == 2 and dialog.right_model.rowCount() == 1
+    assert saved == previous_saved and not dialog.next_button.isEnabled()
+    dialog.prior.setCurrentIndex(dialog.prior.findData("new"))
+    dialog._confirm_prior()
+    assert dialog.prior_links == {"one": "prior", "two": "new"}
+    assert dialog.left_model.rowCount() == 2 and dialog.next_button.isEnabled()
+    assert saved[-1]["prior_links"] == dialog.prior_links
+    dialog.close()
+    dialog.deleteLater()
+
+
 def test_ledger_toolbar_entry_is_only_one_project_cost_code(main_window):
     main_window._v2_cloud_account_id = "user"
     main_window._v2_cloud_org_id = "local"

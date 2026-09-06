@@ -313,7 +313,8 @@ class LedgerAnalysisDialog(QDialog):
     def current_draft(self):
         return {**self.draft, "decisions": dict(self.decisions), "prior_links": dict(self.prior_links)}
 
-    def _recalculate(self):
+    def _recalculate(self, *, reject_invalid_mapping=False):
+        merged = None
         try:
             merged = merge_ledger_lines(self.lines, self.previous, mode=self.draft["mode"], links=self.prior_links)
             effective = merged.effective if not merged.unresolved else self.lines
@@ -325,6 +326,10 @@ class LedgerAnalysisDialog(QDialog):
                 aliases=self.draft.get("aliases"), decisions=effective_decisions,
             )
         except ValueError as error:
+            if reject_invalid_mapping and merged is None:
+                # A tentative mapping must roll back in its editor while the
+                # previous valid tables remain available for correction.
+                raise
             self.results, self.by_line, self.by_group, self._display_lines = (), {}, {}, ()
             self.left_model.replace_rows([])
             self.right_model.replace_rows([])
@@ -434,7 +439,7 @@ class LedgerAnalysisDialog(QDialog):
             previous = self.prior_links.get(incoming_id)
             self.prior_links[incoming_id] = selected
             try:
-                self._recalculate()
+                self._recalculate(reject_invalid_mapping=True)
             except ValueError as error:
                 if previous is None:
                     self.prior_links.pop(incoming_id, None)
