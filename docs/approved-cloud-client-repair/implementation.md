@@ -67,6 +67,15 @@ when the comparison cannot finish. Twenty domain checks passed (3.85 s), and
 the focused Qt failure path passed with the prior domain run (21 checks,
 4.26 s). No input is truncated or reported as completely compared.
 
+Follow-up review covered identity replacement and repeated collisions. If a new
+vendor identity creates a new same-name/same-amount Ramp group, that current
+group remains visibly pending rather than losing its annotation (real PostgreSQL
+path: 8.87 s). Annotation references accumulate in place and sort once, removing
+the previous repeated-copy CPU growth. A synthetic 20,000-payment/one-candidate
+probe retained every source reference in 0.1085 s on this machine. Reference
+ordering is ignored in the comparison hash, so display sorting alone cannot
+cause another identical import to queue publication.
+
 Real publication exposed two missing terminals: a ledger import that changed
 only comparisons queued no project publication, and PostgreSQL Decimal amounts
 inside comparison annotations could not be serialized into the stored view.

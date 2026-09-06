@@ -266,6 +266,13 @@ async def _ledger_freshness(dsn, monkeypatch, *, ramp_decision=False):
                 await cur.execute("update business_flow_projection_leaf_rows set split_amount=%s where record_key='published-1'", (amount / 2,))
                 await cur.execute("update business_flow_projection_leaf_rows set output_revision=%s", (revision,))
                 await cur.execute("update business_vendor_resolution_rows set output_revision=%s,flow_output_revision=%s", (revision, revision))
+                if ramp_decision and revision == 3:
+                    # Same readable recipient and now equal amount, but a new
+                    # canonical vendor means the old selected group no longer
+                    # exists. Its replacement still needs visible confirmation.
+                    await cur.execute("update cloud_vendor_master set is_deleted=1,revision=revision+1 where vendor_id='A'")
+                    await cur.execute("insert into cloud_vendor_master(org_id,vendor_id,vendor_name) values('local','A2','Recipient A')")
+                    await cur.execute("update business_vendor_resolution_rows set recognized_vendor_id='A2' where record_key='published-1'")
                 await cur.execute("insert into business_flow_projection_outputs(output_revision,detail_rows,rollup_rows,leaf_rows) values(%s,2,2,3)", (revision,))
                 await cur.execute("update business_projection_revisions set revision=%s where projection_key='flow'", (revision,))
                 await rebuild_project_analysis(cur, {"job_id": uuid.uuid4().hex, "project_ids": ["project-1"]})

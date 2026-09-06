@@ -31,6 +31,7 @@ def _annotations(results, lines, groups, costs, flags, project_id):
     line_map = {line.line_id: line for line in lines}
     by_group = {group.group_id: group for group in groups}
     output = {}
+    references_by_target = {}
     reference_count = 0
     for result in results:
         if result.status in {MATCHED, MISMATCH} and any(
@@ -53,14 +54,19 @@ def _annotations(results, lines, groups, costs, flags, project_id):
             overlap = kind == "off_process" and result.status in {MATCHED, MISMATCH, EXCLUDED}
             row = {"row_kind": kind, "row_id": row_id, "status": PENDING if overlap else result.status,
                    "ledger_amount": result.ledger_amount, "flow_amount": result.flow_amount,
-                   "line_refs": references, "project_names": list(result.project_names),
+                   "project_names": list(result.project_names),
                    "reason": "existing_cost_requires_review" if overlap else result.reason}
-            previous = output.get((kind, row_id))
-            if previous and previous != row:
-                refs = {item["line_id"]: item for item in (*previous["line_refs"], *references)}
+            key = (kind, row_id)
+            previous = output.get(key)
+            refs = references_by_target.setdefault(key, {})
+            if previous and (previous != row or any(refs.get(item["line_id"]) != item for item in references)):
                 row.update(status=PENDING, ledger_amount=None, flow_amount=None,
-                           line_refs=[refs[key] for key in sorted(refs)], reason="candidate_claimed_by_multiple_payments")
-            output[(kind, row_id)] = row
+                           reason="candidate_claimed_by_multiple_payments")
+            refs.update((item["line_id"], item) for item in references)
+            output[key] = row
+    for key, row in output.items():
+        refs = references_by_target[key]
+        row["line_refs"] = [refs[identity] for identity in sorted(refs)]
     return list(output.values())
 
 
@@ -148,7 +154,7 @@ async def refresh_ledger_comparisons(cur, job, *, input_generation, org_id="loca
                                      aliases=aliases, decisions=decisions)
             group_ids = {group.group_id for group in groups}
             results = [replace(result, status=PENDING, group_ids=(), leaf_ids=(),
-                               candidate_ids=tuple(sorted(set(result.candidate_ids) | {
+                               candidate_ids=tuple(sorted(set(result.candidate_ids) | set(result.group_ids) | {
                                    stale_decisions[key] for key in result.line_ids
                                    if stale_decisions.get(key) in group_ids})), reason="selected_candidate_is_stale")
                        if any(key in stale_decisions for key in result.line_ids) else result for result in results]

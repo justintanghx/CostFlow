@@ -78,6 +78,23 @@ def test_ambiguous_candidate_and_annotation_reference_products_are_bounded(monke
         refresh._annotations(results, lines, groups, {}, set(), "p1")
 
 
+def test_many_payments_claiming_one_candidate_keep_every_reference_once():
+    from business_api.ledger_comparison_refresh import _annotations
+    from business_api.ledger_projection import comparison_content_hash
+    from costflow.services.financial_ledger import Comparison
+
+    groups = group_flow_leaves([_leaf("leaf", source="ramp")])
+    lines = [_line(str(i), kind="Ramp") for i in range(20000)]
+    results = [Comparison(PENDING, (line.line_id,), candidate_ids=(groups[0].group_id,)) for line in lines]
+    rows = _annotations(results, lines, groups, {}, set(), "p1")
+    assert len(rows) == 1
+    assert rows[0]["reason"] == "candidate_claimed_by_multiple_payments"
+    assert {ref["line_id"] for ref in rows[0]["line_refs"]} == {line.line_id for line in lines}
+    assert len(rows[0]["line_refs"]) == len(lines)
+    reordered = [{**rows[0], "line_refs": list(reversed(rows[0]["line_refs"]))}]
+    assert comparison_content_hash(rows) == comparison_content_hash(reordered)
+
+
 def test_reconciliation_classifies_without_changing_amounts_or_foreign_flows():
     groups = group_flow_leaves([
         _leaf("a", amount="120"),
