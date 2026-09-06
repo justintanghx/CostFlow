@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import pytest
 
-import business_api.postgres_read_models as postgres_read_models
 from business_api.change_events import canonical_content_hash
 from business_api.financial_consistency import (
     FinancialConsistencyError,
@@ -465,62 +464,59 @@ def test_cost_summary_rejects_projection_and_financial_contract_revision_drift()
         )
 
 
-def test_cost_code_projection_publishes_revision_bound_postgres_contract_links(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    base = {
-        "schema_version": "analysis_projection.v1",
-        "view_key": "cost_code",
-        "projection_revision": "cost-code:17",
-        "rows": [],
-        "has_more": False,
-        "next_cursor": "",
-    }
-    monkeypatch.setattr(
-        postgres_read_models,
-        "read_analysis_projection",
-        lambda *_args, **_kwargs: dict(base),
+def test_cost_code_projection_publishes_revision_bound_postgres_contract_links() -> None:
+    from business_api.project_analysis_outputs import (
+        PAYMENT_VARIANTS,
+        SCHEMA_VERSION,
+        read_contract_links,
     )
-    calls: list[tuple[str, tuple[object, ...]]] = []
 
-    def runner(sql: str, params: tuple[object, ...]):
+    calls = []
+    expected = {
+        "contract_id": "contract-1", "contract_name": "Main contract",
+        "preview_url": "https://api.costflowx.com/contracts/1/preview",
+        "download_url": "https://api.costflowx.com/contracts/1/download", "revision": 9,
+    }
+
+    def source_runner(sql, params):
         calls.append((sql, params))
         assert "from cloud_contract_ledger" in sql
-        return [
-            {
-                "contract_id": "contract-1",
-                "contract_name": "Main contract",
-                "preview_url": "https://api.costflowx.com/contracts/1/preview",
-                "download_url": "https://api.costflowx.com/contracts/1/download",
-                "revision": 9,
-            }
-        ]
+        return [expected]
+
+    # Publication reads the contract once and persists its revision-bound extra.
+    published_links = read_contract_links(source_runner, org_id="org-1", project_ids=("project-1",))
+    assert len(calls) == 1
+    assert calls[0][1] == ("org-1", ["project-1"], ["project-1"])
+    manifest = {
+        "views": {key: {"row_count": 0, "content_hash": canonical_content_hash([])}
+                  for key in ("cost_code", "supplier", "fee_category", *("payment:" + value for value in PAYMENT_VARIANTS))},
+        "component_revisions": {"project_rollup": 17},
+        "extras": {"contract_links": canonical_content_hash(published_links)},
+    }
+    manifest["content_hash"] = canonical_content_hash(manifest)
+    calls.clear()
+
+    def published_runner(sql, params):
+        calls.append((sql, params))
+        assert "from cloud_contract_ledger" not in sql
+        if "from business_project_analysis_heads" in sql:
+            return [{"revision": 17, "schema_version": SCHEMA_VERSION,
+                     "manifest": manifest, "generated_at": "2026-09-06T00:00:00Z"}]
+        if "view_key='__extras__'" in sql:
+            assert params == ("org-1", "project-1", 17, "contract_links")
+            return [{"payload": published_links}]
+        assert "from business_project_analysis_rows" in sql and params[2] == 17
+        return []
 
     payload = PostgresReadModelProvider(
-        "postgresql://example",
-        org_id="org-1",
-        query_runner=runner,
-    ).analysis_projection(
-        view_key="cost_code",
-        project_ids=("project-1",),
-    )
+        "postgresql://example", org_id="org-1", query_runner=published_runner,
+    ).analysis_projection(view_key="cost_code", project_ids=("project-1",))
     snapshot = normalize_runtime_snapshot("cost_code", payload)
-
-    assert len(calls) == 1
-    assert calls[0][1] == ("org-1", ["project-1"])
     links = snapshot["presentation"]["metadata"]["contract_links"]
+    assert len(calls) == 3
     assert links["projection_revision"] == snapshot["projection_revision"]
-    assert links["items"] == [
-        {
-            "contract_id": "contract-1",
-            "contract_name": "Main contract",
-            "preview_url": "https://api.costflowx.com/contracts/1/preview",
-            "download_url": "https://api.costflowx.com/contracts/1/download",
-            "revision": 9,
-        }
-    ]
-    assert payload["base_projection_revision"] == "cost-code:17"
-    assert len(links["revision"]) == 24
+    assert links["items"] == [expected]
+    assert links["revision"] == published_links["revision"] and len(links["revision"]) == 24
     assert len(payload["canonical_hash"]) == 64
 
 

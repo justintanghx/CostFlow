@@ -271,11 +271,13 @@ def test_mapping_loader_auth_error_reaches_global_session_loss(monkeypatch) -> N
 class _DoubleClickHarness:
     def __init__(self) -> None:
         self.opened = []
+        self._v2_dyn_grid = object()
 
     def _v2_cloud_authority_active(self) -> bool:
         return True
 
-    def _v2_grid_row_values_for_context(self, _row_id: str) -> dict:
+    def _v2_grid_row_values_for_context(self, _row_id: str, *, grid=None) -> dict:
+        assert grid is self._v2_dyn_grid
         return {
             "record_key": "cloud-row-1",
             "flow_url": "https://example.invalid/verified",
@@ -313,7 +315,7 @@ def test_cloud_double_click_missing_verified_link_is_visible_and_never_reads_loc
     column_key: str,
 ) -> None:
     harness = _DoubleClickHarness()
-    harness._v2_grid_row_values_for_context = lambda _row_id: {"record_key": "cloud-row-missing"}
+    harness._v2_grid_row_values_for_context = lambda _row_id, *, grid=None: {"record_key": "cloud-row-missing"}
     messages = []
     monkeypatch.setattr(
         "costflow.app.main_window.QMessageBox.information",

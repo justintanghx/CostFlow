@@ -403,10 +403,10 @@ class RollupSubjectAmountsTest(unittest.TestCase):
         unspent_l2 = out["01-20-0000"]
         l3 = out["01-20-0010"]
 
-        # L2 各自描述本级范围，非 L1 不显示超支/结余。
+        # 每一级均显示本级范围的净额超支/结余。
         self.assertEqual(overrun_l2["unincurred"], 0.0)
         self.assertEqual(overrun_l2["dynamic"], 120.0)
-        self.assertIsNone(overrun_l2["overrun_display"])
+        self.assertEqual(overrun_l2["overrun_display"], 20.0)
         self.assertEqual(unspent_l2["unincurred"], 50.0)
         self.assertEqual(unspent_l2["dynamic"], 100.0)
         # 父级重复预算先去重，L1 再按自己的完整范围独立计算，而非对子级 pending 求和。
@@ -418,6 +418,7 @@ class RollupSubjectAmountsTest(unittest.TestCase):
         self.assertIsNone(l1["surplus_display"])
         # L3 历史待发生/动态不参与计算，展示值来自 L3 自己的预算/已发生范围。
         self.assertEqual((l3["unincurred"], l3["dynamic"]), (50.0, 100.0))
+        self.assertIsNone(l3["overrun_display"])
 
     def test_empty_input(self):
         self.assertEqual(rollup_subject_amounts({}), {})

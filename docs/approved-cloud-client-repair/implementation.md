@@ -26,6 +26,37 @@ The primary checkout and its untracked files remain untouched.
 - [ ] F: focused real integration terminals, documentation regeneration once,
   retained final candidate gate, review, commit/push and release handoff.
 
+### First candidate gate: failed and retained
+
+The complete gate on 3e678ecb/tree c0f50722 completed with exit 1. Compile,
+maintained/touched-source Ruff and generated docs passed. Lane A recorded 5,368
+tests, 74 failures, one collection error and one skip. The same collection error
+prevented B/C from completing, so no PostgreSQL/full-gate success is claimed.
+The immutable failure receipt is outside the repository at
+`C:/Users/thuai/.costflow-release/cloud-client-repair-20260906-gate-3e678ecb/quality-gate.json`.
+
+The diagnostics archiver still imported the retired installer's optional 7-Zip
+locator; that small locator now belongs to the diagnostics module. Migration
+fixtures now cover every exact registered version while retaining checksum,
+rollback, target identity and secret-redaction failures. These checks passed
+68 tests in 5.86 s. No production migration or archive collection was performed.
+
+The Qt gate exposed a real header boundary bug: view resets can request a prior
+row's tooltip/decoration after that row disappears. Both header orientations now
+reject out-of-range sections. Fifteen failed entry/locale/outline/link/close,
+event and legacy-export checks passed in 14.79 s after this fix and updates to
+fixtures for current grid-origin, queue and delivered-event contracts.
+
+Twelve SQL/display failures passed in 5.84 s after their fixtures acquired the
+mandatory ledger line identity, source success receipt, budget-tab presence and
+split record identity. Subject overrun now asserts the approved own-level net
+amount; source scans assert their bounded record scope. Contract links exercise
+the publication reader and generation-bound stored extra, rejecting request-time
+contract reads. Architecture inventory removes retired device-database references
+and declares the ledger's configuration-only client construction; both retained
+boundary checks passed in 0.66 s. None of these results converts the failed
+candidate receipt into a pass. The corrected candidate requires a fresh full gate.
+
 ### Verification matrix maintenance before the candidate gate
 
 The retained authority matrix now includes financial-ledger accounting and gets

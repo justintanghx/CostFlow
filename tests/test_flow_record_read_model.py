@@ -153,7 +153,7 @@ class _FlowRecordRunner:
                     "created_at": "2026-09-03T00:00:00+00:00",
                 }
             ]
-        if "max(event_sequence)" in query:
+        if "max(delivery_sequence)" in query:
             return [{"event_sequence": 91}]
         if "fingerprint.row_fingerprint" in query:
             return [_source_row()]

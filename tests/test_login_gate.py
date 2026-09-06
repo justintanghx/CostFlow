@@ -1890,8 +1890,8 @@ def test_cloud_startup_macro_arms_authority_before_show_and_close_fails_closed()
             ]
             self._v2_cloud_job_workers_by_scope = {("scope",): self.job}
             self._v2_cloud_job_scope_by_generation = {7: ("scope",)}
-            self._v2_cloud_mutation_queue = [object()]
-            self._v2_cloud_active_mutation = object()
+            self._v2_cloud_mutation_queue = [{"context": {}}]
+            self._v2_cloud_active_mutation = {"context": {}}
             self._v2_cloud_mutation_generation = 5
             self._v2_cloud_job_generation = 6
             self._v2_cloud_change_generation = 7

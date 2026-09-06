@@ -58,6 +58,9 @@ def test_cloud_migration_export_writes_manifest_and_jsonl(tmp_path) -> None:
 def test_cloud_migration_export_skips_do_not_migrate_tables(tmp_path) -> None:
     db_path = str(tmp_path / "skip.db")
     db = open_db(db_path)
+    # An old installation may still contain this retired device-private table.
+    # New databases intentionally no longer create it.
+    db.execute("CREATE TABLE translation_cache(src_hash TEXT, src_text TEXT, dst_text TEXT, provider TEXT, updated_at REAL)")
     db.execute(
         """
         INSERT INTO translation_cache(src_hash, src_text, dst_text, provider, updated_at)

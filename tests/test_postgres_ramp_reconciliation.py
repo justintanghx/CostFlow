@@ -1844,6 +1844,9 @@ class _ConfirmCursor(_PreviewCursor):
             self.current_revision = int(params[0])
 
     async def fetchone(self):
+        if "insert into business_source_metadata" in self.sql:
+            return {"source_key": "ramp", "updated_at": 1234.0, "status": "success",
+                    "detail": "imported source rows", "excel_path": "", "revision": 1}
         if "select * from business_mutations" in self.sql:
             return None
         if "select revision from business_revisions" in self.sql:

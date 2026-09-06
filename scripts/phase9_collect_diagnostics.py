@@ -32,7 +32,8 @@ if str(ROOT) not in sys.path:
 if str(ROOT / "scripts") not in sys.path:
     sys.path.insert(0, str(ROOT / "scripts"))
 
-from build_full_setup import find_7z  # noqa: E402
+from phase9_prepare_env import DEFAULT_ENV_PATH, _parse_env  # noqa: E402
+
 from costflow.paths import db_path, diagnostics_dir, logs_dir, state_dir  # noqa: E402
 from costflow.services.business_api_client import (  # noqa: E402
     DEFAULT_BUSINESS_API_URL,
@@ -43,9 +44,22 @@ from costflow.services.cloud import (  # noqa: E402
     DEFAULT_SUPABASE_URL,
     _cloud_ssl_context,
 )
-from phase9_prepare_env import DEFAULT_ENV_PATH, _parse_env  # noqa: E402
 
 DIAGNOSTIC_PREFIX = "phase9_remote_diagnostics_"
+
+
+def find_7z() -> str | None:
+    """Find the optional diagnostic archiver without importing installer tooling."""
+    for candidate in (
+        os.path.expandvars(r"%LOCALAPPDATA%\Microsoft\WindowsApps\7z.exe"),
+        os.path.expandvars(r"%ProgramFiles%\7-Zip\7z.exe"),
+        os.path.expandvars(r"%ProgramFiles(x86)%\7-Zip\7z.exe"),
+    ):
+        if os.path.isfile(candidate):
+            return candidate
+    return None
+
+
 SENSITIVE_KEYS = {
     CONFIG_KEYS["anon_key"],
     CONFIG_KEYS["password_enc"],

@@ -849,7 +849,7 @@ def test_record_level_dynamic_override_rejects_omitted_split_project() -> None:
 def test_split_row_restore_is_identity_only_and_clears_tombstone() -> None:
     cursor = _Cursor(
         fetchones=[
-            {"row_id": "split-1", "recognized_project_id": "p1", "is_deleted": 1},
+            {"row_id": "split-1", "record_id": 7, "recognized_project_id": "p1", "is_deleted": 1},
             {"exists": 1},
         ]
     )
@@ -862,9 +862,10 @@ def test_split_row_restore_is_identity_only_and_clears_tombstone() -> None:
 
     asyncio.run(apply_typed_mutation(cursor, body, USER))
 
-    sql, params = cursor.calls[-1]
+    sql, params = next(call for call in cursor.calls if "update split_rows set is_deleted=0" in call[0])
     assert "update split_rows set is_deleted=0,deleted_at=null" in sql.lower()
     assert params == ("local", "split-1")
+    assert cursor.calls[-1][1] == ("split_structure:local:7",)
 
 
 def test_contract_project_edit_resolves_the_visible_project_name_to_internal_id() -> None:
@@ -998,9 +999,8 @@ def test_cost_code_changes_queue_only_revision_fenced_background_scan(
 ) -> None:
     impact = ImpactGraph().resolve(operation, "cost_code_dict")
 
-    assert impact.compute_jobs == [COST_CODE_SCAN_JOB_TYPE]
+    assert impact.compute_jobs == [COST_CODE_SCAN_JOB_TYPE, "recalculate_project_rollups"]
     assert "rebuild_split_rows" not in impact.compute_jobs
-    assert "recalculate_project_rollups" not in impact.compute_jobs
 
 
 def test_cost_code_job_scope_freezes_dictionary_revision_hash_and_rules_version(
@@ -2293,7 +2293,7 @@ def test_off_process_cost_upsert_and_delete_stay_project_authorized() -> None:
         ),
         (
             "rename",
-            [{"exists": 1}, {"exists": 1}, None],
+            [{"exists": 1}, {"exists": 1}, {"project_id": "p1"}, None],
             "update cloud_project_budget_tabs",
         ),
     ],

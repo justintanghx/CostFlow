@@ -1394,8 +1394,8 @@ def test_cost_code_scan_does_not_exclude_a_persisted_automatic_tree(
     ]
     assert len(manual_lookups) == 1
     manual_lookup_sql, params = manual_lookups[0]
-    assert "any(" not in manual_lookup_sql.lower()
-    assert len(params) == 1
+    assert "record_key=any(%s) or record_id=any(%s)" in manual_lookup_sql.lower()
+    assert params == ("local", [source["record_key"]], [record_id_for_key(source["record_key"])])
 
 
 def test_cost_code_scan_propagates_job_and_existing_source_progress_interval(

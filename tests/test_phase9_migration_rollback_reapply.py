@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 
 import phase9_migration_rollback_reapply as mod  # noqa: E402
-from phase9_shadow_gate import Migration  # noqa: E402
+from phase9_shadow_gate import MIGRATION_VERSIONS, Migration  # noqa: E402
 
 COMMIT = "a" * 40
 TREE = "b" * 40
@@ -107,7 +107,7 @@ def _migrations() -> tuple[Migration, ...]:
             sha256=f"{version:064x}",
             sql=f"select {version}",
         )
-        for version in range(13, 44)
+        for version in map(int, MIGRATION_VERSIONS)
     )
 
 
@@ -235,14 +235,16 @@ def test_real_rollback_then_reapply_emits_only_bound_sanitized_hashes(
         "database": DATABASE,
         "database_exact_match": True,
     }
-    assert evidence["migration_catalog"]["versions"] == {"first": "013", "last": "043"}
-    assert evidence["migration_catalog"]["count"] == 31
+    assert evidence["migration_catalog"]["versions"] == {
+        "first": MIGRATION_VERSIONS[0], "last": MIGRATION_VERSIONS[-1],
+    }
+    assert evidence["migration_catalog"]["count"] == len(MIGRATION_VERSIONS)
     assert evidence["rollback_succeeded"] is True
     assert evidence["reapply_succeeded"] is True
     assert evidence["ledger_verified"] is True
     assert connection.apply_calls == 2
     assert connection.schema_state == "migrated"
-    assert len(connection.ledger) == 31
+    assert len(connection.ledger) == len(MIGRATION_VERSIONS)
     assert connection.closed is True
     hashes = evidence["contract_sha256"]
     assert set(hashes) == {

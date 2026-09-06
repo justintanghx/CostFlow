@@ -3171,7 +3171,7 @@ def test_subject_off_process_detail_uses_own_mutation_and_disappears_after_sourc
     runner.ledger_comparisons = [{
         "row_kind": "off_process", "row_id": "ledger-cost", "status": "no_flow_number",
         "ledger_amount": "25", "flow_amount": None, "project_names": [],
-        "line_refs": [{"sheet": "Payments", "row_number": 9}],
+        "line_refs": [{"line_id": "payment-9", "sheet": "Payments", "row_number": 9}],
     }]
     def load():
         native = read_analysis_projection(

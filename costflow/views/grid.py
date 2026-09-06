@@ -1012,6 +1012,8 @@ class GridModel(QAbstractTableModel):
 
     def headerData(self, section: int, orientation, role: int = Qt.ItemDataRole.DisplayRole):
         if orientation == Qt.Orientation.Horizontal:
+            if not 0 <= section < len(self._cols):
+                return None
             if role == Qt.ItemDataRole.DisplayRole:
                 from costflow.services.i18n import current_language, t_for_language
 
@@ -1024,6 +1026,8 @@ class GridModel(QAbstractTableModel):
                 return t_for_language(key, current_language(), col.label)
             return None
         if orientation == Qt.Orientation.Vertical:
+            if not 0 <= section < len(self._rows):
+                return None
             if role in (Qt.ItemDataRole.ToolTipRole, Qt.ItemDataRole.DecorationRole):
                 row = self._rows[section]
                 comparison = row.raw_cells.get("ledger_comparison")

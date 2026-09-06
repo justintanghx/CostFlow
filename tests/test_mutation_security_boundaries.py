@@ -171,8 +171,11 @@ def test_in_memory_rejects_idempotency_key_reuse_across_mutation_and_import() ->
 
 
 def test_postgres_shared_mutation_writers_lock_before_idempotency_lookup() -> None:
-    for writer in (
+    assert "self._commit_mutation_in_transaction(" in inspect.getsource(
         PostgresBusinessRepository.commit_mutation,
+    )
+    for writer in (
+        PostgresBusinessRepository._commit_mutation_in_transaction,
         PostgresBusinessRepository._import_ramp_source,
         PostgresBusinessRepository.import_source,
         PostgresBusinessRepository.queue_compute_job,
