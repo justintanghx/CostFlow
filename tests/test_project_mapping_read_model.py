@@ -40,7 +40,6 @@ class _Runner:
             ]
         if (
             "from cloud_cost_code_dict" in normalized
-            and "from cloud_worker_master" not in normalized
             and "from cloud_contract_ledger_lines" not in normalized
         ):
             if "max(revision)" in normalized:
@@ -57,35 +56,6 @@ class _Runner:
                     "sort_index": 1,
                     "source": "manual",
                     "revision": 7,
-                    "updated_at": "2026-07-11T12:00:00+00:00",
-                }
-            ]
-        if "from cloud_worker_master" in normalized:
-            if "max(worker.revision)" in normalized:
-                return [
-                    {
-                        "worker_revision": 5,
-                        "worker_generated_at": "2026-07-11T12:00:00+00:00",
-                        "flow_revision": 9,
-                        "flow_generated_at": "2026-07-11T12:01:00+00:00",
-                        "vendor_resolution_revision": 5,
-                        "vendor_resolution_batch_row_count": 3,
-                        "vendor_master_revision": 0,
-                    }
-                ]
-            if "max(revision)" in normalized:
-                return [{"revision": 5, "generated_at": "2026-07-11T12:00:00+00:00"}]
-            return [
-                {
-                    "row_key": "worker-1",
-                    "id": "worker-1",
-                    "worker_name": "Jane",
-                    "labor_trade": "Concrete",
-                    "day_rate": 400,
-                    "hour_rate": 50,
-                    "scope_cost_code": "01-00-0010",
-                    "scope_cost_code_description": "Concrete",
-                    "revision": 5,
                     "updated_at": "2026-07-11T12:00:00+00:00",
                 }
             ]
@@ -435,19 +405,9 @@ def test_a8_global_read_models_are_revisioned_keyset_ready_and_cacheable() -> No
         == 304
     )
 
-    workers = client.get("/read-models/worker-roster", headers=_headers("denied"))
-    assert workers.status_code == 200
-    worker_payload = workers.json()["payload"]
-    assert worker_payload["projection_revision"]
-    assert worker_payload["component_revisions"] == {
-        "worker": 5,
-        "flow": 9,
-        "vendor_resolution": 5,
-        "vendor_master": 0,
-    }
-    assert workers.json()["snapshot_version"] == worker_payload["projection_revision"]
-    assert worker_payload["rows"][0]["worker_name"] == "Jane"
-    assert workers.headers["x-projection-revision"] == worker_payload["projection_revision"]
+    retired = client.get("/read-models/worker-roster", headers=_headers("denied"))
+    assert retired.status_code == 410
+    assert retired.json()["code"] == "feature_retired"
 
 
 def test_a8_project_read_models_are_scoped_cacheable_and_desktop_consumable() -> None:
