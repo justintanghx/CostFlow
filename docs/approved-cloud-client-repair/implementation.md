@@ -44,6 +44,11 @@ Structural split history and installed-client/full-candidate acceptance remain
 open. Permanent budget deletion keeps its existing explicit irreversible
 confirmation and is outside personal history; no workbook archive is added.
 
+Review additionally covered a mixed net-zero batch ending in tab restoration,
+after switching away and back. Version bridging now uses the affected tab's
+initial/final version metadata rather than its last command kind. The real
+PostgreSQL mixed batch completes two cumulative redo/undo cycles (9.21 s).
+
 ### Budget cell and input history
 
 Current-budget edits now retain only changed input cells/settings and guarded

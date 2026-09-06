@@ -25,7 +25,7 @@ async def _seed_two(repository, user):
     await _save(repository, user, operation="upsert", payload={"version": _sample_version("v2", amount=4500)})
 
 
-@pytest.mark.parametrize("no_op", ["same", "batch"])
+@pytest.mark.parametrize("no_op", ["same", "batch", "mixed_batch"])
 def test_current_version_content_and_tab_history_repeats_without_sheet_copies(postgres_dsn, no_op):
     _run_async(_selection_cycles(postgres_dsn, no_op))
 
@@ -62,6 +62,9 @@ async def _selection_cycles(dsn, no_op):
                     revision = (await cur.fetchone())["revision"]
             commands = [MutationDryRunRequest(operation="set_current", entity_type="project_budget_version", entity_id="project-1",
                 payload={"version_id": version}, expected_revision=revision, client_mutation_id=uuid.uuid4().hex) for version in ("v1", "v2")]
+            if no_op == "mixed_batch":
+                commands.extend(MutationDryRunRequest(operation=operation, entity_type="project_budget_version", entity_id="project-1",
+                    expected_revision=revision, client_mutation_id=uuid.uuid4().hex) for operation in ("soft_delete", "restore"))
             _, result = await _batch(repository, user, commands)
             assert result["history"] == history
         assert await repository.edit_history(user=user) == history

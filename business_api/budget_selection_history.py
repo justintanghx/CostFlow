@@ -22,7 +22,8 @@ def bridge_version_token(history, project_id, prior, current):
 
 
 async def rebase_selection_versions(cur, history, body, effects, updated, *, side, user):
-    if body.entity_type != "project_budget_version" or body.operation != "set_current" or not effects:
+    if (body.entity_type != "project_budget_version" or not effects
+            or effects[0]["target"]["table"] != "cloud_project_budget_tabs"):
         return
     from .budget_edit_history import budget_update_target, prepare_budget_inputs
     from .edit_history_effects import _json_value
