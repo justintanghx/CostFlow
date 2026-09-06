@@ -226,7 +226,8 @@ async def publish_project_analysis(cur, *, org_id: str, project_id: str, revisio
                       "where org_id=%s and vendor_id=any(%s::text[]) and coalesce(is_deleted,0)=0",
                       (org_id, sorted({str(row.get("vendor_id")) for row in scope["flows"] if row.get("vendor_id")})))
     masters = [dict(row) for row in await cur.fetchall()]
-    manifest = {"component_revisions": metadata["component_revisions"], "views": {}, "extras": {}}
+    manifest = {"component_revisions": metadata["component_revisions"], "views": {}, "extras": {},
+                "ledger_comparison_hash": scope["ledger_comparison_hash"]}
 
     async def write(view_key, variant, rows):
         # _sort_key may contain NUL separators used by the in-memory comparator;

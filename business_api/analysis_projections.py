@@ -1198,7 +1198,7 @@ def _load_cost_scope(
         for row in cost_code_rows
         if _text(row.get("code"))
     }
-    from .ledger_projection import load_ledger_details
+    from .ledger_projection import comparison_content_hash, load_ledger_details
 
     off_process_rows, ledger_annotations = load_ledger_details(
         fetchall, org_id=org_id, project_ids=project_ids, limit=_ANALYSIS_INPUT_ROW_LIMIT,
@@ -1255,6 +1255,7 @@ def _load_cost_scope(
         "project_ids": project_ids,
         "cost_code_override_revisions": cost_code_override_revisions,
         "contract_displays": contract_displays,
+        "ledger_comparison_hash": comparison_content_hash(ledger_annotations.values()),
     }
 
 

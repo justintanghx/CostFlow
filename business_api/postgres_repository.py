@@ -1274,8 +1274,12 @@ class PostgresBusinessRepository:
         source_key, source_batch_id = _job_source_scope(body)
         compute_jobs = impact.compute_jobs
         if body.entity_type == "financial_ledger" and not authoritative.get("financial_changed"):
-            compute_jobs = (["recalculate_project_rollups"]
-                            if (authoritative.get("import_context") or {}).get("comparison_changed") else [])
+            from .ledger_projection import comparison_published_or_pending
+
+            comparison = authoritative.get("import_context") or {}
+            ready = not comparison.get("comparison_changed") and await comparison_published_or_pending(
+                cur, org_id=user.org_id, project_id=body.entity_id, content_hash=comparison.get("comparison_hash"))
+            compute_jobs = [] if ready else ["recalculate_project_rollups"]
         for job_type in compute_jobs:
             job = QueuedJob(
                 job_id=uuid.uuid4().hex,

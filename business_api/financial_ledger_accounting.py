@@ -265,42 +265,7 @@ async def _context(cur, request, user, *, committing):
     )
     if await cur.fetchone():
         raise MutationRejected(409, "ledger_projection_pending", "source projections are updating")
-    effective = p1_effective_in_dynamic_sql(source_alias="source", cell_alias="cell")
-    await cur.execute(
-        f"""select leaf.row_id,leaf.record_id,leaf.record_key,leaf.source_key,
-        leaf.recognized_project_id,leaf.recognized_project_name,leaf.split_amount,
-        source.request_no,source.payee,
-        coalesce(nullif(vendor.recognized_vendor_name,''),source.payee,'') as recognized_vendor_name,
-        coalesce(vendor.recognized_vendor_id,'') as recognized_vendor_id,
-        case when {effective} then 'yes' else 'no' end as include_in_dynamic,
-        leaf.output_revision,coalesce(cell.revision,0) as flag_revision,
-        coalesce(vendor.output_revision,0) as vendor_revision
-        from business_flow_projection_leaf_rows leaf
-        join source_transactions source on source.org_id=leaf.org_id
-          and source.source_key=leaf.source_key and source.record_key=leaf.record_key
-          and coalesce(source.is_deleted,0)=0
-        left join business_vendor_resolution_rows vendor on vendor.org_id=leaf.org_id
-          and vendor.source_key=leaf.source_key and vendor.record_key=leaf.record_key
-        left join cell_state cell on cell.org_id=leaf.org_id and cell.record_id=leaf.record_id
-          and cell.column='include_in_dynamic' and coalesce(cell.is_deleted,0)=0
-        where leaf.org_id=%s and leaf.is_leaf
-        order by leaf.source_key,leaf.record_key,leaf.row_id""", (user.org_id,),
-    )
-    rows = [dict(row) for row in await cur.fetchall()]
-    groups = group_flow_leaves(rows)
-    alias_candidates = defaultdict(set)
-    for row in rows:
-        if row["recognized_vendor_id"]:
-            for name in (row["recognized_vendor_name"], row["payee"]):
-                if normalize_payee(name):
-                    alias_candidates[normalize_payee(name)].add(row["recognized_vendor_id"])
-    await cur.execute(
-        "select vendor_id,vendor_name from cloud_vendor_master where org_id=%s and coalesce(is_deleted,0)=0",
-        (user.org_id,),
-    )
-    for row in await cur.fetchall():
-        alias_candidates[normalize_payee(row["vendor_name"])].add(row["vendor_id"])
-    aliases = {key: next(iter(values)) for key, values in alias_candidates.items() if len(values) == 1}
+    rows, groups, aliases = await load_flow_comparison_context(cur, org_id=user.org_id)
     ledger = await read_ledger(cur, project_id, org_id=user.org_id)
     await cur.execute(
         """select link.*,cost.revision as current_cost_revision,cost.is_deleted as cost_deleted,
@@ -338,6 +303,55 @@ async def _context(cur, request, user, *, committing):
             "links": links, "flags": flags, "index": index,
             "flow_hash": ledger_group_content_hash(groups),
             "authority_hash": _hash({"rows": rows, "aliases": aliases, "dictionary": dictionary})}
+
+
+async def load_flow_comparison_context(cur, *, org_id):
+    """One bounded Flow generation shared by accounting and background checks."""
+    from .analysis_projections import _ANALYSIS_INPUT_ROW_LIMIT
+    from .read_models import ReadModelUnavailable
+
+    effective = p1_effective_in_dynamic_sql(source_alias="source", cell_alias="cell")
+    await cur.execute(
+        f"""select leaf.row_id,leaf.record_id,leaf.record_key,leaf.source_key,
+        leaf.recognized_project_id,leaf.recognized_project_name,leaf.split_amount,
+        source.request_no,source.payee,
+        coalesce(nullif(vendor.recognized_vendor_name,''),source.payee,'') as recognized_vendor_name,
+        coalesce(vendor.recognized_vendor_id,'') as recognized_vendor_id,
+        case when {effective} then 'yes' else 'no' end as include_in_dynamic,
+        leaf.output_revision,coalesce(cell.revision,0) as flag_revision,
+        coalesce(vendor.output_revision,0) as vendor_revision
+        from business_flow_projection_leaf_rows leaf
+        join source_transactions source on source.org_id=leaf.org_id
+          and source.source_key=leaf.source_key and source.record_key=leaf.record_key
+          and coalesce(source.is_deleted,0)=0
+        left join business_vendor_resolution_rows vendor on vendor.org_id=leaf.org_id
+          and vendor.source_key=leaf.source_key and vendor.record_key=leaf.record_key
+        left join cell_state cell on cell.org_id=leaf.org_id and cell.record_id=leaf.record_id
+          and cell.column='include_in_dynamic' and coalesce(cell.is_deleted,0)=0
+        where leaf.org_id=%s and leaf.is_leaf
+        order by leaf.source_key,leaf.record_key,leaf.row_id limit %s""", (org_id, _ANALYSIS_INPUT_ROW_LIMIT + 1),
+    )
+    rows = [dict(row) for row in await cur.fetchall()]
+    if len(rows) > _ANALYSIS_INPUT_ROW_LIMIT:
+        raise ReadModelUnavailable("ledger Flow comparison exceeds the bounded analysis input")
+    groups = group_flow_leaves(rows)
+    alias_candidates = defaultdict(set)
+    for row in rows:
+        if row["recognized_vendor_id"]:
+            for name in (row["recognized_vendor_name"], row["payee"]):
+                if normalize_payee(name):
+                    alias_candidates[normalize_payee(name)].add(row["recognized_vendor_id"])
+    await cur.execute(
+        "select vendor_id,vendor_name from cloud_vendor_master where org_id=%s and coalesce(is_deleted,0)=0 limit %s",
+        (org_id, _ANALYSIS_INPUT_ROW_LIMIT + 1),
+    )
+    vendors = await cur.fetchall()
+    if len(vendors) > _ANALYSIS_INPUT_ROW_LIMIT:
+        raise ReadModelUnavailable("ledger recipients exceed the bounded analysis input")
+    for row in vendors:
+        alias_candidates[normalize_payee(row["vendor_name"])].add(row["vendor_id"])
+    aliases = {key: next(iter(values)) for key, values in alias_candidates.items() if len(values) == 1}
+    return rows, groups, aliases
 
 
 def _protected(link):
@@ -748,7 +762,9 @@ async def apply_financial_ledger_mutation(cur, body, user):
     import_context = {key: body.payload.get(key) for key in
                       ("file_name", "file_sha256", "mappings", "mode", "decisions", "prior_links")}
     import_context.update({"financial_changed": financial_changed, "warnings": public["warnings"]})
-    comparison_hash = _hash(sorted(comparison_inputs, key=lambda item: (item["row_kind"], item["row_id"])))
+    from .ledger_projection import comparison_content_hash
+
+    comparison_hash = comparison_content_hash(comparison_inputs)
     previous_context = context["ledger"].get("import_context") or {}
     import_context.update(comparison_hash=comparison_hash,
                           comparison_changed=comparison_hash != previous_context.get("comparison_hash"))

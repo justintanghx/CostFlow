@@ -48,6 +48,18 @@ and refund/manual-deletion PostgreSQL checks passed; the subject off-process
 source-deletion/runtime test also passed. Refreshing annotations after later
 manual/source edits remains the next separate integration boundary.
 
+Checkpoint review reproduced the recovery boundary after a publication becomes
+dead/cancelled. The shared view manifest now binds its actual comparison hash;
+an identical accounting result skips publication only when that hash is already
+published or a scoped/global project job can still finish. Exhausted jobs,
+expired leases and terminal dependencies do not suppress a replacement job.
+Three real PostgreSQL cases passed (15.08 s): an actual worker failure exhausting
+its one attempt, a cancelled publication, and retained identical-import/refund/
+manual-deletion behavior. Each replacement converges through the production
+worker and shared view readers. Flow/recipient comparison loading was extracted
+without changing matching rules and now enforces the retained 100,000-row input
+bound before constructing groups, for reuse by background freshness checks.
+
 ### Project profile and custom-cell personal history
 
 Existing project profile fields, project-information/cost-summary custom cells,

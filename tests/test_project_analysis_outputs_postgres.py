@@ -91,7 +91,12 @@ def test_ledger_only_reimport_publishes_changed_comparisons_without_rebuilding_f
     _run_async(_ledger_publication(postgres_dsn))
 
 
-async def _ledger_publication(dsn):
+@pytest.mark.parametrize("terminal", ["dead", "cancelled"])
+def test_same_ledger_reimport_recovers_a_terminal_publication(postgres_dsn, terminal):
+    _run_async(_ledger_publication(postgres_dsn, terminal=terminal))
+
+
+async def _ledger_publication(dsn, *, terminal=None):
     from dataclasses import asdict
 
     from business_api.impact import ImpactGraph
@@ -130,6 +135,27 @@ async def _ledger_publication(dsn):
             assert len(run.items) == 1 and run.items[0].status == "succeeded", run
 
     first = await publish("-50", 3)
+    if terminal:
+        from business_api.compute_projection_jobs import run_compute_projection_jobs
+
+        old_job_id = first.queued_jobs[0].job_id
+        async with repository._pool.connection() as conn:
+            async with conn.cursor() as cur:
+                if terminal == "cancelled":
+                    await cur.execute("update business_compute_jobs set status='cancelled',finished_at=now() where job_id=%s",
+                                      (old_job_id,))
+                else:
+                    await cur.execute("update business_compute_jobs set max_attempts=1 where job_id=%s", (old_job_id,))
+            if terminal == "dead":
+                async def fail_publication(cur, job):
+                    raise RuntimeError("simulated publication failure")
+
+                await conn.commit()
+                failed = await run_compute_projection_jobs(conn, target_job_id=old_job_id, max_jobs=1,
+                    handlers={"recalculate_project_rollups": fail_publication}, worker_id="failed-publication-test")
+                assert len(failed.items) == 1 and failed.items[0].status == "dead"
+        first = await publish("-50", 3, prior=True)
+        assert len(first.queued_jobs) == 1 and first.queued_jobs[0].job_id != old_job_id
     await run_publication(first)
     initial = await asyncio.to_thread(_read, dsn, view_key="cost_code")
     annotations = [row["values"]["ledger_comparison"] for row in initial["rows"]
