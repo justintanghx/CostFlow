@@ -26,6 +26,23 @@ The primary checkout and its untracked files remain untouched.
 - [ ] F: focused real integration terminals, documentation regeneration once,
   retained final candidate gate, review, commit/push and release handoff.
 
+### Financial ledger file-to-accounting desktop terminal
+
+The native Qt controller now has a focused file → mapping controls → worker →
+private draft/reopen → actual BusinessApiClient → real API/PostgreSQL terminal.
+It selects detail rows 2–4, skips the blank middle row and excludes the footer.
+Local analysis and reopening issue no HTTP request or accounting write. Clicking
+Next produces exactly preview and commit, saves the acknowledged ledger revision,
+clears the retry command and requests a view refresh. Payment -100 and refund +20
+produce two costs with authoritative incurred/paid/dynamic totals of 80; the
+Excel bytes remain unchanged. This check passed in 7.44 s. Initial harness issues
+were a keyword-only client argument and Windows' incompatible default async
+loop; the harness now supplies psycopg's compatible SelectorEventLoop explicitly.
+
+The display-cache input and repaint request are narrow substituted seams here;
+their retained verification/publication tests remain separate. This is not an
+installed two-client repaint claim. No user workbook or production data was used.
+
 ### Published bytes replace decoded project objects on HTTP reads
 
 Migration 052 adds publication-produced compressed JSON, and project analysis
@@ -53,7 +70,9 @@ Its 44,982,076-byte subject JSON metric is the decoded client body, not compress
 network traffic. SQL assertions reject HTTP reads of the JSONB row payload.
 JUnit: `.planning/cloud-client-repair/runtime-transfer-large.junit.xml`.
 This improves reads; first publication and real 4 GiB server/native-client
-acceptance remain separate from these local measurements.
+acceptance remain separate from these local measurements. Both independent
+review axes passed the fixed 0ec03494...751e0a29 slice. The retained client and
+migration catalog checks also passed (31 tests, 2.87 s).
 
 ### Budget reassignment in personal history
 
