@@ -165,13 +165,13 @@ class FrozenSingleControlTest(unittest.TestCase):
         self.assertEqual(self.g.horizontalScrollBar().value(), 37)
         self.assertEqual(self.g._footer_view.horizontalScrollBar().value(), 37)
 
-        # The rounded-up maximum may leave a small blank strip, but the final
-        # column itself must be fully visible rather than clipped.
+        # The terminal pixel aligns the last edge without a trailing blank strip.
         self._scroll_to_right()
         last = vis[-1]
         last_left = self.g.columnViewportPosition(last)
         self.assertGreaterEqual(last_left, divider)
         self.assertLessEqual(last_left + self.g.columnWidth(last), self.g.viewport().width())
+        self.assertEqual(last_left + self.g.columnWidth(last), self.g.viewport().width())
 
     def test_overwide_final_column_has_a_terminal_stop_for_its_right_edge(self):
         vis = self.g._visible_logical_columns()
@@ -290,6 +290,43 @@ class FrozenSingleControlTest(unittest.TestCase):
         span_paints = [item for item in delegate.painted if item[:2] == (0, frozen_column)]
         self.assertEqual(len(span_paints), 1)
 
+    def test_frozen_merged_hit_and_editor_use_visible_subject_cell_after_scroll(self):
+        from PyQt6.QtWidgets import QLineEdit, QStyleOptionViewItem
+
+        rows = [GridRow(f"merged-{row}", row, 0, merge_group="subject", shared_columns={"cc_code"},
+                        cells={"cc_code": "06-11-0010" if row == 0 else "", "flow_detail": str(row)})
+                for row in range(1300)]
+        self.g.set_rows(rows)
+        self.g.set_frozen_count(1)
+        for zoom in (1.0, 1.5, 2.0):
+            with self.subTest(zoom=zoom):
+                self.g.set_zoom(zoom)
+                self.g.horizontalScrollBar().setValue(37)
+                self.g.verticalScrollBar().setValue(800 * self.g.rowHeight(0))
+                _app.processEvents()
+                column = self.g._visible_logical_columns()[0]
+                point = QPoint(min(30, self.g.columnWidth(column) // 2), 40)
+                index = self.g.indexAt(point)
+                self.assertEqual((index.row(), index.column()), (0, column))
+                rectangle = self.g.frozen_cell_rect(index)
+                self.assertTrue(rectangle.contains(point))
+                self.assertEqual(rectangle.left(), 0)
+                self.assertGreaterEqual(rectangle.top(), 0)
+                editor = QLineEdit(self.g.viewport())
+                option = QStyleOptionViewItem()
+                option.rect = self.g.visualRect(index)
+                self.g.itemDelegate().updateEditorGeometry(editor, option, index)
+                self.assertGreaterEqual(editor.geometry().top(), 0)
+                self.assertGreaterEqual(editor.geometry().left(), 0)
+                self.assertLessEqual(editor.geometry().bottom(), self.g.viewport().height())
+                editor.deleteLater()
+        # A filtered publication rebuilds the merged cell around only its new rows.
+        self.g.apply_authoritative_rows(rows=rows[600:920], mode=ViewMode.COST_CODE, frozen_count=1)
+        _app.processEvents()
+        index = self.g.indexAt(QPoint(30, 40))
+        self.assertEqual(index.row(), 0)
+        self.assertEqual(self.g.grid_model().rows()[index.row()].row_id, "merged-600")
+
 
 class FrozenFooterTest(unittest.TestCase):
     """合计行条用 _FrozenPaintTableView 原地画冻结列(退役 _frozen_footer_view 叠加)。"""
@@ -395,17 +432,31 @@ class FrozenPaintTableViewCountModeTest(unittest.TestCase):
         v.close()
         v.deleteLater()
 
-    def test_count_mode_scroll_also_snaps_to_complete_columns(self):
+    def test_count_mode_scroll_keeps_pixels_and_reaches_exact_last_edge(self):
         v = self._view()
         v.set_frozen_count(2)
         divider = v.columnWidth(0) + v.columnWidth(1)
         v.horizontalScrollBar().setValue(37)
         _app.processEvents()
-        self.assertIn(v.horizontalScrollBar().value(), v._frozen_scroll_boundaries)
-        for column in range(2, v.model().columnCount()):
-            left = v.columnViewportPosition(column)
-            right = left + v.columnWidth(column)
-            self.assertFalse(left < divider < right)
+        self.assertEqual(v.horizontalScrollBar().value(), 37)
+        self.assertEqual(v.indexAt(QPoint(30, 10)).column(), 0)
+        self.assertEqual(v.columnViewportPosition(2), divider - 37)
+        v.horizontalScrollBar().setValue(v.horizontalScrollBar().maximum())
+        self.assertEqual(v.columnViewportPosition(7) + v.columnWidth(7), v.viewport().width())
+        v.close()
+        v.deleteLater()
+
+    def test_count_mode_merged_cell_keeps_its_origin_after_vertical_scroll(self):
+        v = self._view()
+        v.setSpan(0, 0, 6, 1)
+        v.set_frozen_count(2)
+        v.horizontalScrollBar().setValue(37)
+        v.verticalScrollBar().setValue(v.verticalScrollBar().maximum())
+        _app.processEvents()
+        point = QPoint(30, 10)
+        index = v.indexAt(point)
+        self.assertEqual((index.row(), index.column()), (0, 0))
+        self.assertTrue(v.frozen_cell_rect(index).contains(point))
         v.close()
         v.deleteLater()
 
@@ -429,6 +480,65 @@ class FrozenScrollModeTest(unittest.TestCase):
             g._footer_view.horizontalScrollBar().value(),
             g.horizontalScrollBar().value(),
         )
+
+
+def test_frozen_merged_double_click_edits_only_the_subject_origin(qtbot):
+    from PyQt6.QtWidgets import QLineEdit
+
+    from costflow.views.grid_columns import GridColumn
+
+    grid = Grid()
+    qtbot.addWidget(grid)
+    field = "subject_unincurred_remark"
+    rows = [GridRow(f"subject-{row}", row, 0, merge_group="subject", shared_columns={field},
+                    cells={field: "old" if row == 0 else "", "flow_detail": str(row)}) for row in range(1300)]
+    grid.apply_state(rows=rows, matrix_columns=[GridColumn(field, "Pending note", "note", width=180, editable=True),
+                                                GridColumn("flow_detail", "Detail", "detail", width=1200)], frozen_count=1)
+    grid.resize(560, 250)
+    grid.show()
+    grid.horizontalScrollBar().setValue(37)
+    grid.verticalScrollBar().setValue(800 * grid.rowHeight(0))
+    _app.processEvents()
+    changes = []
+    grid.cellEdited.connect(lambda *args: changes.append(args))
+    point = QPoint(30, 40)
+    qtbot.mouseClick(grid.viewport(), Qt.MouseButton.LeftButton, pos=point)
+    qtbot.mouseDClick(grid.viewport(), Qt.MouseButton.LeftButton, pos=point)
+    qtbot.waitUntil(lambda: any(editor.isVisible() for editor in grid.findChildren(QLineEdit)))
+    editor = next(editor for editor in grid.findChildren(QLineEdit) if editor.isVisible())
+    assert editor.geometry().intersects(grid.viewport().rect())
+    editor.setText("new note")
+    qtbot.keyClick(editor, Qt.Key.Key_Return)
+    qtbot.waitUntil(lambda: bool(changes))
+    assert changes == [("subject-0", field, "old", "new note")]
+    assert all(row.cells[field] == "" for row in grid.grid_model().rows()[1:])
+
+
+def test_scrollbar_arrow_clicks_step_both_axes_with_frozen_columns(qtbot):
+    from PyQt6.QtWidgets import QStyle, QStyleOptionSlider
+
+    from costflow.views.shell.theme import _scrollbars
+
+    grid = Grid()
+    qtbot.addWidget(grid)
+    grid.setStyleSheet(_scrollbars())
+    grid.set_view_mode(ViewMode.FLOW)
+    grid.set_rows([GridRow(f"row-{row}", row, 0, cells={"request_no": str(row)}) for row in range(1300)])
+    grid.resize(560, 250)
+    grid.set_frozen_count(1)
+    grid.show()
+    _app.processEvents()
+    for bar in (grid.horizontalScrollBar(), grid.verticalScrollBar()):
+        assert bar.maximum() > 0
+        bar.setValue(0)
+        for control, increasing in ((QStyle.SubControl.SC_ScrollBarAddLine, True), (QStyle.SubControl.SC_ScrollBarSubLine, False)):
+            before = bar.value()
+            option = QStyleOptionSlider()
+            bar.initStyleOption(option)
+            rect = bar.style().subControlRect(QStyle.ComplexControl.CC_ScrollBar, option, control, bar)
+            assert not rect.isEmpty() and bar.rect().contains(rect.center())
+            qtbot.mouseClick(bar, Qt.MouseButton.LeftButton, pos=rect.center())
+            assert bar.value() > before if increasing else bar.value() < before
 
 
 if __name__ == "__main__":

@@ -1863,16 +1863,7 @@ def _frozen_scroll_plan(
     frozen_cols: Sequence[int],
     visible_cols: Sequence[int],
 ) -> tuple[tuple[int, ...], int, int]:
-    """Return whole-column horizontal scroll stops for a painted frozen strip.
-
-    The table itself still scrolls in pixels, but while columns are frozen the
-    scroll value must land on the start of a non-frozen column. Otherwise a
-    partially scrolled column remains underneath the painted frozen strip and
-    its tail appears as a detached or misaligned column.
-
-    The maximum is rounded up to the next available column start. A small blank
-    area at the far right is preferable to clipping the final column.
-    """
+    """Return the exact pixel range beside the fixed frozen strip."""
 
     visible = [int(column) for column in visible_cols]
     frozen = [int(column) for column in frozen_cols]
@@ -1882,46 +1873,46 @@ def _frozen_scroll_plan(
     if not non_frozen:
         return (0,), 0, pane_width
 
-    starts = [0]
-    offset = 0
-    for column in non_frozen[:-1]:
-        offset += max(0, int(view.columnWidth(column)))
-        starts.append(offset)
-
     total_width = sum(max(0, int(view.columnWidth(column))) for column in non_frozen)
-    natural_need = max(0, total_width - pane_width)
-    # A final column wider than the scrollable pane needs one terminal stop
-    # inside that column; otherwise its right edge can never be reached.  For
-    # ordinary columns we keep the whole-column-only stops so no detached tail
-    # can appear beside the frozen divider.
-    if int(view.columnWidth(non_frozen[-1])) > pane_width and natural_need not in starts:
-        starts.append(natural_need)
-        starts.sort()
-    maximum = starts[-1]
-    for boundary in starts:
-        if boundary >= natural_need:
-            maximum = boundary
-            break
-    boundaries = tuple(boundary for boundary in starts if boundary <= maximum) or (0,)
+    maximum = max(0, total_width - pane_width)
+    boundaries = (0, maximum) if maximum else (0,)
     return boundaries, maximum, pane_width
 
 
-def _snap_frozen_scroll_value(
-    boundaries: Sequence[int],
-    raw_value: int,
-    previous_value: int,
-) -> int:
-    """Snap a pixel scrollbar movement to the next whole-column boundary."""
+def _table_span_origin(view: QTableView, index, rect: QRect | None = None):
+    """Resolve a covered index to its merged cell without scanning every row."""
+    row, column = index.row(), index.column()
+    rs, cs = max(1, view.rowSpan(row, column)), max(1, view.columnSpan(row, column))
+    if rs == cs == 1:
+        return index
+    rect = view.visualRect(index) if rect is None else rect
+    model = view.model()
+    low, high = max(0, row - rs + 1), row
+    while low < high:
+        middle = (low + high) // 2
+        if view.visualRect(model.index(middle, column)) == rect:
+            high = middle
+        else:
+            low = middle + 1
+    origin_row = low
+    low, high = max(0, column - cs + 1), column
+    while low < high:
+        middle = (low + high) // 2
+        if view.visualRect(model.index(origin_row, middle)) == rect:
+            high = middle
+        else:
+            low = middle + 1
+    return model.index(origin_row, low)
 
-    stops = tuple(sorted({max(0, int(value)) for value in boundaries})) or (0,)
-    raw = max(stops[0], min(int(raw_value), stops[-1]))
-    if raw in stops:
-        return raw
-    if raw > int(previous_value):
-        return next((stop for stop in stops if stop >= raw), stops[-1])
-    if raw < int(previous_value):
-        return next((stop for stop in reversed(stops) if stop <= raw), stops[0])
-    return min(stops, key=lambda stop: (abs(stop - raw), stop))
+
+def _fixed_frozen_cell_rect(view: QTableView, index, columns: Sequence[int]) -> QRect:
+    index = _table_span_origin(view, index)
+    rect = view.visualRect(index)
+    x = sum(view.columnWidth(column) for column in columns if column < index.column())
+    rect.moveLeft(x)
+    # A merged cell may start above the viewport. Keep the editor in its
+    # visible portion instead of placing it on an offscreen covered row.
+    return rect.intersected(QRect(0, 0, sum(view.columnWidth(column) for column in columns), view.viewport().height()))
 
 
 def paint_frozen_columns(
@@ -1972,41 +1963,13 @@ def paint_frozen_columns(
         span_origins: dict[tuple[int, int, int, int], tuple[int, int]] = {}
 
         def span_origin(row: int, column: int, rect: QRect) -> tuple[int, int]:
-            """Return the real top-left index for a Qt table span.
-
-            ``rowSpan``/``columnSpan`` report the full span for every covered
-            index.  When vertical scrolling starts inside that span, its
-            top-left row can be outside the viewport; skipping covered rows
-            then paints nothing in the frozen strip. Covered indices form a
-            contiguous interval; locate its beginning with binary search so a
-            thousand-row merged cell does not require a thousand Qt calls.
-            """
-            rs = max(1, int(view.rowSpan(row, column)))
-            cs = max(1, int(view.columnSpan(row, column)))
-            if rs == cs == 1:
-                return row, column
             rectangle = (rect.x(), rect.y(), rect.width(), rect.height())
-            cached_origin = span_origins.get(rectangle)
-            if cached_origin is not None:
-                return cached_origin
-            low, high = max(0, row - rs + 1), row
-            while low < high:
-                middle = (low + high) // 2
-                if view.visualRect(model.index(middle, column)) == rect:
-                    high = middle
-                else:
-                    low = middle + 1
-            origin_row = low
-            low, high = max(0, column - cs + 1), column
-            while low < high:
-                middle = (low + high) // 2
-                if view.visualRect(model.index(origin_row, middle)) == rect:
-                    high = middle
-                else:
-                    low = middle + 1
-            origin = (origin_row, low)
-            span_origins[rectangle] = origin
-            return origin
+            cached = span_origins.get(rectangle)
+            if cached is None:
+                origin = _table_span_origin(view, model.index(row, column), rect)
+                cached = (origin.row(), origin.column())
+                span_origins[rectangle] = cached
+            return cached
 
         for r in range(first, min(last + 1, row_count)):
             if view.isRowHidden(r):
@@ -2176,7 +2139,7 @@ class _FrozenPaintTableView(QTableView):
             self._frozen_scroll_guard = False
 
     def _rebuild_frozen_scroll_plan(self) -> None:
-        """Keep count-mode frozen scrolling on whole-column boundaries.
+        """Keep count-mode frozen scrolling continuous within the exact pixel range.
 
         Provider-mode is controlled by the owning :class:`Grid`; it mirrors
         that grid's range/value and must never normalize independently.
@@ -2205,9 +2168,7 @@ class _FrozenPaintTableView(QTableView):
                 self._frozen_scroll_boundaries = boundaries
                 bar.setRange(0, maximum)
                 bar.setPageStep(page_step)
-                target = _snap_frozen_scroll_value(
-                    boundaries, current, self._frozen_scroll_value
-                )
+                target = max(0, min(current, maximum))
             bar.setValue(target)
             self._frozen_scroll_value = target
         finally:
@@ -2219,14 +2180,7 @@ class _FrozenPaintTableView(QTableView):
         if self._frozen_n <= 0:
             self._frozen_scroll_value = int(raw_value)
             return
-        snapped = _snap_frozen_scroll_value(
-            self._frozen_scroll_boundaries,
-            int(raw_value),
-            self._frozen_scroll_value,
-        )
-        if snapped != int(raw_value):
-            self._set_hscroll_value(snapped)
-        self._frozen_scroll_value = snapped
+        self._frozen_scroll_value = int(raw_value)
         self.viewport().update()
         self.horizontalHeader().viewport().update()
 
@@ -2277,7 +2231,7 @@ class _FrozenPaintTableView(QTableView):
                     for c in cols:
                         w = self.columnWidth(c)
                         if x <= point.x() < x + w:
-                            return self.model().index(r, c)
+                            return _table_span_origin(self, self.model().index(r, c))
                         x += w
         return super().indexAt(point)
 
@@ -2303,17 +2257,8 @@ class _FrozenPaintTableView(QTableView):
             or len(cols) >= len(self._visible_cols())
         ):
             return None
-        x = 0
-        for c in cols:
-            if c == index.column():
-                break
-            x += self.columnWidth(c)
-        return QRect(
-            x,
-            self.rowViewportPosition(index.row()),
-            self.columnWidth(index.column()),
-            self.rowHeight(index.row()),
-        )
+        return _fixed_frozen_cell_rect(self, index, cols)
+
 
 
 # ---------------------------------------------------------------------------
@@ -3534,7 +3479,7 @@ class Grid(QTableView):
                         for c in cols:
                             w = self.columnWidth(c)
                             if x <= point.x() < x + w:
-                                return self._model.index(r, c)
+                                return _table_span_origin(self, self._model.index(r, c))
                             x += w
         return super().indexAt(point)
 
@@ -3546,17 +3491,7 @@ class Grid(QTableView):
         c = index.column()
         if c not in cols or len(cols) >= len(self._visible_logical_columns()):
             return None
-        x = 0
-        for cc in cols:
-            if cc == c:
-                break
-            x += self.columnWidth(cc)
-        return QRect(
-            x,
-            self.rowViewportPosition(index.row()),
-            self.columnWidth(c),
-            self.rowHeight(index.row()),
-        )
+        return _fixed_frozen_cell_rect(self, index, cols)
 
     def frozen_count(self) -> int:
         return self._frozen_count

@@ -419,6 +419,22 @@ real Qt clicks moved both scrollbar values in both directions. Cloud summary
 labels now format cached authoritative totals in the selected UI language;
 16 focused summary checks passed without new data requests.
 
+The reused metrics table still had a separate whole-column snapping path; that
+path is now removed too. Both table types share the exact pixel range so the
+last edge is reachable without a rounded trailing blank strip. Frozen-cell
+hit testing and editor placement now use the same merged-cell origin as paint;
+clicking a visible portion of a 1,300-row subject merge selects its subject,
+not the covered flow row. Editors remain inside the visible frozen portion.
+
+Thirty-nine retained/focused freeze, span, zoom and retired-overlay checks passed
+(5.43 s). Added Qt mouse entry verifies the edit signal names only the subject
+origin, and real arrow clicks step both axes. Four selected checks also passed
+with actual offscreen device pixel ratios 1.5 and 2.0 (1.55 / 1.53 s), each with
+three application zoom subtests. A 150% synthetic render was inspected using
+explicitly loaded installed Windows fonts; the offscreen plugin otherwise has
+no usable font discovery on this machine. This is Qt geometry/render evidence;
+native installed-client and remote publication acceptance remain open.
+
 Content translation workers, services, glossary, local model/runtime installers,
 startup/exit wiring, action handlers and static feature messages are removed.
 The gateway no longer advertises translation configuration. Both Inno entry
