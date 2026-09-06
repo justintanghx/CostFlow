@@ -159,7 +159,7 @@ class _Cursor:
             if "select distinct record_key,record_id" in normalized and (
                 "coalesce(is_user_modified,0)=1" in normalized
             ):
-                return [row for row in self.manual_rows if bool(row.get("is_user_modified"))]
+                return [row for row in self.manual_rows if bool(row.get("is_user_modified")) or bool(row.get("is_deleted"))]
             return self.manual_rows
         if "from cell_state" in normalized:
             return self.overrides
@@ -600,6 +600,7 @@ def test_manual_rows_replace_the_entire_automatic_record_tree() -> None:
             "is_user_modified": 1,
         },
     ]
+    manual_rows.append({**manual_rows[-1], "row_id": "manual-deleted", "sort_order": 2, "is_deleted": 1})
     cursor = _Cursor(
         sources=[source],
         projects=_project_rows(),
@@ -635,7 +636,7 @@ def test_manual_rows_replace_the_entire_automatic_record_tree() -> None:
         if "from split_rows" in sql.lower()
     ]
     assert all("coalesce(is_user_modified,0)=1" not in sql for sql in manual_sql)
-    assert any("coalesce(selected.is_deleted,0)=0" in sql for sql in manual_sql)
+    assert "manual-deleted" not in {row["row_id"] for row in persisted}
 
 
 @pytest.mark.parametrize("source_key", ("speed_lark", "payment_lark", "ramp"))
@@ -1493,7 +1494,8 @@ def test_amount_only_modified_leaf_refreshes_automatic_recognition() -> None:
     assert sum(not row["is_user_modified"] for row in persisted) == len(automatic) - 1
 
 
-def test_restructured_manual_tree_refreshes_automatic_sibling_recognition() -> None:
+@pytest.mark.parametrize("manual_id", ["record", "manual-uuid"])
+def test_restructured_manual_tree_refreshes_automatic_sibling_recognition(manual_id) -> None:
     source = _source_row()
     automatic = _oracle_rows(source)
     assert len(automatic) >= 2
@@ -1515,7 +1517,7 @@ def test_restructured_manual_tree_refreshes_automatic_sibling_recognition() -> N
     )
     extra = replace(
         edited,
-        row_id=f"{edited.row_id}-manual",
+        row_id=f"{edited.row_id}-manual" if manual_id == "record" else manual_id,
         level=2,
         sort_order=max(row.sort_order for row in automatic) + 1,
     )
@@ -1534,6 +1536,13 @@ def test_restructured_manual_tree_refreshes_automatic_sibling_recognition() -> N
     ].recognized_cost_code
     assert merged_by_id[edited.row_id].recognized_project_id == "manual-project"
     assert merged_by_id[extra.row_id] == extra
+
+
+def test_deleted_parent_suppresses_new_automatic_descendants():
+    automatic = _oracle_rows(_source_row())
+    parent = next(row for row in automatic if row.parent_row_id is None)
+    added = replace(automatic[-1], row_id="new-source-descendant", parent_row_id=automatic[-1].row_id)
+    assert _merge_manual_projection_rows([*automatic, added], [], deleted_row_ids={parent.row_id}) == []
 
 
 @pytest.mark.parametrize("source_key", ["payment_lark", "ramp"])

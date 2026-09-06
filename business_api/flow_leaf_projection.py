@@ -122,6 +122,7 @@ _PACKED_MANUAL_ROW_FIELDS = (
     "split_basis",
     "warning_flags",
     "is_user_modified",
+    "is_deleted",
 )
 PackedManualProjectionRow = tuple[Any, ...]
 
@@ -270,6 +271,7 @@ async def rebuild_flow_leaf_projection(
                     manual_projection_by_index[index] = _merge_manual_projection_rows(
                         automatic_manual_rows.get(index, []),
                         manual_rows,
+                        deleted_row_ids=_deleted_manual_row_ids(manual_rows_by_index[index]),
                     )
         if copy_batch_queue is not None:
             for batch in manual_copy_batches:
@@ -1121,6 +1123,7 @@ def _project_initialized_copy_lane(
                 completed_rows = _merge_manual_projection_rows(
                     automatic_rows,
                     manual_rows,
+                    deleted_row_ids=_deleted_manual_row_ids(manual_rows_by_index[source_index]),
                 )
             else:
                 completed_rows = manual_rows
@@ -1347,7 +1350,8 @@ def _project_manual_copy_chunk(
                 output_revision=output_revision,
                 project_identities=project_identities,
             )
-            completed_rows = _merge_manual_projection_rows(automatic_rows, manual_rows)
+            completed_rows = _merge_manual_projection_rows(automatic_rows, manual_rows,
+                deleted_row_ids=_deleted_manual_row_ids(manual_rows_by_index[source_index]))
         else:
             completed_rows = manual_rows
         for row in completed_rows:
@@ -1374,10 +1378,8 @@ def _manual_tree_needs_automatic_overlay(
     """
 
     current_row_prefix = f"{record_id}-"
-    return bool(manual_rows) and all(
-        row.level in {0, 1, 2, 3} and row.row_id.startswith(current_row_prefix)
-        for row in manual_rows
-    )
+    return (bool(manual_rows) and all(row.level in {0, 1, 2, 3} for row in manual_rows)
+            and any(row.row_id.startswith(current_row_prefix) for row in manual_rows))
 
 
 def _pack_manual_projection_rows(
@@ -1625,9 +1627,9 @@ async def _manual_rows(
               project_name,cost_code,split_amount,recognized_project_id,
               recognized_project_state,recognized_project_name,recognized_cost_code,
               recognized_cost_code_state,recognized_cost_code_desc,split_basis,warning_flags,
-              is_user_modified,raw_json
+              is_user_modified,is_deleted,raw_json
             from split_rows selected
-            where selected.org_id=%s and coalesce(selected.is_deleted,0)=0
+            where selected.org_id=%s
             order by record_id,sort_order,row_id""",
             (ORG_ID,),
         )
@@ -1641,14 +1643,14 @@ async def _manual_rows(
                 _text(row.get("record_key")) in record_key_scope
                 or _int(row.get("record_id")) in record_id_scope
             )
-            and (not manual_only or bool(_int(row.get("is_user_modified"))))
+            and (not manual_only or bool(_int(row.get("is_user_modified"))) or bool(_int(row.get("is_deleted"))))
         ]
     else:
-        manual_predicate = "and coalesce(is_user_modified,0)=1" if manual_only else ""
+        manual_predicate = "and (coalesce(is_user_modified,0)=1 or coalesce(is_deleted,0)=1)" if manual_only else ""
         await cur.execute(
             f"""select distinct record_key,record_id
             from split_rows
-            where org_id=%s and coalesce(is_deleted,0)=0
+            where org_id=%s
               {manual_predicate}
               and (record_key=any(%s) or record_id=any(%s))""",
             (ORG_ID, record_keys, record_ids),
@@ -1668,9 +1670,9 @@ async def _manual_rows(
               project_name,cost_code,split_amount,recognized_project_id,
               recognized_project_state,recognized_project_name,recognized_cost_code,
               recognized_cost_code_state,recognized_cost_code_desc,split_basis,warning_flags,
-              is_user_modified,raw_json
+              is_user_modified,is_deleted,raw_json
             from split_rows selected
-            where selected.org_id=%s and coalesce(selected.is_deleted,0)=0
+            where selected.org_id=%s
               and (record_key=any(%s) or record_id=any(%s))
             order by record_id,sort_order,row_id""",
             (ORG_ID, manual_record_keys, manual_record_ids),
@@ -1696,7 +1698,7 @@ async def _manual_rows(
     # unchanged materialized ancestors. Field-only edits can overlay individual
     # leaves and let their automatic siblings be regenerated.
     restructured_records = {_int(row.get("record_id")) for row in selected_rows
-                            if not projection_materialization(row)}
+                            if not projection_materialization(row) or _int(row.get("is_deleted"))}
     for row in selected_rows:
         if automatic_materialization(row) and _int(row.get("record_id")) not in restructured_records:
             continue
@@ -1718,7 +1720,7 @@ def _reuse_persisted_tree(
 
     if _text(source.get("source_key")) in FLOW_PROJECTION_REUSED_SOURCE_KEYS:
         return True
-    return any(bool(_int(row.get("is_user_modified"))) for row in rows)
+    return any(bool(_int(row.get("is_user_modified"))) or bool(_int(row.get("is_deleted"))) for row in rows)
 
 
 async def _project_authority(
@@ -2233,7 +2235,7 @@ def _manual_projection_rows(
     manual_rows: list[dict[str, Any]] | tuple[PackedManualProjectionRow, ...],
     output_revision: int,
 ) -> list[FlowLeafProjectionRow]:
-    unpacked_rows = [_unpack_manual_projection_row(row) for row in manual_rows]
+    unpacked_rows = [row for packed in manual_rows if not _int((row := _unpack_manual_projection_row(packed)).get("is_deleted"))]
     parent_ids = {
         _text(row.get("parent_row_id"))
         for row in unpacked_rows
@@ -2272,9 +2274,16 @@ def _manual_projection_rows(
     ]
 
 
+def _deleted_manual_row_ids(rows):
+    return {_text(row.get("row_id")) for packed in rows
+            if _int((row := _unpack_manual_projection_row(packed)).get("is_deleted"))}
+
+
 def _merge_manual_projection_rows(
     automatic_rows: list[FlowLeafProjectionRow],
     manual_rows: list[FlowLeafProjectionRow],
+    *,
+    deleted_row_ids: set[str] | frozenset[str] = frozenset(),
 ) -> list[FlowLeafProjectionRow]:
     """Overlay manual edits while refreshing matching automatic recognition fields.
 
@@ -2282,6 +2291,20 @@ def _merge_manual_projection_rows(
     tree.  That topology must be preserved, but it must not freeze stale
     recognition on the unchanged automatic siblings in the same record.
     """
+    # An explicitly removed automatic row must not return during recognition
+    # refresh. Descendants newly produced beneath a deleted parent stay hidden.
+    blocked = set(deleted_row_ids)
+    children = {}
+    for row in automatic_rows:
+        children.setdefault(row.parent_row_id, []).append(row.row_id)
+    pending = list(blocked)
+    while pending:
+        for child in children.get(pending.pop(), ()):
+            if child not in blocked:
+                blocked.add(child)
+                pending.append(child)
+    automatic_rows = [row for row in automatic_rows if row.row_id not in blocked]
+    manual_rows = [row for row in manual_rows if row.row_id not in blocked]
     manual_ids = {row.row_id for row in manual_rows}
     automatic_ids = {row.row_id for row in automatic_rows}
     if any(row.level not in {0, 1, 2, 3} for row in manual_rows):
@@ -2306,6 +2329,7 @@ def _merge_manual_projection_rows(
         cost_code_is_manual = manual.recognized_cost_code_state == "user"
         merged[manual.row_id] = replace(
             manual,
+            split_amount=manual.split_amount if manual.is_user_modified else automatic.split_amount,
             recognized_project_id=(
                 manual.recognized_project_id
                 if project_is_manual

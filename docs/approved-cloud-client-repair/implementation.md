@@ -26,6 +26,26 @@ The primary checkout and its untracked files remain untouched.
 - [ ] F: focused real integration terminals, documentation regeneration once,
   retained final candidate gate, review, commit/push and release handoff.
 
+### Deleted split inputs remain authoritative during rebuilds
+
+Inspection for structural history found that the projection loader omitted
+deleted split inputs, allowing automatic recognition to recreate removed rows.
+Both scoped and global loaders now retain tombstones through the packed worker
+input, filter them from visible manual rows and exclude their automatic rows
+and descendants from the merge. This also handles a wholly deleted tree and
+Ramp's automatic-refresh branch. Restoring the retained inputs permits their
+rows to be published again.
+
+Mixed trees containing the desktop's manual UUID rows can refresh matching
+automatic siblings. Unmodified automatic amounts follow the current source;
+manual amounts and raw project/code fields retain their authority. Real
+PostgreSQL delete/source-change/rebuild/restore passed for source-scoped,
+global and Ramp paths (7.17 s, included in the 7.98 s focused run, and 7.28 s).
+Seven checks in that focused run passed; one old SQL-shape assertion requiring
+deleted-row exclusion was replaced by a deleted-input/visible-output assertion
+and passed separately (3.97 s). Structural first-entry materialization,
+personal structural inverses and their cross-client terminals remain open.
+
 ### Current budget version selection history
 
 Changing the current budget version now records a version-choice inverse and
