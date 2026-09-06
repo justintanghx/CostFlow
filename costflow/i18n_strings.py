@@ -5394,6 +5394,9 @@ FINANCIAL_LEDGER_STRINGS = {
 
 
 SUPPLIER_RECODE_STRINGS = {
+    "view.open_independent": {"zh": "单独页面打开此视角", "en": "Open view in new window"},
+    "view.independent_unavailable": {"zh": "请在有效登录后打开视角。", "en": "Sign in before opening another view."},
+    "view.independent_failed": {"zh": "无法打开独立视角，请重试。诊断编号：{id}", "en": "Could not open this view. Retry. Diagnostic ID: {id}"},
     "summary_detail.unclassified": {"zh": "未归类到一级科目", "en": "Unclassified costs"},
     "summary_detail.unclassified_note": {"zh": "包含未归入当前科目字典一级科目的金额，并计入合计。", "en": "Includes amounts outside the current level-one cost-code dictionary and keeps them in the total."},
     "summary_detail.zero_budget": {"zh": "预算为0，无法计算差异率。", "en": "The budget is zero; a variance rate cannot be calculated."},

@@ -1350,6 +1350,7 @@ class MainWindow(
             != QMessageBox.StandardButton.Yes
         ):
             return
+        self._v2_on_cloud_session_lost("session_closed")
         self._v2_stop_presence()  # drop this online session before the token is gone
         try:
             client = getattr(self, "_costflow_cloud", None)
@@ -1409,6 +1410,10 @@ class MainWindow(
                 event.ignore()
                 return
         self._v2_close_confirmation_granted = True
+        if not self._v2_close_independent_views():
+            self._v2_schedule_close_after_workers_stop()
+            event.ignore()
+            return
         if bool(getattr(self, "_v2_close_retry_scheduled", False)):
             event.ignore()
             return
@@ -1458,7 +1463,7 @@ class MainWindow(
         # TRUNCATE 会因 SQLITE_BUSY 退化为不截断(不报错、不丢数据, 只是这次没缩成最小, 下次关机再试)。
         try:
             db = getattr(self, "_costflow_db", None)
-            if db is not None:
+            if db is not None and not self.__dict__.get("_v2_view_owner"):
                 db.checkpoint(truncate=True)
         except Exception:
             pass

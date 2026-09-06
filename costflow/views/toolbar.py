@@ -163,6 +163,11 @@ class TopToolbar(QWidget):
         self.btn_hide_splits.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         layout.addWidget(self.btn_hide_splits)
 
+        self.btn_open_independent = QToolButton(self)
+        self.btn_open_independent.setProperty("costflow_action_id", "view.open_independent")
+        self.btn_open_independent.clicked.connect(lambda: self.triggered.emit("view.open_independent", {}))
+        layout.addWidget(self.btn_open_independent)
+
         layout.addStretch(1)
         self.label_counter = QLabel("")
         self.label_counter.setStyleSheet("color:#555;padding-right:6px;")
@@ -257,6 +262,7 @@ class TopToolbar(QWidget):
         self.btn_master_import.setToolTip(t("tb.master.import_excel.tip"))
         self.btn_ledger_import.setText(t("ledger.import"))
         self.btn_supplier_recode.setText(t("supplier_recode.title"))
+        self.btn_open_independent.setText(t("view.open_independent"))
         self.btn_ledger_reopen.setText(t("ledger.reopen"))
         self.btn_master_changelog.setText(t("tb.master.changelog"))
         self.btn_master_changelog.setToolTip(t("tb.master.changelog.tip"))

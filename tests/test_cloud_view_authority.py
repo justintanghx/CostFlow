@@ -4787,9 +4787,9 @@ def _row(
     }
 
 
-def test_cloud_view_inventory_is_exactly_all_14_view_modes() -> None:
+def test_cloud_view_inventory_is_exactly_all_product_view_modes() -> None:
     assert CLOUD_VIEW_KEYS == tuple(mode.value for mode in ViewMode)
-    assert len(CLOUD_VIEW_KEYS) == 14
+    assert len(CLOUD_VIEW_KEYS) == 15
 
 
 @pytest.mark.parametrize(
@@ -5484,7 +5484,7 @@ def test_returning_to_verified_scope_keeps_its_rows_during_manifest_revalidation
     )
 
 
-def test_real_view_switch_entry_routes_all_14_modes_without_local_presenter(
+def test_real_view_switch_entry_routes_all_modes_without_local_presenter(
     loaded_window, qapp, monkeypatch
 ) -> None:
     window = loaded_window

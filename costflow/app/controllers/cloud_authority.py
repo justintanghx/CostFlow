@@ -344,6 +344,9 @@ class CloudAuthorityMixin:
         conflict_resolver=None,
     ) -> None:
         self._v2_cancel_flow_prefetch()
+        for child in tuple(self.__dict__.get("_v2_independent_views", ())):
+            child._v2_on_cloud_session_lost("session_changed")
+            child.close()
         clean_account_id = str(account_id or "").strip()
         clean_org_id = str(org_id or "").strip()
         clean_project_id = str(project_id or "").strip()
@@ -588,6 +591,9 @@ class CloudAuthorityMixin:
 
     def _v2_on_cloud_session_lost(self, reason: object) -> None:
         """Cancel every cloud generation and clear published business state."""
+        fanout = getattr(self, "_v2_fanout_session_boundary", None)
+        if callable(fanout):
+            fanout("_v2_on_cloud_session_lost", reason)
         if bool(self.__dict__.get("_v2_cloud_session_loss_applied")):
             return
         self._v2_cloud_session_loss_applied = True
@@ -759,6 +765,9 @@ class CloudAuthorityMixin:
 
     def _v2_on_cloud_session_boundary(self, ready) -> None:
         """Keep verified rows read-only while revalidating a renewed session."""
+        fanout = getattr(self, "_v2_fanout_session_boundary", None)
+        if callable(fanout):
+            fanout("_v2_on_cloud_session_boundary", ready)
         # A queued "active" boundary from the old client must not replace the
         # terminal session-closed state.  Only a complete runtime
         # reconfiguration after a new login clears these flags.
