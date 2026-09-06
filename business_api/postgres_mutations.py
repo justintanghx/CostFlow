@@ -2860,6 +2860,8 @@ async def apply_budget_mutation(cur, body: MutationDryRunRequest, user: UserCont
               and coalesce(is_deleted,0)=0""",
             (ORG_ID, project_id, version_id),
         )
+        await cur.execute("update cloud_project_budget_tabs set revision=revision+1,updated_at=now() where org_id=%s and project_id=%s",
+                          (ORG_ID, project_id))
         return
     if operation == "update_current":
         await cur.execute(

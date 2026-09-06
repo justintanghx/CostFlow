@@ -172,6 +172,9 @@ async def move_history(repository, request, *, user, operation_id, diagnostics_i
                     from .budget_edit_history import rebase_budget_relations
 
                     rebase_budget_relations(history, original, effects, updated, side=side)
+                    from .budget_selection_history import rebase_selection_versions
+
+                    await rebase_selection_versions(cur, history, original, effects, updated, side=side, user=user)
                     if original.entity_type == "split_row":
                         from .contract_edit_history import rebase_assignment_split_guard
 

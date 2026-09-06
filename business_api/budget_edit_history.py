@@ -114,15 +114,12 @@ def rebase_budget_relations(history, original, effects, updated, *, side):
     keys = moved["target"]["keys"]
     boundary, desired = moved[f"{side}_revision"], moved[side]
     if moved["target"]["table"] == "cloud_project_budget_versions":
+        from .budget_selection_history import bridge_version_token
+
         now = {key: current["row_state"][key] for key in ("version_id", "revision", "is_current", "is_deleted")}
         prior = {**{key: now[key] for key in ("version_id",)}, "revision": boundary,
                  "is_current": desired["is_current"], "is_deleted": desired["is_deleted"]}
-        for action in history.actions:
-            for effect in action["effects"]:
-                if (effect["target"]["table"] != "cloud_project_budget_tabs"
-                        or effect["target"]["keys"]["project_id"] != keys["project_id"]):
-                    continue
-                effect["related"] = [dict(now) if item == prior else item for item in effect["related"]]
+        bridge_version_token(history, keys["project_id"], prior, now)
     else:
         now = {key: current["row_state"][key] for key in ("project_id", "revision", "is_deleted")}
         for action in history.actions:
@@ -160,10 +157,11 @@ def budget_update_description(before, after, effects, project_names):
 def budget_tab_target(body):
     from .postgres_mutations import _canonical_project_id
 
-    if body.entity_type != "project_budget_version" or body.operation not in {"soft_delete", "restore"}:
+    if body.entity_type != "project_budget_version" or body.operation not in {"soft_delete", "restore", "set_current"}:
         return None
     return {"table": "cloud_project_budget_tabs", "keys": {"project_id": _canonical_project_id(body)},
-            "fields": ["tab_alias", "tab_order", "is_deleted"], "value_field": "tab_alias"}
+            "fields": ["tab_alias", "tab_order", "is_deleted", *(["current_version_id"] if body.operation == "set_current" else [])],
+            "value_field": "tab_alias"}
 
 
 async def budget_versions_guard(cur, target, user):
@@ -179,7 +177,7 @@ async def budget_versions_guard(cur, target, user):
 
 
 def budget_tab_inverse(body, effects, *, side):
-    if budget_tab_target(body) is None:
+    if budget_tab_target(body) is None or body.operation == "set_current":
         return None
     desired = effects[0][side]
     operation = "soft_delete" if not desired or desired["is_deleted"] else "restore"

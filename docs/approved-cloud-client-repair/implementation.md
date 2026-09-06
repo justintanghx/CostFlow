@@ -26,6 +26,24 @@ The primary checkout and its untracked files remain untouched.
 - [ ] F: focused real integration terminals, documentation regeneration once,
   retained final candidate gate, review, commit/push and release handoff.
 
+### Current budget version selection history
+
+Changing the current budget version now records a version-choice inverse and
+bounded version identities/revisions, without retaining workbook contents.
+Selection advances the tab revision, so a different user's ABA switch cannot
+be mistaken for an untouched tab. Exact own version boundaries bridge content
+and tab history; unrelated later imports or edits still conflict. The menu
+shows the project and source sheet/import time/amount of each version.
+
+Four PostgreSQL cases passed (20.04 s): two repeated six-action content,
+selection, delete/restore histories; equal selection and net-zero switch
+batches preserving redo; another user's ABA and a newly imported version
+refusing old history without writes. Content snapshots/recognized inputs/raw
+source JSON remain unchanged throughout the selection paths. Ruff passed.
+Structural split history and installed-client/full-candidate acceptance remain
+open. Permanent budget deletion keeps its existing explicit irreversible
+confirmation and is outside personal history; no workbook archive is added.
+
 ### Budget cell and input history
 
 Current-budget edits now retain only changed input cells/settings and guarded

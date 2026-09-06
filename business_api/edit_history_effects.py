@@ -136,6 +136,16 @@ async def read_effects(cur, body, user, *, lock=False, before_forward=False):
         )
         await cur.execute(query, values)
         row = dict(await cur.fetchone() or {})
+        related = []
+        if target["table"] == "cloud_project_budget_tabs":
+            from .budget_edit_history import budget_versions_guard
+
+            related = await budget_versions_guard(cur, target, user)
+            current_ids = [item["version_id"] for item in related if item["is_current"] and not item["is_deleted"]]
+            if body.operation == "set_current" and len(current_ids) != 1:
+                raise MutationRejected(409, "edit_history_conflict", "current budget version is missing or ambiguous; refresh before editing")
+            if row:
+                row["current_version_id"] = current_ids[0] if len(current_ids) == 1 else None
         if row and target["table"] == "cloud_project_budget_versions":
             from .budget_edit_history import prepare_budget_inputs
 
@@ -164,15 +174,10 @@ async def read_effects(cur, body, user, *, lock=False, before_forward=False):
                 state["split_amount"] = str(Decimal(str(state["split_amount"])).normalize())
             if row:
                 row["split_amount"] = state["split_amount"]
-        related = []
         if target["table"] == "cloud_project_budget_versions":
             from .budget_edit_history import budget_tab_guard
 
             related = await budget_tab_guard(cur, target, user)
-        if target["table"] == "cloud_project_budget_tabs":
-            from .budget_edit_history import budget_versions_guard
-
-            related = await budget_versions_guard(cur, target, user)
         if target["table"] == "cloud_custom_columns":
             from .custom_column_history import column_cells_guard
 
@@ -253,6 +258,9 @@ def effects_between(before, after):
             "before_revision": previous["revision"], "after_revision": current["revision"],
             "guard_revision": current["revision"], "related": current["related"],
         })
+        if previous["target"]["table"] == "cloud_project_budget_tabs":
+            result[-1]["before_versions"] = deepcopy(previous["related"])
+            result[-1]["after_versions"] = deepcopy(current["related"])
         if previous["target"]["table"] == "cloud_project_budget_versions" and previous["state"] != current["state"]:
             from .budget_edit_history import budget_values
             from .budget_input_delta import budget_input_delta
@@ -294,6 +302,10 @@ async def describe_edit(cur, body, before, after, user, *, effects=None):
         project_names = [str(row["project_name"] or "") for row in await cur.fetchall()]
     identity_zh, identity_en = "业务记录", "Business record"
     if body.entity_type == "project_budget_version":
+        if body.operation == "set_current":
+            from .budget_selection_history import selection_description
+
+            return await selection_description(cur, before, after, user, project_names), project_ids
         if body.operation == "update_current":
             from .budget_edit_history import budget_update_description
 
@@ -425,6 +437,11 @@ async def describe_edit(cur, body, before, after, user, *, effects=None):
 
 
 def inverse_command(body, effects, *, side):
+    from .budget_selection_history import selection_inverse
+
+    selection = selection_inverse(body, effects, side=side)
+    if selection is not None:
+        return selection
     """Make the audit command describe the value actually being restored."""
     from .budget_edit_history import budget_tab_inverse
     from .contract_edit_history import contract_inverse
@@ -479,6 +496,11 @@ async def apply_inverse(cur, body, user, effects, *, side):
     expected_targets = await contract_targets(cur, body, user) or await budget_current_targets(cur, body, user) or targets_for(body)
     if [item["target"] for item in effects] != expected_targets:
         raise MutationRejected(409, "edit_history_rules_changed", "this edit's restoration rules changed")
+    if body.entity_type == "project_budget_version" and body.operation == "set_current":
+        from .budget_selection_history import selection_inverse
+
+        await apply_typed_mutation(cur, selection_inverse(body, effects, side=side), user)
+        return
     if body.entity_type == "project_budget_version" and body.operation == "update_current":
         await apply_budget_update_inverse(cur, body, user, effects, side=side)
         return

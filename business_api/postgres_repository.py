@@ -1201,13 +1201,18 @@ class PostgresBusinessRepository:
                             body, boundaries, after_effects, side="before")
                 if body.entity_type == "project_budget_version":
                     from .budget_edit_history import rebase_budget_relations
+                    from .budget_selection_history import rebase_selection_versions
 
-                    boundaries = [{"target": row["target"], "before": row["state"], "before_revision": row["revision"]}
+                    boundaries = [{"target": row["target"], "before": row["state"], "before_revision": row["revision"],
+                                   "before_versions": row["related"]}
                                   for row in before_effects]
                     rebase_budget_relations(history, body, boundaries, after_effects, side="before")
+                    await rebase_selection_versions(cur, history, body, boundaries, after_effects, side="before", user=user)
                     if history_actions:
                         rebase_budget_relations(EditHistory(cursor=len(history_actions), actions=history_actions),
                             body, boundaries, after_effects, side="before")
+                        await rebase_selection_versions(cur, EditHistory(cursor=len(history_actions), actions=history_actions),
+                            body, boundaries, after_effects, side="before", user=user)
             if history_actions is None:
                 await save_history(cur, user, history)
             if effects and history_actions is None:

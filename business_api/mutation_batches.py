@@ -45,7 +45,8 @@ def net_effects(actions):
             target = effect["target"]
             key = json.dumps([target["table"], target["keys"]], sort_keys=True)
             row = rows.setdefault(key, {"before": {}, "after": {}, "revision": effect["before_revision"],
-                                        "absent": effect["before"] is None, "command": action["commands"][0]})
+                                        "absent": effect["before"] is None, "command": action["commands"][0],
+                                        "before_versions": effect.get("before_versions", [])})
             for field in target["fields"]:
                 row["before"].setdefault(field, (effect["before"] or {}).get(field))
                 row["after"][field] = (effect["after"] or {}).get(field)
@@ -114,6 +115,7 @@ async def commit_batch(repository, body, *, user, operation_id, diagnostics_id):
                 history.append(combined_action(actions))
             else:
                 from .budget_edit_history import rebase_budget_relations
+                from .budget_selection_history import rebase_selection_versions
                 from .custom_column_history import rebase_column_relations
                 from .models import MutationDryRunRequest
                 from .off_process_edit_history import rebase_off_process_relations
@@ -131,13 +133,15 @@ async def commit_batch(repository, body, *, user, operation_id, diagnostics_id):
                                              related=None if related_cost or related_column or related_budget else current["related"])
                     if related_cost or related_column or related_budget:
                         boundaries = [{"target": current["target"], "before_revision": row["revision"],
-                                       "before": None if row["absent"] else row["before"]} for current in current_rows]
+                                       "before": None if row["absent"] else row["before"],
+                                       "before_versions": row["before_versions"]} for current in current_rows]
                     if related_cost:
                         await rebase_off_process_relations(cur, history, command, boundaries, current_rows, side="before", user=user)
                     if related_column:
                         rebase_column_relations(history, command, boundaries, current_rows, side="before")
                     if related_budget:
                         rebase_budget_relations(history, command, boundaries, current_rows, side="before")
+                        await rebase_selection_versions(cur, history, command, boundaries, current_rows, side="before", user=user)
             await save_history(cur, user, history)
             if changed:
                 await publish_history_revision(cur, user, history, operation_id=operation_id,
