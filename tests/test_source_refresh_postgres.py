@@ -106,5 +106,22 @@ async def _refresh(dsn, source_key):
         assert restored.business_changed and restored.revision == 3
         await finish(65)
         assert (await read("select is_deleted from source_transactions where record_key=%s", (rows[2]["record_key"],)))[0]["is_deleted"] == 0
+        if source_key == "payment_lark":
+            # A later unchanged refresh may recreate a deleted supplier without
+            # rerunning source fingerprints or any Flow split calculation.
+            before = await read("select * from business_flow_projection_leaf_rows order by record_key,row_id")
+            async with repository._pool.connection() as conn:
+                await conn.execute("update cloud_vendor_master set is_deleted=1,revision=revision+1 where vendor_id='vendor-1'")
+            supplemented, _ = await commit([rows[2]], restored.revision, mode="incremental")
+            assert not supplemented.business_changed
+            assert [job.job_type for job in supplemented.queued_jobs] == [
+                "rebuild_vendor_resolution", "recalculate_supplier_rollups", "recalculate_project_rollups"]
+            finished = await repository.run_queued_compute_jobs(max_jobs=3)
+            assert finished.completed == 3, finished.model_dump()
+            assert await read("select * from business_flow_projection_leaf_rows order by record_key,row_id") == before
+            automatic = await read("select vendor_id from cloud_vendor_master where is_supplemental and is_deleted=0")
+            assert len(automatic) == 1
+            resolved = await read("select distinct recognized_vendor_id from business_vendor_resolution_rows")
+            assert resolved == [{"recognized_vendor_id": automatic[0]["vendor_id"]}]
     finally:
         await repository._pool.close()

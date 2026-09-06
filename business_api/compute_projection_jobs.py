@@ -65,6 +65,7 @@ from .runtime_query_jobs import RuntimeTransferResult, publish_runtime_query
 from .runtime_query_transfers import RUNTIME_TRANSFER_JOB
 from .vendor_supplier_jobs import (
     SUPPLIER_ROLLUP_JOB_TYPE,
+    VENDOR_RECOGNITION_SCHEMA_VERSION,
     VENDOR_RESOLUTION_JOB_TYPE,
     SupplierRollupResult,
     VendorResolutionResult,
@@ -565,7 +566,8 @@ async def ensure_required_projection_bootstrap_jobs(cur: Any) -> tuple[str, ...]
              where resolution.org_id='local'
                and resolution.source_batch_id is not distinct from source.source_batch_id
                and resolution.flow_output_revision=leaf.output_revision
-               and resolution.effective_match_key is not null) as current_vendor_count,
+               and resolution.effective_match_key is not null
+               and resolution.recognition_schema_version=%s) as current_vendor_count,
             (select count(*) from business_supplier_rollup_rows
              where org_id='local') as supplier_row_count,
             (select count(*) from business_project_rollup_rows
@@ -632,6 +634,7 @@ async def ensure_required_projection_bootstrap_jobs(cur: Any) -> tuple[str, ...]
         from coverage
         """,
         (
+            VENDOR_RECOGNITION_SCHEMA_VERSION,
             COST_CODE_FINANCIAL_FACT_SCHEMA_VERSION,
             PROJECT_ANALYSIS_SCHEMA_VERSION,
             list(foundational_types),

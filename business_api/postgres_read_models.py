@@ -621,7 +621,7 @@ class PostgresReadModelProvider:
             """
             select
                 v.vendor_id as vendor_uid,
-                coalesce(nullif(v.vendor_number, ''), v.vendor_id) as vendor_number,
+                coalesce(v.vendor_number, '') as vendor_number,
                 v.vendor_name,
                 v.vendor_name as payee_name,
                 coalesce(v.scope_of_work, '') as scope_of_work,
@@ -631,14 +631,14 @@ class PostgresReadModelProvider:
             left join business_revisions r
               on r.entity_key = 'vendor_master:' || v.vendor_id
             where v.org_id = %s and coalesce(v.is_deleted, 0) = 0
-            order by coalesce(nullif(v.vendor_number, ''), v.vendor_id), v.vendor_name
+            order by v.is_supplemental, v.vendor_number, v.vendor_name, v.vendor_id
             """,
             (self._org_id,),
         )
         return [
             {
                 "vendor_uid": _text(row.get("vendor_uid")),
-                "vendor_number": _text(row.get("vendor_number") or row.get("vendor_uid")),
+                "vendor_number": _text(row.get("vendor_number")),
                 "vendor_name": _text(row.get("vendor_name")),
                 "payee_name": _text(row.get("payee_name") or row.get("vendor_name")),
                 "scope_of_work": _text(row.get("scope_of_work")),

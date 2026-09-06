@@ -423,7 +423,7 @@ def test_vendor_resolution_preserves_user_override_and_recomputes_all_automatic_
         "job_type": "rebuild_vendor_resolution",
         "operation_id": "operation-1",
         "source_key": "speed",
-        "source_batch_id": "batch-1",
+        "source_batch_id": "",  # A master edit recomputes recognition without auto-supplementing.
     }
 
     result = asyncio.run(rebuild_vendor_resolution(cursor, job))

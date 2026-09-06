@@ -114,6 +114,10 @@ async def move_history(repository, request, *, user, operation_id, diagnostics_i
 
             selected_commands = [MutationDryRunRequest.model_validate(command)
                                  for index in indices for command in history.actions[index]["commands"]]
+            if any(command.entity_type == "vendor_master" for command in selected_commands):
+                from .supplier_master import lock_supplier_master
+
+                await lock_supplier_master(cur)
             master_projects = {command.entity_id for command in selected_commands if command.entity_type == "project_master"}
             projects = sorted({project for index in indices for project in history.actions[index]["project_ids"]})
             await lock_accounting_mutation_scopes(cur, selected_commands, user,

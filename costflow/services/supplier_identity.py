@@ -1,0 +1,28 @@
+"""Build one supplier resolver with unambiguous retained spelling aliases."""
+
+from collections import defaultdict
+
+from costflow.project_map import VendorIndex, VendorResolver, _vendor_profile, make_vendor
+
+
+def supplier_spelling_key(name):
+    return _vendor_profile(name)["key"] or str(name).strip().casefold()
+
+
+def supplier_resolver(rows):
+    names = defaultdict(set)
+    aliases = defaultdict(set)
+    vendors = []
+    for row in rows:
+        identity = str(row.get("vendor_id") or "")
+        name = str(row.get("vendor_name") or "").strip()
+        vendors.append(make_vendor(identity, name, vendor_number=row.get("vendor_number") or ""))
+        if name:
+            names[name.casefold()].add(identity)
+        for alias in row.get("recognition_aliases") or ():
+            key = str(alias).strip().casefold()
+            if key:
+                aliases[key].add(identity)
+    unique = {key: next(iter(ids)) for key, ids in aliases.items()
+              if len(ids) == 1 and (not names.get(key) or names[key] == ids)}
+    return VendorResolver(VendorIndex(vendors), aliases=unique)

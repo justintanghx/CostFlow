@@ -32,10 +32,8 @@ from costflow.paths import (
 from costflow.project_map import (
     Project,
     ProjectIndex,
-    VendorIndex,
     VendorResolver,
     make_project,
-    make_vendor,
 )
 from costflow.schema import Record, record_id_for_key, split_multi_token
 from costflow.services.contract_index import ContractIndex, _dedup_ledger_contracts
@@ -1838,7 +1836,7 @@ async def _cost_code_rows(cur: Any) -> list[dict[str, Any]]:
 
 async def _vendor_authority_rows(cur: Any) -> list[dict[str, Any]]:
     await cur.execute(
-        """select vendor_id,vendor_number,vendor_name
+        """select vendor_id,vendor_number,vendor_name,recognition_aliases
         from cloud_vendor_master
         where org_id=%s and coalesce(is_deleted,0)=0
         order by vendor_id""",
@@ -1899,15 +1897,9 @@ async def _contract_authority_rows(cur: Any) -> list[dict[str, Any]]:
 
 
 def _vendor_resolver_from_rows(rows: list[dict[str, Any]]) -> VendorResolver:
-    vendors = [
-        make_vendor(
-            _text(row.get("vendor_id")),
-            _text(row.get("vendor_name")),
-            vendor_number=_text(row.get("vendor_number")),
-        )
-        for row in rows
-    ]
-    return VendorResolver(VendorIndex(vendors))
+    from costflow.services.supplier_identity import supplier_resolver
+
+    return supplier_resolver(rows)
 
 
 def _worker_codes_by_vendor_name(

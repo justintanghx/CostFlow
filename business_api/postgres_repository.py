@@ -1084,6 +1084,10 @@ class PostgresBusinessRepository:
         if existing is not None:
             _assert_idempotent_replay_matches(existing, body, user=user)
             return await self._mutation_response_from_row(cur, existing)
+        if body.entity_type == "vendor_master":
+            from .supplier_master import lock_supplier_master
+
+            await lock_supplier_master(cur)
         from .financial_ledger_accounting import lock_accounting_mutation_scope
 
         await lock_accounting_mutation_scope(cur, body, user)
@@ -2807,15 +2811,25 @@ class PostgresBusinessRepository:
                         for record_key in scoped_record_keys
                     ]
                 }
-                for job_type in impact.compute_jobs if business_changed else ():
-                    job_request_scope = _source_import_job_request_scope(job_type, request_scope)
+                refresh_jobs = impact.compute_jobs if business_changed else ()
+                if not business_changed:
+                    from .supplier_master import supplement_refresh_suppliers
+
+                    supplemented = await supplement_refresh_suppliers(cur, {
+                        "job_id": operation_id, "operation_id": operation_id,
+                        "diagnostics_id": diagnostics_id,
+                    }, source_key=source_key)
+                    if supplemented:
+                        refresh_jobs = ("rebuild_vendor_resolution", "recalculate_supplier_rollups", "recalculate_project_rollups")
+                for job_type in refresh_jobs:
+                    job_request_scope = _source_import_job_request_scope(job_type, request_scope) if business_changed else {}
                     job = QueuedJob(
                         job_id=uuid.uuid4().hex,
                         job_type=job_type,
                         cache_scopes=list(impact.cache_scopes),
                         project_ids=[],
                         source_key=source_key,
-                        source_batch_id=source_batch_id,
+                        source_batch_id=source_batch_id if business_changed else "",
                         request_scope=job_request_scope,
                     )
                     queued_jobs.append(job)
@@ -2910,11 +2924,13 @@ class PostgresBusinessRepository:
 
     async def validate_supplier_import(self, rows):
         """Reject invalid explicit codes before offering an import confirmation."""
+        from .supplier_master import supplier_import_identities
         from .supplier_scope_codes import supplier_import_defaults
 
         async with self._pool.connection() as conn:
             async with conn.cursor() as cur:
                 await supplier_import_defaults(cur, rows)
+                await supplier_import_identities(cur, rows)
 
     async def preview_source_import(
         self,

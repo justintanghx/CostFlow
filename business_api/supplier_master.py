@@ -1,0 +1,138 @@
+"""Shared supplier identity and serialization for master imports and refreshes."""
+
+import hashlib
+import uuid
+from collections import defaultdict
+
+from costflow.services.supplier_identity import supplier_resolver, supplier_spelling_key
+
+SUPPLIER_MASTER_LOCK = 0x4346_564D
+
+
+async def lock_supplier_master(cur):
+    # Take this before row/business-revision guards in every writer.
+    await cur.execute("select pg_advisory_xact_lock(%s)", (SUPPLIER_MASTER_LOCK,))
+
+
+async def supplier_import_identities(cur, rows):
+    """Keep the stable UID when a file uses a display number or a known name."""
+    await cur.execute("select vendor_id,vendor_number,vendor_name,is_deleted,recognition_aliases from cloud_vendor_master "
+                      "where org_id=%s order by vendor_id", ("local",))
+    masters = [dict(row) for row in await cur.fetchall()]
+    by_id = {row["vendor_id"]: row for row in masters}
+    numbers = defaultdict(list)
+    active = [row for row in masters if not row["is_deleted"]]
+    for row in active:
+        if number := str(row.get("vendor_number") or "").strip().casefold():
+            numbers[number].append(row)
+    resolver = supplier_resolver(active)
+    resolved = {}
+    created = {}
+    imported_numbers = {}
+    result = []
+    for number, incoming in enumerate(rows, 1):
+        name = str(incoming.get("vendor_name") or "").strip()
+        source_id = str(incoming.get("vendor_id") or "").strip()
+        display_number = str(incoming.get("vendor_number") or (source_id if source_id not in by_id else "")).strip()
+        matches = numbers.get(display_number.casefold(), []) if display_number else []
+        label = f"supplier_import_row_{incoming.get('source_row', number)}"
+        if len(matches) > 1:
+            raise ValueError(f"{label}: supplier_number_ambiguous")
+        existing = by_id.get(source_id) or (matches[0] if matches else None)
+        if existing is not None and matches and existing["vendor_id"] != matches[0]["vendor_id"]:
+            raise ValueError(f"{label}: supplier_identity_conflict")
+        key = name.casefold()
+        if key not in resolved:
+            resolved[key] = resolver.resolve(name)
+        match = resolved[key]
+        if existing is None:
+            if match.state == "ambiguous":
+                raise ValueError(f"{label}: supplier_name_ambiguous: {name}")
+            existing = by_id.get(match.vendor_id) if match.state == "confirmed" else None
+        elif match.state == "confirmed" and match.method == "exact_name" and match.vendor_id != existing["vendor_id"]:
+            raise ValueError(f"{label}: supplier_name_belongs_to_another_identity")
+        if existing is not None:
+            identity = existing["vendor_id"]
+            display_number = display_number or str(existing.get("vendor_number") or "")
+            if not source_id and not incoming.get("vendor_number") and match.method != "exact_name":
+                name = existing["vendor_name"]  # A scope-only alias does not rename the standard supplier.
+        else:
+            identity = created.setdefault(key, f"supplier-{uuid.uuid4().hex}")
+        if display_number:
+            prior = imported_numbers.setdefault(display_number.casefold(), identity)
+            if prior != identity:
+                raise ValueError(f"{label}: supplier_number_ambiguous")
+        result.append((identity, display_number, name))
+    return result
+
+
+async def supplement_refresh_suppliers(cur, job, *, source_key=""):
+    """Supplement active Flow payees on a refresh/upgrade, not on a page read."""
+    from psycopg.types.json import Jsonb
+
+    await lock_supplier_master(cur)
+    await cur.execute("select vendor_id,vendor_number,vendor_name,recognition_aliases from cloud_vendor_master "
+                      "where org_id=%s and coalesce(is_deleted,0)=0 order by vendor_id", ("local",))
+    masters = [dict(row) for row in await cur.fetchall()]
+    resolver = supplier_resolver(masters)
+    exact_names = {str(row["vendor_name"]).strip().casefold() for row in masters}
+    await cur.execute(
+        """select distinct btrim(source.payee) as name from source_transactions source
+        join business_flow_projection_leaf_rows leaf on leaf.source_key=source.source_key
+          and leaf.record_key=source.record_key and leaf.is_leaf=true
+        where leaf.org_id=%s and coalesce(source.is_deleted,0)=0 and nullif(btrim(source.payee),'') is not null
+          and (%s='' or source.source_key=%s)
+          and not exists(select 1 from cell_state manual where manual.org_id=leaf.org_id
+            and manual.record_id=leaf.record_id and manual."column" in ('recognized_vendor_id','recognized_vendor_name')
+            and coalesce(manual.is_user_modified,0)=1 and coalesce(manual.is_deleted,0)=0)
+        order by name""", ("local", source_key, source_key),
+    )
+    groups = defaultdict(list)
+    for row in await cur.fetchall():
+        name = row["name"]
+        if name.casefold() in exact_names or resolver.resolve(name).state == "confirmed":
+            continue
+        groups[supplier_spelling_key(name)].append(name)
+    changed = []
+    for key, names in groups.items():
+        identity = "supplier-auto-" + hashlib.sha256(key.encode("utf-8")).hexdigest()[:32]
+        await cur.execute(
+            """insert into cloud_vendor_master(org_id,vendor_id,vendor_number,vendor_name,
+            recognition_aliases,is_supplemental,source,raw_json,created_at,updated_at,revision,is_deleted)
+            values('local',%s,'',%s,%s,true,'auto_supplier',%s,now(),now(),1,0)
+            on conflict(org_id,vendor_id) do update set is_deleted=0,deleted_at=null,
+            updated_at=now(),revision=cloud_vendor_master.revision+1
+            where cloud_vendor_master.is_supplemental and coalesce(cloud_vendor_master.is_deleted,0)<>0
+            returning vendor_id,vendor_name,revision""",
+            (identity, names[0], Jsonb(names), Jsonb({"source_payee_names": names})),
+        )
+        row = await cur.fetchone()
+        if row is None:
+            continue
+        revision = int(row["revision"])
+        await cur.execute(
+            """insert into business_revisions(entity_key,revision,entity_type,entity_id,revision_scope,updated_at)
+            values(%s,%s,'vendor_master',%s,'row',now()) on conflict(entity_key) do update set
+            revision=excluded.revision,updated_at=excluded.updated_at""", (f"vendor_master:{identity}", revision, identity),
+        )
+        audit_key = f"supplier-refresh:{job['job_id']}:{identity}"
+        await cur.execute(
+            """insert into business_mutations(audit_id,operation_id,diagnostics_id,user_id,entity_key,
+            client_mutation_id,actor_session_id,idempotency_key,operation,entity_type,entity_id,
+            base_revision,revision,guard_revisions,payload,impact,authoritative_result,expected_revision,revision_scope,field_key)
+            values(%s,%s,%s,'system:supplier-refresh',%s,%s,'',%s,'refresh','vendor_master',%s,
+            %s,%s,'{}'::jsonb,%s,'{}'::jsonb,%s,%s,'row','is_supplemental')""",
+            (uuid.uuid4().hex, str(job.get("operation_id") or ""), str(job.get("diagnostics_id") or ""),
+             f"vendor_master:{identity}", audit_key, audit_key, identity, revision - 1, revision,
+             Jsonb({"job_id": job["job_id"], "source_payee_names": names, "action": "created" if revision == 1 else "restored"}),
+             Jsonb(dict(row)), revision - 1),
+        )
+        changed.append(identity)
+    if changed:
+        # Only matching raw names need recomputation; source/flow amounts stay intact.
+        await cur.execute(
+            """update business_vendor_resolution_rows set recognition_schema_version=''
+            where org_id=%s and raw_payee=any(%s)""",
+            ("local", [name for names in groups.values() for name in names]),
+        )
+    return changed

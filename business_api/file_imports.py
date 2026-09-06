@@ -1123,17 +1123,15 @@ async def _apply_vendor_master(cur: Any, rows: list[dict[str, Any]]) -> int:
     # partially import and later leak e.g. ``VEN-0681`` into recognition cells.
     if any(not _text(row.get("vendor_name")) for row in rows):
         raise ValueError("vendor_name_required")
+    from .supplier_master import lock_supplier_master, supplier_import_identities
     from .supplier_scope_codes import supplier_import_defaults
 
+    await lock_supplier_master(cur)
     defaults = await supplier_import_defaults(cur, rows)
+    identities = await supplier_import_identities(cur, rows)
     count = 0
     now = _now()
-    for row, (codes, manual) in zip(rows, defaults, strict=True):
-        name = _text(row.get("vendor_name"))
-        vendor_id = _text(row.get("vendor_id")) or _normalized_id(name)
-        if not vendor_id:
-            continue
-        number = _text(row.get("vendor_number") or row.get("vendor_id") or vendor_id)
+    for row, (codes, manual), (vendor_id, number, name) in zip(rows, defaults, identities, strict=True):
         await cur.execute(
             """
             insert into cloud_vendor_master(
@@ -1144,6 +1142,12 @@ async def _apply_vendor_master(cur: Any, rows: list[dict[str, Any]]) -> int:
             values (%s, %s, %s, %s, %s, %s, %s, %s, %s, 'file_import', %s, %s, 1, 0, null)
             on conflict(org_id, vendor_id) do update set
                 vendor_number = excluded.vendor_number,
+                recognition_aliases = case when cloud_vendor_master.vendor_name<>excluded.vendor_name
+                    and cloud_vendor_master.vendor_name<>''
+                    and not cloud_vendor_master.recognition_aliases ? cloud_vendor_master.vendor_name
+                    then cloud_vendor_master.recognition_aliases || jsonb_build_array(cloud_vendor_master.vendor_name)
+                    else cloud_vendor_master.recognition_aliases end,
+                is_supplemental = false,
                 vendor_name = excluded.vendor_name,
                 normalized_vendor_name = excluded.normalized_vendor_name,
                 scope_of_work = coalesce(nullif(excluded.scope_of_work, ''), cloud_vendor_master.scope_of_work),
@@ -1157,6 +1161,7 @@ async def _apply_vendor_master(cur: Any, rows: list[dict[str, Any]]) -> int:
                 revision = cloud_vendor_master.revision + 1,
                 is_deleted = 0,
                 deleted_at = null
+            returning revision
             """,
             (
                 ORG_ID,
@@ -1171,6 +1176,14 @@ async def _apply_vendor_master(cur: Any, rows: list[dict[str, Any]]) -> int:
                 now,
                 now,
             ),
+        )
+        revision_row = await cur.fetchone()
+        await cur.execute(
+            """insert into business_revisions(entity_key,revision,entity_type,entity_id,revision_scope,updated_at)
+            values(%s,%s,'vendor_master',%s,'row',now()) on conflict(entity_key) do update set
+            revision=excluded.revision,entity_type=excluded.entity_type,entity_id=excluded.entity_id,
+            revision_scope=excluded.revision_scope,updated_at=excluded.updated_at""",
+            (f"vendor_master:{vendor_id}", int(revision_row["revision"]), vendor_id),
         )
         count += 1
     return count

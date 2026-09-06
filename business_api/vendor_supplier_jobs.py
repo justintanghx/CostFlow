@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
-from costflow.project_map import VendorIndex, VendorResolver, make_vendor
+from costflow.project_map import VendorResolver
 from costflow.schema import record_id_for_key
 
 from .canonical_cost_facts import canonical_flow_cost_facts_cte
@@ -17,6 +17,7 @@ from .job_control import checkpoint_job
 ORG_ID = "local"
 VENDOR_RESOLUTION_JOB_TYPE = "rebuild_vendor_resolution"
 VENDOR_RESOLUTION_KEY = "vendor_resolution"
+VENDOR_RECOGNITION_SCHEMA_VERSION = "vendor_names.v2"
 SUPPLIER_ROLLUP_JOB_TYPE = "recalculate_supplier_rollups"
 SUPPLIER_ROLLUP_KEY = "supplier_rollup"
 
@@ -198,6 +199,20 @@ async def rebuild_vendor_resolution(
         )
 
     required_flow_revision = 0
+    scope = job.get("request_scope") or {}
+    recognition_upgrade = False
+    if scope.get("bootstrap"):
+        await cur.execute("""select exists(select 1 from business_flow_projection_leaf_rows leaf
+            left join business_vendor_resolution_rows resolution on resolution.org_id=leaf.org_id
+              and resolution.source_key=leaf.source_key and resolution.record_key=leaf.record_key
+            where leaf.org_id=%s and leaf.is_leaf
+              and resolution.recognition_schema_version is distinct from %s) as needed""",
+                          (ORG_ID, VENDOR_RECOGNITION_SCHEMA_VERSION))
+        recognition_upgrade = bool((await cur.fetchone() or {}).get("needed"))
+    if source_batch_id or recognition_upgrade:
+        from .supplier_master import supplement_refresh_suppliers
+
+        await supplement_refresh_suppliers(cur, job, source_key=source_key)
     if source_records is not None:
         await cur.execute(
             """
@@ -293,8 +308,9 @@ async def rebuild_vendor_resolution(
                or resolution.source_batch_id is distinct from active.source_batch_id
                or resolution.flow_output_revision is distinct from active.flow_output_revision
                or resolution.effective_match_key is null
+               or resolution.recognition_schema_version is distinct from %s
             order by active.source_key,active.record_key""",
-            (ORG_ID,),
+            (ORG_ID, VENDOR_RECOGNITION_SCHEMA_VERSION),
         )
         source_records = tuple(
             (_text(row.get("source_key")), _text(row.get("record_key")))
@@ -349,18 +365,9 @@ async def rebuild_vendor_resolution(
     await refresh_automatic_supplier_codes(cur)
     masters = await _active_vendor_masters(cur)
     master_by_id = {_text(row.get("vendor_id")): row for row in masters}
-    resolver = VendorResolver(
-        VendorIndex(
-            [
-                make_vendor(
-                    _text(row.get("vendor_id")),
-                    _text(row.get("vendor_name")),
-                    vendor_number=_text(row.get("vendor_number")),
-                )
-                for row in masters
-            ]
-        )
-    )
+    from costflow.services.supplier_identity import supplier_resolver
+
+    resolver = supplier_resolver(masters)
     source_rows = await _projected_source_rows(
         cur,
         source_key=source_key,
@@ -785,7 +792,7 @@ async def _active_vendor_masters(cur: Any) -> list[dict[str, Any]]:
         """
         select vendor_id,coalesce(vendor_number,'') as vendor_number,
                coalesce(vendor_name,'') as vendor_name,
-               coalesce(scope_of_work,'') as scope_of_work
+               coalesce(scope_of_work,'') as scope_of_work,recognition_aliases,is_supplemental
         from cloud_vendor_master
         where org_id=%s and coalesce(is_deleted,0)=0
         order by vendor_id
@@ -1049,8 +1056,8 @@ async def _insert_vendor_resolution_row(
           recognized_vendor_id,vendor_number,recognized_vendor_name,
           recognized_vendor_state,recognized_vendor_method,recognized_vendor_score,
           is_user_override,source_batch_id,flow_output_revision,output_revision,
-          effective_match_key,created_at,updated_at
-        ) values(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,now(),now())
+          effective_match_key,recognition_schema_version,created_at,updated_at
+        ) values(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,now(),now())
         """,
         (
             ORG_ID,
@@ -1069,6 +1076,7 @@ async def _insert_vendor_resolution_row(
             row.flow_output_revision,
             output_revision,
             _effective_vendor_match_key(row.vendor_name, row.raw_payee),
+            VENDOR_RECOGNITION_SCHEMA_VERSION,
         ),
     )
 

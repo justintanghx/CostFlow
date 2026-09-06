@@ -2985,6 +2985,7 @@ def _load_supplier_rows(
                  vendor.vendor_id,vendor.vendor_number,vendor.vendor_name,
                  vendor.scope_of_work as vendor_scope_of_work,
                  vendor.scope_cost_codes as vendor_scope_cost_codes,
+                 vendor.is_supplemental,
                  true as is_master,false as is_unmatched,
                  0::bigint as flow_count,0::numeric as split_amount
           from cloud_vendor_master vendor
@@ -3023,6 +3024,7 @@ def _load_supplier_rows(
                                     nullif(fact.payee,''),'') end as vendor_name,
                  coalesce(master.scope_of_work,'') as vendor_scope_of_work,
                  coalesce(master.scope_cost_codes,'') as vendor_scope_cost_codes,
+                 coalesce(master.is_supplemental,false) as is_supplemental,
                  master.vendor_id is not null as is_master,
                  master.vendor_id is null as is_unmatched,
                  fact.split_amount::numeric as split_amount
@@ -3047,6 +3049,7 @@ def _load_supplier_rows(
                  max(vendor_name) as vendor_name,
                  max(vendor_scope_of_work) as vendor_scope_of_work,
                  max(vendor_scope_cost_codes) as vendor_scope_cost_codes,
+                 bool_or(is_supplemental) as is_supplemental,
                  bool_or(is_master) as is_master,
                  bool_or(is_unmatched) as is_unmatched,
                  count(*) as flow_count,sum(split_amount) as split_amount
@@ -3055,7 +3058,8 @@ def _load_supplier_rows(
         ), scoped as (
           {scoped_rows_sql}
         ), grouped as (
-          select case when bool_or(is_unmatched) then '1:' || lower(max(vendor_name))
+          select case when bool_or(is_unmatched) then '2:' || lower(max(vendor_name))
+                      when bool_or(is_supplemental) then '1:' || lower(max(vendor_name)) || ':' || max(vendor_id)
                       else '0:' || lower(max(vendor_name)) || ':' || max(vendor_id)
                  end as sort_key,
                  group_key,
