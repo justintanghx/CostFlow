@@ -47,11 +47,18 @@ entry; that entry and its exact-coverage checks have since passed focused tests.
 The authority-terminal rerun passed 41 former failures; the final ambient-locale
 failure was fixed by selecting and restoring the test language explicitly.
 
+Standards review passed. Spec review found that historical input isolation also
+removed the current About/version wiring check. The replacement exercises the
+shipping About method and reads its QTextBrowser using both the actual package
+version and a changed sentinel version; hardcoding an old version fails. Only
+the modal wait is substituted. Both cases passed in 1.54 s.
+
 The shipping local-authority guard now precedes clearing a previous edit error,
 as required by the retained entry check. Architecture and changelog text describe
 the candidate's compressed reads, own-user history, local downloads, ledger and
-retirement contracts. Generated docs and the retained final gate are still
-pending; these focused results are not a release or installed-client claim.
+retirement contracts. The final package shape has now regenerated Development
+section 8 and Symbols once. The retained final gate is still pending; these
+focused results are not a release or installed-client claim.
 
 ### Financial ledger file-to-accounting desktop terminal
 

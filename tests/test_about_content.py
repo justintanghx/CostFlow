@@ -1,4 +1,4 @@
-"""「软件信息」中英内容(costflow.about_content)单测 —— 纯函数, 无 Qt 依赖。"""
+"""「软件信息」中英内容及实际弹窗的软件版本接线。"""
 
 import pytest
 
@@ -55,3 +55,31 @@ def test_html_escapes_ampersand():
     # APP_NAME/内容里若含 & 必须转义, 不破坏 HTML。
     html = ac.about_html(False)
     assert "&amp;" in html or "&" not in ac.APP_NAME
+
+
+@pytest.mark.ui
+@pytest.mark.parametrize("version", [None, "99.7.3-about-probe"])
+def test_shipping_about_reads_the_current_package_version(qapp, monkeypatch, version):
+    from PyQt6.QtWidgets import QDialog, QTextBrowser, QWidget
+
+    import costflow
+    from costflow.app.main_window import MainWindow
+
+    if version is not None:
+        monkeypatch.setattr(costflow, "__version__", version)
+    displayed = []
+
+    def inspect_dialog(dialog):
+        displayed.append(dialog.findChild(QTextBrowser).toPlainText())
+        return QDialog.DialogCode.Accepted
+
+    monkeypatch.setattr(QDialog, "exec", inspect_dialog)
+    parent = QWidget()
+    try:
+        MainWindow.show_about(parent)
+        assert len(displayed) == 1
+        assert costflow.__version__ in displayed[0]
+    finally:
+        parent.close()
+        parent.deleteLater()
+        qapp.processEvents()
