@@ -35,16 +35,27 @@ def prepare_budget_inputs(row):
 
     from .change_events import canonical_content_hash
 
-    for column in JSON_INPUTS.values():
+    encodings = {}
+    for key, column in JSON_INPUTS.items():
         value = row.get(column)
-        if isinstance(value, str):
-            value = json.loads(value or "{}")
-        row[column] = value if value is not None else {}
-        row[column + "_hash"] = canonical_content_hash(row[column])
+        encoding = {"kind": "json"}
+        if value is None:
+            encoding = {"kind": "sql_null"}
+        elif isinstance(value, str):
+            if not value.strip():
+                encoding = {"kind": "blank_text", "value": value}
+                value = None
+            else:
+                value = json.loads(value)
+        row[column] = value
+        encodings[key] = encoding
+        row[column + "_hash"] = canonical_content_hash({"value": value, "encoding": encoding})
+    row["budget_json_encoding"] = encodings
 
 
 def budget_values(row):
-    return {**{key: row.get(key) for key in SCALAR_INPUTS}, **{key: row[column] for key, column in JSON_INPUTS.items()}}
+    return {**{key: row.get(key) for key in SCALAR_INPUTS}, **{key: row[column] for key, column in JSON_INPUTS.items()},
+            "json_encoding": row["budget_json_encoding"]}
 
 
 def budget_history_command(body, effects):
@@ -56,6 +67,8 @@ def budget_history_command(body, effects):
 
 
 async def apply_budget_update_inverse(cur, body, user, effects, *, side):
+    from psycopg import sql
+
     from .budget_input_delta import restore_budget_inputs
     from .postgres_mutations import apply_typed_mutation
 
@@ -64,8 +77,28 @@ async def apply_budget_update_inverse(cur, body, user, effects, *, side):
                       (user.org_id, keys["project_id"], keys["version_id"]))
     row = dict(await cur.fetchone())
     prepare_budget_inputs(row)
-    desired = restore_budget_inputs(budget_values(row), effects[0]["budget_delta"], side=side)
-    await apply_typed_mutation(cur, body.model_copy(update={"payload": {"project_id": keys["project_id"], **desired}}), user)
+    changes = effects[0]["budget_delta"]
+    desired = restore_budget_inputs(budget_values(row), changes, side=side)
+    changed_keys = {change["path"][0] if change["path"][0] != "json_encoding" else change["path"][1] for change in changes}
+    values = {key: desired[key] for key in changed_keys}
+    await apply_typed_mutation(cur, body.model_copy(update={"payload": {"project_id": keys["project_id"], **values}}), user)
+    # Typed saves apply editor defaults. Restore only the changed nullable
+    # inputs whose original representation differs from those defaults.
+    exact = {key: value for key, value in values.items() if key in SCALAR_INPUTS and value is None}
+    for key in changed_keys & JSON_INPUTS.keys():
+        encoding = desired["json_encoding"][key]
+        if encoding["kind"] == "blank_text":
+            exact[JSON_INPUTS[key]] = encoding["value"]
+        elif encoding["kind"] == "sql_null":
+            exact[JSON_INPUTS[key]] = None
+        elif desired[key] is None:
+            exact[JSON_INPUTS[key]] = "null"
+    if exact:
+        assignments = sql.SQL(",").join(sql.SQL("{}=%s").format(sql.Identifier(key)) for key in exact)
+        differing = sql.SQL(" or ").join(sql.SQL("{} is distinct from %s").format(sql.Identifier(key)) for key in exact)
+        await cur.execute(sql.SQL("update cloud_project_budget_versions set {},revision=revision+1,updated_at=now() "
+                                  "where org_id=%s and project_id=%s and version_id=%s and ({})").format(assignments, differing),
+                          (*exact.values(), user.org_id, keys["project_id"], keys["version_id"], *exact.values()))
 
 
 async def budget_tab_guard(cur, target, user):

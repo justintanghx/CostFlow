@@ -170,3 +170,76 @@ async def _net_zero_budget(dsn, tab_batch):
     assert not (await _state(repository, "cloud_project_budget_tabs"))[0]["is_deleted"]
     assert (await _state(repository, "cloud_project_budget_versions"))[0]["snapshot_json"] == original["snapshot_json"]
     await repository._pool.close()
+
+
+@pytest.mark.parametrize("change_empty_inputs", [False, True])
+def test_budget_history_preserves_legacy_null_blank_and_json_null(postgres_dsn, change_empty_inputs):
+    _run_async(_nullable_budget(postgres_dsn, change_empty_inputs))
+
+
+async def _nullable_budget(dsn, change_empty_inputs):
+    repository = PostgresBusinessRepository(dsn)
+    user = UserContext(user_id="alice", role="super_admin", project_ids=["project-1"])
+    await _seed_budget(repository, user)
+    async with repository._pool.connection() as conn:
+        async with conn.cursor() as cur:
+            await cur.execute("update cloud_project_budget_versions set header_row_number=null,recognized_json=null,"
+                              "column_label_map_json='  ',snapshot_json='null',revision=revision+1")
+            await cur.execute("update business_revisions set revision=revision+1 where entity_key='project_budget_version:project-1'")
+    before = (await _state(repository, "cloud_project_budget_versions"))[0]
+    await _save(repository, user, payload=_edited(4500) if change_empty_inputs else {"budget_amount": 4500})
+    after = (await _state(repository, "cloud_project_budget_versions"))[0]
+    fields = ("budget_amount", "header_row_number", "recognized_json", "column_label_map_json", "snapshot_json", "raw_json")
+    for _ in range(2):
+        history = await repository.edit_history(user=user)
+        await _move(repository, user, direction="undo", target=history["undo"][0]["action_id"], revision=history["revision"])
+        current = (await _state(repository, "cloud_project_budget_versions"))[0]
+        assert {key: current[key] for key in fields} == {key: before[key] for key in fields}
+        history = await repository.edit_history(user=user)
+        await _move(repository, user, direction="redo", target=history["redo"][0]["action_id"], revision=history["revision"])
+        current = (await _state(repository, "cloud_project_budget_versions"))[0]
+        assert {key: current[key] for key in fields} == {key: after[key] for key in fields}
+    await repository._pool.close()
+
+
+def test_budget_delta_capacity_stops_before_scanning_remaining_changes(monkeypatch):
+    from business_api import budget_input_delta as delta
+
+    monkeypatch.setattr(delta, "MAX_BUDGET_DELTA_EDITS", 2)
+    encoded = []
+    encoder = json.JSONEncoder.iterencode
+
+    def measured(self, value, *args, **kwargs):
+        encoded.append(value)
+        return encoder(self, value, *args, **kwargs)
+
+    monkeypatch.setattr(json.JSONEncoder, "iterencode", measured)
+    with pytest.raises(MutationRejected, match="changed-cell count"):
+        delta.budget_input_delta({str(index): index for index in range(75_000)}, {})
+    assert len(encoded) == 2
+    monkeypatch.setattr(delta, "MAX_BUDGET_DELTA_BYTES", 128)
+    with pytest.raises(MutationRejected, match="history change size"):
+        delta.budget_input_delta(["first"], ["first", "large inserted row" * 1000])
+
+
+def test_budget_capacity_rejection_rolls_back_inputs_and_keeps_redo(postgres_dsn, monkeypatch):
+    _run_async(_capacity_budget(postgres_dsn, monkeypatch))
+
+
+async def _capacity_budget(dsn, monkeypatch):
+    from business_api import budget_input_delta as delta
+
+    repository = PostgresBusinessRepository(dsn)
+    user = UserContext(user_id="alice", role="super_admin", project_ids=["project-1"])
+    await _seed_budget(repository, user)
+    await _save(repository, user, payload={"budget_amount": 4500})
+    history = await repository.edit_history(user=user)
+    await _move(repository, user, direction="undo", target=history["undo"][0]["action_id"], revision=history["revision"])
+    history = await repository.edit_history(user=user)
+    before = await _state(repository, "cloud_project_budget_versions")
+    monkeypatch.setattr(delta, "MAX_BUDGET_DELTA_EDITS", 2)
+    with pytest.raises(MutationRejected, match="changed-cell count"):
+        await _save(repository, user, payload=_edited(6000))
+    assert await repository.edit_history(user=user) == history
+    assert await _state(repository, "cloud_project_budget_versions") == before
+    await repository._pool.close()

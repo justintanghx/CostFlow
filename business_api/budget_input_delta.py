@@ -16,6 +16,36 @@ def _same(left, right):
 
 def budget_input_delta(before, after):
     changes = []
+    encoded_size = 2
+
+    def check_count():
+        if len(changes) >= MAX_BUDGET_DELTA_EDITS:
+            raise MutationRejected(409, "edit_history_capacity", "this budget edit exceeds the supported changed-cell count")
+
+    def check_size(size):
+        if size > MAX_BUDGET_DELTA_BYTES:
+            raise MutationRejected(409, "edit_history_capacity", "this budget edit exceeds the supported history change size")
+
+    def measured_size(value, used):
+        for chunk in json.JSONEncoder(ensure_ascii=False, separators=(",", ":")).iterencode(value):
+            used += len(chunk.encode("utf-8"))
+            check_size(used)
+        return used
+
+    def add(change):
+        nonlocal encoded_size
+        check_count()
+        encoded_size = measured_size(change, encoded_size + bool(changes))
+        changes.append(change)
+
+    def splice(path, start, old, first, end, new, last, limit):
+        # Count and measure referenced rows before allocating either slice.
+        check_count()
+        used = measured_size({"path": path, "splice": start, "before": [], "after": []}, encoded_size + bool(changes))
+        for values, begin, stop in ((old, first, end), (new, last, limit)):
+            for index in range(begin, stop):
+                used = measured_size(values[index], used + (index > begin))
+        add({"path": path, "splice": start, "before": old[first:end], "after": new[last:limit]})
 
     def visit(old, new, path):
         if type(old) is dict and type(new) is dict:
@@ -23,7 +53,7 @@ def budget_input_delta(before, after):
                 if key in old and key in new:
                     visit(old[key], new[key], [*path, key])
                 else:
-                    changes.append({"path": [*path, key], "before": {"present": key in old, "value": old.get(key)},
+                    add({"path": [*path, key], "before": {"present": key in old, "value": old.get(key)},
                                     "after": {"present": key in new, "value": new.get(key)}})
         elif type(old) is list and type(new) is list:
             if len(old) == len(new):
@@ -55,27 +85,22 @@ def budget_input_delta(before, after):
                     insert_end = next_position(positions[1], tokens[0][first], last + 1)
                     delete_end = next_position(positions[0], tokens[1][last], first + 1)
                     if insert_end is not None and (delete_end is None or insert_end - last <= delete_end - first):
-                        changes.append({"path": path, "splice": last, "before": [], "after": new[last:insert_end]})
+                        splice(path, last, old, first, first, new, last, insert_end)
                         last = insert_end
                     elif delete_end is not None:
-                        changes.append({"path": path, "splice": last, "before": old[first:delete_end], "after": []})
+                        splice(path, last, old, first, delete_end, new, last, last)
                         first = delete_end
                     else:
                         visit(old[first], new[last], [*path, last])
                         first += 1
                         last += 1
                 if first < len(old) or last < len(new):
-                    changes.append({"path": path, "splice": last, "before": old[first:], "after": new[last:]})
+                    splice(path, last, old, first, len(old), new, last, len(new))
         elif not _same(old, new):
-            changes.append({"path": path, "before": {"present": True, "value": old},
+            add({"path": path, "before": {"present": True, "value": old},
                             "after": {"present": True, "value": new}})
-        if len(changes) > MAX_BUDGET_DELTA_EDITS:
-            raise MutationRejected(409, "edit_history_capacity", "this budget edit exceeds the supported changed-cell count")
 
     visit(before, after, [])
-    encoded = json.dumps(changes, ensure_ascii=False, separators=(",", ":"))
-    if len(encoded.encode("utf-8")) > MAX_BUDGET_DELTA_BYTES:
-        raise MutationRejected(409, "edit_history_capacity", "this budget edit exceeds the supported history change size")
     return changes
 
 

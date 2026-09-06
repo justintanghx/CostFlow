@@ -44,6 +44,15 @@ menu-description and two net-zero batch paths (three PostgreSQL checks,
 14.89 s). Current-version selection and structural split history, native UI
 acceptance, final documentation regeneration and final gate remain open.
 
+Independent review found two budget follow-ups: restoring all inputs could
+normalize unrelated legacy NULL/blank values, and capacity was checked too late
+for many removed dictionary keys. Inverses now write only changed inputs and
+retain SQL NULL, blank text and JSON null distinctly, including nullable header
+rows. Delta size/count checks run before each append and before splice slices
+are allocated. Five checks passed (18.08 s): both unchanged/changed legacy-empty
+input histories, early capacity stop, atomic capacity refusal preserving redo,
+and the retained cell/tab cycle. Ruff passed.
+
 ### Project child flag in personal edit history
 
 The existing project child-flag edit now participates in the same ten-step
