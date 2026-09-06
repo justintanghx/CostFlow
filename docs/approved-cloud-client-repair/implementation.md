@@ -81,6 +81,12 @@ refresh remain visibly pending until the affected costs are actually rebuilt.
 The copied raw hashes stay unchanged, repaired hashes change, and failed-job
 audit state remains intact.
 
+The complementary recovery case distinguishes foreign scoped master jobs: a
+candidate rebuild may acknowledge their dropdown dependency while retaining
+the old coverage for this project's financial work (including global jobs).
+Four PostgreSQL/API cases passed together (26.45 s), covering both false-ready
+prevention and successful recovery after dead/cancelled foreign master work.
+
 ### Commit-ordered multi-user notification delivery
 
 Real PostgreSQL reproduced the remaining global sequence race: one transaction

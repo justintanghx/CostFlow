@@ -41,6 +41,14 @@ async def publish_project_runtime(cur, *, org_id, project_id, revision, previous
         # Copying prior financial rows only advances candidates. It cannot
         # claim to have repaired a newer failed cost/budget publication.
         failed_jobs = list(included_terminal_jobs)
+        # A scoped master edit in another project only invalidates this
+        # project's shared dropdowns. Those have actually been rebuilt here.
+        await cur.execute("select job_id from business_compute_jobs job where job_type='recalculate_project_rollups' "
+                          "and status in ('dead','cancelled') and project_ids<>'[]'::jsonb and not (project_ids ? %s) "
+                          "and exists(select 1 from business_mutations mutation where mutation.audit_id=job.audit_id "
+                          "and mutation.entity_type in ('project_master','vendor_master','cost_code_dict')) "
+                          "order by job_id limit 10001", (project_id,))
+        failed_jobs = sorted(set(failed_jobs) | {str(row["job_id"]) for row in await cur.fetchall()})
     if len(failed_jobs) > 10000:
         raise ReadModelUnavailable("project publication has too many unresolved failed jobs")
 

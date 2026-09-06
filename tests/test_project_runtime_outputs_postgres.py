@@ -80,6 +80,43 @@ async def _candidate_failed_cost(dsn, terminal):
     await repository._pool.close()
 
 
+@pytest.mark.parametrize("terminal", ["dead", "cancelled"])
+def test_candidate_copy_recovers_a_failed_foreign_master_publication(postgres_dsn, terminal):
+    _run_async(_candidate_failed_master(postgres_dsn, terminal))
+
+
+async def _candidate_failed_master(dsn, terminal):
+    from business_api.models import UserContext
+    from tests.test_master_edit_history_postgres import _commit
+
+    repository = PostgresBusinessRepository(dsn)
+    await _seed(repository)
+    async with repository._pool.connection() as conn:
+        async with conn.cursor() as cur:
+            await cur.execute("insert into cloud_project_master(org_id,project_id,project_name) values('local','project-2','Other old')")
+            await rebuild_project_analysis(cur, {"job_id": uuid.uuid4().hex, "project_ids": []})
+            await cur.execute("select manifest->'views' as views from business_project_analysis_heads where project_id='project-1'")
+            before = (await cur.fetchone())["views"]
+    result = await _commit(repository, UserContext(user_id="editor", role="super_admin"), "project_master", "project-2",
+                           payload={"field_key": "project_info_project_name", "new_value": "Other new"})
+    run = await repository.run_queued_compute_jobs(max_jobs=3)
+    assert len(run.items) == 3 and all(item.status == "succeeded" for item in run.items), run
+    failed_id = next(job.job_id for job in result.queued_jobs if job.job_type == "recalculate_project_rollups")
+    async with repository._pool.connection() as conn:
+        async with conn.cursor() as cur:
+            await cur.execute("update business_compute_jobs set status=%s where job_id=%s", (terminal, failed_id))
+    await asyncio.to_thread(_api, dsn, pending=True)
+    async with repository._pool.connection() as conn:
+        async with conn.cursor() as cur:
+            await rebuild_project_analysis(cur, {"job_id": uuid.uuid4().hex, "project_ids": ["project-2"]})
+            await cur.execute("select manifest->'views' as views from business_project_analysis_heads where project_id='project-1'")
+            assert (await cur.fetchone())["views"] == before
+            await cur.execute("select status from business_compute_jobs where job_id=%s", (failed_id,))
+            assert (await cur.fetchone())["status"] == terminal
+    await asyncio.to_thread(_api, dsn, expected_projects={"Other new", "Published project"})
+    await repository._pool.close()
+
+
 async def _candidate_change(dsn, monkeypatch, operation):
     from business_api import analysis_projections
     from business_api.models import UserContext
