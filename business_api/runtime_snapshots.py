@@ -875,7 +875,7 @@ def _field_mutations(
             column: _descriptor(
                 entity_type="off_process_cost",
                 entity_id=entity_id,
-                field_key=field,
+                field_key=column,
                 expected_revision=row_revision,
                 payload={"row_id": entity_id, "project_id": project_id, "field_key": field},
             )
@@ -891,7 +891,7 @@ def _field_mutations(
                 return {
                     column: _descriptor(
                         entity_type="off_process_cost", entity_id=cost_id,
-                        field_key=field, expected_revision=row_revision,
+                        field_key=column, expected_revision=row_revision,
                         payload={"row_id": cost_id, "project_id": project_id, "field_key": field},
                     )
                     for column, field in {

@@ -1698,6 +1698,7 @@ def _cost_code_source_values(flow: Mapping[str, Any]) -> dict[str, Any]:
         "flow_status": _text(flow.get("flow_status")),
         "vendor_name": _text(flow.get("vendor_name")),
         "recognized_vendor_name": _text(flow.get("vendor_name")),
+        "vendor_id": _text(flow.get("vendor_id")),
         "flow_reason": _text(flow.get("flow_reason")),
         "flow_details": _text(flow.get("flow_details")),
         "flow_project": source_flow_project,

@@ -9,6 +9,11 @@ from __future__ import annotations
 
 # 视角名(常用视角栏 + 视角切换)。key 用既有 action_id 同名后缀, 便于查找。
 VIEW_NAMES: dict[str, dict[str, str]] = {
+    "grid.paste_codes.title": {"zh": "粘贴科目代码", "en": "Paste cost codes"},
+    "grid.paste_codes.range_invalid": {
+        "zh": "请粘贴单列科目代码。当前起点之后必须有足够的可见、可编辑行；本次未提交任何修改。",
+        "en": "Paste one column of cost codes into enough visible, editable rows after the selected cell. No changes were submitted.",
+    },
     "view.data": {"zh": "数据", "en": "Data"},
     "view.cost_summary": {"zh": "成本汇总", "en": "Cost Summary"},
     "view.project_info": {"zh": "项目信息", "en": "Project Info"},
@@ -5387,6 +5392,33 @@ FINANCIAL_LEDGER_STRINGS = {
 }
 
 
+SUPPLIER_RECODE_STRINGS = {
+    "supplier_recode.title": {"zh": "按供应商专业识别科目代码", "en": "Assign cost codes by supplier scope"},
+    "supplier_recode.capacity": {"zh": "当前选择涉及 {count} 行，超过现有单次编辑上限2000行。请减少勾选范围；本次尚未提交。", "en": "The selection affects {count} rows, exceeding the current 2,000-row edit limit. Select fewer suppliers; nothing was submitted."},
+    "supplier_recode.intro": {
+        "zh": "按供应商勾选本项目的流程与无流程成本行。多个候选须选择一个代码；临时修订不改变供应商名单。筛选不会取消已勾选供应商。",
+        "en": "Select suppliers to revise this project's flow and off-process cost rows. Choose one code when several are suggested. Supplier defaults remain unchanged. Filtering retains existing selections.",
+    },
+    "supplier_recode.filter": {"zh": "筛选供应商或科目代码", "en": "Filter suppliers or cost codes"},
+    "supplier_recode.select_all": {"zh": "全选可见供应商", "en": "Select visible suppliers"},
+    "supplier_recode.clear": {"zh": "取消可见勾选", "en": "Clear visible selections"},
+    "supplier_recode.selected": {"zh": "选择", "en": "Select"},
+    "supplier_recode.supplier": {"zh": "供应商名称", "en": "Supplier name"},
+    "supplier_recode.original": {"zh": "原流程科目代码", "en": "Original flow codes"},
+    "supplier_recode.recognized": {"zh": "已识别科目代码", "en": "Recognized cost codes"},
+    "supplier_recode.proposed": {"zh": "根据供应商名单修订科目代码", "en": "Proposed supplier cost code"},
+    "supplier_recode.count": {"zh": "影响行数", "en": "Affected rows"},
+    "supplier_recode.choose": {"zh": "选择或输入一个有效科目代码", "en": "Choose or enter one valid code"},
+    "supplier_recode.off_process_count": {"zh": "其中无流程成本 {count} 行", "en": "Includes {count} off-process cost rows"},
+    "supplier_recode.uneditable": {"zh": "部分行没有当前编辑权限，无法完整修订该供应商。", "en": "Some rows cannot currently be edited; this supplier cannot be revised in full."},
+    "supplier_recode.confirm": {"zh": "确认并修订勾选范围", "en": "Confirm selected revisions"},
+    "supplier_recode.invalid_code": {"zh": "请为勾选供应商选择一个科目字典中存在的代码。", "en": "Choose one existing dictionary code for each selected supplier."},
+    "supplier_recode.no_changes": {"zh": "没有需要修订的勾选行。", "en": "No selected rows need changes."},
+    "supplier_recode.loading": {"zh": "正在读取本项目已发布的科目和供应商数据…", "en": "Loading published project costs and suppliers…"},
+    "supplier_recode.stale": {"zh": "项目、权限或数据版本已变化，请重新打开识别预览。", "en": "The project, permission or data version changed. Reopen the preview."},
+}
+
+
 def all_strings() -> dict[str, dict[str, str]]:
     merged: dict[str, dict[str, str]] = {}
     for section in (
@@ -5406,6 +5438,7 @@ def all_strings() -> dict[str, dict[str, str]]:
         RECOVERY_DIALOG_STRINGS,
         RECORD_TABLE_COLUMN_STRINGS,
         FINANCIAL_LEDGER_STRINGS,
+        SUPPLIER_RECODE_STRINGS,
         _explicit_grid_strings(),
     ):
         for key, value in section.items():

@@ -3728,6 +3728,11 @@ class Grid(QTableView):
             return
         text = QApplication.clipboard().text() or ""
         rows = [line.split("\t") for line in text.splitlines()]
+        if not rows:
+            return
+        if self._model._cols[ix.column()].key == "recognized_cost_code":
+            self._paste_cost_codes(ix, rows)
+            return
         edits = []
         for dr, line in enumerate(rows):
             for dc, val in enumerate(line):
@@ -3737,6 +3742,22 @@ class Grid(QTableView):
                 if self._model.flags(tgt) & Qt.ItemFlag.ItemIsEditable:
                     edits.append((tgt, val))
         self.apply_cell_edits(edits)
+
+    def _paste_cost_codes(self, anchor, rows) -> None:
+        """Keep Excel's row order within the visible surface and commit once."""
+        from PyQt6.QtWidgets import QMessageBox
+
+        from costflow.services.cost_code_utils import explicit_cost_code
+
+        visible = [row for row in range(anchor.row(), self._model.rowCount()) if not self.isRowHidden(row)]
+        targets = [self._model.index(row, anchor.column()) for row in visible[:len(rows)]]
+        if any(len(row) != 1 for row in rows) or len(targets) != len(rows) or any(
+            not self._model.flags(index) & Qt.ItemFlag.ItemIsEditable for index in targets
+        ):
+            QMessageBox.warning(self, _ui_t("grid.paste_codes.title"), _ui_t("grid.paste_codes.range_invalid"))
+            return
+        self.apply_cell_edits([(index, explicit_cost_code(row[0]) or row[0].strip())
+                               for index, row in zip(targets, rows, strict=True)])
 
     def apply_cell_edits(self, edits) -> int:
         """Collect a user action before any cloud write or optimistic repaint."""

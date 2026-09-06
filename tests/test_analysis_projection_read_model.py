@@ -3203,6 +3203,8 @@ def test_subject_off_process_detail_uses_own_mutation_and_disappears_after_sourc
     assert row["values"]["ledger_comparison"]["line_refs"][0]["row_number"] == 9
     assert row["field_mutations"]["recognized_cost_code"]["entity_type"] == "off_process_cost"
     assert row["field_mutations"]["recognized_cost_code"]["entity_id"] == "ledger-cost"
+    assert row["field_mutations"]["recognized_cost_code"]["field_key"] == "recognized_cost_code"
+    assert row["field_mutations"]["recognized_cost_code"]["payload"]["field_key"] == "cost_code"
     assert "attributed_contract" not in row["field_mutations"]
     assert "flow_ledger_comparison" not in row["field_mutations"]
     runner.off_process_costs = []

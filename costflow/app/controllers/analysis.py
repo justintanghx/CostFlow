@@ -36,6 +36,7 @@ from PyQt6.QtWidgets import (
 
 from costflow import amount_classifier as ac
 from costflow.app.controllers.financial_ledger import FinancialLedgerMixin
+from costflow.app.controllers.supplier_recode import SupplierRecodeMixin
 from costflow.constants import (
     SOURCE_PAYMENT_LARK,
     SOURCE_RAMP,
@@ -51,7 +52,7 @@ from costflow.services.error_guard import (
 from costflow.services.i18n import t as _ui_t
 
 
-class AnalysisMixin(FinancialLedgerMixin):
+class AnalysisMixin(FinancialLedgerMixin, SupplierRecodeMixin):
     """Cost summary home view, imports, AI analysis and UI language glue."""
 
     def _build_v2_home_view_bar(self):
@@ -1855,6 +1856,9 @@ class AnalysisMixin(FinancialLedgerMixin):
     def _v2_on_toolbar_action(self, action_id: str, payload: dict):
         """Single fan-out for every TopToolbar emit. Keeps the main window
         free of one-off slots."""
+        if action_id == "supplier.recode":
+            self._v2_open_supplier_recode()
+            return
         if action_id == "ledger.import":
             self._v2_import_financial_ledger()
             return

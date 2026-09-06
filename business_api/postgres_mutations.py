@@ -1844,6 +1844,8 @@ async def apply_off_process_cost_mutation(
             await _require_project(cur, value, user)
         elif field_key == "include_in_dynamic":
             value = normalised_in_dynamic(value)
+        elif field_key == "cost_code":
+            value = (await _cost_code_identity_for_value(cur, str(value)))[0] if str(value or "").strip() else ""
         elif field_key == "amount":
             try:
                 value = _normalize_financial_decimal(value)
@@ -3260,9 +3262,12 @@ async def _vendor_identity_for_name(cur, vendor_name: str) -> tuple[str, str]:
 
 
 async def _cost_code_identity_for_value(cur, value: str) -> tuple[str, str]:
+    from costflow.services.cost_code_utils import explicit_cost_code
+
     clean_value = str(value or "").strip()
     if not clean_value:
         raise MutationRejected(400, "cost_code_required", "cost code is required")
+    clean_value = explicit_cost_code(clean_value) or clean_value
     await cur.execute(
         """select code,description from cloud_cost_code_dict
         where org_id=%s and coalesce(is_deleted,0)=0
@@ -3270,9 +3275,10 @@ async def _cost_code_identity_for_value(cur, value: str) -> tuple[str, str]:
           and (
             lower(btrim(code))=lower(btrim(%s))
             or lower(btrim(code || ' ' || description))=lower(btrim(%s))
+            or lower(btrim(code || ' ' || desc_zh))=lower(btrim(%s))
           )
         order by code limit 2 for update""",
-        (ORG_ID, clean_value, clean_value),
+        (ORG_ID, clean_value, clean_value, clean_value),
     )
     matches = [dict(row) for row in await cur.fetchall()]
     if not matches:

@@ -3,6 +3,16 @@
 from __future__ import annotations
 
 import re
+import unicodedata
+
+
+def explicit_cost_code(value: str) -> str:
+    """Normalize only a complete code token; never drop trailing unknown text."""
+    text = unicodedata.normalize("NFKC", str(value or "")).strip()
+    text = text.translate(str.maketrans({dash: "-" for dash in "‐‑‒–—−－"}))
+    if re.fullmatch(r"(?:\d{1,2}\s*-\s*\d{1,2}\s*-\s*\d{1,4}|\d{3}\s*-\s*\d{4})", text):
+        return normalise_cost_code(text)
+    return ""
 
 
 def normalise_cost_code(value: str) -> str:

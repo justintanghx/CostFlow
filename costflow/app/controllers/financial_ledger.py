@@ -53,7 +53,7 @@ class FinancialLedgerMixin:
         identity = self._v2_financial_ledger_identity()
         visible = bool(all(identity[:3]) and identity[2] != "__org__"
                        and self.__dict__.get("_v2_view_mode") == ViewMode.COST_CODE)
-        for attr in ("btn_ledger_import", "btn_ledger_reopen"):
+        for attr in ("btn_ledger_import", "btn_ledger_reopen", "btn_supplier_recode"):
             button = getattr(toolbar, attr, None)
             if button is not None:
                 button.setVisible(visible)
