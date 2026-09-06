@@ -5,7 +5,8 @@ from copy import deepcopy
 from threading import Event
 
 import pytest
-from PyQt6.QtWidgets import QLabel, QLineEdit, QWidget
+from PyQt6.QtCore import QThread
+from PyQt6.QtWidgets import QApplication, QLabel, QLineEdit, QWidget
 
 from costflow.app.controllers.edit_history import PersonalEditHistory
 from costflow.services.edit_history_pending import PendingHistoryStore
@@ -53,9 +54,26 @@ class HistoryServer:
         return deepcopy(self.receipts[key])
 
 
+def _close_history_window(window):
+    """Drain fake-window workers before pytest-qt deletes their QObject parent."""
+    server = window._v2_cloud_runtime
+    window._v2_cloud_runtime = None
+    histories = window.findChildren(PersonalEditHistory)
+    for history in histories:
+        history.reset()
+    if server is not None:
+        server.release.set()
+    for worker in window.findChildren(QThread):
+        worker.requestInterruption()
+        assert worker.wait(5000), "history worker did not finish before window deletion"
+    QApplication.processEvents()
+    for history in histories:
+        history.reset()
+
+
 def _window(qtbot, tmp_path, server):
     window = QWidget()
-    qtbot.addWidget(window)
+    qtbot.addWidget(window, before_close_func=_close_history_window)
     window.script_dir = lambda: tmp_path
     window._v2_cloud_runtime = server
     window._v2_cloud_org_id = "org"
@@ -72,6 +90,29 @@ def _window(qtbot, tmp_path, server):
     controller.refresh()
     qtbot.waitUntil(lambda: controller.worker is None and controller.identity is not None)
     return window, controller
+
+
+def test_window_teardown_drains_late_history_refresh_before_parent_deletion(qtbot, tmp_path):
+    server = HistoryServer()
+    window, history = _window(qtbot, tmp_path, server)
+    started, finished = Event(), Event()
+    server.release.clear()
+
+    def read_history(**kwargs):
+        started.set()
+        assert server.release.wait(5)
+        finished.set()
+        return deepcopy(server.history)
+
+    server.get_edit_history = read_history
+    history.request_refresh()
+    qtbot.waitUntil(started.is_set)
+    history.refresh()
+    assert history.refresh_again and history.worker is not None
+    _close_history_window(window)
+    assert finished.is_set() and history.worker is None
+    assert history.identity is None and not history.timer.isActive()
+    assert not any(worker.isRunning() for worker in window.findChildren(QThread))
 
 
 def test_cloud_menu_moves_cumulative_range_only_after_ack_and_keeps_cross_view_history(qtbot, tmp_path):

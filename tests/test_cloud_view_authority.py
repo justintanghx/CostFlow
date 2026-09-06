@@ -24,6 +24,7 @@ from costflow.services.cloud_financial_display import (
     build_cloud_financial_display,
     cloud_financial_summary_text,
 )
+from costflow.services.cloud_runtime import MutationCommand
 from costflow.services.cloud_view_authority import (
     CLOUD_UI_SNAPSHOT_SCHEMA,
     CLOUD_VIEW_KEYS,
@@ -1401,7 +1402,7 @@ def test_project_budget_composite_surfaces_detail_mismatch_after_cloud_readback(
         project_id="project",
         authorized_project_ids=("project",),
         scope_factory=_Scope,
-        mutation_factory=SimpleNamespace,
+        mutation_factory=MutationCommand,
     )
     window._v2_view_mode = ViewMode.PROJECT_BUDGET
 
@@ -1483,7 +1484,7 @@ def test_project_budget_composite_surfaces_detail_mismatch_after_cloud_readback(
         project_id="project",
         authorized_project_ids=("project",),
         scope_factory=_Scope,
-        mutation_factory=SimpleNamespace,
+        mutation_factory=MutationCommand,
     )
     window._v2_cloud_snapshot = None
     assert window._v2_request_authoritative_view()
@@ -4179,7 +4180,7 @@ def test_same_view_project_scope_uses_exact_cache_or_loads_once(
         project_id="project-1",
         authorized_project_ids=("project-1", "project-2"),
         scope_factory=_Scope,
-        mutation_factory=SimpleNamespace,
+        mutation_factory=MutationCommand,
     )
     window._v2_view_mode = ViewMode.FLOW
     assert window._v2_request_authoritative_view()
@@ -4226,7 +4227,7 @@ def test_retired_project_failure_cannot_replace_verified_empty_scope(
         project_id="project-1",
         authorized_project_ids=("project-1", "project-2"),
         scope_factory=_Scope,
-        mutation_factory=SimpleNamespace,
+        mutation_factory=MutationCommand,
     )
     window._v2_view_mode = ViewMode.FLOW
     generation = window._v2_cloud_authority_state.begin(old_scope)
@@ -4319,7 +4320,7 @@ def test_late_sse_for_previous_project_cannot_reload_current_scope(
         project_id="project-1",
         authorized_project_ids=("project-1", "project-2"),
         scope_factory=_Scope,
-        mutation_factory=SimpleNamespace,
+        mutation_factory=MutationCommand,
     )
     window._v2_view_mode = ViewMode.FLOW
     window._v2_cloud_project_id = "project-2"
@@ -4826,7 +4827,7 @@ def test_org_scope_budget_loads_server_validated_organization_projection(
         project_id="__org__",
         authorized_project_ids=("P1", "P2"),
         scope_factory=_Scope,
-        mutation_factory=SimpleNamespace,
+        mutation_factory=MutationCommand,
     )
     main_window._v2_view_mode = ViewMode.PROJECT_BUDGET
 
@@ -5497,7 +5498,7 @@ def test_real_view_switch_entry_routes_all_14_modes_without_local_presenter(
         project_id="project",
         authorized_project_ids=("project",),
         scope_factory=_Scope,
-        mutation_factory=SimpleNamespace,
+        mutation_factory=MutationCommand,
     )
     monkeypatch.setattr(
         window,
@@ -5588,7 +5589,7 @@ def test_revisiting_loaded_view_is_local_and_does_not_download_again(
         project_id="project",
         authorized_project_ids=("project",),
         scope_factory=_Scope,
-        mutation_factory=SimpleNamespace,
+        mutation_factory=MutationCommand,
     )
 
     window._v2_view_mode = ViewMode.FLOW
@@ -5685,7 +5686,7 @@ def test_cached_view_restore_cancels_unrelated_worker_without_downloading(
         project_id="project",
         authorized_project_ids=("project",),
         scope_factory=_Scope,
-        mutation_factory=SimpleNamespace,
+        mutation_factory=MutationCommand,
     )
     window._v2_view_mode = ViewMode.FLOW
     assert window._v2_request_authoritative_view()
@@ -5732,7 +5733,7 @@ def test_session_loss_never_restores_cached_rows_or_listener(
         project_id="project",
         authorized_project_ids=("project",),
         scope_factory=_Scope,
-        mutation_factory=SimpleNamespace,
+        mutation_factory=MutationCommand,
     )
     window._v2_view_mode = ViewMode.FLOW
     assert window._v2_request_authoritative_view()
@@ -5763,7 +5764,7 @@ def test_queued_snapshot_completion_after_session_loss_is_ignored(
         project_id="project",
         authorized_project_ids=("project",),
         scope_factory=_Scope,
-        mutation_factory=SimpleNamespace,
+        mutation_factory=MutationCommand,
     )
     window._v2_view_mode = ViewMode.FLOW
     listener_calls = []
@@ -5816,7 +5817,7 @@ def test_flow_group_and_split_visibility_are_local_and_zero_download(
         project_id="project",
         authorized_project_ids=("project",),
         scope_factory=_Scope,
-        mutation_factory=SimpleNamespace,
+        mutation_factory=MutationCommand,
     )
     window._v2_view_mode = ViewMode.FLOW
     window._v2_on_flow_group_cost_toggled(False)
@@ -5868,7 +5869,7 @@ def test_flow_project_source_and_status_filters_use_contract_fields_locally(
         project_id="project",
         authorized_project_ids=("project",),
         scope_factory=_Scope,
-        mutation_factory=SimpleNamespace,
+        mutation_factory=MutationCommand,
     )
     window._v2_view_mode = ViewMode.FLOW
     assert window._v2_request_authoritative_view()
@@ -6094,7 +6095,7 @@ def test_flow_local_filter_working_set_survives_presentation_toggles_without_dow
         project_id="project",
         authorized_project_ids=("project",),
         scope_factory=_Scope,
-        mutation_factory=SimpleNamespace,
+        mutation_factory=MutationCommand,
     )
     window._v2_view_mode = ViewMode.FLOW
     assert window._v2_request_authoritative_view()
@@ -6218,7 +6219,7 @@ def test_grid_cell_edit_entry_submits_cloud_mutation_and_never_writes_local_busi
         project_id="project",
         authorized_project_ids=("project",),
         scope_factory=_Scope,
-        mutation_factory=lambda **kwargs: SimpleNamespace(**kwargs),
+        mutation_factory=MutationCommand,
     )
     monkeypatch.setattr(
         "costflow.db.CellStateDAO.upsert",
@@ -6374,7 +6375,7 @@ def _prepare_split_amount_edit(window, qapp, monkeypatch, runtime, scope):
         project_id="project",
         authorized_project_ids=("project",),
         scope_factory=_Scope,
-        mutation_factory=SimpleNamespace,
+        mutation_factory=MutationCommand,
     )
     window._v2_view_mode = ViewMode.FLOW
     assert window._v2_request_authoritative_view()
@@ -7045,7 +7046,7 @@ def test_cost_code_split_amount_ack_uses_field_descriptor_identity(
         project_id="project",
         authorized_project_ids=("project",),
         scope_factory=_Scope,
-        mutation_factory=SimpleNamespace,
+        mutation_factory=MutationCommand,
     )
     loaded_window._v2_view_mode = ViewMode.COST_CODE
     assert loaded_window._v2_request_authoritative_view()
@@ -7122,7 +7123,7 @@ def test_scoped_split_amount_ack_refreshes_its_own_authority_surface(
         project_id="project",
         authorized_project_ids=("project",),
         scope_factory=_Scope,
-        mutation_factory=SimpleNamespace,
+        mutation_factory=MutationCommand,
     )
     scoped_snapshot = SimpleNamespace(scope=scope, event_sequence=7)
     scoped_metadata = {"split-row-1": _split_amount_edit_metadata()}
@@ -7485,7 +7486,7 @@ def test_cloud_system_display_edit_submits_language_neutral_semantic_value(
         org_id="org",
         project_id="project",
         authorized_project_ids=("project",),
-        mutation_factory=lambda **kwargs: SimpleNamespace(**kwargs),
+        mutation_factory=MutationCommand,
     )
     metadata = {
         "row_revision": "row-r1",
@@ -7647,7 +7648,7 @@ def test_display_preferences_are_device_local_and_never_reload_cloud_rows(
         project_id="project",
         authorized_project_ids=("project",),
         scope_factory=_Scope,
-        mutation_factory=SimpleNamespace,
+        mutation_factory=MutationCommand,
     )
     window._v2_view_mode = ViewMode.FLOW
     assert window._v2_request_authoritative_view()
@@ -7755,7 +7756,7 @@ def test_freeze_is_device_local_and_does_not_reload_cloud_rows(
         project_id="project",
         authorized_project_ids=("project",),
         scope_factory=_Scope,
-        mutation_factory=SimpleNamespace,
+        mutation_factory=MutationCommand,
     )
     window._v2_view_mode = ViewMode.FLOW
     assert window._v2_request_authoritative_view()
@@ -7849,7 +7850,7 @@ def test_cost_code_outline_is_local_and_survives_cached_view_revisit(
         project_id="project",
         authorized_project_ids=("project",),
         scope_factory=_Scope,
-        mutation_factory=SimpleNamespace,
+        mutation_factory=MutationCommand,
     )
     window._v2_view_mode = ViewMode.COST_CODE
     assert window._v2_request_authoritative_view()
@@ -7920,7 +7921,7 @@ def test_legacy_cloud_preferences_coalesce_without_reloading_business_rows(
         project_id="project",
         authorized_project_ids=("project",),
         scope_factory=_Scope,
-        mutation_factory=SimpleNamespace,
+        mutation_factory=MutationCommand,
     )
     window._v2_view_mode = ViewMode.FLOW
     assert window._v2_request_authoritative_view()
@@ -7977,7 +7978,7 @@ def test_late_cloud_preference_ack_never_reloads_business_rows(
         project_id="project",
         authorized_project_ids=("project",),
         scope_factory=_Scope,
-        mutation_factory=SimpleNamespace,
+        mutation_factory=MutationCommand,
     )
     window._v2_view_mode = ViewMode.FLOW
     assert window._v2_request_authoritative_view()
@@ -8025,7 +8026,7 @@ def test_column_group_toggle_is_device_local_and_zero_business_reloads(
         project_id="project",
         authorized_project_ids=("project",),
         scope_factory=_Scope,
-        mutation_factory=SimpleNamespace,
+        mutation_factory=MutationCommand,
     )
     window._v2_view_mode = ViewMode.FLOW
     assert window._v2_request_authoritative_view()
@@ -8064,7 +8065,7 @@ def test_cost_code_group_toggle_preserves_frozen_scroll_anchor_without_reload(
         project_id="project",
         authorized_project_ids=("project",),
         scope_factory=_Scope,
-        mutation_factory=SimpleNamespace,
+        mutation_factory=MutationCommand,
     )
     window._v2_view_mode = ViewMode.COST_CODE
     assert window._v2_request_authoritative_view()
@@ -8090,7 +8091,7 @@ def test_cost_code_group_toggle_preserves_frozen_scroll_anchor_without_reload(
     after = grid._capture_frozen_scroll_anchor()
     assert after is not None
     assert after["anchor_key"] == before["anchor_key"]
-    assert grid.horizontalScrollBar().value() in grid._frozen_scroll_boundaries
+    assert after["intra_column_offset"] == before["intra_column_offset"]
     assert grid._footer_view.horizontalScrollBar().value() == grid.horizontalScrollBar().value()
     assert load_calls == 1
     assert runtime.mutations == []
@@ -8187,7 +8188,7 @@ def test_payment_composite_uses_only_server_widget_payload(
         project_id="project",
         authorized_project_ids=("project",),
         scope_factory=_Scope,
-        mutation_factory=SimpleNamespace,
+        mutation_factory=MutationCommand,
     )
     monkeypatch.setattr(
         window,
@@ -8298,7 +8299,7 @@ def test_metrics_widget_edit_submits_server_descriptor_without_local_write(
         project_id="project",
         authorized_project_ids=("project",),
         scope_factory=_Scope,
-        mutation_factory=SimpleNamespace,
+        mutation_factory=MutationCommand,
     )
     monkeypatch.setattr(
         "costflow.db.ContractLedgerDAO.set_remark",
@@ -8412,7 +8413,7 @@ def test_project_budget_lifecycle_uses_server_descriptor_without_local_dao(
         project_id="project",
         authorized_project_ids=("project",),
         scope_factory=_Scope,
-        mutation_factory=SimpleNamespace,
+        mutation_factory=MutationCommand,
     )
     monkeypatch.setattr(
         "costflow.db.ProjectBudgetVersionDAO.soft_delete_tab",
@@ -8453,7 +8454,7 @@ def test_cloud_cost_report_and_scoped_entries_never_reach_local_daos(
         project_id="project",
         authorized_project_ids=("project",),
         scope_factory=_Scope,
-        mutation_factory=SimpleNamespace,
+        mutation_factory=MutationCommand,
     )
     window._v2_view_mode = ViewMode.COST_REPORT
     assert window._v2_request_authoritative_view()
@@ -9505,7 +9506,7 @@ def test_invalid_composite_revision_clears_snapshot_and_prior_action_descriptors
         project_id="project",
         authorized_project_ids=("project",),
         scope_factory=_Scope,
-        mutation_factory=SimpleNamespace,
+        mutation_factory=MutationCommand,
     )
     window._v2_view_mode = ViewMode.COST_REPORT
     assert window._v2_request_authoritative_view()
@@ -9708,7 +9709,7 @@ def test_revision_conflict_override_resubmits_only_against_server_revision(
         project_id="project",
         authorized_project_ids=("project",),
         scope_factory=_Scope,
-        mutation_factory=SimpleNamespace,
+        mutation_factory=MutationCommand,
         conflict_resolver=resolve,
     )
     window._v2_view_mode = ViewMode.FLOW
@@ -9945,7 +9946,7 @@ def test_cloud_batch_action_submits_one_atomic_request_off_ui_thread(loaded_wind
         project_id="project",
         authorized_project_ids=("project",),
         scope_factory=_Scope,
-        mutation_factory=SimpleNamespace,
+        mutation_factory=MutationCommand,
     )
     window._v2_view_mode = ViewMode.WORKER_ROSTER
     assert window._v2_request_authoritative_view()
@@ -9983,7 +9984,7 @@ def test_clipboard_entry_collects_cells_before_one_cloud_commit(loaded_window, q
     scope = _Scope("acct", "org", "project", "flow")
     runtime = _Runtime({"flow": _editable_flow_envelope(scope)})
     window._v2_configure_cloud_runtime(runtime, account_id="acct", org_id="org", project_id="project",
-        authorized_project_ids=("project",), scope_factory=_Scope, mutation_factory=SimpleNamespace)
+        authorized_project_ids=("project",), scope_factory=_Scope, mutation_factory=MutationCommand)
     window._v2_view_mode = ViewMode.FLOW
     assert window._v2_request_authoritative_view()
     assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None, timeout=8.0)
@@ -10035,7 +10036,7 @@ def test_cloud_project_delete_uses_project_master_revision(loaded_window, qapp) 
         project_id="__org__",
         authorized_project_ids=("P1",),
         scope_factory=_Scope,
-        mutation_factory=SimpleNamespace,
+        mutation_factory=MutationCommand,
     )
     window._v2_view_mode = ViewMode.PROJECT_INFO
     assert window._v2_request_authoritative_view()
@@ -10400,7 +10401,7 @@ def test_invalid_composite_revision_clears_every_prior_widget_and_action_member(
         project_id="project",
         authorized_project_ids=("project",),
         scope_factory=_Scope,
-        mutation_factory=SimpleNamespace,
+        mutation_factory=MutationCommand,
     )
     window._v2_view_mode = ViewMode(view_key)
 
@@ -10507,7 +10508,7 @@ def test_rapid_cloud_edits_are_serial_exactly_once_and_refresh_after_queue_drain
         project_id="project",
         authorized_project_ids=("project",),
         scope_factory=_Scope,
-        mutation_factory=SimpleNamespace,
+        mutation_factory=MutationCommand,
     )
     window._v2_view_mode = ViewMode.FLOW
     assert window._v2_request_authoritative_view()
@@ -10579,7 +10580,7 @@ def test_recognized_project_ack_keeps_verified_rows_visible_while_refresh_loads(
         project_id="project",
         authorized_project_ids=("project",),
         scope_factory=_Scope,
-        mutation_factory=SimpleNamespace,
+        mutation_factory=MutationCommand,
     )
     window._v2_view_mode = ViewMode.FLOW
     assert window._v2_request_authoritative_view()
@@ -10642,7 +10643,7 @@ def test_rapid_cloud_edits_do_not_rebase_a_different_field_revision(
         project_id="project",
         authorized_project_ids=("project",),
         scope_factory=_Scope,
-        mutation_factory=SimpleNamespace,
+        mutation_factory=MutationCommand,
     )
     window._v2_view_mode = ViewMode.FLOW
     assert window._v2_request_authoritative_view()
@@ -10677,7 +10678,7 @@ def test_exact_value_cloud_edit_is_visible_noop_without_mutation(
         project_id="project",
         authorized_project_ids=("project",),
         scope_factory=_Scope,
-        mutation_factory=SimpleNamespace,
+        mutation_factory=MutationCommand,
     )
     window._v2_view_mode = ViewMode.FLOW
     assert window._v2_request_authoritative_view()
@@ -10704,7 +10705,7 @@ def test_cloud_mutation_failure_remains_visible_after_authoritative_refresh(
         project_id="project",
         authorized_project_ids=("project",),
         scope_factory=_Scope,
-        mutation_factory=SimpleNamespace,
+        mutation_factory=MutationCommand,
     )
     window._v2_view_mode = ViewMode.FLOW
     assert window._v2_request_authoritative_view()

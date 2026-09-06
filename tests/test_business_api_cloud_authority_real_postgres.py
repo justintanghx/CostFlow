@@ -32,6 +32,9 @@ from business_api.runtime_snapshots import (
 from business_api.sessions import PostgresSessionChecker, SessionCheckError
 from costflow import ui_colors
 from costflow.schema import record_id_for_key
+from tests.test_business_api_postgres_roundtrip import postgres_dsn as _postgres_dsn
+
+postgres_dsn = _postgres_dsn
 
 POSTGRES_DSN = str(os.environ.get("COSTFLOW_TEST_POSTGRES_DSN") or "").strip()
 POSTGRES_ADMIN_DSN = str(os.environ.get("COSTFLOW_TEST_POSTGRES_ADMIN_DSN") or "").strip()
@@ -392,7 +395,13 @@ def test_flow_projection_normalizes_legacy_source_cost_codes_without_mutating_so
         conn.close()
 
 
-def test_project_scoped_supplier_and_contract_ledger_use_authoritative_project_identity() -> None:
+def test_project_scoped_supplier_and_contract_ledger_use_authoritative_project_identity(postgres_dsn) -> None:
+    from tests.test_business_api_postgres_roundtrip import _run_async
+
+    _run_async(_assert_project_scoped_supplier_and_contract_identity(postgres_dsn))
+
+
+async def _assert_project_scoped_supplier_and_contract_identity(dsn) -> None:
     token = uuid.uuid4().hex
     project_ids = (f"pg-scope-a-{token}", f"pg-scope-b-{token}")
     project_names = (f"PG Scope A {token}", f"PG Scope B {token}")
@@ -401,21 +410,26 @@ def test_project_scoped_supplier_and_contract_ledger_use_authoritative_project_i
     record_keys = (f"request_no:a-{token}", f"request_no:b-{token}")
     record_ids = (int(token[:12], 16), int(token[12:24], 16))
     contract_ids = (f"pg-contract-a-{token}", f"pg-contract-b-{token}")
-    conn = connect(POSTGRES_ADMIN_DSN, row_factory=dict_row)
+    conn = await AsyncConnection.connect(dsn, row_factory=dict_row)
     try:
-        with conn.cursor() as cur:
+        async with conn.cursor() as cur:
+            await cur.execute(
+                "insert into cloud_cost_code_dict(org_id,code,description,level) "
+                "values('local','01-00-0000','General',1),('local','01-01-0000','Labor',2),"
+                "('local','01-01-0010','Labor',3)"
+            )
             for project_id, project_name in zip(project_ids, project_names, strict=True):
-                cur.execute(
+                await cur.execute(
                     """insert into cloud_project_master(
                       org_id,project_id,project_name,project_number,raw_json,revision,is_deleted
                     ) values('local',%s,%s,%s,'{}',1,0)""",
                     (project_id, project_name, project_id),
                 )
             for vendor_id, suffix in zip(vendor_ids, ("A", "B"), strict=True):
-                cur.execute(
+                await cur.execute(
                     """insert into cloud_vendor_master(
-                      org_id,vendor_id,vendor_name,vendor_number,raw_json,revision,is_deleted
-                    ) values('local',%s,%s,%s,'{}',1,0)""",
+                      org_id,vendor_id,vendor_name,vendor_number,revision,is_deleted
+                    ) values('local',%s,%s,%s,1,0)""",
                     (vendor_id, f"PG Vendor {suffix} {token}", f"VEN-{suffix}-{token[:6]}"),
                 )
             for index, (
@@ -435,7 +449,7 @@ def test_project_scoped_supplier_and_contract_ledger_use_authoritative_project_i
                 ),
                 start=1,
             ):
-                cur.execute(
+                await cur.execute(
                     """insert into source_transactions(
                       source_key,record_key,flow_type,status,payee,amount,
                       source_record_id,source_batch_id,org_id,revision,is_deleted
@@ -449,7 +463,7 @@ def test_project_scoped_supplier_and_contract_ledger_use_authoritative_project_i
                         f"pg-batch-{index}-{token}",
                     ),
                 )
-                cur.execute(
+                await cur.execute(
                     """insert into business_flow_projection_leaf_rows(
                       org_id,source_key,record_key,record_id,row_id,level,sort_order,is_leaf,
                       recognized_project_id,recognized_project_state,recognized_project_name,
@@ -467,7 +481,7 @@ def test_project_scoped_supplier_and_contract_ledger_use_authoritative_project_i
                         f"pg-batch-{index}-{token}",
                     ),
                 )
-                cur.execute(
+                await cur.execute(
                     """insert into business_vendor_resolution_rows(
                       org_id,source_key,record_key,record_id,raw_payee,
                       recognized_vendor_id,recognized_vendor_name,recognized_vendor_state,
@@ -483,12 +497,12 @@ def test_project_scoped_supplier_and_contract_ledger_use_authoritative_project_i
                         f"pg-batch-{index}-{token}",
                     ),
                 )
-            cur.execute(
+            await cur.execute(
                 "select coalesce(max(output_revision),0)+1 as revision "
                 "from business_supplier_rollup_outputs"
             )
-            supplier_revision = int(cur.fetchone()["revision"])
-            cur.execute(
+            supplier_revision = int((await cur.fetchone())["revision"])
+            await cur.execute(
                 """insert into business_supplier_rollup_outputs(
                   output_revision,job_id,job_type,project_ids,row_count,
                   vendor_resolution_revision,leaf_output_revision
@@ -498,37 +512,50 @@ def test_project_scoped_supplier_and_contract_ledger_use_authoritative_project_i
             for contract_id, project_id, suffix in zip(
                 contract_ids, project_ids, ("A", "B"), strict=True
             ):
-                cur.execute(
+                await cur.execute(
                     """insert into cloud_contract_ledger(
                       id,org_id,contract_no,contract_name,project_id,raw_json,revision,is_deleted
                     ) values(%s,'local',%s,%s,%s,'{}',1,0)""",
                     (contract_id, f"PG-{suffix}-{token[:6]}", f"Contract {suffix}", project_id),
                 )
 
-        def query_runner(sql: str, params: tuple[object, ...]):
-            with conn.cursor() as cur:
-                cur.execute(sql, params)
-                return [dict(row) for row in cur.fetchall()]
-
-        provider = PostgresReadModelProvider(
-            POSTGRES_ADMIN_DSN,
-            query_runner=query_runner,
+        from business_api.project_analysis_outputs import (
+            _build_with_transaction_reader,
+            rebuild_project_analysis,
         )
-        supplier = provider.analysis_projection(
-            view_key="supplier",
-            project_ids=(project_ids[0],),
-            limit=250,
-        )
-        ledger = provider.contract_ledger(project_ids=(project_ids[0],), limit=250)
 
-        assert supplier["authority"]["scope"] == "PROJECTS"
+        def read_published(fetchall):
+            provider = PostgresReadModelProvider(dsn, query_runner=fetchall)
+            return (
+                provider.analysis_projection(view_key="supplier", project_ids=(project_ids[0],), limit=250),
+                provider.contract_ledger(project_ids=(project_ids[0],), limit=250),
+            )
+
+        async with conn.cursor() as cur:
+            await cur.execute(
+                "insert into business_flow_projection_outputs(output_revision,detail_rows,rollup_rows,leaf_rows) "
+                "select coalesce(max(output_revision),0)+1,2,2,2 from business_flow_projection_outputs"
+            )
+            await cur.execute(
+                "insert into business_contract_rollup_outputs(output_revision,job_id,job_type,row_count) "
+                "select coalesce(max(output_revision),0)+1,%s,'recalculate_contract_rollups',2 "
+                "from business_contract_rollup_outputs", (f"pg-contract-output-{token}",),
+            )
+            await rebuild_project_analysis(cur, {
+                "job_id": f"pg-project-publication-{token}",
+                "job_type": "recalculate_project_rollups", "project_ids": list(project_ids),
+            })
+            supplier, ledger = await _build_with_transaction_reader(cur, read_published)
+
+        assert supplier["source_complete"] is True and supplier["projection_revision"]
+        assert supplier["total_count"] == 1 and not supplier["has_more"]
         assert supplier["project_ids"] == [project_ids[0]]
         assert [row["values"]["vendor_id"] for row in supplier["rows"]] == [vendor_ids[0]]
         assert [row["project_name"] for row in ledger["contracts"]] == [project_names[0]]
         assert [row["project_id"] for row in ledger["contracts"]] == [project_ids[0]]
     finally:
-        conn.rollback()
-        conn.close()
+        await conn.rollback()
+        await conn.close()
 
 
 def test_cutover_before_image_schema_has_post_apply_hash_guard() -> None:
@@ -773,6 +800,9 @@ def test_business_role_session_acl_protects_real_postgres_mutations() -> None:
                 if audit_id:
                     await cur.execute(
                         "delete from business_change_events where audit_id=%s", (audit_id,)
+                    )
+                    await cur.execute(
+                        "delete from business_mutation_event_receipts where audit_id=%s", (audit_id,)
                     )
                     await cur.execute(
                         "delete from business_mutations where audit_id=%s", (audit_id,)

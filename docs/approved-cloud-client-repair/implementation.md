@@ -26,6 +26,65 @@ The primary checkout and its untracked files remain untouched.
 - [ ] F: focused real integration terminals, documentation regeneration once,
   retained final candidate gate, review, commit/push and release handoff.
 
+### Second candidate gate and local database preparation
+
+The complete gate on 43824cc9/tree 3bf8e99b completed with exit 1. Compile,
+maintained/touched-source Ruff and generated documentation passed. A recorded
+4,047 cases and one native worker crash; B recorded 677 cases, 15 failures and
+six teardown errors; C recorded 182 cases and 22 failures. The preserved receipt
+is `C:/Users/thuai/.costflow-release/cloud-client-repair-20260906-gate-43824cc9/quality-gate.json`.
+
+The A worker exited inside Qt6Core with 0xc0000409. The atomic-worker module
+passed its bounded diagnostic rerun (14 cases), so its sole crash cause is not
+established. Review did identify an unsafe fake-window lifetime: a delayed
+history refresh could create a child thread immediately before pytest-qt
+removed its parent. The helper now invalidates its runtime, stops timers,
+releases the test server, waits for worker completion with a bounded assertion,
+and drains completion callbacks before deletion. The controlled late-refresh
+case plus retained personal-history/atomic-worker checks passed 25 cases.
+The gate retains native exit-code checking and its original lane allocation.
+
+Cloud view fixtures now construct the actual MutationCommand dataclass, with
+revision scope and replace semantics. Continuous frozen scrolling checks the
+same anchor and within-column pixel offset, retaining footer synchronization
+and no reload/mutation assertions. Removed content translation is asserted
+absent while static English menus remain checked. These views/menu checks
+passed 229 cases in 402.46 seconds; both read-only review axes passed this slice.
+
+The C failures initially came from the older acceptance modules' documented
+precondition: an existing application database, rather than an empty PostgreSQL
+server. No failure was skipped. A read-only schema dump of production public/auth
+(252,330 bytes, SHA-256 dc51715458c7ff811e7554c37f1a1537da5ac85df44e5708fcbf2bbdb6bacd2a)
+was restored into the verified empty, task-owned local container. It contained
+no table records. Supabase grant-target roles were created locally with NOLOGIN;
+the existing restricted costflow_business login and ACL assertions remain.
+The sole DDL adaptation was CREATE SCHEMA IF NOT EXISTS public because a fresh
+PostgreSQL database already owns that empty schema. The existing shadow migration
+implementation applied all 40 versions 013–052. This checks compatibility with
+current production definitions on local PostgreSQL 16; it is not a production
+migration, data-bearing rollback rehearsal or PostgreSQL-15 acceptance.
+
+The retained PostgreSQL modules then passed 23 of 25 checks. Session-test cleanup
+now deletes only its exact audit's compact event receipts before the referenced
+mutation. Both remaining checks passed separately after repair. The project-
+supplier fixture now performs actual publication in its existing isolated test
+schema, avoiding other tests' source-manifest leftovers and preserving project,
+vendor and contract identity assertions. Both read-only review axes passed.
+The interrupted A lane was completed before candidate freeze: 5,347 passed,
+one retained skip and 23 subtests passed in 257.11 seconds, with no native
+worker exit. This is lane recovery evidence, not a complete gate. Only tests and
+this verification record changed since 43824cc9, so generated costflow symbols
+do not need another regeneration. Final gate remains pending;
+these focused corrections do not change either earlier failed receipt.
+
+A separate read-only production follow-up at 2026-09-06 10:40:29 UTC measured
+CPU busy 7% and 1% in two one-second windows, available memory 1,383 MiB, and
+business API memory 279.8 MiB. All ten containers were running, checked service
+start identities/restart counts were unchanged, and no candidate was deployed.
+Those samples support the earlier four-reader recovery only; concurrent-user
+and import-peak performance acceptance remain open. Existing per-container CPU
+and memory limits were still unset and were not changed.
+
 ### First candidate gate: failed and retained
 
 The complete gate on 3e678ecb/tree c0f50722 completed with exit 1. Compile,

@@ -428,7 +428,7 @@ def test_header_and_table_menus_retranslate_to_english(loaded_window, monkeypatc
     texts = [text for group in captured for text in group]
     assert any("Sort Ascending" in text for text in texts)
     assert "Copy This Cell" in texts
-    assert "Translate Selected Cell" in texts
+    assert "Translate Selected Cell" not in texts
     assert "Download Attachments for This Row" in texts
     for text in texts:
         assert not CJK_RE.search(text), f"menu text still contains Chinese: {text!r}"
@@ -2159,7 +2159,7 @@ def test_unified_context_menu_actions_visible(loaded_window, sample_projects):
         extra_sections=extra,
     )
     labels = [action.text() for action in menu.actions() if not action.isSeparator()]
-    assert any("翻译" in label for label in labels)
+    assert not any("翻译" in label for label in labels)
     # 条 6: 「查看修改详情/公式来源」已并入「查看单元格历史」, 流程视角右键应有单元格历史、无修改详情。
     assert any("单元格历史" in label for label in labels)
     assert not any("修改详情" in label or "公式来源" in label for label in labels)
