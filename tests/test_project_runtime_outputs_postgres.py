@@ -29,6 +29,57 @@ def test_other_project_candidates_update_without_rebuilding_its_costs(postgres_d
     _run_async(_candidate_change(postgres_dsn, monkeypatch, operation))
 
 
+@pytest.mark.parametrize("terminal", ["dead", "cancelled"])
+def test_candidate_copy_cannot_acknowledge_an_unpublished_cost_edit(postgres_dsn, terminal):
+    _run_async(_candidate_failed_cost(postgres_dsn, terminal))
+
+
+async def _candidate_failed_cost(dsn, terminal):
+    from business_api.impact import ImpactGraph
+    from business_api.models import MutationDryRunRequest, UserContext
+    from tests.test_master_edit_history_postgres import _commit
+
+    repository = PostgresBusinessRepository(dsn)
+    await _seed(repository)
+    async with repository._pool.connection() as conn:
+        async with conn.cursor() as cur:
+            await cur.execute("insert into cloud_project_master(org_id,project_id,project_name) values('local','project-2','Other old')")
+            await rebuild_project_analysis(cur, {"job_id": uuid.uuid4().hex, "project_ids": []})
+            await cur.execute("select manifest->'views' as views from business_project_analysis_heads where project_id='project-1'")
+            before = (await cur.fetchone())["views"]
+    user = UserContext(user_id="editor", role="super_admin")
+    command = MutationDryRunRequest(operation="upsert", entity_type="cost_code_override",
+        entity_id="project-1:01-00-0000:unincurred", client_mutation_id=uuid.uuid4().hex,
+        payload={"project_id": "project-1", "cost_code": "01-00-0000", "cost_code_level": 1,
+                 "field_key": "unincurred", "new_value": "25"})
+    result = await repository.commit_mutation(command, user=user,
+        impact=ImpactGraph().resolve(command.operation, command.entity_type),
+        operation_id="failed-cost-edit", diagnostics_id="runtime-test")
+    assert [job.job_type for job in result.queued_jobs] == ["recalculate_project_rollups"]
+    failed_id = result.queued_jobs[0].job_id
+    async with repository._pool.connection() as conn:
+        async with conn.cursor() as cur:
+            await cur.execute("update business_compute_jobs set status=%s where job_id=%s", (terminal, failed_id))
+    await asyncio.to_thread(_api, dsn, pending=True)
+    await _commit(repository, user, "project_master", "project-2",
+                  payload={"field_key": "project_info_project_name", "new_value": "Other new"})
+    run = await repository.run_queued_compute_jobs(max_jobs=4)
+    assert len(run.items) == 4 and all(item.status == "succeeded" for item in run.items), run
+    # Copying unchanged financial rows for new dropdowns is not cost recovery.
+    await asyncio.to_thread(_api, dsn, pending=True)
+    async with repository._pool.connection() as conn:
+        async with conn.cursor() as cur:
+            await cur.execute("select manifest->'views' as views from business_project_analysis_heads where project_id='project-1'")
+            assert (await cur.fetchone())["views"] == before
+            await rebuild_project_analysis(cur, {"job_id": uuid.uuid4().hex, "project_ids": ["project-1"]})
+            await cur.execute("select manifest->'views' as views from business_project_analysis_heads where project_id='project-1'")
+            assert (await cur.fetchone())["views"] != before
+            await cur.execute("select status from business_compute_jobs where job_id=%s", (failed_id,))
+            assert (await cur.fetchone())["status"] == terminal
+    await asyncio.to_thread(_api, dsn, expected_projects={"Other new", "Published project"})
+    await repository._pool.close()
+
+
 async def _candidate_change(dsn, monkeypatch, operation):
     from business_api import analysis_projections
     from business_api.models import UserContext

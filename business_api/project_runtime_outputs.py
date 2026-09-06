@@ -13,7 +13,8 @@ from .runtime_snapshot_cache import RuntimeSnapshotCache
 MAX_PROJECT_RUNTIME_ROWS = 100_000
 
 
-async def publish_project_runtime(cur, *, org_id, project_id, revision, previous_revision, row_counts):
+async def publish_project_runtime(cur, *, org_id, project_id, revision, previous_revision, row_counts,
+                                  included_terminal_jobs=None):
     from psycopg.types.json import Jsonb
 
     from .models import UserContext
@@ -29,12 +30,17 @@ async def publish_project_runtime(cur, *, org_id, project_id, revision, previous
     # Failed/cancelled jobs already visible during this generation cannot make a later
     # successful repair unreadable. Future failures are not covered by it.
     # Job creation timestamps are transaction-start times, not commit order.
-    await cur.execute("select job_id from business_compute_jobs job where job_type='recalculate_project_rollups' "
-                      "and status in ('dead','cancelled') and (project_ids='[]'::jsonb or project_ids ? %s "
-                      "or exists(select 1 from business_mutations mutation where mutation.audit_id=job.audit_id "
-                      "and mutation.entity_type in ('project_master','vendor_master','cost_code_dict'))) order by job_id limit 10001",
-                      (project_id,))
-    failed_jobs = [str(row["job_id"]) for row in await cur.fetchall()]
+    if included_terminal_jobs is None:
+        await cur.execute("select job_id from business_compute_jobs job where job_type='recalculate_project_rollups' "
+                          "and status in ('dead','cancelled') and (project_ids='[]'::jsonb or project_ids ? %s "
+                          "or exists(select 1 from business_mutations mutation where mutation.audit_id=job.audit_id "
+                          "and mutation.entity_type in ('project_master','vendor_master','cost_code_dict'))) order by job_id limit 10001",
+                          (project_id,))
+        failed_jobs = [str(row["job_id"]) for row in await cur.fetchall()]
+    else:
+        # Copying prior financial rows only advances candidates. It cannot
+        # claim to have repaired a newer failed cost/budget publication.
+        failed_jobs = list(included_terminal_jobs)
     if len(failed_jobs) > 10000:
         raise ReadModelUnavailable("project publication has too many unresolved failed jobs")
 

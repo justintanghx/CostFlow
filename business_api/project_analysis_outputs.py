@@ -309,15 +309,23 @@ async def republish_project_candidates(cur, *, org_id, project_id, revision, can
     manifest["candidate_inputs_hash"] = candidate_inputs_hash
     # Project rollup copied this project's unchanged financial facts forward.
     manifest["component_revisions"]["project_rollup"] = revision
+    from costflow.services.runtime_presentation import PRESENTATION_CONTRACT_VERSION
+
+    await cur.execute("select included_terminal_jobs from business_project_runtime_snapshots "
+                      "where org_id=%s and project_id=%s and revision=%s and view_key='cost_code' and contract_version=%s",
+                      (org_id, project_id, int(previous["revision"]), PRESENTATION_CONTRACT_VERSION))
+    coverage = await cur.fetchone()
+    if coverage is None:
+        raise ReadModelUnavailable("candidate publication lost its prior financial coverage")
     await cur.execute("insert into business_project_analysis_rows(org_id,project_id,revision,view_key,variant,ordinal,payload,content_hash) "
                       "select org_id,project_id,%s,view_key,variant,ordinal,payload,content_hash from business_project_analysis_rows "
                       "where org_id=%s and project_id=%s and revision=%s",
                       (revision, org_id, project_id, int(previous["revision"])))
     return await _publish_head(cur, org_id=org_id, project_id=project_id, revision=revision, manifest=manifest,
-                               previous_revision=int(previous["revision"]))
+                               previous_revision=int(previous["revision"]), included_terminal_jobs=coverage["included_terminal_jobs"])
 
 
-async def _publish_head(cur, *, org_id, project_id, revision, manifest, previous_revision):
+async def _publish_head(cur, *, org_id, project_id, revision, manifest, previous_revision, included_terminal_jobs=None):
     from psycopg.types.json import Jsonb
 
     manifest["content_hash"] = canonical_content_hash(manifest)
@@ -329,7 +337,7 @@ async def _publish_head(cur, *, org_id, project_id, revision, manifest, previous
 
     await publish_project_runtime(cur, org_id=org_id, project_id=project_id, revision=revision,
         previous_revision=previous_revision,
-        row_counts=[view["row_count"] for view in manifest["views"].values()])
+        row_counts=[view["row_count"] for view in manifest["views"].values()], included_terminal_jobs=included_terminal_jobs)
     # Keep the immediately preceding published generation for in-flight pages;
     # older generations have no valid current manifest and are disposable rows.
     await cur.execute("delete from business_project_analysis_rows where org_id=%s and project_id=%s and revision<>all(%s::bigint[])",

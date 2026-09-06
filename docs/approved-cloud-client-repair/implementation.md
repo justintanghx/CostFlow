@@ -73,6 +73,14 @@ worker jobs, fresh API clients and another project's candidate list passed in
 two PostgreSQL cases (14.87 s), with an assertion refusing that other project's
 cost-scope builder. Candidate-related jobs expose pending state across projects.
 
+Candidate-only publication preserves the original financial snapshot's terminal
+job coverage. It cannot acknowledge a newer failed cost edit merely by copying
+old rows. Two PostgreSQL/API cases passed (16.25 s): a real pending-cost edit,
+dead/cancelled publication, another project's rename and successful four-job
+refresh remain visibly pending until the affected costs are actually rebuilt.
+The copied raw hashes stay unchanged, repaired hashes change, and failed-job
+audit state remains intact.
+
 ### Commit-ordered multi-user notification delivery
 
 Real PostgreSQL reproduced the remaining global sequence race: one transaction
