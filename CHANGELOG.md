@@ -19,6 +19,9 @@
   scrollbar arrows, bounded import dialogs and bilingual summaries.
 - Remove content-translation models and code plus desktop workbook Save/Backup;
   retain static UI languages, cloud AI and existing server recovery controls.
+- Retire known old private model/runtime files after installed-client login,
+  using a shipped hash manifest and Windows handle-bound deletion. Preserve
+  unknown, modified, linked and busy files and show retry guidance.
 - Show the three shared source refresh timestamps, including unchanged successes.
 - These changes are under candidate verification; local focused checks do not
   claim production deployment, installed acceptance or release promotion.

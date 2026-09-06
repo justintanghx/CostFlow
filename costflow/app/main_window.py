@@ -859,6 +859,7 @@ class MainWindow(
             "_v2_ai_cost_batch_worker",
             "_v2_grid_build_worker",
             "_v2_footer_warm_worker",
+            "_resource_retirement_worker",
             "_business_api_source_read_worker",
             "_business_api_flow_projection_worker",
             "_business_api_analysis_projection_worker",
@@ -957,6 +958,7 @@ class MainWindow(
             "_v2_business_import_worker",
             "_v2_edit_history_worker",
             "_v2_financial_ledger_worker",
+            "_resource_retirement_worker",
             "_business_api_source_read_worker",
             "_business_api_flow_projection_worker",
             "_business_api_analysis_projection_worker",
@@ -6575,6 +6577,9 @@ def main():
     QTimer.singleShot(0, window.ensure_costflow)
     QTimer.singleShot(0, window.ask_initial_lark_refresh)
     QTimer.singleShot(0, window._v2_start_presence)  # Phase 3 在线心跳
+    from costflow.app.controllers.resource_retirement import start_resource_retirement
+
+    QTimer.singleShot(0, lambda: start_resource_retirement(window))
     sys.exit(app.exec())
 
 

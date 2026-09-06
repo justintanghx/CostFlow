@@ -26,6 +26,49 @@ The primary checkout and its untracked files remain untouched.
 - [ ] F: focused real integration terminals, documentation regeneration once,
   retained final candidate gate, review, commit/push and release handoff.
 
+### Installed translation resource retirement and interrupted candidate
+
+The third gate on 37a745de/tree 2970bef3 was intentionally interrupted when
+the final scope audit identified missing old-install resource retirement.
+Its exact task-owned process tree was verified and stopped before source edits;
+`cloud-client-repair-20260906-gate-37a745de/interruption.json` records
+`interrupted_not_passed`. It does not provide a green candidate receipt.
+
+The new frozen-client migration discovers only CostFlow's private AppData
+bundles/incoming bundles, active installation, Velopack root and the fixed
+legacy Inno uninstall key. Source runs never scan installed resources. It runs
+after login in a cancellable QThread included in normal/update shutdown waits.
+The shipped catalog binds 34 old files, totaling 1,205,710,198 bytes. Each
+component is fully checked and its literal plan recorded before deletion.
+Unknown content, modified bytes, hard links, reparse paths and busy files are
+kept, with a bounded modeless notice; component markers are deleted last so a
+cancelled partial migration can retry. There is no recursive directory deletion,
+shared Ollama lookup, business-data cleanup or cloud request.
+
+Read-only review caught a check-to-unlink race. The final implementation holds
+every ancestor and target with Windows handles denying shared write/delete;
+the target's 128-bit file identity and SHA-256 are rechecked on the same handle
+used for disposition. Empty directories also use held handles; Windows rejects
+nonempty removal. Other operating systems fail closed. The relevant API
+contracts are Microsoft's [CreateFileW](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-createfilew),
+[file identity](https://learn.microsoft.com/en-us/windows/win32/api/winbase/ns-winbase-file_id_info)
+and [handle disposition](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-setfileinformationbyhandle).
+
+Eighteen focused Windows checks passed, including actual open-file exclusion,
+equal-length modification with restored timestamps, attempted ancestor rename
+and target write immediately before disposition, cancellation/retry, preserved
+unknown content, report failure and the real worker/controller shutdown path.
+Both read-only review axes passed the resource-retirement slice.
+
+A task-exclusive full-size copy rehearsal deleted all 34 catalog files and
+freed exactly 1,205,710,198 bytes (about 1.12 GiB) from the copy. The elapsed
+13.34 seconds includes post-operation installed-source hash readback. Every
+installed source hash and the task's business-data sentinel remained unchanged;
+a second retirement was a no-op. The exact copy and deletion manifests remain
+in `.planning/cloud-client-repair/retirement-copy-rehearsal-20260906-01/`.
+This proves the real filesystem service against full-size known resources,
+not a signed installer/update execution; installed acceptance remains open.
+
 ### Second candidate gate and local database preparation
 
 The complete gate on 43824cc9/tree 3bf8e99b completed with exit 1. Compile,

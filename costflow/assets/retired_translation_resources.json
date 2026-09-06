@@ -1,0 +1,151 @@
+{
+  "schema": "costflow.retired_translation.v1",
+  "resources": {
+    "translation_model": {
+      "marker": "MODELS.json",
+      "files": {
+        "blobs/sha256-00468e826bba45d193b1d3b234eba71b747c55e9ddaddb84c14131b464813264": {
+          "size": 429,
+          "sha256": "00468e826bba45d193b1d3b234eba71b747c55e9ddaddb84c14131b464813264"
+        },
+        "blobs/sha256-5f07e7fd92ebd8d6b40749f253c3a523bf5ba28d23b8c9b610ffd185a32dcd72": {
+          "size": 58,
+          "sha256": "5f07e7fd92ebd8d6b40749f253c3a523bf5ba28d23b8c9b610ffd185a32dcd72"
+        },
+        "blobs/sha256-ce76812f1438fabfcd0d58bb0bf22e1b8f913de18f5bc430ea22731b416357b7": {
+          "size": 510,
+          "sha256": "ce76812f1438fabfcd0d58bb0bf22e1b8f913de18f5bc430ea22731b416357b7"
+        },
+        "blobs/sha256-dc5f44fcf1fa496ee7ad725982c0c8c553a4de00259b53af84c4b89fb0c06699": {
+          "size": 1133080448,
+          "sha256": "dc5f44fcf1fa496ee7ad725982c0c8c553a4de00259b53af84c4b89fb0c06699"
+        },
+        "manifests/registry.ollama.ai/maternion/hy-mt2/1.8b": {
+          "size": 816,
+          "sha256": "e2e0cc44b2e5fbd3ba92d66024d5fbb3f890c288fb9ac970a701fa7cf7f9530a"
+        },
+        "MODELS.json": {
+          "size": 513,
+          "sha256": "0344dd23d32ed6c8f8762172e80883feafd201dfd2d62341df9d1090f75d11e7"
+        }
+      }
+    },
+    "ollama_runtime": {
+      "marker": "ollama.exe",
+      "files": {
+        "lib/ollama/ggml-base.dll": {
+          "size": 817032,
+          "sha256": "88cdd21730f4abb9ae532e25484bd2f6969c77be2888d7353b0d679d0deafed2"
+        },
+        "lib/ollama/ggml-cpu-alderlake.dll": {
+          "size": 1479048,
+          "sha256": "735eec2d0fa752d3ad6c7446fbe1624f230b1de906296471550ac3387008e53e"
+        },
+        "lib/ollama/ggml-cpu-cannonlake.dll": {
+          "size": 1737608,
+          "sha256": "44b1f37b557d3e5d958a483c76ca97fbee30e89fbcad989bf7c665d34562e6e4"
+        },
+        "lib/ollama/ggml-cpu-cascadelake.dll": {
+          "size": 1719688,
+          "sha256": "d8c5022e3221e88aaec874cebb0f05c35afc491be650dc45859c55d1fe70e782"
+        },
+        "lib/ollama/ggml-cpu-cooperlake.dll": {
+          "size": 1722760,
+          "sha256": "e318632caf0a563f4a5ef8c7b801a0a2d376d20ba9ff843d39fdd49df5ce1f8e"
+        },
+        "lib/ollama/ggml-cpu-haswell.dll": {
+          "size": 1486216,
+          "sha256": "69a144555c76c5fbfd3bde7d820f354bc20a51fff7a8d7fef6f59f4f8007c0e2"
+        },
+        "lib/ollama/ggml-cpu-icelake.dll": {
+          "size": 1726856,
+          "sha256": "7c2eaaac5ae0abbd440c172c7e74a42384ce3aa579ce5611c13e00756b5b9f79"
+        },
+        "lib/ollama/ggml-cpu-ivybridge.dll": {
+          "size": 1380744,
+          "sha256": "1e0ae67c19b3a00bc7efcc1a770c70998fa2aa8bd9909934e07700f10c829192"
+        },
+        "lib/ollama/ggml-cpu-piledriver.dll": {
+          "size": 1383816,
+          "sha256": "9a4f1895828dd9a2afb4c4dd9a22111a63ad93d3ba521c92acbd0b3458327781"
+        },
+        "lib/ollama/ggml-cpu-sandybridge.dll": {
+          "size": 1360776,
+          "sha256": "1eaf993013ea52ccc73c88ffee804936f0d25630b773587149432a3ddc816107"
+        },
+        "lib/ollama/ggml-cpu-sapphirerapids.dll": {
+          "size": 2024328,
+          "sha256": "070e53569a1009918630941bbd705a663203f07bc9c38dc76727daf998184774"
+        },
+        "lib/ollama/ggml-cpu-skylakex.dll": {
+          "size": 1729928,
+          "sha256": "4996f6064250778f436e0efa2b0433721cbcf5002058ce4d9f7a400f03fce0f1"
+        },
+        "lib/ollama/ggml-cpu-sse42.dll": {
+          "size": 1175432,
+          "sha256": "ddf83f8b19180352072ecf4832351b8d170289a540b289e5523bf69755061a25"
+        },
+        "lib/ollama/ggml-cpu-x64.dll": {
+          "size": 1163656,
+          "sha256": "e5365d5ce8eb9531f6db2b9ed2705abe0186d5665fda6c408c5e07589ec0c1dc"
+        },
+        "lib/ollama/ggml-cpu-zen4.dll": {
+          "size": 1729928,
+          "sha256": "7254cb4a50782060f15a8451b977177197da459f706abc1ef1ccab5e295478fd"
+        },
+        "lib/ollama/ggml.dll": {
+          "size": 50568,
+          "sha256": "ef34f7d870523a8936244116bcf74b201a36b8ccfe883ac9153b823e6dc0e146"
+        },
+        "lib/ollama/libc++.dll": {
+          "size": 1767816,
+          "sha256": "ccbdddb5251d0e63aceebfe5eefec2a22aaeb70e764ea83a58b4d36193169f6c"
+        },
+        "lib/ollama/libllama-common.dll": {
+          "size": 4003720,
+          "sha256": "3587f3157ca9a14230fccaa3a359b5015ff752824c59229144cb68795db7f583"
+        },
+        "lib/ollama/libllama-quantize-impl.dll": {
+          "size": 96648,
+          "sha256": "9925ae4e344bffb0345c9492d7dd0fe3837c7bdd96ceed264dac8e5e12515585"
+        },
+        "lib/ollama/libllama-server-impl.dll": {
+          "size": 3091336,
+          "sha256": "5aaf2f12b585ebc15e87e1d76218bfb6d5920f198e8aa9a51703a961bfc36e06"
+        },
+        "lib/ollama/libllama.dll": {
+          "size": 2749320,
+          "sha256": "69af3f9ea7eccfeadc0693ee1ec6d73dadcb5d688d474bc175c5936813fac1c0"
+        },
+        "lib/ollama/libmtmd.dll": {
+          "size": 1131400,
+          "sha256": "cc01d531aae06541bfc733491c678f741a47cbe87ab2b8cf66425315d515a4f6"
+        },
+        "lib/ollama/libomp.dll": {
+          "size": 965000,
+          "sha256": "02c350b20e18354352f488443e211830ea8acb6300ab9e9101c799338c6f76a4"
+        },
+        "lib/ollama/libunwind.dll": {
+          "size": 107912,
+          "sha256": "9e5f4194db9b6779c93ff26ed7022aaf295c51e1f5239795a696b387680ca77a"
+        },
+        "lib/ollama/libwinpthread-1.dll": {
+          "size": 390024,
+          "sha256": "d487aa34925938a47fb6b2cb805acdb8e44ddb849e47e20f26ecde43e52bb53b"
+        },
+        "lib/ollama/llama-quantize.exe": {
+          "size": 22920,
+          "sha256": "70398ce55b54363148599dfdfe1a9261834fb1b02c553a51678eda51b842a873"
+        },
+        "lib/ollama/llama-server.exe": {
+          "size": 22920,
+          "sha256": "8e8e57837a2b831dc92493766f8db90817fe2c51be60789ed87633ec0a6aade6"
+        },
+        "ollama.exe": {
+          "size": 35590024,
+          "sha256": "e7071c9cbba78e792831bf68d360fbcbaab61a145ee7c9d326d3ff48bd287223"
+        }
+      }
+    }
+  }
+}

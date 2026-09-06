@@ -139,6 +139,33 @@ def appdata_base():
     return os.path.join(os.path.expanduser("~"), ".costflow")
 
 
+def retired_translation_roots():
+    """Exact legacy bundle locations; never search a source checkout or Ollama."""
+    if not getattr(sys, "frozen", False) or Path(sys.executable).name.casefold() not in {
+        "costflow.exe", "costflow_x.exe"
+    }:
+        return ()
+    installed = Path(sys.executable).absolute().parent
+    roots = [Path(appdata_base()) / "bundles", Path(appdata_base()) / "bundles.incoming", installed]
+    if installed.name.casefold() == "current" and (installed.parent / "Update.exe").is_file():
+        roots.append(installed.parent)
+    if sys.platform == "win32":
+        import winreg
+
+        key = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\{8F3C2A14-9B7E-4D2A-AE6F-1A2B3C4D5E6F}_is1"
+        for hive in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
+            for view in (winreg.KEY_WOW64_64KEY, winreg.KEY_WOW64_32KEY):
+                try:
+                    with winreg.OpenKey(hive, key, 0, winreg.KEY_READ | view) as handle:
+                        value, _ = winreg.QueryValueEx(handle, "InstallLocation")
+                    candidate = Path(str(value).strip().strip('"'))
+                    if candidate.is_absolute():
+                        roots.append(candidate)
+                except OSError:
+                    continue
+    return tuple(dict.fromkeys(roots))
+
+
 def data_dir(root=None):
     """Canonical folder for generated runtime data (created on demand)。
 

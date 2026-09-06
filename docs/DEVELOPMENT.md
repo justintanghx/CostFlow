@@ -145,6 +145,7 @@ See [§7.6](#76-redesign-phase-map) for the code/test mapping per phase.
 | Authoritative row and contract links | `costflow/services/link_opening.py`, `costflow/app/controllers/download_controller.py`, `costflow/app/controllers/grid_interaction.py`, `costflow/views/grid.py` | Speed Lark, Payment Lark and Ramp row actions dispatch only the normalized link already present in the authoritative cloud projection; a click never reopens a source workbook, scans a database or performs network validation. Invalid links produce an immediate diagnostic. Contract columns expose preview and download from the real grid context menu using only the selected row's verified snapshot metadata. Contract actions match the selected contract exactly, deduplicate by contract id/normalized URL and prompt before opening one of several distinct links. Dynamic Cost exports append an unmerged row-level **Link** column backed by the same authoritative URL and a real Excel hyperlink. |
 | AI analysis | `costflow/app/controllers/analysis.py`, `costflow/services/cloud_ai_result_authority.py`, `costflow/workers/cloud_ai_result_worker.py` | The desktop may read a user-selected attachment, but analysis takes flow and Cost Code inputs only from verified cloud snapshots. Pending/discard operations are typed `ai_cost_analysis` mutations; apply sends only the analysis id and authoritative revision to the server-owned `apply_ai_cost_analysis` job, then reloads the verified snapshot. The client never constructs shared split rows or reads/writes the local AI-result DAO in the shipping 2.2.2 runtime. Legacy DAO/SplitEngine paths are migration/test-only. |
 | UI language | `costflow/services/i18n.py`, `costflow/i18n_strings.py` | Product-owned controls, headings and cached summaries use explicit Chinese/English keys and owned `retranslate()` paths. Language changes do not refetch or translate business values. Company Cost Code descriptions, project names and imported values remain authoritative. Content translation providers, models, credentials, workers and packaging have been retired. |
+| Old private translation resources | `costflow/paths.py`, `costflow/app/controllers/resource_retirement.py`, `costflow/services/retired_translation_resources.py`, `costflow/services/_retirement_windows.py` | Frozen Windows clients retire only shipped hash-bound files at exact former private bundle locations after login. Plans are recorded before deletion; ancestor and target handles deny write/replacement while identity, content and deletion are bound to one object. Unknown, modified, linked or busy content is preserved with visible retry guidance. Cancellation keeps each component marker for restart; shutdown waits for the worker. Source processes and shared Ollama stores are excluded. |
 | File imports | `costflow/services/business_api_source_imports.py`, `costflow/services/source_import_contract.py`, `costflow/views/import_help_dialog.py`, `business_api/file_imports.py`, `business_api/ramp_reconciliation.py` | All production imports use `POST /imports/files` with type-specific server parsers and current cloud revision/idempotency binding; stale local state is never a write guard. Preview POSTs are transmitted once and never automatically replayed after a transport or session failure. Ramp preview and confirm use the existing 300-second complete-import budget; real Speed/Payment exports use a 900-second source-operation ceiling because an all-table Speed export can contain about 25,000 rows. The apply claim uses the same 300-second long-operation lease, and its heartbeat retries only transient PostgreSQL transport/pool errors within that deadline; semantic lease loss still fails closed immediately. CPU-bound workbook parsing and archive inspection run outside the API event loop so health, diagnostics and cancellation remain responsive; durable preview completion returns only the compact preview envelope instead of echoing the stored workbook and parsed payload. Both paths return immediately on completion while the desktop displays upload progress, remains visibly busy during server validation/reconciliation and exposes cooperative cancellation. XLSX archive inspection counts worksheet XML rows/cell references even when the producer emits stale `A1` dimension metadata. It allows only inert HTTP/HTTPS hyperlink relationships required by Lark record links; external workbooks, file links and all other external package relationships remain rejected. Ramp always uploads one complete selected form and requires `form_key`, `snapshot_mode=complete_form` and `identity_version=ramp.identity.v2`; PostgreSQL preview/confirm reconciles persistent occurrence, retirement and protected manual state. One confirmation of a complete preview authorizes every listed same-form retirement and manual-overlay impact; there is no second retire-only UI. The active bilingual Data-menu import help documents every shipping import type, both Ramp forms, required Links, preview/confirm and duplicate handling. Contract scope remains part of contract-ledger/Cost-Code processing; external dynamic-cost and standalone Vendor/Contract Scope imports remain retired. |
 | Local data foundation | `costflow/db.py`, `costflow/services/business_api_read_cache.py` | Legacy business/mirror tables remain available only to migration, rollback and tests. Once the authoritative runtime is attached, startup skips legacy AutoCache, SplitCache, local Cost Code seeding and `SyncEngine`. Normal 2.2.2 runtime uses only the encrypted account/org/project/view/revision/hash-scoped display cache after online revalidation; no shared-business SQLite table is a read, write, compute or fallback authority. |
 | Feature-map registry | `test_feature_map.py` | **Strong** - feature ids, primary entries and symbol paths stay unique and resolvable, so multi-window refactors have one canonical navigation spine |
@@ -1590,10 +1591,10 @@ _Auto-generated by `scripts/gen_docs.py`. Do not edit this block by hand; re-run
 | --- | --- |
 | Clusters (top-level areas) | 8 |
 | Packages (dirs with `__init__.py`) | 11 |
-| Modules (`.py` files) | 283 |
-| Classes | 555 |
-| Module-level functions | 1755 |
-| Methods (functions inside classes) | 3757 |
+| Modules (`.py` files) | 287 |
+| Classes | 559 |
+| Module-level functions | 1770 |
+| Methods (functions inside classes) | 3760 |
 
 ### Cluster: `costflow (root)`
 
@@ -1620,7 +1621,7 @@ _Foundation / domain modules (package root)._
 | `costflow/loader.py` | 1 | 10 | 0 | Load ``Lark&Ramp_total`` into in-memory ``Record`` objects. |
 | `costflow/locks.py` | 0 | 0 | 0 | Process-wide locks shared by the browser-automation / Excel-write workers. |
 | `costflow/master_data_sync.py` | 5 | 17 | 8 | Master-data mirror sync and flow recognition cache services. |
-| `costflow/paths.py` | 0 | 24 | 0 | Application-root path resolution and the standard project folders. |
+| `costflow/paths.py` | 0 | 25 | 0 | Application-root path resolution and the standard project folders. |
 | `costflow/project_map.py` | 10 | 21 | 26 | Project sheet loader + fuzzy address-to-Name resolver. |
 | `costflow/schema.py` | 1 | 15 | 7 | Canonical physical schema for ``Lark&Ramp_total``. |
 | `costflow/split_engine.py` | 6 | 3 | 62 | Hierarchical 一级 / 二级 / 三级 row engine (item 1, bullets ①–⑭). |
@@ -1662,6 +1663,7 @@ _MainWindow controller mixins (one responsibility each)._
 | `costflow/app/controllers/project_mapping.py` | 1 | 0 | 28 | Project-mapping editor orchestration with all authority reads off the Qt thread. |
 | `costflow/app/controllers/project_resolution.py` | 1 | 0 | 14 | Project- and vendor-resolution behavior for the CostFlow main window. |
 | `costflow/app/controllers/refresh.py` | 1 | 5 | 55 | Lark / Ramp data-refresh orchestration for the main window. |
+| `costflow/app/controllers/resource_retirement.py` | 0 | 2 | 0 | Deferred installed-client migration for retired private translation resources. |
 | `costflow/app/controllers/source_data.py` | 3 | 0 | 15 | Controller seam for read-only cloud source-data inspection. |
 | `costflow/app/controllers/source_status.py` | 1 | 0 | 11 | Last successful source refresh, shared through cloud metadata and SSE. |
 | `costflow/app/controllers/workbook.py` | 1 | 0 | 33 | Workbook loading and v2-state initialization for the main window. |
@@ -1700,6 +1702,7 @@ _Background QThread workers (load / split / AI / ledger / recalc)._
 | `costflow/workers/import_worker.py` | 0 | 0 | 0 | Retired Phase 9 data-source import worker module. |
 | `costflow/workers/permission_profile_worker.py` | 4 | 0 | 14 | Guarded Qt workers for cloud permission-profile administration. |
 | `costflow/workers/recalc_worker.py` | 0 | 0 | 0 | Retired workbook recalculation worker module. |
+| `costflow/workers/resource_retirement_worker.py` | 1 | 0 | 3 | Hash and retire old private bundle files outside the GUI thread. |
 | `costflow/workers/source_data_read_worker.py` | 1 | 0 | 3 | Cancellable off-UI-thread source-data reads. |
 | `costflow/workers/split_worker.py` | 1 | 0 | 4 | Bulk auto-split + cache-persist worker for the v2 pipeline. |
 
@@ -1710,6 +1713,7 @@ _Service layer (verified cache, AI, cloud, ledger, local preferences)._
 | Module | Classes | Funcs | Methods | Summary |
 | --- | --- | --- | --- | --- |
 | `costflow/services/__init__.py` | 0 | 0 | 0 |  |
+| `costflow/services/_retirement_windows.py` | 2 | 6 | 0 | Windows handle-bound deletion for the former private translation bundle. |
 | `costflow/services/ai_cost_analysis.py` | 1 | 19 | 0 | 云端 AI 造价分析 —— 后端纯逻辑(owner 大改造III, 2026-06-24; 金额口径返工 2026-06-25)。 |
 | `costflow/services/ai_cost_log.py` | 0 | 3 | 0 | AI 造价分析诊断日志(owner 真机报障·2026-06-26)。 |
 | `costflow/services/analysis_views.py` | 3 | 7 | 15 | Unified analysis presenters for the UI redesign. |
@@ -1812,6 +1816,7 @@ _Service layer (verified cache, AI, cloud, ledger, local preferences)._
 | `costflow/services/report_export.py` | 0 | 4 | 0 | Cost report export helpers for preview/PDF/Word parity. |
 | `costflow/services/repository_adapters.py` | 9 | 5 | 29 | Retired SQLite business adapters retained for migration and tests only. |
 | `costflow/services/request_deadline.py` | 1 | 2 | 0 | Hard wall-clock deadlines for synchronous network operations. |
+| `costflow/services/retired_translation_resources.py` | 1 | 6 | 0 | Retire only hash-bound files from CostFlow's former private translation bundle. |
 | `costflow/services/right_click_actions.py` | 11 | 14 | 13 | Unified right-click selection and action services for the UI redesign. |
 | `costflow/services/runtime_presentation.py` | 2 | 38 | 0 | Strict, transport-neutral presentation rows for cloud business snapshots. |
 | `costflow/services/scoped_views.py` | 3 | 3 | 13 | Scope filtering services for independent CostFlow windows. |
