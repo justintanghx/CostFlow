@@ -1167,14 +1167,16 @@ class PostgresBusinessRepository:
                     history.rebase_guard(target=current["target"], previous_revision=previous["revision"],
                                          revision=current["revision"], state=current["state"],
                                          row_state=current["row_state"],
-                                         related=None if body.entity_type in {"off_process_cost", "off_process_payment"}
+                                         related=None if body.entity_type in {
+                                             "off_process_cost", "off_process_payment", "custom_column", "custom_cell_value"}
                                          else current["related"])
                     if history_actions:
                         EditHistory(cursor=len(history_actions), actions=history_actions).rebase_guard(
                             target=current["target"], previous_revision=previous["revision"],
                             revision=current["revision"], state=current["state"],
                             row_state=current["row_state"],
-                            related=None if body.entity_type in {"off_process_cost", "off_process_payment"}
+                            related=None if body.entity_type in {
+                                "off_process_cost", "off_process_payment", "custom_column", "custom_cell_value"}
                             else current["related"],
                         )
                 if body.entity_type in {"off_process_cost", "off_process_payment"}:
@@ -1186,6 +1188,15 @@ class PostgresBusinessRepository:
                     if history_actions:
                         await rebase_off_process_relations(cur, EditHistory(cursor=len(history_actions), actions=history_actions),
                             body, boundaries, after_effects, side="before", user=user)
+                if body.entity_type in {"custom_column", "custom_cell_value"}:
+                    from .custom_column_history import rebase_column_relations
+
+                    boundaries = [{"target": row["target"], "before": row["state"], "before_revision": row["revision"]}
+                                  for row in before_effects]
+                    rebase_column_relations(history, body, boundaries, after_effects, side="before")
+                    if history_actions:
+                        rebase_column_relations(EditHistory(cursor=len(history_actions), actions=history_actions),
+                            body, boundaries, after_effects, side="before")
             if history_actions is None:
                 await save_history(cur, user, history)
             if effects and history_actions is None:

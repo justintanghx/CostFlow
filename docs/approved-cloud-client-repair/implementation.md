@@ -41,6 +41,25 @@ retained project/vendor delete/restore name-conflict protection. The existing
 typed master input contract also passed. This does not close the remaining
 structural/budget/custom-column history or installed-client acceptance work.
 
+### Custom columns and their cell history
+
+Column creation, label/type/order edits, deletion and restoration now share
+personal history with project/summary custom cells. Typed inverses restore the
+column metadata and retained deletion state; they do not replay or delete cell
+contents. Column history stores only bounded cell identities/revisions/deletion
+flags (up to 10,000 project rows), and cell writers take a shared column lock.
+A column undo cannot hide another user's new, cleared or ABA-edited cell.
+Exact own column/cell restoration bridges only its original related revision;
+equal saves preserve redo without accepting another writer's revision.
+
+Focused PostgreSQL evidence: three new-cell/cleared-cell/ABA refusal cases and
+the retained cross-view ten-step cell case passed. Two repeated column/cell
+cycles and no-op cases plus three retained cell/column conflict cases passed
+together (20.40 s). The later-column-conflict rollback, repeated five-step
+create/cell/rename/delete/restore cycle, and initial-empty-input preservation
+passed together (14.37 s). A conflict after the first selected undo restores
+neither step and leaves both history and all cells unchanged. Ruff passed.
+
 ### Persisted desktop project snapshots
 
 Migration 051 and `project_analysis.v3` extend the existing atomic project

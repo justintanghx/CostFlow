@@ -45,6 +45,7 @@ def _json_value(value):
 
 def targets_for(body):
     from .contract_edit_history import contract_target
+    from .custom_column_history import column_target
     from .master_edit_history import master_target
     from .off_process_edit_history import off_process_target
     from .postgres_mutations import (
@@ -55,6 +56,9 @@ def targets_for(body):
     from .project_input_history import project_input_target
 
     field = _descriptor_field_key(body)
+    column = column_target(body)
+    if column:
+        return [column]
     master = master_target(body)
     if master:
         return [master]
@@ -152,6 +156,10 @@ async def read_effects(cur, body, user, *, lock=False, before_forward=False):
             if row:
                 row["split_amount"] = state["split_amount"]
         related = []
+        if target["table"] == "cloud_custom_columns":
+            from .custom_column_history import column_cells_guard
+
+            related = await column_cells_guard(cur, target, user)
         if target["table"] == "cloud_custom_cell_values":
             from .project_input_history import custom_column_guard
 
@@ -236,6 +244,10 @@ async def describe_edit(cur, body, before, after, user):
     from .repository import _job_project_ids
 
     project_ids = sorted(set(_job_project_ids(body)))
+    if body.entity_type == "custom_column":
+        from .custom_column_history import column_description
+
+        return column_description(body, before, after), project_ids
     if body.entity_type in {"off_process_cost", "off_process_payment"}:
         project_ids = sorted(set(project_ids) | {
             str(item["row_state"]["project_id"]) for item in (*before, *after) if item["row_state"].get("project_id")
@@ -385,9 +397,13 @@ async def describe_edit(cur, body, before, after, user):
 def inverse_command(body, effects, *, side):
     """Make the audit command describe the value actually being restored."""
     from .contract_edit_history import contract_inverse
+    from .custom_column_history import column_inverse
     from .master_edit_history import master_inverse
     from .off_process_edit_history import off_process_inverse
 
+    column = column_inverse(body, effects, side=side)
+    if column is not None:
+        return column
     master = master_inverse(body, effects, side=side)
     if master is not None:
         return master
@@ -445,6 +461,8 @@ async def apply_inverse(cur, body, user, effects, *, side):
                 "payload": {**replay.payload, "field_key": "split_amount", "new_value": target["split_amount"]},
             })
     await apply_typed_mutation(cur, replay, user)
+    if body.entity_type == "custom_column":
+        return  # Typed column upsert/deletion restores exactly its input fields.
     if body.entity_type == "project_master":
         from .master_edit_history import restore_project_master_inputs
 
@@ -500,6 +518,6 @@ def check_effect_guards(current, effects, *, side):
             changed_fields = [key for key in effect["target"]["fields"]
                               if (actual or {}).get(key) != (desired or {}).get(key)]
             raise MutationRejected(409, "edit_history_conflict",
-                                   "a record or its related payments changed after your edit; nothing was restored"
+                                   "a record or its related inputs changed after your edit; nothing was restored"
                                    f" (fields={','.join(changed_fields)}, revision={row['revision']},"
                                    f" expected={effect['guard_revision']})")

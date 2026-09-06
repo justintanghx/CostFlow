@@ -166,7 +166,7 @@ async def _cell_cycles(dsn):
     await _cell(repository, user, "Check framing")
     await _cell(repository, user, "25.50", metrics=True)
     history = await repository.edit_history(user=user)
-    assert len(history["undo"]) == 2
+    assert len(history["undo"]) == 3  # Column creation and the two cell edits.
     assert "现场说明" in history["undo"][-1]["description"]["zh"]
     assert "Benchmark" in history["undo"][0]["description"]["en"]
     for _ in range(2):

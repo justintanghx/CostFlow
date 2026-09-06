@@ -942,7 +942,7 @@ async def apply_custom_cell_mutation(cur, body: MutationDryRunRequest, user: Use
     else:
         await _require_project(cur, project_id, user)
         await cur.execute(
-            "select 1 from cloud_custom_columns where org_id=%s and view_key=%s and column_key=%s and coalesce(is_deleted,0)=0",
+            "select 1 from cloud_custom_columns where org_id=%s and view_key=%s and column_key=%s and coalesce(is_deleted,0)=0 for share",
             (ORG_ID, view_key, column_key),
         )
         if await cur.fetchone() is None:
