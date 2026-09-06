@@ -3,8 +3,8 @@ from __future__ import annotations
 import pytest
 
 
-def test_retained_file_import_contract_is_exactly_eleven_cloud_lifecycles() -> None:
-    """The retained 3 source + 8 business entries must stay one cloud-only set."""
+def test_retained_file_import_contract_is_exactly_ten_cloud_lifecycles() -> None:
+    """The retained 3 source + 7 business entries must stay one cloud-only set."""
     from costflow.services import business_api_source_imports as module
 
     assert module.SOURCE_FILE_IMPORT_TYPES == {
@@ -20,10 +20,9 @@ def test_retained_file_import_contract_is_exactly_eleven_cloud_lifecycles() -> N
         "project_budget",
         "project_master",
         "vendor_master",
-        "worker_roster",
     }
     assert (
-        len(set(module.SOURCE_FILE_IMPORT_TYPES.values()) | module.BUSINESS_FILE_IMPORT_TYPES) == 11
+        len(set(module.SOURCE_FILE_IMPORT_TYPES.values()) | module.BUSINESS_FILE_IMPORT_TYPES) == 10
     )
 
 
@@ -213,7 +212,7 @@ def test_business_adapter_explicit_lifecycle_invalidates_only_after_confirm(
     monkeypatch.setattr(adapter, "_invalidate_caches", lambda: events.append("invalidate"))
 
     lifecycle = adapter.begin_import(
-        import_type="worker_roster",
+        import_type="off_process_cost",
         file_path=str(path),
     )
     assert lifecycle.preview()["status"] == "awaiting_confirmation"
@@ -225,14 +224,14 @@ def test_business_adapter_explicit_lifecycle_invalidates_only_after_confirm(
     }
     assert events == ["preview", "confirm", "invalidate"]
     request = requests[-1]
-    assert request.import_type == "worker_roster"
+    assert request.import_type == "off_process_cost"
     assert request.org_id == "org-cloud"
     assert request.actor_session_id == "session-business"
     assert request.base_revision == 7
-    assert revision_client.calls == [{"source_kind": "file_import", "source_key": "worker_roster"}]
+    assert revision_client.calls == [{"source_kind": "file_import", "source_key": "off_process_cost"}]
 
     cancel_lifecycle = adapter.begin_import(
-        import_type="worker_roster",
+        import_type="off_process_cost",
         file_path=str(path),
     )
     cancel_lifecycle.preview()
@@ -432,7 +431,6 @@ def test_source_adapter_reuses_unknown_preview_identity_until_terminal(
         "project_budget",
         "project_master",
         "vendor_master",
-        "worker_roster",
     ],
 )
 def test_business_adapter_reuses_unknown_preview_identity_until_terminal(

@@ -795,22 +795,6 @@ def test_contract_ledger_snapshot_publishes_authoritative_editable_ui_values() -
             1,
             "led_scope_code",
         ),
-        (
-            "worker_roster",
-            {
-                "rows": [
-                    {
-                        "id": "worker-1",
-                        "worker_name": "Worker A",
-                        "scope_cost_code": "01-100",
-                        "scope_cost_code_description": "Concrete Labor",
-                        "revision": 2,
-                    }
-                ]
-            },
-            0,
-            "wk_cost_code",
-        ),
     ],
 )
 def test_cloud_contract_and_worker_cost_codes_use_dictionary_description_without_changing_identity(
@@ -846,22 +830,6 @@ def test_cloud_contract_and_worker_cost_codes_use_dictionary_description_without
             },
             1,
             "led_scope_code",
-        ),
-        (
-            "worker_roster",
-            {
-                "rows": [
-                    {
-                        "id": "worker-1",
-                        "worker_name": "Worker A",
-                        "scope_cost_code": "01-100",
-                        "scope_cost_code_description": "",
-                        "revision": 2,
-                    }
-                ]
-            },
-            0,
-            "wk_cost_code",
         ),
     ],
 )
@@ -1123,27 +1091,7 @@ def test_remaining_editable_snapshots_publish_authoritative_ui_values() -> None:
                 "split_amount": "125.00",
             },
         },
-        "worker_roster": {
-            "native": {
-                "rows": [
-                    {
-                        "row_key": "worker-1",
-                        "id": "worker-1",
-                        "worker_name": "Worker A",
-                        "labor_trade": "Carpenter",
-                        "scope_cost_code": "01-100",
-                        "recognized_name": "W. A.",
-                        "revision": 7,
-                    }
-                ]
-            },
-            "expected": {
-                "wk_name": "Worker A",
-                "wk_trade": "Carpenter",
-                "wk_cost_code": "01-100",
-                "wk_recognized_name": "W. A.",
-            },
-        },
+
     }
 
     for view_key, case in cases.items():
@@ -1420,20 +1368,6 @@ def test_payment_p1_amounts_hide_non_l1_variance_from_historical_facts() -> None
 @pytest.mark.parametrize(
     ("view_key", "native_row", "derived_field", "editable_field"),
     [
-        (
-            "worker_roster",
-            {
-                "id": "worker-1",
-                "worker_name": "Worker A",
-                "labor_trade": "Carpenter",
-                "scope_cost_code": "01-100",
-                "recognized_name": "W. A.",
-                "wk_applied_amount": 125.0,
-                "revision": 7,
-            },
-            "wk_applied_amount",
-            "wk_recognized_name",
-        ),
         (
             "off_process_cost",
             {

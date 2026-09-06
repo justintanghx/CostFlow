@@ -120,6 +120,25 @@ def _compute_job_dependency_order_sql(column: str) -> str:
     )
 
 
+def _coalesced_dependency_sql(*, require_success: bool) -> str:
+    """Only transaction-coalesced duplicates may follow their retained job."""
+    terminal = "and retained.status in ('succeeded','done')" if require_success else ""
+    return f"""(
+      dependency.status='cancelled'
+      and dependency.cancel_requested_at is null
+      and exists (
+        select 1 from business_compute_jobs retained
+        where retained.job_id=dependency.request_scope->>'_coalesced_into_job_id'
+          and retained.job_id<>dependency.job_id
+          and retained.operation_id=dependency.operation_id
+          and retained.job_type=dependency.job_type
+          and retained.source_key is not distinct from dependency.source_key
+          and retained.source_batch_id is not distinct from dependency.source_batch_id
+          {terminal}
+      )
+    )"""
+
+
 def _projection_change_event_scopes(job: Mapping[str, Any]) -> tuple[str, ...]:
     cache_scopes = {
         str(scope or "").strip()
@@ -399,6 +418,9 @@ async def ensure_required_projection_bootstrap_jobs(cur: Any) -> tuple[str, ...]
         "select pg_advisory_xact_lock(%s)",
         (REQUIRED_PROJECTION_BOOTSTRAP_LOCK,),
     )
+    from .supplier_retirement import ensure_supplier_retirement
+
+    await ensure_supplier_retirement(cur)
     await cur.execute(
         """
         with source_state as (
@@ -831,6 +853,7 @@ async def claim_compute_job(
                 and {_compute_job_dependency_order_sql("dependency.job_type")}
                     < {_compute_job_dependency_order_sql("candidate_job.job_type")}
                 and dependency.status not in ('succeeded','done')
+                and not {_coalesced_dependency_sql(require_success=True)}
             )
           order by candidate_job.not_before,candidate_job.created_at,
                    {_compute_job_dependency_order_sql("candidate_job.job_type")},
@@ -1449,6 +1472,7 @@ async def _dead_letter_expired_compute_jobs(
               and {_compute_job_dependency_order_sql("dependency.job_type")}
                   < {_compute_job_dependency_order_sql("dependent.job_type")}
               and dependency.status in ('dead','cancelled')
+              and not {_coalesced_dependency_sql(require_success=False)}
           )
         """,
         params,

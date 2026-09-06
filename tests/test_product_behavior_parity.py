@@ -1380,7 +1380,7 @@ def test_gate_keeps_old_runtime_asset_unbound_and_requires_complete_old_state(
     } in forged["runtime_evidence_errors"]
 
 
-def test_release_contract_expands_to_exactly_74_structured_scenarios() -> None:
+def test_release_contract_expands_to_exactly_73_structured_scenarios() -> None:
     contract = json.loads(
         (
             Path(__file__).parents[1] / "scripts" / "product_behavior_parity_contract_v1.json"
@@ -1389,8 +1389,8 @@ def test_release_contract_expands_to_exactly_74_structured_scenarios() -> None:
 
     expanded = gate._expanded_scenarios(contract)
 
-    assert len(expanded) == 74
-    assert len({scenario["id"] for scenario in expanded}) == 74
+    assert len(expanded) == 73
+    assert len({scenario["id"] for scenario in expanded}) == 73
     assert all(scenario["required_state_paths"] for scenario in expanded)
     cloud = next(item for item in expanded if item["id"] == "cloud.sse_state_preservation")
     assert "empty_race.first_empty_then_same_revision_nonempty" in cloud["required_state_paths"]
@@ -1400,6 +1400,7 @@ def test_release_contract_expands_to_exactly_74_structured_scenarios() -> None:
                 "cost_code",
                 "cost_report",
                 "cost_summary",
+                "cost_summary_detail",
                 "fee_category",
                 "flow",
                 "metrics",

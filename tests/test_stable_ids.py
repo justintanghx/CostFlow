@@ -14,7 +14,6 @@ from costflow.schema import (
     contract_stable_id,
     off_process_stable_id,
     stable_hex_id,
-    worker_stable_id,
 )
 
 
@@ -46,13 +45,12 @@ def test_amount_change_changes_id():
 def test_empty_identity_returns_blank_so_caller_falls_back_to_uuid():
     assert contract_stable_id("", "", "", None) == ""
     assert contract_line_stable_id("", "", None, "") == ""
-    assert worker_stable_id("", "") == ""
     assert off_process_stable_id("", "", None, "", "") == ""
 
 
 def test_domains_do_not_collide():
     # 同样内容片段在不同实体域算出不同 id(域前缀隔离)。
-    assert worker_stable_id("X", "Y") != stable_hex_id("contract", "X", "Y")
+    assert stable_hex_id("vendor", "X", "Y") != stable_hex_id("contract", "X", "Y")
 
 
 def test_field_boundary_no_collision():
@@ -60,9 +58,6 @@ def test_field_boundary_no_collision():
     assert contract_stable_id("ab", "c", "", None) != contract_stable_id("a", "bc", "", None)
 
 
-def test_worker_id_matches_import_dedup_casefold():
-    # 姓名+工种, 大小写不敏感 → 同一工人各机同 id。
-    assert worker_stable_id("John Doe", "Framing") == worker_stable_id("john doe", "framing")
 
 
 def test_off_process_id_deterministic():

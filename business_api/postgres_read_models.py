@@ -29,7 +29,6 @@ from .analysis_projections import (
     exact_metrics_widget_payload,
     read_analysis_projection,
 )
-from .canonical_cost_facts import canonical_flow_cost_facts_cte
 from .currency import BASE_CURRENCY
 from .financial_authority import p1_effective_in_dynamic_sql
 from .financial_consistency import build_financial_contract
@@ -41,10 +40,6 @@ from .project_analysis_outputs import (
     read_project_analysis_page,
 )
 from .read_models import InvalidReadModelCursor, ReadModelUnavailable
-from .vendor_supplier_jobs import (
-    VENDOR_RESOLUTION_COVERAGE_SQL,
-    validate_vendor_resolution_coverage,
-)
 from .widget_projections import (
     cost_report_widget_payload,
     payment_widget_payload,
@@ -625,7 +620,7 @@ class PostgresReadModelProvider:
                 v.vendor_name,
                 v.vendor_name as payee_name,
                 coalesce(v.scope_of_work, '') as scope_of_work,
-                v.scope_cost_codes,v.scope_codes_manual,
+                v.scope_cost_codes,v.scope_codes_manual,v.retirement_notes,
                 coalesce(r.revision, v.revision, 0) as revision
             from cloud_vendor_master v
             left join business_revisions r
@@ -644,6 +639,7 @@ class PostgresReadModelProvider:
                 "scope_of_work": _text(row.get("scope_of_work")),
                 "scope_cost_codes": _text(row.get("scope_cost_codes")),
                 "scope_codes_manual": bool(row.get("scope_codes_manual")),
+                "retirement_notes": row.get("retirement_notes") or [],
                 "revision": _int(row.get("revision")),
             }
             for row in rows
@@ -1175,260 +1171,6 @@ class PostgresReadModelProvider:
             cursor=cursor,
         )
 
-    def worker_roster(
-        self,
-        *,
-        project_ids: tuple[str, ...] = (),
-        limit: int = 200,
-        cursor: str = "",
-    ) -> dict[str, Any]:
-        project_scope = tuple(
-            sorted({_text(project_id) for project_id in project_ids if _text(project_id)})
-        )
-        clean_limit = max(1, min(int(limit or 200), 250))
-        revision_rows = self._fetchall(
-            """
-            select coalesce(max(worker.revision),0) as worker_revision,
-                   coalesce(max(worker.updated_at::text),'') as worker_generated_at,
-                   coalesce((
-                     select max(output.output_revision)
-                     from business_flow_projection_outputs output
-                   ),0) as flow_revision,
-                   coalesce((
-                     select max(output.created_at::text)
-                     from business_flow_projection_outputs output
-                   ),'') as flow_generated_at,
-                   coalesce((
-                     select revision
-                     from business_projection_revisions projection
-                     where projection.projection_key='vendor_resolution'
-                   ),0) as vendor_resolution_revision,
-                   coalesce((
-                     select output.row_count
-                     from business_vendor_resolution_outputs output
-                     where output.output_revision=(
-                       select revision
-                       from business_projection_revisions projection
-                       where projection.projection_key='vendor_resolution'
-                     )
-                   ),-1) as vendor_resolution_batch_row_count,
-                   coalesce((
-                     select max(vendor.revision)
-                     from cloud_vendor_master vendor
-                     where vendor.org_id=%s and coalesce(vendor.is_deleted,0)=0
-                   ),0) as vendor_master_revision
-            from cloud_worker_master worker
-            where worker.org_id=%s and coalesce(worker.is_deleted,0)=0
-            """,
-            (self._org_id, self._org_id),
-        )
-        if not revision_rows:
-            raise ReadModelUnavailable("worker roster revision binding is unavailable")
-        revisions = revision_rows[0]
-        flow_revision = _int(revisions.get("flow_revision"))
-        if flow_revision <= 0:
-            raise ReadModelUnavailable("worker applied amount requires a flow projection revision")
-        vendor_resolution_revision = _int(revisions.get("vendor_resolution_revision"))
-        if (
-            vendor_resolution_revision <= 0
-            or _int(revisions.get("vendor_resolution_batch_row_count")) < 0
-        ):
-            raise ReadModelUnavailable(
-                "worker applied amount requires a persisted vendor resolution"
-            )
-        coverage_rows = self._fetchall(
-            VENDOR_RESOLUTION_COVERAGE_SQL,
-            (self._org_id,),
-        )
-        if not coverage_rows:
-            raise ReadModelUnavailable(
-                "worker applied amount vendor resolution coverage is unavailable"
-            )
-        try:
-            validate_vendor_resolution_coverage(dict(coverage_rows[0]))
-        except (TypeError, ValueError, RuntimeError) as exc:
-            raise ReadModelUnavailable(
-                f"worker applied amount requires complete current vendor resolution coverage: {exc}"
-            ) from exc
-        projection_revision = _a8_component_revision(
-            "worker_roster",
-            {
-                "worker": _int(revisions.get("worker_revision")),
-                "flow": flow_revision,
-                "vendor_resolution": vendor_resolution_revision,
-                "vendor_master": _int(revisions.get("vendor_master_revision")),
-            },
-        )
-        scope_hash = _a8_scope_hash(f"worker_roster:{','.join(project_scope)}")
-        after = _decode_a8_cursor(
-            cursor,
-            projection_revision=projection_revision,
-            scope_hash=scope_hash,
-            key_size=3,
-        )
-        where = ""
-        params: tuple[Any, ...] = (self._org_id,)
-        if after:
-            where = (
-                ' and (worker_name collate "C",labor_trade collate "C",id)'
-                '>(%s collate "C",%s collate "C",%s)'
-            )
-            params += after
-        rows = self._fetchall(
-            f"""
-            select id as row_key,id,worker_name,labor_trade,day_rate,hour_rate,
-                   scope_cost_code,
-                   coalesce((
-                     select nullif(btrim(scope_dictionary.description),'')
-                     from cloud_cost_code_dict scope_dictionary
-                     where scope_dictionary.org_id=cloud_worker_master.org_id
-                       and scope_dictionary.code=cloud_worker_master.scope_cost_code
-                       and coalesce(scope_dictionary.is_deleted,0)=0
-                     limit 1
-                   ),'') as scope_cost_code_description,
-                   coalesce((
-                     select min(recognized_vendor.vendor_name)
-                     from cloud_vendor_master recognized_vendor
-                     where recognized_vendor.org_id=cloud_worker_master.org_id
-                       and coalesce(recognized_vendor.is_deleted,0)=0
-                       and lower(btrim(recognized_vendor.vendor_name))=lower(btrim(
-                         coalesce(
-                           nullif(
-                             (coalesce(nullif(raw_json,''),'{{}}')::jsonb)
-                               ->>'recognized_name',
-                             ''
-                           ),
-                           cloud_worker_master.worker_name
-                         )
-                       ))
-                     having count(*)=1
-                   ),'') as recognized_name,
-                   revision,updated_at
-            from cloud_worker_master
-            where org_id=%s and coalesce(is_deleted,0)=0
-              and (
-                btrim(coalesce(labor_trade,''))<>''
-                or (
-                  not exists (
-                    select 1 from cloud_worker_master real
-                    where real.org_id=cloud_worker_master.org_id
-                      and lower(btrim(real.worker_name))=
-                          lower(btrim(cloud_worker_master.worker_name))
-                      and coalesce(real.is_deleted,0)=0
-                      and btrim(coalesce(real.labor_trade,''))<>''
-                  )
-                  and id=(
-                    select min(fallback.id) from cloud_worker_master fallback
-                    where fallback.org_id=cloud_worker_master.org_id
-                      and lower(btrim(fallback.worker_name))=
-                          lower(btrim(cloud_worker_master.worker_name))
-                      and coalesce(fallback.is_deleted,0)=0
-                  )
-                )
-              ) {where}
-            order by worker_name collate "C",labor_trade collate "C",id
-            limit %s
-            """,
-            params + (clean_limit + 1,),
-        )
-        raw_page_rows = rows[:clean_limit]
-        page_match_names = sorted(
-            {
-                _text(row.get("recognized_name") or row.get("worker_name")).strip().casefold()
-                for row in raw_page_rows
-                if _text(row.get("recognized_name") or row.get("worker_name")).strip()
-            }
-        )
-        applied_rows = []
-        if page_match_names:
-            applied_rows = self._fetchall(
-                f"""
-                with {canonical_flow_cost_facts_cte()},
-                matched_vendors as materialized (
-                  select vendor.org_id,vendor.source_key,vendor.record_key,
-                         vendor.effective_match_key as payee_name
-                  from business_vendor_resolution_rows vendor
-                  where vendor.org_id=%s
-                    and vendor.effective_match_key=any(%s)
-                )
-                select vendor.payee_name,
-                       round(sum(fact.split_amount)::numeric,2) as applied_amount
-                from canonical_flow_cost_facts fact
-                join matched_vendors vendor
-                  on vendor.org_id=fact.org_id
-                 and vendor.source_key=fact.source_key
-                 and vendor.record_key=fact.record_key
-                where fact.include_in_dynamic='yes'
-                  {"and fact.project_id=any(%s)" if project_scope else ""}
-                group by vendor.payee_name
-                """,
-                (
-                    self._org_id,
-                    self._org_id,
-                    page_match_names,
-                )
-                + ((list(project_scope),) if project_scope else ()),
-            )
-        applied_by_name: dict[str, float] = {}
-        for row in applied_rows:
-            payee_name = _text(row.get("payee_name")).strip().casefold()
-            if payee_name:
-                applied_by_name[payee_name] = applied_by_name.get(payee_name, 0.0) + _to_float(
-                    row.get("applied_amount")
-                )
-        has_more = len(rows) > clean_limit
-        page_rows: list[dict[str, Any]] = []
-        seen_worker_groups = {_text(after[0]).strip().casefold()} if after else set()
-        for raw_row in raw_page_rows:
-            row = _row_dict(raw_row)
-            worker_group = _text(row.get("worker_name")).strip().casefold()
-            match_name = (
-                _text(row.get("recognized_name") or row.get("worker_name")).strip().casefold()
-            )
-            if project_scope and match_name not in applied_by_name:
-                continue
-            if worker_group in seen_worker_groups:
-                row["wk_applied_amount"] = ""
-            else:
-                seen_worker_groups.add(worker_group)
-                amount = round(applied_by_name.get(match_name, 0.0), 2)
-                row["wk_applied_amount"] = amount if amount else ""
-                row["_wk_match_key"] = match_name
-            page_rows.append(row)
-        next_cursor = ""
-        if has_more and raw_page_rows:
-            last = raw_page_rows[-1]
-            next_cursor = _encode_a8_cursor(
-                projection_revision=projection_revision,
-                scope_hash=scope_hash,
-                key=(
-                    _text(last.get("worker_name")),
-                    _text(last.get("labor_trade")),
-                    _text(last.get("id")),
-                ),
-            )
-        payload = {
-            "schema_version": "a8_read_model.v1",
-            "rows": page_rows,
-            "project_ids": list(project_scope),
-            "has_more": has_more,
-            "next_cursor": next_cursor,
-            "source_complete": True,
-            "empty_authority_verified": not page_rows and not has_more and not cursor,
-            "projection_revision": projection_revision,
-            "component_revisions": {
-                "worker": _int(revisions.get("worker_revision")),
-                "flow": flow_revision,
-                "vendor_resolution": vendor_resolution_revision,
-                "vendor_master": _int(revisions.get("vendor_master_revision")),
-            },
-            "generated_at": max(
-                _text(revisions.get("worker_generated_at")),
-                _text(revisions.get("flow_generated_at")),
-            ),
-        }
-        payload["canonical_hash"] = _a8_canonical_hash(payload)
-        return payload
 
     def _a8_page(
         self,

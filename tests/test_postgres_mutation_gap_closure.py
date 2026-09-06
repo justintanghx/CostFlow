@@ -18,7 +18,6 @@ from business_api.postgres_mutations import (
 from business_api.postgres_repository import PostgresBusinessRepository
 from business_api.repository import MutationRejected
 from business_api.runtime_snapshots import normalize_runtime_snapshot
-from costflow import ui_colors
 from costflow.services.off_process_cost import payment_id_for
 from costflow.services.runtime_presentation import (
     COST_CODE_BUDGET_SPAN_FIELDS,
@@ -1073,16 +1072,6 @@ def test_cost_code_job_scope_freezes_dictionary_revision_hash_and_rules_version(
             "update cloud_cost_code_dict set description=%s",
         ),
         (
-            "worker_roster",
-            {"rows": [{"id": "worker-1", "worker_name": "Ada", "labor_trade": "Old"}]},
-            "wk_trade",
-            "Electrician",
-            [{"id": "worker-1", "worker_name": "Ada", "labor_trade": "Old"}],
-            [],
-            ADMIN,
-            "update cloud_worker_master set labor_trade=%s",
-        ),
-        (
             "off_process_cost",
             {"rows": [{"id": "op-1", "project_id": "p1", "amount": "10"}]},
             "op_amount",
@@ -2027,145 +2016,14 @@ def test_split_mutation_job_scope_keeps_old_and_new_projects_on_same_source_reco
     }
 
 
-def test_worker_recognized_name_persists_unique_authoritative_supplier_name() -> None:
-    snapshot = normalize_runtime_snapshot(
-        "worker_roster",
-        {
-            "rows": [
-                {
-                    "id": "worker-1",
-                    "worker_name": "Ada",
-                    "recognized_name": "A. Lovelace",
-                }
-            ]
-        },
-    )
-    descriptor = snapshot["rows"][0]["field_mutations"]["wk_recognized_name"]
-    body = MutationDryRunRequest(
-        operation=descriptor["operation"],
-        entity_type=descriptor["entity_type"],
-        entity_id=descriptor["entity_id"],
-        expected_revision=descriptor["expected_revision"],
-        revision_scope=descriptor["revision_scope"],
-        field_key=descriptor["field_key"],
-        payload={**descriptor["payload"], "new_value": "Cailong Li"},
-        client_mutation_id="descriptor-worker-recognized-name",
-    )
-    cursor = _Cursor(
-        fetchones=[{"id": "worker-1", "raw_json": "{}"}],
-        fetchalls=[
-            [
-                {
-                    "vendor_id": "vendor-cailong",
-                    "vendor_name": "Cailong Li",
-                }
-            ]
-        ],
-    )
-
-    asyncio.run(apply_typed_mutation(cursor, body, ADMIN))
-
-    sql, params = cursor.calls[-1]
-    assert "coalesce(nullif(raw_json,''),'{}')::jsonb" in sql.lower()
-    assert ")::text" in sql.lower()
-    assert params[0] == '"Cailong Li"'
 
 
-def test_worker_recognized_name_rejects_non_supplier_text() -> None:
-    body = _body(
-        "upsert",
-        "worker_master",
-        "worker-1",
-        {
-            "id": "worker-1",
-            "field_key": "recognized_name",
-            "new_value": "Not In Supplier Master",
-        },
-    )
-    cursor = _Cursor(
-        fetchones=[{"id": "worker-1", "raw_json": "{}"}],
-        fetchalls=[[]],
-    )
-
-    with pytest.raises(MutationRejected, match="supplier name is not authoritative"):
-        asyncio.run(apply_typed_mutation(cursor, body, ADMIN))
 
 
-def test_worker_recognized_name_rejects_duplicate_supplier_name() -> None:
-    body = _body(
-        "upsert",
-        "worker_master",
-        "worker-1",
-        {
-            "id": "worker-1",
-            "field_key": "recognized_name",
-            "new_value": "Duplicate Supplier",
-        },
-    )
-    cursor = _Cursor(
-        fetchones=[{"id": "worker-1", "raw_json": "{}"}],
-        fetchalls=[
-            [
-                {"vendor_id": "vendor-1", "vendor_name": "Duplicate Supplier"},
-                {"vendor_id": "vendor-2", "vendor_name": "Duplicate Supplier"},
-            ]
-        ],
-    )
-
-    with pytest.raises(MutationRejected, match="supplier name is ambiguous"):
-        asyncio.run(apply_typed_mutation(cursor, body, ADMIN))
 
 
-def test_unmatched_worker_recognized_name_keeps_source_name_and_is_yellow() -> None:
-    snapshot = normalize_runtime_snapshot(
-        "worker_roster",
-        {
-            "rows": [
-                {
-                    "id": "worker-unknown",
-                    "worker_name": "Original Worker Name",
-                    "recognized_name": "",
-                }
-            ]
-        },
-    )
-
-    row = snapshot["rows"][0]
-    assert row["values"]["wk_recognized_name"] == "Original Worker Name"
-    assert (
-        row["cell_backgrounds"]["wk_recognized_name"]
-        == ui_colors.RECOGNITION_UNMATCHED
-    )
 
 
-def test_worker_cost_code_update_accepts_combined_display_but_stores_bare_code() -> None:
-    body = _body(
-        "upsert",
-        "worker_master",
-        "worker-1",
-        {
-            "id": "worker-1",
-            "field_key": "scope_cost_code",
-            "new_value": "01-00-0020 Framing Material",
-        },
-    )
-    cursor = _Cursor(
-        fetchones=[{"id": "worker-1", "scope_cost_code": ""}],
-        fetchalls=[
-            [
-                {
-                    "code": "01-00-0020",
-                    "description": "Framing Material",
-                }
-            ]
-        ],
-    )
-
-    asyncio.run(apply_typed_mutation(cursor, body, ADMIN))
-
-    sql, params = cursor.calls[-1]
-    assert "update cloud_worker_master set scope_cost_code=%s" in sql.lower()
-    assert params[0] == "01-00-0020"
 
 
 def test_contract_line_cost_code_update_rejects_dictionary_external_value() -> None:

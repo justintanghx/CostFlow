@@ -268,7 +268,6 @@ def _stage_signed_gui_inputs(
         "project_budget",
         "project_master",
         "vendor_master",
-        "worker_roster",
     }
     ramp_forms = {"other_ramp", "construction_ramp"}
     import_sources: dict[tuple[str, str], tuple[Path, dict[str, object]]] = {}

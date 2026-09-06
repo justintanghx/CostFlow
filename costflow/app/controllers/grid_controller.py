@@ -48,7 +48,7 @@ class GridMixin:
         """统一重算 + 刷新钩子（动态成本大改造 II, R10）。
 
         任一视角/项目「增/删/改」或「预算调整」后调用: 失效跨视角聚合缓存, 再刷新主网格 +
-        所有已打开子窗口。各视角的派生上下文(合同匹配 / 工人归位 / 按码预算 / 聚合)都在各自
+        所有已打开子窗口。各视角的派生上下文(合同匹配 / 按码预算 / 聚合)都在各自
         ``build_rows`` 时**现算**(合同匹配已不缓存), 故无需在此逐项重建——刷新即重算, 让全部界面
         同步、不失真。纯聚合, **绝不触发 Excel 重新拆分**(不动 split 缓存)。"""
         # 清掉所有派生缓存(刷新输入 budgets、按码合同、成本汇总)+ 提升代次, 确保
@@ -103,7 +103,6 @@ class GridMixin:
         for fn in (
             "_v2_recognize_all_budgets",
             "_v2_recognize_all_contract_scopes",
-            "_v2_recognize_all_workers",  # #3: 重算补上工人名单 Cost Code 重识别(只补空白码)
         ):
             if hasattr(self, fn):
                 try:
@@ -393,7 +392,6 @@ class GridMixin:
         for fn in (
             "_v2_recognize_all_budgets",
             "_v2_recognize_all_contract_scopes",
-            "_v2_recognize_all_workers",  # #3: 重算补上工人名单 Cost Code 重识别(只补空白码)
         ):
             if hasattr(self, fn):
                 try:
@@ -468,7 +466,6 @@ class GridMixin:
                     ViewMode.SUPPLIER: ("vendor", "vendor_id"),
                     ViewMode.COST_CODE_DICT: ("cost_code_dict", "code"),
                     ViewMode.CONTRACT_LEDGER: ("contract_ledger", "contract_id"),
-                    ViewMode.WORKER_ROSTER: ("worker_roster", "worker_id"),
                     ViewMode.OFF_PROCESS_COST: ("off_process", "off_process_id"),
                 }.get(mode)
                 if spec:
@@ -485,7 +482,7 @@ class GridMixin:
     def _v2_mark_imported(self, scope: str, ids) -> None:
         """条27: 记下某主数据视角本次导入/新增的实体 id; 渲染时标浅黄, 持续到保存。
 
-        ``scope`` ∈ {vendor, cost_code_dict, contract_ledger, worker_roster}; ``ids`` 为对应
+        ``scope`` ∈ {vendor, cost_code_dict, contract_ledger}; ``ids`` 为对应
         视角行 ``raw_cells`` 里的实体 id(vendor_id / code / contract_id / worker_id)。"""
         clean = {str(i) for i in (ids or []) if str(i or "").strip()}
         if not clean:
@@ -3166,15 +3163,6 @@ class GridMixin:
                     ]
             if is_cost_summary:
                 records = [r for r in records if self._v2_summary_record_allowed(r)]
-            # ★工人名单金额列空白根治(owner 2026-06-22): 工人名单是主数据/全景视角——「已申请支付金额」=
-            # 该工人跨**所有项目**的付款合计(与付款/指标同口径, 见 [[costflow-payment-metrics-portfolio-intent]])。
-            # 工人行本身来自 DAO(不受 records 影响, 故始终显示), 但金额从 flat(=records 的取数叶子)算。
-            # 未选项目时筛选闸把 _v2_filtered_ids 置空集 → records 解析成空 → flat 空 → 金额列**全空白**
-            # (owner: 改了某工人 cost code 触发重算刷新后金额突然没了, 真因即此)。修: 未选项目(filtered_ids
-            # 为 None/空集)时工人名单一律用全量 records 算金额; 选了项目(非空集)仍按所选缩, 保留范围语义。
-            is_worker_roster = getattr(self._v2_view_mode, "value", "") == "worker_roster"
-            if is_worker_roster and not self._v2_filtered_ids:
-                records = list(self._costflow_records)
             if getattr(self._v2_view_mode, "value", "") == "project_info":
                 rows = []
                 project_info_view = None
@@ -3582,7 +3570,7 @@ class GridMixin:
                     )
                     self.lbl_table_hint.setStyleSheet("color: #107c41; font-weight: bold;")
                 return
-            # ── DATA-GRID 分支(流程/科目/供应商/费用类别/工人名单)──────────────
+            # ── DATA-GRID 分支(流程/科目/供应商/费用类别)──────────────
             # 卡顿根治 P1: 拆三段 —— GATHER(有副作用, 必须界面线程) / COMPUTE(纯只读重活,
             # 可后台跑) / APPLY(贴 Qt, 界面线程)。flag OFF(默认) = 三段顺序同步执行,
             # 行为与拆分前逐字节一致; flag ON 时把 COMPUTE 挪到后台 worker(见下面 fast-path)。
@@ -3858,7 +3846,7 @@ class GridMixin:
         if split_engine is None or cost_codes is None:
             self._v2_dyn_grid.set_rows([])
             return None
-        # 无流程成本注入: 科目/供应商/工人名单的动态成本，以及费用类别的已发生，均纳入
+        # 无流程成本注入: 科目/供应商的动态成本，以及费用类别的已发生，均纳入
         # 「无流程成本」表
         # (合成虚拟流程行)。流程视角/成本汇总 不注入(流程视角=真实流程; 合成行带 is_off_process
         # 标记, 合同匹配/拆分缓存持久化 各自排除)。
@@ -3866,7 +3854,6 @@ class GridMixin:
             "cost_code",
             "supplier",
             "fee_category",
-            "worker_roster",
         ):
             records = self._v2_inject_off_process(records)
         t0 = time.perf_counter()
@@ -4042,8 +4029,6 @@ class GridMixin:
                 project_budgets_by_code=self._v2_project_budgets_for_records(
                     records, hide_split_row_ids=hide_split_ids
                 ),
-                worker_roster=self._v2_load_worker_roster(),
-                worker_codes_by_name=self._v2_worker_codes_by_name(),
                 vendor_scope_by_id=self._v2_vendor_scope_by_id(),
             )
             self._v2_perf(
@@ -4064,7 +4049,7 @@ class GridMixin:
                 gc_store[view_val] = {"sig": grid_sig, "rows": list(rows)}
                 # 限内存: 留最近 8 个视角的 base-rows。owner 2026-06-26 报「来回切 7 个视角仍卡」根因之一=
                 # 旧上限 3 → 循环切超 3 个视角回到前面就被淘汰、重算 3-5.7s。放到 8 覆盖全部 build_rows 主视角
-                # (流程/科目/供应商/费用类别/工人名单/指标); 大内存的 流程/科目本就在前 3 内, 新增几个是小视角。
+                # (流程/科目/供应商/费用类别/指标); 大内存的 流程/科目本就在前 3 内, 新增几个是小视角。
                 while len(gc_store) > 8:
                     gc_store.pop(next(iter(gc_store)))
         # footer(合计行)+ 锚值也在 compute 算 → 异步时一并挪后台线程, apply 只剩贴 Qt
@@ -4399,46 +4384,7 @@ class GridMixin:
         if hasattr(tb, "set_split_rows_hidden"):
             tb.set_split_rows_hidden(True)
 
-    def _v2_worker_recognized_name(self, worker_row: dict) -> str:
-        """识别工人名称(条11-3): 人工覆盖(raw_json)优先; 否则把工人姓名按**同识别供应商名称的
-        VendorIndex** 归一到**标准供应商名**; **匹配不到→返回空**(owner 2026-06-15: 识别工人名称
-        必须是供应商视角里真实存在的标准名, 对不上就留空待人工在下拉里选, 绝不拿原始姓名冒充
-        「识别名」)。已申请支付金额的匹配仍会在 presenter 里回退原始姓名, 故留空不影响统计。"""
-        from costflow.db import WorkerRosterDAO
 
-        override = WorkerRosterDAO.recognized_name_of(worker_row)
-        if override:
-            return override
-        name = str(worker_row.get("worker_name") or "").strip()
-        if not name:
-            return ""
-        vidx = getattr(self, "_costflow_vendors", None)
-        if vidx is not None and hasattr(vidx, "resolve_one"):
-            try:
-                res = vidx.resolve_one(name)
-                if getattr(res, "state", "") in ("confirmed", "suggested") and res.vendor_name:
-                    return str(res.vendor_name).strip()
-            except Exception as e:
-                print(f"_v2_worker_recognized_name warning: {e}")
-        return ""  # 对不上标准供应商 → 留空(待人工选), 不回退原始姓名
-
-    def _v2_load_worker_roster(self) -> list:
-        """工人名单视角的工人主数据(R2)。仅该视角时查库, 其余视角返回空(免无谓加载)。
-        条11-3: 每行附 ``recognized_name``(识别工人名称) 供视角显示 + 已申请支付金额匹配。"""
-        try:
-            from costflow.views.grid_columns import ViewMode
-
-            if self._v2_view_mode != ViewMode.WORKER_ROSTER or self._costflow_db is None:
-                return []
-            from costflow.db import WorkerRosterDAO
-
-            rows = [dict(r) for r in WorkerRosterDAO(self._costflow_db).list("local")]
-            for d in rows:
-                d["recognized_name"] = self._v2_worker_recognized_name(d)
-            return rows
-        except Exception as e:
-            print(f"_v2_load_worker_roster warning: {e}")
-            return []
 
     def _v2_vendor_scope_by_id(self) -> dict:
         """{vendor_id → 承包范围} 供供应商视角(R3)。仅该视角时查库。"""
@@ -4455,36 +4401,6 @@ class GridMixin:
             print(f"_v2_vendor_scope_by_id warning: {e}")
             return {}
 
-    def _v2_worker_codes_by_name(self) -> dict:
-        """{识别工人名称 → [Cost Code…]} 供 R4/条11-3 科目·费用类别按工人补码。仅这些视角时查库(表小)。
-
-        条11-3(owner 设计②): 键用**识别工人名称**(归一到标准供应商)而非原始姓名 —— 这样流程行
-        「识别供应商名称＝识别工人名称」时(如流程标准名 Quy Nguyen ↔ 名单原名 Quy Van Nguyen)
-        也能据该工人的工人对应 Cost Code 补码。
-        """
-        try:
-            from costflow.views.grid_columns import ViewMode
-
-            if (
-                self._v2_view_mode not in (ViewMode.COST_CODE, ViewMode.FEE_CATEGORY)
-                or self._costflow_db is None
-            ):
-                return {}
-            from costflow.db import WorkerRosterDAO
-
-            out: dict = {}
-            for r in WorkerRosterDAO(self._costflow_db).list("local"):
-                d = dict(r)
-                name = self._v2_worker_recognized_name(d)
-                code = str(d.get("scope_cost_code") or "").strip()
-                if name and code:
-                    out.setdefault(name, [])
-                    if code not in out[name]:
-                        out[name].append(code)
-            return out
-        except Exception as e:
-            print(f"_v2_worker_codes_by_name warning: {e}")
-            return {}
 
     def _v2_update_master_edit_buttons(self) -> None:
         """主数据编辑按钮(新增/删除/从Excel导入)只在可编辑主数据视角显示, 且按视角给出
@@ -4514,7 +4430,6 @@ class GridMixin:
                     "tb.master.delete_contract",
                     True,
                 ),
-                ViewMode.WORKER_ROSTER: ("tb.master.add_worker", "tb.master.delete_worker", True),
                 ViewMode.OFF_PROCESS_COST: (
                     "tb.master.add_off_process",
                     "tb.master.delete_row",
@@ -4538,10 +4453,6 @@ class GridMixin:
                 ViewMode.CONTRACT_LEDGER: (
                     "tb.master.import_contract_ledger",
                     "tb.master.import_contract_ledger_tip",
-                ),
-                ViewMode.WORKER_ROSTER: (
-                    "tb.master.import_worker_roster",
-                    "tb.master.import_worker_roster_tip",
                 ),
                 ViewMode.OFF_PROCESS_COST: (
                     "tb.master.import_off_process",

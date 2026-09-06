@@ -84,7 +84,6 @@ class AnalysisMixin(FinancialLedgerMixin, SupplierRecodeMixin, IndependentViewsM
             ("flow", "流程视角", "view.flow"),
             ("contract_ledger", "合同台账", "view.contract_ledger"),
             ("off_process_cost", "无流程成本", "view.off_process_cost"),
-            ("worker_roster", "工人名单", "view.worker_roster"),
             ("cost_code", "科目视角", "view.cost_code"),
             ("supplier", "供应商视角", "view.supplier"),
             ("metrics", "指标分析", "view.metrics"),
@@ -1959,9 +1958,6 @@ class AnalysisMixin(FinancialLedgerMixin, SupplierRecodeMixin, IndependentViewsM
         if action_id == "view.off_process_cost" and ViewMode is not None:
             self._v2_on_view_mode_changed(ViewMode.OFF_PROCESS_COST)
             return
-        if action_id == "view.worker_roster" and ViewMode is not None:
-            self._v2_on_view_mode_changed(ViewMode.WORKER_ROSTER)
-            return
         if action_id == "view.flow" and ViewMode is not None:
             self._v2_on_view_mode_changed(ViewMode.FLOW)
             return
@@ -2397,8 +2393,6 @@ class AnalysisMixin(FinancialLedgerMixin, SupplierRecodeMixin, IndependentViewsM
                 return "cost_code_dict"
             if self._v2_view_mode == ViewMode.CONTRACT_LEDGER:
                 return "contract_ledger"
-            if self._v2_view_mode == ViewMode.WORKER_ROSTER:
-                return "worker"
             if self._v2_view_mode == ViewMode.OFF_PROCESS_COST:
                 return "off_process"
         except Exception:
@@ -2418,9 +2412,6 @@ class AnalysisMixin(FinancialLedgerMixin, SupplierRecodeMixin, IndependentViewsM
             return
         if kind == "contract_ledger":
             self._v2_ledger_add_contract()
-            return
-        if kind == "worker":
-            self._v2_worker_add_row()
             return
         if kind == "off_process":
             self._v2_scroll_to_add_row()  # 末尾空白行直接录入, 不弹窗
@@ -2493,9 +2484,6 @@ class AnalysisMixin(FinancialLedgerMixin, SupplierRecodeMixin, IndependentViewsM
             return
         if kind == "contract_ledger":
             self._v2_ledger_delete_selected()
-            return
-        if kind == "worker":
-            self._v2_worker_delete_selected()
             return
         if kind == "off_process":
             self._v2_off_process_delete_selected()
@@ -3060,7 +3048,6 @@ class AnalysisMixin(FinancialLedgerMixin, SupplierRecodeMixin, IndependentViewsM
             ContractLedgerDAO,
             CostCodeDictDAO,
             MasterDataMirrorDAO,
-            WorkerRosterDAO,
         )
         from costflow.master_data_sync import LOCAL_ORG_ID
 
@@ -3114,9 +3101,6 @@ class AnalysisMixin(FinancialLedgerMixin, SupplierRecodeMixin, IndependentViewsM
             elif et == "contract":
                 ContractLedgerDAO(self._costflow_db).restore_contract(LOCAL_ORG_ID, key)
                 self._v2_enqueue_contract_sync(key)  # M4.1c: 恢复合同 → 同步头+明细
-            elif et == "worker":
-                WorkerRosterDAO(self._costflow_db).restore(LOCAL_ORG_ID, key)
-                self._v2_enqueue_sync("worker_master", key, {"org_id": "local", "id": key})  # M4.1d
             elif et == "split_row":
                 payload = rec.get("payload") or {}
                 snap = payload.get("rows") or []
@@ -3138,7 +3122,7 @@ class AnalysisMixin(FinancialLedgerMixin, SupplierRecodeMixin, IndependentViewsM
         # 刷新: 科目释义影响识别→重建 index; 合同/工人/拆分行→联动重算; 项目/供应商→主数据刷新。
         if et == "cost_code":
             self._v2_reload_cost_code_index()
-        elif et in ("contract", "worker", "split_row"):
+        elif et in ("contract", "split_row"):
             self._v2_recalc_and_refresh()
         else:
             self._v2_after_master_data_changed()
@@ -3563,7 +3547,6 @@ class AnalysisMixin(FinancialLedgerMixin, SupplierRecodeMixin, IndependentViewsM
             self._v2_reload_cost_code_index()
         if import_type in {
             "contract_ledger",
-            "worker_roster",
             "off_process_cost",
             "project_budget",
         }:
@@ -3612,16 +3595,6 @@ class AnalysisMixin(FinancialLedgerMixin, SupplierRecodeMixin, IndependentViewsM
             title=t("import.type.project_area"),
         )
 
-    def _v2_import_worker_roster(self) -> None:
-        from costflow.services.i18n import t
-        from costflow.services.permission_contract import ACTION_IMPORT_WORKER_ROSTER
-
-        self._v2_run_guarded_cloud_file_import(
-            ACTION_IMPORT_WORKER_ROSTER,
-            "worker roster import",
-            import_type="worker_roster",
-            title=t("import.type.worker_roster"),
-        )
 
     def _v2_import_off_process_cost(self) -> None:
         from costflow.services.i18n import t
@@ -3643,9 +3616,6 @@ class AnalysisMixin(FinancialLedgerMixin, SupplierRecodeMixin, IndependentViewsM
             return
         if kind == "contract_ledger":
             self._v2_import_contract_ledger()
-            return
-        if kind == "worker":
-            self._v2_import_worker_roster()
             return
         if kind == "off_process":
             self._v2_import_off_process_cost()
@@ -3893,86 +3863,7 @@ class AnalysisMixin(FinancialLedgerMixin, SupplierRecodeMixin, IndependentViewsM
             return
         self._v2_recalc_and_refresh()  # R10
 
-    def _v2_worker_add_row(self) -> None:
-        """条8: 工人名单改「直接在表里末尾空白行新增」(去弹窗): 滚动到末尾空白「新增工人」行,
-        逐格填 姓名/工种 即新建(工种自动识别 Cost Code, 可在表里改)。
 
-        一名工人多工种 = 多行(在末尾空白行再填一次, 姓名相同、换工种)。已申请支付金额流程实时算。"""
-        self._v2_scroll_to_add_row()
-
-    def _v2_worker_delete_selected(self) -> None:
-        """删除当前选中的工人行(软删)。"""
-        if self._costflow_db is None or self._v2_dyn_grid is None:
-            return
-        from PyQt6.QtWidgets import QMessageBox
-
-        from costflow.db import WorkerRosterDAO
-
-        model = self._v2_dyn_grid.grid_model()
-        all_rows = model.rows() if model is not None else []
-        sel = sorted({ix.row() for ix in self._v2_dyn_grid.selectionModel().selectedIndexes()})
-        wids: list[str] = []
-        wlabels: dict[str, str] = {}
-        wrow_ids: dict[str, str] = {}
-        for i in sel:
-            if 0 <= i < len(all_rows):
-                r = all_rows[i]
-                wid = str(r.raw_cells.get("worker_id") or "")
-                if wid:
-                    wids.append(wid)
-                    wrow_ids[wid] = str(r.row_id)
-                    wlabels[wid] = str(r.cells.get("wk_name") or r.cells.get("worker_name") or wid)
-        wids = [w for w in dict.fromkeys(wids) if w]
-        if not wids:
-            QMessageBox.information(self, _ui_t("master.delete.title"), _ui_t("ui.chrome.please_select_the_worker_row_to_delete_first"))
-            return
-        if (
-            QMessageBox.question(self, _ui_t("master.delete.title"), _ui_t("ui.controller.analysis.v2_worker_delete_selected.message").format(count=len(wids)))
-            != QMessageBox.StandardButton.Yes
-        ):
-            return
-        if self._v2_cloud_authority_active():
-            actions = []
-            for wid in wids:
-                row_id = wrow_ids[wid]
-                current = self._v2_cloud_row_payload(row_id)
-                actions.append(
-                    {
-                        "operation": "delete",
-                        "entity_type": "worker_master",
-                        "entity_id": wid,
-                        "metadata_row_id": row_id,
-                        "payload": {
-                            "id": wid,
-                            "worker_name": str(
-                                current.get("worker_name")
-                                or current.get("wk_name")
-                                or ""
-                            ),
-                            "labor_trade": str(current.get("labor_trade") or ""),
-                            "day_rate": current.get("day_rate"),
-                            "hour_rate": current.get("hour_rate"),
-                            "scope_cost_code": str(
-                                current.get("scope_cost_code") or ""
-                            ),
-                            "recognized_name": str(
-                                current.get("recognized_name") or ""
-                            ),
-                        },
-                    }
-                )
-            self._v2_submit_authoritative_action_batch(actions)
-            return
-        dao = WorkerRosterDAO(self._costflow_db)
-        try:
-            for w in wids:
-                dao.soft_delete("local", w)
-                self._v2_enqueue_sync("worker_master", w, {"org_id": "local", "id": w})  # M4.1d
-                self._v2_log_master_change("delete", "worker", w, label=wlabels.get(w, w))  # 条23
-        except Exception as e:
-            QMessageBox.warning(self, _ui_t("master.delete.title"), _ui_error_message('common.delete_failed', e, context='analysis._v2_worker_delete_selected'))
-            return
-        self._v2_recalc_and_refresh()  # R10
 
     def _v2_off_process_delete_selected(self) -> None:
         """删除当前选中的无流程成本行(软删)。删除后该行的动态成本贡献自动从各视角消失

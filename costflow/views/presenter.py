@@ -1,7 +1,7 @@
 """Build ``GridRow`` payloads for the grid (item 8).
 
 Main grid view modes (``build_rows`` 分派): 成本汇总 / 科目视角 / 流程视角 / 供应商 /
-工人名单 / 指标 / 费用类别。例如:
+指标 / 费用类别。例如:
 
 * **科目视角 (cost_code)** — group records by Explanation-of-Scope Cost Code.
   Inserts phantom "科目行" rows for each Cost Code level, with budget cells
@@ -939,11 +939,6 @@ _TLS = threading.local()
 # =0 退回老行为 (全部计算, 回退用)。详见 plan 8.6/8.7/8.9。
 _DEAD_CODE_CLEANUP = os.environ.get("COSTFLOW_DEAD_CODE_CLEANUP", "1") != "0"
 
-# 场景3/4e(owner 2026-06-27 裁决 A·手改优先): 工人付款行上用户**手动**改了识别 Cost Code
-# (state='user') → 以用户码为准, 跳过工人自动归集码; 工人码(owner 2026-06-15「工人码为准」)
-# 只在用户没手改时生效。=0 退回老行为(工人码恒覆盖, 即裁决 B)。详见 plan 增补11/增补13。
-_HONOR_USER_RECOGNIZED_CODE = os.environ.get("COSTFLOW_HONOR_USER_RECOG_CODE", "1") != "0"
-
 # L1 流程父行在 FLOW 与 COST_CODE 明细块都会显示。两处都必须由当前子行的
 # 权威项目名称合成，不能把 scoped 父行显示成“空项目名称”或旧项目快照。
 _L1_MAP_VIEWS = frozenset({ViewMode.FLOW, ViewMode.COST_CODE})
@@ -1035,20 +1030,6 @@ def _scope_commitment(codes) -> Optional[Dict[str, float]]:
     return {c: _to_float(commitment.get(c, 0.0)) for c in codes}
 
 
-# R4: 工人姓名(归一化) → 其名单里的 Cost Code 列表。供科目视角在叶子无识别码且识别供应商名称
-# 是工人时按工人补码(与工人名单视角同源, 单次 build_rows 内的模块级 handoff)。
-def _g_worker_codes() -> Dict[str, List[str]]:
-    return getattr(_TLS, "worker_codes_by_name", None) or {}
-
-
-def _set_worker_codes_map(worker_codes_by_name) -> None:
-    _TLS.worker_codes_by_name = {
-        _norm_name(k): [str(c).strip() for c in (v or []) if str(c).strip()]
-        for k, v in (worker_codes_by_name or {}).items()
-        if str(k or "").strip()
-    }
-
-
 def _recognized_leaf_display(sr: SplitRow) -> str:
     """叶子行(L0/L2)的识别项目显示名：按冻结 id 取主数据现名 → 退回快照名 → ''。"""
     rid = sr.recognized_project_id or ""
@@ -1110,8 +1091,6 @@ def build_rows(
     vendor_resolver=None,
     cost_summary_token_overrides: Optional[Dict[str, str]] = None,
     project_budgets_by_code: Optional[Dict[str, list]] = None,
-    worker_roster: Optional[List[dict]] = None,
-    worker_codes_by_name: Optional[Dict[str, list]] = None,
     vendor_scope_by_id: Optional[Dict[str, str]] = None,
 ) -> List[GridRow]:
     """Produce a flat ordered list of ``GridRow`` for the grid.
@@ -1128,7 +1107,6 @@ def build_rows(
     # build_rows pass, single thread, so a module-level handoff to _populate is safe.
     _set_recognition_name_map(project_resolver)
     _set_cost_code_combined_map(cost_codes)  # 动态成本大改造 M1: 识别Cost Code 显示映射
-    _set_worker_codes_map(worker_codes_by_name)  # R4: 工人收款单位 → Cost Code 归位
     user_modified_cells = user_modified_cells or set()
     adjustment_logs = adjustment_logs or {}
     analysis_overrides = analysis_overrides or {}
@@ -1165,7 +1143,7 @@ def build_rows(
     # 类别/指标/成本报告漏排, 致这些视角比状态栏虚高 Recalled/Rejected 等非动态流程额)。流程视角
     # (FLOW)仍显示全部——是/否 开关就在那一列改。报告/指标矩阵在 _v2_subject_amounts_by_project 同步排除。
     # 修#8.7: dyn_flat 只被 COST_CODE / METRICS / FEE_CATEGORY 消费, 其余视角不用 → 只在需要时算
-    # (省 ~120ms 每 FLOW/SUPPLIER/COST_SUMMARY/CONTRACT/WORKER_ROSTER 刷新)。
+    # (省 ~120ms 每 FLOW/SUPPLIER/COST_SUMMARY/CONTRACT 刷新)。
     if not _DEAD_CODE_CLEANUP or view_mode in _DYN_FLAT_VIEWS:
         dyn_flat = [pair for pair in flat if _record_in_dynamic(pair[0])]
     else:
@@ -1230,8 +1208,6 @@ def build_rows(
             vendor_resolver,
             vendor_scope_by_id,
         )
-    elif view_mode == ViewMode.WORKER_ROSTER:
-        rows = _build_worker_roster_view(flat, worker_roster or [])
     elif view_mode == ViewMode.METRICS:
         rows = _build_metrics_view(
             dyn_flat,  # 排除「否」流程(动态成本口径)
@@ -1363,7 +1339,6 @@ def build_footer_row(
         has_value = False
         seen_flow_records: Set[int] = set()
         seen_split_rows: Set[str] = set()
-        seen_applied_keys: Set[str] = set()
         for row in rows:
             if row.row_id == "__totals__":
                 continue
@@ -1394,15 +1369,6 @@ def build_footer_row(
                     _mc = str((getattr(row, "raw_cells", None) or {}).get("cost_code") or "")
                     if _mc and _mc in _metrics_parent_codes:
                         continue
-            elif view_mode == ViewMode.WORKER_ROSTER:
-                # 审计 B2: 「已申请支付金额」按**识别名/匹配键**去重——两个工人名归一到同一标准供应商时各显全额,
-                # 合计若直接相加 → 双计。同一 match_key 只计一次(逐行仍各显全额, 那属主数据重复录入另一议题)。
-                if key == "wk_applied_amount":
-                    _mk = str((getattr(row, "raw_cells", None) or {}).get("_wk_match_key") or "")
-                    if _mk:
-                        if _mk in seen_applied_keys:
-                            continue
-                        seen_applied_keys.add(_mk)
             if key == "flow_amount" and view_mode != ViewMode.SUPPLIER:
                 # 供应商视角每行已是「按收款单位去重」的聚合行(record_id=-1), 直接相加即可;
                 # 其它视角按 record_id 去重避免一条流程的多个叶子重复计流程金额。
@@ -1525,12 +1491,10 @@ def _populate(
     # L1 汇总行 / 遗留 L2 不识别, 仅回显原码不着色。
     if sr.level in (0, 3):
         _rcc = sr.recognized_cost_code or ""
-        # K1(owner 2026-06-23): 付给工人的流程, 科目视角按「工人对应Cost Code」归集到该码行;
-        # 识别Cost Code 单元格也必须显示同一码(=归集码), 否则会「归集到 B 码行、识别码却仍显 A」造成歧义。
-        # _grouping_code_with_worker 即归集口径: 已有识别码先保留; 识别码为空且工人单工种时才补工人码。
-        _eff = _grouping_code_with_worker(rec, sr)
+        # Use the same recognized grouping code as the shared subject facts.
+        _eff = _grouping_cost_code(sr)
         if _eff and _eff != _rcc:
-            # 工人补空码(字典码→正常显示) 或 未识别回退原码(不在字典→黄底待确认)。
+            # 未识别时回显原码；字典不存在的原码保持黄底待确认。
             _combined, _matched = _cost_code_display(
                 _eff,
                 descriptions_by_code=_g_cost_code_combined(),
@@ -2053,38 +2017,9 @@ def _grouping_code(sr) -> str:
     return (getattr(sr, "recognized_cost_code", "") or "") or (getattr(sr, "cost_code", "") or "")
 
 
-def _grouping_code_with_worker(rec, sr) -> str:
-    """分组码: 「识别供应商名称是工人名单里的工人」时, **工人工种码优先于流程自己识别的码**
-    (条11 后续·owner 2026-06-15: 部分流程源头选的 Cost Code 本身就错, 故付给工人的流程
-    一律以工人码为准)。工人单工种→用其码(覆盖流程码); 多工种→歧义无法自动选, 退回流程识别码。
-    非工人流程不受影响, 仍按流程识别码 → 原码。
-
-    ★场景3/4e(owner 2026-06-27 裁决 A·手改优先): 用户在工人付款行上**手动**改了识别 Cost Code
-    (state='user' 且非空)→ 以用户码为准, 短路在工人码之前返回。一处短路同时修好显示
-    (presenter.py:1238 → _eff==_rcc → 走上紫分支)+ 科目归集 rollup(本函数也是 _group_flat_by_cost_code
-    的归集口径)。工人自动码(2026-06-15)只在用户没手改时生效。owner 理由: 手改=深思熟虑的显式纠正,
-    与「源头自动选错码」性质不同。flag COSTFLOW_HONOR_USER_RECOG_CODE=0 退回裁决 B(工人码恒覆盖)。"""
-    if _HONOR_USER_RECOGNIZED_CODE and (getattr(sr, "recognized_cost_code_state", "") or "") == "user":
-        _user_code = getattr(sr, "recognized_cost_code", "") or ""
-        if _user_code:
-            return _user_code
-    recognized = getattr(sr, "recognized_cost_code", "") or ""
-    if recognized:
-        return recognized
-    _worker_codes = _g_worker_codes()
-    if _worker_codes and rec is not None:
-        from costflow.services.worker_attribution import attribute_code
-
-        wcodes = _worker_codes.get(_norm_name(_recognized_payee_name(rec)))
-        if wcodes:
-            code, _ambiguous = attribute_code("", wcodes)
-            if code:
-                return code  # 工人单工种码 → 覆盖流程码(owner: 工人码为准)
-            # 多工种歧义 → 落到下面用流程识别码
-    recognized = getattr(sr, "recognized_cost_code", "") or ""
-    if recognized:
-        return recognized
-    return getattr(sr, "cost_code", "") or ""
+def _grouping_cost_code(sr) -> str:
+    """Use the shared flow recognition, retaining its existing raw fallback."""
+    return getattr(sr, "recognized_cost_code", "") or getattr(sr, "cost_code", "") or ""
 
 
 def _group_flat_by_cost_code(
@@ -2094,7 +2029,7 @@ def _group_flat_by_cost_code(
     """Group split rows by dynamic Cost Code and return display order."""
     grouped: Dict[str, List[Tuple[Record, SplitRow]]] = defaultdict(list)
     for rec, sr in flat:
-        code_tokens = split_multi_token(_grouping_code_with_worker(rec, sr)) or [
+        code_tokens = split_multi_token(_grouping_cost_code(sr)) or [
             _NO_COST_CODE_LABEL
         ]
         for t in code_tokens:
@@ -3161,105 +3096,6 @@ def _norm_name(value) -> str:
     return str(value or "").strip().casefold()
 
 
-def _build_worker_roster_view(
-    flat: Sequence[Tuple[Record, SplitRow]], worker_rows: Sequence[dict]
-) -> List[GridRow]:
-    """工人名单视角（动态成本大改造 II, R2）。
-
-    ``worker_rows`` = WorkerRosterDAO 行 dict(id/worker_name/labor_trade/scope_cost_code), 并由
-    控制器附 ``recognized_name``(识别工人名称, 归一到标准供应商; 条11-3)。一名工人(按姓名)多工种
-    → 多行 Cost Code; 「工人姓名/识别工人名称/已申请支付金额」跨其多行竖向合并。
-    **已申请支付金额(owner 设计①)** = 流程取数叶子中「识别供应商名称 = 该工人的识别工人名称」的
-    拆分额合计(双方都归一到标准供应商, 故非标准原名也能对上)。末尾附空白「新增工人」行
-    (worker_id="")供逐格新建。"""
-
-    def _wk_display(w: dict) -> str:
-        # 识别未命中时不丢弃源姓名；呈现层用黄色明确标记
-        # 这是待确认的原文回退，而不是已命中的供应商名。
-        return str(w.get("recognized_name") or w.get("worker_name") or "")
-
-    def _wk_match_key(w: dict) -> str:
-        # 金额匹配键: 识别名优先; 缺则回退原始姓名(未识别到供应商的工人仍按原名统计, 不漏钱)。
-        return str(w.get("recognized_name") or w.get("worker_name") or "")
-
-    # 1) 每位工人的已申请支付金额: 按匹配键 == 流程「识别供应商名称」累加。
-    name_keys = {_norm_name(_wk_match_key(w)) for w in worker_rows if _wk_match_key(w)}
-    applied_by_key: Dict[str, float] = {}
-    for rec, sr in cost_rollup.leaf_items(flat):
-        # owner 2026-06-24: 与科目/供应商口径统一——只统计「计入动态」流程, 排除打回/撤回/手动「否」
-        # (此前漏排, 致工人「已申请支付金额」含非动态流程虚高; 供应商视角 _build_supplier_view 早已此口径)。
-        if not _record_in_dynamic(rec):
-            continue
-        payee = _norm_name(_recognized_payee_name(rec))
-        if payee and payee in name_keys:
-            applied_by_key[payee] = applied_by_key.get(payee, 0.0) + _to_float(
-                getattr(sr, "split_amount", 0.0)
-            )
-
-    # 2) 按姓名分组(保序), 同名多行 = 多工种。
-    by_name_order: List[str] = []
-    by_name: Dict[str, List[dict]] = {}
-    for w in worker_rows:
-        nk = _norm_name(w.get("worker_name"))
-        if nk not in by_name:
-            by_name[nk] = []
-            by_name_order.append(nk)
-        by_name[nk].append(w)
-
-    out: List[GridRow] = []
-    shared = {"wk_name", "wk_recognized_name", "wk_applied_amount"}
-    for nk in by_name_order:
-        group_rows = by_name[nk]
-        # 条11 后续(owner 2026-06-15)去空行: 该工人有真实工种行→只显真实工种行(丢掉历史导入残留的
-        # 空工种行, 即工种列曾被丢留下的空行); 全无工种→留一行供填。结果: 1 工种 1 行, 2 工种 2 行, 无空行。
-        real = [w for w in group_rows if str(w.get("labor_trade") or "").strip()]
-        group_rows = real if real else group_rows[:1]
-        merge = f"worker-person-{nk}"
-        display = _wk_display(group_rows[0])
-        applied = applied_by_key.get(_norm_name(_wk_match_key(group_rows[0])), 0.0)
-        for i, w in enumerate(group_rows):
-            wid = str(w.get("id") or "")
-            row = GridRow(
-                row_id=f"worker-{wid}",
-                record_id=-1,
-                level=0,
-                is_group=False,
-                background="#FFFFFF",
-                merge_group=merge,
-            )
-            if i == 0:
-                row.cells["wk_name"] = str(w.get("worker_name") or "")
-                row.cells["wk_recognized_name"] = display
-                row.cells["wk_applied_amount"] = _fmt_amount(applied) if applied else ""
-                if not str(w.get("recognized_name") or "").strip() and display:
-                    row.cell_backgrounds["wk_recognized_name"] = (
-                        ui_colors.RECOGNITION_UNMATCHED
-                    )
-                    row.tooltips["wk_recognized_name"] = _tooltip(
-                        "grid.tooltip.worker.unmatched_showing_source"
-                    )
-                # 审计 B2: 携带匹配键供 footer 去重——两个工人名归一到同一标准供应商时合计只计一次, 不双计。
-                row.raw_cells["_wk_match_key"] = _norm_name(_wk_match_key(group_rows[0]))
-                row.cell_bold.add("wk_name")
-            row.cells["wk_trade"] = str(w.get("labor_trade") or "")
-            code = str(w.get("scope_cost_code") or "").strip()
-            code_display, code_matched = _cost_code_display(
-                code,
-                descriptions_by_code=_g_cost_code_combined(),
-            )
-            row.cells["wk_cost_code"] = code_display
-            row.raw_cells["scope_cost_code"] = code
-            if code and not code_matched:
-                row.cell_backgrounds["wk_cost_code"] = ui_colors.RECOGNITION_UNMATCHED
-                row.tooltips["wk_cost_code"] = _tooltip("grid.tooltip.cost_code.unmatched")
-            row.shared_columns.update(shared)
-            row.raw_cells.update({"worker_id": wid, "view_key": "worker_roster"})
-            out.append(row)
-    # 末尾空白新增工人行。
-    add = GridRow(row_id="worker-", record_id=-1, level=0, is_group=False, background="#FFFFFF")
-    add.raw_cells.update({"worker_id": "", "view_key": "worker_roster"})
-    out.append(add)
-    return out
 
 
 def _supplier_project_name(rec: Record, sr: SplitRow) -> str:

@@ -21,9 +21,7 @@ $fastTestFiles = @(
   "tests/test_formula_engine.py",
   "tests/test_text_utils.py",
   "tests/test_time_format.py",
-  "tests/test_to_float_currency.py",
-  "tests/test_worker_roster_import.py",
-  "tests/test_worker_trade_codes.py"
+  "tests/test_to_float_currency.py"
 )
 
 Write-Host "==> [1/3] compileall" -ForegroundColor Cyan

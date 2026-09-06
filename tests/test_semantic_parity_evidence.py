@@ -1805,27 +1805,6 @@ def test_actual_view_surface_normalizes_qt_display_amounts() -> None:
             }
         ],
     )
-    worker_roster = _actual_runtime_view(
-        "worker_roster",
-        rows_override=[
-            {
-                "row_key": "worker-1",
-                "entity_type": "worker_roster",
-                "entity_id": "worker-1",
-                "row_revision": 9,
-                "values": {
-                    "id": "worker-1",
-                    "worker_name": "Worker",
-                    "labor_trade": "",
-                    "day_rate": "",
-                    "hour_rate": "",
-                    "scope_cost_code": "",
-                    "recognized_name": "",
-                    "wk_applied_amount": "",
-                },
-            }
-        ],
-    )
 
     assert cost_code["surface_error"] == ""
     cost_details = {
@@ -1841,8 +1820,6 @@ def test_actual_view_surface_normalizes_qt_display_amounts() -> None:
     assert fee_details["fee-General:fee_incurred_dynamic_cost"]["incurred_cost"] == "1234.5"
     assert "fee-General:fee_dynamic_cost" not in fee_details
 
-    assert worker_roster["surface_error"] == ""
-    assert worker_roster["canonical_surface"]["details"][0]["paid_amount"] == "0"
 
 
 @pytest.mark.parametrize("invalid_amount", ["not-an-amount", "12,34"])
@@ -1993,8 +1970,6 @@ def _actual_runtime_view(
             "led_contract_amount": 0,
             "led_scope_split_amount": 0,
         }
-    elif view_key == "worker_roster":
-        footer = {"wk_applied_amount": 0}
     elif view_key == "off_process_cost":
         footer = {"op_amount": 0, "op_paid_amount": 0}
     summary = {

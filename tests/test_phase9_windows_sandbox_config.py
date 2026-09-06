@@ -81,7 +81,6 @@ def _write_signed_build_manifest(release_dir: Path) -> Path:
         "project_budget",
         "project_master",
         "vendor_master",
-        "worker_roster",
     }
     identities = [
         *((import_type, "") for import_type in sorted(import_types)),

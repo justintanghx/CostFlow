@@ -39,7 +39,6 @@ class ViewMode(str, Enum):
     COST_CODE_DICT = "cost_code_dict"  # 科目释义可编辑字典视角
     PROJECT_BUDGET = "project_budget"  # 项目预算工作簿视角 (多标签, 独立 widget)
     CONTRACT_LEDGER = "contract_ledger"  # 合同台账 (动态成本大改造 M3, 替换旧 CONTRACT)
-    WORKER_ROSTER = "worker_roster"  # 工人名单 (动态成本大改造 II, R2)
     PAYMENT = "payment"  # 付款视角 (按月时间轴表 + 柱线图, 大改造III C)
     COST_REPORT = "cost_report"  # 成本报告 (拍照对比 + 后评估, 大改造III D, 独立 widget)
     OFF_PROCESS_COST = "off_process_cost"  # 无流程成本 (手动录入没走流程的费用, 计入动态成本)
@@ -113,7 +112,6 @@ G_PROJECT_INFO_SUMMARY = "project_info_summary_band"  # 面积求和(建筑面�
 G_PROJECT_INFO_FLAG = "project_info_flag_band"
 G_COST_CODE_DICT = "cost_code_dict_band"  # 科目释义字典栏
 G_LEDGER = "ledger_band"  # 合同台账栏 (动态成本大改造 M3)
-G_WORKER = "worker_band"  # 工人名单栏 (动态成本大改造 II, R2)
 G_OFF_PROCESS = "off_process_band"  # 无流程成本栏
 
 # 兼容旧导入（部分 presenter 代码仍引用）。新代码全部走上面的 G_* 常量。
@@ -409,9 +407,6 @@ GROUPS: List[GridGroup] = [
     ),
     GridGroup(
         G_LEDGER, "合同台账", visible_modes={ViewMode.CONTRACT_LEDGER}, bg="#DCE7F7", fg="#1A3A6C"
-    ),
-    GridGroup(
-        G_WORKER, "工人名单", visible_modes={ViewMode.WORKER_ROSTER}, bg="#E2F2EF", fg="#0F4C46"
     ),
     GridGroup(
         G_OFF_PROCESS,
@@ -1770,59 +1765,10 @@ COLUMNS: List[GridColumn] = [
         width=200,
         visible_modes={ViewMode.CONTRACT_LEDGER},
     ),
-    # ----- 工人名单视角 (动态成本大改造 II, R2) -----
-    # 一名工人多工种 = 多行 Cost Code(姓名/已申请金额跨其多行竖向合并); 工人对应Cost Code
-    # 据工种自动识别(可手改单选); 已申请支付金额 = 流程视角识别供应商名称=工人姓名 的拆分额合计。
-    GridColumn(
-        "wk_name",
-        "工人姓名",
-        G_WORKER,
-        editable=True,
-        width=140,
-        visible_modes={ViewMode.WORKER_ROSTER},
-    ),
-    # 条11-3(owner 设计①): 识别工人名称 = 把工人姓名归一到标准供应商(同识别供应商名称的
-    # VendorIndex + vendors 下拉单选)。已申请支付金额据此匹配流程「识别供应商名称」统计。
-    GridColumn(
-        "wk_recognized_name",
-        "识别工人名称",
-        G_WORKER,
-        editable=True,
-        width=160,
-        dropdown="vendors",
-        visible_modes={ViewMode.WORKER_ROSTER},
-    ),
-    GridColumn(
-        "wk_trade",
-        "工种",
-        G_WORKER,
-        editable=True,
-        width=140,
-        visible_modes={ViewMode.WORKER_ROSTER},
-    ),
-    GridColumn(
-        "wk_cost_code",
-        "工人对应Cost Code",
-        G_WORKER,
-        editable=True,
-        width=220,
-        dropdown="cost_codes",
-        visible_modes={ViewMode.WORKER_ROSTER},
-    ),
-    GridColumn(
-        "wk_applied_amount",
-        "已申请支付金额",
-        G_WORKER,
-        editable=False,
-        align="right",
-        width=150,
-        is_amount=True,
-        visible_modes={ViewMode.WORKER_ROSTER},
-    ),
     # ----- 无流程成本视角 (手动录入没走流程的费用, 计入动态成本) -----
     # 项目/Cost Code/收款单位 = 与科目视角识别单元格同款下拉单选(projects/cost_codes/vendors)。
     # 支付时间 = 8 位 YYYYMMDD(付款视角按它分月, 保存处校验)。是否计入动态默认「是」, 改「否」即从
-    # 科目/供应商/费用类别/付款/工人 全部排除(但仍显示在本表, 可在此改回是)。
+    # 科目/供应商/费用类别/付款 全部排除(但仍显示在本表, 可在此改回是)。
     GridColumn(
         "op_project",
         "项目名称",

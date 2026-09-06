@@ -205,7 +205,7 @@ async def lock_accounting_mutation_scopes(cur, bodies, user, *, extra_project_id
         from .cost_code_projection_jobs import lock_cost_code_dictionary
 
         await lock_cost_code_dictionary(cur)
-    for kind in sorted(kinds & {"worker_master", "vendor_master"}):
+    for kind in sorted(kinds & {"vendor_master"}):
         await cur.execute("select pg_advisory_xact_lock(hashtextextended(%s,0))",
                           (f"costflow-master:{user.org_id}:{kind}",))
 

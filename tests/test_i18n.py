@@ -197,8 +197,6 @@ class StringRegistryTest(unittest.TestCase):
             "tb.master.delete_cost_code",
             "tb.master.add_contract",
             "tb.master.delete_contract",
-            "tb.master.add_worker",
-            "tb.master.delete_worker",
             "tb.master.add_off_process",
             "tb.master.delete_row",
             "tb.master.import_excel",
@@ -207,8 +205,6 @@ class StringRegistryTest(unittest.TestCase):
             "tb.master.import_cost_code_dict_tip",
             "tb.master.import_contract_ledger",
             "tb.master.import_contract_ledger_tip",
-            "tb.master.import_worker_roster",
-            "tb.master.import_worker_roster_tip",
             "tb.master.import_off_process",
             "tb.master.import_off_process_tip",
         }

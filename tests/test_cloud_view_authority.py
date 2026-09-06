@@ -1617,76 +1617,8 @@ def test_cost_code_footer_prefers_numeric_own_fact_over_x_slash_y_display() -> N
         )
 
 
-def test_worker_footer_deduplicates_applied_amount_by_exact_match_key() -> None:
-    contract = build_financial_contract([], scope_key="project")
-    rows = [
-        GridRow(
-            row_id="worker-a",
-            record_id=1,
-            level=0,
-            raw_cells={"wk_applied_amount": 100.0, "_wk_match_key": "supplier-x"},
-        ),
-        GridRow(
-            row_id="worker-b",
-            record_id=2,
-            level=0,
-            raw_cells={"wk_applied_amount": 100.0, "_wk_match_key": "supplier-x"},
-        ),
-        GridRow(
-            row_id="worker-c",
-            record_id=3,
-            level=0,
-            raw_cells={"wk_applied_amount": 25.0, "_wk_match_key": "supplier-y"},
-        ),
-    ]
-
-    display = build_cloud_financial_display(
-        rows=rows,
-        columns=[
-            SimpleNamespace(
-                key="wk_applied_amount",
-                is_amount=True,
-                is_percent=False,
-                no_footer_sum=False,
-            )
-        ],
-        view_key="worker_roster",
-        scope_key="project",
-        snapshot_revision="worker-r7",
-        financial_contract=contract,
-    )
-
-    assert display.footer_raw_cells["wk_applied_amount"] == 125.0
-    assert display.footer_cells["wk_applied_amount"] == "125.00"
 
 
-def test_worker_footer_rejects_numeric_amount_without_exact_match_key() -> None:
-    with pytest.raises(
-        CloudFinancialDisplayError,
-        match="_wk_match_key identity is missing",
-    ):
-        build_cloud_financial_display(
-            rows=[
-                GridRow(
-                    row_id="worker-a",
-                    record_id=1,
-                    level=0,
-                    raw_cells={"wk_applied_amount": 100.0},
-                )
-            ],
-            columns=[
-                SimpleNamespace(
-                    key="wk_applied_amount",
-                    is_amount=True,
-                    is_percent=False,
-                    no_footer_sum=False,
-                )
-            ],
-            view_key="worker_roster",
-            scope_key="project",
-            snapshot_revision="worker-r7",
-            financial_contract=build_financial_contract([], scope_key="project"),
-        )
 
 
 def test_cloud_header_filter_reuses_authoritative_footer_and_keeps_project_metrics(
@@ -4789,7 +4721,7 @@ def _row(
 
 def test_cloud_view_inventory_is_exactly_all_product_view_modes() -> None:
     assert CLOUD_VIEW_KEYS == tuple(mode.value for mode in ViewMode)
-    assert len(CLOUD_VIEW_KEYS) == 15
+    assert len(CLOUD_VIEW_KEYS) == 14
 
 
 @pytest.mark.parametrize(
@@ -9922,22 +9854,22 @@ def test_structural_split_and_ledger_entries_submit_typed_cloud_mutations_only(
 
 def test_cloud_batch_action_submits_one_atomic_request_off_ui_thread(loaded_window, qapp) -> None:
     window = loaded_window
-    scope = _Scope("acct", "org", "project", "worker_roster")
+    scope = _Scope("acct", "org", "project", "supplier")
     payload = _payload(
         scope,
         rows=[
             _row(
-                f"worker-row-{index}",
-                entity_type="worker_master",
+                f"vendor-row-{index}",
+                entity_type="vendor_master",
                 entity_id=f"W{index}",
-                row_revision=f"worker-r{index}",
-                values={"worker_id": f"W{index}"},
+                row_revision=f"vendor-r{index}",
+                values={"vendor_uid": f"W{index}"},
             )
             for index in (1, 2)
         ],
     )
     runtime = _Runtime(
-        {"worker_roster": _Envelope(_Manifest(scope, "workers-r1", _hash(payload), 9), payload)}
+        {"supplier": _Envelope(_Manifest(scope, "vendors-r1", _hash(payload), 9), payload)}
     )
     window._v2_configure_cloud_runtime(
         runtime,
@@ -9948,7 +9880,7 @@ def test_cloud_batch_action_submits_one_atomic_request_off_ui_thread(loaded_wind
         scope_factory=_Scope,
         mutation_factory=MutationCommand,
     )
-    window._v2_view_mode = ViewMode.WORKER_ROSTER
+    window._v2_view_mode = ViewMode.SUPPLIER
     assert window._v2_request_authoritative_view()
     assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None, timeout=8.0)
 
@@ -9957,9 +9889,9 @@ def test_cloud_batch_action_submits_one_atomic_request_off_ui_thread(loaded_wind
         [
             {
                 "operation": "delete",
-                "entity_type": "worker_master",
+                "entity_type": "vendor_master",
                 "entity_id": f"W{index}",
-                "metadata_row_id": f"worker-row-{index}",
+                "metadata_row_id": f"vendor-row-{index}",
                 "payload": {"id": f"W{index}"},
             }
             for index in (1, 2)
@@ -9970,8 +9902,8 @@ def test_cloud_batch_action_submits_one_atomic_request_off_ui_thread(loaded_wind
     assert len(runtime.mutation_batches) == 1
     assert [command.entity_id for command in runtime.mutations] == ["W1", "W2"]
     assert [command.expected_revision for command in runtime.mutations] == [
-        "worker-r1",
-        "worker-r2",
+        "vendor-r1",
+        "vendor-r2",
     ]
 
 
@@ -10336,7 +10268,7 @@ def test_cloud_collector_completions_queue_while_import_dialog_is_active(
     assert SOURCE_PAYMENT_LARK in window.refresh_pending
 
 
-def test_all_eight_business_import_ui_entries_route_to_cloud_preview_lifecycle(
+def test_all_seven_business_import_ui_entries_route_to_cloud_preview_lifecycle(
     main_window, monkeypatch
 ) -> None:
     """Every retained business-file import entry has one cloud-only route."""
@@ -10351,7 +10283,6 @@ def test_all_eight_business_import_ui_entries_route_to_cloud_preview_lifecycle(
     )
 
     window._v2_import_contract_ledger()
-    window._v2_import_worker_roster()
     window._v2_import_off_process_cost()
     monkeypatch.setattr(window, "_v2_master_view_kind", lambda: "project")
     selections = iter(("project_info_import_area", "project_info_import_project"))
@@ -10372,7 +10303,6 @@ def test_all_eight_business_import_ui_entries_route_to_cloud_preview_lifecycle(
 
     assert [call["import_type"] for call in calls] == [
         "contract_ledger",
-        "worker_roster",
         "off_process_cost",
         "project_area",
         "project_master",
@@ -10380,7 +10310,7 @@ def test_all_eight_business_import_ui_entries_route_to_cloud_preview_lifecycle(
         "cost_code_dict",
         "project_budget",
     ]
-    assert len(calls) == 8
+    assert len(calls) == 7
 
 
 @pytest.mark.parametrize(

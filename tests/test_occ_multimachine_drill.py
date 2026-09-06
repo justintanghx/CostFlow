@@ -66,24 +66,24 @@ def _machine(tmp_path, name):
     return db
 
 
-def _edit_worker(db, name):
+def _edit_cost(db, name):
     db.execute(
-        "UPDATE cloud_worker_master SET worker_name=?, revision=revision+1, updated_at=? "
+        "UPDATE cloud_off_process_cost SET payee=?, revision=revision+1, updated_at=? "
         "WHERE id='w1'",
         (name, "9.0"),
     )
 
 
 def _server_name(server):
-    return server.tables["cloud_worker_master"][("w1",)]["worker_name"]
+    return server.tables["cloud_off_process_cost"][("w1",)]["payee"]
 
 
 def _seed_server(server):
-    server.tables["cloud_worker_master"] = {
+    server.tables["cloud_off_process_cost"] = {
         ("w1",): {
             "id": "w1",
             "org_id": "local",
-            "worker_name": "orig",
+            "payee": "orig",
             "updated_at": "1.0",
             "revision": 1,
             "is_deleted": 0,
@@ -97,7 +97,7 @@ def _drain_push(engine, rounds=4):
 
 
 def test_concurrent_edit_cloud_wins_until_explicit_overwrite(tmp_path):
-    server = _OccCloud({"cloud_worker_master": ("id",)})
+    server = _OccCloud({"cloud_off_process_cost": ("id",)})
     _seed_server(server)
 
     dbA = _machine(tmp_path, "A.db")
@@ -107,23 +107,23 @@ def test_concurrent_edit_cloud_wins_until_explicit_overwrite(tmp_path):
     # 两台都先拉到 rev1(离线编辑前的共同起点)
     engA.pull()
     engB.pull()
-    assert dbA.fetchone("SELECT revision FROM cloud_worker_master WHERE id='w1'")["revision"] == 1
-    assert dbB.fetchone("SELECT revision FROM cloud_worker_master WHERE id='w1'")["revision"] == 1
+    assert dbA.fetchone("SELECT revision FROM cloud_off_process_cost WHERE id='w1'")["revision"] == 1
+    assert dbB.fetchone("SELECT revision FROM cloud_off_process_cost WHERE id='w1'")["revision"] == 1
 
     # A 先改先推 → 服务器 = A 的值(rev2)
-    _edit_worker(dbA, "A-edit")
+    _edit_cost(dbA, "A-edit")
     _drain_push(engA)
     assert _server_name(server) == "A-edit"
-    assert server.tables["cloud_worker_master"][("w1",)]["revision"] == 2
+    assert server.tables["cloud_off_process_cost"][("w1",)]["revision"] == 2
 
     # B(还在 rev1)改 → rev2 → 推被拒 → 云端版本显示为准, B 的本地草稿进冲突箱。
-    _edit_worker(dbB, "B-edit")
+    _edit_cost(dbB, "B-edit")
     _drain_push(engB)
 
     assert _server_name(server) == "A-edit", "旧本地写不能自动覆盖云端新版本"
-    assert server.tables["cloud_worker_master"][("w1",)]["revision"] == 2
+    assert server.tables["cloud_off_process_cost"][("w1",)]["revision"] == 2
     assert (
-        dbB.fetchone("SELECT worker_name FROM cloud_worker_master WHERE id='w1'")["worker_name"]
+        dbB.fetchone("SELECT payee FROM cloud_off_process_cost WHERE id='w1'")["payee"]
         == "A-edit"
     )
 
@@ -131,19 +131,19 @@ def test_concurrent_edit_cloud_wins_until_explicit_overwrite(tmp_path):
     conflicts = ConflictLogDAO(dbB).unresolved()
     assert len(conflicts) == 1, conflicts
     c = conflicts[0]
-    assert c["entity_type"] == "worker_master" and c["entity_key"] == "w1"
+    assert c["entity_type"] == "off_process_cost" and c["entity_key"] == "w1"
     blob = c.get("payload_json") or ""
     assert "B-edit" in blob and "A-edit" in blob, "本地草稿和云端行都应可查"
 
     assert force_local_over_cloud(dbB, c, resolved_by="tester") is True
     _drain_push(engB)
     assert _server_name(server) == "B-edit", "只有显式覆盖动作才可把本地草稿写回云端"
-    assert server.tables["cloud_worker_master"][("w1",)]["revision"] == 3
+    assert server.tables["cloud_off_process_cost"][("w1",)]["revision"] == 3
 
     # A 此后再拉, 看到 B 的显式覆盖值, 收敛
     engA.pull()
     assert (
-        dbA.fetchone("SELECT worker_name FROM cloud_worker_master WHERE id='w1'")["worker_name"]
+        dbA.fetchone("SELECT payee FROM cloud_off_process_cost WHERE id='w1'")["payee"]
         == "B-edit"
     )
     dbA.close()
@@ -152,19 +152,19 @@ def test_concurrent_edit_cloud_wins_until_explicit_overwrite(tmp_path):
 
 def test_sequential_edit_after_pull_no_conflict(tmp_path):
     """B 先拉到 A 的值再编辑 → 版本递增、干净收敛、无冲突。"""
-    server = _OccCloud({"cloud_worker_master": ("id",)})
+    server = _OccCloud({"cloud_off_process_cost": ("id",)})
     _seed_server(server)
     dbA = _machine(tmp_path, "A2.db")
     dbB = _machine(tmp_path, "B2.db")
     engA, engB = SyncEngine(server, dbA), SyncEngine(server, dbB)
 
     engA.pull()
-    _edit_worker(dbA, "A-edit")
+    _edit_cost(dbA, "A-edit")
     _drain_push(engA)
 
     # B 先拉到 A 的值(rev2)再改 → rev3 → 推成功, 无冲突
     engB.pull()
-    _edit_worker(dbB, "B-edit")
+    _edit_cost(dbB, "B-edit")
     _drain_push(engB)
     assert _server_name(server) == "B-edit"
     assert ConflictLogDAO(dbB).unresolved_count() == 0, "顺序编辑不该有冲突"
@@ -174,7 +174,7 @@ def test_sequential_edit_after_pull_no_conflict(tmp_path):
 
 def test_occ_adopt_when_content_same(tmp_path):
     """内容相同只是本地版本落后 → 握手只对齐版本号(adopt), 不误记冲突。"""
-    server = _OccCloud({"cloud_worker_master": ("id",)})
+    server = _OccCloud({"cloud_off_process_cost": ("id",)})
     _seed_server(server)
     dbA = _machine(tmp_path, "A3.db")
     dbB = _machine(tmp_path, "B3.db")
@@ -183,14 +183,14 @@ def test_occ_adopt_when_content_same(tmp_path):
     engA.pull()
     engB.pull()
     # A 改成 X 并推上(服务器 rev2 = "same")
-    _edit_worker(dbA, "same")
+    _edit_cost(dbA, "same")
     _drain_push(engA)
 
     # B 也改成**相同内容** "same"(rev2)→ 推被拒(2<=2)→ 握手发现内容一致 → adopt rev2, 不留冲突
-    _edit_worker(dbB, "same")
+    _edit_cost(dbB, "same")
     _drain_push(engB)
     assert ConflictLogDAO(dbB).unresolved_count() == 0, "内容相同不该记冲突"
-    assert dbB.fetchone("SELECT revision FROM cloud_worker_master WHERE id='w1'")["revision"] == 2
+    assert dbB.fetchone("SELECT revision FROM cloud_off_process_cost WHERE id='w1'")["revision"] == 2
     dbA.close()
     dbB.close()
 
@@ -234,7 +234,7 @@ def test_occ_unreachable_handshake_eventually_dead_not_infinite(tmp_path):
 
     db = _machine(tmp_path, "stuck.db")
     db.execute(
-        "INSERT INTO cloud_worker_master(id, org_id, worker_name, updated_at, revision, is_deleted) "
+        "INSERT INTO cloud_off_process_cost(id, org_id, payee, updated_at, revision, is_deleted) "
         "VALUES('w1','local','x','9.0',2,0)"
     )
     eng = SyncEngine(_StuckCloud(), db)
@@ -248,29 +248,29 @@ def test_occ_unreachable_handshake_eventually_dead_not_infinite(tmp_path):
 
 def test_occ_stale_write_is_retired_after_cloud_adopt(tmp_path):
     """陈旧写被拒后销账并采用云端, 不再自动提版重推旧本地值。"""
-    server = _OccCloud({"cloud_worker_master": ("id",)})
+    server = _OccCloud({"cloud_off_process_cost": ("id",)})
     _seed_server(server)
     dbB = _machine(tmp_path, "Bx.db")
     engB = SyncEngine(server, dbB)
     engB.pull()  # B 拿到 rev1
 
     # 别机 A 先把服务器推到 rev2 'A1'
-    server.tables["cloud_worker_master"][("w1",)] = {
+    server.tables["cloud_off_process_cost"][("w1",)] = {
         "id": "w1",
         "org_id": "local",
-        "worker_name": "A1",
+        "payee": "A1",
         "updated_at": "2.0",
         "revision": 2,
         "is_deleted": 0,
     }
     # B 改 'B1' → 推被拒 → 本地显示采用 A1, B1 留作冲突草稿, 队列销账。
-    _edit_worker(dbB, "B1")
+    _edit_cost(dbB, "B1")
     engB.push()
     # 又一台 C 把服务器推到 rev3; B 已没有自动重推入口, 不会覆盖 C。
-    server.tables["cloud_worker_master"][("w1",)] = {
+    server.tables["cloud_off_process_cost"][("w1",)] = {
         "id": "w1",
         "org_id": "local",
-        "worker_name": "C1",
+        "payee": "C1",
         "updated_at": "3.0",
         "revision": 3,
         "is_deleted": 0,
@@ -289,20 +289,20 @@ def test_occ_stale_write_is_retired_after_cloud_adopt(tmp_path):
 
 def test_occ_numeric_text_difference_is_conflict_not_silently_adopted(tmp_path):
     """数值型文本差异('00' vs '0')必须进冲突草稿, 不能被误判相同而丢失。"""
-    server = _OccCloud({"cloud_worker_master": ("id",)})
+    server = _OccCloud({"cloud_off_process_cost": ("id",)})
     _seed_server(server)
     dbB = _machine(tmp_path, "Bnum.db")
     engB = SyncEngine(server, dbB)
     engB.pull()
-    server.tables["cloud_worker_master"][("w1",)] = {
+    server.tables["cloud_off_process_cost"][("w1",)] = {
         "id": "w1",
         "org_id": "local",
-        "worker_name": "0",
+        "payee": "0",
         "updated_at": "2.0",
         "revision": 2,
         "is_deleted": 0,
     }
-    _edit_worker(dbB, "00")  # 与服务器 '0' 数值相等、文本不同
+    _edit_cost(dbB, "00")  # 与服务器 '0' 数值相等、文本不同
     _drain_push(engB)
     assert ConflictLogDAO(dbB).unresolved_count() == 1, "数值型文本差异应冲突留底, 不该静默 adopt"
     assert _server_name(server) == "0", "旧本地文本不能自动覆盖云端"
@@ -315,20 +315,20 @@ def test_occ_numeric_text_difference_is_conflict_not_silently_adopted(tmp_path):
 
 def test_occ_conflict_write_throw_does_not_orphan(tmp_path, monkeypatch):
     """应用云端行中途抛错(模拟 'database is locked')→ qid 仍 pending 待重试, 不先销账留孤儿。"""
-    server = _OccCloud({"cloud_worker_master": ("id",)})
+    server = _OccCloud({"cloud_off_process_cost": ("id",)})
     _seed_server(server)
     dbB = _machine(tmp_path, "Bthrow.db")
     engB = SyncEngine(server, dbB)
     engB.pull()
-    server.tables["cloud_worker_master"][("w1",)] = {
+    server.tables["cloud_off_process_cost"][("w1",)] = {
         "id": "w1",
         "org_id": "local",
-        "worker_name": "A1",
+        "payee": "A1",
         "updated_at": "2.0",
         "revision": 2,
         "is_deleted": 0,
     }
-    _edit_worker(dbB, "B1")
+    _edit_cost(dbB, "B1")
 
     def _boom(*a, **k):
         raise RuntimeError("database is locked")
@@ -344,7 +344,7 @@ def test_occ_conflict_write_throw_does_not_orphan(tmp_path, monkeypatch):
     )["c"]
     assert pend == 1 and done == 0, f"抛错不该销账留孤儿: pending={pend} done={done}"
     assert (
-        dbB.fetchone("SELECT worker_name FROM cloud_worker_master WHERE id='w1'")["worker_name"]
+        dbB.fetchone("SELECT payee FROM cloud_off_process_cost WHERE id='w1'")["payee"]
         == "B1"
     ), "本地后改内容不该丢"
     dbB.close()

@@ -75,7 +75,7 @@ DIRECT_CRUD_VIEW_ENTITIES = {
     "off_process_cost": "off_process_cost",
     "project_info": "project_master",
     "supplier": "vendor_master",
-    "worker_roster": "worker_master",
+
 }
 DERIVED_EDIT_VIEWS = frozenset(
     {
@@ -131,7 +131,6 @@ BUSINESS_DIRECT_IMPORT_TYPES = frozenset(
         "off_process_cost",
         "project_area",
         "project_budget",
-        "worker_roster",
     }
 )
 PERFORMANCE_DATASETS = frozenset({"production", "synthetic_2x"})
@@ -2486,7 +2485,7 @@ class _TrackedCostFlowProbe:
             "project_budget": "_v2_import_project_budget",
             "project_master": "_v2_master_import_excel",
             "vendor_master": "_v2_master_import_excel",
-            "worker_roster": "_v2_import_worker_roster",
+
         }
         if self.context.kind == "current":
             entrypoints = {
@@ -4648,7 +4647,7 @@ class _TrackedCostFlowProbe:
             "project_budget": "cost_summary",
             "project_master": "project_info",
             "vendor_master": "supplier",
-            "worker_roster": "worker_roster",
+
         }[import_type]
 
     def _load_primary_import_view(self, import_type: str) -> dict[str, Any]:
@@ -5070,7 +5069,7 @@ class _TrackedCostFlowProbe:
                 "off_process_cost": "_v2_import_off_process_cost",
                 "project_area": "_v2_import_project_areas",
                 "project_budget": "_v2_import_project_budget",
-                "worker_roster": "_v2_import_worker_roster",
+
             }
 
             def invoke() -> None:

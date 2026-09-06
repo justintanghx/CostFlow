@@ -68,7 +68,6 @@ BUSINESS_IMPORT_ENTITY_TYPES = {
     "project_budget": "project_budget_version",
     "project_master": "project_master",
     "vendor_master": "vendor_master",
-    "worker_roster": "worker_master",
 }
 
 
@@ -280,8 +279,6 @@ def _parse_business_import(import_type: str, safe_name: str, upload_path: str, *
         return parsed
     if import_type == "off_process_cost":
         return _parsed(import_type, safe_name, _parse_table_rows(sheets, OFF_PROCESS_ALIASES))
-    if import_type == "worker_roster":
-        return _parsed(import_type, safe_name, _parse_worker_roster(sheets))
     if import_type == "project_area":
         return _parsed(import_type, safe_name, _parse_project_area(sheets))
     if import_type == "contract_ledger":
@@ -457,23 +454,6 @@ def _parse_cost_code_dict(path: str) -> list[dict[str, Any]]:
     ]
 
 
-def _parse_worker_roster(sheets: list[tuple[str, list[list[Any]]]]) -> list[dict[str, Any]]:
-    from costflow.services.worker_roster_import import parse_worker_rows
-
-    out: list[dict[str, Any]] = []
-    for sheet_name, values in sheets:
-        for row in parse_worker_rows(values):
-            out.append(
-                {
-                    "source_sheet": sheet_name,
-                    "worker_name": row.worker_name,
-                    "labor_trade": row.labor_trade,
-                    "scope_cost_code": row.scope_cost_code,
-                    "day_rate": row.day_rate,
-                    "hour_rate": row.hour_rate,
-                }
-            )
-    return out
 
 
 def _parse_project_area(sheets: list[tuple[str, list[list[Any]]]]) -> list[dict[str, Any]]:
@@ -946,8 +926,6 @@ async def _apply_rows(cur: Any, parsed: ParsedImportFile, *, user: UserContext) 
         return await _apply_cost_code_dict(cur, parsed.rows)
     if parsed.import_type == "project_area":
         return await _apply_project_area(cur, parsed.rows)
-    if parsed.import_type == "worker_roster":
-        return await _apply_worker_roster(cur, parsed.rows)
     if parsed.import_type == "off_process_cost":
         return await _apply_off_process_cost(cur, parsed.rows)
     if parsed.import_type == "contract_ledger":
@@ -1289,49 +1267,6 @@ async def _apply_project_area(cur: Any, rows: list[dict[str, Any]]) -> int:
     return count
 
 
-async def _apply_worker_roster(cur: Any, rows: list[dict[str, Any]]) -> int:
-    count = 0
-    now = _now()
-    for row in rows:
-        name = _text(row.get("worker_name"))
-        if not name:
-            continue
-        basis = "|".join([name, _text(row.get("labor_trade")), _text(row.get("scope_cost_code"))])
-        worker_id = "worker-" + hashlib.sha1(basis.encode("utf-8")).hexdigest()[:16]
-        await cur.execute(
-            """
-            insert into cloud_worker_master(
-                id, org_id, worker_name, labor_trade, day_rate, hour_rate, scope_cost_code,
-                created_at, updated_at, revision, is_deleted, deleted_at, raw_json
-            )
-            values (%s, %s, %s, %s, %s, %s, %s, %s, %s, 1, 0, null, %s)
-            on conflict(id) do update set
-                worker_name = excluded.worker_name,
-                labor_trade = excluded.labor_trade,
-                day_rate = excluded.day_rate,
-                hour_rate = excluded.hour_rate,
-                scope_cost_code = excluded.scope_cost_code,
-                updated_at = excluded.updated_at,
-                revision = cloud_worker_master.revision + 1,
-                is_deleted = 0,
-                deleted_at = null,
-                raw_json = excluded.raw_json
-            """,
-            (
-                worker_id,
-                ORG_ID,
-                name,
-                _text(row.get("labor_trade")),
-                _number(row.get("day_rate")),
-                _number(row.get("hour_rate")),
-                _text(row.get("scope_cost_code")),
-                now,
-                now,
-                _json(row),
-            ),
-        )
-        count += 1
-    return count
 
 
 async def _apply_off_process_cost(cur: Any, rows: list[dict[str, Any]]) -> int:

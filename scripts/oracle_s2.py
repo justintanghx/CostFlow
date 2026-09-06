@@ -23,7 +23,6 @@ from costflow.db import (  # noqa: E402
     ContractLedgerDAO,
     MasterDataMirrorDAO,
     OffProcessCostDAO,
-    WorkerRosterDAO,
     open_db,
 )
 from costflow.services import mirror_write  # noqa: E402
@@ -41,7 +40,6 @@ def _overall(fp: dict) -> str:
 CHURN_TABLES = (
     "cloud_contract_ledger",
     "cloud_contract_ledger_lines",
-    "cloud_worker_master",
     "cloud_off_process_cost",
 )
 
@@ -90,17 +88,6 @@ def _reimport_all(db):
                 project_id=r["project_id"] or "", raw_json=r["raw_json"],
             )
         counts["lines"] = len(rows)
-
-        wdao = WorkerRosterDAO(db)
-        rows = _active_rows(db, "cloud_worker_master")
-        for r in rows:
-            wdao.upsert(
-                str(r["org_id"]), worker_id=str(r["id"]),
-                worker_name=r["worker_name"] or "", labor_trade=r["labor_trade"] or "",
-                scope_cost_code=r["scope_cost_code"] or "",
-                day_rate=r["day_rate"], hour_rate=r["hour_rate"], recognized_name=None,
-            )
-        counts["workers"] = len(rows)
 
         odao = OffProcessCostDAO(db)
         rows = _active_rows(db, "cloud_off_process_cost")

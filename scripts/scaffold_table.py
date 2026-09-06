@@ -250,7 +250,7 @@ def gen_checklist(spec: dict) -> str:
         f"#   • costflow/views/grid_columns.py: ViewMode 加一项 {name.upper()} = \"{name}\";\n"
         f"#     加 GridGroup + 各 GridColumn(visible_modes={{ViewMode.{name.upper()}}})。\n"
         f"#   • costflow/app/controllers/editing.py: _v2_save_{name}_field(...) 内联编辑保存(调 ⑦)。\n"
-        f"#   • 主数据工具条按钮文案/导入入口(照 worker_roster/contract_ledger)。\n"
+        f"#   • 主数据工具条按钮文案/导入入口(照 vendor_master/contract_ledger)。\n"
         f"# ⑨ 部署: 把生成的 admin_service/{table}.sql 在服务器跑一次(建云端表+RLS)。\n"
         f"# ⑩ 测试 + CI 五步绿后提交。"
     )

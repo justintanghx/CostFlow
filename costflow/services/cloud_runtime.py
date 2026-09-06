@@ -52,7 +52,6 @@ CLOUD_UI_VIEW_KEYS = frozenset(
         "cost_code_dict",
         "project_budget",
         "contract_ledger",
-        "worker_roster",
         "payment",
         "cost_report",
         "off_process_cost",

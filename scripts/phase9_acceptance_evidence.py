@@ -133,7 +133,6 @@ EXPECTED_STAGING_VIEW_KEYS = frozenset(
         "cost_code_dict",
         "project_budget",
         "contract_ledger",
-        "worker_roster",
         "payment",
         "cost_report",
         "project_info",
@@ -151,7 +150,6 @@ EXPECTED_STAGING_IMPORT_TYPES = (
     "vendor_master",
     "project_area",
     "contract_ledger",
-    "worker_roster",
     "cost_code_dict",
 )
 EXPECTED_PUBLIC_TLS_URLS = {
@@ -630,8 +628,6 @@ def _sample_view_path(
         provider.project_budget(project_id=project_ids[0], limit=250, cursor="")
     elif view_key == "contract_ledger":
         provider.contract_ledger(project_ids=project_ids, limit=500, cursor="")
-    elif view_key == "worker_roster":
-        provider.worker_roster(limit=500, cursor="")
     elif view_key == "cost_report":
         provider.cost_report(project_ids=project_ids, limit=250, cursor="")
     elif view_key == "project_info":

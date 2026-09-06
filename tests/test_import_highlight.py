@@ -35,9 +35,9 @@ class MarkImportedTest(unittest.TestCase):
         s = _Stub()
         GridMixin._v2_mark_imported(s, "vendor", ["V1"])
         GridMixin._v2_mark_imported(s, "vendor", ["V3", ""])  # 空串忽略
-        GridMixin._v2_mark_imported(s, "worker_roster", ["W9"])
+        GridMixin._v2_mark_imported(s, "off_process_cost", ["W9"])
         self.assertEqual(s._v2_imported_ids["vendor"], {"V1", "V3"})
-        self.assertEqual(s._v2_imported_ids["worker_roster"], {"W9"})
+        self.assertEqual(s._v2_imported_ids["off_process_cost"], {"W9"})
 
     def test_mark_imported_empty_is_noop(self):
         s = _Stub()
@@ -56,7 +56,7 @@ class MarkImportedTest(unittest.TestCase):
     def test_other_scope_does_not_leak_into_supplier(self):
         s = _Stub()
         s._v2_view_mode = ViewMode.SUPPLIER
-        s._v2_imported_ids = {"worker_roster": {"V2"}}  # 错 scope
+        s._v2_imported_ids = {"off_process_cost": {"V2"}}  # 错 scope
         rows = _supplier_rows()
         GridMixin._v2_apply_import_flash(s, rows)
         self.assertIsNone(rows[1].background)

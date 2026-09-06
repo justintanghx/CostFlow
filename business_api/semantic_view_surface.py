@@ -174,16 +174,7 @@ REQUIRED_VALUE_FIELDS = {
         "sort_index",
         "source",
     ),
-    "worker_roster": (
-        "id",
-        "worker_name",
-        "labor_trade",
-        "day_rate",
-        "hour_rate",
-        "scope_cost_code",
-        "recognized_name",
-        "wk_applied_amount",
-    ),
+
     "off_process_cost": (
         "off_process_cost_id",
         "project_name",
@@ -1239,32 +1230,6 @@ def _semantic_details(
         )
     if view_key == "contract_ledger":
         return _contract_records(rows)
-    if view_key == "worker_roster":
-        return sorted(
-            (
-                _semantic_record(
-                    str(row["values"]["id"]),
-                    cost_code=str(row["values"]["scope_cost_code"] or ""),
-                    paid_amount=_display_decimal_text(row["values"]["wk_applied_amount"]),
-                    split_result={
-                        **_selected(
-                            row["values"],
-                            (
-                                "id",
-                                "worker_name",
-                                "labor_trade",
-                                "day_rate",
-                                "hour_rate",
-                                "scope_cost_code",
-                            ),
-                        ),
-                        "recognized_name": str(row["values"].get("recognized_name") or ""),
-                    },
-                )
-                for row in rows
-            ),
-            key=lambda row: row["record_identity"],
-        )
     if view_key == "off_process_cost":
         return sorted(
             (
@@ -1376,8 +1341,6 @@ def _semantic_footer_summary(
     if view_key == "contract_ledger":
         amount = _decimal_text(sum(Decimal(row["amount"]) for row in details))
         return {"amount": amount}, {"record_count": len(details), "amount": amount}
-    if view_key == "worker_roster":
-        return [], {"record_count": len(details)}
     if view_key == "off_process_cost":
         amount = _decimal_text(sum(Decimal(row["amount"]) for row in details))
         paid = _decimal_text(sum(Decimal(row["paid_amount"]) for row in details))
@@ -1575,15 +1538,6 @@ def _validate_actual_footer_binding(
             view_key=view_key,
             field="led_scope_split_amount",
             expected=_sum_row_values(lines, "split_amount"),
-        )
-        return
-    if view_key == "worker_roster":
-        cells = _mapping(footer, "actual_view_footer_invalid:worker_roster")
-        _require_footer_total(
-            cells,
-            view_key=view_key,
-            field="wk_applied_amount",
-            expected=_sum_row_values(rows, "wk_applied_amount"),
         )
         return
     if view_key == "off_process_cost":

@@ -895,17 +895,7 @@ def _import_fixture_factories() -> dict[str, tuple[str, Any]]:
                 }
             ),
         ),
-        "worker_roster": (
-            "workers.xlsx",
-            lambda: _fixture_workbook_bytes(
-                {
-                    "Workers": [
-                        ["Name", "Trade", "Hour Rate", "Cost Code"],
-                        ["John", "Framing", 45, "06-11-0010"],
-                    ]
-                }
-            ),
-        ),
+
         "project_area": (
             "area.xlsx",
             lambda: _fixture_workbook_bytes(
@@ -2408,8 +2398,6 @@ class RealPostgres:
                 direct_payload = provider.project_budget(project_id=project_id, limit=100)
             elif view_key == "contract_ledger":
                 direct_payload = provider.contract_ledger(project_ids=project_ids, limit=200)
-            elif view_key == "worker_roster":
-                direct_payload = provider.worker_roster(limit=200)
             elif view_key == "cost_report":
                 direct_payload = provider.cost_report(project_ids=project_ids, limit=100)
             elif view_key == "project_info":

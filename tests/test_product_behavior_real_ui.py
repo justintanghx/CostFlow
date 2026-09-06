@@ -1763,15 +1763,15 @@ def test_authoritative_runtime_operations_classify_into_exact_shared_families() 
 def test_performance_crud_routes_cover_exact_direct_and_derived_operations() -> None:
     routes = harness.performance_crud_routes()
 
-    assert len(routes) == 32
-    assert sum(row["kind"] == "direct_crud" for row in routes.values()) == 24
+    assert len(routes) == 28
+    assert sum(row["kind"] == "direct_crud" for row in routes.values()) == 20
     assert sum(row["kind"] == "derived_edit" for row in routes.values()) == 8
     assert routes["view:contract_ledger:create"]["entity_type"] == "contract_ledger"
     assert routes["view:cost_code_dict:restore"]["entity_type"] == "cost_code_dict"
     assert routes["view:off_process_cost:delete"]["entity_type"] == "off_process_cost"
     assert routes["view:project_info:edit"]["entity_type"] == "project_master"
     assert routes["view:supplier:create"]["entity_type"] == "vendor_master"
-    assert routes["view:worker_roster:restore"]["entity_type"] == "worker_master"
+    assert "view:worker_roster:restore" not in routes
     assert routes["view:flow:edit"] == {
         "kind": "derived_edit",
         "view": "flow",

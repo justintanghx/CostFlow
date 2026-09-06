@@ -72,22 +72,6 @@ def test_project_info_rename_is_undoable(loaded_window):
     assert "原始名" in names and "新名字" not in names
 
 
-def test_worker_edit_is_undoable(loaded_window):
-    from costflow.db import WorkerRosterDAO
-    from costflow.views.grid_columns import ViewMode
-
-    window = loaded_window
-    window._v2_on_view_mode_changed(ViewMode.WORKER_ROSTER)
-    window._v2_on_cell_edited("worker-", "wk_name", "", "张三")  # 末尾空白行新建
-    dao = WorkerRosterDAO(window._costflow_db)
-    names = {str(r["worker_name"]) for r in dao.list("local")}
-    assert "张三" in names
-    # 在该工人行改名 → 可撤销。
-    window._v2_on_cell_edited("worker-张三", "wk_name", "张三", "李四")
-    assert "李四" in {str(r["worker_name"]) for r in dao.list("local")}
-    window._v2_undo_stack.undo()
-    names = {str(r["worker_name"]) for r in dao.list("local")}
-    assert "张三" in names and "李四" not in names
 
 
 def test_undo_limit_caps_at_10(loaded_window):

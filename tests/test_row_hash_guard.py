@@ -139,16 +139,7 @@ EXPECTED_BUSINESS_COLS = {
         "scope_cost_code",
         "split_amount",
     ],
-    "cloud_worker_master": [
-        "day_rate",
-        "effective_date",
-        "hour_rate",
-        "is_deleted",
-        "labor_trade",
-        "raw_json",
-        "scope_cost_code",
-        "worker_name",
-    ],
+
     "cloud_off_process_cost": [
         "amount",
         "cost_code",

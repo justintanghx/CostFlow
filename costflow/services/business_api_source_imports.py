@@ -47,7 +47,6 @@ BUSINESS_FILE_IMPORT_TYPES = {
     "project_budget",
     "project_master",
     "vendor_master",
-    "worker_roster",
 }
 
 

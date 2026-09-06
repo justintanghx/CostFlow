@@ -106,14 +106,11 @@ class FilteringMixin:
             is_cost_summary = self._v2_view_mode == _GridViewMode.COST_SUMMARY
         except Exception:
             is_cost_summary = False
-        # 工人名单 = 主数据/全景视角(已申请支付金额=跨所有项目合计): 未选项目时**不**走"选项目才显数据"
-        # 的闸(那会把 filtered_ids 置空集 → 金额列全空 + 弹"请选择项目"覆在已显示的工人行上, owner 报障)。
-        # 与成本汇总同样处理: 显全量、不弹 hint。选了项目仍按所选缩(_v2_refresh_grid 内同口径)。
-        is_worker_roster = getattr(self._v2_view_mode, "value", "") == "worker_roster"
+        # 成本汇总允许未选项目时显示全量。
         proj_state = self._v2_project_filter.state() if self._v2_project_filter else None
         self._v2_handle_project_filter_change(proj_state)
         if proj_state is None or proj_state.is_empty():
-            if is_cost_summary or is_worker_roster:
+            if is_cost_summary:
                 self._v2_filtered_ids = None
                 self._v2_show_project_select_hint(False)
                 if is_cost_summary:

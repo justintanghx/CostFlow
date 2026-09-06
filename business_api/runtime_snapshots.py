@@ -97,13 +97,6 @@ FLOW_VALUE_FIELDS = {
     "split_amount": "split_amount",
 }
 
-WORKER_ROSTER_FIELDS = {
-    "wk_name": "worker_name",
-    "wk_trade": "labor_trade",
-    "wk_cost_code": "scope_cost_code",
-    "wk_recognized_name": "recognized_name",
-    "wk_applied_amount": "wk_applied_amount",
-}
 
 READ_ONLY_DERIVED_FIELDS_BY_VIEW = {
     "contract_ledger": frozenset(
@@ -115,7 +108,7 @@ READ_ONLY_DERIVED_FIELDS_BY_VIEW = {
     ),
     "cost_code_dict": frozenset({"ccd_code"}),
     "off_process_cost": frozenset({"op_paid_amount"}),
-    "worker_roster": frozenset({"wk_applied_amount"}),
+
 }
 
 VIEW_ALIASES = {
@@ -126,7 +119,7 @@ VIEW_ALIASES = {
     "project_budgets": "project_budget",
     "projects": "project_master",
     "vendors": "vendor_master",
-    "worker_master": "worker_roster",
+
 }
 
 PAGED_COLLECTIONS: dict[str, tuple[str, ...]] = {
@@ -148,7 +141,7 @@ PAGED_COLLECTIONS: dict[str, tuple[str, ...]] = {
     "source_transactions": ("rows",),
     "source_versions": ("rows",),
     "supplier": ("rows",),
-    "worker_roster": ("rows",),
+
 }
 
 PROJECT_INFO_PROFILE_FIELDS = {
@@ -227,7 +220,7 @@ DISPLAY_VALUE_FIELDS_BY_VIEW = {
     "off_process_cost": OFF_PROCESS_COST_DISPLAY_FIELDS,
     "project_info": PROJECT_INFO_VALUE_FIELDS,
     "supplier": SUPPLIER_VALUE_FIELDS,
-    "worker_roster": WORKER_ROSTER_FIELDS,
+
 }
 
 
@@ -680,7 +673,7 @@ def _row_key(view_key: str, row: Mapping[str, Any], values: Mapping[str, Any]) -
         "project_info": ("row_key", "project_id"),
         "project_master": ("row_key", "project_uid", "project_id"),
         "vendor_master": ("row_key", "vendor_uid", "vendor_id"),
-        "worker_roster": ("row_key", "id"),
+
     }.get(view_key, ("row_key", "id", "record_key"))
     for key in candidates:
         value = row.get(key, values.get(key))
@@ -771,7 +764,7 @@ def _entity_identity(
         "project_info": "project_profile",
         "project_master": "project_master",
         "vendor_master": "vendor_master",
-        "worker_roster": "worker_master",
+
     }
     if view_key == "supplier" and str(values.get("vendor_id") or "").strip():
         return "vendor_master", str(values["vendor_id"]).strip()
@@ -857,17 +850,6 @@ def _field_mutations(
                 payload={"code": entity_id, "field_key": field},
             )
             for column, field in COST_CODE_DICT_FIELDS.items()
-        }
-    if view_key == "worker_roster":
-        return {
-            column: _descriptor(
-                entity_type="worker_master",
-                entity_id=entity_id,
-                field_key=field,
-                expected_revision=row_revision,
-                payload={"id": entity_id, "field_key": field},
-            )
-            for column, field in WORKER_ROSTER_FIELDS.items()
         }
     if view_key == "off_process_cost":
         project_id = str(values.get("project_id") or "")

@@ -1251,7 +1251,6 @@ class AuthorityAccessMixin:
             view_mode = {
                 "modules.contract_ledger": "contract_ledger",
                 "modules.labor_analysis": "flow",
-                "modules.worker_maintenance": "worker_roster",
                 "modules.supplier_maintenance": "supplier",
             }.get(str(action_id or ""))
             if view_mode is None:

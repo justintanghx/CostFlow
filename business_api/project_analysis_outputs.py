@@ -11,7 +11,7 @@ from threading import Event
 from .change_events import canonical_content_hash
 from .read_models import InvalidReadModelCursor, ReadModelUnavailable
 
-SCHEMA_VERSION = "project_analysis.v6"
+SCHEMA_VERSION = "project_analysis.v7"
 PROJECT_ANALYSIS_VIEWS = frozenset({"cost_code", "fee_category", "supplier", "payment", "cost_summary_detail"})
 PAYMENT_VARIANTS = ("month", "week", "half_month", "quarter")
 
@@ -89,6 +89,7 @@ def build_subject_supplier_rows(scope: Mapping, masters: list[dict]) -> list[dic
                 "vendor_number": str((master or {}).get("vendor_number") or ""),
                 "vendor_scope_of_work": str((master or {}).get("scope_of_work") or ""),
                 "vendor_scope_cost_codes": str((master or {}).get("scope_cost_codes") or ""),
+                "retirement_notes": (master or {}).get("retirement_notes") or [],
                 "sort_key": ("2:" if not master else "1:" if master.get("is_supplemental") else "0:") + name.casefold() + ":" + group_key,
                 "split_amount": Decimal(0), "flow_count": 0,
             }
@@ -111,7 +112,7 @@ async def _input_generation(cur) -> list[dict]:
     tables = (
         "source_transactions", "split_rows", "cell_state",
         "cloud_project_master", "cloud_project_profile", "cloud_vendor_master",
-        "cloud_worker_master", "cloud_budget_rows", "cloud_project_budget_versions", "cloud_project_budget_tabs",
+        "cloud_budget_rows", "cloud_project_budget_versions", "cloud_project_budget_tabs",
         "cloud_cost_code_dict", "cloud_cost_code_overrides", "cloud_project_cost_overrides",
         "cloud_contract_ledger", "cloud_contract_ledger_lines", "cloud_contract_row_overrides",
         "cloud_custom_cell_values", "cloud_off_process_cost", "cloud_off_process_payments",
@@ -125,7 +126,7 @@ async def _input_generation(cur) -> list[dict]:
     entity_types = (
         "source_rows", "file_import", "split_row", "cell_state", "project_mapping",
         "project_master", "project_profile", "project_cost_override", "cost_code_override",
-        "vendor_master", "worker_master", "cost_code_dict", "vendor_resolution_override",
+        "vendor_master", "cost_code_dict", "vendor_resolution_override",
         "flow_amount_override", "contract_ledger", "contract_ledger_line", "contract_row_override",
         "off_process_cost", "off_process_payment", "project_budget_version",
     )
@@ -247,7 +248,7 @@ async def publish_project_analysis(cur, *, org_id: str, project_id: str, revisio
         return metadata, _load_cost_scope(fetchall, org_id=org_id, project_ids=(project_id,), metadata=metadata)
 
     metadata, scope = await _build_with_transaction_reader(cur, load_scope)
-    await cur.execute("select vendor_id,vendor_number,vendor_name,scope_of_work,scope_cost_codes,is_supplemental from cloud_vendor_master "
+    await cur.execute("select vendor_id,vendor_number,vendor_name,scope_of_work,scope_cost_codes,is_supplemental,retirement_notes from cloud_vendor_master "
                       "where org_id=%s and vendor_id=any(%s::text[]) and coalesce(is_deleted,0)=0",
                       (org_id, sorted({str(row.get("vendor_id")) for row in scope["flows"] if row.get("vendor_id")})))
     masters = [dict(row) for row in await cur.fetchall()]

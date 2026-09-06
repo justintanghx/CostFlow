@@ -3003,9 +3003,9 @@ def _load_supplier_rows(
     )
     project_scope_sql = "and fact.project_id=any(%s)" if project_scope else ""
     params: tuple[Any, ...] = (
-        (org_id, org_id, _ANALYSIS_INPUT_ROW_LIMIT)
+        (org_id, org_id, org_id, _ANALYSIS_INPUT_ROW_LIMIT)
         if not project_scope
-        else (org_id, list(project_scope), _ANALYSIS_INPUT_ROW_LIMIT)
+        else (org_id, list(project_scope), org_id, _ANALYSIS_INPUT_ROW_LIMIT)
     )
     rows = fetchall(
         f"""
@@ -3078,7 +3078,9 @@ def _load_supplier_rows(
           group by group_key
         )
         select sort_key,group_key,section,vendor_id,vendor_number,vendor_name,
-               vendor_scope_of_work,vendor_scope_cost_codes,flow_count,split_amount
+               vendor_scope_of_work,vendor_scope_cost_codes,flow_count,split_amount,
+               coalesce((select vendor.retirement_notes from cloud_vendor_master vendor
+                         where vendor.org_id=%s and vendor.vendor_id=grouped.vendor_id), '[]'::jsonb) as retirement_notes
         from grouped
         order by sort_key
         limit %s
@@ -3111,6 +3113,7 @@ def _supplier_row(row: Mapping[str, Any]) -> dict[str, Any]:
             "vendor_name": _text(row.get("vendor_name")),
             "vendor_scope_of_work": _text(row.get("vendor_scope_of_work")),
             "vendor_scope_cost_codes": _text(row.get("vendor_scope_cost_codes")),
+            "retirement_notes": row.get("retirement_notes") or [],
             "flow_count": _int(row.get("flow_count")),
             "split_amount": float(split_amount),
         },

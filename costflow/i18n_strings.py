@@ -9,6 +9,14 @@ from __future__ import annotations
 
 # 视角名(常用视角栏 + 视角切换)。key 用既有 action_id 同名后缀, 便于查找。
 VIEW_NAMES: dict[str, dict[str, str]] = {
+    "undo_history.feature_retired": {
+        "zh": "所选历史包含已退役的工人名单编辑，无法撤销或重做。原工人数据已归档；请在供应商名单继续编辑。",
+        "en": "The selected history includes retired roster edits and cannot be undone or redone. Original records are archived; continue editing in Suppliers.",
+    },
+    "grid.tooltip.supplier.retirement_conflict": {
+        "zh": "工人名单已合并；现有供应商人工内容已保留。以下原工人姓名、工种、科目存在冲突，请核对：\n{details}",
+        "en": "The roster was merged and existing supplier entries were preserved. Review these conflicting original names, trades and codes:\n{details}",
+    },
     "grid.paste_codes.title": {"zh": "粘贴科目代码", "en": "Paste cost codes"},
     "grid.paste_codes.range_invalid": {
         "zh": "请粘贴单列科目代码。当前起点之后必须有足够的可见、可编辑行；本次未提交任何修改。",
@@ -21,7 +29,7 @@ VIEW_NAMES: dict[str, dict[str, str]] = {
     "view.project_budget": {"zh": "项目预算", "en": "Project Budget"},
     "view.flow": {"zh": "流程视角", "en": "Workflow"},
     "view.contract_ledger": {"zh": "合同台账", "en": "Contract Ledger"},
-    "view.worker_roster": {"zh": "工人名单", "en": "Worker Roster"},
+
     "view.cost_code": {"zh": "科目视角", "en": "Dynamic Cost"},
     "view.supplier": {"zh": "供应商视角", "en": "Suppliers"},
     "view.metrics": {"zh": "指标分析", "en": "Metrics"},
@@ -144,7 +152,20 @@ GRID_KEY_OVERRIDES: dict[str, dict[str, str]] = {
 
 # Fourteen-view presentation strings keyed by canonical field/group identity.
 # These are system headers only; imported/company business values remain raw.
-GRID_COLUMN_STRINGS: dict[str, dict[str, str]] = {'adjustment_log': {'en': 'Adjustment Log', 'zh': '调整记录'},
+GRID_COLUMN_STRINGS: dict[str, dict[str, str]] = {
+    "csd_sequence": {"zh": "序号", "en": "No."},
+    "csd_code": {"zh": "一级科目代码", "en": "Level-one cost code"},
+    "csd_budget": {"zh": "预算金额", "en": "Budget"},
+    "csd_cost": {"zh": "成本", "en": "Dynamic cost"},
+    "csd_difference": {"zh": "差异金额", "en": "Cost - budget"},
+    "csd_rate": {"zh": "差异率", "en": "Variance rate"},
+    "csd_building_budget": {"zh": "预算建面指标", "en": "Budget / building area"},
+    "csd_building_cost": {"zh": "成本建面指标", "en": "Cost / building area"},
+    "csd_building_difference": {"zh": "建面指标差异", "en": "Building metric variance"},
+    "csd_living_budget": {"zh": "预算生活面积指标", "en": "Budget / living area"},
+    "csd_living_cost": {"zh": "成本生活面积指标", "en": "Cost / living area"},
+    "csd_living_difference": {"zh": "生活面积指标差异", "en": "Living metric variance"},
+'adjustment_log': {'en': 'Adjustment Log', 'zh': '调整记录'},
  'attachment': {'en': 'Flow Attachments & Count', 'zh': '流程附件及数量'},
  'attributed_contract': {'en': 'Attributed Contract', 'zh': '归属合同'},
  'bg_amount': {'en': 'Budget Amount', 'zh': '预算金额'},
@@ -316,11 +337,11 @@ GRID_COLUMN_STRINGS: dict[str, dict[str, str]] = {'adjustment_log': {'en': 'Adju
  'vendor_id': {'en': 'Vendor ID', 'zh': '供应商编号'},
  'vendor_scope_cost_codes': {'en': 'Scope Cost Codes', 'zh': '承包范围对应科目代码'},
  'vendor_scope_of_work': {'en': 'Contracting Scope', 'zh': '承包范围'},
- 'wk_applied_amount': {'en': 'Requested Payment', 'zh': '已申请支付金额'},
- 'wk_cost_code': {'en': 'Worker Cost Code', 'zh': '工人对应科目代码'},
- 'wk_name': {'en': 'Worker Name', 'zh': '工人姓名'},
- 'wk_recognized_name': {'en': 'Recognized Worker Name', 'zh': '识别工人名称'},
- 'wk_trade': {'en': 'Trade', 'zh': '工种'}}
+
+
+
+
+ }
 
 RECORD_TABLE_COLUMN_STRINGS: dict[str, dict[str, str]] = {
     "record_table.column.display_type": {"zh": "类型", "en": "Type"},
@@ -381,7 +402,7 @@ GRID_GROUP_STRINGS: dict[str, dict[str, str]] = {'analysis_band': {'en': 'Metric
  'summary_project_band': {'en': 'Project Info', 'zh': '项目信息'},
  'summary_status_band': {'en': 'Mapping / Overrun', 'zh': '映射/超支'},
  'supplier_analysis_band': {'en': 'Vendor Projects (Columns)', 'zh': '供应商项目横向'},
- 'worker_band': {'en': 'Worker Roster', 'zh': '工人名单'}}
+ }
 
 
 # 常用按钮 / 通用动作。
@@ -508,8 +529,8 @@ TOOLBAR: dict[str, dict[str, str]] = {
     "tb.master.delete_cost_code": {"zh": "－删除选中科目", "en": "－ Delete Selected Cost Code"},
     "tb.master.add_contract": {"zh": "＋新增合同", "en": "＋ Add Contract"},
     "tb.master.delete_contract": {"zh": "－删除选中合同", "en": "－ Delete Selected Contract"},
-    "tb.master.add_worker": {"zh": "＋新增工人", "en": "＋ Add Worker"},
-    "tb.master.delete_worker": {"zh": "－删除选中工人", "en": "－ Delete Selected Worker"},
+
+
     "tb.master.add_off_process": {"zh": "＋新增无流程成本", "en": "＋ Add Off-Process Cost"},
     "tb.master.delete_row": {"zh": "－删除选中行", "en": "－ Delete Selected Row"},
     "tb.master.import_project_vendor_tip": {
@@ -532,14 +553,8 @@ TOOLBAR: dict[str, dict[str, str]] = {
         "zh": "从 Excel 导入合同台账",
         "en": "Import the contract ledger from Excel.",
     },
-    "tb.master.import_worker_roster": {
-        "zh": "导入工人名单…",
-        "en": "Import Worker Roster…",
-    },
-    "tb.master.import_worker_roster_tip": {
-        "zh": "从 Excel 导入工人名单",
-        "en": "Import the worker roster from Excel.",
-    },
+
+
     "tb.master.import_off_process": {
         "zh": "导入无流程成本…",
         "en": "Import Off-Process Costs…",
@@ -709,7 +724,7 @@ WIDGETS: dict[str, dict[str, str]] = {
         "en": "Select a column to hide first.",
     },
     "dlg.scoped.module.labor_analysis": {"zh": "工时分析", "en": "Labor Analysis"},
-    "dlg.scoped.module.worker_maintenance": {"zh": "工人维护", "en": "Worker Maintenance"},
+
     "dlg.scoped.module.supplier_maintenance": {
         "zh": "供应商维护",
         "en": "Supplier Maintenance",
@@ -1060,7 +1075,7 @@ SHELL: dict[str, dict[str, str]] = {
     "nav.project_type": {"zh": "项目类型", "en": "Project Type"},
     "nav.cost_owner": {"zh": "成本经办人", "en": "Cost Owner"},
     "nav.supplier_list": {"zh": "供应商名单", "en": "Supplier List"},
-    "nav.worker_list": {"zh": "工人名单", "en": "Worker List"},
+
     "nav.contract_ledger": {"zh": "合同台账", "en": "Contract Ledger"},
     "nav.flow_query": {"zh": "流程查询", "en": "Flow Query"},
     "nav.search_project": {"zh": "搜索项目…", "en": "Search projects…"},
@@ -1637,7 +1652,7 @@ EXTENDED_STRINGS: dict[str, dict[str, str]] = {
     },
     "import.type.contract_ledger": {"zh": "导入合同台账", "en": "Import Contract Ledger"},
     "import.type.project_area": {"zh": "导入项目面积", "en": "Import Project Area"},
-    "import.type.worker_roster": {"zh": "导入工人名单", "en": "Import Worker Roster"},
+
     "import.type.off_process_cost": {
         "zh": "导入无流程成本",
         "en": "Import Off-Process Cost",
@@ -2138,7 +2153,7 @@ EXTENDED_STRINGS: dict[str, dict[str, str]] = {
     "view_subtitle.metrics": {"zh": "单方 / 单价指标", "en": "Unit-area and unit-price metrics"},
     "view_subtitle.payment": {"zh": "付款时间线与节奏", "en": "Payment timeline and cadence"},
     "view_subtitle.cost_report": {"zh": "动态成本报告 / 成本后评估", "en": "Dynamic cost report / post-evaluation"},
-    "view_subtitle.worker_roster": {"zh": "工人与工时", "en": "Workers and labor hours"},
+
     "view_subtitle.cost_code_dict": {"zh": "科目代码释义字典", "en": "Cost Code definition dictionary"},
     "dlg.account.change_password.submit": {"zh": "确定修改", "en": "Change Password"},
     "dlg.account.change_password.err_missing": {
@@ -3087,10 +3102,7 @@ EXTENDED_STRINGS: dict[str, dict[str, str]] = {
         "zh": "导入合同台账",
         "en": "Import Contract Ledger",
     },
-    "dlg.permission_customize.import_worker_roster": {
-        "zh": "导入工人名单",
-        "en": "Import Worker Roster",
-    },
+
     "dlg.permission_customize.import_budget": {"zh": "导入预算", "en": "Import Budget"},
     "dlg.permission_customize.loading": {
         "zh": "正在从云端加载权限…",
@@ -3591,7 +3603,7 @@ EXPLICIT_UI_CHROME: dict[str, dict[str, str]] = {
     "ui.chrome.please_select_the_data_source_to_update_when_the_program_starts": {"zh": "请选择程序启动时要更新的数据源：", "en": "Please select the data source to update when the program starts:"},
     "ui.chrome.please_select_the_main_directory_for_saving_files_first": {"zh": "请先选择文件保存主目录。", "en": "Please select the main directory for saving files first."},
     "ui.chrome.please_select_the_off_process_cost_row_to_delete_first": {"zh": "请先选中要删除的无流程成本行。", "en": "Please select the off-process cost row to delete first."},
-    "ui.chrome.please_select_the_worker_row_to_delete_first": {"zh": "请先选中要删除的工人行。", "en": "Please select the worker row to delete first."},
+
     "ui.chrome.project_budget_workbook": {"zh": "项目预算工作簿", "en": "Project Budget Workbook"},
     "ui.chrome.project_info": {"zh": "项目信息表", "en": "Project Info"},
     "ui.chrome.project_info_column_management": {"zh": "项目信息列管理", "en": "Project Info Column Management"},
@@ -4036,7 +4048,7 @@ REMAINING_UI_TEMPLATES: dict[str, dict[str, str]] = {
     },
     "ui.edit.vendor_name.exists": {"zh": "供应商名称 {vendor_name} 已存在。", "en": "Vendor name {vendor_name} already exists."},
     "ui.edit.vendor_number.exists": {"zh": "供应商编号 {vendor_number} 已存在。", "en": "Vendor number {vendor_number} already exists."},
-    "ui.edit.worker_roster.save_failed": {"zh": "无法保存工人名单，请稍后重试。", "en": "Could not save the worker roster. Please try again."},
+
     "ui.modify_details.no_lineage": {"zh": "服务器未提供此字段的溯源信息。", "en": "No server-provided lineage is available for this field."},
     "ui.modify_details.no_selected_cell": {"zh": "未选择任何单元格。", "en": "No cell is selected."},
     "ui.modify_details.title": {"zh": "修改详情", "en": "Modify Details"},
@@ -4210,7 +4222,7 @@ APP_CHROME: dict[str, dict[str, str]] = {
     "grid.tooltip.vendor.empty": {"zh": "识别供应商名称为空。", "en": "The recognized supplier name is empty."},
     "grid.tooltip.vendor.unmatched": {"zh": "收款单位无法对应标准供应商，请确认。", "en": "The payee could not be matched to a standard vendor. Review it."},
     "grid.tooltip.vendor.unmatched_showing_source": {"zh": "收款单位无法对应标准供应商；当前显示源数据中的收款单位。", "en": "The payee could not be matched to a standard vendor; the source payee is shown."},
-    "grid.tooltip.worker.unmatched_showing_source": {"zh": "工人名称无法对应供应商名单；当前显示源工人姓名。", "en": "The worker could not be matched to the vendor list; the source worker name is shown."},
+
     "grid.tooltip.payee.user_supplied": {"zh": "此付款单位由用户手动补充。", "en": "This payee was supplied manually by a user."},
     "grid.tooltip.cell.user_modified": {"zh": "此单元格已由用户手动修改。", "en": "This cell was edited manually by a user."},
     "grid.tooltip.split.cost_code_count_mismatch": {"zh": "Cost Code 数量与项目数量不一致，请检查。", "en": "The number of Cost Codes does not match the number of projects. Review the split."},
@@ -4630,7 +4642,7 @@ DYNAMIC_UI_TEMPLATES: dict[str, dict[str, str]] = {
     "ui.controller.analysis.v2_rebuild_project_info_menu.action_2": {"zh": "管理项目信息自定义列/列显示…", "en": "Manage Project Information Custom Columns / Column Visibility…"},
     "ui.controller.analysis.v2_restore_change.message": {"zh": "无法恢复：已存在同名「{name}」。请先给冲突项改名或删除后再恢复。", "en": "Cannot restore because an item named “{name}” already exists. Rename or delete the conflicting item before restoring."},
     "ui.controller.analysis.v2_restore_change.message_3": {"zh": "无法恢复该拆分行(快照为空或引擎不可用)。", "en": "Cannot restore this split row because the snapshot is empty or the engine is unavailable."},
-    "ui.controller.analysis.v2_worker_delete_selected.message": {"zh": "确认删除 {count} 名工人？", "en": "Delete {count} workers?"},
+
     "ui.controller.authority_access.module_action.message": {"zh": "未注册的模块操作：{action_id}", "en": "Unregistered module action: {action_id}"},
     "ui.controller.authority_access.v2_guard_import.text": {"zh": "正在刷新云端权限，验证完成后将继续导入。", "en": "Refreshing cloud permissions. The import will continue after verification."},
     "ui.controller.cloud_authority.v2_flush_presence_warning.status": {"zh": "提醒：你的账号此刻也在「{locations}」登录着（多处登录）。", "en": "Notice: your account is also signed in at {locations} (multiple sign-ins)."},
@@ -5402,18 +5414,6 @@ SUPPLIER_RECODE_STRINGS = {
     "summary_detail.zero_budget": {"zh": "预算为0，无法计算差异率。", "en": "The budget is zero; a variance rate cannot be calculated."},
     "summary_detail.area_missing": {"zh": "项目面积缺失或不大于0，无法计算面积指标。", "en": "The project area is missing or nonpositive; an area metric cannot be calculated."},
     "grid.group.cost_summary_detail": {"zh": "成本汇总明细", "en": "Cost Summary Details"},
-    "grid.column.csd_sequence": {"zh": "序号", "en": "No."},
-    "grid.column.csd_code": {"zh": "一级科目代码", "en": "Level-one cost code"},
-    "grid.column.csd_budget": {"zh": "预算金额", "en": "Budget"},
-    "grid.column.csd_cost": {"zh": "成本", "en": "Dynamic cost"},
-    "grid.column.csd_difference": {"zh": "差异金额", "en": "Cost - budget"},
-    "grid.column.csd_rate": {"zh": "差异率", "en": "Variance rate"},
-    "grid.column.csd_building_budget": {"zh": "预算建面指标", "en": "Budget / building area"},
-    "grid.column.csd_building_cost": {"zh": "成本建面指标", "en": "Cost / building area"},
-    "grid.column.csd_building_difference": {"zh": "建面指标差异", "en": "Building metric variance"},
-    "grid.column.csd_living_budget": {"zh": "预算生活面积指标", "en": "Budget / living area"},
-    "grid.column.csd_living_cost": {"zh": "成本生活面积指标", "en": "Cost / living area"},
-    "grid.column.csd_living_difference": {"zh": "生活面积指标差异", "en": "Living metric variance"},
     "supplier_recode.title": {"zh": "按供应商专业识别科目代码", "en": "Assign cost codes by supplier scope"},
     "supplier_recode.capacity": {"zh": "当前选择涉及 {count} 行，超过现有单次编辑上限2000行。请减少勾选范围；本次尚未提交。", "en": "The selection affects {count} rows, exceeding the current 2,000-row edit limit. Select fewer suppliers; nothing was submitted."},
     "supplier_recode.intro": {

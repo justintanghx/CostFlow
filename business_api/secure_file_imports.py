@@ -49,7 +49,6 @@ IMPORT_ACTIONS = {
     "project_budget": "import_budget",
     "project_master": "import_project_master",
     "vendor_master": "import_vendor_master",
-    "worker_roster": "import_worker_roster",
 }
 
 

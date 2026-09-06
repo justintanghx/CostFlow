@@ -22,70 +22,87 @@ async def _commit(repository, user, entity, identity, *, operation="upsert", rev
                                              operation_id="master-history", diagnostics_id="master-history")
 
 
-def test_worker_creation_batch_delete_and_precise_restore(postgres_dsn):
-    _run_async(_workers(postgres_dsn))
+def test_supplier_creation_batch_delete_and_precise_restore(postgres_dsn):
+    _run_async(_suppliers(postgres_dsn))
 
 
-async def _workers(dsn):
+async def _suppliers(dsn):
     repository = PostgresBusinessRepository(dsn)
     user = UserContext(user_id="alice", role="super_admin")
-    for index in range(2):
-        await _commit(repository, user, "worker_master", f"worker-{index}", payload={
-            "worker_name": f"Worker {index}", "day_rate": 200, "recognized_name": "Acme"})
-    batch = MutationBatchRequest(idempotency_key=uuid.uuid4().hex, commands=[MutationDryRunRequest(
-        operation="delete", entity_type="worker_master", entity_id=f"worker-{index}",
-        expected_revision=1, client_mutation_id=uuid.uuid4().hex,
-    ) for index in range(2)])
-    result = await repository.commit_mutation_batch(batch, user=user, operation_id="delete-workers", diagnostics_id="test")
-    assert len(result["history"]["undo"]) == 3 and result["history"]["undo"][0]["edit_count"] == 2
-    deleted = result["history"]["undo"][0]["action_id"]
-    await _move(repository, user, direction="undo", target=deleted, revision=3)
-    async with repository._pool.connection() as conn:
-        async with conn.cursor() as cur:
-            await cur.execute("select is_deleted,raw_json from cloud_worker_master order by id")
-            rows = await cur.fetchall()
-            assert all(row["is_deleted"] == 0 and "Acme" in row["raw_json"] for row in rows)
-    history = await repository.edit_history(user=user)
-    creation = history["undo"][-1]["action_id"]
-    await _move(repository, user, direction="undo", target=creation, revision=history["revision"])
-    history = await repository.edit_history(user=user)
-    assert not history["undo"]
-    await _move(repository, user, direction="redo", target=history["redo"][1]["action_id"], revision=history["revision"])
-    async with repository._pool.connection() as conn:
-        async with conn.cursor() as cur:
-            await cur.execute("select count(*) as count from cloud_worker_master where is_deleted=0")
-            assert (await cur.fetchone())["count"] == 2
-            await cur.execute("select revision from cloud_worker_master where id='worker-0'")
-            displayed_revision = (await cur.fetchone())["revision"]
-    # The next ordinary edit uses the roster's displayed revision after redo.
-    await _commit(repository, user, "worker_master", "worker-0", revision=displayed_revision,
-                  payload={"field_key": "day_rate", "new_value": 210})
+    try:
+        for index in range(2):
+            await _commit(repository, user, "vendor_master", f"new-{index}",
+                          payload={"field_key": "supplier_name", "new_value": f"New supplier {index}"})
+        batch = MutationBatchRequest(idempotency_key=uuid.uuid4().hex, commands=[MutationDryRunRequest(
+            operation="delete", entity_type="vendor_master", entity_id=f"new-{index}",
+            expected_revision=1, client_mutation_id=uuid.uuid4().hex,
+        ) for index in range(2)])
+        result = await repository.commit_mutation_batch(batch, user=user, operation_id="delete-suppliers", diagnostics_id="test")
+        assert len(result["history"]["undo"]) == 3 and result["history"]["undo"][0]["edit_count"] == 2
+        await _move(repository, user, direction="undo", target=result["history"]["undo"][0]["action_id"], revision=3)
+        history = await repository.edit_history(user=user)
+        await _move(repository, user, direction="undo", target=history["undo"][-1]["action_id"], revision=history["revision"])
+        history = await repository.edit_history(user=user)
+        assert not history["undo"]
+        await _move(repository, user, direction="redo", target=history["redo"][1]["action_id"], revision=history["revision"])
+        async with repository._pool.connection() as conn:
+            async with conn.cursor() as cur:
+                await cur.execute("select vendor_id,vendor_name,revision from cloud_vendor_master where vendor_id like 'new-%' and is_deleted=0")
+                rows = await cur.fetchall()
+                assert len(rows) == 2 and {row["vendor_name"] for row in rows} == {"New supplier 0", "New supplier 1"}
+        import asyncio
+
+        from business_api.postgres_read_models import PostgresReadModelProvider
+
+        provider = PostgresReadModelProvider(dsn)
+        try:
+            visible = await asyncio.to_thread(provider.vendor_master)
+            revision = next(row["revision"] for row in visible if row["vendor_uid"] == "new-0")
+        finally:
+            provider.close()
+        await _commit(repository, user, "vendor_master", "new-0", revision=revision,
+                      payload={"field_key": "supplier_name", "new_value": "Renamed supplier"})
+    finally:
+        await repository._pool.close()
 
 
-def test_full_worker_history_preserves_original_import_fields(postgres_dsn):
-    _run_async(_worker_source_fields(postgres_dsn))
+def test_supplier_history_preserves_original_import_fields(postgres_dsn):
+    _run_async(_supplier_source_fields(postgres_dsn))
 
 
-async def _worker_source_fields(dsn):
+async def _supplier_source_fields(dsn):
     import json
 
+    from psycopg.types.json import Jsonb
+
     repository = PostgresBusinessRepository(dsn)
     user = UserContext(user_id="alice", role="super_admin")
-    async with repository._pool.connection() as conn:
-        async with conn.cursor() as cur:
-            await cur.execute("insert into cloud_worker_master(id,org_id,worker_name,day_rate,raw_json) "
-                              "values('import-worker','local','Imported worker',200,%s)",
-                              (json.dumps({"recognized_name": "Acme", "original_invoice": "preserve this source field"}),))
-    await _commit(repository, user, "worker_master", "import-worker", revision=1,
-                  payload={"worker_name": "Imported worker", "day_rate": 250})
-    history = await repository.edit_history(user=user)
-    await _move(repository, user, direction="undo", target=history["undo"][0]["action_id"], revision=history["revision"])
-    async with repository._pool.connection() as conn:
-        async with conn.cursor() as cur:
-            await cur.execute("select raw_json,day_rate from cloud_worker_master where id='import-worker'")
-            row = await cur.fetchone()
-            assert row["day_rate"] == 200
-            assert json.loads(row["raw_json"]) == {"recognized_name": "Acme", "original_invoice": "preserve this source field"}
+    raw = {"original_invoice": "preserve this source field"}
+    try:
+        async with repository._pool.connection() as conn:
+            async with conn.cursor() as cur:
+                await cur.execute("update cloud_vendor_master set raw_json=%s where vendor_id='vendor-1'", (json.dumps(raw),))
+        await _commit(repository, user, "vendor_master", "vendor-1",
+                      payload={"field_key": "supplier_name", "new_value": "Changed"})
+        history = await repository.edit_history(user=user)
+        await _move(repository, user, direction="undo", target=history["undo"][0]["action_id"], revision=history["revision"])
+        async with repository._pool.connection() as conn:
+            async with conn.cursor() as cur:
+                await cur.execute("select raw_json,vendor_name from cloud_vendor_master where vendor_id='vendor-1'")
+                row = await cur.fetchone()
+                assert row["vendor_name"] == "Acme" and row["raw_json"] == raw
+                # Historical commands survive retirement but cannot write the archived table.
+                await cur.execute("select actions from business_edit_history where user_id='alice'")
+                actions = (await cur.fetchone())["actions"]
+                actions[0]["commands"][0]["entity_type"] = "worker_master"
+                await cur.execute("update business_edit_history set actions=%s where user_id='alice'", (Jsonb(actions),))
+        history = await repository.edit_history(user=user)
+        with pytest.raises(MutationRejected) as rejected:
+            await _move(repository, user, direction="redo", target=history["redo"][0]["action_id"], revision=history["revision"])
+        assert rejected.value.code == "edit_history_feature_retired"
+        assert (await repository.edit_history(user=user))["revision"] == history["revision"]
+    finally:
+        await repository._pool.close()
 
 
 @pytest.mark.parametrize("entity,identity,field,new_name", [

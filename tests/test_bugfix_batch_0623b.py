@@ -268,7 +268,6 @@ class K1WorkerRecognizedCodeTest(_CostCodeViewCase):
             cc,
             view_mode=ViewMode.COST_CODE,
             project_resolver=ProjectResolver(ProjectIndex([])),
-            worker_codes_by_name={"bob": ["06-11-0010"]},  # 工人对应码 B
         )
         flow_rows = [r for r in rows if getattr(r, "record_id", -1) >= 0]
         cells = [fr.cells.get("recognized_cost_code") or "" for fr in flow_rows]
@@ -310,7 +309,6 @@ class Scenario3WorkerManualOverrideTest(unittest.TestCase):
             cc,
             view_mode=ViewMode.COST_CODE,
             project_resolver=ProjectResolver(ProjectIndex([])),
-            worker_codes_by_name={"bob": [self.WORKER_CODE]},
         )
 
     @staticmethod
@@ -364,22 +362,6 @@ class Scenario3WorkerManualOverrideTest(unittest.TestCase):
                 _to_f(row_b.cells.get("subject_incurred_dynamic_cost")), 0.0, "★工人码 B 无金额"
             )
 
-    def test_flag_off_still_keeps_existing_code(self):
-        # COSTFLOW_HONOR_USER_RECOG_CODE 只控制手改优先旧闸；新口径仍不允许工人码覆盖已有识别码。
-        from unittest import mock
-
-        cc, eng, rec, leaf = self._setup()
-        leaf.recognized_cost_code = self.USER_CODE
-        leaf.recognized_cost_code_state = "user"
-        with mock.patch("costflow.views.presenter._HONOR_USER_RECOGNIZED_CODE", False):
-            rows = self._build(cc, eng, rec)
-        cells = [
-            r.cells.get("recognized_cost_code") or ""
-            for r in rows
-            if getattr(r, "record_id", -1) >= 0
-        ]
-        self.assertTrue(any(self.USER_CODE in c for c in cells), "flag off 仍保留已有识别码 A")
-        self.assertFalse(any(self.WORKER_CODE in c for c in cells))
 
 
 class D5UnmatchedShowsOriginalTest(unittest.TestCase):

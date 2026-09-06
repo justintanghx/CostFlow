@@ -61,26 +61,3 @@ def test_b1_metrics_footer_no_hierarchy_unchanged():
     rows = [_r("06-11-0010", "40000"), _r("07-21-0030", "20000")]  # 不同 division, 无父子
     footer = build_footer_row(rows, cols, ViewMode.METRICS)
     assert _num(footer.cells["P1::dynamic"]) == 60000.0
-
-
-def test_b2_worker_footer_applied_deduped_by_match_key():
-    cols = [GridColumn("wk_name", "Name", "g"), _amt_col("wk_applied_amount")]
-
-    def _wr(rid, mk):
-        return GridRow(
-            row_id=rid,
-            record_id=-1,
-            level=0,
-            cells={"wk_applied_amount": "1,000.00"},
-            raw_cells={"_wk_match_key": mk},
-        )
-
-    # 两个不同工人行归一到同一标准供应商(同 match_key)→ 合计只计一次。
-    rows = [_wr("worker-1", "quy nguyen"), _wr("worker-2", "quy nguyen")]
-    footer = build_footer_row(rows, cols, ViewMode.WORKER_ROSTER)
-    assert _num(footer.cells["wk_applied_amount"]) == 1000.0, "同标准供应商应只计一次(B2)"
-
-    # 不同 match_key → 各计(防过度去重)。
-    rows2 = [_wr("worker-1", "quy nguyen"), _wr("worker-3", "hugo gomez")]
-    footer2 = build_footer_row(rows2, cols, ViewMode.WORKER_ROSTER)
-    assert _num(footer2.cells["wk_applied_amount"]) == 2000.0

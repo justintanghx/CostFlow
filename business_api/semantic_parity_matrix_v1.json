@@ -126,13 +126,6 @@
       "comparison_fields": ["record_identity", "project", "cost_code", "amount", "contract_attribution", "split_result", "incurred_cost", "paid_amount", "pending_cost", "dynamic_cost", "remaining_unpaid", "budget_overrun", "deleted", "revision"]
     },
     {
-      "rule_id": "import.worker_roster",
-      "oracle_profile": "calculation_2_2_0_p1",
-      "classification": "REIMPLEMENTED",
-      "differential_fixture": "import.worker_roster.v1",
-      "comparison_fields": ["record_identity", "project", "cost_code", "amount", "contract_attribution", "split_result", "incurred_cost", "paid_amount", "pending_cost", "dynamic_cost", "remaining_unpaid", "budget_overrun", "deleted", "revision"]
-    },
-    {
       "rule_id": "recognition.project",
       "oracle_profile": "recognition_2_1_27",
       "classification": "ADAPTER_ONLY",

@@ -322,7 +322,6 @@ def test_postgres_provider_fails_closed_when_requested_project_is_missing() -> N
         "cost_code_dict",
         "project_budget",
         "contract_ledger",
-        "worker_roster",
         "payment",
         "cost_report",
         "off_process_cost",

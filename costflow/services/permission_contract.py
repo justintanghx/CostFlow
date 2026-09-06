@@ -38,7 +38,6 @@ ACTION_IMPORT_PROJECT_MASTER = "import_project_master"
 ACTION_IMPORT_VENDOR_MASTER = "import_vendor_master"
 ACTION_IMPORT_PROJECT_AREA = "import_project_area"
 ACTION_IMPORT_CONTRACT_LEDGER = "import_contract_ledger"
-ACTION_IMPORT_WORKER_ROSTER = "import_worker_roster"
 ACTION_IMPORT_OFF_PROCESS_COST = "import_off_process_cost"
 ACTION_IMPORT_SOURCE_DATA = "import_source_data"
 ACTION_EDIT_SCOPE = "edit_scope"
@@ -51,7 +50,6 @@ IMPORT_ACTIONS = frozenset(
         ACTION_IMPORT_VENDOR_MASTER,
         ACTION_IMPORT_PROJECT_AREA,
         ACTION_IMPORT_CONTRACT_LEDGER,
-        ACTION_IMPORT_WORKER_ROSTER,
         ACTION_IMPORT_OFF_PROCESS_COST,
         ACTION_IMPORT_SOURCE_DATA,
     }

@@ -39,7 +39,6 @@ _TABLE_LABELS = {
     "cloud_custom_cell_values": "自定义列",
     "cloud_contract_ledger": "合同台账",
     "cloud_contract_ledger_lines": "合同明细",
-    "cloud_worker_master": "工人名单",
     "cloud_permission_rules": "权限规则",
     "split_rows": "拆分行（仅手动）",
     "cell_state": "单元格修改",

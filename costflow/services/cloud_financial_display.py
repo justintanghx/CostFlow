@@ -521,16 +521,6 @@ def _sum_authoritative_column(
             candidates,
             identity=_flow_identity,
         )
-    elif key == "wk_applied_amount":
-        candidates = [row for row in candidates if not bool(getattr(row, "is_group", False))]
-        if any(not _worker_match_identity(row) for row in candidates):
-            raise CloudFinancialDisplayError(
-                "worker applied amount _wk_match_key identity is missing"
-            )
-        candidates = _unique_rows(
-            candidates,
-            identity=_worker_match_identity,
-        )
     elif key.startswith(("subject_", "bg_", "fee_")):
         group_rows = [row for row in candidates if bool(getattr(row, "is_group", False))]
         candidates = group_rows or [
@@ -624,9 +614,6 @@ def _cost_code_source_row_identity(row: Any) -> str:
     ).strip()
 
 
-def _worker_match_identity(row: Any) -> str:
-    raw = getattr(row, "raw_cells", {}) or {}
-    return str(raw.get("_wk_match_key") or "").strip()
 
 
 def _has_numeric_value(row: Any, key: str) -> bool:

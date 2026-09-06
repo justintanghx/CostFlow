@@ -579,7 +579,6 @@ def _write_business_release_evidence(
         "project_budget",
         "project_master",
         "vendor_master",
-        "worker_roster",
     }
     fixture_rows = []
     identities = [

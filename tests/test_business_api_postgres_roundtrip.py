@@ -399,7 +399,9 @@ async def _assert_postgres_ramp_idempotent_receipt(postgres_dsn: str) -> None:
 
 
 @pytest.fixture
-def postgres_dsn():
+def postgres_dsn(request):
+    migration_ceiling = getattr(request, "param", "056")
+    assert migration_ceiling in {"055", "056"}
     base_dsn = os.environ.get(_RUNTIME_DSN_ENV)
     if not base_dsn:
         pytest.skip(f"{_RUNTIME_DSN_ENV} is required for real PostgreSQL acceptance")
@@ -625,6 +627,8 @@ def postgres_dsn():
             )
             required_projection_migrations = {"019", "025", "026", "027", "028"}
             for migration in discover_migrations():
+                if migration.version > migration_ceiling:
+                    continue
                 if (
                     migration.version in required_projection_migrations
                     or migration.version >= "031"
@@ -634,6 +638,10 @@ def postgres_dsn():
         admin.execute(
             f'grant select, insert, update on all tables in schema "{schema}" to costflow_business'
         )
+        if migration_ceiling >= "056":
+            admin.execute(f'revoke insert, update, delete on "{schema}".business_retired_worker_master from costflow_business')
+            for table in ("business_supplier_retirement", "business_supplier_retirement_links", "business_retained_flow_recognition"):
+                admin.execute(f'revoke update, delete on "{schema}".{table} from costflow_business')
         admin.execute(
             f'grant usage, select on all sequences in schema "{schema}" to costflow_business'
         )

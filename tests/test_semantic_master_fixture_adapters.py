@@ -234,23 +234,7 @@ def _cloud_responses():
                 ]
             }
         },
-        "worker_roster": {
-            "payload": {
-                "rows": [
-                    {
-                        "row_key": "W-1",
-                        "id": "W-1",
-                        "worker_name": "Jane",
-                        "labor_trade": "Concrete",
-                        "day_rate": 400,
-                        "hour_rate": 50,
-                        "scope_cost_code": "01-00-0010",
-                        "recognized_name": "Jane",
-                        "revision": 6,
-                    }
-                ]
-            }
-        },
+
         "contract_ledger": {
             "payload": {
                 "contracts": [
@@ -422,11 +406,6 @@ def test_actual_legacy_dao_and_cloud_api_rows_share_full_semantic_contract(monke
         legacy.importlib,
         "import_module",
         lambda name: modules[name],
-    )
-    monkeypatch.setattr(
-        legacy,
-        "_legacy_worker_presenter_amounts",
-        lambda _context, *, worker_rows: {str(row["id"]): 0 for row in worker_rows},
     )
     monkeypatch.setattr(
         legacy,

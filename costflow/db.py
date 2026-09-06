@@ -55,7 +55,6 @@ from .schema import (
     contract_line_stable_id,
     contract_stable_id,
     off_process_stable_id,
-    worker_stable_id,
 )
 
 DB_FILENAME = "costflow.db"
@@ -773,8 +772,6 @@ class Database:
             self._apply_v11()
         if current < 12:
             self._apply_v12()
-        if current < 13:
-            self._apply_v13()
         self._ensure_current_schema()
         self._conn.execute(
             "INSERT OR REPLACE INTO schema_meta(key, value) VALUES('version', ?)",
@@ -1579,22 +1576,6 @@ class Database:
                 raw_json TEXT
             );
 
-            CREATE TABLE IF NOT EXISTS cloud_worker_master (
-                id TEXT PRIMARY KEY,
-                org_id TEXT NOT NULL,
-                worker_name TEXT NOT NULL,
-                labor_trade TEXT,
-                day_rate REAL,
-                hour_rate REAL,
-                scope_cost_code TEXT,
-                created_at TEXT,
-                updated_at TEXT,
-                revision INTEGER NOT NULL DEFAULT 1,
-                is_deleted INTEGER NOT NULL DEFAULT 0,
-                deleted_at TEXT,
-                raw_json TEXT
-            );
-
             CREATE TABLE IF NOT EXISTS sync_queue (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 entity_type TEXT NOT NULL,
@@ -1646,17 +1627,6 @@ class Database:
             """
         )
 
-    def _apply_v13(self) -> None:
-        """UI redesign Phase 10-13 local service additions."""
-        try:
-            cols = [r["name"] for r in self._conn.execute("PRAGMA table_info(cloud_worker_master)")]
-        except Exception:
-            cols = []
-        if "effective_date" not in cols:
-            try:
-                self._conn.execute("ALTER TABLE cloud_worker_master ADD COLUMN effective_date TEXT")
-            except Exception:
-                pass
 
     def _apply_v15(self) -> None:
         """Split-row stable record_key for incremental cache invalidation."""
@@ -1736,7 +1706,6 @@ class Database:
         self._apply_v10()
         self._apply_v11()
         self._apply_v12()
-        self._apply_v13()
         self._apply_v14()
         self._apply_v15()
         self._apply_v16()
@@ -2535,7 +2504,6 @@ class Database:
         "cloud_custom_cell_values",
         "cloud_contract_ledger",
         "cloud_contract_ledger_lines",
-        "cloud_worker_master",
         "cloud_off_process_cost",
         "ai_cost_analysis",
         "cloud_permission_rules",
@@ -2717,8 +2685,6 @@ class Database:
                 rec.get("split_amount"),
                 rec.get("project_id"),
             )
-        if table == "cloud_worker_master":
-            return worker_stable_id(rec.get("worker_name"), rec.get("labor_trade"))
         if table == "cloud_off_process_cost":
             return off_process_stable_id(
                 rec.get("project_id"),
@@ -2942,7 +2908,6 @@ class Database:
             self._dedup_one_table(
                 conn, "cloud_contract_ledger_lines", "contract_ledger_line", stats
             )
-            self._dedup_one_table(conn, "cloud_worker_master", "worker_master", stats)
             self._dedup_one_table(conn, "cloud_off_process_cost", "off_process_cost", stats)
             conn.execute(
                 "INSERT OR REPLACE INTO schema_meta(key, value) VALUES(?, 'done')",
@@ -2962,7 +2927,6 @@ class Database:
         for table in (
             "cloud_contract_ledger",
             "cloud_contract_ledger_lines",
-            "cloud_worker_master",
             "cloud_off_process_cost",
         ):
             cols = self._table_columns(table)
@@ -5074,161 +5038,6 @@ class ContractRowOverrideDAO:
             )
 
 
-class WorkerRosterDAO:
-    """工人名单（动态成本大改造 II, R2）：可编辑主数据，操作既有 ``cloud_worker_master``。
-
-    一名工人可能涉及多个工种 → 多行(同 ``worker_name`` 不同 ``labor_trade``)，
-    每行有自己的 ``scope_cost_code``(据工种自动识别、可手改)。``已申请支付金额`` 由
-    流程视角实时计算、不落库。沿用主数据规范(revision/is_deleted/软删)，``id`` 为 UUID 主键。
-    """
-
-    def __init__(self, db: "Database"):
-        self.db = db
-
-    def count(self, org_id: str) -> int:
-        row = self.db.fetchone(
-            "SELECT COUNT(*) AS n FROM cloud_worker_master "
-            "WHERE org_id=? AND COALESCE(is_deleted,0)=0",
-            (org_id,),
-        )
-        return int(row["n"] if row else 0)
-
-    def list(self, org_id: str, *, include_deleted: bool = False) -> List[sqlite3.Row]:
-        sql = "SELECT * FROM cloud_worker_master WHERE org_id=?"
-        if not include_deleted:
-            sql += " AND COALESCE(is_deleted,0)=0"
-        sql += " ORDER BY worker_name, labor_trade, id"
-        return self.db.fetchall(sql, (org_id,))
-
-    def get(self, org_id: str, worker_id: str) -> Optional[sqlite3.Row]:
-        return self.db.fetchone(
-            "SELECT * FROM cloud_worker_master WHERE org_id=? AND id=?",
-            (org_id, str(worker_id)),
-        )
-
-    def upsert(
-        self,
-        org_id: str,
-        worker_id: Optional[str] = None,
-        *,
-        worker_name: str = "",
-        labor_trade: str = "",
-        scope_cost_code: str = "",
-        day_rate: Optional[float] = None,
-        hour_rate: Optional[float] = None,
-        recognized_name: Optional[str] = None,
-    ) -> str:
-        """条11-3: ``recognized_name`` = 识别工人名称(归一到标准供应商, 可手改)的人工覆盖,
-        存进 ``raw_json``。``None``＝不动既有(保留之前的覆盖); 传字符串(含 "")＝写覆盖。"""
-        import json
-        import uuid
-
-        now = str(time.time())
-        # 首次创建按内容算确定性标识(姓名+工种, 与导入认重口径一致); 编辑回传原 worker_id 故冻结; 全空退回 uuid4。
-        wid = (
-            str(worker_id or "").strip()
-            or worker_stable_id(worker_name, labor_trade)
-            or uuid.uuid4().hex
-        )
-        keep_raw = recognized_name is None
-        raw = (
-            ""
-            if keep_raw
-            else json.dumps({"recognized_name": str(recognized_name or "")}, ensure_ascii=False)
-        )
-        # S2 集中写入闸: 工人名单重导/重识别内容全等 → 早返不写不入队。keep_raw 时 raw_json 保留原值
-        # 故不纳入比较; is_deleted=0 纳入(软删工人重导仍复活)。
-        from .services import mirror_write
-
-        resulting = {
-            "worker_name": str(worker_name or ""),
-            "labor_trade": str(labor_trade or ""),
-            "day_rate": (None if day_rate is None else float(day_rate)),
-            "hour_rate": (None if hour_rate is None else float(hour_rate)),
-            "scope_cost_code": str(scope_cost_code or ""),
-            "is_deleted": 0,
-        }
-        if not keep_raw:
-            resulting["raw_json"] = raw
-        skip, chash = mirror_write.evaluate_upsert(
-            self.db, "cloud_worker_master", "org_id=? AND id=?", (org_id, wid), resulting
-        )
-        if skip:
-            return wid
-        with self.db.transaction() as conn:
-            conn.execute(
-                """
-                INSERT INTO cloud_worker_master(
-                    id, org_id, worker_name, labor_trade, day_rate, hour_rate, scope_cost_code,
-                    raw_json, created_at, updated_at, revision, is_deleted, deleted_at, content_hash
-                ) VALUES(?,?,?,?,?,?,?,?,?,?,1,0,NULL,?)
-                ON CONFLICT(id) DO UPDATE SET
-                    worker_name=excluded.worker_name,
-                    labor_trade=excluded.labor_trade,
-                    day_rate=excluded.day_rate,
-                    hour_rate=excluded.hour_rate,
-                    scope_cost_code=excluded.scope_cost_code,
-                    raw_json=CASE WHEN ? THEN cloud_worker_master.raw_json ELSE excluded.raw_json END,
-                    updated_at=excluded.updated_at,
-                    revision=cloud_worker_master.revision+1,
-                    is_deleted=0, deleted_at=NULL, content_hash=excluded.content_hash
-                """,
-                (
-                    wid,
-                    org_id,
-                    str(worker_name or ""),
-                    str(labor_trade or ""),
-                    (None if day_rate is None else float(day_rate)),
-                    (None if hour_rate is None else float(hour_rate)),
-                    str(scope_cost_code or ""),
-                    raw,
-                    now,
-                    now,
-                    chash,
-                    1 if keep_raw else 0,
-                ),
-            )
-        return wid
-
-    @staticmethod
-    def recognized_name_of(row) -> str:
-        """从一行(``sqlite3.Row`` 或 ``dict``)的 ``raw_json`` 解析「识别工人名称」人工覆盖;
-        没有则 ``""``。"""
-        import json
-
-        raw = None
-        try:
-            raw = row["raw_json"]
-        except (KeyError, IndexError, TypeError):
-            try:
-                raw = row.get("raw_json")  # dict
-            except AttributeError:
-                raw = None
-        if not raw:
-            return ""
-        try:
-            return str(json.loads(raw).get("recognized_name") or "").strip()
-        except (ValueError, TypeError, AttributeError):
-            return ""
-
-    def soft_delete(self, org_id: str, worker_id: str) -> None:
-        now = str(time.time())
-        with self.db.transaction() as conn:
-            conn.execute(
-                "UPDATE cloud_worker_master SET is_deleted=1, deleted_at=?, updated_at=?, "
-                "revision=revision+1 WHERE org_id=? AND id=?",
-                (now, now, org_id, str(worker_id)),
-            )
-
-    def restore(self, org_id: str, worker_id: str) -> None:
-        """条23: 恢复被软删的工人(翻 is_deleted=0)。镜像 soft_delete。"""
-        now = str(time.time())
-        with self.db.transaction() as conn:
-            conn.execute(
-                "UPDATE cloud_worker_master SET is_deleted=0, deleted_at=NULL, updated_at=?, "
-                "revision=revision+1 WHERE org_id=? AND id=?",
-                (now, org_id, str(worker_id)),
-            )
 
 
 class OffProcessCostDAO:

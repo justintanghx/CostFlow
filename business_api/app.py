@@ -435,7 +435,6 @@ def _permission_for_import_type(import_type: str) -> str:
         "project_budget": "import_budget",
         "project_master": "import_project_master",
         "vendor_master": "import_vendor_master",
-        "worker_roster": "import_worker_roster",
     }
     return action_by_type.get(str(import_type or "").strip(), ACTION_IMPORT_SOURCE_DATA)
 
@@ -691,7 +690,6 @@ async def _require_postgres_ready(connection_pool: AsyncPostgresPool) -> None:
                             'cloud_report_versions',
                             'cloud_vendor_mapping',
                             'cloud_vendor_master',
-                            'cloud_worker_master',
                             'split_rows'
                         ]) as required_baseline(table_name)
                         where to_regclass('public.' || required_baseline.table_name) is null
@@ -2297,37 +2295,9 @@ def create_app(
             ) from exc
 
     @app.get("/read-models/worker-roster", response_model=ReadModelEnvelope)
-    async def read_worker_roster(
-        response: Response,
-        user: UserContext = Depends(_require_user),
-        limit: int = Query(default=200, ge=1, le=250),
-        cursor: str = Query(default=""),
-        if_none_match: str = Header(default="", alias="If-None-Match"),
-    ) -> ReadModelEnvelope | Response:
-        del user
-        provider: ReadModelProvider = app.state.read_model_provider
-        scope = {"limit": limit, "cursor": str(cursor or "")}
-        try:
-            payload = await run_in_threadpool(
-                lambda: provider.worker_roster(limit=limit, cursor=cursor)
-            )
-            return _a8_read_model_response(
-                response=response,
-                read_model="worker_roster",
-                scope=scope,
-                payload=payload,
-                if_none_match=if_none_match,
-            )
-        except InvalidReadModelCursor as exc:
-            raise HTTPException(
-                status_code=400,
-                detail={"code": "invalid_cursor", "message": str(exc)},
-            ) from exc
-        except ReadModelUnavailable as exc:
-            raise HTTPException(
-                status_code=503,
-                detail={"code": "read_model_unavailable", "message": str(exc)},
-            ) from exc
+    async def read_retired_view(user: UserContext = Depends(_require_user)) -> ReadModelEnvelope:
+        raise HTTPException(status_code=410, detail={"code": "feature_retired",
+            "message": "Worker roster has been merged into Suppliers. Update the desktop client."})
 
     @app.get("/read-models/source-transactions", response_model=ReadModelEnvelope)
     async def read_source_transactions(

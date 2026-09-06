@@ -190,10 +190,6 @@ def contract_line_stable_id(contract_id, scope_cost_code, split_amount, project_
     return stable_hex_id("contract_line", *parts) if any(parts) else ""
 
 
-def worker_stable_id(worker_name, labor_trade) -> str:
-    """工人确定性标识 = 姓名 + 工种(与导入认重 analysis.py 小写口径一致)。"""
-    parts = [_record_key_part(worker_name), _record_key_part(labor_trade)]
-    return stable_hex_id("worker", *parts) if any(parts) else ""
 
 
 def off_process_stable_id(

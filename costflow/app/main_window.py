@@ -504,7 +504,6 @@ class MainWindow(
             "cloud_contract_row_overrides",
         ),
         "budget": ("cloud_project_budget_versions",),
-        "worker": ("cloud_worker_master",),
     }
 
     def _v2_master_data_fingerprints(self) -> dict:
@@ -5416,7 +5415,6 @@ class MainWindow(
             "project_info": "项目信息",
             "flow": "流程视角",
             "contract_ledger": "合同台账",
-            "worker_roster": "工人名单",
             "cost_code": "科目视角",
             "supplier": "供应商视角",
             "metrics": "指标分析",
@@ -5530,7 +5528,6 @@ class MainWindow(
         ("grid", "supplier", "view.supplier"),
         ("grid", "fee_category", "view.fee_category"),
         ("payment", "", "view.payment"),
-        ("grid", "worker_roster", "view.worker_roster"),
     )
 
     def _v2_export_grid_view_specs(self):
@@ -5657,7 +5654,7 @@ class MainWindow(
         previous_export_language = self._v2_apply_export_ui_language(export_language)
         try:
             # 导出期间强制网格同步刷新(见 grid_controller._v2_grid_should_async): 否则 data-grid 视角
-            # (流程/科目/供应商/费用类别/工人名单)走异步快路径, export_snapshot 读到未重建的旧网格 →
+            # (流程/科目/供应商/费用类别)走异步快路径, export_snapshot 读到未重建的旧网格 →
             # 流程不全 + 供应商/工人/费用类别 sheet 空。finally 还原前清掉, 让还原刷新回正常异步路径。
             self._v2_export_in_progress = True
             for pid in pids:

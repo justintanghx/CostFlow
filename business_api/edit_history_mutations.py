@@ -73,8 +73,10 @@ async def coalesce_history_jobs(cur, responses):
             else:
                 retained.request_scope.pop("source_records", None)
             await cur.execute(
-                "update business_compute_jobs set status='cancelled' where job_id=%s and status='queued'",
-                (job.job_id,),
+                """update business_compute_jobs set status='cancelled',
+                request_scope=request_scope || jsonb_build_object('_coalesced_into_job_id',%s::text)
+                where job_id=%s and status='queued'""",
+                (retained.job_id, job.job_id),
             )
             await cur.execute(
                 """update business_compute_jobs set project_ids=%s,cache_scopes=%s,request_scope=%s
@@ -114,6 +116,11 @@ async def move_history(repository, request, *, user, operation_id, diagnostics_i
 
             selected_commands = [MutationDryRunRequest.model_validate(command)
                                  for index in indices for command in history.actions[index]["commands"]]
+            if any(command.entity_type == "worker_master" for command in selected_commands):
+                raise MutationRejected(
+                    409, "edit_history_feature_retired",
+                    "This history contains retired worker edits. Original rows remain archived; use Suppliers for new edits.",
+                )
             if any(command.entity_type == "vendor_master" for command in selected_commands):
                 from .supplier_master import lock_supplier_master
 

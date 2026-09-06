@@ -35,7 +35,7 @@ def test_suppressed_bulk_writes_add_zero_queue_rows(tmp_path):
         with db.transaction(suppress_outbox=True) as conn:
             for i in range(start, min(start + BATCH, _N)):
                 conn.execute(
-                    "INSERT INTO cloud_worker_master(id, org_id, worker_name, updated_at, "
+                    "INSERT INTO cloud_off_process_cost(id, org_id, payee, updated_at, "
                     "revision, is_deleted) VALUES(?,?,?,?,1,0)",
                     (f"w{i}", "local", "x", "100.0"),
                 )
@@ -53,7 +53,7 @@ def test_armed_distinct_keys_bounded_and_coalesced(tmp_path):
     # 不同键 → 各一条
     for i in range(500):
         db.execute(
-            "INSERT INTO cloud_worker_master(id, org_id, worker_name, updated_at, revision, "
+            "INSERT INTO cloud_off_process_cost(id, org_id, payee, updated_at, revision, "
             "is_deleted) VALUES(?,?,?,?,1,0)",
             (f"d{i}", "local", "x", "100.0"),
         )
@@ -62,11 +62,11 @@ def test_armed_distinct_keys_bounded_and_coalesced(tmp_path):
     # 同一键狂改 → 仍 1 条(折叠)
     for _ in range(500):
         db.execute(
-            "UPDATE cloud_worker_master SET worker_name=worker_name||'x', revision=revision+1 "
+            "UPDATE cloud_off_process_cost SET payee=payee||'x', revision=revision+1 "
             "WHERE id='d0'"
         )
     same = db.fetchone(
-        "SELECT COUNT(*) c FROM sync_queue WHERE entity_type='worker_master' "
+        "SELECT COUNT(*) c FROM sync_queue WHERE entity_type='off_process_cost' "
         "AND entity_key='d0' AND status='pending'"
     )["c"]
     assert same == 1, f"同键改 500 次应折叠成 1 条, 却有 {same}"
@@ -116,7 +116,7 @@ def test_no_lock_wait_warning_under_write_burst(tmp_path, capsys):
     db = _armed(tmp_path)
     for i in range(_N):
         db.execute(
-            "INSERT INTO cloud_worker_master(id, org_id, worker_name, updated_at, revision, "
+            "INSERT INTO cloud_off_process_cost(id, org_id, payee, updated_at, revision, "
             "is_deleted) VALUES(?,?,?,?,1,0)",
             (f"k{i}", "local", "x", "100.0"),
         )

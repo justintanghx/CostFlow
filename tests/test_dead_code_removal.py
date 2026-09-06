@@ -104,7 +104,6 @@ def test_8_6_l1_map_only_built_in_flow_contract(monkeypatch):
         ViewMode.FEE_CATEGORY,
         ViewMode.METRICS,
         ViewMode.COST_SUMMARY,
-        ViewMode.WORKER_ROSTER,
     ]
     for vm in non_l1_views:
         records, engine, cost_codes = _make_records_and_engine()

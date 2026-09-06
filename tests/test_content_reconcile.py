@@ -37,40 +37,40 @@ class _FakeCloud:
         return len(rows)
 
 
-def _add_worker(db, wid, name, rev, *, is_deleted=0):
+def _add_cost(db, wid, name, rev, *, is_deleted=0):
     db.execute(
-        "INSERT INTO cloud_worker_master(id, org_id, worker_name, updated_at, revision, is_deleted) "
+        "INSERT INTO cloud_off_process_cost(id, org_id, payee, updated_at, revision, is_deleted) "
         "VALUES(?,?,?,?,?,?)",
         (wid, "local", name, "100.0", rev, is_deleted),
     )
 
 
-def _rworker(wid, name, rev, is_deleted=0):
+def _rcost(wid, name, rev, is_deleted=0):
     return {
         "id": wid,
         "org_id": "local",
-        "worker_name": name,
+        "payee": name,
         "updated_at": "100.0",
         "revision": rev,
         "is_deleted": is_deleted,
     }
 
 
-def _result(results, table="cloud_worker_master"):
+def _result(results, table="cloud_off_process_cost"):
     return next(r for r in results if r.table == table)
 
 
 def test_same_count_different_content_is_caught_red(tmp_path):
     """两边各 2 条(条数相等), 但 w1 本地 rev3 / 云端 rev2(改了没推)→ content 抓红, 条数对账却绿。"""
     db = open_db(str(tmp_path / "t.db"))
-    _add_worker(db, "w1", "张三-改过", 3)
-    _add_worker(db, "w2", "李四", 1)
+    _add_cost(db, "w1", "张三-改过", 3)
+    _add_cost(db, "w2", "李四", 1)
     cloud = _FakeCloud(
-        {"cloud_worker_master": [_rworker("w1", "张三", 2), _rworker("w2", "李四", 1)]}
+        {"cloud_off_process_cost": [_rcost("w1", "张三", 2), _rcost("w2", "李四", 1)]}
     )
 
     # 旧条数对账: 2 == 2 → 报一致(瞎了)
-    cnt = next(r for r in reconcile(cloud, db) if r.table == "cloud_worker_master")
+    cnt = next(r for r in reconcile(cloud, db) if r.table == "cloud_off_process_cost")
     assert cnt.local == 2 and cnt.remote == 2 and cnt.match is True
 
     # 内容对账: 抓到 w1 版本不一致
@@ -84,9 +84,9 @@ def test_same_count_different_content_is_caught_red(tmp_path):
 def test_local_only_detected(tmp_path):
     """本地有 w3、云端没有(推漏/缺触发器)→ local_only。"""
     db = open_db(str(tmp_path / "t.db"))
-    _add_worker(db, "w1", "a", 1)
-    _add_worker(db, "w3", "c", 1)
-    cloud = _FakeCloud({"cloud_worker_master": [_rworker("w1", "a", 1)]})
+    _add_cost(db, "w1", "a", 1)
+    _add_cost(db, "w3", "c", 1)
+    cloud = _FakeCloud({"cloud_off_process_cost": [_rcost("w1", "a", 1)]})
     res = _result(content_reconcile(cloud, db))
     assert res.local_only == ["w3"] and res.remote_only == [] and res.rev_mismatch == []
     assert res.match is False
@@ -96,8 +96,8 @@ def test_local_only_detected(tmp_path):
 def test_remote_only_detected(tmp_path):
     """云端有 w4、本地没有(拉漏/水位线)→ remote_only。"""
     db = open_db(str(tmp_path / "t.db"))
-    _add_worker(db, "w1", "a", 1)
-    cloud = _FakeCloud({"cloud_worker_master": [_rworker("w1", "a", 1), _rworker("w4", "d", 1)]})
+    _add_cost(db, "w1", "a", 1)
+    cloud = _FakeCloud({"cloud_off_process_cost": [_rcost("w1", "a", 1), _rcost("w4", "d", 1)]})
     res = _result(content_reconcile(cloud, db))
     assert res.remote_only == ["w4"] and res.local_only == [] and res.rev_mismatch == []
     db.close()
@@ -106,9 +106,9 @@ def test_remote_only_detected(tmp_path):
 def test_soft_deleted_remote_excluded(tmp_path):
     """云端软删行(is_deleted=1)不计入 → 不误报 remote_only。"""
     db = open_db(str(tmp_path / "t.db"))
-    _add_worker(db, "w1", "a", 1)
+    _add_cost(db, "w1", "a", 1)
     cloud = _FakeCloud(
-        {"cloud_worker_master": [_rworker("w1", "a", 1), _rworker("wX", "x", 1, is_deleted=1)]}
+        {"cloud_off_process_cost": [_rcost("w1", "a", 1), _rcost("wX", "x", 1, is_deleted=1)]}
     )
     res = _result(content_reconcile(cloud, db))
     assert res.match is True, res
@@ -118,9 +118,9 @@ def test_soft_deleted_remote_excluded(tmp_path):
 def test_all_match_when_identical(tmp_path):
     """两边逐行相同 → 整表一致(集合哈希短路也走得通)。"""
     db = open_db(str(tmp_path / "t.db"))
-    _add_worker(db, "w1", "a", 5)
-    _add_worker(db, "w2", "b", 2)
-    cloud = _FakeCloud({"cloud_worker_master": [_rworker("w1", "a", 5), _rworker("w2", "b", 2)]})
+    _add_cost(db, "w1", "a", 5)
+    _add_cost(db, "w2", "b", 2)
+    cloud = _FakeCloud({"cloud_off_process_cost": [_rcost("w1", "a", 5), _rcost("w2", "b", 2)]})
     res = _result(content_reconcile(cloud, db))
     assert res.match is True and res.diverged == 0
     db.close()
@@ -185,7 +185,7 @@ def test_pull_rows_columns_pages_reassembles_full_set(monkeypatch, tmp_path):
 
 
 def test_pull_rows_pages_large_mirror_table(monkeypatch, tmp_path):
-    """必修2(owner 2026-06-21 同步验收): pull_rows(真正落数据/补齐用)也分页。2500 行的 cloud_worker_master
+    """必修2(owner 2026-06-21 同步验收): pull_rows(真正落数据/补齐用)也分页。2500 行的 cloud_off_process_cost
     跨多个 range 拼回完整集合, 不被 PostgREST ~1000 默认上限静默截断(否则大表落数据/一键补齐永久漏尾巴)。
     order_by 由 pull_rows 内部从 MIRROR_ENTITIES 取该表主键(id)构成全序, 跨页不跳/不重。"""
     from costflow.services.cloud import CloudClient
@@ -237,7 +237,7 @@ def test_pull_rows_pages_large_mirror_table(monkeypatch, tmp_path):
 
     monkeypatch.setattr(cc, "_ensure_client", lambda: _FakeClient(backing))
 
-    got = cc.pull_rows("cloud_worker_master", 0.0)  # 主键 id 自 MIRROR_ENTITIES 取, 内部分页
+    got = cc.pull_rows("cloud_off_process_cost", 0.0)  # 主键 id 自 MIRROR_ENTITIES 取, 内部分页
     assert len(got) == 2500, f"pull_rows 未分页/漏行: got {len(got)}"
     assert {g["id"] for g in got} == {f"r{i}" for i in range(2500)}
     db.close()

@@ -36,7 +36,6 @@ EXPECTED_IMPORT_TYPES = {
     "source_ramp",
     "source_speed_lark",
     "vendor_master",
-    "worker_roster",
 }
 
 
@@ -1890,8 +1889,6 @@ def test_each_shipping_import_identity_invokes_its_real_qt_entry() -> None:
         def _v2_import_project_areas(self):
             self.calls.append("business:project_area")
 
-        def _v2_import_worker_roster(self):
-            self.calls.append("business:worker_roster")
 
         def _v2_import_off_process_cost(self):
             self.calls.append("business:off_process_cost")
@@ -1914,7 +1911,7 @@ def test_each_shipping_import_identity_invokes_its_real_qt_entry() -> None:
         "source_ramp": "source:ramp:other_ramp",
         "contract_ledger": "business:contract_ledger",
         "project_area": "business:project_area",
-        "worker_roster": "business:worker_roster",
+
         "off_process_cost": "business:off_process_cost",
         "cost_code_dict": "business:cost_code_dict",
         "project_budget": "business:project_budget",

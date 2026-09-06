@@ -260,13 +260,6 @@ _CONTRACT_LEDGER_FIELDS = (
     *_CONTRACT_LINE_FIELDS,
     *_CONTRACT_HEADER_FIELDS[9:],
 )
-_WORKER_ROSTER_FIELDS = (
-    "wk_name",
-    "wk_recognized_name",
-    "wk_trade",
-    "wk_cost_code",
-    "wk_applied_amount",
-)
 _OFF_PROCESS_FIELDS = (
     "op_project",
     "op_cost_code",
@@ -366,12 +359,7 @@ _FIELD_ALIASES = {
         ("led_scope_code", ("scope_cost_code",)),
         ("led_scope_split_amount", ("split_amount",)),
     ),
-    "worker_roster": (
-        ("wk_name", ("worker_name",)),
-        ("wk_recognized_name", ("recognized_name",)),
-        ("wk_trade", ("labor_trade",)),
-        ("wk_cost_code", ("scope_cost_code",)),
-    ),
+
     "off_process_cost": (
         ("op_project", ("project_name",)),
         ("op_cost_code", ("cost_code",)),
@@ -481,13 +469,6 @@ VIEW_PRESENTATION_CONTRACTS = MappingProxyType(
                 field_aliases=_FIELD_ALIASES["contract_ledger"],
                 link_fields=("led_preview_link", "led_download_link"),
                 project_name_fields=("led_projects", "led_split_project"),
-            ),
-            ViewPresentationContract(
-                "worker_roster",
-                "project_or_org",
-                _WORKER_ROSTER_FIELDS,
-                field_aliases=_FIELD_ALIASES["worker_roster"],
-                nonempty_fields=("wk_name",),
             ),
             ViewPresentationContract(
                 "payment", "project_or_org", widget_fields=_PAYMENT_WIDGET_FIELDS
@@ -1098,22 +1079,15 @@ def normalize_runtime_presentation_row(
             normalized_values.get("description") or normalized_values.get("ccd_desc")
         )
         normalized_values["ccd_code"] = _cost_code_with_english(code, description)
-    elif clean_view in {"contract_ledger", "worker_roster"}:
+    elif clean_view == "contract_ledger":
         scope_code = _text(normalized_values.get("scope_cost_code"))
         description = _text(normalized_values.get("scope_cost_code_description"))
-        visible_field = (
-            "led_scope_code" if clean_view == "contract_ledger" else "wk_cost_code"
-        )
+        visible_field = "led_scope_code"
         if scope_code:
             normalized_values[visible_field] = _cost_code_with_english(
                 scope_code,
                 description,
             )
-        if clean_view == "worker_roster":
-            recognized_name = _text(normalized_values.get("recognized_name"))
-            worker_name = _text(normalized_values.get("worker_name"))
-            if not recognized_name and worker_name:
-                normalized_values["wk_recognized_name"] = worker_name
     elif clean_view == "off_process_cost":
         code = _text(normalized_values.get("cost_code"))
         description = _text(normalized_values.get("cost_code_description"))
@@ -1450,6 +1424,20 @@ def _runtime_style_defaults(
             foregrounds.setdefault("summary_project_name", ui_colors.UNCONFIRMED_FG)
             tip("summary_project_name", "grid.tooltip.project.unconfirmed")
 
+    elif view_key == "supplier":
+        notes = value("retirement_notes") or []
+        if isinstance(notes, list):
+            conflicts = [note for note in notes if isinstance(note, dict) and note.get("conflicts")]
+            if conflicts:
+                details = "\n".join(
+                    f"{note.get('worker_name', '')} | {note.get('labor_trade', '')} | {note.get('cost_code', '')}"
+                    for note in conflicts
+                )
+                for field in ("supplier_name", "vendor_scope_of_work", "vendor_scope_cost_codes"):
+                    backgrounds.setdefault(field, ui_colors.RECOGNITION_UNMATCHED)
+                    tips.setdefault(field, {"message_key": "grid.tooltip.supplier.retirement_conflict",
+                                             "params": {"details": details}})
+
     elif view_key == "project_info":
         clean_background = clean_background or ui_colors.LEVEL_L0
         for field in ("project_info_project_id", "project_info_project_name"):
@@ -1491,22 +1479,6 @@ def _runtime_style_defaults(
             backgrounds.setdefault("led_scope_code", ui_colors.RECOGNITION_UNMATCHED)
             tip("led_scope_code", "grid.tooltip.cost_code.unmatched")
 
-    elif view_key == "worker_roster":
-        clean_background = clean_background or ui_colors.LEVEL_L0
-        if not _text(value("recognized_name")) and _text(value("worker_name")):
-            backgrounds.setdefault(
-                "wk_recognized_name", ui_colors.RECOGNITION_UNMATCHED
-            )
-            tip(
-                "wk_recognized_name",
-                "grid.tooltip.worker.unmatched_showing_source",
-            )
-        if cost_code_unmatched(
-            value("scope_cost_code"),
-            value("scope_cost_code_description"),
-        ):
-            backgrounds.setdefault("wk_cost_code", ui_colors.RECOGNITION_UNMATCHED)
-            tip("wk_cost_code", "grid.tooltip.cost_code.unmatched")
 
     return clean_background, backgrounds, foregrounds, bold, tips
 

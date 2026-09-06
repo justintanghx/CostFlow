@@ -214,11 +214,11 @@ def test_D_suppressed_write_and_pull_do_not_enqueue(tmp_path):
             return (0, [])
 
     remote = {
-        "cloud_worker_master": [
+        "cloud_off_process_cost": [
             {
                 "id": "w1",
                 "org_id": "local",
-                "worker_name": "张三",
+                "payee": "张三",
                 "updated_at": "500.0",
                 "revision": 3,
                 "is_deleted": 0,
@@ -227,9 +227,9 @@ def test_D_suppressed_write_and_pull_do_not_enqueue(tmp_path):
     }
     res = SyncEngine(_FakeCloud(remote), db).pull()
     assert res["applied"] == 1
-    row = db.fetchone("SELECT worker_name FROM cloud_worker_master WHERE id='w1'")
-    assert row["worker_name"] == "张三"  # 落地成功
-    assert _pending(db, "worker_master") == [], "pull 落地不该入队(防乒乓回推)"
+    row = db.fetchone("SELECT payee FROM cloud_off_process_cost WHERE id='w1'")
+    assert row["payee"] == "张三"  # 落地成功
+    assert _pending(db, "off_process_cost") == [], "pull 落地不该入队(防乒乓回推)"
     db.close()
 
 
@@ -337,14 +337,14 @@ def test_coalescing_resets_attempts_so_fresh_edit_keeps_full_retry_budget(tmp_pa
     # 触发器入队路径同样重置
     now = "100.0"
     db.execute(
-        "INSERT INTO cloud_worker_master(id, org_id, worker_name, updated_at, revision, is_deleted) "
+        "INSERT INTO cloud_off_process_cost(id, org_id, payee, updated_at, revision, is_deleted) "
         "VALUES('w1','local','a',?,1,0)",
         (now,),
     )
     wqid = db.fetchone("SELECT id FROM sync_queue WHERE entity_key='w1' AND status='pending'")["id"]
     for _ in range(4):
         dao.mark_failed(int(wqid), "transient")
-    db.execute("UPDATE cloud_worker_master SET worker_name='b', revision=revision+1 WHERE id='w1'")
+    db.execute("UPDATE cloud_off_process_cost SET payee='b', revision=revision+1 WHERE id='w1'")
     aw = db.fetchone("SELECT attempts FROM sync_queue WHERE entity_key='w1' AND status='pending'")
     assert aw["attempts"] == 0, "触发器折叠路径也应重置 attempts"
     db.close()

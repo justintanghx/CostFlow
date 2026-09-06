@@ -128,17 +128,7 @@ GOLDENS = {
             }
         ),
     ),
-    "worker_roster": (
-        "workers.xlsx",
-        lambda: _workbook_bytes(
-            {
-                "Workers": [
-                    ["Name", "Trade", "Hour Rate", "Cost Code"],
-                    ["John", "Framing", 45, "06-11-0010"],
-                ]
-            }
-        ),
-    ),
+
     "project_area": (
         "area.xlsx",
         lambda: _workbook_bytes(
@@ -189,7 +179,7 @@ INVALID_FORMAT_GOLDENS = {
     "vendor_master": ("broken.xlsx", _wrong_header_workbook),
     "project_area": ("broken.xlsx", _wrong_header_workbook),
     "contract_ledger": ("broken.xlsx", _wrong_header_workbook),
-    "worker_roster": ("broken.xlsx", _wrong_header_workbook),
+
     "cost_code_dict": ("broken.xlsx", _wrong_header_workbook),
 }
 
@@ -225,12 +215,7 @@ GOLDEN_KEY_FIELDS = {
         "cost_code": "04-02-0010",
         "amount": 12,
     },
-    "worker_roster": {
-        "worker_name": "John",
-        "labor_trade": "Framing",
-        "hour_rate": 45.0,
-        "scope_cost_code": "06-11-0010",
-    },
+
     "project_area": {
         "project_name": "Project One",
         "plot_area": 9615.0,
@@ -264,7 +249,7 @@ GOLDEN_ROW_SHA256 = {
     "source_ramp": "b6149bb202aa846364c7ed8a7ab365cfb1aa88b71993e3f17044c0cda2311dc5",
     "source_speed_lark": "a21cbb6033ab4af63c76801609a1b6e6fc6011b7e9a5e7762dbb062a83935e75",
     "vendor_master": "e46ae0b294510c5ffe85b7047d9ac680ea06c77622b7a62f4b0fe3f36f64e089",
-    "worker_roster": "a375fe6060b41faf889d8b370a7448345422bee52a27794db04c665a0911022a",
+
 }
 
 VOLATILE_SOURCE_ROW_FIELDS = {"source_artifact_path", "imported_at", "updated_at"}
@@ -324,7 +309,7 @@ def test_golden_manifest_covers_all_authoritative_registered_import_types() -> N
     expected = set(EXPECTED_IMPORT_TYPES)
     registered = set(SOURCE_IMPORT_TYPES) | set(BUSINESS_IMPORT_ENTITY_TYPES)
 
-    assert len(EXPECTED_IMPORT_TYPES) == 11
+    assert len(EXPECTED_IMPORT_TYPES) == 10
     assert registered == expected
     assert set(GOLDENS) == registered
 

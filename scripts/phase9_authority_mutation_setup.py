@@ -135,11 +135,7 @@ def _flow_leaf(cur: Any) -> None:
 def _simple(cur: Any, entity_type: str, operation: str) -> None:
     deleted = operation == "restore"
     specs = {
-        "worker_master": (
-            "cloud_worker_master", "id='authority-worker'",
-            "insert into cloud_worker_master(id,org_id,worker_name,updated_at,revision,is_deleted,deleted_at) values('authority-worker',%s,'Authority Worker',now(),1,%s,case when %s then now() else null end)",
-            (ORG, int(deleted), deleted),
-        ),
+
         "cost_code_dict": (
             "cloud_cost_code_dict", "org_id='local' and code='01-00-0010'",
             "insert into cloud_cost_code_dict(org_id,code,description,level,updated_at,revision,is_deleted,deleted_at) values(%s,'01-00-0010','Authority framing',3,now(),1,%s,case when %s then now() else null end)",
@@ -346,7 +342,7 @@ def _domain(cur: Any, fixture: dict[str, Any], user_id: str) -> None:
             project_id,scope_cost_code,split_amount,updated_at,revision,is_deleted,deleted_at)
             values('authority-contract-line',%s,'authority-contract',%s,'01-00-0010',
             6000,now(),1,%s,case when %s then now() else null end)""", (ORG, PROJECT, int(deleted), deleted))
-    elif entity_type in {"worker_master", "cost_code_dict", "knowledge_base_entry", "reconciliation_result", "ai_cost_analysis", "source_version_record"}:
+    elif entity_type in {"cost_code_dict", "knowledge_base_entry", "reconciliation_result", "ai_cost_analysis", "source_version_record"}:
         _simple(cur, entity_type, operation)
     elif entity_type == "project_budget_version":
         _project(cur)

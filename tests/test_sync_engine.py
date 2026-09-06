@@ -373,17 +373,17 @@ def test_project_master_push_keeps_hidden_uid_when_number_changes(tmp_path):
     db.close()
 
 
-def test_drains_worker_master_id_pk(tmp_path):
+def test_drains_off_process_cost_id_pk(tmp_path):
     db = open_db(str(tmp_path / "t.db"))
     # id-PK table: re-read still matches via "org_id=? AND id=?".
     db.execute(
-        "INSERT INTO cloud_worker_master(id, org_id, worker_name, labor_trade, "
+        "INSERT INTO cloud_off_process_cost(id, org_id, payee, cost_item, "
         "created_at, updated_at, revision, is_deleted) VALUES('w1','local','张三','木工',"
         "'1.0','1.0',1,0)"
     )
     q = SyncQueueDAO(db)
     q.enqueue(
-        entity_type="worker_master",
+        entity_type="off_process_cost",
         entity_key="w1",
         action="upsert",
         payload={"org_id": "local", "id": "w1"},
@@ -392,8 +392,8 @@ def test_drains_worker_master_id_pk(tmp_path):
     res = SyncEngine(cloud, db).push()
     assert res["pushed"] == 1
     table, rows = cloud.pushed[0]
-    assert table == "cloud_worker_master"
-    assert rows[0]["worker_name"] == "张三" and rows[0]["id"] == "w1"
+    assert table == "cloud_off_process_cost"
+    assert rows[0]["payee"] == "张三" and rows[0]["id"] == "w1"
     db.close()
 
 

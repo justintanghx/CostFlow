@@ -21,7 +21,6 @@ EXPECTED_IMPORT_TYPES = (
     "project_area",
     "project_budget",
     "contract_ledger",
-    "worker_roster",
     "cost_code_dict",
 )
 
@@ -35,7 +34,7 @@ def _restore_language():
 def test_help_types_match_formal_cloud_import_contract() -> None:
     formal_types = set(SOURCE_FILE_IMPORT_TYPES.values()) | BUSINESS_FILE_IMPORT_TYPES
     assert set(IMPORT_HELP_TYPES) == formal_types
-    assert len(IMPORT_HELP_TYPES) == len(formal_types) == 11
+    assert len(IMPORT_HELP_TYPES) == len(formal_types) == 10
 
 
 def _help_action(window):

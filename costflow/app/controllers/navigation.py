@@ -27,7 +27,6 @@ _VIEW_HEADER = {
     "metrics": ("指标分析", "单方 / 单价指标"),
     "payment": ("付款视角", "付款时间线与节奏"),
     "cost_report": ("成本报告", "动态成本报告 / 成本后评估"),
-    "worker_roster": ("工人名单", "工人与工时"),
     "cost_code_dict": ("科目释义", "Cost Code 释义字典"),
 }
 
@@ -883,7 +882,7 @@ class NavigationMixin:
         """全局(scope=None): 清掉所有范围过滤, 让按记录的视角显全量(全公司)。
 
         ★关键: 直接把 ``_v2_filtered_ids`` 置 None(全量)。否则从「级联范围」切回「全局」项
-        (项目信息 → 供应商名单 / 工人名单 = 全公司)会残留上一个范围的 filtered_ids → 只显局部。
+        (项目信息 → 供应商名单 = 全公司)会残留上一个范围的 filtered_ids → 只显局部。
         成本汇总展示过滤就地置空(不在此刷新, 由随后的视角切换统一刷新一次)。
         """
         pf = getattr(self, "_v2_project_filter", None)

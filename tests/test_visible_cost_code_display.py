@@ -531,20 +531,6 @@ def test_presenter_cost_code_columns_combine_english_and_yellow_missing_descript
         view_mode=ViewMode.FEE_CATEGORY,
         budgets=budgets,
     )
-    workers = build_rows(
-        [],
-        engine,
-        cost_codes,
-        view_mode=ViewMode.WORKER_ROSTER,
-        worker_roster=[
-            {
-                "id": "worker-blank-description",
-                "worker_name": "Worker",
-                "labor_trade": "Trade",
-                "scope_cost_code": "09-91-0010",
-            }
-        ],
-    )
 
     subject_known = next(row for row in subject if row.raw_cells.get("cc_code") == "06-11-0010")
     subject_blank = next(row for row in subject if row.raw_cells.get("cc_code") == "09-91-0010")
@@ -556,7 +542,6 @@ def test_presenter_cost_code_columns_combine_english_and_yellow_missing_descript
     )
     fee_known = next(row for row in fees if row.raw_cells.get("fee_cc_code") == "06-11-0010")
     fee_blank = next(row for row in fees if row.raw_cells.get("fee_cc_code") == "09-91-0010")
-    worker = next(row for row in workers if row.raw_cells.get("worker_id"))
 
     assert subject_known.cells["cc_code"] == "06-11-0010 Framing Labor"
     assert metric_known.cells["metric_cc_code"] == "06-11-0010 Framing Labor"
@@ -565,7 +550,6 @@ def test_presenter_cost_code_columns_combine_english_and_yellow_missing_descript
         (subject_blank, "cc_code"),
         (metric_blank, "metric_cc_code"),
         (fee_blank, "fee_cc_code"),
-        (worker, "wk_cost_code"),
     ):
         assert row.cells[key] == "09-91-0010"
         assert row.cell_backgrounds[key] == ui_colors.RECOGNITION_UNMATCHED

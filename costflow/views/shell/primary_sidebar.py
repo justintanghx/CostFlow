@@ -6,7 +6,7 @@
 
 导航树(NAV_TREE):
 * "view"         → 直达全局视角(成本汇总/项目预算/指标分析/科目释义)。
-* "view_group"   → 点了直达视角 + 在下面展开子项(项目信息 → 供应商名单 / 工人名单, 全公司全局)。
+* "view_group"   → 点了直达视角 + 在下面展开子项(项目信息 → 供应商名单, 全公司全局)。
 * "branch_group" → 仅展开(动态成本 → 项目类型 / 成本经办人, 发范围分支信号)。
 子项 child_kind: "view"(直达全局视角) / "branch"(范围分支)。
 
@@ -45,8 +45,7 @@ NAV_TREE = (
         "view_group",
         (
             ("supplier", "供应商名单", "vendor", "nav.supplier_list", "view"),
-            ("worker_roster", "工人名单", "worker", "nav.worker_list", "view"),
-            # owner 2026-06-18: 工人名单下加「合同台账(全部合同, 全局)」。
+            # 合同台账展示全部合同。
             ("contract_ledger", "合同台账", "contract", "nav.contract_ledger", "view"),
         ),
     ),
@@ -268,7 +267,7 @@ class PrimarySidebar(QWidget):
                 self.dynamicBranchRequested.emit(key)  # 让控制器填充范围按钮
             self._sync_scope_visibility()
             return
-        # 直达全局视角(成本汇总/项目预算/指标分析/科目释义 + 供应商名单/工人名单)
+        # 直达全局视角(成本汇总/项目预算/指标分析/科目释义 + 供应商名单)
         self.set_active(key)
         self.primaryActivated.emit(key)
 

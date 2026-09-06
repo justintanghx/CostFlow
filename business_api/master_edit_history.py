@@ -3,10 +3,6 @@
 from copy import deepcopy
 
 MASTER_INPUTS = {
-    "worker_master": ("cloud_worker_master", "id", {
-        "worker_name": "worker_name", "labor_trade": "labor_trade", "day_rate": "day_rate",
-        "hour_rate": "hour_rate", "scope_cost_code": "scope_cost_code", "recognized_name": "recognized_name",
-    }),
     "vendor_master": ("cloud_vendor_master", "vendor_id", {
         "supplier_name": "vendor_name", "vendor_id": "vendor_number", "vendor_scope_of_work": "scope_of_work",
         "vendor_scope_cost_codes": "scope_cost_codes",
@@ -34,8 +30,6 @@ def master_target(body):
     target = {"table": table, "keys": {identity: body.entity_id},
               "fields": [*fields.values(), "is_deleted"],
               "value_field": fields.get(field, next(iter(fields.values())))}
-    if body.entity_type == "worker_master":
-        target["json_fields"] = {"recognized_name": "raw_json"}
     if body.entity_type == "vendor_master":
         target["fields"].append("scope_codes_manual")
     if body.entity_type == "project_master":
@@ -127,7 +121,7 @@ async def master_label(cur, body, user):
     if not config:
         return None
     table, identity, fields = config
-    labels = {"worker_master": ("工人", "Worker"), "vendor_master": ("供应商", "Supplier"),
+    labels = {"vendor_master": ("供应商", "Supplier"),
               "project_master": ("项目", "Project"), "cost_code_dict": ("科目", "Cost code")}
     label_field = next(iter(fields.values()))
     await cur.execute(sql.SQL("select {} as label from {} where org_id=%s and {}=%s").format(

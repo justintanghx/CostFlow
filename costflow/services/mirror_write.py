@@ -100,7 +100,6 @@ _GATED_TABLES: frozenset = frozenset(
     {
         "cloud_contract_ledger",  # ContractLedgerDAO.upsert_contract (evaluate_upsert)
         "cloud_contract_ledger_lines",  # ContractLedgerDAO.upsert_line (evaluate_upsert)
-        "cloud_worker_master",  # WorkerRosterDAO.upsert (evaluate_upsert)
         "cloud_off_process_cost",  # OffProcessCostDAO.upsert (evaluate_upsert)
         "cloud_cost_code_overrides",  # CostCodeOverrideDAO.upsert (evaluate_upsert, #50 批1)
         "cloud_filter_synonyms",  # FilterSynonymDAO.upsert (evaluate_upsert, #50 批2)

@@ -67,6 +67,7 @@ INNER_REQUIRED_CATEGORIES = (
 REQUIRED_VIEWS = frozenset(
     {
         "cost_summary",
+        "cost_summary_detail",
         "project_info",
         "cost_code",
         "flow",
@@ -76,7 +77,6 @@ REQUIRED_VIEWS = frozenset(
         "cost_code_dict",
         "project_budget",
         "contract_ledger",
-        "worker_roster",
         "payment",
         "cost_report",
         "off_process_cost",
@@ -94,7 +94,6 @@ REQUIRED_IMPORTS = frozenset(
         "project_budget",
         "project_master",
         "vendor_master",
-        "worker_roster",
     }
 )
 RAMP_FORMS = frozenset({"other_ramp", "construction_ramp"})
@@ -145,10 +144,7 @@ _IMPORT_UI_TARGETS = {
         "entry_kind": "master_toolbar",
         "view": "supplier",
     },
-    "worker_roster": {
-        "entry_kind": "master_toolbar",
-        "view": "worker_roster",
-    },
+
 }
 _LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 _HEX40 = re.compile(r"^[0-9a-fA-F]{40}$")

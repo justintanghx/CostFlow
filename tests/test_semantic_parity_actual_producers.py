@@ -4153,21 +4153,7 @@ def test_cloud_master_fixtures_remove_run_rows_and_preserve_legacy_shape() -> No
                 ]
             }
         },
-        "worker_roster": {
-            "payload": {
-                "rows": [
-                    {
-                        "row_key": "worker-1",
-                        "id": "worker-1",
-                        "worker_name": "Worker",
-                        "scope_cost_code": "03-10",
-                        "recognized_name": None,
-                        "wk_applied_amount": 42.5,
-                        "revision": 1,
-                    }
-                ]
-            }
-        },
+
         "contract_ledger": {
             "payload": {
                 "contracts": [
@@ -4267,8 +4253,6 @@ def test_cloud_master_fixtures_remove_run_rows_and_preserve_legacy_shape() -> No
     ]
     assert [row["record_identity"] for row in fixtures["import.off_process_cost.v1"]] == ["off-1"]
     assert fixtures["import.project_master.v1"][0]["split_result"]["is_sub_row"]
-    assert fixtures["import.worker_roster.v1"][0]["split_result"]["recognized_name"] == ""
-    assert fixtures["import.worker_roster.v1"][0]["paid_amount"] == "42.5"
     vendor_recognition = fixtures["recognition.vendor.v1"]
     assert len(vendor_recognition) == 1
     assert vendor_recognition[0]["record_identity"] == "vendor-1"
@@ -4451,98 +4435,8 @@ def test_legacy_supplier_cells_use_exact_presenter_and_keep_zero_amount_masters(
     assert calls["footer"] == (rows, ["columns:supplier"], "supplier")
 
 
-def test_legacy_worker_amounts_use_exact_presenter_and_exclude_blank_add_row(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    class ViewMode:
-        WORKER_ROSTER = "worker_roster"
-
-    presenter = types.SimpleNamespace(
-        build_rows=lambda *_args, **_kwargs: [
-            types.SimpleNamespace(
-                cells={"wk_applied_amount": "1,025.00"},
-                raw_cells={"worker_id": "worker-1"},
-            ),
-            types.SimpleNamespace(
-                cells={"wk_applied_amount": ""},
-                raw_cells={"worker_id": "worker-2"},
-            ),
-            types.SimpleNamespace(cells={}, raw_cells={"worker_id": ""}),
-        ]
-    )
-    modules = {
-        "costflow.views.grid_columns": types.SimpleNamespace(ViewMode=ViewMode),
-        "costflow.views.presenter": presenter,
-    }
-    monkeypatch.setattr(
-        legacy.importlib,
-        "import_module",
-        lambda name: modules[name],
-    )
-    context = types.SimpleNamespace(
-        records=["record"],
-        engine="engine",
-        cost_codes="cost-codes",
-    )
-
-    amounts = legacy._legacy_worker_presenter_amounts(
-        context,
-        worker_rows=[
-            {"id": "worker-1", "worker_name": "Alpha", "labor_trade": ""},
-            {"id": "worker-2", "worker_name": "Beta", "labor_trade": ""},
-        ],
-    )
-
-    assert amounts == {"worker-1": "1025.00", "worker-2": ""}
 
 
-def test_legacy_worker_amounts_follow_exact_presenter_hidden_blank_trade_rule(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    class ViewMode:
-        WORKER_ROSTER = "worker_roster"
-
-    presenter = types.SimpleNamespace(
-        build_rows=lambda *_args, **_kwargs: [
-            types.SimpleNamespace(
-                cells={"wk_applied_amount": "25.00"},
-                raw_cells={"worker_id": "worker-trade"},
-            ),
-            types.SimpleNamespace(cells={}, raw_cells={"worker_id": ""}),
-        ]
-    )
-    modules = {
-        "costflow.views.grid_columns": types.SimpleNamespace(ViewMode=ViewMode),
-        "costflow.views.presenter": presenter,
-    }
-    monkeypatch.setattr(
-        legacy.importlib,
-        "import_module",
-        lambda name: modules[name],
-    )
-    context = types.SimpleNamespace(
-        records=["record"],
-        engine="engine",
-        cost_codes="cost-codes",
-    )
-
-    amounts = legacy._legacy_worker_presenter_amounts(
-        context,
-        worker_rows=[
-            {
-                "id": "worker-empty",
-                "worker_name": "Alpha",
-                "labor_trade": "",
-            },
-            {
-                "id": "worker-trade",
-                "worker_name": "Alpha",
-                "labor_trade": "Carpentry",
-            },
-        ],
-    )
-
-    assert amounts == {"worker-trade": "25.00"}
 
 
 def test_legacy_view_scope_uses_only_project_bound_source_records() -> None:
@@ -5074,15 +4968,7 @@ def test_cloud_semantic_views_bind_2_2_0_finance_baseline_and_actual_contracts(
                 revision=4,
             ),
         ],
-        "import.worker_roster.v1": [
-            cloud.semantic_record_from_input(
-                {
-                    "record_identity": "worker-1",
-                    "split_result": {"worker_name": "Worker"},
-                },
-                revision=4,
-            )
-        ],
+
     }
 
     views = cloud._semantic_cloud_views(
@@ -5134,7 +5020,6 @@ def test_cloud_semantic_views_bind_2_2_0_finance_baseline_and_actual_contracts(
     assert views["cost_code_dict"]["details"][0]["record_identity"] == "03-10"
     assert views["contract_ledger"]["details"][0]["record_identity"] == "contract-1"
     assert views["contract_ledger"]["footer"] == {"amount": "15"}
-    assert views["worker_roster"]["details"][0]["record_identity"] == "worker-1"
     assert views["metrics"]["widget_oracle"] == {"bound": True}
     assert views["cost_code"]["display_oracle"] == {"bound": True}
     assert len({views[view]["content_hash"] for view in cloud._FINANCE_VIEW_KEYS}) == len(

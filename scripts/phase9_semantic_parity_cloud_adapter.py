@@ -203,7 +203,7 @@ _MASTER_VIEW_FIXTURE_IDS = {
     "project_info": "import.project_master.v1",
     "cost_code_dict": "import.cost_code_dict.v1",
     "contract_ledger": "import.contract_ledger.v1",
-    "worker_roster": "import.worker_roster.v1",
+
 }
 
 
@@ -1675,37 +1675,6 @@ def _cloud_master_fixture_records(
             }
         )
 
-    worker_payload = _response_payload(view_responses["worker_roster"])
-    worker_rows = worker_payload.get("rows") if isinstance(worker_payload, Mapping) else None
-    if not isinstance(worker_rows, list):
-        raise ProducerInputError("cloud_worker_roster_rows_invalid")
-    worker_inputs = []
-    for raw in worker_rows:
-        row = dict(raw)
-        worker_id = str(row.get("id") or row.get("row_key") or "")
-        split_result = _selected(
-            row,
-            (
-                "id",
-                "worker_name",
-                "labor_trade",
-                "day_rate",
-                "hour_rate",
-                "scope_cost_code",
-            ),
-        )
-        split_result["recognized_name"] = row.get("recognized_name") or ""
-        worker_inputs.append(
-            {
-                "record_identity": worker_id,
-                "cost_code": str(row.get("scope_cost_code") or ""),
-                "paid_amount": row.get("wk_applied_amount") or 0,
-                "split_result": split_result,
-                "revision": row.get("revision"),
-                "deleted": False,
-            }
-        )
-
     contract_payload = _response_payload(view_responses["contract_ledger"])
     contracts = contract_payload.get("contracts") if isinstance(contract_payload, Mapping) else None
     lines = contract_payload.get("lines") if isinstance(contract_payload, Mapping) else None
@@ -1864,9 +1833,7 @@ def _cloud_master_fixture_records(
         "import.vendor_master.v1": normalize_fixture_semantic_records(
             "import.vendor_master.v1", vendor_inputs
         ),
-        "import.worker_roster.v1": normalize_fixture_semantic_records(
-            "import.worker_roster.v1", worker_inputs
-        ),
+
         "recognition.vendor.v1": normalize_fixture_semantic_records(
             "recognition.vendor.v1", recognition_inputs
         ),

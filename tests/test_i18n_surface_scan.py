@@ -565,7 +565,6 @@ def _build_master_toolbar_surface(request: Any) -> tuple[str, list[str], dict[st
         ViewMode.SUPPLIER,
         ViewMode.COST_CODE_DICT,
         ViewMode.CONTRACT_LEDGER,
-        ViewMode.WORKER_ROSTER,
         ViewMode.OFF_PROCESS_COST,
     ):
         window._v2_on_view_mode_changed(mode)

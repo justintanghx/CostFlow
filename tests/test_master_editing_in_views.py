@@ -105,7 +105,7 @@ def _seed_cost_summary_project(window, *, project_id: str = "project-uid"):
     return db, row
 
 
-def test_supplier_view_four_columns_master_seeded_and_unmatched_readonly(
+def test_supplier_view_five_columns_master_seeded_and_unmatched_readonly(
     loaded_window, sample_projects
 ):
     from costflow.project_map import Vendor, VendorIndex
@@ -141,6 +141,7 @@ def test_supplier_view_four_columns_master_seeded_and_unmatched_readonly(
         "vendor_id",
         "supplier_name",
         "vendor_scope_of_work",
+        "vendor_scope_cost_codes",
         "split_amount",
     ]
     assert next(c for c in cols if c.key == "split_amount").label == "流程拆分金额"
@@ -366,9 +367,9 @@ def test_master_add_vendor_inline_blank_row_and_delete(loaded_window, monkeypatc
     assert "VX" not in {r["vendor_number"] for r in dao.list_vendors(LOCAL_ORG_ID)}
 
 
-def test_blank_add_row_materializes_for_dict_and_worker(loaded_window):
+def test_blank_add_row_materializes_for_dict(loaded_window):
     """条8: 科目释义/工人 末尾空白行 → 填关键列即新建(去弹窗)。"""
-    from costflow.db import CostCodeDictDAO, WorkerRosterDAO
+    from costflow.db import CostCodeDictDAO
     from costflow.views.grid_columns import ViewMode
 
     window = loaded_window
@@ -379,12 +380,6 @@ def test_blank_add_row_materializes_for_dict_and_worker(loaded_window):
     window._v2_on_cell_edited("cost-code-dict-", "ccd_code", "", "44-55-0066")
     assert CostCodeDictDAO(window._costflow_db).get("local", "44-55-0066") is not None
 
-    # 工人: 末尾有空白行; 在空白行填姓名即新建。
-    window._v2_on_view_mode_changed(ViewMode.WORKER_ROSTER)
-    assert any(r.row_id == "worker-" for r in window._v2_dyn_grid.grid_model().rows())
-    window._v2_on_cell_edited("worker-", "wk_name", "", "张三")
-    names = {str(r["worker_name"]) for r in WorkerRosterDAO(window._costflow_db).list("local")}
-    assert "张三" in names
 
 
 def test_master_add_buttons_visible_only_in_master_views(loaded_window):

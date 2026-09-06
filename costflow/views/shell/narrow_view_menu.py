@@ -40,7 +40,6 @@ NARROW_VIEWS = (
     ("payment", "付款视角", "", "payment"),
     ("cost_report", "成本报告·动态报告", "dynamic", "report"),
     ("cost_report", "成本报告·后评估", "post_eval", "report"),
-    ("worker_roster", "工人名单", "", "worker"),
 )
 
 _ICON = "#8A94A6"

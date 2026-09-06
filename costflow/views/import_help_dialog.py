@@ -34,7 +34,6 @@ IMPORT_HELP_TYPES = (
     "project_area",
     "project_budget",
     "contract_ledger",
-    "worker_roster",
     "cost_code_dict",
 )
 
@@ -437,44 +436,6 @@ contract should also provide Project and Amount.</p>
 with date, contracting method, preview/download links, and remarks.</p>
 <p>Contract Scope travels with <code>contract_ledger</code>; it is not a separate
 import type.</p>
-""",
-    ),
-    _spec(
-        "worker_roster",
-        "工人名单",
-        "Worker roster",
-        """
-<p><b>导入类型：</b><code>worker_roster</code></p>
-<p><b>结构化文件必填：</b>姓名列。别名：
-<code>工人姓名</code> / <code>姓名</code> / <code>工人</code> /
-<code>Name</code> / <code>Worker</code> / <code>Worker Name</code> /
-<code>工人名称</code>。</p>
-<p>可选列：</p>
-<ul>
-  <li>工种：Trade / Labor Trade / 工种 / 岗位 / 职责 / 职务 / 专业等；</li>
-  <li>日薪：Day Rate / 日薪 / 日工资 / 日单价；</li>
-  <li>时薪：Hour Rate / 时薪 / 时工资 / 小时工资 / 时单价；</li>
-  <li>Cost Code：Cost Code / CostCode / 科目 / 科目代码 / 对应 Cost Code。</li>
-</ul>
-<p>兼容无表头的三列旧名单（姓名、工种、Cost Code），但预览必须能识别出 Cost Code 列；
-新文件应使用明确表头。</p>
-""",
-        """
-<p><b>Import type:</b> <code>worker_roster</code></p>
-<p><b>Required for a structured file:</b> a name column. Aliases:
-<code>工人姓名</code> / <code>姓名</code> / <code>工人</code> /
-<code>Name</code> / <code>Worker</code> / <code>Worker Name</code> /
-<code>工人名称</code>.</p>
-<p>Optional columns:</p>
-<ul>
-  <li>Trade: Trade / Labor Trade / 工种 / 岗位 / 职责 / 职务 / 专业, and related aliases;</li>
-  <li>Day rate: Day Rate / 日薪 / 日工资 / 日单价;</li>
-  <li>Hour rate: Hour Rate / 时薪 / 时工资 / 小时工资 / 时单价;</li>
-  <li>Cost Code: Cost Code / CostCode / 科目 / 科目代码 / 对应 Cost Code.</li>
-</ul>
-<p>The legacy headerless three-column roster (name, trade, Cost Code) remains
-compatible only when preview can reliably identify the Cost Code column. New
-files should use explicit headers.</p>
 """,
     ),
     _spec(

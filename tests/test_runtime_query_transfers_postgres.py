@@ -30,7 +30,7 @@ def test_runtime_query_shares_business_views_but_isolates_personal_permissions()
         runtime_query(view_key="cost_summary", cursor="stale", user=alice, **common)
 
 
-@pytest.mark.parametrize("view", ["cost_code_dict", "project_info", "worker_roster", "cost_code", "cost_summary"])
+@pytest.mark.parametrize("view", ["cost_code_dict", "project_info", "supplier", "cost_code", "cost_summary"])
 def test_manifest_queues_once_then_reads_persisted_metadata_across_provider_restart(postgres_dsn, view):
     from psycopg import Connection
     from psycopg.rows import dict_row

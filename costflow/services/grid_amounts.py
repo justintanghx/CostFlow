@@ -37,7 +37,6 @@ PRIMARY_SELECTION_AMOUNT_KEYS = {
     "fee_category": ("fee_incurred_dynamic_cost",),
     "cost_summary": ("summary_dynamic_cost",),
     "contract_ledger": ("led_contract_amount",),
-    "worker_roster": ("wk_applied_amount",),
     "off_process_cost": ("op_amount",),
     "payment": ("pay_dynamic", "pay_paid"),
     "metrics_contract": ("mc_amount",),

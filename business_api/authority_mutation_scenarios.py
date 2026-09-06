@@ -586,13 +586,6 @@ _MUTATIONS: list[dict[str, Any]] = [
         evidence=("tests/test_postgres_mutation_gap_closure.py",),
     ),
     *_upsert_delete_restore(
-        "worker_master",
-        "authority-worker",
-        {"id": "authority-worker", "worker_name": "Authority Worker", "labor_trade": "Carpenter"},
-        setup_prefix="worker:authority",
-        evidence=("tests/test_postgres_mutation_gap_closure.py",),
-    ),
-    *_upsert_delete_restore(
         "cost_code_dict",
         "01-00-0010",
         {"code": "01-00-0010", "description": "Authority framing", "level": 3},

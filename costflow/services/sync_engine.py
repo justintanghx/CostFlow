@@ -82,7 +82,7 @@ class _Mirror:
 #: entity_type(队列里登记的) → 云端镜像表描述。
 #: 仅放「经客户端 PostgREST upsert 同步」的镜像表; account_request/session(走 admin_service
 #: service_role)与源数据/预算整批(后续子步)不在此。随各子步逐步扩充。
-#: id 主键表(contract_ledger/lines/worker)也走这套——它们仍有 ``org_id`` 列, 故用 ``key_cols=('id',)``
+#: id 主键表(contract_ledger/lines)也走这套——它们仍有 ``org_id`` 列, 故用 ``key_cols=('id',)``
 #: 时重读条件 ``org_id=? AND id=?`` 照样命中(id 全局唯一, 多一个 org_id 过滤无害)。
 MIRROR_ENTITIES: Dict[str, _Mirror] = {
     # 视角内编辑(已有入队点, M4.0)
@@ -102,7 +102,6 @@ MIRROR_ENTITIES: Dict[str, _Mirror] = {
     "custom_cell_value": _Mirror("cloud_custom_cell_values", ("view_key", "row_key", "column_key")),
     "contract_ledger": _Mirror("cloud_contract_ledger", ("id",)),
     "contract_ledger_line": _Mirror("cloud_contract_ledger_lines", ("id",)),
-    "worker_master": _Mirror("cloud_worker_master", ("id",)),
     "off_process_cost": _Mirror("cloud_off_process_cost", ("id",)),
     # 云端 AI 造价分析结果(待确认/已应用/已弃用): A 机分析、B 机能看 → 走镜像同步。
     # 本地表名 ``ai_cost_analysis``(无 cloud_ 前缀, 与 split_rows 一样表名即镜像表), 主键 ``id``。

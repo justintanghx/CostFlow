@@ -110,7 +110,6 @@ EXPECTED_IMPORT_TYPES = (
     "vendor_master",
     "project_area",
     "contract_ledger",
-    "worker_roster",
     "cost_code_dict",
 )
 

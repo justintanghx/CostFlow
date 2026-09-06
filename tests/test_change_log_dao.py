@@ -18,7 +18,6 @@ from costflow.db import (
     CostCodeDictDAO,
     Database,
     MasterDataMirrorDAO,
-    WorkerRosterDAO,
 )
 
 pytestmark = pytest.mark.db
@@ -151,14 +150,6 @@ class MasterRestoreRoundTripTest(unittest.TestCase):
         self.assertEqual(len(dao.list_contracts(ORG)), 1)
         self.assertEqual(len(dao.lines_for(cid)), 1)  # 明细级联恢复
 
-    def test_worker_soft_delete_then_restore(self):
-        dao = WorkerRosterDAO(self.db)
-        wid = dao.upsert(ORG, None, worker_name="张三", labor_trade="电工")
-        self.assertEqual(len(dao.list(ORG)), 1)
-        dao.soft_delete(ORG, wid)
-        self.assertEqual(len(dao.list(ORG)), 0)
-        dao.restore(ORG, wid)
-        self.assertEqual(len(dao.list(ORG)), 1)
 
 
 if __name__ == "__main__":

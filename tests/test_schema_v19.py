@@ -11,7 +11,6 @@ import unittest
 from costflow.db import (
     ContractLedgerDAO,
     FilterSynonymDAO,
-    WorkerRosterDAO,
     open_db,
 )
 from costflow.services.filter_synonyms import (
@@ -65,30 +64,6 @@ class SchemaV19Test(unittest.TestCase):
         self.assertEqual(line["project_id"], "S0042")
         self.assertEqual(line["scope_cost_code"], "03-31-0010")
 
-    def test_worker_roster_dao_roundtrip(self):
-        dao = WorkerRosterDAO(self.db)
-        self.assertEqual(dao.count("local"), 0)
-        # 同一工人两个工种 → 两行
-        w1 = dao.upsert(
-            "local", worker_name="张三", labor_trade="木工", scope_cost_code="06-11-0010"
-        )
-        dao.upsert("local", worker_name="张三", labor_trade="油漆", scope_cost_code="09-91-0010")
-        rows = dao.list("local")
-        self.assertEqual(len(rows), 2)
-        self.assertEqual({r["worker_name"] for r in rows}, {"张三"})
-        self.assertEqual({r["labor_trade"] for r in rows}, {"木工", "油漆"})
-        # 更新保持同一 id + bump revision
-        dao.upsert(
-            "local", w1, worker_name="张三", labor_trade="木工", scope_cost_code="06-11-0020"
-        )
-        rows = dao.list("local")
-        self.assertEqual(len(rows), 2)
-        updated = dao.get("local", w1)
-        self.assertEqual(updated["scope_cost_code"], "06-11-0020")
-        self.assertGreaterEqual(int(updated["revision"]), 2)
-        # 软删
-        dao.soft_delete("local", w1)
-        self.assertEqual(dao.count("local"), 1)
 
     def test_filter_synonym_dao_roundtrip(self):
         dao = FilterSynonymDAO(self.db)

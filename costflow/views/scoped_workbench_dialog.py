@@ -43,7 +43,6 @@ VIEW_BUTTONS = (
 MODULE_BUTTONS = (
     ("modules.contract_ledger", "view.contract_ledger"),
     ("modules.labor_analysis", "dlg.scoped.module.labor_analysis"),
-    ("modules.worker_maintenance", "dlg.scoped.module.worker_maintenance"),
     ("modules.supplier_maintenance", "dlg.scoped.module.supplier_maintenance"),
 )
 

@@ -139,7 +139,7 @@ def test_close_cancelled_business_import_batch_stops_before_next_file(
     )
 
     loaded_window._v2_upload_import_file_to_cloud(
-        import_type="worker_roster",
+        import_type="off_process_cost",
         title="Import workers",
         allow_multiple=True,
     )
@@ -402,7 +402,6 @@ def test_business_import_ui_entries_share_explicit_background_lifecycle(
     )
     window._v2_import_contract_ledger()
     window._v2_import_project_areas()
-    window._v2_import_worker_roster()
     window._v2_import_off_process_cost()
     window._v2_import_scope_file()
     master_kind = {"value": "project"}
@@ -427,5 +426,4 @@ def test_business_import_ui_entries_share_explicit_background_lifecycle(
         "project_area",
         "project_master",
         "vendor_master",
-        "worker_roster",
     }

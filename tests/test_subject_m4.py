@@ -164,15 +164,6 @@ class SubjectM4Test(unittest.TestCase):
             self.assertIn("subject_dynamic_cost", f.shared_columns)
             self.assertIn("subject_incurred_dynamic_cost", f.shared_columns)
 
-    def test_r4_worker_code_groups_uncoded_leaf(self):
-        # 流程无 Cost Code, 但收款单位张三是工人(单码 06-11-0010) → 该叶子归入 06-11-0010。
-        rows = _build(
-            [_rec(50, "张三", "100")],  # 无 sw_cost_code
-            worker_codes_by_name={"张三": ["06-11-0010"]},
-        )
-        header = next((r for r in rows if r.row_id == "cc-06-11-0010"), None)
-        self.assertIsNotNone(header)
-        self.assertEqual(float(header.cells["split_amount"].replace(",", "")), 100.0)
 
     def _split(self, rows, code):
         """该码小计行的拆分金额(空串=0); 字典码恒渲染表头, 故按金额而非表头存在判断归位。"""
@@ -181,19 +172,11 @@ class SubjectM4Test(unittest.TestCase):
             return 0.0
         return float((header.cells.get("split_amount") or "0").replace(",", ""))
 
-    def test_r4_multi_code_worker_is_ambiguous_not_grouped(self):
-        # 工人有多工种(多码)且流程无码 → 歧义, 不强行归码(落 _NO_COST_CODE_LABEL, 不进 06-11-0010)。
-        rows = _build(
-            [_rec(51, "李四", "100")],
-            worker_codes_by_name={"李四": ["06-11-0010", "09-91-0010"]},
-        )
-        self.assertEqual(self._split(rows, "06-11-0010"), 0.0)
 
     def test_r4_single_trade_worker_code_does_not_override_existing_flow_code(self):
         # 新口径: 识别 Cost Code 已有值时保留；工人单工种码只补空白。
         rows = _build(
             [_rec(52, "张三", "100", sw_cost_code="09-91-0010")],
-            worker_codes_by_name={"张三": ["06-11-0010"]},
         )
         self.assertEqual(self._split(rows, "06-11-0010"), 0.0)
         self.assertEqual(self._split(rows, "09-91-0010"), 100.0)

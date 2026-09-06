@@ -177,7 +177,7 @@ class ResetSplitCommand(QUndoCommand):
 
 class FieldEditCommand(QUndoCommand):
     """全量可撤销(owner 2026-06-26): 承接所有原本「直接保存后 return、不进撤销栈」的
-    主数据/附表字段编辑(供应商/科目字典/合同台账/工人/无流程成本/项目信息/归属合同/
+    主数据/附表字段编辑(供应商/科目字典/合同台账/无流程成本/项目信息/归属合同/
     是否计入动态/analysis 覆盖/合同拆分行等)。
 
     redo 重做新值、undo 重做旧值, 都走同一条保存派发 ``_v2_apply_cell_edit`` →
@@ -383,7 +383,7 @@ class EditingMixin:
         """权限重做 Step4: 解析被编辑行的项目上下文(供编辑范围闸按项目 / 类型判定)。
 
         能确定单一项目的行(流程记录行 / 项目信息行 / 成本汇总行)→ 返回 ``{"project_id": pid}``;
-        主数据 / 全局行(供应商 / 科目字典 / 合同台账 / 工人 / 合同拆分行)无单一项目 → 返回 ``{}``
+        主数据 / 全局行(供应商 / 科目字典 / 合同台账 / 合同拆分行)无单一项目 → 返回 ``{}``
         (引擎对「无项目上下文」不按范围限制, 与设计一致)。项目类型由引擎按 ``project_id`` 就地查,
         无需在此带上。永不抛错(失败按「无上下文」处理, 绝不挡正常编辑)。"""
         try:
@@ -396,7 +396,6 @@ class EditingMixin:
                     "supplier-",
                     "cost-code-dict-",
                     "ledger-",
-                    "worker-",
                     "contractsplit-",
                     "contract-",
                 )
@@ -776,7 +775,6 @@ class EditingMixin:
                 "supplier-",
                 "cost-code-dict-",
                 "ledger-",
-                "worker-",
                 "offproc-",
             )
         ):
@@ -850,9 +848,6 @@ class EditingMixin:
             return
         if rid.startswith("ledger-"):
             self._v2_save_contract_ledger_field(row_id, col_key, prev_value, value)
-            return
-        if rid.startswith("worker-"):
-            self._v2_save_worker_roster_field(row_id, col_key, prev_value, value)
             return
         if rid.startswith("offproc-"):
             self._v2_save_off_process_field(row_id, col_key, prev_value, value)
@@ -935,7 +930,6 @@ class EditingMixin:
             ("supplier-", "供应商"),
             ("cost-code-dict-", "科目释义"),
             ("ledger-", "合同台账"),
-            ("worker-", "工人名单"),
             ("offproc-", "无流程成本"),
             ("cc-", "科目"),
         ):
@@ -972,7 +966,6 @@ class EditingMixin:
             ("supplier-", ViewMode.SUPPLIER),
             ("cost-code-dict-", ViewMode.COST_CODE_DICT),
             ("ledger-", ViewMode.CONTRACT_LEDGER),
-            ("worker-", ViewMode.WORKER_ROSTER),
             ("offproc-", ViewMode.OFF_PROCESS_COST),
             ("cc-", ViewMode.COST_CODE),
         ):
@@ -2509,55 +2502,6 @@ class EditingMixin:
                 print(f"  budget rerecognize {pid} warning: {e}")
         return n
 
-    def _v2_recognize_all_workers(self) -> int:
-        """重算(#3, owner 2026-06-18): 用当前科目释义字典批量重识别**工人名单**的 Cost Code(工种→码)。
-
-        旧重算只重识别了预算/合同/流程拆分, **唯独漏了工人名单**(代码里没有这一步)→ 工人视角的
-        「工人对应 Cost Code」直接读 ``worker_master.scope_cost_code``, 空就一直空, 重算也不填(owner 报障
-        「工人名单重算后 Cost Code 还是空白」)。
-
-        ★只补**空白**码, 已有码(手改或导入自带)一律不动——与导入口径(``analysis`` 工人导入: ``if not code``)
-        完全一致, 绝不覆盖用户手改(工人表没有「手改」标记字段, 故以"非空即保留"安全兜底)。返回新填的行数。"""
-        db = getattr(self, "_costflow_db", None)
-        index = getattr(self, "_costflow_cost_codes", None)
-        if db is None or index is None:
-            return 0
-        try:
-            from costflow.db import WorkerRosterDAO
-            from costflow.services.worker_trade_codes import recognize_worker_code
-
-            dao = WorkerRosterDAO(db)
-            rows = dao.list("local")
-        except Exception as e:  # noqa: BLE001
-            print(f"_v2_recognize_all_workers list warning: {e}")
-            return 0
-        changed = 0
-        for r in rows:
-            if str(r["scope_cost_code"] or "").strip():
-                continue  # 已有码 → 保留(可能是手改/导入自带), 只补空白
-            trade = str(r["labor_trade"] or "").strip()
-            if not trade:
-                continue
-            try:
-                code = recognize_worker_code(trade, index)
-            except Exception:  # noqa: BLE001 — 单行识别失败不影响其余
-                code = ""
-            if not code:
-                continue
-            try:
-                dao.upsert(
-                    "local",
-                    str(r["id"]),
-                    worker_name=str(r["worker_name"] or ""),
-                    labor_trade=str(r["labor_trade"] or ""),
-                    scope_cost_code=code,
-                    day_rate=r["day_rate"],
-                    hour_rate=r["hour_rate"],
-                )
-                changed += 1
-            except Exception as e:  # noqa: BLE001
-                print(f"  worker rerecognize {r['id']} warning: {e}")
-        return changed
 
     def _v2_regenerate_contract_lines(self, cid: str) -> None:
         """按 项目×合同范围识别码 重建一份合同的明细(R1)。
@@ -2626,91 +2570,13 @@ class EditingMixin:
                 raw_json=json.dumps({"user_edited": s.user_edited}),
             )
 
-    def _v2_save_worker_roster_field(self, row_id: str, col_key: str, old, new) -> None:
-        """编辑工人名单单元格（动态成本大改造 II, R2）。
-
-        ``row_id`` = ``worker-{id}``(id 空=尾部「新增工人」行→新建)。改「工种」自动据其重识别
-        「工人对应Cost Code」(识别得到才覆盖); 「工人对应Cost Code」手改是单选, 存裸码。
-        「识别工人名称」手改(vendors 下拉) → 存 raw_json 覆盖(条11-3, 空=清覆盖回自动归一)。
-        「已申请支付金额」只读(流程实时算)。"""
-        from costflow.db import WorkerRosterDAO
-        from costflow.services.worker_trade_codes import recognize_worker_code
-
-        if self._costflow_db is None:
-            self._v2_refresh_grid()
-            return
-        wid = str(row_id or "").removeprefix("worker-").strip()
-        val = "" if new is None else str(new)
-        dao = WorkerRosterDAO(self._costflow_db)
-        cur = dao.get("local", wid) if wid else None
-        name = str(cur["worker_name"] or "") if cur is not None else ""
-        trade = str(cur["labor_trade"] or "") if cur is not None else ""
-        code = str(cur["scope_cost_code"] or "") if cur is not None else ""
-
-        def _peel(v):
-            idx = getattr(self, "_costflow_cost_codes", None)
-            ent = idx.get(str(v or "")) if idx is not None else None
-            return ent.code if ent is not None else str(v or "").strip()
-
-        recognized_override = None  # None=不动既有覆盖(改名/工种/码不该清掉识别工人名称)
-        try:
-            if col_key == "wk_name":
-                name = val
-            elif col_key == "wk_recognized_name":
-                recognized_override = val  # 识别工人名称人工覆盖(条11-3); 空字符串=清覆盖回自动
-            elif col_key == "wk_trade":
-                trade = val
-                index = getattr(self, "_costflow_cost_codes", None)
-                if trade and index is not None:
-                    # 条11-2: 工种对照表优先, 字典模糊兜底; 识别得到才覆盖。
-                    c = recognize_worker_code(trade, index)
-                    if c:
-                        code = c
-            elif col_key == "wk_cost_code":
-                code = _peel(val)
-            else:
-                self._v2_refresh_grid()
-                return
-            if not (name or trade or code or recognized_override):
-                self._v2_refresh_grid()
-                return
-            saved_wid = dao.upsert(
-                "local",
-                (wid or None),
-                worker_name=name,
-                labor_trade=trade,
-                scope_cost_code=code,
-                recognized_name=recognized_override,
-            )
-            self._v2_enqueue_sync("worker_master", saved_wid, {"org_id": "local", "id": saved_wid})
-            _wk_saved_ok = True
-        except Exception as e:
-            from PyQt6.QtWidgets import QMessageBox
-
-            QMessageBox.warning(self, _ui_t("dlg.conflict.entity.worker_master"), _ui_error_message('ui.edit.worker_roster.save_failed', e, context='editing._v2_save_worker_roster_field'))
-            _wk_saved_ok = False
-            saved_wid = wid
-        # R10: 工人 Cost Code 改动影响科目视角 R4 归位 → 重算刷新所有视角。
-        self._v2_recalc_and_refresh()
-        # ★Bug1 修改记录补漏(owner 2026-06-24): 工人名单字段编辑进「修改记录」。工人名单是全局主数据,
-        # project_id 留空; entity_key 用 saved_wid(新建行也带 id)。
-        if _wk_saved_ok:
-            self._v2_log_field_edit(
-                entity_type="worker",
-                entity_key=str(saved_wid or wid or ""),
-                field_key=col_key,
-                old_value=old,
-                new_value=new,
-                project_id="",
-                project_name=name,
-            )
 
     def _v2_save_off_process_field(self, row_id: str, col_key: str, old, new) -> None:
         """编辑无流程成本单元格(``row_id`` = ``offproc-{id}``, id 空=尾部「新增」行→新建)。
 
         项目/Cost Code/收款单位是下拉单选 → 解析回 id(项目/供应商)或裸码(Cost Code)随名一起存;
         支付时间校验 8 位 YYYYMMDD(不合格弹窗拒绝, 还原)。保存=三件一起: 写 DAO + 入同步队列 + 记审计。
-        改动后重算刷新 → 科目/供应商/费用类别/付款/工人 即时跟随(删除/改否同理由刷新自愈)。"""
+        改动后重算刷新 → 科目/供应商/费用类别/付款 即时跟随(删除/改否同理由刷新自愈)。"""
         from PyQt6.QtWidgets import QMessageBox
 
         from costflow.services.business_api_read_models import business_api_read_models_enabled

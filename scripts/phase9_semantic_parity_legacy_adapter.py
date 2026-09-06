@@ -2106,51 +2106,6 @@ def _canonical_presenter_amount(value: Any, *, error_code: str) -> str:
         raise ProducerInputError(error_code) from exc
 
 
-def _legacy_worker_presenter_amounts(
-    context: Any,
-    *,
-    worker_rows: list[dict[str, Any]],
-) -> dict[str, Any]:
-    """Read worker applied amounts from the exact 2.2.0 UI presenter."""
-
-    grid_columns = importlib.import_module("costflow.views.grid_columns")
-    presenter = importlib.import_module("costflow.views.presenter")
-    rows = presenter.build_rows(
-        context.records,
-        context.engine,
-        context.cost_codes,
-        view_mode=grid_columns.ViewMode.WORKER_ROSTER,
-        worker_roster=worker_rows,
-    )
-    amounts: dict[str, Any] = {}
-    for row in rows:
-        worker_id = str(dict(row.raw_cells).get("worker_id") or "")
-        if not worker_id:
-            continue
-        if worker_id in amounts:
-            raise ProducerInputError("calculation_worker_presenter_identity_duplicate")
-        amounts[worker_id] = _canonical_presenter_amount(
-            row.cells.get("wk_applied_amount"),
-            error_code="calculation_worker_presenter_amount_invalid",
-        )
-    grouped: dict[str, list[dict[str, Any]]] = {}
-    for row in worker_rows:
-        grouped.setdefault(
-            str(row.get("worker_name") or "").strip().casefold(),
-            [],
-        ).append(row)
-    expected: set[str] = set()
-    for group in grouped.values():
-        real = [
-            row
-            for row in group
-            if str(row.get("labor_trade") or "").strip()
-        ]
-        visible = real if real else group[:1]
-        expected.update(str(row.get("id") or "") for row in visible)
-    if set(amounts) != expected:
-        raise ProducerInputError("calculation_worker_presenter_coverage_incomplete")
-    return amounts
 
 
 def _legacy_supplier_recognition_inputs(
@@ -2322,45 +2277,6 @@ def _legacy_fixture_records(
             }
         )
 
-    worker_source_rows = []
-    worker_dao = legacy_db.WorkerRosterDAO(context.db)
-    for raw in worker_dao.list("local"):
-        row = _mapping(raw)
-        row["recognized_name"] = str(worker_dao.recognized_name_of(row) or "")
-        worker_source_rows.append(row)
-    worker_amounts = _legacy_worker_presenter_amounts(
-        context,
-        worker_rows=worker_source_rows,
-    )
-    worker_inputs = []
-    for row in worker_source_rows:
-        worker_id = str(row.get("id") or "")
-        if worker_id not in worker_amounts:
-            continue
-        worker_inputs.append(
-            {
-                "record_identity": worker_id,
-                "cost_code": str(row.get("scope_cost_code") or ""),
-                "paid_amount": worker_amounts[worker_id],
-                "split_result": {
-                    **_selected(
-                        row,
-                        (
-                            "id",
-                            "worker_name",
-                            "labor_trade",
-                            "day_rate",
-                            "hour_rate",
-                            "scope_cost_code",
-                        ),
-                    ),
-                    "recognized_name": row["recognized_name"],
-                },
-                "revision": row.get("revision"),
-                "deleted": bool(row.get("is_deleted")),
-            }
-        )
-
     vendor_rows = {
         str(row["vendor_id"]): _mapping(row)
         for row in context.db.fetchall(
@@ -2523,9 +2439,7 @@ def _legacy_fixture_records(
         "import.vendor_master.v1": normalize_fixture_semantic_records(
             "import.vendor_master.v1", vendor_inputs
         ),
-        "import.worker_roster.v1": normalize_fixture_semantic_records(
-            "import.worker_roster.v1", worker_inputs
-        ),
+
         "recognition.vendor.v1": normalize_fixture_semantic_records(
             "recognition.vendor.v1", recognition_inputs
         ),
@@ -5406,7 +5320,7 @@ def main(argv: list[str] | None = None) -> int:
             "project_info": ("import.project_master.v1", False),
             "cost_code_dict": ("import.cost_code_dict.v1", False),
             "contract_ledger": ("import.contract_ledger.v1", True),
-            "worker_roster": ("import.worker_roster.v1", False),
+
         }
         for view_key, (fixture_id, amount_footer) in fixture_view_map.items():
             records = _fixture_view_records_for_runtime_scope(
@@ -5478,7 +5392,6 @@ def main(argv: list[str] | None = None) -> int:
             "cost_code_dict",
             "project_budget",
             "contract_ledger",
-            "worker_roster",
             "payment",
             "cost_report",
             "off_process_cost",

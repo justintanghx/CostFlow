@@ -56,7 +56,6 @@ EXPECTED_IMPORT_RULES = {
     "import.project_budget",
     "import.project_master",
     "import.vendor_master",
-    "import.worker_roster",
 }
 
 EXPECTED_RULE_ORACLE_PROFILES = {
@@ -75,7 +74,7 @@ EXPECTED_RULE_ORACLE_PROFILES = {
     "import.source_ramp": "approved_2_2_2_override",
     "import.source_speed_lark": "calculation_2_2_0_p1",
     "import.vendor_master": "calculation_2_2_0_p1",
-    "import.worker_roster": "calculation_2_2_0_p1",
+
     "lifecycle.delete_restore": "calculation_2_2_0_p1",
     "mutation.revision_idempotency": "current_cloud_architecture",
     "recognition.cost_code": "recognition_2_1_27",
@@ -835,7 +834,7 @@ def test_approved_source_amount_change_propagates_with_final_half_up_rounding() 
         "unapproved_intentionally_changed": 0,
         "results": [
             {
-                "rule_id": "import.worker_roster",
+                "rule_id": "import.off_process_cost",
                 "status": "RED",
                 "reason": "semantic_differences",
                 "differences": [
@@ -2927,8 +2926,6 @@ def _actual_view_fixture(view_key: str) -> dict[str, object]:
             "led_contract_amount": 0,
             "led_scope_split_amount": 0,
         }
-    elif view_key == "worker_roster":
-        footer = {"wk_applied_amount": 0}
     elif view_key == "off_process_cost":
         footer = {"op_amount": 0, "op_paid_amount": 0}
     summary = {
@@ -3128,9 +3125,6 @@ def _independent_oracle_view(view_key: str) -> dict[str, object]:
     elif view_key == "contract_ledger":
         footer = {"amount": "0"}
         summary = {"record_count": 0, "amount": "0"}
-    elif view_key == "worker_roster":
-        footer = []
-        summary = {"record_count": 0}
     elif view_key == "off_process_cost":
         footer = {"amount": "0", "paid_amount": "0"}
         summary = {"record_count": 0, "amount": "0", "paid_amount": "0"}

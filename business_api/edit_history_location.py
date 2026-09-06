@@ -6,7 +6,7 @@ VIEWS = {
     "project_cost_override": "cost_code", "off_process_cost": "off_process_cost",
     "off_process_payment": "off_process_cost", "project_master": "project_info",
     "project_profile": "project_info", "vendor_master": "supplier",
-    "worker_master": "worker_roster", "cost_code_dict": "cost_code_dict",
+    "cost_code_dict": "cost_code_dict",
     "contract_ledger": "contract_ledger", "contract_ledger_line": "contract_ledger",
     "project_budget_version": "project_budget", "project_budget_tab": "project_budget",
 }

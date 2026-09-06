@@ -101,12 +101,12 @@ REQUIRED_METRIC_NAMES = (
 R1_PROFILES = ("normal", "3Mbps")
 R1_CANONICAL_VIEW_KEYS = (
     "cost_summary",
+    "cost_summary_detail",
     "project_info",
     "project_budget",
     "flow",
     "contract_ledger",
     "off_process_cost",
-    "worker_roster",
     "cost_code",
     "supplier",
     "metrics",

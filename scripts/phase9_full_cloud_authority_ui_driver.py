@@ -134,7 +134,7 @@ _BUSINESS_UI_ENTRIES = {
     "project_budget": ("_v2_import_project_budget", ""),
     "project_master": ("_v2_master_import_excel", "project"),
     "vendor_master": ("_v2_master_import_excel", "vendor"),
-    "worker_roster": ("_v2_import_worker_roster", ""),
+
 }
 _UI_IMPORT_TYPES = frozenset(_SOURCE_KEYS) | frozenset(_BUSINESS_UI_ENTRIES)
 

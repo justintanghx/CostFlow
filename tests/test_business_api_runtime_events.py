@@ -79,18 +79,6 @@ class _Provider:
             "empty_authority_verified": True,
         }
 
-    def worker_roster(
-        self, *, project_ids: tuple[str, ...] = (), limit: int, cursor: str = ""
-    ) -> dict:
-        del project_ids, limit, cursor
-        return {
-            "rows": [],
-            "has_more": False,
-            "next_cursor": "",
-            "projection_revision": 1,
-            "source_complete": True,
-            "empty_authority_verified": True,
-        }
 
     def flow_projection(
         self, *, project_ids: tuple[str, ...], limit: int, cursor: str = ""
@@ -1363,7 +1351,6 @@ def test_runtime_org_scope_covers_all_cloud_ui_views_with_exact_project_identity
         "fee_category",
         "project_budget",
         "contract_ledger",
-        "worker_roster",
         "payment",
         "cost_report",
         "off_process_cost",
@@ -1434,7 +1421,6 @@ def test_runtime_org_scope_keeps_view_projects_broader_than_financial_projects()
         "fee_category",
         "project_budget",
         "contract_ledger",
-        "worker_roster",
         "payment",
         "cost_report",
         "off_process_cost",

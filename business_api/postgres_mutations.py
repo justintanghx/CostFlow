@@ -421,12 +421,6 @@ async def read_authoritative_mutation(
             (ORG_ID, str(body.entity_id or "").strip()),
         )
         return dict(await cur.fetchone() or {})
-    if body.entity_type == "worker_master":
-        await cur.execute(
-            "select * from cloud_worker_master where org_id=%s and id=%s",
-            (ORG_ID, str(body.entity_id or "").strip()),
-        )
-        return dict(await cur.fetchone() or {})
     if body.entity_type == "cost_code_dict":
         await cur.execute(
             "select * from cloud_cost_code_dict where org_id=%s and code=%s",
@@ -2525,118 +2519,6 @@ async def apply_contract_ledger_line_mutation(
     )
 
 
-async def apply_worker_master_mutation(
-    cur: Any, body: MutationDryRunRequest, user: UserContext
-) -> None:
-    worker_id = str(body.entity_id or "").strip()
-    if not worker_id or str(body.payload.get("id") or worker_id).strip() != worker_id:
-        raise MutationRejected(400, "invalid_entity_id", "worker id is not canonical")
-    await cur.execute(
-        "select * from cloud_worker_master where org_id=%s and id=%s for update",
-        (ORG_ID, worker_id),
-    )
-    existing = dict(await cur.fetchone() or {})
-    if body.operation in {"delete", "restore"}:
-        target_deleted = body.operation == "delete"
-        if not existing or bool(existing.get("is_deleted", 0)) == target_deleted:
-            raise MutationRejected(404, "entity_not_found", "worker row is not in the required state")
-        deleted_sql = "is_deleted=1,deleted_at=now()" if target_deleted else "is_deleted=0,deleted_at=null"
-        await cur.execute(
-            f"""update cloud_worker_master set {deleted_sql},updated_at=now(),revision=revision+1
-            where org_id=%s and id=%s""",
-            (ORG_ID, worker_id),
-        )
-        return
-    field_key = _descriptor_field_key(body)
-    if field_key and "new_value" in body.payload:
-        if not existing or bool(existing.get("is_deleted", 0)):
-            raise MutationRejected(404, "entity_not_found", "worker row no longer exists")
-        field_columns = {
-            "worker_name": "worker_name",
-            "labor_trade": "labor_trade",
-            "day_rate": "day_rate",
-            "hour_rate": "hour_rate",
-            "scope_cost_code": "scope_cost_code",
-        }
-        if field_key == "recognized_name":
-            requested_name = _stringify(body.payload.get("new_value")).strip()
-            recognized_name = (
-                (await _vendor_identity_for_name(cur, requested_name))[1]
-                if requested_name
-                else ""
-            )
-            await cur.execute(
-                """update cloud_worker_master set
-                raw_json=jsonb_set(
-                    coalesce(nullif(raw_json,''),'{}')::jsonb,
-                    '{recognized_name}',%s::jsonb,true
-                )::text,
-                updated_at=now(),revision=revision+1 where org_id=%s and id=%s""",
-                (_json_payload_value(recognized_name, default=""), ORG_ID, worker_id),
-            )
-            return
-        column = field_columns.get(field_key)
-        if column is None:
-            raise MutationRejected(400, "unsupported_field", "worker field is not editable")
-        value = body.payload.get("new_value")
-        if field_key == "scope_cost_code":
-            clean_value = _stringify(value).strip()
-            value = (
-                (await _cost_code_identity_for_value(cur, clean_value))[0]
-                if clean_value
-                else ""
-            )
-        elif field_key not in {"day_rate", "hour_rate"}:
-            value = _stringify(value)
-        await cur.execute(
-            f"""update cloud_worker_master set {column}=%s,updated_at=now(),
-            revision=revision+1 where org_id=%s and id=%s""",
-            (value, ORG_ID, worker_id),
-        )
-        return
-    worker_name = str(body.payload.get("worker_name") or "").strip()
-    if not worker_name:
-        raise MutationRejected(400, "worker_name_required", "worker name is required")
-    recognized_name = body.payload.get("recognized_name")
-    if recognized_name is not None and _stringify(recognized_name).strip():
-        _vendor_id, recognized_name = await _vendor_identity_for_name(
-            cur,
-            _stringify(recognized_name).strip(),
-        )
-    raw_json = (
-        _json_payload({"recognized_name": _stringify(recognized_name)})
-        if recognized_name is not None
-        else _json_payload({})
-    )
-    scope_cost_code = _stringify(body.payload.get("scope_cost_code")).strip()
-    if scope_cost_code:
-        scope_cost_code, _description = await _cost_code_identity_for_value(
-            cur,
-            scope_cost_code,
-        )
-    await cur.execute(
-        """insert into cloud_worker_master(
-            id,org_id,worker_name,labor_trade,day_rate,hour_rate,scope_cost_code,raw_json,
-            created_at,updated_at,revision,is_deleted,deleted_at
-        ) values(%s,%s,%s,%s,%s,%s,%s,%s,now(),now(),1,0,null)
-        on conflict(id) do update set worker_name=excluded.worker_name,
-            labor_trade=excluded.labor_trade,day_rate=excluded.day_rate,
-            hour_rate=excluded.hour_rate,scope_cost_code=excluded.scope_cost_code,
-            raw_json=case when %s then cloud_worker_master.raw_json else
-                (coalesce(nullif(cloud_worker_master.raw_json,''),'{}')::jsonb || excluded.raw_json::jsonb)::text end,
-            updated_at=now(),revision=cloud_worker_master.revision+1,is_deleted=0,deleted_at=null""",
-        (
-            worker_id,
-            ORG_ID,
-            worker_name,
-            _stringify(body.payload.get("labor_trade")),
-            body.payload.get("day_rate"),
-            body.payload.get("hour_rate"),
-            scope_cost_code,
-            raw_json,
-            recognized_name is None,
-        ),
-    )
 
 
 async def apply_cost_code_dict_mutation(
@@ -3489,9 +3371,6 @@ MUTATION_HANDLERS: dict[tuple[str, str], MutationHandler] = {
     ("upsert", "contract_ledger_line"): apply_contract_ledger_line_mutation,
     ("delete", "contract_ledger_line"): apply_contract_ledger_line_mutation,
     ("restore", "contract_ledger_line"): apply_contract_ledger_line_mutation,
-    ("upsert", "worker_master"): apply_worker_master_mutation,
-    ("delete", "worker_master"): apply_worker_master_mutation,
-    ("restore", "worker_master"): apply_worker_master_mutation,
     ("upsert", "cost_code_dict"): apply_cost_code_dict_mutation,
     ("delete", "cost_code_dict"): apply_cost_code_dict_mutation,
     ("restore", "cost_code_dict"): apply_cost_code_dict_mutation,

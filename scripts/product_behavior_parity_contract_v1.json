@@ -68,6 +68,7 @@
         "cost_code",
         "cost_report",
         "cost_summary",
+        "cost_summary_detail",
         "fee_category",
         "flow",
         "metrics",
@@ -110,7 +111,7 @@
     "cost_code_dict",
     "project_budget",
     "contract_ledger",
-    "worker_roster",
+    "cost_summary_detail",
     "payment",
     "cost_report",
     "off_process_cost"
@@ -125,8 +126,7 @@
     "project_area",
     "project_budget",
     "project_master",
-    "vendor_master",
-    "worker_roster"
+    "vendor_master"
   ],
   "runtime_scenarios": [
     {

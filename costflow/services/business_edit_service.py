@@ -46,7 +46,6 @@ ENTITY_KEY_COLUMNS: dict[str, tuple[str, ...]] = {
     "user_column_pref": ("user_id", "view_key"),
     "vendor_mapping": ("source_vendor_token",),
     "vendor_master": ("vendor_id",),
-    "worker_master": ("id",),
 }
 
 _LOCAL_METADATA_KEYS = {

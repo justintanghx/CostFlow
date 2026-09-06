@@ -168,14 +168,6 @@ async def _runtime_snapshot_payload(
         return await run_in_threadpool(
             lambda: provider.cost_code_dict(limit=bounded, cursor=cursor)
         )
-    if clean_view in {"worker_roster", "worker_master"}:
-        return await run_in_threadpool(
-            lambda: provider.worker_roster(
-                project_ids=project_ids,
-                limit=bounded,
-                cursor=cursor,
-            )
-        )
     if clean_view == "source_transactions":
         return await run_in_threadpool(
             lambda: provider.source_transactions(
@@ -622,7 +614,6 @@ async def _runtime_complete_snapshot_payload(
         "supplier",
         "metrics",
         "fee_category",
-        "worker_roster",
         "payment",
     }
     coverage_reader = getattr(provider, "source_projection_coverage", None)

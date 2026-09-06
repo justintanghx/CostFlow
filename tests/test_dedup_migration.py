@@ -18,8 +18,8 @@ import tempfile
 import unittest
 import uuid
 
-from costflow.db import ContractLedgerDAO, Database, OffProcessCostDAO, WorkerRosterDAO
-from costflow.schema import contract_stable_id, off_process_stable_id, worker_stable_id
+from costflow.db import ContractLedgerDAO, Database, OffProcessCostDAO
+from costflow.schema import contract_stable_id, off_process_stable_id
 
 ORG = "local"
 
@@ -32,7 +32,6 @@ class DedupMigrationTest(unittest.TestCase):
         # 构造时去重在空库上空转并置守卫; 测试随后造旧式重复 + force 重跑。
         self.db = Database(self.db_path)
         self.contracts = ContractLedgerDAO(self.db)
-        self.workers = WorkerRosterDAO(self.db)
         self.off = OffProcessCostDAO(self.db)
         self.addCleanup(self._cleanup)
 
@@ -194,9 +193,7 @@ class DedupMigrationTest(unittest.TestCase):
         self.assertEqual(len(q), 3)  # 1 幸存 upsert + 2 墓碑(2 旧随机 id)
 
     # ---- ⑨ 工人 / 无流程成本 同理收敛 ----
-    def test_worker_and_off_process_dedup(self):
-        for _ in range(2):
-            self.workers.upsert(ORG, uuid.uuid4().hex, worker_name="张三", labor_trade="Framing")
+    def test_off_process_dedup(self):
         for _ in range(2):
             self.off.upsert(
                 ORG,
@@ -208,9 +205,6 @@ class DedupMigrationTest(unittest.TestCase):
                 payee="Acme",
             )
         self.db._dedup_stable_ids_once(force=True)
-        self.assertEqual(
-            self._active_ids("cloud_worker_master"), [worker_stable_id("张三", "Framing")]
-        )
         self.assertEqual(
             self._active_ids("cloud_off_process_cost"),
             [off_process_stable_id("S1", "01-00", "240", "20260601", "Acme")],

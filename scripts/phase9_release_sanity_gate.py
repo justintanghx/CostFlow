@@ -462,7 +462,6 @@ def _check_cloud_file_import_surface_static() -> GateCheck:
         ("business_api/file_imports.py", '"vendor_master"', imports),
         ("business_api/file_imports.py", '"project_area"', imports),
         ("business_api/file_imports.py", '"contract_ledger"', imports),
-        ("business_api/file_imports.py", '"worker_roster"', imports),
         ("business_api/file_imports.py", '"cost_code_dict"', imports),
         ("business_api/file_imports.py", "transform_artifact_to_flow_rows", imports),
         ("business_api/file_imports.py", "BUSINESS_IMPORT_ENTITY_TYPES", imports),

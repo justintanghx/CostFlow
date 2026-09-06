@@ -28,8 +28,6 @@ FIELD_SOURCE_KEYS = {
     "recognized_cost_code": COST_CODE_SOURCE,
     "led_projects": PROJECT_SOURCE,
     "led_vendor_name": VENDOR_SOURCE,
-    "wk_recognized_name": VENDOR_SOURCE,
-    "wk_cost_code": COST_CODE_SOURCE,
     "led_recognized_vendor": VENDOR_SOURCE,
     "led_split_project": PROJECT_SOURCE,
     "led_scope_code": COST_CODE_SOURCE,
@@ -42,7 +40,6 @@ VIEW_SOURCE_KEYS = {
     "flow": (PROJECT_SOURCE, VENDOR_SOURCE, COST_CODE_SOURCE),
     "flow_projection": (PROJECT_SOURCE, VENDOR_SOURCE, COST_CODE_SOURCE),
     "cost_code": (PROJECT_SOURCE, VENDOR_SOURCE, COST_CODE_SOURCE),
-    "worker_roster": (VENDOR_SOURCE, COST_CODE_SOURCE),
     "contract_ledger": (PROJECT_SOURCE, VENDOR_SOURCE, COST_CODE_SOURCE),
     "off_process_cost": (PROJECT_SOURCE, VENDOR_SOURCE, COST_CODE_SOURCE),
 }
