@@ -78,8 +78,13 @@ async def accounting_mutation_projects(cur, body, user):
         _descriptor_field_key,
     )
 
-    if body.entity_type == "project_master":
+    if body.entity_type in {"project_master", "project_profile"}:
         return {body.entity_id}
+    if body.entity_type == "custom_cell_value":
+        from .postgres_mutations import _custom_cell_project_id
+
+        project_id = _custom_cell_project_id(body)
+        return {project_id} if project_id else set()
     if body.entity_type in {"contract_ledger", "contract_ledger_line"}:
         from .contract_edit_history import contract_project_scope
 

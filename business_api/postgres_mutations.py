@@ -898,11 +898,11 @@ async def apply_custom_column_mutation(cur, body: MutationDryRunRequest, user: U
     )
 
 
-async def apply_custom_cell_mutation(cur, body: MutationDryRunRequest, user: UserContext) -> None:
+def _custom_cell_project_id(body: MutationDryRunRequest) -> str:
+    """Bind project cells to their canonical row, independent of client claims."""
     view_key, row_key, column_key = _canonical_entity_parts(
         body, "view_key", "row_key", "column_key"
     )
-    project_id = str(body.payload.get("project_id") or row_key).strip()
     is_metrics_override = view_key == "metrics" and column_key in {
         "mx_benchmark",
         "mc_benchmark",
@@ -913,11 +913,21 @@ async def apply_custom_cell_mutation(cur, body: MutationDryRunRequest, user: Use
     if not is_metrics_override and not is_custom_project_cell:
         raise MutationRejected(400, "unsupported_field", "invalid custom cell payload")
     if is_metrics_override:
-        _require_global_editor(user)
         expected_prefix = "code-" if column_key == "mx_benchmark" else "contract-"
         if not row_key.startswith(expected_prefix) or not row_key.removeprefix(expected_prefix):
             raise MutationRejected(400, "invalid_entity_id", "metrics override row key is invalid")
-        project_id = ""
+        return ""
+    claimed = str(body.payload.get("project_id") or row_key).strip()
+    if claimed != row_key:
+        raise MutationRejected(400, "project_scope_mismatch", "custom cell project must match its row")
+    return row_key
+
+
+async def apply_custom_cell_mutation(cur, body: MutationDryRunRequest, user: UserContext) -> None:
+    view_key, row_key, column_key = _canonical_entity_parts(body, "view_key", "row_key", "column_key")
+    project_id = _custom_cell_project_id(body)
+    if not project_id:
+        _require_global_editor(user)
     else:
         await _require_project(cur, project_id, user)
         await cur.execute(

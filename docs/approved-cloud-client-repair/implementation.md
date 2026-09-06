@@ -26,6 +26,31 @@ The primary checkout and its untracked files remain untouched.
 - [ ] F: focused real integration terminals, documentation regeneration once,
   retained final candidate gate, review, commit/push and release handoff.
 
+### Project profile and custom-cell personal history
+
+Existing project profile fields, project-information/cost-summary custom cells,
+and metrics benchmarks now join the same authenticated ten-step edit history.
+Descriptions use the project, visible column label and actual value change.
+Profile numeric nulls remain unset; equal numeric saves such as `100`/`100.00`
+advance the physical revision without adding a step or clearing redo. Undoing a
+first input retains a tombstone; repeated redo restores the same identity.
+
+Profile history guards all inputs before removing the shared profile row, so
+another user's later field cannot be removed by undoing its creation. Custom
+cells guard the column revision/type/deletion identity, including delete/restore
+ABA. Project scope comes from the canonical cell row even when the optional
+project claim is omitted; contradictory claims are rejected. Project and custom
+cell batch locks use that same scope before acquiring input rows, and history
+movement rechecks current permissions.
+
+Eight new real PostgreSQL cases passed across focused runs, covering repeated
+null/create/undo/redo cycles, another user's edits, shared views and the actual
+12-to-10 retained boundary, equal numeric saves, column/cell ABA, atomic mixed
+profile/cell saves, permission loss and contradictory project claims. Retained
+project-profile roundtrip/cross-project checks and 17 typed schema compatibility
+checks passed. Structural split, budget and custom-column history, native UI and
+published cross-client convergence remain separate open work.
+
 ### Personal history for created costs and payment children
 
 Full manual off-process cost creation/update and payment creation/update/delete/

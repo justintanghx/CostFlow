@@ -51,6 +51,7 @@ def targets_for(body):
         _cell_state_identity,
         _descriptor_field_key,
     )
+    from .project_input_history import project_input_target
 
     field = _descriptor_field_key(body)
     master = master_target(body)
@@ -62,6 +63,9 @@ def targets_for(body):
     off_process = off_process_target(body)
     if off_process:
         return [off_process]
+    project_input = project_input_target(body)
+    if project_input:
+        return [project_input]
     if body.entity_type == "contract_row_override" and body.operation == "upsert":
         return [{"table": "cloud_contract_row_overrides", "keys": {"row_id": body.entity_id},
                  "fields": ["contract_ids_json", "is_deleted"], "value_field": "contract_ids_json"}]
@@ -122,6 +126,8 @@ async def read_effects(cur, body, user, *, lock=False, before_forward=False):
         )
         await cur.execute(query, values)
         row = dict(await cur.fetchone() or {})
+        if target["table"] == "cloud_project_profile":
+            row = {key: format(value.normalize(), "f") if isinstance(value, Decimal) else value for key, value in row.items()}
         for name, column in target.get("json_fields", {}).items():
             raw = row.get(column) or {}
             if isinstance(raw, str):
@@ -139,6 +145,10 @@ async def read_effects(cur, body, user, *, lock=False, before_forward=False):
             if row:
                 row["split_amount"] = state["split_amount"]
         related = []
+        if target["table"] == "cloud_custom_cell_values":
+            from .project_input_history import custom_column_guard
+
+            related = _json_value(await custom_column_guard(cur, target, user, lock=lock))
         if target["table"] == "cloud_off_process_payments":
             from .off_process_edit_history import payment_parent_guard
 
@@ -293,6 +303,15 @@ async def describe_edit(cur, body, before, after, user):
         identity_zh, identity_en = f"科目 {code}", f"Cost code {code}"
     field = _descriptor_field_key(body)
     labels = _LABELS.get(field, ("编辑", "Edit"))
+    if body.entity_type == "project_profile":
+        from .project_input_history import PROFILE_LABELS
+
+        identity_zh, identity_en = "项目资料", "Project information"
+        labels = PROFILE_LABELS[field]
+    elif body.entity_type == "custom_cell_value":
+        from .project_input_history import custom_cell_label
+
+        (identity_zh, identity_en), labels = await custom_cell_label(cur, before[0]["target"], user)
     value_index = 1 if body.entity_type == "vendor_resolution_override" else 0
     value_field = before[value_index]["target"]["value_field"]
     automatic_value = ""
@@ -378,6 +397,7 @@ def inverse_command(body, effects, *, side):
     else:
         field = effects[value_index]["target"]["value_field"]
         payload["new_value"] = target_state.get(field) if target_state else (
+            None if body.entity_type == "project_profile" else
             body.payload["new_value"] if body.entity_type == "vendor_resolution_override" else
             "0" if body.entity_type == "cost_code_override" else
             "no" if body.entity_type == "cell_state" and body.payload.get("column") == "include_in_dynamic" else ""

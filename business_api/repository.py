@@ -1209,6 +1209,10 @@ def _job_project_ids(body: MutationDryRunRequest) -> tuple[str, ...]:
         value = str(payload.get("project_id") or "").strip()
         if value:
             values.append(value)
+    elif entity_type == "custom_cell_value":
+        parts = str(body.entity_id or "").split(":", 2)
+        if len(parts) == 3 and parts[0] in {"project_info", "cost_summary"}:
+            values.append(parts[1])
 
     clean: list[str] = []
     seen: set[str] = set()
