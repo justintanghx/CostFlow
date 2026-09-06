@@ -54,7 +54,13 @@ async def prepare_split_input(cur, body, user):
     """
     from psycopg import sql
 
-    from .postgres_mutations import _descriptor_field_key
+    from .postgres_mutations import _descriptor_field_key, _materialize_automatic_projection_tree
+
+    if body.entity_type == "split_row" and body.operation == "delete":
+        await cur.execute("select row_id from split_rows where org_id=%s and row_id=%s", (user.org_id, body.entity_id))
+        if await cur.fetchone() is None:
+            await _materialize_automatic_projection_tree(cur, body, row_id=body.entity_id, allow_parent=True)
+        return
 
     split_edit = body.entity_type == "split_row" and body.operation == "update" and _descriptor_field_key(body) in SPLIT_EDIT_FIELDS
     assignment = body.entity_type == "contract_row_override" and body.operation == "upsert"

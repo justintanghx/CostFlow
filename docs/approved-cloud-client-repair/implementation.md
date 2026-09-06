@@ -26,6 +26,27 @@ The primary checkout and its untracked files remain untouched.
 - [ ] F: focused real integration terminals, documentation regeneration once,
   retained final candidate gate, review, commit/push and release handoff.
 
+### Personal split deletion and exact restoration
+
+Delete and restore now enter the owner's shared ten-action history. The inverse
+changes only guarded deletion flags, restores precisely the children previously
+active, and leaves source, recognized and monetary fields intact. Both directions
+validate the complete subtree's current projects. Input and assignment guards are
+read in two bounded batches; child restoration and editor revision publication
+also use bounded batch writes. An assignment changed after deletion blocks an old
+structural inverse. Exact own revisions/topology are bridged across cumulative
+undo/redo; a net-zero delete/restore batch preserves redo.
+
+Eight focused real PostgreSQL cases passed in 37.38 s: the five-action amount /
+child delete / parent delete / parent restore / child restore sequence repeated
+through complete undo/redo, including an empty rebuilt projection and net-zero
+batch; another user's structural ABA; first automatic parent/leaf/legacy deletion;
+and retained assignment/amount/project history. The SSE assertion now accepts
+the revision-only history notification before checking the unchanged compact
+project event. Assignment and flow-level input history after an entirely empty
+projection, structural creation/update history and installed UI acceptance remain
+open; this checkpoint does not close the full history workstream.
+
 ### Record-local structure history guard
 
 Successful insert/delete/restore/full structural writes advance a record-local

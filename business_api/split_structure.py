@@ -45,11 +45,12 @@ async def split_subtree_projects(cur, rows, *, org_id):
 
 async def publish_split_child_revisions(cur, rows, *, root_id):
     """Invalidate an open child editor when its ancestor is deleted."""
-    for row in sorted(rows, key=lambda item: item["row_id"]):
-        if row["row_id"] != root_id:
-            await cur.execute("""insert into business_revisions(entity_key,revision) values(%s,%s)
-                on conflict(entity_key) do update set revision=greatest(business_revisions.revision+1,excluded.revision),
-                updated_at=now()""", (f"split_row:{row['row_id']}", row["revision"]))
+    changed = sorted((row for row in rows if row["row_id"] != root_id), key=lambda row: row["row_id"])
+    if changed:
+        await cur.execute("""insert into business_revisions(entity_key,revision)
+            select entity_key,revision from unnest(%s::text[],%s::bigint[]) as changes(entity_key,revision) order by entity_key
+            on conflict(entity_key) do update set revision=greatest(business_revisions.revision+1,excluded.revision),updated_at=now()""",
+            ([f"split_row:{row['row_id']}" for row in changed], [row["revision"] for row in changed]))
 
 
 async def retain_split_source_identity(cur, rows, *, org_id):

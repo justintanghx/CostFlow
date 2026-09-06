@@ -55,8 +55,12 @@ def targets_for(body):
         _descriptor_field_key,
     )
     from .project_input_history import project_input_target
+    from .split_structure_history import structure_target
 
     field = _descriptor_field_key(body)
+    structural = structure_target(body)
+    if structural:
+        return [structural]
     budget_tab = budget_tab_target(body) or budget_update_target(body)
     if budget_tab:
         return [budget_tab]
@@ -127,15 +131,21 @@ async def read_effects(cur, body, user, *, lock=False, before_forward=False):
     result = []
     from .budget_edit_history import budget_current_targets
     from .contract_edit_history import contract_targets
+    from .split_structure_history import read_structure_rows, structure_targets
 
-    targets = await contract_targets(cur, body, user) or await budget_current_targets(cur, body, user) or targets_for(body)
+    structural = await structure_targets(cur, body, user)
+    targets = structural or await contract_targets(cur, body, user) or await budget_current_targets(cur, body, user) or targets_for(body)
+    structural_rows = await read_structure_rows(cur, structural, user, lock=lock) if structural else {}
     for target in targets:
-        where, values = _where(target, user.org_id)
-        query = sql.SQL("select * from {} where {}{}").format(
-            sql.Identifier(target["table"]), where, sql.SQL(" for update" if lock else ""),
-        )
-        await cur.execute(query, values)
-        row = dict(await cur.fetchone() or {})
+        if structural:
+            row = structural_rows[target["table"]].get(target["keys"]["row_id"], {})
+        else:
+            where, values = _where(target, user.org_id)
+            query = sql.SQL("select * from {} where {}{}").format(
+                sql.Identifier(target["table"]), where, sql.SQL(" for update" if lock else ""),
+            )
+            await cur.execute(query, values)
+            row = dict(await cur.fetchone() or {})
         related = []
         if target["table"] == "cloud_project_budget_tabs":
             from .budget_edit_history import budget_versions_guard
@@ -190,7 +200,7 @@ async def read_effects(cur, body, user, *, lock=False, before_forward=False):
             from .off_process_edit_history import payment_parent_guard
 
             related = await payment_parent_guard(cur, body, row, user)
-        if target["table"] == "cloud_contract_row_overrides":
+        if target["table"] == "cloud_contract_row_overrides" and not target.get("split_assignment_guard"):
             await cur.execute("""select leaf.source_key,leaf.record_key,leaf.record_id,
                 case when manual.row_id is not null and coalesce(manual.is_deleted,0)=0
                      then manual.recognized_project_id else leaf.recognized_project_id end as recognized_project_id,
@@ -209,7 +219,7 @@ async def read_effects(cur, body, user, *, lock=False, before_forward=False):
                 (user.org_id, row["off_process_cost_id"]),
             )
             related = _json_value([dict(item) for item in await cur.fetchall()])
-        if target["table"] == "split_rows":
+        if target["table"] == "split_rows" and not target.get("split_descendant"):
             from .split_structure import split_history_relations
 
             related = _json_value(await split_history_relations(cur, target["keys"]["row_id"], org_id=user.org_id, lock=lock))
@@ -248,6 +258,9 @@ def effects_between(before, after):
         if previous["target"]["table"] == "cloud_project_budget_tabs":
             result[-1]["before_versions"] = deepcopy(previous["related"])
             result[-1]["after_versions"] = deepcopy(current["related"])
+        if previous["target"].get("split_structure") and not previous["target"].get("split_descendant"):
+            result[-1]["before_related"] = deepcopy(previous["related"])
+            result[-1]["after_related"] = deepcopy(current["related"])
         if previous["target"]["table"] == "cloud_project_budget_versions" and previous["state"] != current["state"]:
             from .budget_edit_history import budget_values
             from .budget_input_delta import budget_input_delta
@@ -287,6 +300,10 @@ async def describe_edit(cur, body, before, after, user, *, effects=None):
             (user.org_id, project_ids),
         )
         project_names = [str(row["project_name"] or "") for row in await cur.fetchall()]
+    if body.entity_type == "split_row" and body.operation in {"delete", "restore"}:
+        from .split_structure_history import structure_description
+
+        return await structure_description(cur, body, before, after, user, project_names), project_ids
     identity_zh, identity_en = "业务记录", "Business record"
     if body.entity_type == "project_budget_version":
         if body.operation == "set_current":
@@ -425,6 +442,11 @@ async def describe_edit(cur, body, before, after, user, *, effects=None):
 
 def inverse_command(body, effects, *, side):
     from .budget_selection_history import selection_inverse
+    from .split_structure_history import structure_inverse
+
+    structural = structure_inverse(body, effects, side=side)
+    if structural is not None:
+        return structural
 
     selection = selection_inverse(body, effects, side=side)
     if selection is not None:
@@ -479,10 +501,18 @@ async def apply_inverse(cur, body, user, effects, *, side):
     from .budget_edit_history import apply_budget_update_inverse, budget_current_targets
     from .contract_edit_history import CONTRACT_INPUTS, apply_contract_inverse, contract_targets
     from .postgres_mutations import apply_typed_mutation
+    from .split_structure_history import (
+        apply_structure_inverse,
+        structure_target,
+        structure_targets,
+    )
 
-    expected_targets = await contract_targets(cur, body, user) or await budget_current_targets(cur, body, user) or targets_for(body)
+    expected_targets = await structure_targets(cur, body, user) or await contract_targets(cur, body, user) or await budget_current_targets(cur, body, user) or targets_for(body)
     if [item["target"] for item in effects] != expected_targets:
         raise MutationRejected(409, "edit_history_rules_changed", "this edit's restoration rules changed")
+    if structure_target(body):
+        await apply_structure_inverse(cur, body, user, effects, side=side)
+        return
     if body.entity_type == "project_budget_version" and body.operation == "set_current":
         from .budget_selection_history import selection_inverse
 

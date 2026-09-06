@@ -107,7 +107,7 @@ async def accounting_mutation_projects(cur, body, user):
 
     async def projects():
         if body.entity_type == "split_row":
-            if body.operation == "delete":
+            if body.operation in {"delete", "restore"}:
                 from .split_structure import split_subtree, split_subtree_projects
 
                 rows = await split_subtree(cur, body.entity_id, org_id=user.org_id)

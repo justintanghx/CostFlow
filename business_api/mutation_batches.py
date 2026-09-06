@@ -46,7 +46,8 @@ def net_effects(actions):
             key = json.dumps([target["table"], target["keys"]], sort_keys=True)
             row = rows.setdefault(key, {"before": {}, "after": {}, "revision": effect["before_revision"],
                                         "absent": effect["before"] is None, "command": action["commands"][0],
-                                        "before_versions": effect.get("before_versions", [])})
+                                        "before_versions": effect.get("before_versions", []), "target": target,
+                                        "before_related": effect.get("before_related", [])})
             for field in target["fields"]:
                 row["before"].setdefault(field, (effect["before"] or {}).get(field))
                 row["after"][field] = (effect["after"] or {}).get(field)
@@ -119,9 +120,27 @@ async def commit_batch(repository, body, *, user, operation_id, diagnostics_id):
                 from .custom_column_history import rebase_column_relations
                 from .models import MutationDryRunRequest
                 from .off_process_edit_history import rebase_off_process_relations
+                from .split_structure_history import rebase_structure_relations, structure_target
 
+                structural_reads = {}
                 for row in touched:
                     command = MutationDryRunRequest.model_validate(row["command"])
+                    if structure_target(command):
+                        key = (command.entity_id, command.operation)
+                        if key not in structural_reads:
+                            structural_reads[key] = await read_effects(cur, command, user)
+                        matching = [current for current in structural_reads[key]
+                                    if (current["target"]["table"], current["target"]["keys"])
+                                    == (row["target"]["table"], row["target"]["keys"])]
+                        if len(matching) != 1:
+                            raise MutationRejected(409, "edit_history_conflict", "split batch identity changed")
+                        current = matching[0]
+                        history.rebase_guard(target=current["target"], previous_revision=row["revision"],
+                                             revision=current["revision"], state=current["state"],
+                                             row_state=current["row_state"], related=None)
+                        rebase_structure_relations(history, [{"target": row["target"], "before_related": row["before_related"]}],
+                                                   matching, side="before")
+                        continue
                     current_rows = await read_effects(cur, command, user)
                     related_cost = command.entity_type in {"off_process_cost", "off_process_payment"}
                     related_column = command.entity_type in {"custom_column", "custom_cell_value"}

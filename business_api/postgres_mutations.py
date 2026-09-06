@@ -2152,6 +2152,11 @@ async def apply_split_row_mutation(
     if body.operation == "restore" and (not existing or not bool(existing.get("is_deleted", 0))):
         raise MutationRejected(404, "entity_not_found", "deleted split row no longer exists")
     if body.operation == "restore":
+        from .split_structure import split_subtree, split_subtree_projects
+
+        rows = await split_subtree(cur, row_id, org_id=user.org_id)
+        for affected_project in sorted(await split_subtree_projects(cur, rows, org_id=user.org_id)):
+            await _require_project(cur, affected_project, user)
         await cur.execute(
             """update split_rows set is_deleted=0,deleted_at=null,
             updated_at=extract(epoch from now()),revision=revision+1

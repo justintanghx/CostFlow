@@ -183,6 +183,7 @@ async def rebase_assignment_split_guard(cur, history, *, row_id, previous_revisi
 
     candidates = [effect for action in history.actions for effect in action["effects"]
                   if effect["target"]["table"] == "cloud_contract_row_overrides"
+                  and not effect["target"].get("split_assignment_guard")
                   and effect["target"]["keys"]["row_id"] == row_id]
     if not candidates:
         return

@@ -34,7 +34,7 @@ def test_first_automatic_delete_checks_entire_subtree_and_publishes_scope(postgr
     _run_async(_deleted_tree(postgres_dsn, "speed_lark", first_delete=first_delete))
 
 
-async def _deleted_tree(dsn, source_filter, *, moved_child=False, first_delete=""):
+async def _deleted_tree(dsn, source_filter, *, moved_child=False, first_delete="", scenario=None):
     repository = PostgresBusinessRepository(dsn)
     user = UserContext(user_id="alice", role="super_admin")
     source = _source_row()
@@ -71,6 +71,9 @@ async def _deleted_tree(dsn, source_filter, *, moved_child=False, first_delete="
                 revision = stored["token"] if stored else row["output_revision"]
         return await _commit(repository, user, "split_row", row["row_id"], operation=operation, revision=revision,
                       payload=payload or {"recognized_project_id": row["recognized_project_id"], "record_id": row["record_id"]})
+
+    if scenario is not None:
+        return await scenario(repository, user, source, parent, leaves, mutate)
 
     if first_delete == "reidentified-leaf":
         target = next(row for row in leaves if row["recognized_project_id"] == "P1")
@@ -138,6 +141,11 @@ async def _deleted_tree(dsn, source_filter, *, moved_child=False, first_delete="
 
             frame = await anext(stream)
             event = json.loads(next(line[6:] for line in frame.splitlines() if line.startswith("data: ")))
+            if event["entity_type"] == "edit_history":
+                assert event["scope_key"] == "__org__"
+                assert set(event["payload"]) == {"revision"}
+                frame = await anext(stream)
+                event = json.loads(next(line[6:] for line in frame.splitlines() if line.startswith("data: ")))
             assert event["scope_key"] == "P2"
             assert event["payload"] == {"row_id": parent["row_id"], "revision": 2, "is_deleted": True}
             assert event["content_hash"] == canonical_content_hash(event["payload"])

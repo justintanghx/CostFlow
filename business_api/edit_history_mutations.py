@@ -163,6 +163,9 @@ async def move_history(repository, request, *, user, operation_id, diagnostics_i
                     )
                     responses.append(response)
                     updated = await read_effects(cur, original, user)
+                    from .split_structure_history import rebase_structure_relations
+
+                    rebase_structure_relations(history, effects, updated, side=side)
                     from .off_process_edit_history import rebase_off_process_relations
 
                     await rebase_off_process_relations(cur, history, original, effects, updated, side=side, user=user)
@@ -178,8 +181,10 @@ async def move_history(repository, request, *, user, operation_id, diagnostics_i
                     if original.entity_type == "split_row":
                         from .contract_edit_history import rebase_assignment_split_guard
 
-                        await rebase_assignment_split_guard(cur, history, row_id=original.entity_id,
-                            previous_revision=effects[0][f"{side}_revision"], desired=effects[0][side], user=user)
+                        for effect in effects:
+                            if effect["target"]["table"] == "split_rows":
+                                await rebase_assignment_split_guard(cur, history, row_id=effect["target"]["keys"]["row_id"],
+                                    previous_revision=effect[f"{side}_revision"], desired=effect[side], user=user)
                     for effect, row in zip(effects, updated, strict=True):
                         # Bridge only the exact original boundary of this action.
                         boundary_revision = effect[f"{side}_revision"]
@@ -187,7 +192,7 @@ async def move_history(repository, request, *, user, operation_id, diagnostics_i
                                              revision=row["revision"], state=effect[side],
                                              row_state=row["row_state"],
                                              related=None if original.entity_type in {
-                                                 "off_process_cost", "off_process_payment", "custom_column", "custom_cell_value", "project_budget_version"}
+                                                 "off_process_cost", "off_process_payment", "custom_column", "custom_cell_value", "project_budget_version", "split_row", "contract_row_override"}
                                              else row["related"])
                         effect["guard_revision"] = row["revision"]
                         effect["related"] = deepcopy(row["related"])

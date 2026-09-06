@@ -1183,7 +1183,7 @@ class PostgresBusinessRepository:
                                          revision=current["revision"], state=current["state"],
                                          row_state=current["row_state"],
                                          related=None if body.entity_type in {
-                                             "off_process_cost", "off_process_payment", "custom_column", "custom_cell_value", "project_budget_version"}
+                                             "off_process_cost", "off_process_payment", "custom_column", "custom_cell_value", "project_budget_version", "split_row", "contract_row_override"}
                                          else current["related"])
                     if history_actions:
                         EditHistory(cursor=len(history_actions), actions=history_actions).rebase_guard(
