@@ -63,8 +63,9 @@ def _concurrent_project_reads(dsn, record_property):
     original_read = provider._fetchall
 
     def read(sql, params):
-        if "select snapshot.payload" in sql:
+        if "snapshot.payload_gzip" in sql:
             payload_reads.append(params)
+        assert "select snapshot.payload as payload" not in sql, "HTTP must not expand published row JSON"
         return original_read(sql, params)
 
     provider._fetchall = read
@@ -112,6 +113,8 @@ def _concurrent_project_reads(dsn, record_property):
             for view, _, _, row_count, wire_bytes in results[:4]:
                 record_property(view + "_rows", row_count)
                 record_property(view + "_wire_bytes", wire_bytes)
+            assert len(cache._entries) == 4  # The large subject now retains compressed bytes too.
+            assert cache._bytes < 8 * 1024 * 1024
     finally:
         provider.close()
 

@@ -800,7 +800,7 @@ async def _runtime_materialized_snapshot(
 
         async def load_published():
             return await run_in_threadpool(lambda: published_reader(
-                project_id=scope_key, view_key=clean_view, metadata_only=False, expected_hash=published[1]))
+                project_id=scope_key, view_key=clean_view, metadata_only=False, expected_hash=published[1], encoded=True))
 
         payload, digest, revision, generated = await cache.get_or_load(key, load_published)
         return ({**payload, "preferences": normalize_runtime_preferences(clean_view, preferences)},
@@ -1676,7 +1676,10 @@ def create_app(
             if isinstance(metadata, dict)
             else {}
         )
-        return RuntimeSnapshotEnvelope(
+        from .runtime_snapshot_transfer import PAYLOAD_GZIP_KEY, published_snapshot_response
+
+        encoded = PAYLOAD_GZIP_KEY in payload
+        envelope = RuntimeSnapshotEnvelope(
             view_key=str(view_key),
             scope_key=scope,
             revision=revision,
@@ -1695,8 +1698,11 @@ def create_app(
             logical_hash=str((payload.get("paging") or {}).get("logical_hash") or ""),
             next_cursor=str((payload.get("paging") or {}).get("next_cursor") or ""),
             authoritative_footer=authoritative_footer,
-            payload=payload,
+            payload=None if encoded else payload,
         )
+        if encoded:
+            return published_snapshot_response(envelope, payload, accept_encoding=request.headers.get("accept-encoding", ""))
+        return envelope
 
     @app.get("/events")
     async def change_event_stream(

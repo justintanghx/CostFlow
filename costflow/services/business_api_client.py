@@ -614,6 +614,7 @@ class BusinessApiClient:
             url = f"{url}?{query}"
         clean_payload = dict(payload) if isinstance(payload, dict) else payload
         headers = {
+            "Accept-Encoding": "gzip",
             "X-CostFlow-Client-Version": self._version_provider(),
             "X-CostFlow-Operation-Id": uuid.uuid4().hex,
             "X-CostFlow-Diagnostics-Id": str(diagnostics_id or uuid.uuid4().hex),

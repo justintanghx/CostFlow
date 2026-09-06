@@ -9,6 +9,7 @@ from costflow.services.runtime_presentation import PRESENTATION_CONTRACT_VERSION
 
 from .read_models import ReadModelUnavailable
 from .runtime_snapshot_cache import RuntimeSnapshotCache
+from .runtime_snapshot_transfer import PAYLOAD_GZIP_KEY, encode_published_payload
 
 MAX_PROJECT_RUNTIME_ROWS = 100_000
 
@@ -64,28 +65,30 @@ async def publish_project_runtime(cur, *, org_id, project_id, revision, previous
             raise ReadModelUnavailable("project desktop output is incomplete: " + ", ".join(payload.get("missing_requirements", ())))
         payload = _compact_runtime_payload(view, payload)
         digest = canonical_snapshot_content_hash(payload)
-        return payload, digest, str(payload["projection_revision"]), str(payload["generated_at"])
+        snapshot = (payload, digest, str(payload["projection_revision"]), str(payload["generated_at"]))
+        return snapshot, encode_published_payload(payload)
 
     # Keep only one normalized view in construction memory at a time.
     for view in sorted(PROJECT_ANALYSIS_VIEWS):
-        snapshot = await _build_with_transaction_reader(cur, lambda fetchall, view=view: build(fetchall, view))
+        snapshot, encoded = await _build_with_transaction_reader(cur, lambda fetchall, view=view: build(fetchall, view))
         metadata = RuntimeSnapshotCache._manifest(snapshot)[0]
         await cur.execute("insert into business_project_runtime_snapshots"
-                          "(org_id,project_id,revision,view_key,contract_version,payload,manifest,content_hash,included_terminal_jobs) "
-                          "values(%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                          "(org_id,project_id,revision,view_key,contract_version,payload,manifest,content_hash,included_terminal_jobs,payload_gzip) "
+                          "values(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
                           (org_id, project_id, revision, view, PRESENTATION_CONTRACT_VERSION,
-                           Jsonb(snapshot[0]), Jsonb(metadata), snapshot[1], Jsonb(failed_jobs)))
-        del snapshot
+                           Jsonb(snapshot[0]), Jsonb(metadata), snapshot[1], Jsonb(failed_jobs), encoded))
+        del snapshot, encoded
     await cur.execute("delete from business_project_runtime_snapshots where org_id=%s and project_id=%s "
                       "and revision<>all(%s::bigint[])", (org_id, project_id, [revision, previous_revision]))
 
 
-def read_project_runtime(fetchall, *, org_id, project_id, view_key, metadata_only=True, expected_hash=""):
+def read_project_runtime(fetchall, *, org_id, project_id, view_key, metadata_only=True, expected_hash="", encoded=False):
     from .project_analysis_outputs import SCHEMA_VERSION
 
-    column = "snapshot.manifest" if metadata_only else "snapshot.payload"
+    column = "snapshot.manifest" if metadata_only or encoded else "snapshot.payload"
+    transfer = ",snapshot.payload_gzip" if encoded and not metadata_only else ""
     rows = fetchall(
-        f"""select {column} as payload,snapshot.content_hash,head.schema_version,
+        f"""select {column} as payload{transfer},snapshot.content_hash,head.schema_version,
         exists(select 1 from business_compute_jobs job
           where job.job_type='recalculate_project_rollups'
             and job.status in ('queued','leased','running','failed','dead','cancelled')
@@ -112,4 +115,8 @@ def read_project_runtime(fetchall, *, org_id, project_id, view_key, metadata_onl
         raise ReadModelUnavailable("project desktop generation changed during read; retry")
     if not isinstance(payload, dict) or len(digest) != 64:
         raise ReadModelUnavailable("project desktop manifest is malformed")
+    if encoded and not metadata_only:
+        if not isinstance(row.get("payload_gzip"), bytes) or not row["payload_gzip"]:
+            raise ReadModelUnavailable("project desktop transfer is awaiting publication")
+        payload = {**payload, PAYLOAD_GZIP_KEY: row["payload_gzip"]}
     return payload, digest, str(payload["projection_revision"]), str(payload["generated_at"])

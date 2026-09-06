@@ -11,7 +11,7 @@ from threading import Event
 from .change_events import canonical_content_hash
 from .read_models import InvalidReadModelCursor, ReadModelUnavailable
 
-SCHEMA_VERSION = "project_analysis.v3"
+SCHEMA_VERSION = "project_analysis.v4"
 PROJECT_ANALYSIS_VIEWS = frozenset({"cost_code", "fee_category", "supplier", "payment"})
 PAYMENT_VARIANTS = ("month", "week", "half_month", "quarter")
 

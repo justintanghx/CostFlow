@@ -26,6 +26,35 @@ The primary checkout and its untracked files remain untouched.
 - [ ] F: focused real integration terminals, documentation regeneration once,
   retained final candidate gate, review, commit/push and release handoff.
 
+### Published bytes replace decoded project objects on HTTP reads
+
+Migration 052 adds publication-produced compressed JSON, and project analysis
+schema v4 makes the existing bootstrap queue older generations for rebuild.
+The worker encodes incrementally, with explicit 512 MiB JSON / 64 MiB compressed
+capacity failures. Existing JSONB/current-plus-previous generations remain for
+domain readers and rollback; no production migration has run.
+
+Desktop HTTP reads fetch the small manifest plus compressed bytes. The existing
+bounded cache shares those bytes; it no longer decodes the large project into
+Python row objects. A 256 KiB iterator inserts only the caller's own preferences
+and the small revision/event envelope, with standard single-member gzip when
+accepted and ordinary JSON otherwise. Both paths retain the existing response
+shape/content hash, active-project and pending-job checks. Client requests now
+advertise gzip through their existing verified decoding path. Streams run off
+the API event loop; no large response-model serialization occurs on that loop.
+
+Fifteen focused transfer/cache/client checks passed (4.57 s), including Unicode,
+request-owner isolation, exact hashes, gzip refusal and capacity rejection.
+The retained real PostgreSQL cold manifest/snapshot/pending terminal passed
+(11.65 s). The same 10,003-leaf concurrent terminal passed (60.72 s total):
+publication 46.882 s, sixteen reads 4.482 s versus 10.221 s previously, four
+persisted blob reads, all four views retained in 2,629,633 estimated bytes.
+Its 44,982,076-byte subject JSON metric is the decoded client body, not compressed
+network traffic. SQL assertions reject HTTP reads of the JSONB row payload.
+JUnit: `.planning/cloud-client-repair/runtime-transfer-large.junit.xml`.
+This improves reads; first publication and real 4 GiB server/native-client
+acceptance remain separate from these local measurements.
+
 ### Budget reassignment in personal history
 
 The existing budget-tab reassignment entry is now one personal edit across its
