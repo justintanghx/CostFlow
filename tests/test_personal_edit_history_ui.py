@@ -207,7 +207,7 @@ def test_dispatch_checks_shared_pending_before_initial_history_load(qtbot, tmp_p
     history.reset()
 
 
-@pytest.mark.parametrize("status", [404, 409])
+@pytest.mark.parametrize("status", [404, 409, 413])
 def test_definitively_rejected_history_request_does_not_block_future_edits(qtbot, tmp_path, status):
     server = HistoryServer()
     window, history = _window(qtbot, tmp_path, server)
@@ -216,7 +216,7 @@ def test_definitively_rejected_history_request_does_not_block_future_edits(qtbot
         assert expected_user_id == "alice"
         error = RuntimeError("selected record cannot be restored")
         error.status_code = status
-        error.code = "entity_not_found" if status == 404 else "edit_history_conflict"
+        error.code = "entity_not_found" if status == 404 else "edit_history_capacity" if status == 413 else "edit_history_conflict"
         raise error
 
     server.move_edit_history = rejected
@@ -224,6 +224,10 @@ def test_definitively_rejected_history_request_does_not_block_future_edits(qtbot
     qtbot.waitUntil(lambda: history.pending is None and history.worker is None)
     assert history.index() == 4 and not window.refreshes
     assert PendingHistoryStore(tmp_path).read(("org", "alice")) is None
+    if status == 413:
+        from costflow.services.i18n import t
+
+        assert window.lbl_table_hint.text() == t("undo_history.capacity")
 
 
 def test_history_http_boundary_sends_session_and_retry_identity(tmp_path):

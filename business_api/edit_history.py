@@ -2,12 +2,41 @@
 
 from __future__ import annotations
 
+import json
 from copy import deepcopy
 from dataclasses import dataclass, field
 
 from .repository import MutationRejected
 
 HISTORY_LIMIT = 10
+MAX_ACTION_EFFECTS = 4000
+MAX_ACTION_BYTES = 4 * 1024 * 1024
+
+
+def action_size(action, *, effects_used=0, bytes_used=0):
+    """Stop before retaining/copying an oversized interactive edit."""
+    effects = effects_used + len(action.get("effects", ()))
+    if effects > MAX_ACTION_EFFECTS:
+        raise MutationRejected(413, "edit_history_capacity", "this edit affects too many rows; select fewer rows")
+    size = bytes_used
+    for chunk in json.JSONEncoder(ensure_ascii=False, separators=(",", ":")).iterencode(action):
+        size += len(chunk.encode("utf-8"))
+        if size > MAX_ACTION_BYTES:
+            raise MutationRejected(413, "edit_history_capacity", "this edit contains too much information to undo safely; select fewer rows")
+    return effects, size
+
+
+class PendingActions(list):
+    """Accumulate one atomic batch within the same action capacity."""
+
+    def __init__(self):
+        super().__init__()
+        self.effects_used = self.bytes_used = 0
+
+    def append(self, action):
+        effects, size = action_size(action, effects_used=self.effects_used, bytes_used=self.bytes_used)
+        super().append(action)
+        self.effects_used, self.bytes_used = effects, size
 
 
 @dataclass
@@ -40,6 +69,7 @@ class EditHistory:
         """Called only after a successful, semantically changed business edit."""
         if not action.get("effects"):
             return False
+        action_size(action)
         self.actions = self.actions[:self.cursor]
         self.actions.append(deepcopy(action))
         self.actions = self.actions[-HISTORY_LIMIT:]

@@ -229,6 +229,8 @@ class PersonalEditHistory(QObject):
                     else "undo_history.retry_required")
         if self.pending and self.pending.get("kind") in FORWARD_EDIT_KINDS and status in {400, 403, 404, 405, 409, 410, 413, 422}:
             message = t("undo_history.edit_rejected")
+        if code == "edit_history_capacity":
+            message = t("undo_history.capacity")
         self._hint(message)
         QMessageBox.warning(self.window, t("undo_history.title"), message)
         self.request_refresh()

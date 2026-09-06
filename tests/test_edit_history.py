@@ -70,3 +70,41 @@ def test_other_device_cannot_select_an_old_index_after_history_changes():
                                         "actions": history.actions})
     snapshot.actions.clear()
     assert len(history.actions) == 2
+
+
+def test_oversized_action_is_rejected_before_copy_or_redo_discard(monkeypatch):
+    from business_api import edit_history
+
+    history = EditHistory()
+    history.append(_edit("first", "A", "B", 1))
+    history.cursor = 0
+    before = history.public()
+
+    def forbidden_copy(_):
+        raise AssertionError("oversized action must be rejected before copying")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(edit_history, "MAX_ACTION_BYTES", 128)
+        patch.setattr(edit_history, "deepcopy", forbidden_copy)
+        with pytest.raises(MutationRejected) as error:
+            history.append(_edit("large", "A", "中" * 128, 2))
+        assert error.value.code == "edit_history_capacity"
+    assert history.public() == before
+
+
+@pytest.mark.parametrize("capacity", ["effects", "bytes"])
+def test_pending_batch_capacity_accumulates_without_retaining_rejected_action(monkeypatch, capacity):
+    from business_api import edit_history
+
+    action = _edit("first", "A", "B", 1)
+    size = edit_history.action_size(action)[1]
+    if capacity == "effects":
+        monkeypatch.setattr(edit_history, "MAX_ACTION_EFFECTS", 1)
+    else:
+        monkeypatch.setattr(edit_history, "MAX_ACTION_BYTES", size * 2 - 1)
+    pending = edit_history.PendingActions()
+    pending.append(action)
+    with pytest.raises(MutationRejected) as error:
+        pending.append(action)
+    assert error.value.code == "edit_history_capacity"
+    assert pending == [action] and pending.effects_used == 1 and pending.bytes_used == size

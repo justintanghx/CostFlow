@@ -4249,6 +4249,7 @@ APP_CHROME: dict[str, dict[str, str]] = {
     "undo_history.resolve_pending": {"zh": "上一次编辑结果待确认，请在撤销/重做菜单中重试原操作。", "en": "The previous edit result is not confirmed. Retry it from the Undo/Redo menu."},
     "undo_history.retry_edit": {"zh": "重试上一次编辑", "en": "Retry the previous edit"},
     "undo_history.edit_rejected": {"zh": "此次编辑未保存。记录、权限或输入已不满足提交条件，请刷新后重新编辑。", "en": "This edit was not saved. A record, permission or input prevents submission. Refresh before editing again."},
+    "undo_history.capacity": {"zh": "此次操作涉及的数据过多，未保存任何修改。请减少选择的行数后重试；原有撤销和重做记录已保留。", "en": "This operation affects too much data. No changes were saved. Select fewer rows and retry; your existing undo and redo history is preserved."},
     "undo_history.wait": {"zh": "请等待当前编辑提交完成。", "en": "Please wait for the current edit to finish."},
     "undo_history.saved_refreshing": {"zh": "已保存，正在更新视图。", "en": "Saved. Updating the view."},
     "undo_history.unavailable": {"zh": "所选记录或项目已不可用，本次未恢复任何步骤。你可以继续编辑其他数据。", "en": "A selected record or project is no longer available. No steps were restored. You can continue editing other data."},

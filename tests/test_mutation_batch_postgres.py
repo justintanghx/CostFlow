@@ -33,6 +33,42 @@ def test_atomic_batch_has_one_history_action_and_restores_mixed_fields(postgres_
     _run_async(_batch_roundtrip(postgres_dsn))
 
 
+def test_history_capacity_rolls_back_earlier_batch_writes_and_preserves_redo(postgres_dsn, monkeypatch):
+    from business_api import edit_history
+
+    async def scenario():
+        repository = PostgresBusinessRepository(postgres_dsn)
+        user = UserContext(user_id="alice", role="super_admin", project_ids=["project-1"])
+        await _seed(repository, user)
+        _, result = await _batch(repository, user, [_edit("amount", "150")])
+        history = result["history"]
+        undone = await _move(repository, user, direction="undo", target=history["undo"][0]["action_id"], revision=history["revision"])
+        before = await _row(repository)
+        async with repository._pool.connection() as conn:
+            async with conn.cursor() as cur:
+                await cur.execute("select (select count(*) from business_mutations) as edits,"
+                                  "(select count(*) from business_compute_jobs) as jobs,"
+                                  "(select count(*) from business_mutation_batches) as batches")
+                before_counts = dict(await cur.fetchone())
+        monkeypatch.setattr(edit_history, "MAX_ACTION_EFFECTS", 1)
+        with pytest.raises(MutationRejected) as error:
+            await _batch(repository, user, [_edit("amount", "160", before["revision"]), _edit("payee", "Must roll back", before["revision"])])
+        assert error.value.code == "edit_history_capacity"
+        assert await _row(repository) == before
+        assert await repository.edit_history(user=user) == undone["history"]
+        async with repository._pool.connection() as conn:
+            async with conn.cursor() as cur:
+                await cur.execute("select (select count(*) from business_mutations) as edits,"
+                                  "(select count(*) from business_compute_jobs) as jobs,"
+                                  "(select count(*) from business_mutation_batches) as batches")
+                assert dict(await cur.fetchone()) == before_counts
+                await cur.execute("select payee from cloud_off_process_cost where id='history-cost'")
+                assert (await cur.fetchone())["payee"] == "Recipient"
+        await repository._pool.close()
+
+    _run_async(scenario())
+
+
 async def _batch_roundtrip(dsn):
     repository = PostgresBusinessRepository(dsn)
     user = UserContext(user_id="alice", role="super_admin", project_ids=["project-1"])

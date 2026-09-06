@@ -6,7 +6,7 @@ import hashlib
 import json
 import uuid
 
-from .edit_history import load_history, publish_history_revision, save_history
+from .edit_history import PendingActions, load_history, publish_history_revision, save_history
 from .edit_history_effects import read_effects, targets_for
 from .edit_history_mutations import TransactionPermissions, coalesce_history_jobs
 from .financial_ledger_accounting import lock_accounting_mutation_scopes
@@ -96,7 +96,7 @@ async def commit_batch(repository, body, *, user, operation_id, diagnostics_id):
                 await repository._lock_mutation_idempotency_key(cur, key)
                 if await repository._mutation_by_idempotency_key(cur, key) is not None:
                     raise MutationRejected(409, "batch_child_already_used", "an edit belongs to another submitted request")
-            actions, responses, revisions = [], [], {}
+            actions, responses, revisions = PendingActions(), [], {}
             for command in body.commands:
                 key = _entity_key(command, user_id=user.user_id)
                 expected = command.expected_revision if command.expected_revision is not None else command.base_revision

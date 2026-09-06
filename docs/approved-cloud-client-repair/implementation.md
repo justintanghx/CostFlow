@@ -28,6 +28,17 @@ The primary checkout and its untracked files remain untouched.
 
 ### Personal split deletion and exact restoration
 
+Interactive history accumulation is now bounded before retention/deep copy:
+4,000 guarded effects and 4 MiB of encoded history per action, including the
+aggregate of a forward batch. Capacity rejection leaves the whole transaction
+unchanged and preserves undo/redo. The desktop gives a bilingual, actionable
+message to select fewer rows. The existing ten-step limit is unchanged.
+Seven pure history checks passed (3.86 s); two retained PostgreSQL batch paths
+passed, and the capacity rollback check passed in 6.98 s after replacing an
+incorrect fixture audit-count assumption with exact before/after counts for
+edits, jobs and batch receipts. Qt definitive-rejection paths passed; the new
+capacity message check passed in 1.52 s after correcting its test import.
+
 Durable source guards now also cover supplier, remark/inclusion and contract
 assignment history after a whole-flow rebuild publishes no rows. Internal
 history restoration validates bounded retained leaves, live parent ancestry,
