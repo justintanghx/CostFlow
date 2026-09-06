@@ -3,6 +3,8 @@
 import asyncio
 import uuid
 
+import pytest
+
 from business_api.postgres_repository import PostgresBusinessRepository
 from business_api.project_analysis_outputs import rebuild_project_analysis
 from tests.test_business_api_postgres_roundtrip import _run_async
@@ -20,6 +22,47 @@ def test_cold_desktop_reads_persisted_manifests_and_rejects_pending_generation(p
 
     monkeypatch.setattr(app_module, "_runtime_complete_snapshot_payload", forbidden_build)
     _run_async(_scenario(postgres_dsn))
+
+
+@pytest.mark.parametrize("operation", ["rename", "delete"])
+def test_other_project_candidates_update_without_rebuilding_its_costs(postgres_dsn, monkeypatch, operation):
+    _run_async(_candidate_change(postgres_dsn, monkeypatch, operation))
+
+
+async def _candidate_change(dsn, monkeypatch, operation):
+    from business_api import analysis_projections
+    from business_api.models import UserContext
+    from tests.test_master_edit_history_postgres import _commit
+
+    repository = PostgresBusinessRepository(dsn)
+    await _seed(repository)
+    async with repository._pool.connection() as conn:
+        async with conn.cursor() as cur:
+            await cur.execute("insert into cloud_project_master(org_id,project_id,project_name) values('local','project-2','Other old')")
+            await rebuild_project_analysis(cur, {"job_id": uuid.uuid4().hex, "project_ids": []})
+            await cur.execute("select manifest->'views' as views from business_project_analysis_heads where project_id='project-1'")
+            before = (await cur.fetchone())["views"]
+    await asyncio.to_thread(_api, dsn, expected_projects={"Other old", "Published project"})
+    original = analysis_projections._load_cost_scope
+
+    def no_unrelated_cost_rebuild(fetchall, **kwargs):
+        assert kwargs["project_ids"] != ("project-1",), "global dropdown changes must reuse this project's cost rows"
+        return original(fetchall, **kwargs)
+
+    monkeypatch.setattr(analysis_projections, "_load_cost_scope", no_unrelated_cost_rebuild)
+    await _commit(repository, UserContext(user_id="editor", role="super_admin"), "project_master", "project-2",
+        operation="upsert" if operation == "rename" else "delete",
+        payload={"field_key": "project_info_project_name", "new_value": "Other new"} if operation == "rename" else {})
+    await asyncio.to_thread(_api, dsn, pending=True)
+    run = await repository.run_queued_compute_jobs(max_jobs=4)
+    assert len(run.items) == 4 and all(item.status == "succeeded" for item in run.items), run
+    expected = {"Published project", "Other new"} if operation == "rename" else {"Published project"}
+    await asyncio.to_thread(_api, dsn, expected_projects=expected)
+    async with repository._pool.connection() as conn:
+        async with conn.cursor() as cur:
+            await cur.execute("select manifest->'views' as views from business_project_analysis_heads where project_id='project-1'")
+            assert (await cur.fetchone())["views"] == before
+    await repository._pool.close()
 
 
 async def _scenario(dsn):
@@ -45,6 +88,11 @@ async def _scenario(dsn):
             await cur.execute("update business_compute_jobs set created_at=created_at-interval '1 day' where job_id=%s",
                               (result.queued_jobs[0].job_id,))
     await asyncio.to_thread(_api, dsn, pending=True)
+    for state in ("leased", "running", "failed"):
+        async with repository._pool.connection() as conn:
+            async with conn.cursor() as cur:
+                await cur.execute("update business_compute_jobs set status=%s where job_id=%s", (state, result.queued_jobs[0].job_id))
+        await asyncio.to_thread(_api, dsn, pending=True)
     run = await repository.run_queued_compute_jobs(max_jobs=1)
     assert len(run.items) == 1 and run.items[0].status == "succeeded", run
     second = await asyncio.to_thread(_api, dsn)
@@ -62,7 +110,7 @@ async def _scenario(dsn):
     await repository._pool.close()
 
 
-def _api(dsn, *, pending=False):
+def _api(dsn, *, pending=False, expected_projects=None):
     from fastapi.testclient import TestClient
 
     from business_api.app import create_app
@@ -110,6 +158,9 @@ def _api(dsn, *, pending=False):
                 snapshot = client.get("/runtime/snapshots", headers=headers, params=params)
                 assert snapshot.status_code == 200, snapshot.text
                 body = snapshot.json()
+                if view == "cost_code" and expected_projects is not None:
+                    options = body["payload"]["candidate_sources"]["project_info"]["options"]
+                    assert {option["label"] for option in options} == expected_projects
                 assert body["content_hash"] == manifest.json()["content_hash"] == canonical_snapshot_content_hash(body["payload"])
                 assert len(queries) == 2 and all("business_project_runtime_snapshots" in sql for sql in queries)
                 assert body["payload"]["preferences"]["preferences"]["test_owner"] == "user-1"

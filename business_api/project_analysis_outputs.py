@@ -165,6 +165,8 @@ async def rebuild_project_analysis(cur, job):
     from .project_rollup_jobs import _project_ids, rebuild_project_rollup
 
     before = await _input_generation(cur)
+    candidate_inputs_hash = canonical_content_hash([row for row in before if row["input"] in {
+        "cloud_project_master", "cloud_vendor_master", "cloud_cost_code_dict"}])
     result = await rebuild_project_rollup(cur, job)
     projects = sorted(_project_ids(job))
     if source_record_scope(job) is not None:
@@ -185,7 +187,19 @@ async def rebuild_project_analysis(cur, job):
     active = [str(row["project_id"]) for row in await cur.fetchall()]
     active = sorted(set(active) | ledger_projects)
     for project_id in active:
-        await publish_project_analysis(cur, org_id="local", project_id=project_id, revision=result.output_revision)
+        await publish_project_analysis(cur, org_id="local", project_id=project_id, revision=result.output_revision,
+                                       candidate_inputs_hash=candidate_inputs_hash)
+    # Project names are global dropdown inputs. Copy unaffected analysis rows
+    # and financial facts; only their desktop candidate contract needs building.
+    await cur.execute("select project.project_id from cloud_project_master project "
+                      "join business_project_analysis_heads head on head.org_id=project.org_id and head.project_id=project.project_id "
+                      "where project.org_id='local' and coalesce(project.is_deleted,0)=0 "
+                      "and head.manifest->>'candidate_inputs_hash' is distinct from %s order by project.project_id",
+                      (candidate_inputs_hash,))
+    candidate_projects = [str(row["project_id"]) for row in await cur.fetchall()]
+    for project_id in candidate_projects:
+        await republish_project_candidates(cur, org_id="local", project_id=project_id, revision=result.output_revision,
+                                            candidate_inputs_hash=candidate_inputs_hash)
     # Removed projects must not retain a readable current head.
     await cur.execute("delete from business_project_analysis_heads head where org_id='local' and not exists("
                       "select 1 from cloud_project_master project where project.org_id=head.org_id "
@@ -197,7 +211,7 @@ async def rebuild_project_analysis(cur, job):
     return result
 
 
-async def publish_project_analysis(cur, *, org_id: str, project_id: str, revision: int) -> dict:
+async def publish_project_analysis(cur, *, org_id: str, project_id: str, revision: int, candidate_inputs_hash="") -> dict:
     """Write all sibling views and switch their small head atomically.
 
     The caller owns the project/job serialization and transaction. Any build,
@@ -235,7 +249,7 @@ async def publish_project_analysis(cur, *, org_id: str, project_id: str, revisio
                       (org_id, sorted({str(row.get("vendor_id")) for row in scope["flows"] if row.get("vendor_id")})))
     masters = [dict(row) for row in await cur.fetchall()]
     manifest = {"component_revisions": metadata["component_revisions"], "views": {}, "extras": {},
-                "ledger_comparison_hash": scope["ledger_comparison_hash"]}
+                "ledger_comparison_hash": scope["ledger_comparison_hash"], "candidate_inputs_hash": candidate_inputs_hash}
 
     async def write(view_key, variant, rows):
         # _sort_key may contain NUL separators used by the in-memory comparator;
@@ -274,6 +288,38 @@ async def publish_project_analysis(cur, *, org_id: str, project_id: str, revisio
         fetchall, org_id=org_id, view_key="cost_code", project_ids=(project_id,)))
     if metadata != after:
         raise ReadModelUnavailable("analysis inputs changed during publication")
+    return await _publish_head(cur, org_id=org_id, project_id=project_id, revision=revision, manifest=manifest,
+                               previous_revision=int(previous["revision"]) if previous else revision)
+
+
+async def republish_project_candidates(cur, *, org_id, project_id, revision, candidate_inputs_hash):
+    """Advance dropdown dependencies without recalculating unaffected costs."""
+    from copy import deepcopy
+
+    await cur.execute("select revision,schema_version,manifest from business_project_analysis_heads "
+                      "where org_id=%s and project_id=%s for update", (org_id, project_id))
+    previous = await cur.fetchone()
+    if previous is None or previous["schema_version"] != SCHEMA_VERSION:
+        return await publish_project_analysis(cur, org_id=org_id, project_id=project_id, revision=revision,
+                                               candidate_inputs_hash=candidate_inputs_hash)
+    if int(previous["revision"]) >= revision:
+        raise ReadModelUnavailable("candidate publication revision did not advance")
+    manifest = deepcopy(_validated_manifest(previous["manifest"]))
+    manifest.pop("content_hash")
+    manifest["candidate_inputs_hash"] = candidate_inputs_hash
+    # Project rollup copied this project's unchanged financial facts forward.
+    manifest["component_revisions"]["project_rollup"] = revision
+    await cur.execute("insert into business_project_analysis_rows(org_id,project_id,revision,view_key,variant,ordinal,payload,content_hash) "
+                      "select org_id,project_id,%s,view_key,variant,ordinal,payload,content_hash from business_project_analysis_rows "
+                      "where org_id=%s and project_id=%s and revision=%s",
+                      (revision, org_id, project_id, int(previous["revision"])))
+    return await _publish_head(cur, org_id=org_id, project_id=project_id, revision=revision, manifest=manifest,
+                               previous_revision=int(previous["revision"]))
+
+
+async def _publish_head(cur, *, org_id, project_id, revision, manifest, previous_revision):
+    from psycopg.types.json import Jsonb
+
     manifest["content_hash"] = canonical_content_hash(manifest)
     await cur.execute("insert into business_project_analysis_heads(org_id,project_id,revision,schema_version,manifest) "
                       "values(%s,%s,%s,%s,%s) on conflict(org_id,project_id) do update set revision=excluded.revision,"
@@ -282,12 +328,12 @@ async def publish_project_analysis(cur, *, org_id: str, project_id: str, revisio
     from .project_runtime_outputs import publish_project_runtime
 
     await publish_project_runtime(cur, org_id=org_id, project_id=project_id, revision=revision,
-        previous_revision=int(previous["revision"]) if previous else revision,
+        previous_revision=previous_revision,
         row_counts=[view["row_count"] for view in manifest["views"].values()])
     # Keep the immediately preceding published generation for in-flight pages;
     # older generations have no valid current manifest and are disposable rows.
     await cur.execute("delete from business_project_analysis_rows where org_id=%s and project_id=%s and revision<>all(%s::bigint[])",
-                      (org_id, project_id, [revision, int(previous["revision"]) if previous else revision]))
+                      (org_id, project_id, [revision, previous_revision]))
     return manifest
 
 

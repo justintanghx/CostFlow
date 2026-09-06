@@ -21,4 +21,4 @@ create policy costflow_business_runtime_snapshot on public.business_project_runt
   for all to costflow_business using(org_id='local') with check(org_id='local');
 create index if not exists idx_business_project_runtime_unfinished
   on public.business_compute_jobs(job_type,status)
-  where status in ('queued','running','dead','cancelled');
+  where status in ('queued','leased','running','failed','dead','cancelled');

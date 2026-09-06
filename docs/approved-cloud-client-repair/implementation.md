@@ -62,6 +62,17 @@ views, and FLOW continue through their retained bounded paths. Actual large
 dataset construction/RSS, installed-client convergence and the release
 environment migration/rollback remain open. No production migration occurred.
 
+Review follow-ups cover all actual unfinished worker states, including committed
+`leased` and retry-delayed `failed` (the extended PostgreSQL/API case passed,
+11.83 s). A global master-input generation now also invalidates dropdown
+dependencies in other projects. Those projects copy their existing analysis
+rows and already copied financial facts into the new generation before building
+desktop presentation; no unrelated cost analysis is run. Their original raw
+view hashes remain unchanged. Actual project-master rename/delete, four real
+worker jobs, fresh API clients and another project's candidate list passed in
+two PostgreSQL cases (14.87 s), with an assertion refusing that other project's
+cost-scope builder. Candidate-related jobs expose pending state across projects.
+
 ### Commit-ordered multi-user notification delivery
 
 Real PostgreSQL reproduced the remaining global sequence race: one transaction

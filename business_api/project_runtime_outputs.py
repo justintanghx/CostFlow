@@ -29,8 +29,10 @@ async def publish_project_runtime(cur, *, org_id, project_id, revision, previous
     # Failed/cancelled jobs already visible during this generation cannot make a later
     # successful repair unreadable. Future failures are not covered by it.
     # Job creation timestamps are transaction-start times, not commit order.
-    await cur.execute("select job_id from business_compute_jobs where job_type='recalculate_project_rollups' "
-                      "and status in ('dead','cancelled') and (project_ids='[]'::jsonb or project_ids ? %s) order by job_id limit 10001",
+    await cur.execute("select job_id from business_compute_jobs job where job_type='recalculate_project_rollups' "
+                      "and status in ('dead','cancelled') and (project_ids='[]'::jsonb or project_ids ? %s "
+                      "or exists(select 1 from business_mutations mutation where mutation.audit_id=job.audit_id "
+                      "and mutation.entity_type in ('project_master','vendor_master','cost_code_dict'))) order by job_id limit 10001",
                       (project_id,))
     failed_jobs = [str(row["job_id"]) for row in await cur.fetchall()]
     if len(failed_jobs) > 10000:
@@ -72,10 +74,12 @@ def read_project_runtime(fetchall, *, org_id, project_id, view_key, metadata_onl
         f"""select {column} as payload,snapshot.content_hash,head.schema_version,
         exists(select 1 from business_compute_jobs job
           where job.job_type='recalculate_project_rollups'
-            and job.status in ('queued','running','dead','cancelled')
-            and (job.status in ('queued','running')
+            and job.status in ('queued','leased','running','failed','dead','cancelled')
+            and (job.status in ('queued','leased','running','failed')
               or (job.status in ('dead','cancelled') and not (snapshot.included_terminal_jobs ? job.job_id)))
-            and (job.project_ids='[]'::jsonb or job.project_ids ? head.project_id)) as pending
+            and (job.project_ids='[]'::jsonb or job.project_ids ? head.project_id
+              or exists(select 1 from business_mutations mutation where mutation.audit_id=job.audit_id
+                and mutation.entity_type in ('project_master','vendor_master','cost_code_dict')))) as pending
         from business_project_analysis_heads head
         join cloud_project_master project on project.org_id=head.org_id and project.project_id=head.project_id
           and coalesce(project.is_deleted,0)=0
