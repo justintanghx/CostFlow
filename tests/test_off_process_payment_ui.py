@@ -164,13 +164,14 @@ def test_payment_edit_uses_published_identity_and_child_revision():
             payment_actions(parent, "row", [invalid])
 
 
-@pytest.mark.parametrize("reject", [False, True])
+@pytest.mark.parametrize("reject", [False, True, "conflict"])
 def test_payment_window_entry_stays_responsive_and_keeps_surface_until_ack(loaded_window, qapp, monkeypatch, reject):
     import threading
     import time
 
     from costflow.views.grid_columns import ViewMode
     from tests.test_cloud_view_authority import (
+        _Conflict,
         _Envelope,
         _hash,
         _Manifest,
@@ -196,6 +197,8 @@ def test_payment_window_entry_stays_responsive_and_keeps_surface_until_ack(loade
         threads.append(threading.get_ident())
         started.set()
         assert release.wait(5), "UI did not release the test request"
+        if reject == "conflict":
+            raise _Conflict()
         if reject:
             error = RuntimeError("payment rejected")
             error.status_code = 422
@@ -212,6 +215,7 @@ def test_payment_window_entry_stays_responsive_and_keeps_surface_until_ack(loade
     refreshes = []
     monkeypatch.setattr(window, "_v2_request_authoritative_view", lambda **kwargs: refreshes.append(kwargs))
     monkeypatch.setattr(window, "_v2_refresh_grid", lambda: pytest.fail("full grid refresh"))
+    window._v2_cloud_conflict_resolver = lambda *args: pytest.fail("a payment batch must not offer a single-field override")
 
     def interact(dialog):
         dialog.show()
@@ -232,8 +236,11 @@ def test_payment_window_entry_stays_responsive_and_keeps_surface_until_ack(loade
         assert _wait_until(qapp, lambda: bool(refreshes), timeout=5)
         assert refreshes == [{"preserve_verified_surface": True}]
         if reject:
-            assert dialog.isVisible() and dialog.save_button.isEnabled()
+            assert dialog.isVisible() and dialog.save_button.isEnabled() == (reject != "conflict")
             assert dialog.table.item(0, 2).text() == "1250" and dialog.status.text()
+            if reject == "conflict":
+                dialog.save_button.click()
+                assert len(calls) == 1 and not dialog.delete_button.isEnabled()
             dialog.reject()
         else:
             assert not dialog.isVisible() and dialog.result() == dialog.DialogCode.Accepted
@@ -306,6 +313,7 @@ def test_payment_dialog_i18n_surface_has_no_chinese_in_english() -> None:
         "dlg.off_process_payment.not_submitted",
         "dlg.off_process_payment.identity_missing",
         "dlg.off_process_payment.invalid_amount",
+        "dlg.off_process_payment.conflict",
     )
     assert all(not re.search(r"[\u4e00-\u9fff]", t_for_language(key, "en")) for key in keys)
     assert t_for_language("dlg.off_process_payment.title", "zh") == "支付明细"

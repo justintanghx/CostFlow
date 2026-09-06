@@ -7280,7 +7280,13 @@ class CloudAuthorityMixin:
             return
         retry_entry = None
         self._v2_cloud_last_mutation_diagnostics_raw = str(error)
-        if _is_revision_conflict(error):
+        dialog_conflict = _is_revision_conflict(error) and bool(dict(entry.get("context") or {}).get("mutation_dialog"))
+        if dialog_conflict:
+            # A batch has multiple independent OCC tokens. The single-field
+            # override dialog cannot authorize rebasing all of those tokens.
+            self._v2_cloud_last_mutation_error = {"message_key": "dlg.off_process_payment.conflict",
+                                                "diagnostics_id": str(getattr(error, "diagnostics_id", "") or "")}
+        elif _is_revision_conflict(error):
             resolver = self.__dict__.get("_v2_cloud_conflict_resolver")
             if resolver is None:
                 from costflow.views.cloud_revision_conflict_dialog import (
@@ -7335,7 +7341,8 @@ class CloudAuthorityMixin:
                 )
                 hint.setStyleSheet("color: #b3261e; font-weight: bold;")
         if retry_entry is None:
-            self._v2_notify_mutation_dialog(entry, "failed", _localized_cloud_state(self._v2_cloud_last_mutation_error))
+            self._v2_notify_mutation_dialog(entry, "conflict" if dialog_conflict else "failed",
+                                           _localized_cloud_state(self._v2_cloud_last_mutation_error))
             self._v2_refresh_scoped_dialog_after_mutation(entry)
         self._v2_continue_authoritative_mutations(
             preserve_verified_surface=bool(dict(entry.get("context") or {}).get("mutation_dialog")),

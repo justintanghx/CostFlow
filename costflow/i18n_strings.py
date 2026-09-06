@@ -1086,6 +1086,7 @@ EXTENDED_STRINGS: dict[str, dict[str, str]] = {
     "dlg.off_process_payment.not_submitted": {"zh": "未提交。请确认当前账号已登录，数据已加载且没有待确认的编辑；输入已保留。", "en": "Not submitted. Check your session, loaded data and pending edits. Your input is retained."},
     "dlg.off_process_payment.identity_missing": {"zh": "付款版本或标识不完整，请关闭后重新加载明细。", "en": "The payment identity or version is incomplete. Close and reload its details."},
     "dlg.off_process_payment.invalid_amount": {"zh": "请输入有效的付款金额，退款可填写负数。", "en": "Enter a valid payment amount. Refunds may be negative."},
+    "dlg.off_process_payment.conflict": {"zh": "付款数据已变化，本次未保存。此窗口保留您填写的内容；请关闭后重新打开明细，核对最新数据后再编辑。", "en": "Payment data changed; this edit was not saved. Your input remains here. Close and reopen the details to review the latest data before editing."},
     # Common
     "common.blank_value": {"zh": "(空白)", "en": "(Blank)"},
     "common.clear": {"zh": "清空", "en": "Clear"},

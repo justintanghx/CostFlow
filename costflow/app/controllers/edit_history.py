@@ -192,7 +192,9 @@ class PersonalEditHistory(QObject):
                         recovered = self.window.__dict__.pop("_v2_cloud_pending_retry_entry", None)
                         notify_dialog = getattr(self.window, "_v2_notify_mutation_dialog", None)
                         if recovered is not None and callable(notify_dialog):
-                            notify_dialog(recovered, "failed", t("undo_history.edit_rejected"))
+                            conflict = getattr(worker.error, "status_code", None) == 409
+                            notify_dialog(recovered, "conflict" if conflict else "failed",
+                                          t("dlg.off_process_payment.conflict" if conflict else "undo_history.edit_rejected"))
                         resume = getattr(self.window, "_v2_start_next_authoritative_mutation", None)
                         if callable(resume):
                             resume()

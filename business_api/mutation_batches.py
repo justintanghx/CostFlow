@@ -114,12 +114,20 @@ async def commit_batch(repository, body, *, user, operation_id, diagnostics_id):
                 history.append(combined_action(actions))
             else:
                 from .models import MutationDryRunRequest
+                from .off_process_edit_history import rebase_off_process_relations
 
                 for row in touched:
-                    for current in await read_effects(cur, MutationDryRunRequest.model_validate(row["command"]), user):
+                    command = MutationDryRunRequest.model_validate(row["command"])
+                    current_rows = await read_effects(cur, command, user)
+                    related_cost = command.entity_type in {"off_process_cost", "off_process_payment"}
+                    for current in current_rows:
                         history.rebase_guard(target=current["target"], previous_revision=row["revision"],
                                              revision=current["revision"], state=current["state"],
-                                             row_state=current["row_state"], related=current["related"])
+                                             row_state=current["row_state"], related=None if related_cost else current["related"])
+                    if related_cost:
+                        boundaries = [{"target": current["target"], "before_revision": row["revision"],
+                                       "before": None if row["absent"] else row["before"]} for current in current_rows]
+                        await rebase_off_process_relations(cur, history, command, boundaries, current_rows, side="before", user=user)
             await save_history(cur, user, history)
             if changed:
                 await publish_history_revision(cur, user, history, operation_id=operation_id,

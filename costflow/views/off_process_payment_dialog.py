@@ -37,6 +37,7 @@ class OffProcessPaymentDialog(QDialog):
         self._on_delete = on_delete
         self._pending: tuple[str, int] | None = None
         self._closed = False
+        self._conflicted = False
         self.setWindowTitle(t("dlg.off_process_payment.title"))
         self.resize(760, 380)
         layout = QVBoxLayout(self)
@@ -111,7 +112,7 @@ class OffProcessPaymentDialog(QDialog):
         )
 
     def _save_rows(self) -> None:
-        if self._pending is not None:
+        if self._pending is not None or self._conflicted:
             return
         try:
             changed = []
@@ -130,7 +131,7 @@ class OffProcessPaymentDialog(QDialog):
             self.mutation_state_changed("failed", _ui_error_message('error.operation_failed.message', exc, context='off_process_payment_dialog._save_rows'))
 
     def _delete_selected(self) -> None:
-        if self._pending is not None:
+        if self._pending is not None or self._conflicted:
             return
         row = self.table.currentRow()
         if row < 0:
@@ -163,6 +164,11 @@ class OffProcessPaymentDialog(QDialog):
             return
         pending, self._pending = self._pending, None
         self._set_editable(True)
+        if state == "conflict":
+            self._conflicted = True
+            self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+            for button in (self.add_button, self.save_button, self.delete_button):
+                button.setEnabled(False)
         if state == "completed" and pending:
             if pending[0] == "save":
                 self.accept()

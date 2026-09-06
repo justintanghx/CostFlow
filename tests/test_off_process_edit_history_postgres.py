@@ -59,6 +59,40 @@ async def _dialog_batch(dsn):
         await repo._pool.close()
 
 
+@pytest.mark.parametrize("kind", ["off_process_cost", "off_process_payment"])
+def test_net_unchanged_payment_or_parent_batch_keeps_existing_history_usable(postgres_dsn, kind):
+    _run_async(_no_change_batch(postgres_dsn, kind))
+
+
+async def _no_change_batch(dsn, kind):
+    repo = PostgresBusinessRepository(dsn)
+    alice = UserContext(user_id="alice", role="super_admin")
+    try:
+        cost = await _commit(repo, alice, "off_process_cost", "cost", {"project_id": "project-1", "amount": "100"})
+        parent = cost.authoritative["off_process_cost_id"]
+        payment_id = payment_id_for(parent, "one")
+        payment = {"off_process_cost_id": parent, "idempotency_key": "one", "amount": "30"}
+        await _commit(repo, alice, "off_process_payment", payment_id, payment)
+        history = await repo.edit_history(user=alice)
+        identity = "cost" if kind == "off_process_cost" else payment_id
+        payloads = ([{"field_key": "amount", "new_value": value, "project_id": "project-1"} for value in ("150", "100")]
+                    if kind == "off_process_cost" else [{**payment, "amount": value} for value in ("35", "30")])
+        body = MutationBatchRequest(idempotency_key=uuid.uuid4().hex, commands=[MutationDryRunRequest(
+            operation="upsert", entity_type=kind, entity_id=identity, payload=payload,
+            expected_revision=1, client_mutation_id=uuid.uuid4().hex) for payload in payloads])
+        result = await repo.commit_mutation_batch(body, user=alice, operation_id="net-no-op", diagnostics_id="net-no-op")
+        assert result["history"] == history
+        for _ in range(2):
+            history = (await _move(repo, alice, direction="undo", target=history["undo"][-1]["action_id"], revision=history["revision"]))["history"]
+            assert not history["undo"] and len(history["redo"]) == 2
+            history = (await _move(repo, alice, direction="redo", target=history["redo"][-1]["action_id"], revision=history["revision"]))["history"]
+            assert len(history["undo"]) == 2 and not history["redo"]
+            assert (await _read(repo, "select amount from cloud_off_process_cost where id='cost'"))[0]["amount"] == "100"
+            assert (await _read(repo, "select amount from cloud_off_process_payments"))[0]["amount"] == 30
+    finally:
+        await repo._pool.close()
+
+
 async def _commit(repo, user, kind, identity, payload, revision=0, operation="upsert"):
     body = MutationDryRunRequest(operation=operation, entity_type=kind, entity_id=identity,
         payload=payload, base_revision=revision, client_mutation_id=uuid.uuid4().hex)

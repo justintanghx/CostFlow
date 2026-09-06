@@ -74,6 +74,20 @@ two undo/redo cycles with identical UUIDs, exact replay, and complete rollback
 when a later payment has an invalid date. Published cross-client content
 convergence and the other structural split/budget input operations remain open.
 
+Checkpoint review identified a payment-batch revision conflict entering the
+single-field override prompt even though no batch override exists. That entry
+now reports the conflict directly, retains the entered values, and disables
+stale resubmission until the user reopens current details; it never offers an
+ineffective override or silently rebases the batch. Seven focused MainWindow
+success/rejection/conflict and unknown-response recovery checks passed (7.62 s).
+
+A separately reproduced no-net-change boundary is also repaired: changing a
+parent amount and changing it back within one atomic batch must carry the exact
+initial/final revision through its children's guards. The batch adds no history
+step and does not clear redo. Three real PostgreSQL cases passed (14.39 s),
+covering parent/payment no-net-change batches followed by repeated complete
+undo/redo, plus retained mixed-field atomic batch behavior.
+
 ### Shared business snapshots with personal display preferences
 
 Column widths and other user display preferences no longer form part of the
