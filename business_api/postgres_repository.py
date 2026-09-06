@@ -1134,7 +1134,7 @@ class PostgresBusinessRepository:
         )
         content_hash = _authoritative_content_hash(authoritative)
         if history is not None:
-            from .edit_history import publish_history_revision, save_history
+            from .edit_history import EditHistory, publish_history_revision, save_history
             from .edit_history_effects import describe_edit, effects_between
 
             after_effects = await read_effects(cur, body, user)
@@ -1155,15 +1155,26 @@ class PostgresBusinessRepository:
                 for previous, current in zip(before_effects, after_effects, strict=True):
                     history.rebase_guard(target=current["target"], previous_revision=previous["revision"],
                                          revision=current["revision"], state=current["state"],
-                                         row_state=current["row_state"], related=current["related"])
+                                         row_state=current["row_state"],
+                                         related=None if body.entity_type in {"off_process_cost", "off_process_payment"}
+                                         else current["related"])
                     if history_actions:
-                        from .edit_history import EditHistory
-
                         EditHistory(cursor=len(history_actions), actions=history_actions).rebase_guard(
                             target=current["target"], previous_revision=previous["revision"],
                             revision=current["revision"], state=current["state"],
-                            row_state=current["row_state"], related=current["related"],
+                            row_state=current["row_state"],
+                            related=None if body.entity_type in {"off_process_cost", "off_process_payment"}
+                            else current["related"],
                         )
+                if body.entity_type in {"off_process_cost", "off_process_payment"}:
+                    from .off_process_edit_history import rebase_off_process_relations
+
+                    boundaries = [{"target": row["target"], "before": row["state"], "before_revision": row["revision"]}
+                                  for row in before_effects]
+                    await rebase_off_process_relations(cur, history, body, boundaries, after_effects, side="before", user=user)
+                    if history_actions:
+                        await rebase_off_process_relations(cur, EditHistory(cursor=len(history_actions), actions=history_actions),
+                            body, boundaries, after_effects, side="before", user=user)
             if history_actions is None:
                 await save_history(cur, user, history)
             if effects and history_actions is None:

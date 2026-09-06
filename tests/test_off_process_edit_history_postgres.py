@@ -145,3 +145,59 @@ async def _alias(dsn):
         assert "Recipient  → Recipient B" in latest["description"]["en"]
     finally:
         await repo._pool.close()
+
+
+@pytest.mark.parametrize("kind", ["off_process_cost", "off_process_payment"])
+def test_own_noop_does_not_break_parent_child_history_or_add_an_edit(postgres_dsn, kind):
+    _run_async(_noop(postgres_dsn, kind))
+
+
+async def _noop(dsn, kind):
+    repo = PostgresBusinessRepository(dsn)
+    user = UserContext(user_id="alice", role="super_admin")
+    try:
+        cost = await _commit(repo, user, "off_process_cost", "cost", {"project_id": "project-1", "amount": "100"})
+        parent_id = cost.authoritative["off_process_cost_id"]
+        payment_id = payment_id_for(parent_id, "stable")
+        payload = {"off_process_cost_id": parent_id, "idempotency_key": "stable", "amount": "25"}
+        await _commit(repo, user, "off_process_payment", payment_id, payload)
+        before = await repo.edit_history(user=user)
+        if kind == "off_process_cost":
+            await _commit(repo, user, kind, "cost", {"project_id": "project-1", "field_key": "amount", "new_value": "100"}, revision=1)
+        else:
+            await _commit(repo, user, kind, payment_id, payload, revision=1)
+        assert before == await repo.edit_history(user=user)
+        undone = await _move(repo, user, direction="undo", target=before["undo"][-1]["action_id"], revision=before["revision"])
+        assert not undone["history"]["undo"] and len(undone["history"]["redo"]) == 2
+        await _move(repo, user, direction="redo", target=undone["history"]["redo"][-1]["action_id"], revision=undone["history"]["revision"])
+        assert (await _read(repo, "select is_deleted from cloud_off_process_cost"))[0]["is_deleted"] == 0
+        assert (await _read(repo, "select is_deleted from cloud_off_process_payments"))[0]["is_deleted"] == 0
+    finally:
+        await repo._pool.close()
+
+
+def test_two_payment_creations_undo_to_parent_creation_and_redo_two_cycles(postgres_dsn):
+    _run_async(_two_children(postgres_dsn))
+
+
+async def _two_children(dsn):
+    repo = PostgresBusinessRepository(dsn)
+    user = UserContext(user_id="alice", role="super_admin")
+    try:
+        cost = await _commit(repo, user, "off_process_cost", "cost", {"project_id": "project-1", "amount": "100"})
+        parent_id = cost.authoritative["off_process_cost_id"]
+        for key, amount in (("first", "30"), ("second", "20")):
+            await _commit(repo, user, "off_process_payment", payment_id_for(parent_id, key), {
+                "off_process_cost_id": parent_id, "idempotency_key": key, "amount": amount})
+        for _ in range(2):
+            history = await repo.edit_history(user=user)
+            assert len(history["undo"]) == 3
+            undone = await _move(repo, user, direction="undo", target=history["undo"][-1]["action_id"], revision=history["revision"])
+            assert [row["is_deleted"] for row in await _read(repo, "select is_deleted from cloud_off_process_payments")] == [1, 1]
+            assert (await _read(repo, "select is_deleted from cloud_off_process_cost"))[0]["is_deleted"] == 1
+            redo = undone["history"]
+            await _move(repo, user, direction="redo", target=redo["redo"][-1]["action_id"], revision=redo["revision"])
+            assert [row["is_deleted"] for row in await _read(repo, "select is_deleted from cloud_off_process_payments")] == [0, 0]
+            assert (await _read(repo, "select is_deleted from cloud_off_process_cost"))[0]["is_deleted"] == 0
+    finally:
+        await repo._pool.close()

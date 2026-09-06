@@ -96,23 +96,25 @@ async def rebase_off_process_relations(cur, history, original, effects, updated,
         parent = await cur.fetchone()
         if not parent:
             return
-        await cur.execute("select payment_id,revision,is_deleted from cloud_off_process_payments "
-                          "where org_id=%s and off_process_cost_id=%s order by payment_id", (user.org_id, parent_id))
-        now = _json_value([dict(row) for row in await cur.fetchall()])
         payment_id = moved["target"]["keys"]["payment_id"]
-        prior = [item for item in now if item["payment_id"] != payment_id]
-        if moved[side] is not None or boundary:
-            # After the first undo, an originally absent input has its own
-            # retained tombstone revision. Repeated cycles bridge that exact
-            # boundary, not every deleted payment with the same identity.
-            prior.append({"payment_id": payment_id, "revision": boundary,
-                          "is_deleted": moved[side]["is_deleted"] if moved[side] is not None else 1})
-        prior.sort(key=lambda item: item["payment_id"])
+        now = _json_value({key: current["row_state"][key] for key in ("payment_id", "revision", "is_deleted")})
+        prior = ({"payment_id": payment_id, "revision": boundary,
+                  "is_deleted": moved[side]["is_deleted"] if moved[side] is not None else 1}
+                 if moved[side] is not None or boundary else None)
         for action in history.actions:
             for effect in action["effects"]:
                 if (effect["target"]["table"] == "cloud_off_process_cost"
-                        and effect["target"]["keys"] == {"id": parent["id"]} and effect["related"] == prior):
-                    effect["related"] = deepcopy(now)
+                        and effect["target"]["keys"] == {"id": parent["id"]}):
+                    related = effect["related"]
+                    matching = next((item for item in related if item.get("payment_id") == payment_id), None)
+                    if matching == prior:
+                        # Each own child restores its own boundary. Other
+                        # children remain untouched and the complete set is
+                        # still checked before restoring the parent itself.
+                        effect["related"] = sorted(
+                            [deepcopy(item) for item in related if item.get("payment_id") != payment_id] + [deepcopy(now)],
+                            key=lambda item: item["payment_id"],
+                        )
     else:
         now = {key: current["row_state"][key] for key in ("id", "off_process_cost_id", "project_id", "revision", "is_deleted")}
         for action in history.actions:

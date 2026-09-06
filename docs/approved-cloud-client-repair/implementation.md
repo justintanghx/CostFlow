@@ -47,6 +47,14 @@ personal-history/batch PostgreSQL checks also passed. Existing-row fixtures now
 create rows under a distinct fixture user so they do not erase the new creation
 history behavior from the assertions.
 
+Checkpoint review found two additional boundaries: multiple own payment creations
+must each bridge their own child guard, and an equal-value save must carry its
+physical revision through both parent and child guards without adding history.
+Both are repaired. Eight real PostgreSQL cases passed (32.85 s), including two
+payments through two complete undo/redo cycles, parent/payment equal-value saves,
+and retained other-user/new-child/ABA conflicts. No unrelated child's guard is
+rebased and failed cumulative moves still roll back without moving the cursor.
+
 Desktop payment-dialog writes still use their retained synchronous adapter and
 full grid refresh. Routing that real entry through the existing acknowledged
 mutation queue and showing its personal history immediately remain open, as do
