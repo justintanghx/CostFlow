@@ -91,12 +91,12 @@ def test_ledger_only_reimport_publishes_changed_comparisons_without_rebuilding_f
     _run_async(_ledger_publication(postgres_dsn))
 
 
-@pytest.mark.parametrize("terminal", ["dead", "cancelled"])
-def test_same_ledger_reimport_recovers_a_terminal_publication(postgres_dsn, terminal):
-    _run_async(_ledger_publication(postgres_dsn, terminal=terminal))
+@pytest.mark.parametrize("terminal", ["dead", "cancelled", "cancelling", "last_attempt"])
+def test_same_ledger_reimport_recovers_a_terminal_publication(postgres_dsn, terminal, monkeypatch):
+    _run_async(_ledger_publication(postgres_dsn, terminal=terminal, monkeypatch=monkeypatch))
 
 
-async def _ledger_publication(dsn, *, terminal=None):
+async def _ledger_publication(dsn, *, terminal=None, monkeypatch=None):
     from dataclasses import asdict
 
     from business_api.impact import ImpactGraph
@@ -144,6 +144,9 @@ async def _ledger_publication(dsn, *, terminal=None):
                 if terminal == "cancelled":
                     await cur.execute("update business_compute_jobs set status='cancelled',finished_at=now() where job_id=%s",
                                       (old_job_id,))
+                elif terminal == "cancelling":
+                    await cur.execute("update business_compute_jobs set status='running',lease_expires_at=now()+interval '1 minute' "
+                                      "where job_id=%s", (old_job_id,))
                 else:
                     await cur.execute("update business_compute_jobs set max_attempts=1 where job_id=%s", (old_job_id,))
             if terminal == "dead":
@@ -154,7 +157,39 @@ async def _ledger_publication(dsn, *, terminal=None):
                 failed = await run_compute_projection_jobs(conn, target_job_id=old_job_id, max_jobs=1,
                     handlers={"recalculate_project_rollups": fail_publication}, worker_id="failed-publication-test")
                 assert len(failed.items) == 1 and failed.items[0].status == "dead"
-        first = await publish("-50", 3, prior=True)
+        if terminal == "cancelling":
+            cancelled = await repository.cancel_compute_job(old_job_id, user=user)
+            assert cancelled.status == "running"
+        if terminal == "last_attempt":
+            from business_api import project_analysis_outputs as outputs
+
+            captured, release = asyncio.Event(), asyncio.Event()
+            original = outputs._input_generation
+
+            async def pause_after_capture(cur):
+                value = await original(cur)
+                if not captured.is_set():
+                    captured.set()
+                    await asyncio.wait_for(release.wait(), 5)
+                return value
+
+            async def old_worker():
+                async with repository._pool.connection() as conn:
+                    return await run_compute_projection_jobs(conn, target_job_id=old_job_id, max_jobs=1,
+                                                              worker_id="last-attempt-test")
+
+            monkeypatch.setattr(outputs, "_input_generation", pause_after_capture)
+            task = asyncio.create_task(old_worker())
+            try:
+                await asyncio.wait_for(captured.wait(), 5)
+                first = await publish("-50", 3, prior=True)
+            finally:
+                release.set()
+                old = await asyncio.wait_for(task, 10)
+                monkeypatch.setattr(outputs, "_input_generation", original)
+            assert old.items[0].status == "dead"
+        else:
+            first = await publish("-50", 3, prior=True)
         assert len(first.queued_jobs) == 1 and first.queued_jobs[0].job_id != old_job_id
     await run_publication(first)
     initial = await asyncio.to_thread(_read, dsn, view_key="cost_code")

@@ -60,6 +60,14 @@ worker and shared view readers. Flow/recipient comparison loading was extracted
 without changing matching rules and now enforces the retained 100,000-row input
 bound before constructing groups, for reuse by background freshness checks.
 
+The pending-job check also excludes a requested cancellation and a running job
+on its last attempt: the current import can invalidate that worker's captured
+input generation. A real cancellation request while the job still reports
+running passed (7.69 s); a barrier-controlled reimport after the last-attempt
+worker captured its generation passed (8.11 s). The old worker reaches dead,
+and the replacement publishes successfully. Both use independent database
+connections and retain the unchanged-import suppression after publication.
+
 ### Project profile and custom-cell personal history
 
 Existing project profile fields, project-information/cost-summary custom cells,

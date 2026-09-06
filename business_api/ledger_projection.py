@@ -33,12 +33,15 @@ async def comparison_published_or_pending(cur, *, org_id, project_id, content_ha
     await cur.execute(
         """select 1 from business_compute_jobs job
         where job.job_type='recalculate_project_rollups'
+          and job.cancel_requested_at is null
           and ((job.status in ('queued','failed') and job.attempts<job.max_attempts)
-            or (job.status in ('leased','running') and job.lease_expires_at>now()))
+            or (job.status in ('leased','running') and job.lease_expires_at>now()
+                and job.attempts<job.max_attempts))
           and (job.project_ids @> %s::jsonb
             or (job.project_ids='[]'::jsonb and not job.request_scope ? 'source_records'))
           and not exists(select 1 from business_compute_jobs dependency
-            where dependency.operation_id=job.operation_id and dependency.status in ('dead','cancelled'))
+            where dependency.operation_id=job.operation_id
+              and (dependency.status in ('dead','cancelled') or dependency.cancel_requested_at is not null))
         limit 1""", (json.dumps([project_id]),),
     )
     return await cur.fetchone() is not None
