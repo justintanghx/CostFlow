@@ -5347,6 +5347,7 @@ FINANCIAL_LEDGER_STRINGS = {
     "ledger.published": {"zh": "云端已生效", "en": "Published to cloud"},
     "ledger.next": {"zh": "下一步成本核算", "en": "Next: cost accounting"},
     "ledger.summary": {"zh": "流水 {lines} 行 · 新增成本 {new} 组 · 金额不一致 {different} 组 · 待确认 {pending} 组", "en": "{lines} ledger rows · {new} new cost groups · {different} amount differences · {pending} pending groups"},
+    "ledger.comparison_failed": {"zh": "比对未完成，请缩小导入范围或核对收款单位后重新导入。当前台账和成本未改变。", "en": "Comparison could not finish. Narrow the import or verify recipients and import again. Saved ledger and costs are unchanged."},
     "ledger.scope_incomplete": {"zh": "本地尚无完整流程缓存，查找结果待服务器核验。", "en": "The local flow cache is incomplete. Existence checks require server verification."},
     "ledger.candidate": {"zh": "所选 Ramp 流水的匹配流程", "en": "Matching flow for the selected Ramp payment"},
     "ledger.confirm_match": {"zh": "确认此匹配", "en": "Confirm match"},

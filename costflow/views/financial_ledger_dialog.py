@@ -318,11 +318,19 @@ class LedgerAnalysisDialog(QDialog):
         effective = merged.effective if not merged.unresolved else self.lines
         effective_decisions = {self.prior_links.get(key, key) if self.prior_links.get(key) != "new" else key: value
                                for key, value in self.decisions.items()}
-        self.results = compare_ledger(
-            effective, self.groups, project_id=self.draft["project_id"],
-            complete=bool(self.draft.get("complete")) and not merged.unresolved,
-            aliases=self.draft.get("aliases"), decisions=effective_decisions,
-        )
+        try:
+            self.results = compare_ledger(
+                effective, self.groups, project_id=self.draft["project_id"],
+                complete=bool(self.draft.get("complete")) and not merged.unresolved,
+                aliases=self.draft.get("aliases"), decisions=effective_decisions,
+            )
+        except ValueError as error:
+            self.results, self.by_line, self.by_group, self._display_lines = (), {}, {}, ()
+            self.left_model.replace_rows([])
+            self.right_model.replace_rows([])
+            self.next_button.setEnabled(False)
+            self.summary.setText(t("ledger.comparison_failed") + "\n" + str(error))
+            return
         self.by_line = {line_id: result for result in self.results for line_id in result.line_ids}
         self.by_group = {group_id: result for result in self.results
                          for group_id in (*result.group_ids, *result.candidate_ids)}

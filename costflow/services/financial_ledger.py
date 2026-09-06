@@ -29,6 +29,7 @@ OTHER_PROJECT = "other_project"
 MISSING_PAYMENT = "payment_not_found"
 PENDING = "pending_confirmation"
 NEW_COST_STATUSES = frozenset({UNKNOWN_FLOW, NO_NUMBER, OTHER_PROJECT})
+MAX_COMPARISON_LINKS = 100_000
 
 
 def money(value: Any) -> Decimal:
@@ -270,6 +271,19 @@ def compare_ledger(lines, groups, *, project_id, complete, aliases=None, decisio
         ) if line.flow_no else ("blank", line.line_id)
         batches[key].append(line)
     results = []
+    candidate_links = 0
+
+    def pending_candidates(base, candidates, reason, *, rank_payee=None):
+        nonlocal candidate_links
+        candidate_links += len(candidates)
+        if candidate_links > MAX_COMPARISON_LINKS:
+            raise ValueError("Too many ambiguous ledger matches; narrow the import or confirm recipient identities.")
+        if rank_payee is not None:
+            candidates = sorted(candidates, key=lambda group: SequenceMatcher(
+                None, normalize_payee(rank_payee), normalize_payee(group.payee)
+            ).ratio(), reverse=True)
+        return replace(base, candidate_ids=tuple(group.group_id for group in candidates), reason=reason)
+
     for key, members in batches.items():
         first = members[0]
         try:
@@ -304,11 +318,8 @@ def compare_ledger(lines, groups, *, project_id, complete, aliases=None, decisio
                 results.append(_compare_group(members, exact[0], project_id))
             else:
                 # Suggestions are not evidence of financial identity.
-                ranked = sorted(candidates, key=lambda group: SequenceMatcher(
-                    None, normalize_payee(first.payee), normalize_payee(group.payee)
-                ).ratio(), reverse=True)
-                results.append(replace(base, candidate_ids=tuple(group.group_id for group in ranked),
-                                       reason="ramp_match_requires_confirmation" if complete else "scope_incomplete"))
+                results.append(pending_candidates(base, candidates,
+                    "ramp_match_requires_confirmation" if complete else "scope_incomplete", rank_payee=first.payee))
             continue
         if not first.flow_no:
             results.append(replace(base, status=NO_NUMBER))
@@ -322,8 +333,7 @@ def compare_ledger(lines, groups, *, project_id, complete, aliases=None, decisio
         elif len(exact) == 1:
             results.append(_compare_group(members, exact[0], project_id))
         elif local:
-            results.append(replace(base, candidate_ids=tuple(group.group_id for group in local),
-                                   reason="recipient_or_source_ambiguous"))
+            results.append(pending_candidates(base, local, "recipient_or_source_ambiguous"))
         elif any(not group.project_id for group in candidates):
             results.append(replace(base, status=PENDING, reason="project_assignment_unknown"))
         elif candidates:
@@ -332,8 +342,7 @@ def compare_ledger(lines, groups, *, project_id, complete, aliases=None, decisio
             if len(foreign) == 1:
                 results.append(_compare_group(members, foreign[0], project_id))
             else:
-                results.append(replace(base, candidate_ids=tuple(group.group_id for group in candidates),
-                                       reason="recipient_or_source_ambiguous"))
+                results.append(pending_candidates(base, candidates, "recipient_or_source_ambiguous"))
         else:
             results.append(replace(base, status=UNKNOWN_FLOW))
     claims = Counter(group_id for item in results for group_id in item.group_ids)
@@ -347,6 +356,14 @@ def compare_ledger(lines, groups, *, project_id, complete, aliases=None, decisio
             if group.project_id == project_id and group.included and group.group_id not in referenced:
                 results.append(Comparison(MISSING_PAYMENT, (), (group.group_id,), group.leaf_ids,
                                           flow_amount=group.amount))
+    reference_count = 0
+    for item in results:
+        target_count = len(item.leaf_ids) + sum(len(by_id[key].leaf_ids) for key in item.candidate_ids)
+        if item.status in NEW_COST_STATUSES:
+            target_count += len(item.line_ids)
+        reference_count += max(1, len(item.line_ids)) * target_count
+        if reference_count > MAX_COMPARISON_LINKS:
+            raise ValueError("Too many ledger row references; narrow the import or confirm recipient identities.")
     return tuple(results)
 
 
@@ -366,6 +383,9 @@ def persisted_comparison_display(data, *, language="zh"):
     if data.get("reason") == "existing_cost_requires_review":
         tooltip += ("\nAn existing off-process cost overlaps this flow; review the cost before accounting again."
                     if language == "en" else "\n已有无流程成本与该流程重合，请先核对该成本，再进行成本核算。")
+    if data.get("reason") == "selected_candidate_is_stale":
+        tooltip += ("\nFlow or recipient data changed. Confirm the previous manual Ramp match again."
+                    if language == "en" else "\n流程或收款信息已变化，请重新确认之前的 Ramp 人工匹配。")
     if references:
         tooltip += "\n" + ("Ledger rows: " if language == "en" else "流水行：") + "; ".join(references)
     if item.difference is not None:

@@ -73,6 +73,24 @@ def test_ledger_comparison_shows_recipient_totals_and_masks_bank_card(qapp):
     dialog.deleteLater()
 
 
+def test_comparison_failure_is_visible_and_cannot_submit_a_stale_result(qapp, monkeypatch):
+    set_language("zh")
+    dialog = LedgerAnalysisDialog(_draft())
+    assert dialog.next_button.isEnabled()
+
+    def too_many(*args, **kwargs):
+        raise ValueError("Too many ambiguous ledger matches")
+
+    monkeypatch.setattr("costflow.views.financial_ledger_dialog.compare_ledger", too_many)
+    dialog._recalculate()
+    assert not dialog.next_button.isEnabled()
+    assert "比对未完成" in dialog.summary.text()
+    assert dialog.left_model.rowCount() == dialog.right_model.rowCount() == 0
+    assert not dialog.results
+    dialog.close()
+    dialog.deleteLater()
+
+
 def test_ledger_toolbar_entry_is_only_one_project_cost_code(main_window):
     main_window._v2_cloud_account_id = "user"
     main_window._v2_cloud_org_id = "local"

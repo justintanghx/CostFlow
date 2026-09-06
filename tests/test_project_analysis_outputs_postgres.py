@@ -96,7 +96,7 @@ def test_same_ledger_reimport_recovers_a_terminal_publication(postgres_dsn, term
     _run_async(_ledger_publication(postgres_dsn, terminal=terminal, monkeypatch=monkeypatch))
 
 
-async def _ledger_publication(dsn, *, terminal=None, monkeypatch=None, keep_open=False):
+async def _ledger_publication(dsn, *, terminal=None, monkeypatch=None, keep_open=False, ramp_decision=False):
     from dataclasses import asdict
 
     from business_api.impact import ImpactGraph
@@ -107,13 +107,20 @@ async def _ledger_publication(dsn, *, terminal=None, monkeypatch=None, keep_open
     await _seed(repository)
     user = UserContext(user_id="ledger-editor", role="super_admin", project_ids=["project-1"])
     line = PaymentLine(str(uuid.uuid4()), "Payments", 3, "-50", flow_no="2026083101",
-                       payee="Recipient A", payment_date="2026-08-31")
+                       payee="Recipient A", payment_date="2026-08-31", ledger_type="Ramp" if ramp_decision else "")
+    selected_group = None
 
     async def publish(amount, source_row, prior=False):
+        nonlocal selected_group
         payload = {"project_id": "project-1", "rule_version": RULE_VERSION, "mode": "complete",
                    "lines": [{**asdict(line), "raw_amount": amount, "row_number": source_row}],
                    "prior_links": {line.line_id: line.line_id} if prior else {}}
         preview = await repository.preview_financial_ledger(payload, user=user)
+        if ramp_decision:
+            if selected_group is None:
+                selected_group = next(item["group_ids"][0] for item in preview["comparisons"] if line.line_id in item["line_ids"])
+            preview = await repository.preview_financial_ledger(
+                {**preview["request"], "decisions": {line.line_id: selected_group}}, user=user)
         assert not preview["blocked"]
         body = MutationDryRunRequest(operation="upsert", entity_type="financial_ledger", entity_id="project-1",
                                     expected_revision=preview["revision"], base_revision=preview["revision"],
@@ -234,10 +241,14 @@ def test_new_flow_generation_refreshes_saved_ledger_without_another_import(postg
     _run_async(_ledger_freshness(postgres_dsn, monkeypatch))
 
 
-async def _ledger_freshness(dsn, monkeypatch):
+def test_new_flow_generation_requires_reconfirmation_of_saved_ramp_decision(postgres_dsn, monkeypatch):
+    _run_async(_ledger_freshness(postgres_dsn, monkeypatch, ramp_decision=True))
+
+
+async def _ledger_freshness(dsn, monkeypatch, *, ramp_decision=False):
     from business_api import ledger_comparison_refresh as refresh
 
-    repository, _user, _line = await _ledger_publication(dsn, keep_open=True)
+    repository, _user, _line = await _ledger_publication(dsn, keep_open=True, ramp_decision=ramp_decision)
 
     async def ledger_input():
         async with repository._pool.connection() as conn:
@@ -261,8 +272,13 @@ async def _ledger_freshness(dsn, monkeypatch):
         current = await asyncio.to_thread(_read, dsn, view_key="cost_code")
         annotations = [row["values"]["ledger_comparison"] for row in current["rows"]
                        if row["values"].get("record_key") == "published-1"]
-        assert len(annotations) == 2 and all(item["status"] == status for item in annotations)
-        assert all(item["ledger_amount"] == "45.00" and item["flow_amount"] == f"{amount}.00" for item in annotations)
+        assert len(annotations) == 2
+        if ramp_decision:
+            assert all(item["status"] == "pending_confirmation" and item["reason"] == "selected_candidate_is_stale"
+                       for item in annotations)
+        else:
+            assert all(item["status"] == status for item in annotations)
+            assert all(item["ledger_amount"] == "45.00" and item["flow_amount"] == f"{amount}.00" for item in annotations)
         for view in ("supplier", "fee_category", "payment"):
             assert (await asyncio.to_thread(_read, dsn, view_key=view))["projection_revision"] == current["projection_revision"]
         assert await ledger_input() == before

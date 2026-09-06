@@ -60,6 +60,24 @@ def test_distinct_sources_same_number_and_payee_require_confirmation():
     assert len(result[0].candidate_ids) == 2
 
 
+def test_ambiguous_candidate_and_annotation_reference_products_are_bounded(monkeypatch):
+    from business_api import ledger_comparison_refresh as refresh
+    from business_api.read_models import ReadModelUnavailable
+    from costflow.services import financial_ledger as ledger
+
+    groups = group_flow_leaves([_leaf(str(i), source="ramp", record=str(i)) for i in range(4)])
+    lines = [_line(str(i), kind="Ramp", payee="Unconfirmed") for i in range(4)]
+    results = compare_ledger(lines, groups, project_id="p1", complete=True)
+    monkeypatch.setattr(ledger, "MAX_COMPARISON_LINKS", 12)
+    with pytest.raises(ValueError, match="Too many ambiguous"):
+        compare_ledger(lines, groups, project_id="p1", complete=True)
+    with pytest.raises(ValueError, match="Too many ledger row references"):
+        compare_ledger([_line(str(i), number="missing") for i in range(4)], (), project_id="p1", complete=True)
+    monkeypatch.setattr(refresh, "MAX_COMPARISON_LINKS", 12)
+    with pytest.raises(ReadModelUnavailable, match="references exceed"):
+        refresh._annotations(results, lines, groups, {}, set(), "p1")
+
+
 def test_reconciliation_classifies_without_changing_amounts_or_foreign_flows():
     groups = group_flow_leaves([
         _leaf("a", amount="120"),

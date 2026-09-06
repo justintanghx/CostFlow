@@ -50,6 +50,23 @@ All four sibling views converge on the same published revision. The focused
 domain cases and changed-file Ruff passed; native entry and independent-client
 SSE convergence remain open.
 
+Checkpoint review found two boundaries and both were repaired. All saved manual
+Ramp selections now require reconfirmation when their candidate generation
+changes (including amount/recipient changes); automatic inclusion by this same
+ledger does not by itself invalidate a selection. The visible annotation explains
+why the old selection needs review. A real PostgreSQL reimport/publication/source
+change path passed (8.93 s), including an amount becoming equal again without
+silently restoring the old manual approval.
+
+The shared comparator now bounds total ambiguous candidate links and expanded
+source-row references before returning a result; background annotations also
+enforce the reference bound before expansion. This includes large same-number
+payment groups, whose per-row references could otherwise grow quadratically.
+The analysis dialog shows failure, clears stale results and disables accounting
+when the comparison cannot finish. Twenty domain checks passed (3.85 s), and
+the focused Qt failure path passed with the prior domain run (21 checks,
+4.26 s). No input is truncated or reported as completely compared.
+
 Real publication exposed two missing terminals: a ledger import that changed
 only comparisons queued no project publication, and PostgreSQL Decimal amounts
 inside comparison annotations could not be serialized into the stored view.

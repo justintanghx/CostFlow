@@ -5,7 +5,9 @@ from dataclasses import replace
 from costflow.services.financial_ledger import (
     EXCLUDED,
     MATCHED,
+    MAX_COMPARISON_LINKS,
     MISMATCH,
+    MISSING_PAYMENT,
     PENDING,
     RULE_VERSION,
     compare_ledger,
@@ -29,6 +31,7 @@ def _annotations(results, lines, groups, costs, flags, project_id):
     line_map = {line.line_id: line for line in lines}
     by_group = {group.group_id: group for group in groups}
     output = {}
+    reference_count = 0
     for result in results:
         if result.status in {MATCHED, MISMATCH} and any(
             (by_group[identity].source_key, record) in flags
@@ -43,6 +46,9 @@ def _annotations(results, lines, groups, costs, flags, project_id):
                           if by_group[identity].project_id == project_id)
         targets = [("flow", leaf) for leaf in sorted(leaves)]
         targets.extend(("off_process", costs[identity]) for identity in result.line_ids if identity in costs)
+        reference_count += max(1, len(references)) * len(targets)
+        if reference_count > MAX_COMPARISON_LINKS:
+            raise ReadModelUnavailable("ledger comparison references exceed the bounded analysis input; review ambiguous payments")
         for kind, row_id in targets:
             overlap = kind == "off_process" and result.status in {MATCHED, MISMATCH, EXCLUDED}
             row = {"row_kind": kind, "row_id": row_id, "status": PENDING if overlap else result.status,
@@ -106,10 +112,13 @@ async def refresh_ledger_comparisons(cur, job, *, input_generation, org_id="loca
         lines = _lines(ledger["ledger_lines"])
         context = ledger.get("import_context") or {}
         prior = context.get("prior_links") or {}
+        decisions_current = (context.get("comparison_candidates_hash") == candidates_hash
+                             or ledger["flow_content_hash"] == flow_hash)
         decisions = {prior.get(key, key) if prior.get(key) != "new" else key: value
-                     for key, value in (context.get("decisions") or {}).items()
-                     if value != "no_match" or context.get("comparison_candidates_hash") == candidates_hash
-                     or ledger["flow_content_hash"] == flow_hash}
+                     for key, value in (context.get("decisions") or {}).items()}
+        stale_decisions = {key: value for key, value in decisions.items() if value != "no_match"} if not decisions_current else {}
+        if not decisions_current:
+            decisions = {}
         await cur.execute(
             """select flag.source_key,flag.record_key from business_financial_ledger_flags flag
             join cell_state cell on cell.org_id=flag.org_id and cell.record_id=flag.record_id
@@ -133,9 +142,20 @@ async def refresh_ledger_comparisons(cur, job, *, input_generation, org_id="loca
             raise ReadModelUnavailable("ledger cost links exceed the bounded analysis input")
         costs = {row["line_id"]: row["cost_id"] for row in cost_rows}
 
-        def build(_fetchall, lines=lines, project_id=project_id, decisions=decisions, costs=costs, flags=flags):
+        def build(_fetchall, lines=lines, project_id=project_id, decisions=decisions,
+                  stale_decisions=stale_decisions, costs=costs, flags=flags):
             results = compare_ledger(lines, groups, project_id=project_id, complete=True,
                                      aliases=aliases, decisions=decisions)
+            group_ids = {group.group_id for group in groups}
+            results = [replace(result, status=PENDING, group_ids=(), leaf_ids=(),
+                               candidate_ids=tuple(sorted(set(result.candidate_ids) | {
+                                   stale_decisions[key] for key in result.line_ids
+                                   if stale_decisions.get(key) in group_ids})), reason="selected_candidate_is_stale")
+                       if any(key in stale_decisions for key in result.line_ids) else result for result in results]
+            referenced = {identity for result in results if result.line_ids
+                          for identity in (*result.group_ids, *result.candidate_ids)}
+            results = [result for result in results if result.status != MISSING_PAYMENT
+                       or not referenced.intersection(result.group_ids)]
             return _annotations(results, lines, groups, costs, flags, project_id)
 
         annotations = await _build_with_transaction_reader(cur, build)
