@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Awaitable, Callable
 from typing import Any
 
@@ -125,6 +126,10 @@ def _import_request_from_headers(request: Request) -> ImportRequest:
         snapshot_mode=request.headers.get("X-CostFlow-Snapshot-Mode", ""),
         identity_version=request.headers.get("X-CostFlow-Identity-Version", ""),
     )
+    raw_mapping = request.headers.get("X-CostFlow-Column-Mapping", "")
+    if len(raw_mapping) > 8192:
+        raise ValueError("supplier_column_mapping_too_large")
+    column_mapping = json.loads(raw_mapping) if raw_mapping else None
     return ImportRequest(
         import_type=import_type,
         filename=request.headers.get("X-CostFlow-Filename", "upload.bin").strip(),
@@ -143,4 +148,5 @@ def _import_request_from_headers(request: Request) -> ImportRequest:
         form_key=form_key,
         snapshot_mode=snapshot_mode,
         identity_version=identity_version,
+        column_mapping=column_mapping,
     )

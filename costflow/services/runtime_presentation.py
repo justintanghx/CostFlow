@@ -32,9 +32,10 @@ from costflow.text_utils import attachment_present, parse_int
 RUNTIME_PRESENTATION_SCHEMA = "runtime_presentation.v1"
 LEGACY_PRESENTATION_CONTRACT_VERSION = "costflow.view_presentation.v1"
 PREVIOUS_PRESENTATION_CONTRACT_VERSION = "costflow.view_presentation.v2"
-PRESENTATION_CONTRACT_VERSION = "costflow.view_presentation.v3"
+PRESENTATION_CONTRACT_VERSION = "costflow.view_presentation.v4"
 SUPPORTED_PRESENTATION_CONTRACT_VERSIONS = frozenset(
-    {LEGACY_PRESENTATION_CONTRACT_VERSION, PREVIOUS_PRESENTATION_CONTRACT_VERSION, PRESENTATION_CONTRACT_VERSION}
+    {LEGACY_PRESENTATION_CONTRACT_VERSION, PREVIOUS_PRESENTATION_CONTRACT_VERSION,
+     "costflow.view_presentation.v3", PRESENTATION_CONTRACT_VERSION}
 )
 RUNTIME_PRESENTATION_STATES = frozenset(
     {"ready", "verified_empty", "building", "incomplete", "failed"}
@@ -212,7 +213,7 @@ _PROJECT_INFO_FIELDS = (
     "project_info_show_in_cost_summary",
     "project_info_is_sub_row",
 )
-_SUPPLIER_FIELDS = ("vendor_id", "supplier_name", "vendor_scope_of_work", "split_amount")
+_SUPPLIER_FIELDS = ("vendor_id", "supplier_name", "vendor_scope_of_work", "vendor_scope_cost_codes", "split_amount")
 _METRICS_FIELDS = (
     "metric_cc_code",
     "metric_cc_desc",
@@ -342,6 +343,7 @@ _FIELD_ALIASES = {
     "supplier": (
         ("supplier_name", ("vendor_name",)),
         ("vendor_scope_of_work", ("scope_of_work",)),
+        ("vendor_scope_cost_codes", ("scope_cost_codes",)),
     ),
     "fee_category": (
         ("fee_cc_code", ("scope_cost_code",)),
@@ -584,10 +586,13 @@ def presentation_contract_payload(
     wire_nonempty_fields = _wire_nonempty_fields(view_key, contract, version)
     display_fields = tuple(contract.display_fields) if contract is not None else ()
     aliases = dict(contract.field_aliases) if contract is not None else {}
-    if version != PRESENTATION_CONTRACT_VERSION:
+    if version in {LEGACY_PRESENTATION_CONTRACT_VERSION, PREVIOUS_PRESENTATION_CONTRACT_VERSION}:
         display_fields = tuple(field for field in display_fields if field not in {"flow_url", "flow_ledger_comparison"})
         if view_key == "cost_code":
             aliases["recognized_cost_code"] = ("flow_cost_code", "scope_cost_code")
+    if version != PRESENTATION_CONTRACT_VERSION:
+        display_fields = tuple(field for field in display_fields if field != "vendor_scope_cost_codes")
+        aliases.pop("vendor_scope_cost_codes", None)
     return {
         "version": version,
         "view_key": str(view_key or "").strip(),

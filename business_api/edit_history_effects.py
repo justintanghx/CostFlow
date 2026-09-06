@@ -25,6 +25,7 @@ _LABELS = {
     "day_rate": ("日薪", "Daily rate"), "hour_rate": ("时薪", "Hourly rate"),
     "scope_cost_code": ("科目代码", "Cost code"), "recognized_name": ("识别收款单位", "Recognized recipient"),
     "supplier_name": ("供应商名称", "Supplier name"), "vendor_scope_of_work": ("工作范围", "Scope of work"),
+    "vendor_scope_cost_codes": ("承包范围对应科目代码", "Scope cost codes"),
     "project_info_project_name": ("项目名称", "Project name"), "project_info_project_id": ("项目编号", "Project number"),
     "project_info_is_sub_row": ("是否为子行", "Is sub-row"),
     "description": ("科目释义", "Cost code description"), "desc_zh": ("中文释义", "Chinese description"),

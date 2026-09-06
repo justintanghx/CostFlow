@@ -625,6 +625,7 @@ class PostgresReadModelProvider:
                 v.vendor_name,
                 v.vendor_name as payee_name,
                 coalesce(v.scope_of_work, '') as scope_of_work,
+                v.scope_cost_codes,v.scope_codes_manual,
                 coalesce(r.revision, v.revision, 0) as revision
             from cloud_vendor_master v
             left join business_revisions r
@@ -641,6 +642,8 @@ class PostgresReadModelProvider:
                 "vendor_name": _text(row.get("vendor_name")),
                 "payee_name": _text(row.get("payee_name") or row.get("vendor_name")),
                 "scope_of_work": _text(row.get("scope_of_work")),
+                "scope_cost_codes": _text(row.get("scope_cost_codes")),
+                "scope_codes_manual": bool(row.get("scope_codes_manual")),
                 "revision": _int(row.get("revision")),
             }
             for row in rows

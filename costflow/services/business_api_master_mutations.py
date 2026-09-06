@@ -314,6 +314,17 @@ class BusinessApiVendorRepositoryAdapter:
         )
         return self._authoritative_vendor(vendor_uid)
 
+    def set_vendor_scope_codes(self, *, vendor_uid: str, scope_cost_codes: str) -> VendorIdentity:
+        row = self._require_row(vendor_uid)
+        self._client().commit_mutation({
+            "operation": "upsert", "entity_type": "vendor_master", "entity_id": vendor_uid,
+            "base_revision": _revision(row),
+            "payload": {"field_key": "vendor_scope_cost_codes", "new_value": scope_cost_codes,
+                        "source_window": "supplier"},
+            "client_mutation_id": uuid.uuid4().hex,
+        })
+        return self._authoritative_vendor(vendor_uid)
+
     def delete_vendor(self, *, vendor_uid: str) -> None:
         row = self._require_row(vendor_uid)
         self._client().commit_mutation(
@@ -1300,6 +1311,7 @@ def _vendor_identity(row: Mapping[str, Any]) -> VendorIdentity:
         vendor_name=vendor_name,
         payee_name=payee_name,
         scope_of_work=scope_of_work,
+        scope_cost_codes=str(row.get("scope_cost_codes") or ""),
     )
 
 

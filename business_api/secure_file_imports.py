@@ -103,6 +103,7 @@ class ImportRequest:
     form_key: str = ""
     snapshot_mode: str = ""
     identity_version: str = ""
+    column_mapping: dict | None = None
 
 
 @dataclass
@@ -220,6 +221,7 @@ class SecureImportService:
                     snapshot_mode=request.snapshot_mode,
                     identity_version=request.identity_version,
                     import_mode=request.import_mode,
+                    **({"column_mapping": request.column_mapping} if request.column_mapping is not None else {}),
                 )
                 run = self._runs.start(
                     user_id=user.user_id,
@@ -631,6 +633,12 @@ class SecureImportService:
         return {"run_id": run_id, "status": run.status}
 
     async def authorize(self, *, user: UserContext, request: ImportRequest) -> None:
+        if request.column_mapping is not None:
+            from costflow.services.supplier_import_mapping import validate_supplier_mapping
+
+            if request.import_type != "vendor_master":
+                raise ValueError("column_mapping_only_supported_for_suppliers")
+            validate_supplier_mapping(request.column_mapping)
         validate_source_import_contract(
             import_type=request.import_type,
             import_mode=request.import_mode,
@@ -729,6 +737,7 @@ class SecureImportService:
                 snapshot_mode=request.snapshot_mode,
                 identity_version=request.identity_version,
                 import_mode=request.import_mode,
+                **({"column_mapping": request.column_mapping} if request.column_mapping is not None else {}),
             )
             report = await self._preview_report(
                 request=request,
@@ -780,6 +789,10 @@ class SecureImportService:
         payload: bytes,
         ramp_resolutions: list[dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
+        if request.import_type == "vendor_master":
+            validator = getattr(self._repository, "validate_supplier_import", None)
+            if callable(validator):
+                await validator(parsed.rows)
         suffix = os.path.splitext(request.filename)[1].casefold()
         if suffix in {".xlsx", ".xlsm", ".zip"}:
             report = await asyncio.to_thread(inspect_archive, payload)
@@ -800,6 +813,8 @@ class SecureImportService:
                 "import_mode": request.import_mode,
             }
         )
+        if request.column_mapping is not None:
+            report["column_mapping"] = request.column_mapping
         if request.form_key:
             report["form_key"] = request.form_key
             report["snapshot_mode"] = request.snapshot_mode
@@ -934,6 +949,7 @@ class SecureImportService:
                     snapshot_mode=request.snapshot_mode,
                     identity_version=request.identity_version,
                     import_mode=request.import_mode,
+                    **({"column_mapping": request.column_mapping} if request.column_mapping is not None else {}),
                 )
                 run.status = "awaiting_confirmation"
                 result = await _invoke_apply(apply, parsed, run, request.idempotency_key)
@@ -984,6 +1000,7 @@ class SecureImportService:
                     snapshot_mode=request.snapshot_mode,
                     identity_version=request.identity_version,
                     import_mode=request.import_mode,
+                    **({"column_mapping": request.column_mapping} if request.column_mapping is not None else {}),
                 )
                 run.status = "awaiting_confirmation"
                 result = await _invoke_apply(apply, parsed, run, request.idempotency_key)

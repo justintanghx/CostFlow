@@ -9,6 +9,7 @@ MASTER_INPUTS = {
     }),
     "vendor_master": ("cloud_vendor_master", "vendor_id", {
         "supplier_name": "vendor_name", "vendor_id": "vendor_number", "vendor_scope_of_work": "scope_of_work",
+        "vendor_scope_cost_codes": "scope_cost_codes",
     }),
     "project_master": ("cloud_project_master", "project_id", {
         "project_info_project_name": "project_name", "project_info_project_id": "project_number",
@@ -35,6 +36,8 @@ def master_target(body):
               "value_field": fields.get(field, next(iter(fields.values())))}
     if body.entity_type == "worker_master":
         target["json_fields"] = {"recognized_name": "raw_json"}
+    if body.entity_type == "vendor_master":
+        target["fields"].append("scope_codes_manual")
     if body.entity_type == "project_master":
         target["fields"].append("sub_row_inputs")
     if body.entity_type == "cost_code_dict":

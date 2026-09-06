@@ -11,7 +11,7 @@ from threading import Event
 from .change_events import canonical_content_hash
 from .read_models import InvalidReadModelCursor, ReadModelUnavailable
 
-SCHEMA_VERSION = "project_analysis.v4"
+SCHEMA_VERSION = "project_analysis.v5"
 PROJECT_ANALYSIS_VIEWS = frozenset({"cost_code", "fee_category", "supplier", "payment"})
 PAYMENT_VARIANTS = ("month", "week", "half_month", "quarter")
 
@@ -88,6 +88,7 @@ def build_subject_supplier_rows(scope: Mapping, masters: list[dict]) -> list[dic
                 "vendor_id": vendor_id if master else "", "vendor_name": name,
                 "vendor_number": str((master or {}).get("vendor_number") or ""),
                 "vendor_scope_of_work": str((master or {}).get("scope_of_work") or ""),
+                "vendor_scope_cost_codes": str((master or {}).get("scope_cost_codes") or ""),
                 "sort_key": ("0:" if master else "1:") + name.casefold() + ":" + group_key,
                 "split_amount": Decimal(0), "flow_count": 0,
             }
@@ -163,7 +164,9 @@ async def rebuild_project_analysis(cur, job):
     """The production project job publishes its summary and sibling views together."""
     from .flow_leaf_projection import source_record_scope
     from .project_rollup_jobs import _project_ids, rebuild_project_rollup
+    from .supplier_scope_codes import refresh_automatic_supplier_codes
 
+    await refresh_automatic_supplier_codes(cur)
     before = await _input_generation(cur)
     candidate_inputs_hash = canonical_content_hash([row for row in before if row["input"] in {
         "cloud_project_master", "cloud_vendor_master", "cloud_cost_code_dict"}])
@@ -244,7 +247,7 @@ async def publish_project_analysis(cur, *, org_id: str, project_id: str, revisio
         return metadata, _load_cost_scope(fetchall, org_id=org_id, project_ids=(project_id,), metadata=metadata)
 
     metadata, scope = await _build_with_transaction_reader(cur, load_scope)
-    await cur.execute("select vendor_id,vendor_number,vendor_name,scope_of_work from cloud_vendor_master "
+    await cur.execute("select vendor_id,vendor_number,vendor_name,scope_of_work,scope_cost_codes from cloud_vendor_master "
                       "where org_id=%s and vendor_id=any(%s::text[]) and coalesce(is_deleted,0)=0",
                       (org_id, sorted({str(row.get("vendor_id")) for row in scope["flows"] if row.get("vendor_id")})))
     masters = [dict(row) for row in await cur.fetchall()]

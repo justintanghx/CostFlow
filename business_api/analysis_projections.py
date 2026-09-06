@@ -2984,6 +2984,7 @@ def _load_supplier_rows(
                  'confirmed' as section,
                  vendor.vendor_id,vendor.vendor_number,vendor.vendor_name,
                  vendor.scope_of_work as vendor_scope_of_work,
+                 vendor.scope_cost_codes as vendor_scope_cost_codes,
                  true as is_master,false as is_unmatched,
                  0::bigint as flow_count,0::numeric as split_amount
           from cloud_vendor_master vendor
@@ -3021,6 +3022,7 @@ def _load_supplier_rows(
                       else coalesce(nullif(resolution.raw_payee,''),
                                     nullif(fact.payee,''),'') end as vendor_name,
                  coalesce(master.scope_of_work,'') as vendor_scope_of_work,
+                 coalesce(master.scope_cost_codes,'') as vendor_scope_cost_codes,
                  master.vendor_id is not null as is_master,
                  master.vendor_id is null as is_unmatched,
                  fact.split_amount::numeric as split_amount
@@ -3044,6 +3046,7 @@ def _load_supplier_rows(
                  max(vendor_number) as vendor_number,
                  max(vendor_name) as vendor_name,
                  max(vendor_scope_of_work) as vendor_scope_of_work,
+                 max(vendor_scope_cost_codes) as vendor_scope_cost_codes,
                  bool_or(is_master) as is_master,
                  bool_or(is_unmatched) as is_unmatched,
                  count(*) as flow_count,sum(split_amount) as split_amount
@@ -3062,13 +3065,14 @@ def _load_supplier_rows(
                  max(vendor_number) as vendor_number,
                  max(vendor_name) as vendor_name,
                  max(vendor_scope_of_work) as vendor_scope_of_work,
+                 max(vendor_scope_cost_codes) as vendor_scope_cost_codes,
                  sum(flow_count) as flow_count,
                  sum(split_amount) as split_amount
           from scoped
           group by group_key
         )
         select sort_key,group_key,section,vendor_id,vendor_number,vendor_name,
-               vendor_scope_of_work,flow_count,split_amount
+               vendor_scope_of_work,vendor_scope_cost_codes,flow_count,split_amount
         from grouped
         order by sort_key
         limit %s
@@ -3100,6 +3104,7 @@ def _supplier_row(row: Mapping[str, Any]) -> dict[str, Any]:
             "vendor_number": _text(row.get("vendor_number")),
             "vendor_name": _text(row.get("vendor_name")),
             "vendor_scope_of_work": _text(row.get("vendor_scope_of_work")),
+            "vendor_scope_cost_codes": _text(row.get("vendor_scope_cost_codes")),
             "flow_count": _int(row.get("flow_count")),
             "split_amount": float(split_amount),
         },

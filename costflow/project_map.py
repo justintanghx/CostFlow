@@ -733,6 +733,7 @@ def recognize_split_project(
 
 
 _VENDOR_STOP_WORDS = {
+    "and",
     "the",
     "inc",
     "incorporated",
@@ -751,6 +752,15 @@ _VENDOR_STOP_WORDS = {
     "apt",
     "suite",
     "ste",
+}
+
+# Common trade abbreviations normalize only complete words. Distinctive names,
+# initials and candidate ambiguity still determine the supplier identity.
+_VENDOR_TRADE_WORDS = {
+    "plumb": "plumbing", "plbg": "plumbing", "plmbg": "plumbing",
+    "elec": "electrical", "elect": "electrical",
+    "constr": "construction", "const": "construction",
+    "mech": "mechanical", "roofg": "roofing",
 }
 
 
@@ -793,7 +803,8 @@ def _near_token_overlap(words_a: set, words_b: set) -> int:
 def _vendor_profile(name: str) -> dict:
     raw = str(name or "").strip()
     folded = raw.casefold().replace("&", " and ")
-    words = [w for w in re.split(r"[^0-9a-z]+", folded) if w and w not in _VENDOR_STOP_WORDS]
+    words = [_VENDOR_TRADE_WORDS.get(w, w) for w in re.split(r"[^0-9a-z]+", folded)
+             if w and w not in _VENDOR_STOP_WORDS]
     compact = "".join(words) or re.sub(r"[^0-9a-z]+", "", folded)
     return {
         "raw": raw,
@@ -813,6 +824,10 @@ class VendorIndex:
             v.vendor_number.upper(): v for v in self.all if v.vendor_number
         }
         self.by_name_lower: Dict[str, Vendor] = {v.name.casefold(): v for v in self.all if v.name}
+        self._name_candidates: dict[str, dict[str, Vendor]] = {}
+        for vendor in self.all:
+            if vendor.name:
+                self._name_candidates.setdefault(vendor.name.casefold(), {})[vendor.vendor_id] = vendor
         self._profiles: List[Tuple[dict, Vendor]] = [
             (_vendor_profile(v.name), v) for v in self.all if v.name
         ]
@@ -822,8 +837,11 @@ class VendorIndex:
         if not raw:
             return VendorResolution(raw_name="")
         folded = raw.casefold()
-        if folded in self.by_name_lower:
-            return self._wrap(raw, self.by_name_lower[folded], "exact_name", 1.0, "confirmed")
+        exact = self._name_candidates.get(folded, {})
+        if len(exact) > 1:
+            return VendorResolution(raw_name=raw, state="ambiguous", method="exact_name", score=1.0)
+        if exact:
+            return self._wrap(raw, next(iter(exact.values())), "exact_name", 1.0, "confirmed")
         substring_hits = [
             v
             for v in self.all

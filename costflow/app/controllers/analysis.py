@@ -3336,11 +3336,21 @@ class AnalysisMixin(FinancialLedgerMixin):
 
         from costflow.services.i18n import t
 
+        column_mapping = None
+        if import_type == "vendor_master":
+            from costflow.views.supplier_import_dialog import SupplierImportDialog
+
+            mapping_dialog = SupplierImportDialog(file_path, self)
+            if mapping_dialog.exec() != mapping_dialog.DialogCode.Accepted:
+                return "cancelled", None
+            column_mapping = mapping_dialog.selection()
+
         def build_lifecycle():
             return adapter.begin_import(
                 import_type=import_type,
                 file_path=file_path,
                 source_detail=os.path.basename(file_path),
+                **({"column_mapping": column_mapping} if column_mapping is not None else {}),
             )
 
         from costflow.workers.business_api_source_import_worker import (
@@ -3669,6 +3679,7 @@ class AnalysisMixin(FinancialLedgerMixin):
                 "vendor master import",
                 import_type="vendor_master",
                 title=t("import.type.vendor_master"),
+                file_filter="Excel (*.xlsx *.xlsm)",
             )
             return
         QMessageBox.information(self, _ui_t('common.import'), _ui_t('import.cloud.unsupported_view.message'))

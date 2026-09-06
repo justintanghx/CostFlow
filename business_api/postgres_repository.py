@@ -2908,6 +2908,14 @@ class PostgresBusinessRepository:
                 row = await cur.fetchone()
                 return int(row["revision"]) if row else 0
 
+    async def validate_supplier_import(self, rows):
+        """Reject invalid explicit codes before offering an import confirmation."""
+        from .supplier_scope_codes import supplier_import_defaults
+
+        async with self._pool.connection() as conn:
+            async with conn.cursor() as cur:
+                await supplier_import_defaults(cur, rows)
+
     async def preview_source_import(
         self,
         *,

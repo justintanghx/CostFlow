@@ -707,6 +707,7 @@ async def apply_vendor_master_mutation(cur, body: MutationDryRunRequest, user: U
         "supplier_name": "vendor_name",
         "vendor_id": "vendor_number",
         "vendor_scope_of_work": "scope_of_work",
+        "vendor_scope_cost_codes": "scope_cost_codes",
     }
     column = mapping.get(field)
     if column is None:
@@ -738,6 +739,27 @@ async def apply_vendor_master_mutation(cur, body: MutationDryRunRequest, user: U
             values(%s,%s,%s,%s,now(),1,0,null)""",
             (ORG_ID, vendor_id, number, name),
         )
+        return
+    if field in {"vendor_scope_of_work", "vendor_scope_cost_codes"}:
+        from .supplier_scope_codes import supplier_codes
+
+        manual = field == "vendor_scope_cost_codes" or bool(existing.get("scope_codes_manual"))
+        try:
+            codes = (await supplier_codes(cur, body.payload.get("new_value", ""), manual=True)
+                     if field == "vendor_scope_cost_codes" else
+                     str(existing.get("scope_cost_codes") or "") if manual else
+                     await supplier_codes(cur, value, manual=False))
+        except ValueError as exc:
+            raise MutationRejected(400, "cost_code_not_in_dictionary", str(exc)) from exc
+        await cur.execute(
+            """update cloud_vendor_master set scope_of_work=%s,scope_cost_codes=%s,
+            scope_codes_manual=%s,updated_at=now(),revision=revision+1
+            where org_id=%s and vendor_id=%s and coalesce(is_deleted,0)=0""",
+            (value if field == "vendor_scope_of_work" else existing.get("scope_of_work") or "",
+             codes, manual, ORG_ID, vendor_id),
+        )
+        if cur.rowcount != 1:
+            raise MutationRejected(404, "entity_not_found", "vendor master row no longer exists")
         return
     await cur.execute(
         f"""update cloud_vendor_master set {column} = %s, updated_at = now(),

@@ -58,6 +58,7 @@ def _pending_identity_slot(
     file_path: str,
     import_mode: str = "incremental",
     form_key: str = "",
+    column_mapping: dict | None = None,
 ) -> str:
     """Bind one recoverable preview identity to its exact import input."""
 
@@ -74,6 +75,8 @@ def _pending_identity_slot(
             str(form_key),
         )
     )
+    if column_mapping is not None:
+        binding += "|" + json.dumps(column_mapping, sort_keys=True, ensure_ascii=True)
     return f"imports.pending_preview.{hashlib.sha256(binding.encode('utf-8')).hexdigest()}"
 
 
@@ -425,6 +428,7 @@ class BusinessApiFileImportAdapter:
         import_type: str,
         file_path: str,
         source_detail: str = "",
+        column_mapping: dict | None = None,
     ) -> BusinessApiSourceImportLifecycle:
         """Create an explicit preview/confirm/cancel lifecycle for a business file."""
         clean_import_type = str(import_type or "").strip()
@@ -444,6 +448,7 @@ class BusinessApiFileImportAdapter:
             org_id=self._org_id,
             import_type=clean_import_type,
             file_path=file_path,
+            column_mapping=column_mapping,
         )
         pending = _load_pending_identity(
             self._db,
@@ -459,6 +464,7 @@ class BusinessApiFileImportAdapter:
             idempotency_key=pending_key or f"{clean_import_type}-{uuid.uuid4().hex}",
             base_revision=int(pending.get("base_revision", base_revision)),
             client_version=str(__version__),
+            column_mapping=column_mapping,
         )
         if not pending_key:
             _save_pending_identity(

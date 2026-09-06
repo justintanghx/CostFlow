@@ -13,6 +13,27 @@ def _idx(names):
 
 
 class VendorFuzzyMatchTest(unittest.TestCase):
+    def test_ampersand_utility_name_matches_compact_and_spaced_forms(self):
+        idx = _idx(["PG&E", "Other Electric Company"])
+        for raw in ("PGE", "P G E", "PG and E"):
+            with self.subTest(raw=raw):
+                result = idx.resolve_one(raw)
+                self.assertEqual((result.vendor_name, result.state), ("PG&E", "confirmed"))
+                self.assertEqual(result.raw_name, raw)
+
+    def test_trade_abbreviation_preserves_name_and_initial(self):
+        idx = _idx(["E Rivas Plumbing, Inc.", "J Rivas Plumbing, Inc."])
+        result = idx.resolve_one("E.Rivas plumb")
+        self.assertEqual((result.vendor_name, result.state), ("E Rivas Plumbing, Inc.", "confirmed"))
+        self.assertEqual(result.method, "normalized")
+        self.assertEqual(result.raw_name, "E.Rivas plumb")
+
+    def test_abbreviated_name_does_not_choose_between_distinct_suppliers(self):
+        idx = _idx(["E Rivas Plumbing, Inc.", "E Rivas Plumb LLC"])
+        self.assertEqual(idx.resolve_one("E.Rivas plbg").state, "ambiguous")
+        duplicate = _idx(["Same Supplier", "Same Supplier"])
+        self.assertEqual(duplicate.resolve_one("Same Supplier").state, "ambiguous")
+
     def test_vendor_number_does_not_resolve(self):
         idx = VendorIndex([Vendor(vendor_id="vendor-uid", name="Supply Co", vendor_number="V-100")])
         r = idx.resolve_one("V-100")

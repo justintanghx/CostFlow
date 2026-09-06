@@ -371,6 +371,7 @@ def test_runtime_snapshot_contract_negotiation_is_additive_and_cache_isolated() 
                             "vendor_id": "",
                             "vendor_name": "Mystery Payee",
                             "vendor_scope_of_work": "",
+                            "vendor_scope_cost_codes": "",
                             "split_amount": 7.0,
                         },
                     }

@@ -455,6 +455,8 @@ def postgres_dsn():
                 );
                 create table cloud_vendor_master(
                     org_id text not null, vendor_id text not null, vendor_number text default '', vendor_name text default '',
+                    normalized_vendor_name text default '', raw_json jsonb not null default '{}'::jsonb,
+                    source text default '', created_at timestamptz,
                     scope_of_work text default '', revision integer not null default 0, updated_at timestamptz,
                     deleted_at timestamptz, is_deleted integer not null default 0, primary key(org_id, vendor_id)
                 );

@@ -12,10 +12,14 @@ import os
 import re
 import tempfile
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from dataclasses import field as dataclass_field
 from datetime import UTC, datetime
 from typing import Any, BinaryIO
+
+from costflow.services.supplier_import_mapping import (
+    SUPPLIER_IMPORT_ALIASES as VENDOR_MASTER_ALIASES,
+)
 
 from .currency import validate_explicit_currency_mapping
 from .models import ImpactRule, QueuedJob, UserContext
@@ -27,7 +31,7 @@ from .source_identity import (
 )
 
 MAX_IMPORT_FILE_BYTES = 50 * 1024 * 1024
-PARSER_VERSION = "2026-07-19.1"
+PARSER_VERSION = "2026-09-07.1"
 ORG_ID = "local"
 
 _PRODUCTION_SOURCE_IMPORT_TYPES = {
@@ -95,6 +99,7 @@ def parse_import_file(
     snapshot_mode: str = "",
     identity_version: str = "",
     import_mode: str = "incremental",
+    column_mapping: dict | None = None,
 ) -> ParsedImportFile:
     clean_type = str(import_type or "").strip()
     safe_name = os.path.basename(str(filename or "upload.bin").strip()) or "upload.bin"
@@ -110,6 +115,7 @@ def parse_import_file(
             snapshot_mode=snapshot_mode,
             identity_version=identity_version,
             import_mode=import_mode,
+            column_mapping=column_mapping,
         )
 
 
@@ -122,6 +128,7 @@ def parse_import_path(
     snapshot_mode: str = "",
     identity_version: str = "",
     import_mode: str = "incremental",
+    column_mapping: dict | None = None,
 ) -> ParsedImportFile:
     """Parse an already-authorized, staged upload without rereading its source stream."""
     clean_type = str(import_type or "").strip()
@@ -145,7 +152,9 @@ def parse_import_path(
     )
     if clean_type not in BUSINESS_IMPORT_ENTITY_TYPES:
         raise ValueError(f"unsupported import_type for server-side file import: {clean_type}")
-    return _parse_business_import(clean_type, safe_name, upload_path)
+    if column_mapping is not None and clean_type != "vendor_master":
+        raise ValueError("column_mapping_only_supported_for_suppliers")
+    return _parse_business_import(clean_type, safe_name, upload_path, column_mapping=column_mapping)
 
 
 def _write_upload(stream: BinaryIO, upload_path: str, *, max_bytes: int) -> None:
@@ -250,14 +259,25 @@ def _with_source_identity(
     return row
 
 
-def _parse_business_import(import_type: str, safe_name: str, upload_path: str) -> ParsedImportFile:
+def _parse_business_import(import_type: str, safe_name: str, upload_path: str, *, column_mapping=None) -> ParsedImportFile:
     if import_type == "cost_code_dict":
         return _parsed(import_type, safe_name, _parse_cost_code_dict(upload_path))
     sheets = _workbook_values(upload_path)
     if import_type == "project_master":
         return _parsed(import_type, safe_name, _parse_table_rows(sheets, PROJECT_MASTER_ALIASES))
     if import_type == "vendor_master":
-        return _parsed(import_type, safe_name, _parse_table_rows(sheets, VENDOR_MASTER_ALIASES))
+        from costflow.services.supplier_import_mapping import mapped_supplier_rows
+
+        rows = (mapped_supplier_rows(sheets, column_mapping) if column_mapping is not None else
+                _parse_table_rows(sheets, VENDOR_MASTER_ALIASES))
+        parsed = _parsed(import_type, safe_name, rows)
+        if column_mapping is not None:
+            values = next(values for name, values in sheets if name == column_mapping["sheet"])
+            headers = values[column_mapping["header_row"] - 1]
+            parsed = replace(parsed,
+                source_columns=[str(value or "") for value in headers],
+                matched_columns={key: f"{col + 1}: {headers[col] or ''}" for key, col in column_mapping["columns"].items()})
+        return parsed
     if import_type == "off_process_cost":
         return _parsed(import_type, safe_name, _parse_table_rows(sheets, OFF_PROCESS_ALIASES))
     if import_type == "worker_roster":
@@ -402,12 +422,7 @@ PROJECT_MASTER_ALIASES = {
     "project_name": ("project name", "project", "项目名称", "项目"),
 }
 
-VENDOR_MASTER_ALIASES = {
-    "vendor_id": ("vendor id", "vendor_id", "供应商编号", "供应商id"),
-    "vendor_number": ("vendor number", "vendor_number", "供应商编号", "编号"),
-    "vendor_name": ("vendor name", "supplier", "supplier name", "供应商名称", "供应商"),
-    "scope_of_work": ("scope of work", "承包范围", "供应范围"),
-}
+
 
 OFF_PROCESS_ALIASES = {
     "project_id": ("project id", "project_id", "项目编号"),
@@ -1108,9 +1123,12 @@ async def _apply_vendor_master(cur: Any, rows: list[dict[str, Any]]) -> int:
     # partially import and later leak e.g. ``VEN-0681`` into recognition cells.
     if any(not _text(row.get("vendor_name")) for row in rows):
         raise ValueError("vendor_name_required")
+    from .supplier_scope_codes import supplier_import_defaults
+
+    defaults = await supplier_import_defaults(cur, rows)
     count = 0
     now = _now()
-    for row in rows:
+    for row, (codes, manual) in zip(rows, defaults, strict=True):
         name = _text(row.get("vendor_name"))
         vendor_id = _text(row.get("vendor_id")) or _normalized_id(name)
         if not vendor_id:
@@ -1120,14 +1138,19 @@ async def _apply_vendor_master(cur: Any, rows: list[dict[str, Any]]) -> int:
             """
             insert into cloud_vendor_master(
                 org_id, vendor_id, vendor_number, vendor_name, normalized_vendor_name,
-                scope_of_work, raw_json, source, created_at, updated_at, revision, is_deleted, deleted_at
+                scope_of_work, scope_cost_codes, scope_codes_manual,
+                raw_json, source, created_at, updated_at, revision, is_deleted, deleted_at
             )
-            values (%s, %s, %s, %s, %s, %s, %s, 'file_import', %s, %s, 1, 0, null)
+            values (%s, %s, %s, %s, %s, %s, %s, %s, %s, 'file_import', %s, %s, 1, 0, null)
             on conflict(org_id, vendor_id) do update set
                 vendor_number = excluded.vendor_number,
                 vendor_name = excluded.vendor_name,
                 normalized_vendor_name = excluded.normalized_vendor_name,
                 scope_of_work = coalesce(nullif(excluded.scope_of_work, ''), cloud_vendor_master.scope_of_work),
+                scope_cost_codes = case when excluded.scope_codes_manual then excluded.scope_cost_codes
+                    when cloud_vendor_master.scope_codes_manual or excluded.scope_of_work='' then cloud_vendor_master.scope_cost_codes
+                    else excluded.scope_cost_codes end,
+                scope_codes_manual = excluded.scope_codes_manual or cloud_vendor_master.scope_codes_manual,
                 raw_json = excluded.raw_json,
                 source = excluded.source,
                 updated_at = excluded.updated_at,
@@ -1142,6 +1165,8 @@ async def _apply_vendor_master(cur: Any, rows: list[dict[str, Any]]) -> int:
                 name,
                 _normalized_id(name),
                 _text(row.get("scope_of_work")),
+                codes,
+                manual,
                 _json(row),
                 now,
                 now,

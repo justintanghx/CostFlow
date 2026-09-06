@@ -344,6 +344,9 @@ async def rebuild_vendor_resolution(
             flow_output_revision=required_flow_revision,
         )
 
+    from .supplier_scope_codes import refresh_automatic_supplier_codes
+
+    await refresh_automatic_supplier_codes(cur)
     masters = await _active_vendor_masters(cur)
     master_by_id = {_text(row.get("vendor_id")): row for row in masters}
     resolver = VendorResolver(

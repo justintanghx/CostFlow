@@ -46,6 +46,10 @@ class _VendorCursor:
         self.flow_output_revisions = [11] * len(self.record_keys)
         self.stale_record_indexes = stale_record_indexes
 
+    async def executemany(self, sql, params):
+        for values in params:
+            await self.execute(sql, values)
+
     async def execute(self, sql: str, params: tuple[Any, ...] = ()) -> None:
         normalized = " ".join(sql.split()).lower()
         self.calls.append((normalized, tuple(params)))
@@ -101,12 +105,16 @@ class _VendorCursor:
                     "vendor_number": "V-001",
                     "vendor_name": "Home Depot",
                     "scope_of_work": "Materials",
+                    "scope_cost_codes": "",
+                    "scope_codes_input_hash": "",
                 },
                 {
                     "vendor_id": "V-2",
                     "vendor_number": "V-002",
                     "vendor_name": "Fresh Supply",
                     "scope_of_work": "Supply",
+                    "scope_cost_codes": "",
+                    "scope_codes_input_hash": "",
                 },
             ]
         elif "from source_transactions source" in normalized:
@@ -260,12 +268,16 @@ class _SupplierCursor:
                     "vendor_number": "V-001",
                     "vendor_name": "Home Depot",
                     "scope_of_work": "Materials",
+                    "scope_cost_codes": "",
+                    "scope_codes_input_hash": "",
                 },
                 {
                     "vendor_id": "V-2",
                     "vendor_number": "V-002",
                     "vendor_name": "Zero Flow Vendor",
                     "scope_of_work": "Other",
+                    "scope_cost_codes": "",
+                    "scope_codes_input_hash": "",
                 },
             ]
         elif "from business_flow_projection_leaf_rows leaf" in normalized:

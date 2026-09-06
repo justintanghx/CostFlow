@@ -23,6 +23,7 @@ class VendorIdentity:
     vendor_name: str
     payee_name: str = ""
     scope_of_work: str = ""
+    scope_cost_codes: str = ""
 
 
 @dataclass(frozen=True)
@@ -108,6 +109,8 @@ class VendorMutationPort(Protocol):
     def set_vendor_number(self, *, vendor_uid: str, vendor_number: str) -> VendorIdentity: ...
 
     def set_vendor_scope(self, *, vendor_uid: str, scope_of_work: str) -> VendorIdentity: ...
+
+    def set_vendor_scope_codes(self, *, vendor_uid: str, scope_cost_codes: str) -> VendorIdentity: ...
 
 
 class BusinessMutationPort(Protocol):

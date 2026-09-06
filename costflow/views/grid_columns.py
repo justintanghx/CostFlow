@@ -708,7 +708,7 @@ COLUMNS: List[GridColumn] = [
     ),
     GridColumn(
         "supplier_name",
-        "收款单位",
+        "供应商名称",
         G_PAYMENT,
         editable=False,
         width=180,
@@ -721,6 +721,14 @@ COLUMNS: List[GridColumn] = [
         G_PAYMENT,
         editable=True,
         width=220,
+        visible_modes={ViewMode.SUPPLIER},
+    ),
+    GridColumn(
+        "vendor_scope_cost_codes",
+        "承包范围对应科目代码",
+        G_PAYMENT,
+        editable=True,
+        width=240,
         visible_modes={ViewMode.SUPPLIER},
     ),
     # ----- 动态成本Cost Code (项目 8 — 单列组，所有视角都显示) -----
@@ -2303,7 +2311,7 @@ ADMIN_EDITABLE_KEYS = {
 
 # owner 2026-06-07: 供应商视角 = 可编辑标准供应商主数据表, 每收款单位只一行。
 # 动态成本大改造 II R3: 删「流程金额」列, 收款单位右侧加「承包范围」, 留「流程拆分金额」。
-SUPPLIER_VISIBLE_KEYS = ("vendor_id", "supplier_name", "vendor_scope_of_work", "split_amount")
+SUPPLIER_VISIBLE_KEYS = ("vendor_id", "supplier_name", "vendor_scope_of_work", "vendor_scope_cost_codes", "split_amount")
 
 
 def _group_collapse_keep_key(group_id: str, keys: Sequence[str], hidden: Set[str]) -> str:

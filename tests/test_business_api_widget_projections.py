@@ -1110,6 +1110,7 @@ def test_remaining_editable_snapshots_publish_authoritative_ui_values() -> None:
                         "vendor_id": "vendor-1",
                         "vendor_name": "Vendor A",
                         "scope_of_work": "Framing",
+                        "scope_cost_codes": "06-11-0000; 06-11-0010",
                         "split_amount": "125.00",
                         "revision": 6,
                     }
@@ -1118,6 +1119,7 @@ def test_remaining_editable_snapshots_publish_authoritative_ui_values() -> None:
             "expected": {
                 "supplier_name": "Vendor A",
                 "vendor_scope_of_work": "Framing",
+                "vendor_scope_cost_codes": "06-11-0000; 06-11-0010",
                 "split_amount": "125.00",
             },
         },

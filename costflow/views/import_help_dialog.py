@@ -258,7 +258,7 @@ are display-only and never participate in recognition, matching, or linking.</p>
         "Vendor master (includes Vendor Scope)",
         """
 <p><b>导入类型：</b><code>vendor_master</code></p>
-<p><b>最低有效字段：</b>Vendor Name 或 Vendor ID 至少一个非空。识别别名：</p>
+<p><b>最低有效字段：</b>供应商名称必须非空。桌面导入支持选择工作表、前50行内的表头行及对应列；Excel格式为xlsx/xlsm。识别别名：</p>
 <ul>
   <li>Vendor ID：<code>Vendor ID</code> / <code>vendor_id</code> /
       <code>供应商编号</code> / <code>供应商ID</code></li>
@@ -269,11 +269,11 @@ are display-only and never participate in recognition, matching, or linking.</p>
   <li>Vendor Scope：<code>Scope of Work</code> / <code>承包范围</code> /
       <code>供应范围</code></li>
 </ul>
-<p>Vendor Scope 随 <code>vendor_master</code> 导入；没有独立的 Vendor Scope import type。</p>
+<p>承包范围和承包范围对应科目代码随供应商名单导入。代码可选列；多个代码用分号分隔，必须在科目字典中存在。不导入代码时保留已有人工代码；自动代码根据承包范围更新。</p>
 """,
         """
 <p><b>Import type:</b> <code>vendor_master</code></p>
-<p><b>Minimum usable data:</b> either Vendor Name or Vendor ID must be non-empty.
+<p><b>Minimum usable data:</b> Supplier Name must be non-empty. The desktop lets you choose an xlsx/xlsm worksheet, a header in its first 50 rows, and source columns.
 Recognized aliases:</p>
 <ul>
   <li>Vendor ID: <code>Vendor ID</code> / <code>vendor_id</code> /
@@ -285,8 +285,7 @@ Recognized aliases:</p>
   <li>Vendor Scope: <code>Scope of Work</code> / <code>承包范围</code> /
       <code>供应范围</code></li>
 </ul>
-<p>Vendor Scope travels with <code>vendor_master</code>; it is not a separate
-import type.</p>
+<p>Scope and optional Scope Cost Codes travel with the supplier import. Separate multiple codes with semicolons; every code must exist in the dictionary. Omitting codes preserves manual defaults; automatic defaults follow the scope.</p>
 """,
     ),
     _spec(

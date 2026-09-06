@@ -823,6 +823,7 @@ def _field_mutations(
                 "vendor_id": "vendor_id",
                 "supplier_name": "supplier_name",
                 "vendor_scope_of_work": "vendor_scope_of_work",
+                "vendor_scope_cost_codes": "vendor_scope_cost_codes",
             }
         )
         return {
@@ -844,7 +845,7 @@ def _field_mutations(
                 expected_revision=row_revision,
                 payload={"field_key": column},
             )
-            for column in ("vendor_id", "supplier_name", "vendor_scope_of_work")
+            for column in ("vendor_id", "supplier_name", "vendor_scope_of_work", "vendor_scope_cost_codes")
         }
     if view_key == "cost_code_dict":
         return {

@@ -112,7 +112,7 @@ class VendorMasterEditUseCase:
                 return self._rename(command, current.vendor_name, old_value, new_value)
             if field_key == "vendor_id":
                 return self._set_number(command, current.vendor_name, current.vendor_number, old_value, new_value)
-            if field_key == "vendor_scope_of_work":
+            if field_key in {"vendor_scope_of_work", "vendor_scope_cost_codes"}:
                 return self._set_scope(command, current.vendor_name, old_value, new_value)
             return _failure(
                 f"Unsupported vendor master field: {field_key}",
@@ -239,7 +239,10 @@ class VendorMasterEditUseCase:
     ) -> UseCaseResult:
         if new_value == old_value:
             return UseCaseResult(True, "", False, "current_row_only")
-        self.mutations.set_vendor_scope(vendor_uid=command.vendor_uid, scope_of_work=new_value)
+        if command.field_key == "vendor_scope_cost_codes":
+            self.mutations.set_vendor_scope_codes(vendor_uid=command.vendor_uid, scope_cost_codes=new_value)
+        else:
+            self.mutations.set_vendor_scope(vendor_uid=command.vendor_uid, scope_of_work=new_value)
         return self._write_side_effects(
             command=command,
             vendor_uid=command.vendor_uid,

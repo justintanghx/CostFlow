@@ -105,6 +105,7 @@ class RawImportRequest:
     form_key: str = ""
     snapshot_mode: str = ""
     identity_version: str = ""
+    column_mapping: dict | None = None
 
 
 class RawFileImportClient:
@@ -475,6 +476,8 @@ class RawFileImportClient:
             headers["X-CostFlow-Snapshot-Mode"] = request.snapshot_mode
         if request.identity_version:
             headers["X-CostFlow-Identity-Version"] = request.identity_version
+        if request.column_mapping is not None:
+            headers["X-CostFlow-Column-Mapping"] = json.dumps(request.column_mapping, ensure_ascii=True, separators=(",", ":"))
         return headers
 
     def _notify_session_boundary(
