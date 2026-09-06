@@ -90,7 +90,8 @@ def build_subject_supplier_rows(scope: Mapping, masters: list[dict]) -> list[dic
                 "split_amount": Decimal(0), "flow_count": 0,
             }
         identity = (str(flow.get("source_key") or ""), str(flow.get("record_key") or flow.get("row_id") or ""))
-        identities[group_key].add(identity)
+        if not flow.get("is_off_process"):
+            identities[group_key].add(identity)
         groups[group_key]["split_amount"] += Decimal(str(flow.get("split_amount") or 0))
     for key, group in groups.items():
         group["flow_count"] = len(identities[key])
@@ -105,8 +106,9 @@ async def _input_generation(cur) -> list[dict]:
     so the job remains cancellable without invalidating its own generation.
     """
     tables = (
-        "business_revisions", "source_transactions", "split_rows", "cell_state",
+        "source_transactions", "split_rows", "cell_state",
         "cloud_project_master", "cloud_project_profile", "cloud_vendor_master",
+        "cloud_worker_master", "cloud_budget_rows", "cloud_project_budget_versions", "cloud_project_budget_tabs",
         "cloud_cost_code_dict", "cloud_cost_code_overrides", "cloud_project_cost_overrides",
         "cloud_contract_ledger", "cloud_contract_ledger_lines", "cloud_contract_row_overrides",
         "cloud_custom_cell_values", "cloud_off_process_cost", "cloud_off_process_payments",
@@ -114,11 +116,24 @@ async def _input_generation(cur) -> list[dict]:
     )
     parts = [f"select '{table}' as input,count(*) as count,coalesce(sum(revision),0) as revision from {table}"
              for table in tables]
+    # Preferences, permission management, diagnostics and AI request status do
+    # not participate in these shared results. Their traffic must not cause a
+    # financial job to roll back or consume its retry budget.
+    entity_types = (
+        "source_rows", "file_import", "split_row", "cell_state", "project_mapping",
+        "project_master", "project_profile", "project_cost_override", "cost_code_override",
+        "vendor_master", "worker_master", "cost_code_dict", "vendor_resolution_override",
+        "flow_amount_override", "contract_ledger", "contract_ledger_line", "contract_row_override",
+        "off_process_cost", "off_process_payment", "project_budget_version",
+    )
+    parts.append("select 'business_revisions',count(*),coalesce(sum(revision),0) from business_revisions "
+                 "where coalesce(nullif(entity_type,''),case when split_part(entity_key,':',1) in ('field','collection') "
+                 "then split_part(entity_key,':',2) else split_part(entity_key,':',1) end)=any(%s::text[])")
     parts.append("select 'projections',count(*),coalesce(sum(revision),0) from business_projection_revisions "
                  "where projection_key<>'project_rollup'")
     for table in ("business_flow_projection_outputs", "business_contract_rollup_outputs"):
         parts.append(f"select '{table}',count(*),coalesce(sum(output_revision),0) from {table}")
-    await cur.execute(" union all ".join(parts) + " order by input")
+    await cur.execute(" union all ".join(parts) + " order by input", (list(entity_types),))
     return [dict(row) for row in await cur.fetchall()]
 
 

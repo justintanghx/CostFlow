@@ -477,8 +477,22 @@ def postgres_dsn():
                     raw_json text,created_at text,updated_at text,revision integer not null default 1,
                     is_deleted integer not null default 0,deleted_at text
                 );
+                create table cloud_project_mapping(
+                    org_id text not null,source_project_token text not null,project_id text,
+                    mapping_state text,mapping_method text,confidence real,flow_count integer not null default 0,
+                    split_amount_total real,created_at text,updated_at text,revision integer not null default 1,
+                    is_deleted integer not null default 0,deleted_at text,raw_json text,
+                    primary key(org_id,source_project_token)
+                );
                 create table cloud_sessions(
                     session_id text primary key, user_id text not null, revoked_at timestamptz
+                );
+                -- Retained desktop/cloud schema from costflow/db.py.
+                create table cloud_user_column_preferences(
+                    org_id text not null,user_id text not null,view_key text not null,
+                    preferences_json text,created_at text,updated_at text,
+                    revision integer not null default 1,is_deleted integer not null default 0,
+                    deleted_at text,raw_json text,primary key(org_id,user_id,view_key)
                 );
                 create table cloud_project_cost_overrides(org_id text,project_id text,field_key text,override_value text,default_value_at_edit text,reason text,created_at text,updated_at text,revision integer default 0,is_deleted integer default 0,deleted_at text,raw_json text,primary key(org_id,project_id,field_key));
                 create table cloud_custom_columns(org_id text,view_key text,column_key text,label text,value_type text,order_index integer,created_by text,is_fixed integer default 0,created_at text,updated_at text,revision integer default 0,is_deleted integer default 0,deleted_at text,raw_json text,primary key(org_id,view_key,column_key));

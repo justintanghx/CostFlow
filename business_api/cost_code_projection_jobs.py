@@ -464,7 +464,14 @@ async def _publish_changed_records(
               job_id,audit_id,operation_id,diagnostics_id,job_type,cache_scopes,
               project_ids,source_key,source_batch_id,request_scope,source_detail,
               rows_imported,rows_skipped,status
-            ) values(%s,%s,%s,%s,%s,%s::jsonb,%s::jsonb,'','',%s::jsonb,%s,0,0,'queued')
+            ) select %s,%s,%s,%s,%s,%s::jsonb,%s::jsonb,'','',%s::jsonb,%s,0,0,'queued'
+            where not exists (
+              select 1 from business_compute_jobs existing
+              where existing.operation_id=%s and existing.job_type='recalculate_project_rollups'
+                and existing.status in ('queued','leased','running')
+                and ((existing.project_ids='[]'::jsonb and not (existing.request_scope ? 'source_records'))
+                     or (existing.project_ids<>'[]'::jsonb and existing.project_ids @> %s::jsonb))
+            )
             on conflict(job_id) do nothing""",
             (
                 child_job_id,
@@ -476,6 +483,8 @@ async def _publish_changed_records(
                 json.dumps(project_ids, separators=(",", ":")),
                 request_scope,
                 "cost-code projection changes",
+                str(job.get("operation_id") or ""),
+                json.dumps(project_ids, separators=(",", ":")),
             ),
         )
 

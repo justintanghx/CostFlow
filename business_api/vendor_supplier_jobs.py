@@ -38,7 +38,7 @@ resolution_identity_constraint as (
   select count(*)::integer as constraint_count
   from pg_constraint constraint_row
   where constraint_row.conrelid=
-          'public.business_vendor_resolution_rows'::regclass
+          'business_vendor_resolution_rows'::regclass
     and constraint_row.contype='p'
     and pg_get_constraintdef(constraint_row.oid,true)=
           'PRIMARY KEY (org_id, source_key, record_key)'

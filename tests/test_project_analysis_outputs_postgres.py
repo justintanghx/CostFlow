@@ -14,6 +14,20 @@ from tests.test_business_api_postgres_roundtrip import postgres_dsn as _postgres
 postgres_dsn = _postgres_dsn
 
 
+def test_supplier_amount_includes_off_process_cost_without_inventing_a_flow():
+    from business_api.project_analysis_outputs import build_subject_supplier_rows
+
+    flows = [
+        {"source_key": "payment_lark", "record_key": "one", "vendor_name": "A", "split_amount": 20},
+        {"source_key": "payment_lark", "record_key": "one", "vendor_name": "A", "split_amount": 30},
+        {"is_off_process": True, "row_id": "manual-a", "vendor_name": "A", "split_amount": 10},
+        {"is_off_process": True, "row_id": "manual-b", "vendor_name": "B", "split_amount": 15},
+    ]
+    rows = {row["values"]["vendor_name"]: row["values"] for row in build_subject_supplier_rows({"flows": flows}, [])}
+    assert (rows["A"]["split_amount"], rows["A"]["flow_count"]) == (60, 1)
+    assert (rows["B"]["split_amount"], rows["B"]["flow_count"]) == (15, 0)
+
+
 async def _seed(repository):
     async with repository._pool.connection() as conn:
         async with conn.cursor() as cur:
@@ -45,7 +59,8 @@ async def _seed(repository):
             await cur.execute("insert into cloud_off_process_payments(org_id,off_process_cost_id,amount,paid_at,idempotency_key) "
                               "values('local',%s,20,'2026-08-31','paid'),('local',%s,-5,'2026-08-31','refund')",
                               (parent_id, parent_id))
-            await cur.execute("insert into business_flow_projection_outputs(output_revision) values(1)")
+            await cur.execute("insert into business_flow_projection_outputs(output_revision,detail_rows,rollup_rows,leaf_rows) values(1,2,2,3)")
+            await cur.execute("update business_projection_revisions set revision=1 where projection_key='flow'")
             await cur.execute("insert into business_contract_rollup_outputs(output_revision,job_id,job_type,row_count) "
                               "values(1,'contract-output','recalculate_contract_rollups',0)")
 
@@ -91,6 +106,7 @@ async def _publication(dsn):
         supplier = await asyncio.to_thread(_read, dsn, view_key="supplier", limit=1, cursor=supplier["next_cursor"])
     assert sum(row["values"]["split_amount"] for row in rows) == 120
     assert rows[0]["values"]["flow_count"] == 1  # Two subject splits, one flow.
+    assert next(row["values"] for row in rows if row["values"]["vendor_name"] == "Recipient C")["flow_count"] == 0
     payment = await asyncio.to_thread(_read, dsn, view_key="payment")
     assert sum(row["values"]["payment_amount"] for row in payment["rows"]) == 85
     subject = await asyncio.to_thread(_read, dsn, view_key="cost_code", limit=1000)
@@ -131,6 +147,70 @@ async def _publication(dsn):
     await repository._pool.close()
 
 
+def test_vendor_master_change_reaches_published_project_through_real_worker(postgres_dsn):
+    _run_async(_vendor_worker(postgres_dsn))
+
+
+async def _vendor_worker(dsn):
+    from business_api.models import UserContext
+    from tests.test_master_edit_history_postgres import _commit
+
+    repository = PostgresBusinessRepository(dsn)
+    await _seed(repository)
+    async with repository._pool.connection() as conn:
+        async with conn.cursor() as cur:
+            await rebuild_project_analysis(cur, {"job_id": uuid.uuid4().hex, "project_ids": ["project-1"]})
+    before = await asyncio.to_thread(_read, dsn, view_key="supplier")
+    result = await _commit(repository, UserContext(user_id="alice", role="super_admin"), "vendor_master", "A", revision=0,
+                           payload={"field_key": "vendor_scope_of_work", "new_value": "Updated vendor scope"})
+    assert [job.job_type for job in result.queued_jobs] == ["rebuild_vendor_resolution", "recalculate_supplier_rollups", "recalculate_project_rollups"]
+    terminal = await repository.run_queued_compute_jobs(max_jobs=3)
+    assert len(terminal.items) == 3 and all(item.status == "succeeded" for item in terminal.items), terminal.model_dump()
+    after = await asyncio.to_thread(_read, dsn, view_key="supplier")
+    assert after["projection_revision"] != before["projection_revision"]
+    assert next(row["values"] for row in after["rows"] if row["values"]["vendor_id"] == "A")["vendor_scope_of_work"] == "Updated vendor scope"
+    subject = await asyncio.to_thread(_read, dsn, view_key="cost_code")
+    assert subject["projection_revision"] == after["projection_revision"]
+    await repository._pool.close()
+
+
+@pytest.mark.parametrize("has_sources", [False, True])
+def test_dictionary_change_publishes_even_without_changed_flows_and_only_once(postgres_dsn, has_sources):
+    _run_async(_dictionary_worker(postgres_dsn, has_sources))
+
+
+async def _dictionary_worker(dsn, has_sources):
+    from business_api.models import UserContext
+    from tests.test_master_edit_history_postgres import _commit
+
+    repository = PostgresBusinessRepository(dsn)
+    await _seed(repository)
+    async with repository._pool.connection() as conn:
+        async with conn.cursor() as cur:
+            if not has_sources:
+                await cur.execute("delete from business_flow_projection_leaf_rows")
+                await cur.execute("delete from business_vendor_resolution_rows")
+                await cur.execute("update source_transactions set is_deleted=1,revision=revision+1,deleted_at=now()")
+                await cur.execute("update business_flow_projection_outputs set detail_rows=0,rollup_rows=0,leaf_rows=0")
+            await rebuild_project_analysis(cur, {"job_id": uuid.uuid4().hex, "project_ids": ["project-1"]})
+    before = await asyncio.to_thread(_read, dsn, view_key="cost_code")
+    result = await _commit(repository, UserContext(user_id="alice", role="super_admin"), "cost_code_dict", "01-01-0010", revision=1,
+                           payload={"field_key": "description", "new_value": "Updated subject description"})
+    assert [job.job_type for job in result.queued_jobs] == ["scan_cost_code_projection_changes", "recalculate_project_rollups"]
+    terminal = await repository.run_queued_compute_jobs(max_jobs=3)
+    assert len(terminal.items) == 2 and all(item.status == "succeeded" for item in terminal.items), terminal.model_dump()
+    after = await asyncio.to_thread(_read, dsn, view_key="cost_code")
+    assert after["projection_revision"] != before["projection_revision"]
+    assert any(row["values"].get("cost_code_description") == "Updated subject description" for row in after["rows"])
+    async with repository._pool.connection() as conn:
+        async with conn.cursor() as cur:
+            await cur.execute("select changed_records from business_cost_code_projection_scan_outputs")
+            assert (await cur.fetchone())["changed_records"] == (2 if has_sources else 0)
+            await cur.execute("select count(*) as count from business_compute_jobs where job_type='recalculate_project_rollups'")
+            assert (await cur.fetchone())["count"] == 1
+    await repository._pool.close()
+
+
 def _api_read(dsn, expected):
     from fastapi.testclient import TestClient
 
@@ -161,11 +241,12 @@ def _api_read(dsn, expected):
         provider.close()
 
 
-def test_concurrent_payment_change_aborts_publication_then_retry_converges(postgres_dsn, monkeypatch):
-    _run_async(_concurrent_payment(postgres_dsn, monkeypatch))
+@pytest.mark.parametrize("change_kind", ["payment", "preferences"])
+def test_publication_retries_financial_changes_but_not_user_preferences(postgres_dsn, monkeypatch, change_kind):
+    _run_async(_concurrent_payment(postgres_dsn, monkeypatch, change_kind))
 
 
-async def _concurrent_payment(dsn, monkeypatch):
+async def _concurrent_payment(dsn, monkeypatch, change_kind):
     import business_api.project_analysis_outputs as outputs
 
     repository = PostgresBusinessRepository(dsn)
@@ -187,20 +268,35 @@ async def _concurrent_payment(dsn, monkeypatch):
     running = asyncio.create_task(publish())
     try:
         await asyncio.wait_for(written.wait(), 10)
-        async with repository._pool.connection() as conn:
-            async with conn.cursor() as cur:
-                await cur.execute("update cloud_off_process_payments set amount=25,revision=revision+1 where idempotency_key='paid'")
+        if change_kind == "payment":
+            async with repository._pool.connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute("update cloud_off_process_payments set amount=25,revision=revision+1 where idempotency_key='paid'")
+        else:
+            from business_api.impact import ImpactGraph
+            from business_api.models import MutationDryRunRequest, UserContext
+
+            body = MutationDryRunRequest(operation="upsert", entity_type="user_column_pref", entity_id="cost_code",
+                base_revision=0, client_mutation_id=uuid.uuid4().hex,
+                payload={"view_key": "cost_code", "preferences": {"widths": {"flow_no": 222}}})
+            result = await repository.commit_mutation(body, user=UserContext(user_id="alice", role="super_admin"),
+                impact=ImpactGraph().resolve("upsert", "user_column_pref"), operation_id="preference-during-publication", diagnostics_id="publication-test")
+            assert not result.queued_jobs
         release.set()
-        with pytest.raises(ReadModelUnavailable, match="inputs changed"):
+        if change_kind == "payment":
+            with pytest.raises(ReadModelUnavailable, match="inputs changed"):
+                await running
+        else:
             await running
     finally:
         release.set()
         if not running.done():
             await running
         monkeypatch.setattr(outputs, "publish_project_analysis", original)
-    assert await asyncio.to_thread(_read, dsn, view_key="payment") == old
-    await publish()
+    if change_kind == "payment":
+        assert await asyncio.to_thread(_read, dsn, view_key="payment") == old
+        await publish()
     latest = await asyncio.to_thread(_read, dsn, view_key="payment")
-    assert sum(row["values"]["payment_amount"] for row in latest["rows"]) == 90
+    assert sum(row["values"]["payment_amount"] for row in latest["rows"]) == (90 if change_kind == "payment" else 85)
     assert latest["projection_revision"] != old["projection_revision"]
     await repository._pool.close()

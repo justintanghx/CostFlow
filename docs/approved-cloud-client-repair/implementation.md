@@ -28,6 +28,20 @@ The primary checkout and its untracked files remain untouched.
 
 ### Persisted project analysis and bounded pending builds
 
+Review corrections after `6f267835`: user column preferences and other unrelated
+metadata no longer invalidate a shared financial publication. Actual input
+tables, including budgets and workers, still fence publication. A real concurrent
+preference mutation now commits while publication succeeds; a payment change
+still rolls publication back for retry. Off-process cost contributes supplier
+amount without inventing a flow count. Supplier-master and dictionary changes
+now enqueue project publication even when dictionary recognition changes no flow.
+A dictionary scan does not append a duplicate project job when the operation
+already has a covering job. Real PostgreSQL worker runs verified vendor changes,
+dictionary changes with zero and two changed records, one final project job, and
+readback of the changed descriptions/supplier scope. The vendor coverage query
+checks the same configured schema as its business reads instead of hard-coding
+`public`; its exact primary-key and coverage assertions are retained.
+
 Migration 048 adds shared project heads and immutable paged rows, retaining the
 current and previous generation. The existing project-rollup worker now publishes
 subject, fee-category, supplier and all four payment periods in the same business

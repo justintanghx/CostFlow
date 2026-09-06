@@ -757,6 +757,7 @@ def test_source_vendor_and_project_impacts_queue_resolution_before_supplier_roll
         assert impact.compute_jobs == [
             "rebuild_vendor_resolution",
             "recalculate_supplier_rollups",
+            "recalculate_project_rollups",
         ]
     for impact in project_impacts:
         assert impact.compute_jobs == [
