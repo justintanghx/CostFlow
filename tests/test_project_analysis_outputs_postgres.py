@@ -96,7 +96,7 @@ def test_same_ledger_reimport_recovers_a_terminal_publication(postgres_dsn, term
     _run_async(_ledger_publication(postgres_dsn, terminal=terminal, monkeypatch=monkeypatch))
 
 
-async def _ledger_publication(dsn, *, terminal=None, monkeypatch=None):
+async def _ledger_publication(dsn, *, terminal=None, monkeypatch=None, keep_open=False):
     from dataclasses import asdict
 
     from business_api.impact import ImpactGraph
@@ -225,6 +225,59 @@ async def _ledger_publication(dsn, *, terminal=None, monkeypatch=None):
             assert [row["amount"] for row in await cur.fetchall()] == ["50", "20"]
             await cur.execute("select count(*) as count from cloud_off_process_cost")
             assert (await cur.fetchone())["count"] == 1  # Only the unrelated seeded manual cost.
+    if not keep_open:
+        await repository._pool.close()
+    return repository, user, line
+
+
+def test_new_flow_generation_refreshes_saved_ledger_without_another_import(postgres_dsn, monkeypatch):
+    _run_async(_ledger_freshness(postgres_dsn, monkeypatch))
+
+
+async def _ledger_freshness(dsn, monkeypatch):
+    from business_api import ledger_comparison_refresh as refresh
+
+    repository, _user, _line = await _ledger_publication(dsn, keep_open=True)
+
+    async def ledger_input():
+        async with repository._pool.connection() as conn:
+            async with conn.cursor() as cur:
+                await cur.execute("select revision,updated_at,ledger_lines from business_financial_ledgers where project_id='project-1'")
+                return dict(await cur.fetchone())
+
+    before = await ledger_input()
+    # This is a new authoritative source/Flow publication, not another ledger
+    # import. The fixture preserves its source/leaf/vendor generation contract.
+    for revision, amount, status in ((2, 55, "amount_mismatch"), (3, 45, "matched")):
+        async with repository._pool.connection() as conn:
+            async with conn.cursor() as cur:
+                await cur.execute("update source_transactions set amount=%s,revision=revision+1 where record_key='published-1'", (str(amount),))
+                await cur.execute("update business_flow_projection_leaf_rows set split_amount=%s where record_key='published-1'", (amount / 2,))
+                await cur.execute("update business_flow_projection_leaf_rows set output_revision=%s", (revision,))
+                await cur.execute("update business_vendor_resolution_rows set output_revision=%s,flow_output_revision=%s", (revision, revision))
+                await cur.execute("insert into business_flow_projection_outputs(output_revision,detail_rows,rollup_rows,leaf_rows) values(%s,2,2,3)", (revision,))
+                await cur.execute("update business_projection_revisions set revision=%s where projection_key='flow'", (revision,))
+                await rebuild_project_analysis(cur, {"job_id": uuid.uuid4().hex, "project_ids": ["project-1"]})
+        current = await asyncio.to_thread(_read, dsn, view_key="cost_code")
+        annotations = [row["values"]["ledger_comparison"] for row in current["rows"]
+                       if row["values"].get("record_key") == "published-1"]
+        assert len(annotations) == 2 and all(item["status"] == status for item in annotations)
+        assert all(item["ledger_amount"] == "45.00" and item["flow_amount"] == f"{amount}.00" for item in annotations)
+        for view in ("supplier", "fee_category", "payment"):
+            assert (await asyncio.to_thread(_read, dsn, view_key=view))["projection_revision"] == current["projection_revision"]
+        assert await ledger_input() == before
+
+    async def unexpected_flow_read(*args, **kwargs):
+        raise AssertionError("unrelated project profile input must not rebuild ledger comparisons")
+
+    monkeypatch.setattr(refresh, "load_flow_comparison_context", unexpected_flow_read)
+    async with repository._pool.connection() as conn:
+        async with conn.cursor() as cur:
+            await cur.execute("insert into cloud_project_profile(org_id,project_id,latest_progress,revision) "
+                              "values('local','project-1','Framing',1)")
+            await rebuild_project_analysis(cur, {"job_id": uuid.uuid4().hex, "project_ids": ["project-1"]})
+    assert await ledger_input() == before
+    await repository._pool.close()
 
 
 async def _publication(dsn):
@@ -284,6 +337,76 @@ async def _publication(dsn):
             await cur.execute("delete from business_project_analysis_rows where view_key='supplier' and ordinal=0")
     with pytest.raises(ReadModelUnavailable, match="incomplete"):
         await asyncio.to_thread(_read, dsn, view_key="supplier")
+    await repository._pool.close()
+
+
+def test_foreign_flow_change_republishes_ledger_project_and_preserves_existing_cost(postgres_dsn):
+    _run_async(_foreign_ledger_change(postgres_dsn))
+
+
+async def _foreign_ledger_change(dsn):
+    from dataclasses import asdict
+
+    from business_api.impact import ImpactGraph
+    from business_api.models import MutationDryRunRequest, UserContext
+    from costflow.services.financial_ledger import RULE_VERSION, PaymentLine
+
+    repository = PostgresBusinessRepository(dsn)
+    await _seed(repository)
+    user = UserContext(user_id="ledger-editor", role="super_admin")
+    line = PaymentLine(str(uuid.uuid4()), "Payments", 8, "-50", flow_no="999",
+                       payee="Recipient A", payment_date="2026-08-31", raw_cost_code="01-01-0010")
+    preview = await repository.preview_financial_ledger(
+        {"project_id": "project-1", "rule_version": RULE_VERSION, "mode": "complete", "lines": [asdict(line)]}, user=user)
+    assert not preview["blocked"], preview
+    body = MutationDryRunRequest(operation="upsert", entity_type="financial_ledger", entity_id="project-1",
+        base_revision=preview["revision"], client_mutation_id=uuid.uuid4().hex,
+        payload={**preview["request"], "preview_hash": preview["preview_hash"]})
+    await repository.commit_mutation(body, user=user, impact=ImpactGraph().resolve("upsert", "financial_ledger"),
+                                     operation_id=body.client_mutation_id, diagnostics_id="foreign-ledger")
+    async with repository._pool.connection() as conn:
+        async with conn.cursor() as cur:
+            await cur.execute("insert into cloud_project_master(org_id,project_id,project_name) values('local','project-2','Foreign project')")
+            await rebuild_project_analysis(cur, {"job_id": uuid.uuid4().hex, "project_ids": ["project-1", "project-2"]})
+            await cur.execute("select cost_id from business_financial_ledger_links where line_id=%s", (line.line_id,))
+            cost_id = (await cur.fetchone())["cost_id"]
+            await cur.execute("select to_jsonb(cost) as value from cloud_off_process_cost cost where id=%s", (cost_id,))
+            cost_before = (await cur.fetchone())["value"]
+    old = await asyncio.to_thread(_read, dsn, view_key="cost_code")
+
+    for revision, project_id, project_name, expected in (
+        (2, "project-2", "Foreign project", "other_project"),
+        (3, "project-1", "Published project", "pending_confirmation"),
+    ):
+        async with repository._pool.connection() as conn:
+            async with conn.cursor() as cur:
+                await cur.execute("update source_transactions set request_no='999',revision=revision+1 where record_key='published-1'")
+                await cur.execute("update business_flow_projection_leaf_rows set recognized_project_id=%s,recognized_project_name=%s "
+                                  "where record_key='published-1'", (project_id, project_name))
+                await cur.execute("update business_flow_projection_leaf_rows set output_revision=%s", (revision,))
+                await cur.execute("update business_vendor_resolution_rows set output_revision=%s,flow_output_revision=%s", (revision, revision))
+                await cur.execute("insert into business_flow_projection_outputs(output_revision,detail_rows,rollup_rows,leaf_rows) values(%s,2,2,3)", (revision,))
+                await cur.execute("update business_projection_revisions set revision=%s where projection_key='flow'", (revision,))
+                # Only project 2 is requested in the first change. Its new flow
+                # also changes the meaning of project 1's saved payment.
+                await rebuild_project_analysis(cur, {"job_id": uuid.uuid4().hex, "project_ids": [project_id]})
+                await cur.execute("select to_jsonb(cost) as value from cloud_off_process_cost cost where id=%s", (cost_id,))
+                assert (await cur.fetchone())["value"] == cost_before
+                await cur.execute("select count(*) as count from cloud_off_process_cost")
+                assert (await cur.fetchone())["count"] == 2
+        current = await asyncio.to_thread(_read, dsn, view_key="cost_code")
+        assert current["projection_revision"] != old["projection_revision"]
+        values = next(row["values"] for row in current["rows"] if row["values"].get("off_process_id") == cost_id)
+        annotation = values["ledger_comparison"]
+        assert annotation["status"] == expected
+        assert annotation["line_refs"][0]["row_number"] == 8
+        if expected == "other_project":
+            assert annotation["project_names"] == ["Foreign project"]
+        else:
+            assert annotation["reason"] == "existing_cost_requires_review"
+        for view in ("supplier", "fee_category", "payment"):
+            assert (await asyncio.to_thread(_read, dsn, view_key=view))["projection_revision"] == current["projection_revision"]
+        old = current
     await repository._pool.close()
 
 

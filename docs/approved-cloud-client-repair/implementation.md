@@ -28,6 +28,28 @@ The primary checkout and its untracked files remain untouched.
 
 ### Ledger comparison publication after reimport
 
+Saved comparisons now also refresh inside the existing background project
+publication after a relevant Flow/recipient/inclusion/ledger/cost generation
+changes. One bounded organization Flow read serves the saved ledgers, and a
+small derived generation marker skips that work for unchanged inputs and
+unrelated profile/preferences edits. Ramp candidates are indexed by exact
+amount before name ranking. Comparison writes and all affected project heads
+share the existing transaction and input-generation fence; this does not alter
+saved ledger lines/revision, user costs, payment children or inclusion flags.
+
+Migration 049 adds only the derived marker; project publication schema v2
+requests a background refresh for older heads. It has been applied only in
+isolated PostgreSQL fixtures. Three focused publication tests passed (16.88 s),
+including source amounts 50 → 55 → 45 refreshing mismatch/match without another
+ledger import, exact ledger-input preservation and skipping comparison after a
+profile-only edit. A separate real PostgreSQL case passed (8.04 s): a job scoped
+to another project also republishes this project's changed ledger annotation;
+when the flow later belongs here, an existing off-process cost is retained and
+explicitly marked for review, without creating or silently removing costs.
+All four sibling views converge on the same published revision. The focused
+domain cases and changed-file Ruff passed; native entry and independent-client
+SSE convergence remain open.
+
 Real publication exposed two missing terminals: a ledger import that changed
 only comparisons queued no project publication, and PostgreSQL Decimal amounts
 inside comparison annotations could not be serialized into the stored view.
@@ -45,8 +67,9 @@ revision. A failure after view construction rolls back all heads, the original
 Flow generation/amounts and unrelated manual cost remain unchanged, and exact
 reimport queues nothing (7.61 s). The retained recipient/inclusion/partial-import
 and refund/manual-deletion PostgreSQL checks passed; the subject off-process
-source-deletion/runtime test also passed. Refreshing annotations after later
-manual/source edits remains the next separate integration boundary.
+source-deletion/runtime test also passed. Background source-generation freshness
+is covered above; the complete manual-edit-to-worker-to-client path remains an
+integration boundary.
 
 Checkpoint review reproduced the recovery boundary after a publication becomes
 dead/cancelled. The shared view manifest now binds its actual comparison hash;

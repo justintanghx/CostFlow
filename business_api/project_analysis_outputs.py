@@ -11,7 +11,7 @@ from threading import Event
 from .change_events import canonical_content_hash
 from .read_models import InvalidReadModelCursor, ReadModelUnavailable
 
-SCHEMA_VERSION = "project_analysis.v1"
+SCHEMA_VERSION = "project_analysis.v2"
 PROJECT_ANALYSIS_VIEWS = frozenset({"cost_code", "fee_category", "supplier", "payment"})
 PAYMENT_VARIANTS = ("month", "week", "half_month", "quarter")
 
@@ -172,10 +172,16 @@ async def rebuild_project_analysis(cur, job):
             raise ReadModelUnavailable("analysis publication lost its persisted project scope")
         projects = list(_project_ids(persisted))
     scoped_empty = source_record_scope(job) is not None and not projects
+    from .ledger_comparison_refresh import refresh_ledger_comparisons
+
+    # A foreign-project flow change can alter another project's saved ledger
+    # annotations without changing that project's cost totals.
+    ledger_projects = await refresh_ledger_comparisons(cur, job, input_generation=before)
     await cur.execute("select project_id from cloud_project_master where org_id='local' and coalesce(is_deleted,0)=0 "
                       "and (%s or project_id=any(%s::text[])) order by project_id",
                       (not projects and not scoped_empty, projects))
     active = [str(row["project_id"]) for row in await cur.fetchall()]
+    active = sorted(set(active) | ledger_projects)
     for project_id in active:
         await publish_project_analysis(cur, org_id="local", project_id=project_id, revision=result.output_revision)
     # Removed projects must not retain a readable current head.

@@ -47,6 +47,28 @@ async def comparison_published_or_pending(cur, *, org_id, project_id, content_ha
     return await cur.fetchone() is not None
 
 
+async def store_comparisons(cur, *, org_id, project_id, revision, rows):
+    from psycopg.types.json import Jsonb
+
+    await cur.execute("update business_financial_ledger_comparisons set is_deleted=1 "
+                      "where org_id=%s and project_id=%s and is_deleted=0", (org_id, project_id))
+    for row in rows:
+        await cur.execute(
+            """insert into business_financial_ledger_comparisons(
+            org_id,project_id,row_kind,row_id,ledger_revision,status,ledger_amount,flow_amount,
+            line_refs,project_names,reason,is_deleted)
+            values(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,0)
+            on conflict(org_id,project_id,row_kind,row_id) do update set
+              ledger_revision=excluded.ledger_revision,status=excluded.status,
+              ledger_amount=excluded.ledger_amount,flow_amount=excluded.flow_amount,
+              line_refs=excluded.line_refs,project_names=excluded.project_names,
+              reason=excluded.reason,is_deleted=0""",
+            (org_id, project_id, row["row_kind"], row["row_id"], revision, row["status"],
+             row["ledger_amount"], row["flow_amount"], Jsonb(row["line_refs"]),
+             Jsonb(row["project_names"]), row["reason"]),
+        )
+
+
 def load_ledger_details(fetchall, *, org_id, project_ids, limit):
     comparisons = fetchall(
         """select row_kind,row_id,status,ledger_amount,flow_amount,line_refs,project_names,reason

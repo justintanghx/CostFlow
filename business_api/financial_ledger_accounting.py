@@ -723,10 +723,6 @@ async def apply_financial_ledger_mutation(cur, body, user):
                 "where org_id=%s and project_id=%s and line_id=%s",
                 (warning["reason"], user.org_id, project_id, warning["line_id"]),
             )
-    await cur.execute(
-        """update business_financial_ledger_comparisons set is_deleted=1
-        where org_id=%s and project_id=%s and is_deleted=0""", (user.org_id, project_id),
-    )
     revision = public["revision"] + 1
     comparison_inputs = []
     for result in results:
@@ -745,25 +741,13 @@ async def apply_financial_ledger_mutation(cur, body, user):
             comparison_inputs.append({"row_kind": kind, "row_id": row_id, "status": result.status,
                 "ledger_amount": result.ledger_amount, "flow_amount": result.flow_amount,
                 "line_refs": line_refs, "project_names": list(result.project_names), "reason": result.reason})
-            await cur.execute(
-                """insert into business_financial_ledger_comparisons(
-                org_id,project_id,row_kind,row_id,ledger_revision,status,ledger_amount,flow_amount,
-                line_refs,project_names,reason,is_deleted)
-                values(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,0)
-                on conflict(org_id,project_id,row_kind,row_id) do update set
-                  ledger_revision=excluded.ledger_revision,status=excluded.status,
-                  ledger_amount=excluded.ledger_amount,flow_amount=excluded.flow_amount,
-                  line_refs=excluded.line_refs,project_names=excluded.project_names,
-                  reason=excluded.reason,is_deleted=0""",
-                (user.org_id, project_id, kind, row_id, revision, result.status,
-                 result.ledger_amount, result.flow_amount, Jsonb(line_refs),
-                 Jsonb(list(result.project_names)), result.reason),
-            )
+    from .ledger_projection import comparison_content_hash, store_comparisons
+
+    await store_comparisons(cur, org_id=user.org_id, project_id=project_id, revision=revision, rows=comparison_inputs)
     import_context = {key: body.payload.get(key) for key in
                       ("file_name", "file_sha256", "mappings", "mode", "decisions", "prior_links")}
     import_context.update({"financial_changed": financial_changed, "warnings": public["warnings"]})
-    from .ledger_projection import comparison_content_hash
-
+    import_context["comparison_candidates_hash"] = ledger_group_content_hash(context["groups"], include_dynamic=False)
     comparison_hash = comparison_content_hash(comparison_inputs)
     previous_context = context["ledger"].get("import_context") or {}
     import_context.update(comparison_hash=comparison_hash,

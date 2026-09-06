@@ -132,8 +132,11 @@ class FlowGroup:
     record_project_ids: tuple[str, ...] = ()
 
 
-def ledger_group_content_hash(groups):
+def ledger_group_content_hash(groups, *, include_dynamic=True):
     values = [asdict(group) for group in sorted(groups, key=lambda group: group.group_id)]
+    if not include_dynamic:
+        for value in values:
+            value.pop("included")
     return hashlib.sha256(json.dumps(
         values, ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=str,
     ).encode()).hexdigest()
@@ -254,9 +257,12 @@ def compare_ledger(lines, groups, *, project_id, complete, aliases=None, decisio
     decisions = decisions or {}
     by_id = {group.group_id: group for group in groups}
     by_no = defaultdict(list)
+    ramp_by_amount = defaultdict(list)
     for group in groups:
         if group.flow_no:
             by_no[group.flow_no].append(group)
+        if group.source_key == "ramp":
+            ramp_by_amount[group.amount].append(group)
     batches = defaultdict(list)
     for line in lines:
         key = ("ramp", line.line_id) if line.is_ramp else (
@@ -288,7 +294,7 @@ def compare_ledger(lines, groups, *, project_id, complete, aliases=None, decisio
                 else:
                     results.append(_compare_group(members, group, project_id))
                 continue
-            candidates = [group for group in groups if group.source_key == "ramp" and group.amount == amount]
+            candidates = ramp_by_amount.get(amount, [])
             exact = [group for group in candidates
                      if normalize_payee(first.payee) and recipient_key(first.payee, first.vendor_id, aliases)
                      == recipient_key(group.payee, group.vendor_id, aliases)]
@@ -357,6 +363,9 @@ def persisted_comparison_display(data, *, language="zh"):
     references = [f"{ref.get('sheet', '')} / {ref.get('row_number', '')}"
                   for ref in data.get("line_refs") or ()]
     tooltip = text
+    if data.get("reason") == "existing_cost_requires_review":
+        tooltip += ("\nAn existing off-process cost overlaps this flow; review the cost before accounting again."
+                    if language == "en" else "\n已有无流程成本与该流程重合，请先核对该成本，再进行成本核算。")
     if references:
         tooltip += "\n" + ("Ledger rows: " if language == "en" else "流水行：") + "; ".join(references)
     if item.difference is not None:
