@@ -66,3 +66,44 @@ async def retain_split_source_identity(cur, rows, *, org_id):
         raise MutationRejected(409, "split_source_identity_unavailable", "split source identity is missing or ambiguous; refresh before editing")
     await cur.execute("update split_rows set record_key=%s where org_id=%s and row_id=any(%s::text[]) and record_key=''",
                       (next(iter(keys)), org_id, missing))
+
+
+async def advance_split_structure(cur, record_id, *, org_id):
+    """Record-local ABA token; only successful structural writes advance it."""
+    await cur.execute("""insert into business_revisions(entity_key,revision) values(%s,1)
+        on conflict(entity_key) do update set revision=business_revisions.revision+1,updated_at=now()""",
+        (f"split_structure:{org_id}:{record_id}",))
+
+
+async def split_history_relations(cur, row_id, *, org_id, lock=False):
+    """Guard active topology and durable sources without reading audit history."""
+    await cur.execute("select record_id from split_rows where org_id=%s and row_id=%s", (org_id, row_id))
+    root = await cur.fetchone()
+    persisted = root is not None
+    if not persisted:
+        await cur.execute("select distinct record_id from business_flow_projection_leaf_rows where org_id=%s and row_id=%s",
+                          (org_id, row_id))
+        roots = await cur.fetchall()
+        if len(roots) != 1:
+            raise MutationRejected(409, "split_structure_conflict", "split record identity is missing or ambiguous")
+        root = roots[0]
+    record_id = root["record_id"]
+    table = "split_rows" if persisted else "business_flow_projection_leaf_rows"
+    active = "and coalesce(is_deleted,0)=0" if persisted else ""
+    await cur.execute(f"""select row_id,parent_row_id,level,sort_order from {table}
+        where org_id=%s and record_id=%s {active} limit %s""", (org_id, record_id, MAX_SPLIT_SUBTREE_ROWS + 1))
+    topology = [dict(row) for row in await cur.fetchall()]
+    if len(topology) > MAX_SPLIT_SUBTREE_ROWS:
+        raise MutationRejected(409, "split_structure_capacity", "split record exceeds the 1000-row editing limit")
+    await cur.execute("select revision from business_revisions where entity_key=%s", (f"split_structure:{org_id}:{record_id}",))
+    token = await cur.fetchone()
+    result = [{"split_structure": {"record_id": record_id, "revision": token["revision"] if token else 0,
+                                   "topology": sorted(topology, key=lambda row: row["row_id"])}}]
+    await cur.execute("""select source.source_key,source.record_key,source.revision,source.is_deleted,source.payee
+        from source_transactions source where source.org_id=%s and source.record_key in (
+          select record_key from split_rows where org_id=%s and record_id=%s and record_key<>''
+          union select record_key from business_flow_projection_leaf_rows where org_id=%s and record_id=%s)
+        order by source.source_key,source.record_key""" + (" for share" if lock else ""),
+        (org_id, org_id, record_id, org_id, record_id))
+    result.extend(dict(row) for row in await cur.fetchall())
+    return result

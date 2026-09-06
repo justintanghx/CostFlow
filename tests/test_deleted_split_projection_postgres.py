@@ -158,6 +158,12 @@ async def _deleted_tree(dsn, source_filter, *, moved_child=False, first_delete="
                 assert jobs and all(set(job["project_ids"]) == {"P1", "P2"} for job in jobs)
                 assert all(job["request_scope"]["source_records"] == [{"source_key": source["source_key"], "record_key": source["record_key"]}] for job in jobs)
                 assert await rebuild_flow_leaf_projection(cur, source_key=source_filter, output_revision=2) == 0
+                from business_api.split_structure import split_history_relations
+
+                relations = await split_history_relations(cur, parent["row_id"], org_id="local")
+                assert relations[0]["split_structure"]["topology"] == []
+                assert relations[0]["split_structure"]["revision"] > 0
+                assert relations[1]["record_key"] == source["record_key"]
         # Source identity and project fan-out must survive removal of the
         # disposable published rows, so explicit restoration queues this record.
         restored = await mutate(parent, "restore")

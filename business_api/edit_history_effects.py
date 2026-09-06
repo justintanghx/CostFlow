@@ -210,27 +210,14 @@ async def read_effects(cur, body, user, *, lock=False, before_forward=False):
             )
             related = _json_value([dict(item) for item in await cur.fetchall()])
         if target["table"] == "split_rows":
-            await cur.execute(
-                """select sibling.row_id,sibling.parent_row_id,sibling.level,sibling.sort_order,sibling.is_deleted
-                from split_rows sibling where sibling.org_id=%s and sibling.record_id in(
-                  select record_id from split_rows where org_id=%s and row_id=%s)
-                order by sibling.row_id""", (user.org_id, user.org_id, body.entity_id),
-            )
-            topology = [dict(item) for item in await cur.fetchall()]
-            await cur.execute(
-                """select audit_id from business_mutations where entity_type='split_row'
-                and entity_id=any(%s::text[]) and (operation in('insert','delete','restore')
-                  or operation='update' and coalesce(field_key,'')='')
-                order by created_at desc,audit_id desc limit 1""",
-                ([item["row_id"] for item in topology],),
-            )
-            topology_edit = dict(await cur.fetchone() or {})
-            related.append(_json_value({"topology": topology, "last_structure_edit": topology_edit.get("audit_id")}))
-        if target["table"] in {"cell_state", "split_rows"}:
+            from .split_structure import split_history_relations
+
+            related = _json_value(await split_history_relations(cur, target["keys"]["row_id"], org_id=user.org_id, lock=lock))
+        if target["table"] == "cell_state":
             # Source revisions protect same-value changes and record identity
             # replacement without binding history to disposable projections.
-            identity_clause = ("leaf.row_id=%s" if target["table"] == "split_rows" else "leaf.record_id=%s")
-            identity = target["keys"].get("row_id", target["keys"].get("record_id"))
+            identity_clause = "leaf.record_id=%s"
+            identity = target["keys"]["record_id"]
             await cur.execute(
                 """select source.source_key,source.record_key,source.revision,source.is_deleted,source.payee
                 from source_transactions source where source.org_id=%s and exists(

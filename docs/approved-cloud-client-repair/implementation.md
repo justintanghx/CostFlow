@@ -26,6 +26,23 @@ The primary checkout and its untracked files remain untouched.
 - [ ] F: focused real integration terminals, documentation regeneration once,
   retained final candidate gate, review, commit/push and release handoff.
 
+### Record-local structure history guard
+
+Successful insert/delete/restore/full structural writes advance a record-local
+revision in the existing revision authority. Split field history now guards
+that token, bounded active topology and durable source identity, instead of
+scanning the mutation audit for the latest structural edit. A retained row
+cannot be reassigned to a different source record. Source guards remain present
+after whole-tree deletion removes every published row.
+
+Three retained automatic-mode field history cases and legacy whole-tree source
+guard/restoration passed. A new real PostgreSQL ABA case passed (6.87 s): Bob
+adds then deletes a sibling, leaving Alice's row and the active topology exactly
+unchanged; Alice's old undo still conflicts without changing her row or history.
+Its first attempt needed a missing initial edit added to the test fixture.
+Structural inverses and continuity across the owner's structural actions remain
+open; this checkpoint establishes their guard only.
+
 ### First automatic deletion and structural scope
 
 Follow-up review tightened three boundaries. Current published project

@@ -2090,6 +2090,8 @@ async def _materialize_automatic_projection_tree(
 async def apply_split_row_mutation(
     cur: Any, body: MutationDryRunRequest, user: UserContext
 ) -> None:
+    from .split_structure import advance_split_structure
+
     row_id = str(body.entity_id or "").strip()
     if not row_id or str(body.payload.get("row_id") or row_id).strip() != row_id:
         raise MutationRejected(400, "invalid_entity_id", "split row_id is not canonical")
@@ -2141,6 +2143,7 @@ async def apply_split_row_mutation(
             (ORG_ID, [row["row_id"] for row in rows]),
         )
         await publish_split_child_revisions(cur, await cur.fetchall(), root_id=row_id)
+        await advance_split_structure(cur, existing["record_id"], org_id=user.org_id)
         return
     if body.operation == "insert" and existing and not bool(existing.get("is_deleted", 0)):
         raise MutationRejected(409, "entity_exists", "split row already exists")
@@ -2155,6 +2158,7 @@ async def apply_split_row_mutation(
             where org_id=%s and row_id=%s""",
             (ORG_ID, row_id),
         )
+        await advance_split_structure(cur, existing["record_id"], org_id=user.org_id)
         return
     if field_key and "new_value" in body.payload:
         if not existing or bool(existing.get("is_deleted", 0)):
@@ -2196,6 +2200,8 @@ async def apply_split_row_mutation(
     required = ("record_id", "level", "sort_order")
     if any(key not in body.payload for key in required):
         raise MutationRejected(400, "split_payload_required", "split row payload is incomplete")
+    if existing and int(body.payload["record_id"]) != int(existing["record_id"]):
+        raise MutationRejected(400, "split_record_identity_immutable", "a split row cannot move to a different source record")
     await cur.execute(
         """insert into split_rows(
             row_id,record_id,parent_row_id,level,sort_order,project_name,cost_code,
@@ -2239,6 +2245,7 @@ async def apply_split_row_mutation(
             ORG_ID,
         ),
     )
+    await advance_split_structure(cur, int(body.payload["record_id"]), org_id=user.org_id)
 
 
 async def apply_contract_ledger_mutation(
