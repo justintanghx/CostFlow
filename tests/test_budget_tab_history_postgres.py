@@ -78,3 +78,92 @@ async def _tab_conflict(dsn, change):
     assert await _state(repository, "cloud_project_budget_tabs") == tabs
     assert await _state(repository, "cloud_project_budget_versions") == versions
     await repository._pool.close()
+
+
+def test_real_multi_sheet_import_waits_for_opposite_tab_history(postgres_dsn, monkeypatch):
+    _run_async(_file_import_history(postgres_dsn, monkeypatch))
+
+
+async def _file_import_history(dsn, monkeypatch):
+    import asyncio
+    import io
+
+    from business_api import file_imports, financial_ledger_accounting
+    from business_api.impact import ImpactGraph
+    from tests.test_file_import_goldens import _workbook_bytes
+
+    repository = PostgresBusinessRepository(dsn)
+    alice = UserContext(user_id="alice", role="super_admin", project_ids=["project-1", "project-2"])
+    fixture = alice.model_copy(update={"user_id": "fixture"})
+    async with repository._pool.connection() as conn:
+        async with conn.cursor() as cur:
+            await cur.execute("update cloud_project_master set project_name='Project One' where project_id='project-1'")
+            await cur.execute("insert into cloud_project_master(org_id,project_id,project_name) values('local','project-2','Project Two')")
+    for project in ("project-1", "project-2"):
+        await _commit(repository, fixture, "project_budget_version", project, payload={"version": _sample_version()})
+        await _commit(repository, alice, "project_budget_version", project, operation="soft_delete", revision=1)
+    history = await repository.edit_history(user=alice)
+    source = _workbook_bytes({"Project One": [["Cost Code", "Budget"], ["04-42-0010", 100]],
+                              "Project Two": [["Cost Code", "Budget"], ["04-42-0010", 200]]})
+    parsed = file_imports.parse_import_file(import_type="project_budget", filename="two-projects.xlsx", stream=io.BytesIO(source))
+    assert [row["project_hint"] for row in parsed.rows] == ["Project One", "Project Two"]
+    locked, started, release = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    pids = {}
+    original_lock = financial_ledger_accounting.lock_accounting_mutation_scopes
+    original_resolve = file_imports._resolve_project_id
+
+    async def pause_history(cur, bodies, user, **kwargs):
+        await cur.execute("select pg_backend_pid() as pid")
+        pids["history"] = (await cur.fetchone())["pid"]
+        result = await original_lock(cur, bodies, user, **kwargs)
+        if not locked.is_set():
+            locked.set()
+            await release.wait()
+        return result
+
+    async def observe_import(cur, value):
+        await cur.execute("select pg_backend_pid() as pid")
+        pids["import"] = (await cur.fetchone())["pid"]
+        started.set()
+        return await original_resolve(cur, value)
+
+    monkeypatch.setattr(financial_ledger_accounting, "lock_accounting_mutation_scopes", pause_history)
+    monkeypatch.setattr(file_imports, "_resolve_project_id", observe_import)
+    undo = asyncio.create_task(_move(repository, alice, direction="undo", target=history["undo"][-1]["action_id"],
+                                      revision=history["revision"]))
+    importing = None
+    try:
+        async with asyncio.timeout(8):
+            await locked.wait()
+            importing = asyncio.create_task(file_imports.apply_business_file_import(repository, parsed,
+                user=alice.model_copy(update={"user_id": "bob"}), impact=ImpactGraph().resolve("upsert", "project_budget_version"),
+                operation_id="real-budget-import", diagnostics_id="test"))
+            await started.wait()
+            async with repository._pool.connection() as observer:
+                async with observer.cursor() as cur:
+                    while True:
+                        await cur.execute("select pg_blocking_pids(%s) as blockers", (pids["import"],))
+                        if pids["history"] in (await cur.fetchone())["blockers"]:
+                            break
+                        await asyncio.sleep(0.01)
+            release.set()
+            await undo
+            result = await importing
+            assert result["ok"] and result["rows_imported"] == 2
+    finally:
+        release.set()
+        tasks = [task for task in (undo, importing) if task is not None]
+        for task in tasks:
+            if not task.done():
+                task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+    tabs = await _state(repository, "cloud_project_budget_tabs")
+    versions = await _state(repository, "cloud_project_budget_versions")
+    assert len(versions) == 4 and sum(row["is_current"] for row in versions) == 2
+    assert all(not row["is_deleted"] for row in tabs)
+    assert {row["budget_amount"] for row in versions if row["is_current"]} == {100, 200}
+    history = await repository.edit_history(user=alice)
+    with pytest.raises(MutationRejected, match="changed after your edit"):
+        await _move(repository, alice, direction="redo", target=history["redo"][-1]["action_id"], revision=history["revision"])
+    assert await _state(repository, "cloud_project_budget_versions") == versions
+    await repository._pool.close()

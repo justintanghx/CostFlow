@@ -79,9 +79,19 @@ revision locks; a move includes both projects in the shared sorted prelock.
 
 Three PostgreSQL cases passed (13.60 s): repeated single/cumulative tab history,
 unchanged complete workbook versions, no snapshots in personal history, and
-refusal after another user's current-budget edit or import. The retained
+refusal after another user's current-budget edit or typed import. The retained
 budget/custom typed-mutation roundtrip passed (7.07 s). Current-version
 selection, sheet content deltas and other structural operations remain open.
+
+Review found the separate file-import entry still wrote sheets in input order
+without project prelocks. It now resolves all sheet hints first, locks their
+projects in the shared sorted order, and rechecks each name-to-ID match before
+writing any version. Sheet ordering within one project is preserved. The actual
+XLSX parser and file-import transaction passed against a concurrent opposite
+two-tab history move: PostgreSQL confirms the importer waits, then both finish;
+four versions remain, exactly two current, imported amounts 100/200 persist,
+and old redo refuses to overwrite them. That PostgreSQL case and the retained
+import revision test passed together (7.56 s).
 
 ### Persisted desktop project snapshots
 

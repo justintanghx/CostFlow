@@ -1439,6 +1439,18 @@ async def _apply_project_budget(cur: Any, rows: list[dict[str, Any]], *, user: U
     from costflow.cost_code import CostCodeEntry, CostCodeIndex
     from costflow.services.project_budget_workbook import build_version_payload
 
+    # File imports are a separate write entry from typed edits. Resolve every
+    # sheet before writing, lock projects in the same order as edit/history,
+    # then reject a renamed/deleted/rebound hint instead of writing stale scope.
+    project_ids = [await _resolve_project_id(cur, row.get("project_hint")) for row in rows]
+    await cur.execute('select project_id from cloud_project_master where org_id=%s '
+                      'and project_id=any(%s::text[]) order by project_id collate "C" for update',
+                      (ORG_ID, sorted(set(project_ids))))
+    await cur.fetchall()
+    for row, project_id in zip(rows, project_ids, strict=True):
+        if await _resolve_project_id(cur, row.get("project_hint")) != project_id:
+            raise ValueError("project_scope_changed")
+
     await cur.execute(
         """
         select code, description, desc_zh, scope_en, scope_zh, level, sort_index
@@ -1463,8 +1475,7 @@ async def _apply_project_budget(cur: Any, rows: list[dict[str, Any]], *, user: U
     index = CostCodeIndex(entries)
     count = 0
     now = _now()
-    for row in rows:
-        project_id = await _resolve_project_id(cur, row.get("project_hint"))
+    for row, project_id in zip(rows, project_ids, strict=True):
         if not project_id:
             continue
         version = build_version_payload(
