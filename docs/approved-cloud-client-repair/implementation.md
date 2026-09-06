@@ -28,6 +28,15 @@ The primary checkout and its untracked files remain untouched.
 
 ### Deleted split inputs remain authoritative during rebuilds
 
+Follow-up review found and repaired two boundaries: deletion closure now uses
+retained manual parentage before automatic parentage, preserving a child moved
+out of a subsequently deleted parent; global loading filters current source
+keys/legacy record IDs in SQL before fetching split history. Unrelated inactive
+tombstones and their raw payloads are not fetched. Four focused checks passed
+in 10.61 s; the moved-child PostgreSQL test first rejected its test-only Decimal
+payload before reaching the mutation, then passed after using a JSON-compatible
+amount (6.82 s). This is not production memory or structural-history acceptance.
+
 Inspection for structural history found that the projection loader omitted
 deleted split inputs, allowing automatic recognition to recreate removed rows.
 Both scoped and global loaders now retain tombstones through the packed worker

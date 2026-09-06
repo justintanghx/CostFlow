@@ -1630,8 +1630,9 @@ async def _manual_rows(
               is_user_modified,is_deleted,raw_json
             from split_rows selected
             where selected.org_id=%s
+              and (record_key=any(%s) or record_id=any(%s))
             order by record_id,sort_order,row_id""",
-            (ORG_ID,),
+            (ORG_ID, record_keys, record_ids),
         )
         active_rows = [dict(row) for row in await cur.fetchall()]
         record_key_scope = set(record_keys)
@@ -2292,10 +2293,14 @@ def _merge_manual_projection_rows(
     recognition on the unchanged automatic siblings in the same record.
     """
     # An explicitly removed automatic row must not return during recognition
-    # refresh. Descendants newly produced beneath a deleted parent stay hidden.
+    # refresh. Use retained manual parentage before finding descendants: a row
+    # moved out of the deleted subtree must survive. Automatic parentage fills
+    # in new source rows, including new descendants of a deleted node.
     blocked = set(deleted_row_ids)
     children = {}
-    for row in automatic_rows:
+    topology = {row.row_id: row for row in automatic_rows}
+    topology.update((row.row_id, row) for row in manual_rows)
+    for row in topology.values():
         children.setdefault(row.parent_row_id, []).append(row.row_id)
     pending = list(blocked)
     while pending:

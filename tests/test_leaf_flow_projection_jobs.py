@@ -1545,6 +1545,17 @@ def test_deleted_parent_suppresses_new_automatic_descendants():
     assert _merge_manual_projection_rows([*automatic, added], [], deleted_row_ids={parent.row_id}) == []
 
 
+def test_deleted_parent_preserves_child_moved_to_manual_parent():
+    automatic = _oracle_rows(_source_row())
+    parent = next(row for row in automatic if row.parent_row_id is None)
+    child = next(row for row in automatic if row.parent_row_id == parent.row_id)
+    new_parent = replace(parent, row_id="manual-parent", is_user_modified=True)
+    moved = replace(child, parent_row_id=new_parent.row_id, is_user_modified=True)
+    merged = _merge_manual_projection_rows(automatic, [new_parent, moved], deleted_row_ids={parent.row_id})
+    assert {row.row_id for row in merged} == {new_parent.row_id, moved.row_id}
+    assert next(row for row in merged if row.row_id == moved.row_id) == moved
+
+
 @pytest.mark.parametrize("source_key", ["payment_lark", "ramp"])
 def test_level_zero_manual_leaf_survives_fresh_projection_baseline(
     source_key: str,
@@ -1651,7 +1662,7 @@ def test_manual_tree_groups_row_specific_keys_under_the_canonical_source() -> No
     assert "manual-leaf-b" not in by_key
 
 
-def test_full_scope_manual_query_avoids_large_any_arrays_and_keeps_linked_siblings() -> None:
+def test_full_scope_manual_query_scopes_history_and_keeps_linked_siblings() -> None:
     source = _source_row()
     record_id = record_id_for_key(source["record_key"])
     rows = [
@@ -1690,8 +1701,8 @@ def test_full_scope_manual_query_avoids_large_any_arrays_and_keeps_linked_siblin
     assert record_id_for_key("unrelated") not in by_record_id
     assert len(cursor.calls) == 1
     sql, params = cursor.calls[0]
-    assert "any(" not in sql.lower()
-    assert len(params) == 1
+    assert "record_key=any(%s) or record_id=any(%s)" in sql.lower()
+    assert params == ("local", [source["record_key"]], [record_id])
 
 
 def test_flow_projection_bounds_leaf_insert_batches() -> None:
