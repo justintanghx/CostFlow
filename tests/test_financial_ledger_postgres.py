@@ -32,6 +32,82 @@ def test_ledger_atomic_cost_refund_replay_and_manual_delete_preservation(postgre
     _run_async(_accounting_roundtrip(postgres_dsn))
 
 
+def test_large_ledger_http_accounting_retains_auth_retry_and_atomic_capacity(postgres_dsn, monkeypatch):
+    _run_async(_large_http_accounting(postgres_dsn, monkeypatch))
+
+
+async def _large_http_accounting(dsn, monkeypatch):
+    import httpx
+
+    from business_api.app import create_app
+    from business_api.auth import AuthError
+    from costflow.services import financial_ledger_limits as limits
+    from tests.test_business_api_contracts import FakeSessionChecker, _settings
+
+    user = UserContext(user_id="ledger-http", role="super_admin", project_ids=["project-1"])
+
+    class Auth:
+        async def user_from_bearer(self, token):
+            if token != "ledger-http":
+                raise AuthError("invalid")
+            return user
+
+    repository = PostgresBusinessRepository(dsn)
+    async with repository._pool.connection() as conn:
+        async with conn.cursor() as cur:
+            await cur.execute("""insert into source_transactions(source_key,record_key,request_no,payee,amount,flow_type,status)
+                values('speed_lark','large-ledger','001','Recipient','250','Speed Lark','Approved')""")
+            await cur.execute("""insert into business_flow_projection_leaf_rows(org_id,source_key,record_key,record_id,row_id,
+                level,sort_order,is_leaf,recognized_project_id,recognized_project_name,split_amount,output_revision)
+                values('local','speed_lark','large-ledger',901,'large-ledger',0,0,true,'project-1','Project 1',250,1)""")
+    checker = FakeSessionChecker()
+    app = create_app(_settings(), auth_backend=Auth(), repository=repository, session_checker=checker)
+    lines = [asdict(PaymentLine(uuid.uuid4().hex, "Payments", i + 1, "-1", flow_no="001", payee="Recipient",
+                               other2="detail" * 900)) for i in range(250)]
+    request = {"project_id": "project-1", "rule_version": RULE_VERSION, "mode": "complete", "lines": lines}
+    assert len(limits.encode_ledger_request(request)) > 1024 * 1024
+    headers = {"Authorization": "Bearer ledger-http", "X-CostFlow-Actor-Session-Id": "session",
+               "X-CostFlow-Client-Version": "2.2.6", "Idempotency-Key": "large-ledger-commit"}
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        assert (await client.post("/financial-ledgers/preview", headers={key: value for key, value in headers.items()
+                                                                     if key != "Authorization"}, json=request)).status_code == 401
+        preview = await client.post("/financial-ledgers/preview", headers=headers, json=request)
+        assert preview.status_code == 200, preview.text
+        preview = preview.json()
+        assert not preview["blocked"]
+        async with repository._pool.connection() as conn:
+            async with conn.cursor() as cur:
+                await cur.execute("select count(*) as count from business_financial_ledgers")
+                assert (await cur.fetchone())["count"] == 0  # Preview/closing without commit creates no accounting.
+        command = {"operation": "upsert", "entity_type": "financial_ledger", "entity_id": "project-1",
+                   "base_revision": preview["revision"], "client_mutation_id": headers["Idempotency-Key"],
+                   "payload": {**preview["request"], "preview_hash": preview["preview_hash"]}}
+        assert (await client.post("/mutations", headers=headers, json=command)).status_code == 413
+        assert (await client.post("/financial-ledgers/commit", headers=headers,
+                                  json={**command, "entity_type": "project_profile"})).status_code == 400
+        missing_session = {key: value for key, value in headers.items() if key != "X-CostFlow-Actor-Session-Id"}
+        assert (await client.post("/financial-ledgers/commit", headers=missing_session, json=command)).status_code == 400
+        result = await client.post("/financial-ledgers/commit", headers=headers, json=command)
+        assert result.status_code == 200, result.text
+        replay = await client.post("/financial-ledgers/commit", headers=headers, json=command)
+        assert replay.status_code == 200 and replay.json() == result.json()
+        async with repository._pool.connection() as conn:
+            async with conn.cursor() as cur:
+                await cur.execute("select count(*) as count from business_mutations")
+                assert (await cur.fetchone())["count"] == 1
+                await cur.execute("select count(*) as count from cloud_off_process_cost")
+                assert (await cur.fetchone())["count"] == 0  # All 250 payments match one flow, no duplicate costs.
+                await cur.execute("select revision,jsonb_array_length(ledger_lines) as count from business_financial_ledgers")
+                assert dict(await cur.fetchone()) == {"revision": 1, "count": 250}
+        monkeypatch.setattr(limits, "MAX_LEDGER_ROWS", 250)
+        over = {**request, "mode": "partial", "lines": [asdict(PaymentLine(uuid.uuid4().hex, "New", 1, "-1", payee="New"))]}
+        overflow = await client.post("/financial-ledgers/preview", headers=headers, json=over)
+        assert overflow.status_code == 400 and overflow.json()["code"] == "ledger_capacity_exceeded"
+        checker.revoked = True
+        assert (await client.post("/financial-ledgers/commit", headers=headers, json=command)).status_code == 401
+    await repository._pool.close()
+
+
 def test_ledger_matches_recipients_enables_excluded_and_partial_keeps_old_lines(postgres_dsn):
     _run_async(_flow_accounting(postgres_dsn))
 

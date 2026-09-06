@@ -237,6 +237,7 @@ class FinancialLedgerMixin:
         if getattr(error, "code", "") in {
             "ledger_preview_stale", "ledger_version_stale", "ledger_requires_review",
             "ledger_rules_changed", "revision_conflict", "invalid_mutation_request",
+            "ledger_capacity_exceeded", "request_body_too_large",
         }:
             store = self._v2_financial_ledger_store()
             draft = store.load(org_id=identity[0], user_id=identity[1], project_id=identity[2]) or {}
@@ -250,7 +251,8 @@ class FinancialLedgerMixin:
         from costflow.services.error_guard import safe_error_message
 
         QMessageBox.warning(self, t("ledger.title"), safe_error_message(
-            "ledger.operation_failed", error, context="financial_ledger",
+            "ledger.capacity" if getattr(error, "code", "") in {"ledger_capacity_exceeded", "request_body_too_large"}
+            else "ledger.operation_failed", error, context="financial_ledger",
         ))
 
     def _v2_account_financial_ledger(self, identity, draft):

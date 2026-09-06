@@ -25,6 +25,7 @@ SETTING_BUSINESS_API_URL = "cloud.business_api_url"
 DEFAULT_BUSINESS_API_URL = "https://api.costflowx.com/business-api"
 WRITE_CONTRACT_PATHS = {
     "/mutations",
+    "/financial-ledgers/commit",
     "/imports/files",
     "/reports/generate-snapshot",
 }
@@ -410,7 +411,8 @@ class BusinessApiClient:
         return self._request("POST", "/mutations/validate", payload=payload)
 
     def commit_mutation(self, payload: dict[str, Any]) -> dict[str, Any]:
-        return self._request("POST", "/mutations", payload=payload)
+        path = "/financial-ledgers/commit" if payload.get("entity_type") == "financial_ledger" else "/mutations"
+        return self._request("POST", path, payload=payload)
 
     def preview_financial_ledger(self, payload: dict[str, Any]) -> dict[str, Any]:
         """First cloud step, after local analysis; verify proposed accounting."""
@@ -627,7 +629,7 @@ class BusinessApiClient:
         ):
             clean_payload.setdefault("actor_session_id", actor_session_id)
             client_mutation_id = str(clean_payload.get("client_mutation_id") or "").strip()
-            if path == "/mutations" and client_mutation_id:
+            if path in {"/mutations", "/financial-ledgers/commit"} and client_mutation_id:
                 clean_payload.setdefault("idempotency_key", client_mutation_id)
                 headers["Idempotency-Key"] = client_mutation_id
             if path == "/reports/generate-snapshot":
@@ -639,7 +641,9 @@ class BusinessApiClient:
                 headers["Idempotency-Key"] = client_snapshot_id
         if auth_required and token:
             headers["Authorization"] = f"Bearer {token}"
-        body = (
+        from .financial_ledger_limits import LEDGER_REQUEST_PATHS, encode_ledger_request
+
+        body = encode_ledger_request(clean_payload) if path in LEDGER_REQUEST_PATHS else (
             json.dumps(clean_payload, ensure_ascii=False).encode("utf-8")
             if clean_payload is not None
             else None

@@ -1132,29 +1132,17 @@ def create_app(
         request.state.operation_id = _request_id(request.headers.get("x-costflow-operation-id"))
         request.state.diagnostics_id = _request_id(request.headers.get("x-costflow-diagnostics-id"))
         is_secure_file_import = request.method == "POST" and request.url.path == "/imports/files"
-        body = b"" if is_secure_file_import else await request.body()
-        if (
-            not is_secure_file_import
-            and settings.max_request_body_bytes
-            and len(body) > settings.max_request_body_bytes
-        ):
+        from .request_limits import bounded_request_body, request_body_limit
+
+        body = b"" if is_secure_file_import else await bounded_request_body(request,
+            request_body_limit(request.method, request.url.path, settings.max_request_body_bytes))
+        if body is None:
             response = _json_error(
                 request,
                 413,
                 code="request_body_too_large",
                 message="request body exceeds configured limit",
             )
-        elif not is_secure_file_import:
-            delivered = False
-
-            async def receive() -> dict[str, Any]:
-                nonlocal delivered
-                if delivered:
-                    return {"type": "http.request", "body": b"", "more_body": False}
-                delivered = True
-                return {"type": "http.request", "body": body, "more_body": False}
-
-            request = Request(request.scope, receive)
         if "response" not in locals() and request.url.path not in VERSION_EXEMPT_PATHS:
             client_version = request.headers.get("x-costflow-client-version", "")
             if not client_version:
@@ -1897,7 +1885,7 @@ def create_app(
         except MutationRejected as exc:
             raise HTTPException(exc.status_code, detail={"code": exc.code, "message": exc.message}) from exc
         except (ValueError, TypeError) as exc:
-            raise HTTPException(400, detail={"code": "invalid_ledger_request", "message": str(exc)}) from exc
+            raise HTTPException(400, detail={"code": getattr(exc, "code", "invalid_ledger_request"), "message": str(exc)}) from exc
 
     @app.get("/edit-history")
     async def read_edit_history(user: UserContext = Depends(_require_user)) -> dict:
@@ -1962,6 +1950,7 @@ def create_app(
             raise HTTPException(400, detail={"code": "invalid_batch_edit",
                                             "message": "a selected edit is invalid; no edits were saved"}) from exc
 
+    @app.post("/financial-ledgers/commit", response_model=MutationCommitResponse)
     @app.post("/mutations", response_model=MutationCommitResponse)
     async def commit_mutation(
         body: MutationDryRunRequest,
@@ -1970,6 +1959,9 @@ def create_app(
         actor_session_id: str = Header(default="", alias="X-CostFlow-Actor-Session-Id"),
         user: UserContext = Depends(_require_user),
     ) -> MutationCommitResponse:
+        if request.url.path == "/financial-ledgers/commit" and (body.entity_type, body.operation) != ("financial_ledger", "upsert"):
+            raise HTTPException(400, detail={"code": "invalid_ledger_request",
+                                            "message": "this endpoint only accepts ledger accounting"})
         _apply_mutation_write_contract(
             body,
             idempotency_key=idempotency_key,
@@ -2011,7 +2003,7 @@ def create_app(
             raise HTTPException(
                 status_code=400,
                 detail={
-                    "code": "invalid_mutation_request",
+                    "code": getattr(exc, "code", "invalid_mutation_request"),
                     "message": str(exc),
                 },
             ) from exc

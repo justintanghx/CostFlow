@@ -91,6 +91,46 @@ def test_comparison_failure_is_visible_and_cannot_submit_a_stale_result(qapp, mo
     dialog.deleteLater()
 
 
+def test_partial_capacity_failure_is_visible_and_preserves_saved_draft(qapp, tmp_path, monkeypatch):
+    from costflow.services import financial_ledger_limits as limits
+
+    monkeypatch.setattr(limits, "MAX_LEDGER_ROWS", 1)
+    draft = _draft()
+    draft["previous_lines"] = [{**draft["lines"][0], "line_id": "prior", "payee": "Another", "flow_no": "old"}]
+    original = deepcopy(draft)
+    warnings = []
+    monkeypatch.setattr(QMessageBox, "warning", lambda _owner, _title, text: warnings.append(text))
+
+    class Window(FinancialLedgerMixin, QWidget):
+        def __init__(self):
+            super().__init__()
+            self._v2_cloud_org_id = "local"
+            self._v2_cloud_account_id = "user"
+            self._v2_cloud_project_id = "p1"
+            self.store = LedgerDraftStore(root=tmp_path)
+
+        def _v2_financial_ledger_store(self):
+            return self.store
+
+    window = Window()
+    identity = window._v2_financial_ledger_identity()
+    for language, expected in (("zh", "流水超过处理容量"), ("en", "Ledger capacity exceeded")):
+        set_language(language)
+        dialog = LedgerAnalysisDialog(draft)
+        assert not dialog.next_button.isEnabled() and not dialog.results
+        assert expected in dialog.summary.text()
+        dialog.close()
+        dialog.deleteLater()
+        pending = {**original, "accounting_command": {"oversized": True}, "accounting_mutation_id": "oversized"}
+        window.store.save(org_id="local", user_id="user", project_id="p1", draft=pending)
+        window._v2_ledger_failed(identity, limits.LedgerCapacityError("request is too large"))
+        assert expected in warnings[-1]
+        assert window.store.load(org_id="local", user_id="user", project_id="p1") == json.loads(json.dumps(original))
+    set_language("zh")
+    assert draft == original
+    window.deleteLater()
+
+
 def test_ledger_toolbar_entry_is_only_one_project_cost_code(main_window):
     main_window._v2_cloud_account_id = "user"
     main_window._v2_cloud_org_id = "local"

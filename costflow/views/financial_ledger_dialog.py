@@ -314,11 +314,11 @@ class LedgerAnalysisDialog(QDialog):
         return {**self.draft, "decisions": dict(self.decisions), "prior_links": dict(self.prior_links)}
 
     def _recalculate(self):
-        merged = merge_ledger_lines(self.lines, self.previous, mode=self.draft["mode"], links=self.prior_links)
-        effective = merged.effective if not merged.unresolved else self.lines
-        effective_decisions = {self.prior_links.get(key, key) if self.prior_links.get(key) != "new" else key: value
-                               for key, value in self.decisions.items()}
         try:
+            merged = merge_ledger_lines(self.lines, self.previous, mode=self.draft["mode"], links=self.prior_links)
+            effective = merged.effective if not merged.unresolved else self.lines
+            effective_decisions = {self.prior_links.get(key, key) if self.prior_links.get(key) != "new" else key: value
+                                   for key, value in self.decisions.items()}
             self.results = compare_ledger(
                 effective, self.groups, project_id=self.draft["project_id"],
                 complete=bool(self.draft.get("complete")) and not merged.unresolved,
@@ -329,7 +329,8 @@ class LedgerAnalysisDialog(QDialog):
             self.left_model.replace_rows([])
             self.right_model.replace_rows([])
             self.next_button.setEnabled(False)
-            self.summary.setText(t("ledger.comparison_failed") + "\n" + str(error))
+            self.summary.setText(t("ledger.capacity") if getattr(error, "code", "") == "ledger_capacity_exceeded"
+                                 else t("ledger.comparison_failed") + "\n" + str(error))
             return
         self.by_line = {line_id: result for result in self.results for line_id in result.line_ids}
         self.by_group = {group_id: result for result in self.results
@@ -444,7 +445,11 @@ class LedgerAnalysisDialog(QDialog):
     def _confirm_unique_prior(self):
         if self._pending_submission():
             return
-        candidates = prior_line_candidates(self.lines, self.previous)
+        try:
+            candidates = prior_line_candidates(self.lines, self.previous)
+        except ValueError as error:
+            QMessageBox.warning(self, t("ledger.title"), t("ledger.comparison_failed") + "\n" + str(error))
+            return
         prior = {line.line_id: line for line in self.previous}
         uses = Counter(candidate for values in candidates.values() for candidate in values)
         for line in self.lines:

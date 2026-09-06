@@ -26,6 +26,7 @@ from costflow.services.financial_ledger import (
     normalize_payee,
 )
 from costflow.services.financial_ledger_import import payment_date
+from costflow.services.financial_ledger_limits import check_ledger_fields, check_ledger_rows
 
 from .financial_authority import p1_effective_in_dynamic_sql
 from .models import MutationDryRunRequest, UserContext
@@ -41,16 +42,16 @@ def _hash(value):
 
 
 def _lines(values):
-    if not isinstance(values, list) or len(values) > 20000:
-        raise ValueError("ledger must contain at most 20000 payment rows")
+    if not isinstance(values, list):
+        raise ValueError("ledger payment rows must be a list")
+    check_ledger_rows(len(values))
     result = []
     for value in values:
         line = PaymentLine(**value)
         uuid.UUID(line.line_id)
         if not 1 <= int(line.row_number) <= 1048576:
             raise ValueError("invalid Excel source row")
-        if any(len(str(value or "")) > 16000 for value in asdict(line).values()):
-            raise ValueError("ledger field is too large")
+        check_ledger_fields(asdict(line))
         if line.issues:
             raise ValueError("resolve invalid source values before accounting")
         _ = line.cost

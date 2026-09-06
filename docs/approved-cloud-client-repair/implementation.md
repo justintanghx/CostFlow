@@ -26,6 +26,35 @@ The primary checkout and its untracked files remain untouched.
 - [ ] F: focused real integration terminals, documentation regeneration once,
   retained final candidate gate, review, commit/push and release handoff.
 
+### Bounded ledger upload and cumulative capacity
+
+Local parsing and server accounting now share a 20,000-payment project limit,
+including retained rows after partial imports. Parsing caps all selected ranges
+together at 200,000 source rows / 64 mappings; empty rows do not count as payments.
+Field-size checks are shared. Ambiguous prior-payment proposals are bounded
+before expanding references; already confirmed replacements need no proposals.
+
+Only POST /financial-ledgers/preview and /financial-ledgers/commit accept the
+dedicated 16 MiB body limit. The commit alias uses the same authenticated typed
+mutation, permission, session, revision and idempotency handler and refuses other
+entity/operation kinds. Normal endpoints retain their configured limit. Bodies
+are bounded while streaming, including absent or false Content-Length; accepted
+bodies populate Starlette's request cache for downstream parsing. Desktop JSON
+encoding stops before the limit and before any transport. Definitive capacity
+failures remove the oversized retry command, retain the draft/costs, and show
+bilingual limits. Local comparison capacity failure disables accounting visibly.
+This route requires coordinated client/server rollout; none has been deployed.
+
+Twenty-nine focused checks passed (4.83 s). Thirty subsequent domain, client,
+normal API and Qt retry checks passed; the new Qt capacity check passed in 1.70 s
+after comparing persisted JSON form rather than Python tuples. Real PostgreSQL
+HTTP accounting above 1 MiB passed, then it and the retained recipient/excluded/
+partial-import terminal passed together (10.96 s). They exercise no-write preview,
+matched flows without duplicate costs, identity/session rejection, exact replay,
+revoked session rejection and cumulative-capacity rejection. Initial HTTP testing
+exposed the consumed-stream/empty-body forwarding issue, fixed via the request
+cache. This checkpoint does not replace full deployment/load/UI acceptance.
+
 ### Parent-bound split creation
 
 Creation now participates in personal history with a readable added-row label.

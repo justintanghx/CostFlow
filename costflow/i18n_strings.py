@@ -5324,6 +5324,7 @@ RECOVERY_DIALOG_STRINGS: dict[str, dict[str, str]] = {
 
 FINANCIAL_LEDGER_STRINGS = {
     "ledger.operation_failed": {"zh": "流水操作未完成，已保存的草稿和原成本保留。", "en": "Ledger operation did not complete. Saved drafts and existing costs are retained."},
+    "ledger.capacity": {"zh": "流水超过处理容量，未保存核算结果。每个项目最多保留20,000条流水，单次核算数据最多16 MiB，每个字段最多16,000字符；请选择最多64个工作表范围、合计200,000个源数据行，并缩减无关内容。原成本和已保存草稿保留。", "en": "Ledger capacity exceeded; accounting was not saved. Limits: 20,000 retained payments per project, 16 MiB per accounting request, 16,000 characters per field, and 64 worksheet ranges with 200,000 source rows in total. Reduce unrelated content. Existing costs and saved drafts are retained."},
     "ledger.title": {"zh": "财务流水台账", "en": "Financial payment ledger"},
     "ledger.import": {"zh": "导入财务流水台账", "en": "Import financial ledger"},
     "ledger.reopen": {"zh": "查看流水比对", "en": "View ledger comparison"},

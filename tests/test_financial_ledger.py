@@ -38,6 +38,43 @@ def _leaf(identity, *, amount="100", payee="ABC", number="001", source="speed_la
             "split_amount": amount, "include_in_dynamic": included}
 
 
+def test_ledger_capacity_covers_all_sheets_and_retained_partial_rows(tmp_path, monkeypatch):
+    from costflow.services import financial_ledger_limits as limits
+
+    monkeypatch.setattr(limits, "MAX_LEDGER_ROWS", 2)
+    book = Workbook()
+    book.active.title = "One"
+    book.active.append([-1])
+    book.active.append([None])
+    book.active.append([-1])
+    book.create_sheet("Two").append([-1])
+    path = tmp_path / "capacity.xlsx"
+    book.save(path)
+    book.close()
+    mappings = [SheetMapping("One", 1, 3, {"raw_amount": 1})]
+    assert len(parse_ledger_file(path, mappings).lines) == 2
+    with pytest.raises(limits.LedgerCapacityError):
+        parse_ledger_file(path, [*mappings, SheetMapping("Two", 1, 1, {"raw_amount": 1})])
+    old = [_line("a"), _line("b")]
+    incoming = [_line("c", number="another")]
+    with pytest.raises(limits.LedgerCapacityError):
+        merge_ledger_lines(incoming, old, mode="partial")
+    assert merge_ledger_lines(incoming, old, mode="complete").effective == tuple(incoming)
+    corrected = merge_ledger_lines([_line("replacement")], old, mode="partial", links={"replacement": "a"})
+    assert len(corrected.effective) == 2
+
+
+def test_ambiguous_prior_payment_references_are_bounded_before_expansion(monkeypatch):
+    from costflow.services import financial_ledger as ledger
+
+    monkeypatch.setattr(ledger, "MAX_COMPARISON_LINKS", 8)
+    with pytest.raises(ValueError, match="Too many ambiguous prior"):
+        merge_ledger_lines([_line(str(i)) for i in range(3)], [_line(f"old-{i}") for i in range(3)], mode="partial")
+    resolved = merge_ledger_lines([_line(str(i)) for i in range(3)], [_line(f"old-{i}") for i in range(3)],
+                                  mode="partial", links={str(i): f"old-{i}" for i in range(3)})
+    assert len(resolved.effective) == 3
+
+
 def test_ten_recipients_remain_ten_groups_and_payments_sum_only_within_recipient():
     leaves = [_leaf(str(i), amount="100", payee=f"Person {i}") for i in range(10)]
     # A repeated presentation of the same leaf cannot increase the flow total.

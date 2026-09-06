@@ -5,11 +5,18 @@ from __future__ import annotations
 import hashlib
 import re
 import uuid
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import date, datetime
 from pathlib import Path
 
 from costflow.services.financial_ledger import PaymentLine, identifier, money
+from costflow.services.financial_ledger_limits import (
+    MAX_LEDGER_MAPPINGS,
+    MAX_LEDGER_SCAN_ROWS,
+    LedgerCapacityError,
+    check_ledger_fields,
+    check_ledger_rows,
+)
 
 LEDGER_FIELDS = (
     "ledger_type", "payment_date", "raw_amount", "category", "category2", "payee",
@@ -71,6 +78,10 @@ def parse_ledger_file(path, mappings, *, cancelled=lambda: False):
     mappings = tuple(mappings)
     if not mappings:
         raise ValueError("select a worksheet and detail row range")
+    if any(not 1 <= item.start_row <= item.end_row <= 1048576 for item in mappings):
+        raise ValueError("invalid inclusive Excel detail row range")
+    if len(mappings) > MAX_LEDGER_MAPPINGS or sum(item.end_row - item.start_row + 1 for item in mappings) > MAX_LEDGER_SCAN_ROWS:
+        raise LedgerCapacityError("select at most 64 worksheet ranges and 200000 source rows in total")
     if path.suffix.lower() not in {".xlsx", ".xlsm"}:
         raise ValueError("save the ledger as an Excel .xlsx workbook")
     digest = hashlib.sha256()
@@ -88,10 +99,6 @@ def parse_ledger_file(path, mappings, *, cancelled=lambda: False):
         for mapping in mappings:
             if mapping.sheet not in cached.sheetnames:
                 raise ValueError("selected worksheet no longer exists")
-            if not 1 <= mapping.start_row <= mapping.end_row <= 1048576:
-                raise ValueError("invalid inclusive Excel detail row range")
-            if mapping.end_row - mapping.start_row + 1 > 200000:
-                raise ValueError("select at most 200000 detail rows per worksheet")
             columns = dict(mapping.columns)
             if not columns.get("raw_amount"):
                 raise ValueError("payment amount column is required")
@@ -116,6 +123,7 @@ def parse_ledger_file(path, mappings, *, cancelled=lambda: False):
                        for column in columns.values()):
                     blank_count += 1
                     continue
+                check_ledger_rows(len(lines) + 1)
                 parsed, raw, issues = {}, {}, []
                 for field, column in columns.items():
                     cell, source_cell = values[column - 1], source_cells[column - 1]
@@ -139,10 +147,12 @@ def parse_ledger_file(path, mappings, *, cancelled=lambda: False):
                 summary_text = " ".join(str(parsed.get(key) or "") for key in ("ledger_type", "payee", "other", "other2"))
                 if re.search(r"\b(?:grand\s+total|subtotal|total)\b|合计|总计|小计", summary_text, re.I):
                     issues.append("possible_summary_row")
-                lines.append(PaymentLine(
+                line = PaymentLine(
                     line_id=uuid.uuid4().hex, sheet=mapping.sheet, row_number=row_number,
                     raw_values=raw, issues=tuple(dict.fromkeys(issues)), **parsed,
-                ))
+                )
+                check_ledger_fields(asdict(line))
+                lines.append(line)
         return ParsedLedger(path.name, digest.hexdigest(), mappings, tuple(lines), blank_count)
     finally:
         cached.close()

@@ -17,6 +17,8 @@ from decimal import Decimal, InvalidOperation
 from difflib import SequenceMatcher
 from typing import Any
 
+from .financial_ledger_limits import check_ledger_rows
+
 RULE_VERSION = "financial-ledger.v1"
 CENT = Decimal("0.01")
 ZERO = Decimal("0.00")
@@ -435,8 +437,14 @@ def prior_line_candidates(incoming, previous):
         signatures[line.content_signature()].append(line.line_id)
         if line.payment_date:
             payment_keys[payment_key(line)].append(line.line_id)
-    return {line.line_id: tuple(signatures[line.content_signature()] or payment_keys[payment_key(line)])
-            for line in incoming}
+    result, count = {}, 0
+    for line in incoming:
+        candidates = signatures[line.content_signature()] or payment_keys[payment_key(line)]
+        count += len(candidates)
+        if count > MAX_COMPARISON_LINKS:
+            raise ValueError("Too many ambiguous prior payment references; narrow the ledger import")
+        result[line.line_id] = tuple(candidates)
+    return result
 
 
 def merge_ledger_lines(incoming, previous, *, mode, links=None):
@@ -449,13 +457,14 @@ def merge_ledger_lines(incoming, previous, *, mode, links=None):
     if mode not in {"complete", "partial"}:
         raise ValueError("choose complete or partial ledger import")
     incoming, previous = tuple(incoming), tuple(previous)
+    check_ledger_rows(max(len(incoming), len(previous)))
     previous_by_id = {line.line_id: line for line in previous}
     if len(previous_by_id) != len(previous) or len({line.line_id for line in incoming}) != len(incoming):
         raise ValueError("duplicate ledger line identity")
-    proposals = prior_line_candidates(incoming, previous)
     links = links or {}
     if set(links) - {line.line_id for line in incoming}:
         raise ValueError("prior link references a missing incoming line")
+    proposals = prior_line_candidates((line for line in incoming if links.get(line.line_id) is None), previous)
     chosen, unresolved, replacements = set(), {}, []
     for line in incoming:
         target = links.get(line.line_id)
@@ -477,6 +486,7 @@ def merge_ledger_lines(incoming, previous, *, mode, links=None):
         # Partial output must never be accidentally accepted as a complete batch.
         return LedgerMerge((), (), unresolved)
     unmentioned = tuple(line for line in previous if line.line_id not in chosen)
+    check_ledger_rows(len(replacements) + (len(unmentioned) if mode == "partial" else 0))
     return LedgerMerge(
         (*unmentioned, *replacements) if mode == "partial" else tuple(replacements),
         tuple(line.line_id for line in unmentioned) if mode == "complete" else (),
