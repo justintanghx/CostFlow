@@ -1,7 +1,9 @@
 """Cold desktop requests read committed bytes; publication owns normalization."""
 
 import asyncio
+import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
@@ -12,6 +14,106 @@ from tests.test_business_api_postgres_roundtrip import postgres_dsn as _postgres
 from tests.test_project_analysis_outputs_postgres import _seed
 
 postgres_dsn = _postgres_dsn
+
+
+def test_large_published_project_is_shared_by_concurrent_readers(postgres_dsn, monkeypatch, record_property):
+    import business_api.app as app_module
+
+    async def forbidden_build(*args, **kwargs):
+        raise AssertionError("concurrent desktop reads must not reconstruct published costs")
+
+    async def scenario():
+        repository = PostgresBusinessRepository(postgres_dsn)
+        await _seed(repository)
+        async with repository._pool.connection() as conn:
+            async with conn.cursor() as cur:
+                await cur.execute("""insert into source_transactions(source_key,record_key,request_no,payee,amount,flow_type,status)
+                    select 'speed_lark','load-'||i,i::text,'Recipient A','1','Speed Lark','Approved'
+                    from generate_series(10000,19999) i""")
+                await cur.execute("""insert into business_vendor_resolution_rows(org_id,source_key,record_key,record_id,
+                    recognized_vendor_id,recognized_vendor_name,recognized_vendor_state,output_revision,flow_output_revision)
+                    select 'local','speed_lark','load-'||i,i,'A','Recipient A','confirmed',1,1 from generate_series(10000,19999) i""")
+                await cur.execute("""insert into business_flow_projection_leaf_rows(org_id,source_key,record_key,record_id,row_id,
+                    level,sort_order,is_leaf,recognized_project_id,recognized_project_name,recognized_project_state,
+                    recognized_cost_code,recognized_cost_code_state,cost_code,split_amount,output_revision)
+                    select 'local','speed_lark','load-'||i,i,'load-leaf-'||i,0,i,true,'project-1','Published project','confirmed',
+                    '01-01-0010','confirmed','01-01-0010',1,1 from generate_series(10000,19999) i""")
+                await cur.execute("update business_flow_projection_outputs set detail_rows=10002,rollup_rows=10002,leaf_rows=10003")
+                started = time.perf_counter()
+                await rebuild_project_analysis(cur, {"job_id": uuid.uuid4().hex, "project_ids": ["project-1"]})
+                record_property("publish_10003_leaves_seconds", round(time.perf_counter() - started, 3))
+        monkeypatch.setattr(app_module, "_runtime_complete_snapshot_payload", forbidden_build)
+        await asyncio.to_thread(_concurrent_project_reads, postgres_dsn, record_property)
+        await repository._pool.close()
+
+    _run_async(scenario())
+
+
+def _concurrent_project_reads(dsn, record_property):
+    from fastapi.testclient import TestClient
+
+    from business_api.app import create_app
+    from business_api.config import Settings
+    from business_api.postgres_read_models import PostgresReadModelProvider
+    from costflow.services.runtime_presentation import PRESENTATION_CONTRACT_VERSION
+    from tests.test_analysis_projection_read_model import _Auth, _headers
+
+    provider = PostgresReadModelProvider(dsn)
+    payload_reads = []
+    original_read = provider._fetchall
+
+    def read(sql, params):
+        if "select snapshot.payload" in sql:
+            payload_reads.append(params)
+        return original_read(sql, params)
+
+    provider._fetchall = read
+    provider.user_column_preferences = lambda *, user_id, view_key: {"revision": 1, "preferences": {"owner": user_id}}
+    application = create_app(Settings(api_version="0.1.0", min_client_version="2.2.0", supabase_url="http://kong:8000",
+                                      supabase_anon_key="anon"), auth_backend=_Auth(), read_model_provider=provider)
+    try:
+        with TestClient(application) as client:
+            async def finish_startup():
+                task = application.state.flow_projection_warm_task
+                if task is not None:
+                    await asyncio.gather(task, return_exceptions=True)
+
+            client.portal.call(finish_startup)
+            views = ("cost_code", "supplier", "fee_category", "payment")
+
+            def load(index):
+                view, user = views[index % 4], f"user-{index % 2 + 1}"
+                params = {"scope_key": "project-1", "view_key": view}
+                headers = {**_headers(user), "X-CostFlow-Presentation-Contract": PRESENTATION_CONTRACT_VERSION}
+                manifest = client.get("/runtime/snapshots/manifest", headers=headers, params=params)
+                assert manifest.status_code == 200, manifest.text
+                snapshot = client.get("/runtime/snapshots", headers=headers, params=params)
+                assert snapshot.status_code == 200, snapshot.text
+                body = snapshot.json()
+                assert body["content_hash"] == manifest.json()["content_hash"]
+                assert body["payload"]["preferences"]["preferences"]["owner"] == user
+                row_count = len(body["payload"].get("rows") or ())
+                if view == "cost_code":
+                    assert row_count >= 10000, "the large fixture must actually reach the subject snapshot"
+                return view, body["revision"], body["content_hash"], row_count, len(snapshot.content)
+
+            started = time.perf_counter()
+            with ThreadPoolExecutor(max_workers=8) as executor:
+                results = list(executor.map(load, range(16)))
+            record_property("sixteen_reads_seconds", round(time.perf_counter() - started, 3))
+            assert len({result[1] for result in results}) == 1
+            assert all(len({result[2] for result in results if result[0] == view}) == 1 for view in views)
+            assert len(payload_reads) == 4  # One persisted payload per view, shared across readers.
+            cache = application.state.runtime_snapshot_cache
+            assert cache._bytes <= 128 * 1024 * 1024 and not cache._pending
+            record_property("retained_snapshot_bytes", cache._bytes)
+            record_property("retained_snapshot_entries", len(cache._entries))
+            record_property("persisted_payload_reads", len(payload_reads))
+            for view, _, _, row_count, wire_bytes in results[:4]:
+                record_property(view + "_rows", row_count)
+                record_property(view + "_wire_bytes", wire_bytes)
+    finally:
+        provider.close()
 
 
 def test_cold_desktop_reads_persisted_manifests_and_rejects_pending_generation(postgres_dsn, monkeypatch):

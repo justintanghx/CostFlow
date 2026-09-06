@@ -354,6 +354,20 @@ import revision test passed together (7.56 s).
 
 ### Persisted desktop project snapshots
 
+Large-project focused terminal: 10,003 real PostgreSQL flow leaves produced
+10,007 subject snapshot rows. Eight concurrent readers completed sixteen reads
+across subject/supplier/fee/payment; each view loaded its persisted payload once,
+all readers agreed on revision/hash and retained their own preference overlay.
+An injected failure would reject any HTTP-side reconstruction. The validated run
+took 63.17 s: publication 42.852 s, sixteen reads 10.221 s. Subject wire JSON was
+44,982,076 bytes; its Python object exceeded cache admission, so only three small
+views remained (95,728 estimated bytes), within the 128 MiB cap. The shared in-flight
+load still served the concurrent subject readers. This exposes remaining cost of
+large generation rebuild/serialization; it is not a 4 GiB server RSS/load verdict.
+JUnit: task-local `.planning/cloud-client-repair/runtime-large-validated.junit.xml`.
+The initial run lacked output-volume metrics; the retained test now asserts the
+large fixture reaches the subject snapshot and records rows/wire/cache evidence.
+
 Migration 051 and `project_analysis.v3` extend the existing atomic project
 publication with validated desktop snapshots for subject, supplier, fee and
 payment views under presentation contract v3. The shared runtime builder moved
