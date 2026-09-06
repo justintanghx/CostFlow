@@ -87,6 +87,85 @@ def test_project_publishes_subject_supplier_fee_and_payment_once_with_atomic_fai
     _run_async(_publication(postgres_dsn))
 
 
+def test_ledger_only_reimport_publishes_changed_comparisons_without_rebuilding_flow(postgres_dsn):
+    _run_async(_ledger_publication(postgres_dsn))
+
+
+async def _ledger_publication(dsn):
+    from dataclasses import asdict
+
+    from business_api.impact import ImpactGraph
+    from business_api.models import MutationDryRunRequest, UserContext
+    from costflow.services.financial_ledger import MATCHED, MISMATCH, RULE_VERSION, PaymentLine
+
+    repository = PostgresBusinessRepository(dsn)
+    await _seed(repository)
+    user = UserContext(user_id="ledger-editor", role="super_admin", project_ids=["project-1"])
+    line = PaymentLine(str(uuid.uuid4()), "Payments", 3, "-50", flow_no="2026083101",
+                       payee="Recipient A", payment_date="2026-08-31")
+
+    async def publish(amount, source_row, prior=False):
+        payload = {"project_id": "project-1", "rule_version": RULE_VERSION, "mode": "complete",
+                   "lines": [{**asdict(line), "raw_amount": amount, "row_number": source_row}],
+                   "prior_links": {line.line_id: line.line_id} if prior else {}}
+        preview = await repository.preview_financial_ledger(payload, user=user)
+        assert not preview["blocked"]
+        body = MutationDryRunRequest(operation="upsert", entity_type="financial_ledger", entity_id="project-1",
+                                    expected_revision=preview["revision"], base_revision=preview["revision"],
+                                    client_mutation_id=uuid.uuid4().hex,
+                                    payload={**preview["request"], "preview_hash": preview["preview_hash"]})
+        result = await repository.commit_mutation(body, user=user,
+            impact=ImpactGraph().resolve("upsert", "financial_ledger"),
+            operation_id=body.client_mutation_id, diagnostics_id="ledger-publication")
+        assert not result.authoritative["financial_changed"]
+        return result
+
+    async def run_publication(result):
+        from business_api.compute_projection_jobs import run_compute_projection_jobs
+
+        assert [job.job_type for job in result.queued_jobs] == ["recalculate_project_rollups"]
+        async with repository._pool.connection() as conn:
+            run = await run_compute_projection_jobs(conn, target_job_id=result.queued_jobs[0].job_id,
+                                                    worker_id="ledger-publication-test", max_jobs=1)
+            assert len(run.items) == 1 and run.items[0].status == "succeeded", run
+
+    first = await publish("-50", 3)
+    await run_publication(first)
+    initial = await asyncio.to_thread(_read, dsn, view_key="cost_code")
+    annotations = [row["values"]["ledger_comparison"] for row in initial["rows"]
+                   if row["values"].get("record_key") == "published-1"]
+    assert len(annotations) == 2 and all(item["status"] == MATCHED for item in annotations)
+
+    second = await publish("-45", 40, prior=True)
+    # A failed later publication cannot expose some newly calculated views.
+    with pytest.raises(RuntimeError, match="abort publication"):
+        async with repository._pool.connection() as conn:
+            async with conn.cursor() as cur:
+                await rebuild_project_analysis(cur, second.queued_jobs[0].model_dump())
+                raise RuntimeError("abort publication")
+    assert (await asyncio.to_thread(_read, dsn, view_key="cost_code"))["projection_revision"] == initial["projection_revision"]
+    await run_publication(second)
+    current = await asyncio.to_thread(_read, dsn, view_key="cost_code")
+    annotations = [row["values"]["ledger_comparison"] for row in current["rows"]
+                   if row["values"].get("record_key") == "published-1"]
+    assert len(annotations) == 2 and all(item["status"] == MISMATCH for item in annotations)
+    assert all(item["ledger_amount"] == "45.00" and item["flow_amount"] == "50.00"
+               and item["line_refs"][0]["row_number"] == 40 for item in annotations)
+    assert current["projection_revision"] != initial["projection_revision"]
+    for view in ("supplier", "fee_category", "payment"):
+        assert (await asyncio.to_thread(_read, dsn, view_key=view))["projection_revision"] == current["projection_revision"]
+    third = await publish("-45", 40, prior=True)
+    assert not third.queued_jobs  # An identical comparison needs no calculation.
+    async with repository._pool.connection() as conn:
+        async with conn.cursor() as cur:
+            await cur.execute("select revision from business_projection_revisions where projection_key='flow'")
+            assert (await cur.fetchone())["revision"] == 1
+            await cur.execute("select amount from source_transactions order by record_key")
+            assert [row["amount"] for row in await cur.fetchall()] == ["50", "20"]
+            await cur.execute("select count(*) as count from cloud_off_process_cost")
+            assert (await cur.fetchone())["count"] == 1  # Only the unrelated seeded manual cost.
+
+
 async def _publication(dsn):
     repository = PostgresBusinessRepository(dsn)
     await _seed(repository)

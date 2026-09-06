@@ -23,7 +23,12 @@ def load_ledger_details(fetchall, *, org_id, project_ids, limit):
     )
     if len(comparisons) > limit or len(costs) > limit:
         raise ReadModelUnavailable("ledger detail exceeds the bounded analysis input")
-    annotations = {(row["row_kind"], row["row_id"]): dict(row) for row in comparisons}
+    # PostgreSQL NUMERIC is Decimal. Keep exact currency text at the persisted
+    # presentation boundary rather than leaking a Python-only value into JSONB.
+    annotations = {(row["row_kind"], row["row_id"]): {
+        **dict(row), **{key: str(row[key]) if row[key] is not None else None
+                      for key in ("ledger_amount", "flow_amount")},
+    } for row in comparisons}
     records, splits = build_off_process_synthetics(costs)
     by_record = {record.record_id: record for record in records}
     by_id = {row["id"]: dict(row) for row in costs}

@@ -1274,7 +1274,8 @@ class PostgresBusinessRepository:
         source_key, source_batch_id = _job_source_scope(body)
         compute_jobs = impact.compute_jobs
         if body.entity_type == "financial_ledger" and not authoritative.get("financial_changed"):
-            compute_jobs = []
+            compute_jobs = (["recalculate_project_rollups"]
+                            if (authoritative.get("import_context") or {}).get("comparison_changed") else [])
         for job_type in compute_jobs:
             job = QueuedJob(
                 job_id=uuid.uuid4().hex,

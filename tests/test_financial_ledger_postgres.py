@@ -199,7 +199,7 @@ async def _flow_accounting(dsn):
         "prior_links": {replacement["line_id"]: lines[0].line_id},
     })
     assert len(second.authoritative["ledger_lines"]) == 3
-    assert not second.queued_jobs
+    assert [job.job_type for job in second.queued_jobs] == ["recalculate_project_rollups"]
     assert EXCLUDED in {item["status"] for item in preview["comparisons"]}
     assert second.revision == first.revision + 1
     # An unseen leaf edit between preview and commit invalidates the complete
@@ -235,7 +235,7 @@ async def _flow_accounting(dsn):
         **request, "lines": [asdict(line) for line in lines[:2]],
         "prior_links": {line.line_id: line.line_id for line in lines[:2]},
     })
-    assert not third.queued_jobs
+    assert [job.job_type for job in third.queued_jobs] == ["recalculate_project_rollups"]
     assert any(item["reason"] == "missing_payment_inclusion_preserved"
                for item in preview["warnings"])
     conn = await repository._pool.acquire()

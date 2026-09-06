@@ -714,6 +714,7 @@ async def apply_financial_ledger_mutation(cur, body, user):
         where org_id=%s and project_id=%s and is_deleted=0""", (user.org_id, project_id),
     )
     revision = public["revision"] + 1
+    comparison_inputs = []
     for result in results:
         line_refs = [{"line_id": line_id, "sheet": line_map[line_id].sheet,
                       "row_number": line_map[line_id].row_number}
@@ -727,6 +728,9 @@ async def apply_financial_ledger_mutation(cur, body, user):
             if cost_id:
                 targets.append(("off_process", cost_id))
         for kind, row_id in targets:
+            comparison_inputs.append({"row_kind": kind, "row_id": row_id, "status": result.status,
+                "ledger_amount": result.ledger_amount, "flow_amount": result.flow_amount,
+                "line_refs": line_refs, "project_names": list(result.project_names), "reason": result.reason})
             await cur.execute(
                 """insert into business_financial_ledger_comparisons(
                 org_id,project_id,row_kind,row_id,ledger_revision,status,ledger_amount,flow_amount,
@@ -744,6 +748,10 @@ async def apply_financial_ledger_mutation(cur, body, user):
     import_context = {key: body.payload.get(key) for key in
                       ("file_name", "file_sha256", "mappings", "mode", "decisions", "prior_links")}
     import_context.update({"financial_changed": financial_changed, "warnings": public["warnings"]})
+    comparison_hash = _hash(sorted(comparison_inputs, key=lambda item: (item["row_kind"], item["row_id"])))
+    previous_context = context["ledger"].get("import_context") or {}
+    import_context.update(comparison_hash=comparison_hash,
+                          comparison_changed=comparison_hash != previous_context.get("comparison_hash"))
     await cur.execute(
         """insert into business_financial_ledgers(
         org_id,project_id,revision,version_id,rule_version,ledger_lines,import_context,flow_content_hash,updated_by)

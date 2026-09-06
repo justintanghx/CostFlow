@@ -26,6 +26,28 @@ The primary checkout and its untracked files remain untouched.
 - [ ] F: focused real integration terminals, documentation regeneration once,
   retained final candidate gate, review, commit/push and release handoff.
 
+### Ledger comparison publication after reimport
+
+Real publication exposed two missing terminals: a ledger import that changed
+only comparisons queued no project publication, and PostgreSQL Decimal amounts
+inside comparison annotations could not be serialized into the stored view.
+Annotations now carry exact currency text across that boundary. Accounting
+records a comparison-input hash (including source row references); a changed
+comparison without cost changes queues only the existing project publication
+job. An identical comparison still queues no calculation, and never rebuilds
+Flow or creates duplicate costs.
+
+A focused real PostgreSQL path now runs the production job claimant/handler/
+completion code, then reads subject, fee, supplier and payment using independent
+connections and only persisted-page queries. Reimporting a ledger amount from
+50 to 45 and source row 3 to 40 publishes the mismatch/reference at one shared
+revision. A failure after view construction rolls back all heads, the original
+Flow generation/amounts and unrelated manual cost remain unchanged, and exact
+reimport queues nothing (7.61 s). The retained recipient/inclusion/partial-import
+and refund/manual-deletion PostgreSQL checks passed; the subject off-process
+source-deletion/runtime test also passed. Refreshing annotations after later
+manual/source edits remains the next separate integration boundary.
+
 ### Project profile and custom-cell personal history
 
 Existing project profile fields, project-information/cost-summary custom cells,
