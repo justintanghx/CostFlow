@@ -113,13 +113,26 @@ async def accounting_mutation_projects(cur, body, user):
 
                 rows = await split_subtree(cur, body.entity_id, org_id=user.org_id)
                 return await split_subtree_projects(cur, rows, org_id=user.org_id)
+            row_ids = [body.entity_id]
+            if body.operation == "insert" and body.payload.get("parent_row_id"):
+                row_ids.append(str(body.payload["parent_row_id"]))
             await cur.execute(
-                """select recognized_project_id as project_id from split_rows where org_id=%s and row_id=%s
+                """select recognized_project_id as project_id from split_rows where org_id=%s and row_id=any(%s::text[])
                 union select recognized_project_id from business_flow_projection_leaf_rows
-                where org_id=%s and row_id=%s""",
-                (user.org_id, body.entity_id, user.org_id, body.entity_id),
+                where org_id=%s and row_id=any(%s::text[])""",
+                (user.org_id, row_ids, user.org_id, row_ids),
             )
             result = {str(row["project_id"]) for row in await cur.fetchall() if row["project_id"]}
+            if body.operation == "insert" and body.payload.get("parent_row_id"):
+                from .split_structure import split_subtree, split_subtree_projects
+
+                parent_rows = await split_subtree(cur, str(body.payload["parent_row_id"]), org_id=user.org_id)
+                result.update(await split_subtree_projects(cur, parent_rows, org_id=user.org_id))
+            if body.operation == "insert" and not body.payload.get("parent_row_id"):
+                await cur.execute("""select recognized_project_id as project_id from split_rows where org_id=%s and record_id=%s
+                    union select recognized_project_id from business_flow_projection_leaf_rows where org_id=%s and record_id=%s""",
+                    (user.org_id, int(body.payload.get("record_id") or -1), user.org_id, int(body.payload.get("record_id") or -1)))
+                result.update(str(row["project_id"]) for row in await cur.fetchall() if row["project_id"])
             if body.payload.get("recognized_project_id"):
                 result.add(str(body.payload["recognized_project_id"]))
             if _descriptor_field_key(body) == "recognized_project_name":
@@ -216,8 +229,12 @@ async def lock_accounting_mutation_scopes(cur, bodies, user, *, extra_project_id
 
     await lock_contract_parents(cur, bodies, user)
     split_ids = [body.entity_id for body in bodies if body.entity_type in {"split_row", "contract_row_override"}]
+    split_ids.extend(str(body.payload["parent_row_id"]) for body in bodies
+                     if body.entity_type == "split_row" and body.operation == "insert" and body.payload.get("parent_row_id"))
     source_record_ids = [(_cell_state_identity(body)[0] if body.entity_type == "cell_state" else int(body.entity_id))
                          for body in bodies if body.entity_type in {"cell_state", "vendor_resolution_override"}]
+    source_record_ids.extend(int(body.payload["record_id"]) for body in bodies
+                             if body.entity_type == "split_row" and body.operation == "insert" and body.payload.get("record_id"))
     if split_ids or source_record_ids:
         # Source import locks sources before manual inputs. Acquire this shared
         # source guard before revisions, split/cell rows or record serialization.

@@ -9755,6 +9755,7 @@ def test_structural_split_and_ledger_entries_submit_typed_cloud_mutations_only(
         ],
     )
     from costflow.services.cloud_runtime import (
+        MutationCommand,
         canonical_content_hash,
         canonical_flow_content_hash,
     )
@@ -9831,7 +9832,7 @@ def test_structural_split_and_ledger_entries_submit_typed_cloud_mutations_only(
         project_id="project",
         authorized_project_ids=("project",),
         scope_factory=_Scope,
-        mutation_factory=SimpleNamespace,
+        mutation_factory=MutationCommand,
     )
     monkeypatch.setattr(window, "_v2_guard_edit", lambda *_args, **_kwargs: True)
     monkeypatch.setattr(window, "_v2_edit_scope_for_row", lambda *_args: None)
@@ -9900,6 +9901,7 @@ def test_structural_split_and_ledger_entries_submit_typed_cloud_mutations_only(
     )
     assert inserted_split.expected_revision == "0"
     assert inserted_split.payload["parent_row_id"] == "split-parent"
+    assert inserted_split.payload["parent_expected_revision"] == "split-r1"
     assert (deleted_split.operation, deleted_split.entity_type) == (
         "delete",
         "split_row",

@@ -26,6 +26,26 @@ The primary checkout and its untracked files remain untouched.
 - [ ] F: focused real integration terminals, documentation regeneration once,
   retained final candidate gate, review, commit/push and release handoff.
 
+### Parent-bound split creation
+
+The desktop now sends the selected parent's verified revision when adding a
+child. The server checks that version, active ancestry, record identity, supported
+level and the parent subtree's current projects before retaining the automatic
+tree. New rows retain the verified source record key. Parent/source/record scope
+is included before input locks; a project-less total-flow parent cannot bypass
+its children's project permissions. Root insertion retains its existing supported
+levels and requires the source record's project scope. This API requirement needs
+coordinated server/client rollout; no production deployment has been performed.
+
+The new real PostgreSQL first-child terminal passed (7.17 s), covering stale or
+missing parent revision, level/capacity rejection, cross-project denial, no
+materialization/audit on failure, source-preserving input retention, actual
+projection rebuild and deleted-parent rejection. Two retained structural cases
+also passed. Qt structural/contract entry passed (6.12 s) after replacing its
+obsolete SimpleNamespace command fixture with the actual MutationCommand type;
+the parent revision is asserted in the dispatched request. Creation's personal
+history inverse is the next step, not completed by this input validation slice.
+
 ### Personal split deletion and exact restoration
 
 Interactive history accumulation is now bounded before retention/deep copy:

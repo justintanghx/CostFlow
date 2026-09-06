@@ -6534,7 +6534,8 @@ class CloudAuthorityMixin:
             return False
         metadata = self.__dict__.get("_v2_cloud_row_metadata") or {}
         row_meta = metadata.get(str(metadata_row_id or entity_id))
-        if not create and not row_meta:
+        needs_parent = entity_type == "split_row" and operation == "insert" and bool((payload or {}).get("parent_row_id"))
+        if (not create or needs_parent) and not row_meta:
             self._v2_publish_cloud_empty_state(
                 getattr(self, "_v2_view_mode", ViewMode.FLOW),
                 _semantic_cloud_message("status.cloud.row_version_missing"),
@@ -6546,6 +6547,8 @@ class CloudAuthorityMixin:
 
             factory = MutationCommand
         expected_revision = "0" if create else str(row_meta["row_revision"])
+        if needs_parent:
+            payload = {**(payload or {}), "parent_expected_revision": str(row_meta["row_revision"])}
         operation_id = uuid.uuid4().hex
         kwargs = {
             "operation": str(operation),

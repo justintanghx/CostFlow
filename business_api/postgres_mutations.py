@@ -2126,6 +2126,11 @@ async def apply_split_row_mutation(
         (ORG_ID, row_id),
     )
     existing = dict(await cur.fetchone() or {})
+    creation = None
+    if body.operation == "insert":
+        from .split_creation import prepare_split_creation
+
+        creation = await prepare_split_creation(cur, body, user)
     field_key = _descriptor_field_key(body)
     if body.operation == "delete" and not existing:
         existing = await _materialize_automatic_projection_tree(cur, body, row_id=row_id, allow_parent=True)
@@ -2235,12 +2240,12 @@ async def apply_split_row_mutation(
         raise MutationRejected(400, "split_record_identity_immutable", "a split row cannot move to a different source record")
     await cur.execute(
         """insert into split_rows(
-            row_id,record_id,parent_row_id,level,sort_order,project_name,cost_code,
+            row_id,record_id,record_key,parent_row_id,level,sort_order,project_name,cost_code,
             split_amount,split_basis,warning_flags,is_user_modified,updated_at,
             recognized_project_id,recognized_project_state,recognized_project_name,
             recognized_cost_code,recognized_cost_code_state,recognized_cost_code_desc,
             org_id,revision,is_deleted
-        ) values(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,extract(epoch from now()),
+        ) values(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,extract(epoch from now()),
                  %s,%s,%s,%s,%s,%s,%s,1,0)
         on conflict(org_id,row_id) do update set
             record_id=excluded.record_id,parent_row_id=excluded.parent_row_id,
@@ -2258,6 +2263,7 @@ async def apply_split_row_mutation(
         (
             row_id,
             int(body.payload["record_id"]),
+            creation["record_key"] if creation else str(existing.get("record_key") or ""),
             str(body.payload.get("parent_row_id") or "") or None,
             int(body.payload["level"]),
             int(body.payload["sort_order"]),
