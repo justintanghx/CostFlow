@@ -588,6 +588,28 @@ def test_runtime_api_manifest_shares_data_and_snapshot_attaches_only_own_prefere
     assert provider.flow_calls == 1 and provider.preference_calls == 2
 
 
+def test_runtime_manifest_keeps_exact_metadata_when_full_payload_exceeds_cache_budget():
+    from business_api.runtime_snapshot_cache import RuntimeSnapshotCache
+
+    class Provider(_Provider):
+        flow_calls = 0
+        def flow_projection(self, **kwargs):
+            self.flow_calls += 1
+            return super().flow_projection(**kwargs)
+    provider = Provider()
+    client = _client(InMemoryChangeEventStore([_event()]), provider=provider)
+    client.app.state.runtime_snapshot_cache = RuntimeSnapshotCache(max_bytes=1)
+    params = {"scope_key": "p1", "view_key": "flow"}
+    first = client.get("/runtime/snapshots/manifest", params=params, headers=_headers())
+    again = client.get("/runtime/snapshots/manifest", params=params, headers=_headers())
+    assert first.status_code == again.status_code == 200
+    assert first.json() == again.json() and provider.flow_calls == 1
+    data = client.get("/runtime/snapshots", params=params, headers=_headers())
+    assert data.status_code == 200 and data.json()["payload"]["rows"] == []
+    assert data.json()["payload"]["schema_version"] == "cloud_ui_snapshot.v1"
+    assert provider.flow_calls == 2 and data.json()["content_hash"] == first.json()["content_hash"]
+
+
 def test_flow_snapshot_retries_startup_warm_after_projection_becomes_ready() -> None:
     class RecoveringWarmProvider(_Provider):
         def __init__(self) -> None:

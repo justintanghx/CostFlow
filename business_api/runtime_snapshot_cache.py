@@ -22,6 +22,8 @@ class RuntimeSnapshotCache:
         max_constructions: int = 2,
         max_pending: int = 16,
         wait_seconds: float = 30.0,
+        max_manifest_bytes: int = 2 * 1024 * 1024,
+        max_manifests: int = 128,
     ) -> None:
         self._max_bytes = max(1, int(max_bytes))
         self._max_entries = max(1, int(max_entries))
@@ -31,6 +33,55 @@ class RuntimeSnapshotCache:
         self._max_pending = max(1, int(max_pending))
         self._slots = asyncio.Semaphore(max(1, int(max_constructions)))
         self._wait_seconds = max(0.01, float(wait_seconds))
+        self._max_manifest_bytes = max(1, int(max_manifest_bytes))
+        self._max_manifests = max(1, int(max_manifests))
+        self._manifest_bytes = 0
+        self._manifests: OrderedDict[tuple, tuple[MaterializedSnapshot, int]] = OrderedDict()
+
+    async def get_manifest_or_load(
+        self,
+        key: tuple,
+        loader: Callable[[], Awaitable[MaterializedSnapshot]],
+    ) -> MaterializedSnapshot:
+        """Keep small exact-hash manifests after their large payload is evicted.
+
+        A desktop with the matching local data only needs this metadata. Its
+        version check must not reconstruct that table to satisfy the hash check.
+        Missing generations still join the existing bounded snapshot build.
+        """
+        cached = self._manifests.get(key)
+        if cached is not None:
+            self._manifests.move_to_end(key)
+            return cached[0]
+        return self._manifest(await self.get_or_load(key, loader))
+
+    @staticmethod
+    def _manifest(snapshot: MaterializedSnapshot) -> MaterializedSnapshot:
+        payload, content_hash, revision, generated_at = snapshot
+        presentation = payload.get("presentation") or {}
+        metadata = presentation.get("metadata") or {}
+        summary = {key: payload[key] for key in (
+            "state", "presentation_contract_version", "missing_requirements",
+            "total_count", "paging", "projection_revision", "generated_at",
+        ) if key in payload}
+        summary["presentation"] = {"metadata": {"authoritative_footer": metadata.get("authoritative_footer") or {}}}
+        return summary, content_hash, revision, generated_at
+
+    def _retain_manifest(self, key: tuple, snapshot: MaterializedSnapshot) -> None:
+        if snapshot[0].get("state") not in {"ready", "verified_empty"}:
+            return
+        manifest = self._manifest(snapshot)
+        size = retained_payload_bytes(manifest, ceiling=self._max_manifest_bytes)
+        if size > self._max_manifest_bytes:
+            return
+        previous = self._manifests.pop(key, None)
+        if previous is not None:
+            self._manifest_bytes -= previous[1]
+        self._manifests[key] = manifest, size
+        self._manifest_bytes += size
+        while len(self._manifests) > self._max_manifests or self._manifest_bytes > self._max_manifest_bytes:
+            _old_key, (_old_manifest, old_size) = self._manifests.popitem(last=False)
+            self._manifest_bytes -= old_size
 
     async def get_or_load(
         self,
@@ -69,6 +120,7 @@ class RuntimeSnapshotCache:
             except TimeoutError as exc:
                 raise ReadModelUnavailable("snapshot construction is busy; retry") from exc
             loaded = await loader()
+            self._retain_manifest(key, loaded)
             size = retained_payload_bytes(loaded, ceiling=self._max_bytes)
             if size <= self._max_bytes:
                 self._entries[key] = (loaded, size)

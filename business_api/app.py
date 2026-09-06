@@ -1560,7 +1560,8 @@ async def _runtime_materialized_snapshot(
         materialized = (payload, content_hash, revision, generated_at)
         return materialized
 
-    payload, content_hash, revision, generated_at = await cache.get_or_load(cache_key, materialize)
+    cache_reader = cache.get_or_load if include_preferences else cache.get_manifest_or_load
+    payload, content_hash, revision, generated_at = await cache_reader(cache_key, materialize)
     if include_preferences:
         # Hashing already excludes preferences. Keep the large immutable row set
         # shared and attach only this request's own small preference envelope.

@@ -39,6 +39,16 @@ preserve different column widths and preference revisions, and keep the same
 business hash. A later width change does not rebuild or alter the other user's
 settings. The HTTP manifest reads no preferences and matches both snapshots.
 
+Exact ready/verified-empty manifests also have a separate 2 MiB / 128-entry
+memory bound. Evicting a full table, or declining to cache an oversized table,
+retains only its small manifest. A desktop with matching local data can check its
+hash without rebuilding rows, widgets or dropdowns. Metadata retains neither
+personal preferences nor a reference to the large payload. Missing keys join the
+same bounded construction, actual data reads still return full rows, and failed
+or incomplete manifests are not retained in this second cache. Fourteen focused
+cache/API checks passed. Process-cold manifests still need the initial normalized
+payload; durable normalized publication remains an open item.
+
 ### Unchanged Lark refresh and changed-record imports
 
 Speed Lark and Payment Lark compare normalized source values in batches of 512

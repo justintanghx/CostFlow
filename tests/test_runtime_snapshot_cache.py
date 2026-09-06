@@ -97,6 +97,44 @@ def test_different_scopes_have_bounded_construction_concurrency() -> None:
     asyncio.run(scenario())
 
 
+def test_manifest_survives_payload_eviction_without_retaining_rows_or_rebuilding():
+    async def scenario():
+        cache = RuntimeSnapshotCache(max_entries=1, max_manifests=2)
+        calls = []
+        async def load(key):
+            calls.append(key)
+            return ({"rows": [{"data": "x" * 10000}], "state": "ready", "total_count": 1,
+                     "presentation": {"widget_payload": {"large": "y" * 10000},
+                                      "metadata": {"authoritative_footer": {"flow_count": 17}}}},
+                    f"hash-{key}", f"revision-{key}", "time")
+        for key in ("a", "b"):
+            await cache.get_or_load((key,), lambda key=key: load(key))
+        assert ("a",) not in cache._entries
+        manifest = await cache.get_manifest_or_load(("a",), lambda: load("a"))
+        assert calls == ["a", "b"] and manifest[1:3] == ("hash-a", "revision-a")
+        assert "rows" not in manifest[0] and "widget_payload" not in manifest[0]["presentation"]
+        assert manifest[0]["presentation"]["metadata"]["authoritative_footer"] == {"flow_count": 17}
+        await cache.get_or_load(("c",), lambda: load("c"))
+        assert ("b",) not in cache._manifests and len(cache._manifests) == 2
+        # The actual data endpoint still reloads evicted data; metadata is never
+        # mistaken for a complete snapshot. Replacing its manifest keeps bounds.
+        assert (await cache.get_or_load(("a",), lambda: load("a")))[0]["rows"]
+        assert calls == ["a", "b", "c", "a"]
+        assert cache._manifest_bytes == sum(size for _, size in cache._manifests.values())
+    asyncio.run(scenario())
+
+
+def test_manifest_budget_does_not_keep_incomplete_or_oversized_metadata():
+    async def scenario():
+        cache = RuntimeSnapshotCache(max_manifest_bytes=2048, max_bytes=1)
+        for state in ("incomplete", "building", "failed", "ready"):
+            async def load(state=state):
+                return ({"state": state, "missing_requirements": ["x" * 4096]}, "hash", "r", "t")
+            await cache.get_manifest_or_load((state,), load)
+        assert not cache._manifests and cache._manifest_bytes == 0
+    asyncio.run(scenario())
+
+
 def test_user_preferences_share_one_business_payload_without_leaking_between_users(monkeypatch):
     import business_api.app as app
     from business_api.models import UserContext
@@ -137,6 +175,6 @@ def test_user_preferences_share_one_business_payload_without_leaking_between_use
             raise AssertionError("a shared manifest must not load personal preferences")
         monkeypatch.setattr(provider, "user_column_preferences", forbid_preferences)
         manifest = await fetch("alice", include_preferences=False)
-        assert manifest[0]["preferences"]["preferences"] == {} and manifest[1] == alice[1]
+        assert "preferences" not in manifest[0] and manifest[1] == alice[1]
         assert len(cache._entries) == 1
     asyncio.run(scenario())
