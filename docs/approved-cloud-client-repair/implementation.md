@@ -69,6 +69,20 @@ column batches and a history move versus an opposite batch. PostgreSQL confirms
 the second writer waits on the first before any edit, then receives the normal
 revision conflict with no partial writes or extra personal history.
 
+### Budget tab deletion and restoration history
+
+The existing soft-delete/restore operations now retain an explicit tab-state
+inverse and bounded version identities/revisions, without storing or restoring
+workbook contents. A later budget edit or import invalidates the old operation.
+All budget mutation kinds now acquire their canonical project scope before
+revision locks; a move includes both projects in the shared sorted prelock.
+
+Three PostgreSQL cases passed (13.60 s): repeated single/cumulative tab history,
+unchanged complete workbook versions, no snapshots in personal history, and
+refusal after another user's current-budget edit or import. The retained
+budget/custom typed-mutation roundtrip passed (7.07 s). Current-version
+selection, sheet content deltas and other structural operations remain open.
+
 ### Persisted desktop project snapshots
 
 Migration 051 and `project_analysis.v3` extend the existing atomic project

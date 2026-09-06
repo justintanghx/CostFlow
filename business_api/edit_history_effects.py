@@ -44,6 +44,7 @@ def _json_value(value):
 
 
 def targets_for(body):
+    from .budget_edit_history import budget_tab_target
     from .contract_edit_history import contract_target
     from .custom_column_history import column_target
     from .master_edit_history import master_target
@@ -56,6 +57,9 @@ def targets_for(body):
     from .project_input_history import project_input_target
 
     field = _descriptor_field_key(body)
+    budget_tab = budget_tab_target(body)
+    if budget_tab:
+        return [budget_tab]
     column = column_target(body)
     if column:
         return [column]
@@ -156,6 +160,10 @@ async def read_effects(cur, body, user, *, lock=False, before_forward=False):
             if row:
                 row["split_amount"] = state["split_amount"]
         related = []
+        if target["table"] == "cloud_project_budget_tabs":
+            from .budget_edit_history import budget_versions_guard
+
+            related = await budget_versions_guard(cur, target, user)
         if target["table"] == "cloud_custom_columns":
             from .custom_column_history import column_cells_guard
 
@@ -271,6 +279,10 @@ async def describe_edit(cur, body, before, after, user):
         )
         project_names = [str(row["project_name"] or "") for row in await cur.fetchall()]
     identity_zh, identity_en = "业务记录", "Business record"
+    if body.entity_type == "project_budget_version":
+        label = (after[0]["state"] or before[0]["state"] or {}).get("tab_alias") or " / ".join(project_names)
+        return {"zh": f"预算工作表 {label} · {'删除' if body.operation == 'soft_delete' else '恢复'}",
+                "en": f"Budget sheet {label} · {'Delete' if body.operation == 'soft_delete' else 'Restore'}"}, project_ids
     from .master_edit_history import master_label
 
     master_identity = await master_label(cur, body, user)
@@ -396,11 +408,15 @@ async def describe_edit(cur, body, before, after, user):
 
 def inverse_command(body, effects, *, side):
     """Make the audit command describe the value actually being restored."""
+    from .budget_edit_history import budget_tab_inverse
     from .contract_edit_history import contract_inverse
     from .custom_column_history import column_inverse
     from .master_edit_history import master_inverse
     from .off_process_edit_history import off_process_inverse
 
+    budget_tab = budget_tab_inverse(body, effects, side=side)
+    if budget_tab is not None:
+        return budget_tab
     column = column_inverse(body, effects, side=side)
     if column is not None:
         return column

@@ -80,6 +80,13 @@ async def accounting_mutation_projects(cur, body, user):
 
     if body.entity_type in {"project_master", "project_profile"}:
         return {body.entity_id}
+    if body.entity_type == "project_budget_version":
+        from .postgres_mutations import _canonical_project_id
+
+        projects = {_canonical_project_id(body)}
+        if body.operation == "rename" and body.payload.get("new_project_id"):
+            projects.add(str(body.payload["new_project_id"]).strip())
+        return projects
     if body.entity_type == "custom_cell_value":
         from .postgres_mutations import _custom_cell_project_id
 
