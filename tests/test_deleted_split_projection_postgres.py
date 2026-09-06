@@ -25,6 +25,10 @@ def test_moved_child_survives_old_parent_deletion_and_rebuild(postgres_dsn):
     _run_async(_deleted_tree(postgres_dsn, "", moved_child=True))
 
 
+def test_deletion_protects_reidentified_project_with_stale_materialized_inputs(postgres_dsn):
+    _run_async(_deleted_tree(postgres_dsn, "speed_lark", first_delete="reidentified-leaf"))
+
+
 @pytest.mark.parametrize("first_delete", ["parent", "leaf", "legacy-parent"])
 def test_first_automatic_delete_checks_entire_subtree_and_publishes_scope(postgres_dsn, first_delete):
     _run_async(_deleted_tree(postgres_dsn, "speed_lark", first_delete=first_delete))
@@ -68,6 +72,33 @@ async def _deleted_tree(dsn, source_filter, *, moved_child=False, first_delete="
         return await _commit(repository, user, "split_row", row["row_id"], operation=operation, revision=revision,
                       payload=payload or {"recognized_project_id": row["recognized_project_id"], "record_id": row["record_id"]})
 
+    if first_delete == "reidentified-leaf":
+        target = next(row for row in leaves if row["recognized_project_id"] == "P1")
+        async with repository._pool.connection() as conn:
+            async with conn.cursor() as cur:
+                await _materialize_automatic_projection_tree(cur, MutationDryRunRequest(operation="update", entity_type="split_row",
+                    entity_id=target["row_id"], expected_revision=1, field_key="split_amount", client_mutation_id="fixture"), row_id=target["row_id"])
+                await cur.execute("update source_transactions set sw_project_addr='Project Two | Project Two',revision=revision+1")
+                await rebuild_flow_leaf_projection(cur, source_key=source_filter, output_revision=2)
+                await cur.execute("select recognized_project_id from business_flow_projection_leaf_rows where row_id=%s", (target["row_id"],))
+                assert (await cur.fetchone())["recognized_project_id"] == "P2"
+                await cur.execute("select recognized_project_id from split_rows where row_id=%s", (target["row_id"],))
+                assert (await cur.fetchone())["recognized_project_id"] == "P1"
+        restricted = UserContext(user_id="old-project-editor", role="editor", project_ids=["P1"])
+        with pytest.raises(MutationRejected) as denied:
+            await _commit(repository, restricted, "split_row", target["row_id"], operation="delete", revision=1)
+        assert denied.value.code == "project_access_denied"
+        async with repository._pool.connection() as conn:
+            async with conn.cursor() as cur:
+                await cur.execute("select revision,is_deleted from split_rows where row_id=%s", (target["row_id"],))
+                row = await cur.fetchone()
+                assert row["revision"] == 1 and row["is_deleted"] == 0
+                await cur.execute("select count(*) as count from business_mutations")
+                assert (await cur.fetchone())["count"] == 0
+        await mutate(target, "delete")
+        await repository._pool.close()
+        return
+
     if first_delete in {"parent", "legacy-parent"}:
         restricted = UserContext(user_id="restricted", role="editor", project_ids=["P1"])
         with pytest.raises(MutationRejected, match="cannot edit"):
@@ -93,6 +124,26 @@ async def _deleted_tree(dsn, source_filter, *, moved_child=False, first_delete="
                         entity_id=leaves[0]["row_id"], expected_revision=1, field_key="split_amount", client_mutation_id="fixture"), row_id=leaves[0]["row_id"])
                     await cur.execute("update split_rows set record_key=''")
         await mutate(parent, "delete")
+        from business_api.change_events import (
+            PostgresChangeEventStore,
+            canonical_content_hash,
+            sse_event_stream,
+        )
+
+        store = PostgresChangeEventStore(dsn)
+        recipient = UserContext(user_id="second-project-reader", role="viewer", project_ids=["P2"])
+        stream = sse_event_stream(store, scope_key="__org__", authorized_project_ids=recipient.project_ids, after_event_id=0)
+        try:
+            import json
+
+            frame = await anext(stream)
+            event = json.loads(next(line[6:] for line in frame.splitlines() if line.startswith("data: ")))
+            assert event["scope_key"] == "P2"
+            assert event["payload"] == {"row_id": parent["row_id"], "revision": 2, "is_deleted": True}
+            assert event["content_hash"] == canonical_content_hash(event["payload"])
+        finally:
+            await stream.aclose()
+            await store._pool.close()
         with pytest.raises(RevisionConflict):
             await _commit(repository, user, "split_row", leaves[0]["row_id"], operation="update", revision=1,
                           payload={"field_key": "split_amount", "new_value": 50})
@@ -254,4 +305,49 @@ async def _scoped_history(dsn):
             assert {row["row_id"] for row in observed.fetched} == {"named", "legacy-sibling"}
             assert {row["row_id"] for row in by_key[source["record_key"]]} == {"named", "legacy-sibling"}
             assert set(by_record) == {record_id}
+    await repository._pool.close()
+
+
+def test_subtree_limit_stops_recursive_evaluation_before_full_expansion(postgres_dsn):
+    _run_async(_bounded_recursive_query(postgres_dsn))
+
+
+async def _bounded_recursive_query(dsn):
+    from business_api.split_structure import MAX_SPLIT_SUBTREE_ROWS, split_subtree
+
+    repository = PostgresBusinessRepository(dsn)
+    async with repository._pool.connection() as conn:
+        async with conn.cursor() as cur:
+            await cur.execute("""insert into split_rows(row_id,record_id,parent_row_id,level,sort_order)
+                select 'row-'||n,123,case when n=0 then null else 'row-0' end,case when n=0 then 1 else 3 end,n
+                from generate_series(0,2000) n""")
+
+            class ObservedCursor:
+                recursive_query = None
+
+                async def execute(self, query, parameters=()):
+                    if "with recursive" in query:
+                        self.recursive_query = (query, parameters)
+                    return await cur.execute(query, parameters)
+
+                async def fetchone(self):
+                    return await cur.fetchone()
+
+                async def fetchall(self):
+                    return await cur.fetchall()
+
+            observed = ObservedCursor()
+            with pytest.raises(MutationRejected) as capacity:
+                await split_subtree(observed, "row-0")
+            assert capacity.value.code == "split_structure_capacity"
+            query, parameters = observed.recursive_query
+            await cur.execute("explain (analyze,format json) " + query, parameters)
+            plan = (await cur.fetchone())["QUERY PLAN"][0]["Plan"]
+            pending, recursive = [plan], []
+            while pending:
+                node = pending.pop()
+                if node["Node Type"] == "Recursive Union":
+                    recursive.append(node)
+                pending.extend(node.get("Plans", []))
+            assert len(recursive) == 1 and recursive[0]["Actual Rows"] == MAX_SPLIT_SUBTREE_ROWS + 1
     await repository._pool.close()

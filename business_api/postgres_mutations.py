@@ -2126,10 +2126,11 @@ async def apply_split_row_mutation(
             publish_split_child_revisions,
             retain_split_source_identity,
             split_subtree,
+            split_subtree_projects,
         )
 
         rows = await split_subtree(cur, row_id, org_id=user.org_id)
-        for affected_project in sorted({row["recognized_project_id"] for row in rows if row["recognized_project_id"]}):
+        for affected_project in sorted(await split_subtree_projects(cur, rows, org_id=user.org_id)):
             await _require_project(cur, affected_project, user)
         await retain_split_source_identity(cur, rows, org_id=user.org_id)
         await cur.execute(

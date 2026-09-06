@@ -28,6 +28,18 @@ The primary checkout and its untracked files remain untouched.
 
 ### First automatic deletion and structural scope
 
+Follow-up review tightened three boundaries. Current published project
+recognition is checked alongside retained input projects, preventing deletion
+through stale materialized ownership. Split SSE fan-out contains only row ID,
+revision and deletion state, with a hash of that compact signal. A P2-only SSE
+reader receives no P1 amounts or recognized/source fields. Removing the outer
+recursive SQL sort lets PostgreSQL stop at the capacity threshold; deterministic
+ordering happens after the bounded read. This follows PostgreSQL's
+[recursive CTE evaluation contract](https://www.postgresql.org/docs/16/queries-with.html).
+Three real PostgreSQL checks passed (12.78 s), including stale P1 input/current
+P2 projection permission rejection, P2-only serialized SSE content/hash, and
+EXPLAIN ANALYZE showing 1,001 recursive rows consumed from a 2,001-row subtree.
+
 The first deletion of an automatic leaf or parent now accepts its published
 revision and materializes its source-preserving inputs. Subtree discovery is
 bounded at 1,000 rows, checks every descendant project and rechecks the scope

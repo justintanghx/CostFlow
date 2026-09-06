@@ -19,7 +19,7 @@ async def split_subtree(cur, row_id, *, org_id="local"):
           union
           select {selected} from {table} child join affected parent on child.parent_row_id=parent.row_id
           where child.org_id=%s
-        ) select * from affected order by row_id limit %s""",
+        ) select * from affected limit %s""",
         (org_id, row_id, org_id, MAX_SPLIT_SUBTREE_ROWS + 1),
     )
     rows = [dict(row) for row in await cur.fetchall()]
@@ -27,7 +27,20 @@ async def split_subtree(cur, row_id, *, org_id="local"):
         raise MutationRejected(409, "split_structure_capacity", "split subtree exceeds 1000 rows; select a smaller subtree")
     if len({row["record_id"] for row in rows}) > 1 or len({row["row_id"] for row in rows}) != len(rows):
         raise MutationRejected(409, "split_structure_conflict", "split subtree identity is inconsistent; refresh before editing")
-    return rows
+    # Sorting in the outer SQL query would consume the entire recursive CTE
+    # before LIMIT. Keep the bounded result deterministic only after fetching.
+    return sorted(rows, key=lambda row: row["row_id"])
+
+
+async def split_subtree_projects(cur, rows, *, org_id):
+    """Protect current recognition as well as retained manual project inputs."""
+    projects = {row["recognized_project_id"] for row in rows if row["recognized_project_id"]}
+    if rows:
+        await cur.execute("""select distinct recognized_project_id from business_flow_projection_leaf_rows
+            where org_id=%s and row_id=any(%s::text[]) and recognized_project_id<>''""",
+            (org_id, [row["row_id"] for row in rows]))
+        projects.update(row["recognized_project_id"] for row in await cur.fetchall())
+    return projects
 
 
 async def publish_split_child_revisions(cur, rows, *, root_id):

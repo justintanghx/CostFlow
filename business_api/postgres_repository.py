@@ -732,6 +732,12 @@ async def _append_change_event(
         authoritative = {"id": body.entity_id, "revision": revision,
                          "is_deleted": bool(authoritative.get("is_deleted"))}
         content_hash = _authoritative_content_hash(authoritative)
+    if body.entity_type == "split_row":
+        # One flow can have leaves in several projects. Their subscribers need
+        # an invalidation signal, not another project's row contents.
+        authoritative = {"row_id": body.entity_id, "revision": revision,
+                         "is_deleted": bool(authoritative.get("is_deleted"))}
+        content_hash = _authoritative_content_hash(authoritative)
     await cur.execute(
         """
         insert into business_change_events(
