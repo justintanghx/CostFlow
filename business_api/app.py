@@ -673,7 +673,11 @@ async def _require_postgres_ready(connection_pool: AsyncPostgresPool) -> None:
                     to_regclass('business_login_lockouts') is not null as lockouts_ready,
                     to_regclass('business_user_security') is not null as user_security_ready,
                     to_regclass('business_auth_audit') is not null as auth_audit_ready,
-                    to_regclass('business_change_events') is not null as events_ready,
+                    to_regclass('business_change_events') is not null
+                      and to_regclass('business_event_delivery_counter') is not null
+                      and exists(select 1 from pg_catalog.pg_attribute
+                        where attrelid=to_regclass('business_change_events')
+                          and attname='delivery_sequence' and not attisdropped) as events_ready,
                     to_regclass('business_source_snapshot_manifests') is not null as manifests_ready,
                     to_regclass('business_source_metadata') is not null as source_metadata_ready,
                     to_regclass('cloud_knowledge_base_entries') is not null as knowledge_ready,

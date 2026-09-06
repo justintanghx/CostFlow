@@ -11,6 +11,7 @@ from typing import Any, Protocol
 
 from anyio import CancelScope
 
+from .event_delivery import DELIVERY_BATCH_SIZE, publish_event_batch
 from .models import ChangeEventItem, ChangeEventPage
 from .postgres_pool import AsyncPostgresPool
 
@@ -244,11 +245,12 @@ class PostgresChangeEventStore:
             return False
 
         async def query():
+            await publish_event_batch(self._pool)
             async with self._pool.connection() as conn:
                 async with conn.cursor() as cur:
                     await cur.execute(
                         """select count(*) as total,count(*) filter(where scope_key=any(%s)) as visible
-                        from business_change_events where event_sequence>%s and event_sequence<%s""",
+                        from business_change_events where delivery_sequence>%s and delivery_sequence<%s""",
                         (list(scope_keys), after, before),
                     )
                     return dict(await cur.fetchone() or {})
@@ -268,12 +270,13 @@ class PostgresChangeEventStore:
         visible_scopes = _normalized_scope_keys(scope, scope_keys)
         bounded = max(1, min(int(limit), 500))
 
-        async def query() -> list[dict[str, Any]]:
+        async def query() -> tuple[list[dict[str, Any]], bool]:
+            published = await publish_event_batch(self._pool)
             async with self._pool.connection() as conn:
                 async with conn.cursor() as cur:
                     await cur.execute(
                         """
-                        select events.event_sequence,events.event_id,events.scope_key,
+                        select events.delivery_sequence as event_sequence,events.event_id,events.scope_key,
                                events.audit_id,events.operation_id,events.diagnostics_id,
                                coalesce(mutation.client_mutation_id,'') as client_mutation_id,
                                events.operation,events.entity_type,events.entity_id,
@@ -284,21 +287,21 @@ class PostgresChangeEventStore:
                         from business_change_events events
                         left join business_mutations mutation
                           on mutation.audit_id=events.audit_id
-                        where events.scope_key=any(%s) and events.event_sequence>%s
-                        order by events.event_sequence
+                        where events.scope_key=any(%s) and events.delivery_sequence>%s
+                        order by events.delivery_sequence
                         limit %s
                         """,
                         (list(visible_scopes), max(0, int(after_event_id)), bounded + 1),
                     )
-                    return [dict(row) for row in await cur.fetchall()]
+                    return [dict(row) for row in await cur.fetchall()], published == DELIVERY_BATCH_SIZE
 
-        rows = await _run_cancellation_safe_db_operation(query())
+        rows, delivery_pending = await _run_cancellation_safe_db_operation(query())
         items = [_event_item(row) for row in rows[:bounded]]
         return ChangeEventPage(
             scope_key=scope,
             items=items,
             last_event_id=(items[-1].event_sequence if items else max(0, int(after_event_id))),
-            has_more=len(rows) > bounded,
+            has_more=len(rows) > bounded or delivery_pending,
         )
 
     async def latest_event_sequence(
@@ -308,10 +311,11 @@ class PostgresChangeEventStore:
         visible_scopes = _normalized_scope_keys(scope, scope_keys)
 
         async def query() -> Mapping[str, Any] | None:
+            await publish_event_batch(self._pool)
             async with self._pool.connection() as conn:
                 async with conn.cursor() as cur:
                     await cur.execute(
-                        "select coalesce(max(event_sequence),0) as value "
+                        "select coalesce(max(delivery_sequence),0) as value "
                         "from business_change_events where scope_key=any(%s)",
                         (list(visible_scopes),),
                     )
@@ -360,12 +364,10 @@ class PostgresChangeEventStore:
                             )
                         ]
                     )
-                    for notification in notifications:
-                        try:
-                            if int(notification.payload or 0) > int(after_event_id):
-                                return True
-                        except ValueError:
-                            return True
+                    # NOTIFY contains a source allocation, not a delivered
+                    # cursor. Even a lower number can be a later commit.
+                    if notifications:
+                        return True
                 return False
 
         wait_task = asyncio.create_task(bounded_wait())

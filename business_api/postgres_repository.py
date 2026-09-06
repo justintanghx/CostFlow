@@ -984,9 +984,11 @@ class PostgresBusinessRepository:
 
     async def move_edit_history(self, request, *, user, operation_id, diagnostics_id) -> dict:
         from .edit_history_mutations import move_history
+        from .event_delivery import delivered_mutation_result
 
-        return await move_history(self, request, user=user, operation_id=operation_id,
-                                  diagnostics_id=diagnostics_id)
+        result = await move_history(self, request, user=user, operation_id=operation_id,
+                                    diagnostics_id=diagnostics_id)
+        return await delivered_mutation_result(self._pool, result)
 
     async def commit_mutation(
         self, body: MutationDryRunRequest, *, user: UserContext, impact: ImpactRule,
@@ -994,6 +996,7 @@ class PostgresBusinessRepository:
     ) -> MutationCommitResponse:
         from .edit_history import load_history
         from .edit_history_effects import targets_for
+        from .event_delivery import delivered_mutation_result
 
         _validate_typed_mutation_revision_contract(body)
         _expected_revisions(body, primary_entity_key=_entity_key(body, user_id=user.user_id))
@@ -1001,15 +1004,18 @@ class PostgresBusinessRepository:
         async with conn:
             async with conn.cursor() as cur:
                 history = await load_history(cur, user, lock=True) if targets_for(body) else None
-                return await self._commit_mutation_in_transaction(
+                result = await self._commit_mutation_in_transaction(
                     cur, body, user=user, impact=impact, operation_id=operation_id,
                     diagnostics_id=diagnostics_id, history=history,
                 )
+        return await delivered_mutation_result(self._pool, result)
 
     async def commit_mutation_batch(self, body, *, user, operation_id, diagnostics_id):
+        from .event_delivery import delivered_mutation_result
         from .mutation_batches import commit_batch
 
-        return await commit_batch(self, body, user=user, operation_id=operation_id, diagnostics_id=diagnostics_id)
+        result = await commit_batch(self, body, user=user, operation_id=operation_id, diagnostics_id=diagnostics_id)
+        return await delivered_mutation_result(self._pool, result)
 
     async def _commit_mutation_in_transaction(
         self,

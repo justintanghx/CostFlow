@@ -2291,7 +2291,7 @@ class PostgresReadModelProvider:
                         "authoritative flow record source row is unavailable"
                     )
                 event_rows = fetch(
-                    "select coalesce(max(event_sequence),0) as event_sequence "
+                    "select coalesce(max(delivery_sequence),0) as event_sequence "
                     "from business_change_events where org_id=%s",
                     (self._org_id,),
                 )
@@ -3848,11 +3848,11 @@ class PostgresReadModelProvider:
             scope_sql = "and (scope_key=%s or scope_key=any(%s::text[]))"
             scope_params = ("__org__", list(project_ids))
         events = self._fetchall(
-            f"""select event_sequence,operation,entity_type,field_key,authoritative_result
+            f"""select delivery_sequence as event_sequence,operation,entity_type,field_key,authoritative_result
                 from business_change_events
-                where org_id=%s and event_sequence>%s and event_sequence<=%s
+                where org_id=%s and delivery_sequence>%s and delivery_sequence<=%s
                   {scope_sql}
-                order by event_sequence""",
+                order by delivery_sequence""",
             (self._org_id, previous_sequence, event_sequence, *scope_params),
         )
         if not events or _int(events[-1].get("event_sequence")) != event_sequence:

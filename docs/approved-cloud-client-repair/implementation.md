@@ -26,6 +26,40 @@ The primary checkout and its untracked files remain untouched.
 - [ ] F: focused real integration terminals, documentation regeneration once,
   retained final candidate gate, review, commit/push and release handoff.
 
+### Commit-ordered multi-user notification delivery
+
+Real PostgreSQL reproduced the remaining global sequence race: one transaction
+allocates a smaller source event number but commits after a second client's
+larger number was already read. SSE previously skipped that late commit.
+Migration 050 retains immutable source allocation/audit identities and adds an
+independent delivery cursor plus a small transactional counter. Readers publish
+at most 2,000 committed events under that short counter lock; business mutations
+and compute jobs never acquire it. An indexed empty probe avoids repeated scans
+of retained history. Lock and statement deadlines bound delivery work.
+
+SSE, runtime snapshot cursors, incremental Flow reads and mutation/history/batch
+acknowledgements now use the delivered cursor. Receipt translation happens after
+the business transaction commits and also on idempotent replay. NOTIFY wakes
+for any source allocation, including one numerically below the delivered cursor.
+A competing publisher finishing between receipt lookup and delivery does not
+turn a saved edit into a false pending failure. Native driver cancellation and
+dedicated LISTEN connection cleanup remain retained.
+
+Focused evidence: two real PostgreSQL delivery/scope-gap cases passed (9.57 s);
+the extended two-client late-commit/rollback/replay/single/batch/undo receipt path
+passed (7.08 s), including an independent publisher winning the receipt race.
+Two retained history/batch tests passed (11.42 s). Ten focused SSE/native-driver
+checks passed (4.41 s); the lower-allocation wakeup check passed (3.73 s).
+An isolated legacy-cursor upgrade/reapply test passed (6.63 s), with table-wide
+UPDATE revoked before verifying the actual column-only delivery grant and denial
+of audit-field edits. Source rollback consumes no delivery cursor.
+
+No production migration or rollout has occurred. Startup readiness now requires
+the delivery schema. Deployment/rollback must coordinate the API cursor contract
+and reconnect clients to an authoritative manifest; simultaneous old/new API
+instances must not advertise different cursor meanings. Full desktop/SSE content
+convergence and release-environment migration/rollback acceptance remain open.
+
 ### Ledger comparison publication after reimport
 
 Saved comparisons now also refresh inside the existing background project
@@ -437,8 +471,8 @@ unknown-result recovery, startup dispatch, definitive rejection and dropped
 visible frames. One real PostgreSQL check passed for excluded scope, visible
 scope and missing sequence allocation. These are focused checkpoints; full
 multi-client publication convergence, the final retained gate and deployment
-remain open. In particular, event allocation versus transaction commit order
-needs separate verification before claiming full SSE convergence.
+remain open. The event-allocation/transaction-commit race was subsequently
+reproduced and repaired in the commit-ordered delivery checkpoint above.
 
 ### Atomic forward edit checkpoint (partial item 13)
 

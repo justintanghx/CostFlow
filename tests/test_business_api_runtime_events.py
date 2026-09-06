@@ -1555,6 +1555,9 @@ def test_postgres_event_store_joins_durable_mutation_identity_once() -> None:
         async def fetchall(self):
             return [row, non_mutation_row]
 
+        async def fetchone(self):
+            return None  # No undelivered events before the read-only page query.
+
     cursor = Cursor()
 
     class Connection:
@@ -1576,7 +1579,7 @@ def test_postgres_event_store_joins_durable_mutation_identity_once() -> None:
 
     assert page.items[0].client_mutation_id == "client-42"
     assert page.items[1].client_mutation_id == ""
-    assert cursor.executions == 1
+    assert cursor.executions == 2  # One indexed pending probe and one joined page.
     assert cursor.query.count("business_mutations") == 1
     assert "left join business_mutations" in cursor.query
     assert "mutation.audit_id=events.audit_id" in cursor.query
@@ -1673,6 +1676,37 @@ def test_postgres_event_wait_prefers_and_closes_dedicated_connection() -> None:
 
     assert changed is False
     assert calls == ["open", "listen", "close"]
+
+
+def test_postgres_notify_wakes_for_a_source_allocation_below_the_delivered_cursor():
+    from types import SimpleNamespace
+
+    class Connection:
+        def cursor(self):
+            return self
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            pass
+
+        async def execute(self, query):
+            assert query == "listen costflow_business_events"
+
+        async def commit(self):
+            pass
+
+        async def notifies(self, **kwargs):
+            yield SimpleNamespace(payload="1")
+
+    class Pool:
+        @asynccontextmanager
+        async def connection(self):
+            yield Connection()
+
+    assert asyncio.run(PostgresChangeEventStore("unused", connection_pool=Pool()).wait_for_change(
+        after_event_id=100, timeout=0.01))
 
 
 def test_postgres_event_wait_finishes_native_slice_before_cancel_returns() -> None:
@@ -1774,6 +1808,7 @@ def test_postgres_event_query_finishes_driver_command_before_double_cancel_retur
         class Cursor:
             def __init__(self, connection: Connection) -> None:
                 self.connection = connection
+                self.query = ""
 
             async def __aenter__(self):
                 return self
@@ -1782,6 +1817,7 @@ def test_postgres_event_query_finishes_driver_command_before_double_cancel_retur
                 return None
 
             async def execute(self, _query, _params):
+                self.query = _query
                 self.connection.active = True
                 entered.set()
 
@@ -1791,9 +1827,8 @@ def test_postgres_event_query_finishes_driver_command_before_double_cancel_retur
 
                 await asyncio.shield(asyncio.create_task(finish_driver_command()))
 
-            @staticmethod
-            async def fetchone():
-                return {"value": 0}
+            async def fetchone(self):
+                return None if "delivery_sequence is null" in self.query else {"value": 0}
 
             @staticmethod
             async def fetchall():
@@ -1836,7 +1871,7 @@ def test_postgres_event_query_finishes_driver_command_before_double_cancel_retur
 
     assert first_cancel is True
     assert second_cancel is True
-    assert returned_active == [False]
+    assert returned_active == [False, False]
     assert elapsed < 1.0
 
 
