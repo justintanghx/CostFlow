@@ -85,6 +85,34 @@ def test_budget_move_rejects_missing_source_without_creating_history(postgres_ds
     _run_async(scenario())
 
 
+def test_budget_selection_then_move_can_undo_and_redo_continuously(postgres_dsn):
+    async def scenario():
+        from tests.test_budget_selection_history_postgres import _seed_two
+
+        repository = PostgresBusinessRepository(postgres_dsn)
+        user = UserContext(user_id="alice", role="super_admin", project_ids=["project-1", "project-2"])
+        await _seed_two(repository, user)
+        async with repository._pool.connection() as conn:
+            async with conn.cursor() as cur:
+                await cur.execute("insert into cloud_project_master(org_id,project_id,project_name) values('local','project-2','Second') on conflict do nothing")
+        await _save(repository, user, operation="set_current", payload={"version_id": "v1"})
+        await _command(repository, user, "project-1", operation="rename", payload={"new_project_id": "project-2"})
+        await _command(repository, user, "project-2", operation="set_current", payload={"version_id": "v2"})
+        for _ in range(2):
+            history = await repository.edit_history(user=user)
+            undone = await _move(repository, user, direction="undo", target=history["undo"][-1]["action_id"], revision=history["revision"])
+            versions = await _state(repository, "cloud_project_budget_versions")
+            assert {row["project_id"] for row in versions} == {"project-1"}
+            assert [row["version_id"] for row in versions if row["is_current"]] == ["v2"]
+            await _move(repository, user, direction="redo", target=undone["history"]["redo"][-1]["action_id"], revision=undone["history"]["revision"])
+            versions = await _state(repository, "cloud_project_budget_versions")
+            assert {row["project_id"] for row in versions} == {"project-2"}
+            assert [row["version_id"] for row in versions if row["is_current"]] == ["v2"]
+        await repository._pool.close()
+
+    _run_async(scenario())
+
+
 @pytest.mark.parametrize("change", ["empty_project_aba", "content_aba", "permission"])
 def test_budget_move_history_rejects_other_user_changes_without_partial_restoration(postgres_dsn, change):
     async def scenario():

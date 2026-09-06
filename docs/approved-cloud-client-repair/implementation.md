@@ -44,7 +44,12 @@ ABA, revoked source-project permission, retained selection/content history and
 split creation history. Rejections preserve the whole database/history state.
 Initial validation exposed a stale source-project revision during redo; inverse
 revision lookup and exact version bridging now use the restored project.
-This checkpoint does not close installed-client or final candidate acceptance.
+Standards review found that a restored tab lacked the derived current-version
+identity needed to bridge a prior selection action. That identity now comes from
+the already-read version metadata. The added selection → reassignment → selection
+PostgreSQL terminal passes cumulative undo/redo twice (8.09 s). Spec review of
+the original slice found no other defect. This checkpoint does not close
+installed-client or final candidate acceptance.
 
 ### Bounded ledger upload and cumulative capacity
 

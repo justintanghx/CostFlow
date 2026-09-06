@@ -155,6 +155,10 @@ async def read_effects(cur, body, user, *, lock=False, before_forward=False):
             from .budget_move_history import move_relations
 
             related = await move_relations(cur, target, user, exists=bool(row))
+            if row:
+                current_ids = [item["version_id"] for item in related[0]["budget_move"]["versions"]
+                               if item["is_current"] and not item["is_deleted"]]
+                row["current_version_id"] = current_ids[0] if len(current_ids) == 1 else None
         elif target["table"] == "cloud_project_budget_tabs":
             from .budget_edit_history import budget_versions_guard
 
