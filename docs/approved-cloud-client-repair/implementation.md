@@ -26,6 +26,33 @@ The primary checkout and its untracked files remain untouched.
 - [ ] F: focused real integration terminals, documentation regeneration once,
   retained final candidate gate, review, commit/push and release handoff.
 
+### Verification matrix maintenance before the candidate gate
+
+The retained authority matrix now includes financial-ledger accounting and gets
+its preview hash through the real preview API before validate/commit. Readiness
+compares exact handler identities with the registry; adding an untested handler
+still fails. Fixed counts no longer produce one failure per existing scenario.
+The disposable-schema setup plus preview, validation, denied write, commit,
+idempotent replay and stale revision passed against real PostgreSQL. Together
+with the locale-pinned project import Qt entry, the latest check passed 2 tests
+in 7.42 s. No production fixture or user workbook was used.
+
+Historical 2.2.2 release identity tests now use four explicit immutable test
+inputs; the validator defaults to the actual repository in production and a
+separate check rejects an unrelated live version. Current Build dispatch and
+legacy tail ordering are checked within their own branches. Hash, immutability,
+PostgreSQL, permission and release assertions remain required. The retained
+release/version pair passed 85 tests before detecting the missing ledger matrix
+entry; that entry and its exact-coverage checks have since passed focused tests.
+The authority-terminal rerun passed 41 former failures; the final ambient-locale
+failure was fixed by selecting and restoring the test language explicitly.
+
+The shipping local-authority guard now precedes clearing a previous edit error,
+as required by the retained entry check. Architecture and changelog text describe
+the candidate's compressed reads, own-user history, local downloads, ledger and
+retirement contracts. Generated docs and the retained final gate are still
+pending; these focused results are not a release or installed-client claim.
+
 ### Financial ledger file-to-accounting desktop terminal
 
 The native Qt controller now has a focused file → mapping controls → worker →

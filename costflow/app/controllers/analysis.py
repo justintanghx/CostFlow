@@ -1,4 +1,4 @@
-"""Summary views, data imports, AI analysis and translation for the main window.
+"""Summary views, data imports, AI analysis and UI language for the main window.
 
 Extracted verbatim from ``CostFlow.py`` as a behavior-preserving mixin (an
 intermediate step toward a fully composed controller). ``MainWindow`` mixes
@@ -52,7 +52,7 @@ from costflow.services.i18n import t as _ui_t
 
 
 class AnalysisMixin(FinancialLedgerMixin):
-    """Cost summary home view, imports, AI analysis and translation glue."""
+    """Cost summary home view, imports, AI analysis and UI language glue."""
 
     def _build_v2_home_view_bar(self):
         """Homepage-only view switcher; the rest of TopToolbar stays in Start."""
@@ -6235,10 +6235,10 @@ class AnalysisMixin(FinancialLedgerMixin):
         数字 ``0`` 的人工锁（页面仍显示为空），不会恢复默认公式。
         控制器不枚举或删除祖先/后代锁，向上重算由共享科目计算函数负责。
         """
-        self._v2_last_cost_code_override_error = ""
         self._v2_assert_local_analysis_authority_allowed(
             "write local cost-code override"
         )
+        self._v2_last_cost_code_override_error = ""
         try:
             rid = str(row_id or "")
             if not rid.startswith("cc-"):

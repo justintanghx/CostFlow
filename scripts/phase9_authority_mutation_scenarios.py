@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run the exact 67 typed-mutation scenarios against disposable staging."""
+"""Run every registered typed-mutation scenario against disposable staging."""
 
 from __future__ import annotations
 
@@ -315,6 +315,16 @@ def _execute_one(
     body["idempotency_key"] = idempotency_key
     body["actor_session_id"] = scenario.session_a
 
+    if entity_type == "financial_ledger":
+        status, preview = http.request("POST", "/financial-ledgers/preview", token=scenario.token_a,
+                                       session_id=scenario.session_a, body=body["payload"])
+        if (status != 200 or preview.get("blocked") or not preview.get("preview_hash")
+                or preview.get("revision") != body["expected_revision"]
+                or not isinstance(preview.get("request"), dict)
+                or preview["request"].get("project_id") != body["entity_id"]):
+            raise TerminalExecutionError("mutation_ledger_preview_not_ready")
+        body["payload"] = {**preview["request"], "preview_hash": preview["preview_hash"]}
+
     validate_status, _ = http.request(
         "POST",
         "/mutations/validate",
@@ -475,13 +485,13 @@ def run_mutation_terminal(
     return {
         "schema": SCHEMA,
         "ready": (
-            len(rows) == 67
-            and len(identities) == 67
-            and passed == 67
+            len(rows) == len(fixtures)
+            and identities == {(row["operation"], row["entity_type"]) for row in fixtures}
+            and passed == len(fixtures)
             and bool(local.get("passed"))
         ),
         "implemented": len(rows),
-        "expected": 67,
+        "expected": len(fixtures),
         "passed": passed,
         "failed": len(rows) - passed,
         "missing": [],

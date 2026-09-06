@@ -11,7 +11,7 @@
 | **Companion docs** | [`AGENTS.md`](../AGENTS.md), [`STORAGE_LIFECYCLE_RUNBOOK.md`](STORAGE_LIFECYCLE_RUNBOOK.md), [`docs/SYMBOLS.md`](SYMBOLS.md), [`docs/ui_redesign/README.md`](ui_redesign/README.md) |
 | **Regeneration** | `python scripts/gen_docs.py` updates §8 and [`SYMBOLS.md`](SYMBOLS.md) |
 | **Verification** | `python scripts/gen_docs.py --check` (also in `check.ps1`, pre-commit, CI) |
-| **Verified against** | Device-private/migration SQLite `SCHEMA_VERSION=34`; PostgreSQL application ledger through migration 043; module counts from §8 autogen block |
+| **Verified against** | Device-private/migration SQLite `SCHEMA_VERSION=34`; candidate PostgreSQL application ledger through migration 052 in disposable local PostgreSQL; deployment acceptance recorded separately; module counts from §8 autogen block |
 Table of contents
 0. [Document metadata](#0-document-metadata)
 0.5. [AI and contributor onboarding](#05-ai-and-contributor-onboarding)
@@ -144,7 +144,7 @@ See [§7.6](#76-redesign-phase-map) for the code/test mapping per phase.
 | Attachment download | `test_text_utils.py`, `test_download_index_record.py`, `test_download_records_dict_eq.py`, `test_refresh_download_surface.py`, `test_source_ingestion.py` | **Partial** - offline tests cover text helpers, download-index recording, grid-record extraction, surfaced failure cause, and batch task construction that lazily resolves missing Speed/Payment links before skipping rows; source attachment-count caps still need a focused regression test and no Playwright controller tests run in CI |
 | Authoritative row and contract links | `costflow/services/link_opening.py`, `costflow/app/controllers/download_controller.py`, `costflow/app/controllers/grid_interaction.py`, `costflow/views/grid.py` | Speed Lark, Payment Lark and Ramp row actions dispatch only the normalized link already present in the authoritative cloud projection; a click never reopens a source workbook, scans a database or performs network validation. Invalid links produce an immediate diagnostic. Contract columns expose preview and download from the real grid context menu using only the selected row's verified snapshot metadata. Contract actions match the selected contract exactly, deduplicate by contract id/normalized URL and prompt before opening one of several distinct links. Dynamic Cost exports append an unmerged row-level **Link** column backed by the same authoritative URL and a real Excel hyperlink. |
 | AI analysis | `costflow/app/controllers/analysis.py`, `costflow/services/cloud_ai_result_authority.py`, `costflow/workers/cloud_ai_result_worker.py` | The desktop may read a user-selected attachment, but analysis takes flow and Cost Code inputs only from verified cloud snapshots. Pending/discard operations are typed `ai_cost_analysis` mutations; apply sends only the analysis id and authoritative revision to the server-owned `apply_ai_cost_analysis` job, then reloads the verified snapshot. The client never constructs shared split rows or reads/writes the local AI-result DAO in the shipping 2.2.2 runtime. Legacy DAO/SplitEngine paths are migration/test-only. |
-| Translation and UI language | `costflow/services/i18n.py`, `costflow/services/translate.py`, `costflow/workers/translate_worker.py`, `costflow/i18n_strings.py` | Product-owned UI chrome uses explicit translation keys in both directions: Chinese mode renders Chinese system text and English mode renders English system text. Runtime language changes call each owned surface's explicit `retranslate()` path; no global Qt text hook or display-text reverse lookup is installed. Server/read-model language identities are stable semantic tokens negotiated through a versioned, additive presentation contract, while the default v1 wire remains readable by the released 2.2.3 client. Company Cost Code descriptions/explanations, project names and imported source values are business authority and must never pass through UI translation. Provider translation retains only a keyring credential reference plus an allowlisted cache whose field-level contract proves it contains no shared business rows. If that cache proof is absent, persistence is disabled rather than treated as business fallback. |
+| UI language | `costflow/services/i18n.py`, `costflow/i18n_strings.py` | Product-owned controls, headings and cached summaries use explicit Chinese/English keys and owned `retranslate()` paths. Language changes do not refetch or translate business values. Company Cost Code descriptions, project names and imported values remain authoritative. Content translation providers, models, credentials, workers and packaging have been retired. |
 | File imports | `costflow/services/business_api_source_imports.py`, `costflow/services/source_import_contract.py`, `costflow/views/import_help_dialog.py`, `business_api/file_imports.py`, `business_api/ramp_reconciliation.py` | All production imports use `POST /imports/files` with type-specific server parsers and current cloud revision/idempotency binding; stale local state is never a write guard. Preview POSTs are transmitted once and never automatically replayed after a transport or session failure. Ramp preview and confirm use the existing 300-second complete-import budget; real Speed/Payment exports use a 900-second source-operation ceiling because an all-table Speed export can contain about 25,000 rows. The apply claim uses the same 300-second long-operation lease, and its heartbeat retries only transient PostgreSQL transport/pool errors within that deadline; semantic lease loss still fails closed immediately. CPU-bound workbook parsing and archive inspection run outside the API event loop so health, diagnostics and cancellation remain responsive; durable preview completion returns only the compact preview envelope instead of echoing the stored workbook and parsed payload. Both paths return immediately on completion while the desktop displays upload progress, remains visibly busy during server validation/reconciliation and exposes cooperative cancellation. XLSX archive inspection counts worksheet XML rows/cell references even when the producer emits stale `A1` dimension metadata. It allows only inert HTTP/HTTPS hyperlink relationships required by Lark record links; external workbooks, file links and all other external package relationships remain rejected. Ramp always uploads one complete selected form and requires `form_key`, `snapshot_mode=complete_form` and `identity_version=ramp.identity.v2`; PostgreSQL preview/confirm reconciles persistent occurrence, retirement and protected manual state. One confirmation of a complete preview authorizes every listed same-form retirement and manual-overlay impact; there is no second retire-only UI. The active bilingual Data-menu import help documents every shipping import type, both Ramp forms, required Links, preview/confirm and duplicate handling. Contract scope remains part of contract-ledger/Cost-Code processing; external dynamic-cost and standalone Vendor/Contract Scope imports remain retired. |
 | Local data foundation | `costflow/db.py`, `costflow/services/business_api_read_cache.py` | Legacy business/mirror tables remain available only to migration, rollback and tests. Once the authoritative runtime is attached, startup skips legacy AutoCache, SplitCache, local Cost Code seeding and `SyncEngine`. Normal 2.2.2 runtime uses only the encrypted account/org/project/view/revision/hash-scoped display cache after online revalidation; no shared-business SQLite table is a read, write, compute or fallback authority. |
 | Feature-map registry | `test_feature_map.py` | **Strong** - feature ids, primary entries and symbol paths stay unique and resolvable, so multi-window refactors have one canonical navigation spine |
@@ -156,7 +156,7 @@ See [§7.6](#76-redesign-phase-map) for the code/test mapping per phase.
 | Auth, permissions and scoped windows | `business_api/auth.py`, `costflow/services/permission_contract.py`, `costflow/services/cloud_runtime.py`, `costflow/services/scoped_views.py`, `costflow/views/scoped_workbench_dialog.py` | Supabase Auth and PostgreSQL RLS are authoritative. The only assignable roles are `super_admin`, `editor` and `guest`; legacy `admin` and `special_editor` values canonicalize to `super_admin` and `editor`. Every active user can read all non-hidden business data. Project/edit scope limits writes only, not reads; a guest is read-only by default but an explicit per-user rule may grant a normal business operation. The frozen PRODUCT manifest determines action visibility/disablement and server rejection, and every denial is visible rather than a silent no-op. Admin-service mutations require a recent `aal2` token. Scoped windows render only verified cloud snapshots; historical local permission mirrors are migration/test-only. |
 | Source acquisition metadata | `costflow/services/source_versioning.py` | Retained only for local acquisition metadata, migration diagnostics and tests. It must not publish authoritative source rows or replace cloud source state; production source imports go through `business_api /imports/files`. |
 | Special business modules | `business_api/postgres_repository.py`, `business_api/postgres_read_models.py`, `costflow/views/contract_ledger_dialog.py`, `costflow/views/supplier_maintenance_dialog.py`, `costflow/app/controllers/analysis.py` | Worker, contract-ledger, supplier and labor operations use typed Business API mutations/imports, PostgreSQL revision/audit and verified snapshots. Contract-ledger import generates detail lines only when required source facts are present; incomplete facts retain user-owned rows without invented recognition. Add/delete actions use stable UUIDs and surface stale-row/OCC failures. Legacy local audit/sync implementations are not shipping authority. |
-| Unified right-click actions | `costflow/services/right_click_actions.py`, `costflow/views/grid_context_menu.py`, `costflow/app/controllers/grid_interaction.py` | Phase 14 selection normalization and shared translate/download/AI/modify-details actions; `grid_context_menu.py` renders the standard PyQt menu layout and `GridInteractionMixin` wires it into the main grid and scoped workbench with multi-cell selection support. Extra view-specific actions explicitly ignore Qt's `checked` argument so no-argument handlers such as contract detail-line deletion run reliably. |
+| Unified right-click actions | `costflow/services/right_click_actions.py`, `costflow/views/grid_context_menu.py`, `costflow/app/controllers/grid_interaction.py` | Phase 14 selection normalization and shared download/AI/modify-details actions; `grid_context_menu.py` renders the standard PyQt menu layout and `GridInteractionMixin` wires it into the main grid and scoped workbench with multi-cell selection support. Extra view-specific actions explicitly ignore Qt's `checked` argument so no-argument handlers such as contract detail-line deletion run reliably. |
 | Plan consistency acceptance | `costflow/services/plan_acceptance.py`, `costflow/views/plan_acceptance_dialog.py`, `costflow/app/controllers/plan_acceptance.py`, `costflow/views/toolbar.py` | Final redesign acceptance workbench: registry of plan/UI_ARCHITECTURE requirements, runtime MainWindow probes classifying each item as UI-operable vs service-only vs missing, filterable PyQt checklist with refresh/copy/open-shortcut, toolbar **计划验收** entry. |
 | Legacy auto-cache & recovery | `costflow/services/cache.py` | Migration/test-only snapshot tooling. It cannot restore, publish or compute shared business state in the shipping 2.2.2 runtime. |
 | Legacy split-row cache | `costflow/services/split_cache.py` | Migration/test-only `SplitEngine` cache. Shipping runtime call count must be zero. |
@@ -617,14 +617,66 @@ flowchart TD
 composed from single-responsibility **controller mixins**. Shared parsing,
 recognition, splitting, attribution and rollups execute behind the Business API
 and persist in PostgreSQL. Pure logic remains Qt-free and testable; the desktop
-contains only snapshot validation, presentation and user-operation orchestration.
+contains snapshot validation, presentation and user-operation orchestration.
+Financial ledger file parsing and comparison are a deliberate local exception:
+they use verified display data and private drafts until explicit accounting.
+
+### Cloud/client repair contracts
+
+Project subject, supplier, fee and payment views publish together from the same
+financial facts. Migration 052 / project analysis v4 also stores compressed
+desktop JSON. Manifest reads stay small; complete reads share bounded compressed
+bytes and stream request-specific preferences, without rebuilding or decoding
+project rows in the API. Only changed source records schedule their dependent
+work. Current and previous publications are retained; incomplete or superseded
+generations remain visibly pending. Publication JSON/transfer limits are 512/64
+MiB, and the shared response cache is 128 MiB with bounded admission/construction.
+
+Personal edit history belongs to the authenticated organization/user across
+projects and views, with ten successful business actions. Cumulative undo/redo
+uses typed inverses and exact current permission/input/version guards in one
+transaction. No-op/failure preserves redo; a new edit clears redo. Imports,
+financial accounting, permission administration and permanent budget deletion
+use their own explicit workflows rather than personal history. Source fields
+remain unchanged by recognized-field edits. Each subject level owns its merged
+pending cost and net overrun/surplus; overlapping levels never multiply totals.
+
+Flow links are readonly/exportable cached values, opened by the desktop.
+Download mode exposes temporary checkboxes for currently filtered and expanded
+detail rows, including offscreen rows but excluding unloaded or hidden rows.
+Filtering resets the selection, sorting preserves it, and stale source changes
+invalidate it. Downloads use the desktop browser, deduplicate URLs, and copy a
+single collected result into selected supplier folders when necessary. Supplier
+and payee are one concept; recipients within one flow retain separate identity.
+
+The project subject toolbar imports financial ledger Excel files using explicit
+sheet, column and detail-range mappings. Payment negatives become positive cost;
+refund positives reduce cost. Comparisons group by flow number and recipient;
+Ramp uses amount and a uniquely resolved fuzzy recipient match. Ambiguities need
+explicit choices. Complete/partial reimports retain user modifications/deletions,
+and accounting atomically updates ledger links, annotations and off-process
+costs. Deleting an off-process source removes its derived subject cost. The
+comparison column participates in export. Limits are 20,000 retained payments,
+200,000 scanned source rows, 64 ranges and 16 MiB accounting requests.
+
+Content translation models, workers, provisioning, gateway and packaging have
+been removed; static Chinese/English UI and cloud AI cost analysis remain.
+Desktop Save/Backup and workbook autosave are removed, while private preferences,
+verified caches and existing server backup controls remain. Import previews have
+scrollable details and bounded buttons. The source footer contains only Speed
+Lark, Payment Lark and Ramp's persisted latest successful refresh times, including
+unchanged successful refreshes. Freeze rendering uses shared pixel geometry and
+span lookup; all four scrollbar arrows act on the same scroll positions.
+
+Exact development evidence and remaining native/deployment acceptance are in
+[`approved-cloud-client-repair/implementation.md`](approved-cloud-client-repair/implementation.md).
 ### 3.1 Layering and dependency rules
 ```
 CostFlow.py                    # launcher only — no feature logic
   costflow/app/                # Qt shell + controller mixins
     controllers/               # MainWindow behavior (one concern each)
   costflow/views/              # reusable PyQt widgets and dialogs
-  costflow/workers/            # QThread wrappers (load, split, AI, translate)
+  costflow/workers/            # QThread wrappers (snapshots, edits, acquisition, AI, ledger)
   costflow/integrations/       # Playwright / network (lazy-import in run())
   costflow/services/           # presenters, cache, permissions, reports
   costflow/*.py                # Qt-free domain (loader, split_engine, schema, …)
@@ -1124,9 +1176,8 @@ right-click actions across future grids and scoped windows. `SelectionResolver`
 normalizes single cells, multi-cell ranges, Ctrl-selected cells and selected rows
 into cells and affected rows carrying `record_key`, `source_key`, `request_no`,
 `row_id`, `field_key`, display text and project/url trace metadata. The action
-service exposes one registry for translate, download, AI analyze and modify
-details. Translation writes cache/results but does not overwrite source cells
-unless explicitly requested; download resolves selected rows to URL/record-key
+service exposes one registry for download, AI analyze and modify
+details. Content translation has been retired. Download resolves selected rows to URL/record-key
 requests and records successful downloads in `downloads_index`; AI payloads carry
 trace fields instead of only visible text. Modify-details returns manual audit
 history, formula lineage, override default/override values and conflict records.
@@ -1414,7 +1465,7 @@ CostFlow/
       controllers/     # MainWindow controller mixins (one concern each)
     integrations/      # Playwright browser workers (Lark / Ramp / download)
     workers/           # background QThread workers
-    services/          # DB cache, AI, translate, cloud, local save, ...
+    services/          # verified cache, AI, cloud, ledger, local preferences
     views/             # PyQt widgets, dialogs, grid, presenter
     *.py               # domain/foundation modules (loader, schema, paths, ...)
     __main__.py        # `python -m costflow`
@@ -1448,7 +1499,7 @@ hard-code `os.path.join(script_dir, "...")` in feature code.
 - `asset_path(name)` — a bundled asset under `costflow/assets`.
 On-disk names that are NOT renamed for compatibility were intentionally aligned
 to `costflow` in this revision: the database is `costflow.db` and the keyring
-services are `costflow.ai` / `costflow.translation` / `costflow.feishu`.
+services are `costflow.ai` / `costflow.feishu`.
 ## 7.5 Domain model reference
 Condensed reference for the core data shapes. Full DDL lives in
 [`SUPABASE_SCHEMA.md`](ui_redesign/SUPABASE_SCHEMA.md); PostgreSQL migrations
@@ -1907,7 +1958,7 @@ Full signatures: see [`SYMBOLS.md`](SYMBOLS.md).
 | `ReportService.generate_report` | `reports.py` | Weekly/monthly snapshot + revision |
 | `PermissionService.check_action` | `permissions.py` | Allow/deny with reason |
 | `FlowRecognitionService.recognize_record` | `master_data_sync.py` | Project/vendor recognition cache writes |
-| `RightClickActionService.run_action` | `right_click_actions.py` | Translate/download/AI/modify-details |
+| `RightClickActionService.run_action` | `right_click_actions.py` | Download/AI/modify-details |
 | `SourceVersionService.classify_import` | `source_versioning.py` | Incremental import row classification |
 | `SplitCacheService.try_hydrate` | `split_cache.py` | Load split rows from SQLite before UI paint |
 | `CacheCoordinator.get_or_build` | `cache_coordinator.py` | L2 presenter cache with revision key |
@@ -1932,7 +1983,7 @@ Full signatures: see [`SYMBOLS.md`](SYMBOLS.md).
 | Symbol | Module | Purpose |
 | --- | --- | --- |
 | `SplitPrecomputeWorker` | `split_worker.py` | Background incremental split persist |
-| `TranslationWorker` / `AIWorker` | `translate_worker.py`, `ai_worker.py` | Network calls off UI thread |
+| `AIWorker` / `FinancialLedgerWorker` | `ai_worker.py`, `financial_ledger_worker.py` | Cloud AI or local ledger/explicit accounting work off UI thread |
 ## 9. Testing logic
 Headless (offscreen) Qt suite under `tests/`, run with `pytest` + `pytest-qt`.
 ### Environment and fixtures
@@ -1954,8 +2005,10 @@ Headless (offscreen) Qt suite under `tests/`, run with `pytest` + `pytest-qt`.
   cover target schema binding, typed parity normalization, journal ordering,
   post-commit mutation refusal and explicit production confirmations; the real
   PostgreSQL staging gate separately proves the SQL transaction and rollback.
-**Policy:** never touch Playwright, xlwings, network or keyring in tests; mock
-or inject fakes per `conftest.py` patterns.
+**Policy:** ordinary unit tests inject external integrations. Real PostgreSQL,
+HTTP and Qt acceptance use explicit disposable fixtures and loopback services;
+they must never use production credentials/data implicitly. Named browser or
+release acceptance retains its actual terminal requirements.
 ### Phase 7S deterministic gate lanes
 `scripts/phase7s_pytest_lanes.py` is the shared local/CI pytest entry point. It
 binds every lane receipt to the current canonical plan plus independent product
@@ -1992,6 +2045,12 @@ repair only when that callback is inert and B completes its full modal sequence.
 
 ### V1 focused feedback lanes
 The repository also retains narrower lanes for faster local feedback.
+- During implementation, select affected business contract nodes only. Re-run
+  only changed/failing paths unless a shared seam introduces a broader concern.
+  Run the composite gate once after the final candidate and documentation are
+  stable; native exit codes, JUnit and applicable PostgreSQL/Qt/TLS assertions
+  remain mandatory. Historical release tests use version-consistent fixtures;
+  current release build tests exercise their current dispatcher separately.
 - Registered pytest markers: `unit`, `db`, `ui`, `sync`, `io`, `slow`,
   `timeout`, `gate_a`, `gate_b`, `gate_c`, and `real_qt_input_dialog`.
 - `scripts/check-fast.ps1` is the fast lane. It runs `compileall`, then
@@ -2061,7 +2120,7 @@ of the superseded harness and is not an acceptable 2.2.2 release contract.
 | Attachment download | `test_text_utils.py`, `test_download_index_record.py`, `test_download_records_dict_eq.py`, `test_refresh_download_surface.py`, `test_source_ingestion.py` | **Partial** - offline tests cover text helpers, download-index recording, grid-record extraction, surfaced failure cause, and batch task construction that lazily resolves missing Speed/Payment links before skipping rows; source attachment-count caps still need a focused regression test and no Playwright controller tests run in CI |
 | Authoritative links and Dynamic Cost export | `test_authoritative_link_opening.py`, `test_contract_link_opening.py`, `test_grid_export_snapshot.py`, `test_i18n_surface_scan.py` | **Strong at the desktop entry boundary** — covers sub-100 ms application dispatch for Speed Lark, Payment Lark and Ramp without workbook lookup, immediate missing-link diagnostics, exact contract selection/deduplication, Chinese/English row-level Excel hyperlink output, and registered bilingual surface terminology. |
 | Application close confirmation | `test_display_interaction.py`, `test_qt_authority_lifecycle.py`, `test_source_import_lifecycle_ui.py`, `test_business_import_lifecycle_ui.py` | **Strong at the real Qt entry boundary** — invokes `MainWindow.closeEvent`, captures the actual `QMessageBox` title, body and button labels in Chinese and English, rejects replacement/mojibake text, and proves No keeps the window while Yes drains retained workers. Import cancellation tests cover blocked upload, queued preview/terminal signals, the two-confirmation handoff and multi-file early stop without a new dialog, refresh or QThread. Final signed host/Sandbox acceptance remains the frozen-package boundary. |
-| AI / translation | `test_ai_cost_cloud_authority.py`, `test_ai_cost_single_flow.py`, `test_ai_cost_analysis_batch.py`, `test_ai_cost_analysis.py`, `test_ai_cost_analysis_dialog.py`, `test_ai_cost_analysis_dao.py`, `test_ai_cost_match.py`, `test_workers.py` | **Strong for the 2.2.2 AI boundary** - cloud entry tests poison local result DAO, record reload, SQLite Cost Code, SplitEngine and local split replacement; they verify typed pending/discard, server apply-job polling, batch cloud persistence and verified summary refresh. Translation remains covered by injected fakes. |
+| AI | `test_ai_cost_cloud_authority.py`, `test_ai_cost_single_flow.py`, `test_ai_cost_analysis_batch.py`, `test_ai_cost_analysis.py`, `test_ai_cost_analysis_dialog.py`, `test_ai_cost_analysis_dao.py`, `test_ai_cost_match.py`, `test_workers.py` | **Strong for the 2.2.2 AI boundary** - cloud entry tests poison local result DAO, record reload, SQLite Cost Code, SplitEngine and local split replacement; they verify typed pending/discard, server apply-job polling, batch cloud persistence and verified summary refresh. |
 | File imports | `test_business_api_contracts.py`, `test_business_api_client.py`, `test_source_import_buttons.py`, `test_workers.py` | **Moderate** - covers `/imports/files` upload/write contracts for source and business import types; parser fidelity remains type-specific and should be expanded per workbook family. |
 | Local data foundation | `test_cloud_authority_sqlite_guard.py`, `test_cloud_runtime.py`, cutover tests, legacy `test_db.py` | **Strong for production fail-closed behavior** - the connection-level guard rejects existing/future shared tables, raw-connection and sync/outbox/schema writes while allowing only explicit device state; encrypted snapshots require online revision/hash validation, close each SQLite connection at the operation boundary, and permit immediate Windows cache-file cleanup. |
 | Feature-map registry | `test_feature_map.py` | **Strong** - feature ids, primary entries and symbol paths stay unique and resolvable, so multi-window refactors have one canonical navigation spine |

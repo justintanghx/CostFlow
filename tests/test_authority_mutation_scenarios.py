@@ -143,10 +143,10 @@ def _authority_trace() -> list[dict]:
     ]
 
 
-def test_manifest_owns_exact_67_resolved_shipping_requests_without_results() -> None:
+def test_manifest_owns_every_resolved_shipping_request_without_results() -> None:
     rows = mutation_scenarios()
 
-    assert len(rows) == 67
+    assert len(rows) == len(MUTATION_HANDLERS)
     assert _keys(rows) == set(MUTATION_HANDLERS)
     assert all(row["classification"] == "RESOLVED" for row in rows)
     assert all(row["setup_dependencies"] for row in rows)
@@ -160,7 +160,7 @@ def test_manifest_owns_exact_67_resolved_shipping_requests_without_results() -> 
 
     manifest = mutation_scenario_manifest()
     assert manifest["schema"] == "costflow.authority_mutation_scenarios.v1"
-    assert manifest["cardinality"] == {"mutations": 67}
+    assert manifest["cardinality"] == {"mutations": len(MUTATION_HANDLERS)}
     assert manifest["unresolved"] == []
     assert manifest["ready"] is False
     _assert_no_result_claims(manifest)
@@ -427,6 +427,8 @@ def test_driver_executes_every_request_and_captures_api_postgres_and_zero_local_
             assert method == "POST"
             assert body is not None
             self.calls.append((path, token, session_id, idempotency_key))
+            if path == "/financial-ledgers/preview":
+                return 200, {"blocked": [], "revision": 0, "request": body, "preview_hash": "verified-preview"}
             if path == "/mutations/validate":
                 return 200, {"accepted": True}
             assert body["idempotency_key"] == idempotency_key
@@ -481,14 +483,14 @@ def test_driver_executes_every_request_and_captures_api_postgres_and_zero_local_
         run_id="test-run",
     )
 
-    assert result["ready"] is True
-    assert result["implemented"] == result["expected"] == 67
+    assert result["ready"] is True, result["missing"]
+    assert result["implemented"] == result["expected"] == len(MUTATION_HANDLERS)
     assert result["missing"] == []
     assert result["local_authority"]["shared_business_reads"] == 0
     assert result["local_authority"]["shared_business_writes"] == 0
     assert set(preparer.identities) == set(MUTATION_HANDLERS)
     assert set(postgres.identities) == set(MUTATION_HANDLERS)
-    assert len(http.calls) == 67 * 5
+    assert len(http.calls) == len(MUTATION_HANDLERS) * 5 + 1
 
 
 def test_driver_fails_closed_before_mutations_when_local_authority_trace_is_nonzero() -> None:

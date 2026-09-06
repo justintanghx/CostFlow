@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tomllib
 import zipfile
+from functools import partial
 from pathlib import Path
 
 import pytest
@@ -442,12 +443,26 @@ FUTURE_GATE_SCHEDULE = (
 )
 
 
-def _load_promotion_module():
+def _legacy_release_script(text: str) -> str:
+    """Keep shared parameters/helpers and the legacy execution branch."""
+    start = text.index("function Invoke-ProductRecoveryBuild {")
+    end = text.index("if ($productRecoveryRelease) {", start)
+    return text[:start] + text[end:]
+
+
+def _load_promotion_module(*, reference_identity=True):
     path = ROOT / "scripts" / "release_promotion_manifest.py"
     spec = importlib.util.spec_from_file_location("release_promotion_manifest", path)
     assert spec and spec.loader
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
+    if reference_identity:
+        # Receipt/asset tests use a consistent historical input. Keep the real
+        # validator, and keep the actual migration catalog and artifact guards.
+        module.repository_version_identity = partial(
+            module.repository_version_identity,
+            repository_root=ROOT / "tests" / "fixtures" / "release_222_identity",
+        )
     return module
 
 
@@ -2509,7 +2524,8 @@ def test_check_ps1_uses_compact_product_quality_summary() -> None:
     assert "canonical" not in text.lower()
     assert "COSTFLOW_QUALITY_SOURCE_ARCHIVE" not in text
     assert "exit $aggregateExit" in text
-    assert "legacy 2.2.2 formal release workflow is retired for 2.2.3+" in release_text
+    assert "2.2.3+ accepts -ReleasePhase Build only" in release_text
+    assert "scripts/release_226_tail.py" in release_text
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows PowerShell 5.1 contract")
@@ -2793,8 +2809,10 @@ def test_signed_build_cli_emits_deterministic_sandbox_compatible_manifest(
 def test_release_script_never_mutates_committed_version() -> None:
     text = (ROOT / "scripts" / "release.ps1").read_text(encoding="utf-8-sig")
 
-    assert "WriteAllText" not in text
+    # Writing a task's build receipt is not a version-source mutation.
+    assert re.findall(r"\[System.IO.File\]::WriteAllText\(\s*([^,\n]+)", text) == ["$manifestPath"]
     assert "__version__ =" not in text
+    text = _legacy_release_script(text)
     assert "release_promotion_manifest.py" in text
     assert "git status --porcelain" in text
     assert "--untracked-files=no" not in text
@@ -3425,6 +3443,9 @@ def test_signed_build_preflight_rejects_missing_red_or_cross_h_gate(
 
 def test_release_build_is_no_cache_and_uses_frozen_source_archive() -> None:
     text = (ROOT / "scripts" / "release.ps1").read_text(encoding="utf-8-sig")
+    # These 2.2.2 ordering assertions apply after the current-release dispatcher
+    # returns, not to the separately authorized current build function above it.
+    text = _legacy_release_script(text)
     full_setup = (ROOT / "scripts" / "build_full_setup.py").read_text(encoding="utf-8")
 
     assert "SkipBuild" not in text
@@ -3503,6 +3524,12 @@ def test_repository_release_version_contract_is_single_source_and_complete() -> 
             "Compatibility / rollback",
         ],
     }
+
+
+def test_live_repository_identity_still_rejects_an_unrelated_release_version() -> None:
+    module = _load_promotion_module(reference_identity=False)
+    with pytest.raises(ValueError, match="tracked code version does not match release"):
+        module.repository_version_identity("0.0.0-unrelated")
 
 
 @pytest.mark.parametrize(

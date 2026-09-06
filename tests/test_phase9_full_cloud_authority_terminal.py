@@ -234,7 +234,7 @@ def test_source_contract_is_derived_from_shipping_registries() -> None:
     ]
     assert contract["jobs"] == sorted(KNOWN_JOB_TYPES)
     assert contract["views"] == sorted(CLOUD_VIEW_PATHS)
-    assert contract["cardinality"] == {"imports": 11, "mutations": 67, "jobs": 10, "views": 14}
+    assert contract["cardinality"] == {"imports": 11, "mutations": len(MUTATION_HANDLERS), "jobs": 10, "views": 14}
     assert contract["currency_authority"] == "USD"
 
 
@@ -396,7 +396,7 @@ def test_prepare_mode_generates_exact_matrices_from_shipping_registries(
     assert prepared["ui_driver_binding"] == authority._fixed_ui_driver_descriptor()
     assert "ui_driver" not in prepared
     assert len(prepared["imports"]) == 11
-    assert len(prepared["mutations"]) == 67
+    assert len(prepared["mutations"]) == len(MUTATION_HANDLERS)
     assert len(prepared["jobs"]) == 10
     assert prepared["mutations"] == [
         {
@@ -671,7 +671,7 @@ def test_unresolved_contract_covers_every_identity_without_claiming_pass() -> No
     assert {row["import_type"] for row in payload["receipts"]["imports"]} == set(
         source_contract()["imports"]
     )
-    assert len(payload["receipts"]["mutations"]) == 67
+    assert len(payload["receipts"]["mutations"]) == len(MUTATION_HANDLERS)
     assert len(payload["receipts"]["jobs"]) == 10
     assert len(payload["receipts"]["views"]) == 14
     assert all(
@@ -1016,7 +1016,7 @@ def test_formal_cli_threads_explicit_job_timeout_through_complete_runner_path(
     assert runtime.close_calls == 1
     assert owner.close_calls == 1
     assert len(manifest["sections"]["imports"]["matrix"]) == 11
-    assert len(typed["mutations"]) == 67
+    assert len(typed["mutations"]) == len(MUTATION_HANDLERS)
     assert len(typed["jobs"]) == 10
     assert len(manifest["sections"]["views"]["matrix"]) == 14
     assert manifest["coverage"]["expected_ids"] == manifest["coverage"]["visited_ids"]
@@ -1066,7 +1066,7 @@ def test_scenario_requires_exact_matrix_and_loopback_targets(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     path, raw = _scenario(tmp_path, monkeypatch)
-    assert len(load_scenario(path).mutations) == 67
+    assert len(load_scenario(path).mutations) == len(MUTATION_HANDLERS)
 
     raw["runtime"]["api_url"] = "https://api.costflowx.com"
     path.write_text(json.dumps(raw), encoding="utf-8")
@@ -2439,7 +2439,7 @@ def test_full_terminal_uses_real_job_collector_without_changing_import_or_mutati
     section = result["sections"]["typed_mutations_jobs"]
     assert result["ready"] is True
     assert len(result["sections"]["imports"]["matrix"]) == 11
-    assert len(section["mutations"]) == 67
+    assert len(section["mutations"]) == len(MUTATION_HANDLERS)
     assert len(section["jobs"]) == 10
     assert all(row["passed"] for row in section["jobs"])
     assert section["mutation_job_pump"]["passed"] is True
@@ -2516,7 +2516,7 @@ def test_full_terminal_uses_real_job_collector_without_changing_import_or_mutati
         ui=Ui(),
     )
     assert red_result["ready"] is False
-    assert len(red_result["sections"]["typed_mutations_jobs"]["mutations"]) == 67
+    assert len(red_result["sections"]["typed_mutations_jobs"]["mutations"]) == len(MUTATION_HANDLERS)
     assert red_result["sections"]["typed_mutations_jobs"]["mutation_job_pump"]["passed"] is True
     assert "job_queue_drain" in red_result["coverage"]["failed_ids"]
     assert red_result["sections"]["typed_mutations_jobs"]["queue_drain"]["round_count"] == 1
@@ -3088,7 +3088,7 @@ def test_full_terminal_preserves_complete_mutation_red_batch_and_runs_other_sect
     assert result["ready"] is False
     assert result["sections"]["imports"]["passed"] is True
     typed = result["sections"]["typed_mutations_jobs"]
-    assert len(typed["mutations"]) == 67
+    assert len(typed["mutations"]) == len(MUTATION_HANDLERS)
     assert sum(not row["passed"] for row in typed["mutations"]) == 2
     assert typed["mutation_job_pump"]["passed"] is True
     assert len(typed["jobs"]) == 10

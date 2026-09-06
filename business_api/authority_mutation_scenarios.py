@@ -10,6 +10,8 @@ from __future__ import annotations
 import copy
 from typing import Any
 
+from costflow.services.financial_ledger import RULE_VERSION as LEDGER_RULE_VERSION
+
 from .postgres_mutations import MUTATION_HANDLERS
 
 SCHEMA = "costflow.authority_mutation_scenarios.v1"
@@ -136,6 +138,12 @@ def _upsert_delete_restore(
 
 
 _MUTATIONS: list[dict[str, Any]] = [
+    _mutation(
+        "upsert", "financial_ledger", _PROJECT,
+        {"project_id": _PROJECT, "mode": "complete", "rule_version": LEDGER_RULE_VERSION, "lines": []},
+        setup=("project:authority-project:active", "financial_ledger:authority-project:absent"),
+        evidence=("tests/test_financial_ledger_postgres.py", "tests/test_financial_ledger_desktop_postgres.py"),
+    ),
     _mutation(
         "bind",
         "project_mapping",

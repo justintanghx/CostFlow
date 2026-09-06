@@ -285,7 +285,8 @@ def source_contract() -> dict[str, Any]:
     ]
     jobs = sorted(KNOWN_JOB_TYPES)
     views = sorted(CLOUD_VIEW_PATHS)
-    if (len(imports), len(mutations), len(jobs), len(views)) != (11, 67, 10, 14):
+    fixture_keys = {(row["operation"], row["entity_type"]) for row in mutation_scenarios()}
+    if (len(imports), len(jobs), len(views)) != (11, 10, 14) or fixture_keys != set(MUTATION_HANDLERS):
         raise TerminalInputError("source_contract_cardinality_drift")
     currencies = {str(_GOLDEN_SPLIT_FIXTURE["normalized_source"].get("currency") or "").strip()}
     if currencies != {"USD"}:
@@ -1454,7 +1455,7 @@ def prepare_scenario(
     ramp_staging_contract_path: Path,
     ramp_receipt_paths: dict[str, Path],
 ) -> dict[str, Any]:
-    """Generate the exact 67/10/11/14 scenario identities from shipping registries."""
+    """Generate complete scenario identities from shipping registries."""
     _assert_output_path_available(output_path)
     try:
         seed = json.loads(seed_path.read_text(encoding="utf-8-sig"))
@@ -2736,7 +2737,7 @@ def _collect_real_mutation_receipts(
     authority_trace: list[dict[str, Any]],
     run_id: str,
 ) -> dict[str, Any]:
-    """Run the existing complete 67-mutation staging collector."""
+    """Run the complete shipping-mutation staging collector."""
     try:
         from scripts.phase9_authority_mutation_scenarios import (
             RealFixturePreparer,

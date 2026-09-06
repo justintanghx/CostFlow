@@ -475,11 +475,12 @@ def _tracked_deploy_migration_expectations() -> dict[str, Any]:
     }
 
 
-def repository_version_identity(version: str) -> dict[str, Any]:
+def repository_version_identity(version: str, *, repository_root: Path | None = None) -> dict[str, Any]:
     """Verify the tracked sources all derive the formal release version."""
 
     clean_version = str(version or "").strip()
-    init_text = (ROOT / "costflow" / "__init__.py").read_text(encoding="utf-8-sig")
+    repository_root = ROOT if repository_root is None else repository_root
+    init_text = (repository_root / "costflow" / "__init__.py").read_text(encoding="utf-8-sig")
     match = re.search(r'^__version__\s*=\s*"([^"]+)"\s*$', init_text, re.MULTILINE)
     code_version = match.group(1) if match else ""
     if code_version != clean_version:
@@ -487,7 +488,7 @@ def repository_version_identity(version: str) -> dict[str, Any]:
             f"tracked code version does not match release: {code_version!r} != {clean_version!r}"
         )
 
-    changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8-sig")
+    changelog = (repository_root / "CHANGELOG.md").read_text(encoding="utf-8-sig")
     heading = f"## {clean_version}"
     if len(re.findall(rf"^{re.escape(heading)}\s*$", changelog, re.MULTILINE)) != 1:
         raise ValueError("CHANGELOG must contain exactly one formal 2.2.2 entry")
@@ -498,7 +499,7 @@ def repository_version_identity(version: str) -> dict[str, Any]:
     if missing_sections:
         raise ValueError(f"CHANGELOG release entry is incomplete: {missing_sections}")
 
-    main_window = (ROOT / "costflow" / "app" / "main_window.py").read_text(encoding="utf-8-sig")
+    main_window = (repository_root / "costflow" / "app" / "main_window.py").read_text(encoding="utf-8-sig")
     about_uses_code_version = (
         "from costflow import __version__ as _semver" in main_window
         and 'version_label = f"V{int(SCHEMA_VERSION)} · {_semver}"' in main_window
@@ -506,7 +507,7 @@ def repository_version_identity(version: str) -> dict[str, Any]:
     if not about_uses_code_version:
         raise ValueError("About does not derive its software version from costflow.__version__")
 
-    release_script = (ROOT / "scripts" / "release.ps1").read_text(encoding="utf-8-sig")
+    release_script = (repository_root / "scripts" / "release.ps1").read_text(encoding="utf-8-sig")
     release_script_immutable = (
         "WriteAllText" not in release_script
         and "__version__ =" not in release_script

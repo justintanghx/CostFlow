@@ -2,6 +2,27 @@
 
 ## 2.2.8
 
+### Cloud and desktop repair candidate
+
+- Publish shared project views and compressed desktop snapshots once per changed
+  generation; bound concurrent construction, caches and request bodies. Preserve
+  commit-ordered notifications and independent user display preferences.
+- Add ten-step personal cloud undo/redo with continuous cross-view history,
+  exact guarded inverses and atomic batch editing.
+- Add local financial ledger mapping/comparison and explicit atomic accounting,
+  recipient-aware flow/Ramp matching, payment/refund handling, full/partial
+  reimports, protected manual changes and exportable reconciliation annotations.
+- Fix subject-level merged pending/overrun/surplus, net parent variance, readable
+  contract assignments and consistent supplier/fee/payment facts.
+- Keep flow links and selected downloads on the desktop; add visible-row checks,
+  supplier folders and URL deduplication. Improve frozen-column geometry,
+  scrollbar arrows, bounded import dialogs and bilingual summaries.
+- Remove content-translation models and code plus desktop workbook Save/Backup;
+  retain static UI languages, cloud AI and existing server recovery controls.
+- Show the three shared source refresh timestamps, including unchanged successes.
+- These changes are under candidate verification; local focused checks do not
+  claim production deployment, installed acceptance or release promotion.
+
 ### Restore authoritative view loading
 
 - Restore project-rollup rebuilding for legacy pending amounts with valid

@@ -178,7 +178,12 @@ def _domain(cur: Any, fixture: dict[str, Any], user_id: str) -> None:
     operation = str(fixture["operation"])
     entity_type = str(fixture["entity_type"])
     deleted = operation == "restore"
-    if entity_type == "project_mapping":
+    if entity_type == "financial_ledger":
+        _project(cur)
+        for table in ("business_financial_ledger_links", "business_financial_ledger_flags",
+                      "business_financial_ledger_comparisons", "business_financial_ledgers"):
+            cur.execute(f"delete from {table} where org_id=%s and project_id=%s", (ORG, PROJECT))
+    elif entity_type == "project_mapping":
         cur.execute("delete from cloud_project_mapping where org_id=%s and source_project_token='Authority Project Token'", (ORG,))
         _project(cur)
         if operation != "bind":

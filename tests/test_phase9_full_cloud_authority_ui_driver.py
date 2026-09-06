@@ -1982,12 +1982,17 @@ def test_phase3_source_import_timeout_contract_propagates_driver_timeout(
     ]
 
 
-def test_project_master_driver_clicks_real_combined_import_dialog(qapp, monkeypatch) -> None:
+def test_project_master_driver_clicks_real_combined_import_dialog(qapp, monkeypatch, request) -> None:
     mod = _load_module()
     from PyQt6.QtCore import QEventLoop, QTimer
     from PyQt6.QtWidgets import QApplication, QMessageBox, QWidget
 
     from costflow.app.controllers.analysis import AnalysisMixin
+    from costflow.services.i18n import current_language, set_language
+
+    previous_language = current_language()
+    request.addfinalizer(lambda: set_language(previous_language))
+    set_language("en")
 
     class ProjectImportWindow(AnalysisMixin, QWidget):
         def __init__(self) -> None:
@@ -2034,7 +2039,7 @@ def test_project_master_driver_clicks_real_combined_import_dialog(qapp, monkeypa
     assert window.imports == [
         {
             "import_type": "project_master",
-            "title": "Import project master",
+            "title": "Import Project Master",
         }
     ]
 

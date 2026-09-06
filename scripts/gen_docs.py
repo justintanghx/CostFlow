@@ -46,8 +46,8 @@ CLUSTER_LABELS = {
     "app": "Application shell: window wiring, bootstrap, legacy adapter",
     "app/controllers": "MainWindow controller mixins (one responsibility each)",
     "integrations": "Browser-automation workers (Lark / Ramp / downloads)",
-    "workers": "Background QThread workers (load / split / AI / translate / recalc)",
-    "services": "Service layer (DB cache, AI, translation, cloud, local save, ...)",
+    "workers": "Background QThread workers (load / split / AI / ledger / recalc)",
+    "services": "Service layer (verified cache, AI, cloud, ledger, local preferences)",
     "views": "Reusable PyQt widgets, dialogs and the data grid",
     "assets": "Bundled static assets (icons)",
 }
