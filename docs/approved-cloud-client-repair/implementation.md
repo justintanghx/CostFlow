@@ -60,6 +60,15 @@ create/cell/rename/delete/restore cycle, and initial-empty-input preservation
 passed together (14.37 s). A conflict after the first selected undo restores
 neither step and leaves both history and all cells unchanged. Ruff passed.
 
+Review follow-ups add the same exact relation bridge at the net-zero batch
+terminal, in both cell and column directions (two PostgreSQL cases, 10.68 s).
+The common mutation/history prelock also locks all canonical column identities
+in sorted order before revision locks, with shared cell locks and exclusive
+metadata locks. Two real concurrent-client cases passed (10.17 s): opposite
+column batches and a history move versus an opposite batch. PostgreSQL confirms
+the second writer waits on the first before any edit, then receives the normal
+revision conflict with no partial writes or extra personal history.
+
 ### Persisted desktop project snapshots
 
 Migration 051 and `project_analysis.v3` extend the existing atomic project

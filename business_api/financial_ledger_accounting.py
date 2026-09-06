@@ -168,7 +168,7 @@ async def lock_accounting_mutation_scope(cur, body, user):
 
 
 async def lock_accounting_mutation_scopes(cur, bodies, user, *, extra_project_ids=(), allow_deleted_projects=()):
-    """Acquire all projects, then sources, then split records in stable order."""
+    """Acquire projects, columns/parents, sources and split records in order."""
     from .postgres_mutations import _cell_state_identity, _require_project
 
     kinds = {body.entity_type for body in bodies}
@@ -194,6 +194,9 @@ async def lock_accounting_mutation_scopes(cur, bodies, user, *, extra_project_id
     for body, scope in zip(bodies, scopes, strict=True):
         if await accounting_mutation_projects(cur, body, user) != scope:
             raise MutationRejected(409, "project_scope_changed", "project changed; refresh and retry")
+    from .custom_column_history import lock_custom_columns
+
+    await lock_custom_columns(cur, bodies, user)
     from .contract_edit_history import lock_contract_parents
 
     await lock_contract_parents(cur, bodies, user)

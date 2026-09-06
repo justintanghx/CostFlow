@@ -8,6 +8,28 @@ COLUMN_FIELDS = ("label", "value_type", "order_index", "is_deleted")
 MAX_COLUMN_HISTORY_CELLS = 10_000
 
 
+async def lock_custom_columns(cur, bodies, user):
+    """Lock every column before revisions; cells share, metadata edits exclude."""
+    from .postgres_mutations import _canonical_entity_parts
+
+    identities = {}
+    for body in bodies:
+        if body.entity_type == "custom_column":
+            view, column = _canonical_entity_parts(body, "view_key", "column_key")
+            exclusive = True
+        elif body.entity_type == "custom_cell_value":
+            view, _row, column = _canonical_entity_parts(body, "view_key", "row_key", "column_key")
+            exclusive = False
+        else:
+            continue
+        if view in {"project_info", "cost_summary"} and column.startswith("custom_"):
+            identities[view, column] = identities.get((view, column), False) or exclusive
+    for (view, column), exclusive in sorted(identities.items()):
+        function = "pg_advisory_xact_lock" if exclusive else "pg_advisory_xact_lock_shared"
+        await cur.execute(f"select {function}(hashtextextended(%s,0))",
+                          (f"costflow-column:{user.org_id}:{view}:{column}",))
+
+
 def column_target(body):
     from .postgres_mutations import _canonical_entity_parts
 

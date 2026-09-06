@@ -113,6 +113,7 @@ async def commit_batch(repository, body, *, user, operation_id, diagnostics_id):
             if changed:
                 history.append(combined_action(actions))
             else:
+                from .custom_column_history import rebase_column_relations
                 from .models import MutationDryRunRequest
                 from .off_process_edit_history import rebase_off_process_relations
 
@@ -120,14 +121,19 @@ async def commit_batch(repository, body, *, user, operation_id, diagnostics_id):
                     command = MutationDryRunRequest.model_validate(row["command"])
                     current_rows = await read_effects(cur, command, user)
                     related_cost = command.entity_type in {"off_process_cost", "off_process_payment"}
+                    related_column = command.entity_type in {"custom_column", "custom_cell_value"}
                     for current in current_rows:
                         history.rebase_guard(target=current["target"], previous_revision=row["revision"],
                                              revision=current["revision"], state=current["state"],
-                                             row_state=current["row_state"], related=None if related_cost else current["related"])
-                    if related_cost:
+                                             row_state=current["row_state"],
+                                             related=None if related_cost or related_column else current["related"])
+                    if related_cost or related_column:
                         boundaries = [{"target": current["target"], "before_revision": row["revision"],
                                        "before": None if row["absent"] else row["before"]} for current in current_rows]
+                    if related_cost:
                         await rebase_off_process_relations(cur, history, command, boundaries, current_rows, side="before", user=user)
+                    if related_column:
+                        rebase_column_relations(history, command, boundaries, current_rows, side="before")
             await save_history(cur, user, history)
             if changed:
                 await publish_history_revision(cur, user, history, operation_id=operation_id,
