@@ -107,6 +107,11 @@ async def accounting_mutation_projects(cur, body, user):
 
     async def projects():
         if body.entity_type == "split_row":
+            if body.operation == "delete":
+                from .split_structure import split_subtree
+
+                rows = await split_subtree(cur, body.entity_id, org_id=user.org_id)
+                return {str(row["recognized_project_id"]) for row in rows if row["recognized_project_id"]}
             await cur.execute(
                 """select recognized_project_id as project_id from split_rows where org_id=%s and row_id=%s
                 union select recognized_project_id from business_flow_projection_leaf_rows
@@ -215,11 +220,15 @@ async def lock_accounting_mutation_scopes(cur, bodies, user, *, extra_project_id
         # source guard before revisions, split/cell rows or record serialization.
         await cur.execute(
             """select source.source_key,source.record_key from source_transactions source
-            where source.org_id=%s and exists(select 1 from business_flow_projection_leaf_rows leaf
+            where source.org_id=%s and (exists(select 1 from business_flow_projection_leaf_rows leaf
               where leaf.org_id=source.org_id and leaf.source_key=source.source_key
                 and leaf.record_key=source.record_key
                 and (leaf.row_id=any(%s::text[]) or leaf.record_id=any(%s::bigint[])))
-            order by source.source_key,source.record_key for share""", (user.org_id, split_ids, source_record_ids),
+              or exists(select 1 from split_rows target join split_rows input
+                on input.org_id=target.org_id and input.record_id=target.record_id
+                where target.org_id=source.org_id and input.record_key=source.record_key
+                  and target.row_id=any(%s::text[])))
+            order by source.source_key,source.record_key for share""", (user.org_id, split_ids, source_record_ids, split_ids),
         )
         await cur.fetchall()
     if split_ids:
@@ -236,6 +245,11 @@ async def lock_accounting_mutation_scopes(cur, bodies, user, *, extra_project_id
         for record_id in record_ids:
             await cur.execute("select pg_advisory_xact_lock(hashtextextended(%s,0))",
                               (f"costflow-split:{user.org_id}:{record_id}",))
+        # Parentage can change while waiting for record serialization. Never
+        # acquire a newly discovered project lock after taking the record lock.
+        for body, scope in zip(bodies, scopes, strict=True):
+            if body.entity_type == "split_row" and await accounting_mutation_projects(cur, body, user) != scope:
+                raise MutationRejected(409, "project_scope_changed", "split project scope changed; refresh and retry")
     return scopes
 
 

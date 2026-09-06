@@ -1,0 +1,55 @@
+"""Bounded authoritative split subtrees for structural mutations."""
+
+from .repository import MutationRejected
+
+MAX_SPLIT_SUBTREE_ROWS = 1000
+
+
+async def split_subtree(cur, row_id, *, org_id="local"):
+    """Use persisted parentage, or the published tree before first editing."""
+    await cur.execute("select row_id from split_rows where org_id=%s and row_id=%s", (org_id, row_id))
+    persisted = await cur.fetchone() is not None
+    table = "split_rows" if persisted else "business_flow_projection_leaf_rows"
+    fields = "row_id,record_id,record_key,parent_row_id,level,recognized_project_id"
+    columns = fields.split(",")
+    selected = ",".join(f"child.{column}" for column in columns)
+    await cur.execute(
+        f"""with recursive affected as (
+          select {fields} from {table} where org_id=%s and row_id=%s
+          union
+          select {selected} from {table} child join affected parent on child.parent_row_id=parent.row_id
+          where child.org_id=%s
+        ) select * from affected order by row_id limit %s""",
+        (org_id, row_id, org_id, MAX_SPLIT_SUBTREE_ROWS + 1),
+    )
+    rows = [dict(row) for row in await cur.fetchall()]
+    if len(rows) > MAX_SPLIT_SUBTREE_ROWS:
+        raise MutationRejected(409, "split_structure_capacity", "split subtree exceeds 1000 rows; select a smaller subtree")
+    if len({row["record_id"] for row in rows}) > 1 or len({row["row_id"] for row in rows}) != len(rows):
+        raise MutationRejected(409, "split_structure_conflict", "split subtree identity is inconsistent; refresh before editing")
+    return rows
+
+
+async def publish_split_child_revisions(cur, rows, *, root_id):
+    """Invalidate an open child editor when its ancestor is deleted."""
+    for row in sorted(rows, key=lambda item: item["row_id"]):
+        if row["row_id"] != root_id:
+            await cur.execute("""insert into business_revisions(entity_key,revision) values(%s,%s)
+                on conflict(entity_key) do update set revision=greatest(business_revisions.revision+1,excluded.revision),
+                updated_at=now()""", (f"split_row:{row['row_id']}", row["revision"]))
+
+
+async def retain_split_source_identity(cur, rows, *, org_id):
+    """Keep the source key when a legacy tree outlives its published rows."""
+    missing = [row["row_id"] for row in rows if not row["record_key"]]
+    if not missing:
+        return
+    record_id = rows[0]["record_id"]
+    await cur.execute("""select record_key from split_rows where org_id=%s and record_id=%s and record_key<>''
+        union select record_key from business_flow_projection_leaf_rows where org_id=%s and record_id=%s""",
+        (org_id, record_id, org_id, record_id))
+    keys = {row["record_key"] for row in await cur.fetchall() if row["record_key"]}
+    if len(keys) != 1:
+        raise MutationRejected(409, "split_source_identity_unavailable", "split source identity is missing or ambiguous; refresh before editing")
+    await cur.execute("update split_rows set record_key=%s where org_id=%s and row_id=any(%s::text[]) and record_key=''",
+                      (next(iter(keys)), org_id, missing))

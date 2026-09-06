@@ -26,6 +26,27 @@ The primary checkout and its untracked files remain untouched.
 - [ ] F: focused real integration terminals, documentation regeneration once,
   retained final candidate gate, review, commit/push and release handoff.
 
+### First automatic deletion and structural scope
+
+The first deletion of an automatic leaf or parent now accepts its published
+revision and materializes its source-preserving inputs. Subtree discovery is
+bounded at 1,000 rows, checks every descendant project and rechecks the scope
+after waiting for record serialization. Changed scope, stale revisions, denied
+projects and capacity failure roll back without an edit or materialization.
+Deleting a parent also advances child editor revisions and emits an event for
+each affected project. Jobs derive their record/project scope from persisted
+inputs and published rows, without trusting a client's project hint. Legacy
+blank record keys are retained from verified record identity before deletion,
+so restoration can target the original source after the projection is empty.
+
+Real PostgreSQL automatic leaf/parent deletion and legacy restoration passed;
+the parent case plus three retained mutation contracts passed in 7.09 s. The
+legacy case and three existing automatic-mode history cases passed in a focused
+run that initially failed only its lock-observation fixture. Using live
+`pg_locks` instead of a transaction-cached activity snapshot made that concurrent
+scope-change test pass (6.67 s), verifying atomic rejection after the record
+wait. Structural personal history and the installed UI terminal remain open.
+
 ### Deleted split inputs remain authoritative during rebuilds
 
 Follow-up review found and repaired two boundaries: deletion closure now uses

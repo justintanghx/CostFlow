@@ -6,6 +6,7 @@ from business_api.flow_leaf_projection import _manual_rows, rebuild_flow_leaf_pr
 from business_api.models import MutationDryRunRequest, UserContext
 from business_api.postgres_mutations import _materialize_automatic_projection_tree
 from business_api.postgres_repository import PostgresBusinessRepository
+from business_api.repository import MutationRejected, RevisionConflict
 from costflow.schema import record_id_for_key
 from tests.test_business_api_postgres_roundtrip import _run_async
 from tests.test_business_api_postgres_roundtrip import postgres_dsn as _postgres_dsn
@@ -24,7 +25,12 @@ def test_moved_child_survives_old_parent_deletion_and_rebuild(postgres_dsn):
     _run_async(_deleted_tree(postgres_dsn, "", moved_child=True))
 
 
-async def _deleted_tree(dsn, source_filter, *, moved_child=False):
+@pytest.mark.parametrize("first_delete", ["parent", "leaf", "legacy-parent"])
+def test_first_automatic_delete_checks_entire_subtree_and_publishes_scope(postgres_dsn, first_delete):
+    _run_async(_deleted_tree(postgres_dsn, "speed_lark", first_delete=first_delete))
+
+
+async def _deleted_tree(dsn, source_filter, *, moved_child=False, first_delete=""):
     repository = PostgresBusinessRepository(dsn)
     user = UserContext(user_id="alice", role="super_admin")
     source = _source_row()
@@ -48,17 +54,71 @@ async def _deleted_tree(dsn, source_filter, *, moved_child=False):
             leaves = [row for row in original if row["is_leaf"]]
             # Existing first-edit materialization; structural entry is validated
             # separately from this real delete/rebuild/restore terminal.
-            await _materialize_automatic_projection_tree(cur, MutationDryRunRequest(operation="update", entity_type="split_row",
-                entity_id=leaves[0]["row_id"], expected_revision=1, field_key="split_amount", client_mutation_id="fixture"), row_id=leaves[0]["row_id"])
+            if not first_delete:
+                await _materialize_automatic_projection_tree(cur, MutationDryRunRequest(operation="update", entity_type="split_row",
+                    entity_id=leaves[0]["row_id"], expected_revision=1, field_key="split_amount", client_mutation_id="fixture"), row_id=leaves[0]["row_id"])
 
     async def mutate(row, operation, payload=None):
         async with repository._pool.connection() as conn:
             async with conn.cursor() as cur:
                 await cur.execute("select coalesce((select revision from business_revisions where entity_key=%s),revision) as token "
                                   "from split_rows where row_id=%s", (f"split_row:{row['row_id']}", row["row_id"]))
-                revision = (await cur.fetchone())["token"]
-        await _commit(repository, user, "split_row", row["row_id"], operation=operation, revision=revision,
+                stored = await cur.fetchone()
+                revision = stored["token"] if stored else row["output_revision"]
+        return await _commit(repository, user, "split_row", row["row_id"], operation=operation, revision=revision,
                       payload=payload or {"recognized_project_id": row["recognized_project_id"], "record_id": row["record_id"]})
+
+    if first_delete in {"parent", "legacy-parent"}:
+        restricted = UserContext(user_id="restricted", role="editor", project_ids=["P1"])
+        with pytest.raises(MutationRejected, match="cannot edit"):
+            await _commit(repository, restricted, "split_row", parent["row_id"], operation="delete", revision=1,
+                          payload={"recognized_project_id": "P1"})
+        with pytest.raises(RevisionConflict):
+            await _commit(repository, user, "split_row", parent["row_id"], operation="delete", revision=0)
+        from business_api import split_structure
+
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(split_structure, "MAX_SPLIT_SUBTREE_ROWS", 2)
+            with pytest.raises(MutationRejected) as capacity:
+                await _commit(repository, user, "split_row", parent["row_id"], operation="delete", revision=1)
+            assert capacity.value.code == "split_structure_capacity"
+        async with repository._pool.connection() as conn:
+            async with conn.cursor() as cur:
+                await cur.execute("select count(*) as count from split_rows")
+                assert (await cur.fetchone())["count"] == 0
+                await cur.execute("select count(*) as count from business_mutations")
+                assert (await cur.fetchone())["count"] == 0
+                if first_delete == "legacy-parent":
+                    await _materialize_automatic_projection_tree(cur, MutationDryRunRequest(operation="update", entity_type="split_row",
+                        entity_id=leaves[0]["row_id"], expected_revision=1, field_key="split_amount", client_mutation_id="fixture"), row_id=leaves[0]["row_id"])
+                    await cur.execute("update split_rows set record_key=''")
+        await mutate(parent, "delete")
+        with pytest.raises(RevisionConflict):
+            await _commit(repository, user, "split_row", leaves[0]["row_id"], operation="update", revision=1,
+                          payload={"field_key": "split_amount", "new_value": 50})
+        async with repository._pool.connection() as conn:
+            async with conn.cursor() as cur:
+                await cur.execute("select is_deleted,revision from split_rows")
+                assert all(row["is_deleted"] == 1 and row["revision"] == 2 for row in await cur.fetchall())
+                await cur.execute("select scope_key from business_change_events where entity_type='split_row'")
+                assert {row["scope_key"] for row in await cur.fetchall()} == {"P1", "P2"}
+                await cur.execute("select project_ids,request_scope from business_compute_jobs")
+                jobs = await cur.fetchall()
+                assert jobs and all(set(job["project_ids"]) == {"P1", "P2"} for job in jobs)
+                assert all(job["request_scope"]["source_records"] == [{"source_key": source["source_key"], "record_key": source["record_key"]}] for job in jobs)
+                assert await rebuild_flow_leaf_projection(cur, source_key=source_filter, output_revision=2) == 0
+        # Source identity and project fan-out must survive removal of the
+        # disposable published rows, so explicit restoration queues this record.
+        restored = await mutate(parent, "restore")
+        assert restored.queued_jobs
+        async with repository._pool.connection() as conn:
+            async with conn.cursor() as cur:
+                await cur.execute("select request_scope from business_compute_jobs")
+                assert all(job["request_scope"]["source_records"] == [{"source_key": source["source_key"], "record_key": source["record_key"]}] for job in await cur.fetchall())
+                await cur.execute("select record_key from split_rows")
+                assert {row["record_key"] for row in await cur.fetchall()} == {source["record_key"]}
+        await repository._pool.close()
+        return
 
     if moved_child:
         child = {**leaves[0], "split_amount": float(leaves[0]["split_amount"])}
@@ -109,6 +169,56 @@ async def _deleted_tree(dsn, source_filter, *, moved_child=False):
             await cur.execute("select project_name,cost_code from split_rows where row_id=%s", (parent["row_id"],))
             restored = await cur.fetchone()
             assert restored["project_name"] == parent["project_name"] and restored["cost_code"] == parent["cost_code"]
+    await repository._pool.close()
+
+
+def test_delete_rechecks_project_scope_after_waiting_for_split_record(postgres_dsn):
+    _run_async(_scope_changed_while_waiting(postgres_dsn))
+
+
+async def _scope_changed_while_waiting(dsn):
+    import asyncio
+
+    repository = PostgresBusinessRepository(dsn)
+    user = UserContext(user_id="alice", role="super_admin")
+    async with repository._pool.connection() as conn:
+        async with conn.cursor() as cur:
+            for project in ("P1", "P2"):
+                await cur.execute("insert into cloud_project_master(org_id,project_id,project_name) values('local',%s,%s)", (project, project))
+            await cur.execute("insert into split_rows(row_id,record_id,level,sort_order,recognized_project_id) values('root',123,1,0,'P1')")
+    async with repository._pool.connection() as holder:
+        async with holder.cursor() as cur:
+            await cur.execute("select pg_backend_pid() as pid,pg_advisory_xact_lock(hashtextextended('costflow-split:local:123',0))")
+            pid = (await cur.fetchone())["pid"]
+            task = asyncio.create_task(_commit(repository, user, "split_row", "root", operation="delete", revision=1))
+            try:
+                async with repository._pool.connection() as observer:
+                    async with observer.cursor() as observation:
+                        for _ in range(200):
+                            if task.done():
+                                await task
+                                raise AssertionError("delete completed without record serialization")
+                            await observation.execute("select exists(select 1 from pg_locks where not granted and %s=any(pg_blocking_pids(pid))) as waiting", (pid,))
+                            if (await observation.fetchone())["waiting"]:
+                                break
+                            await asyncio.sleep(0.02)
+                        else:
+                            raise AssertionError("delete did not wait for split record serialization")
+                await cur.execute("insert into split_rows(row_id,record_id,parent_row_id,level,sort_order,recognized_project_id) values('arrived',123,'root',3,1,'P2')")
+                await holder.commit()
+                with pytest.raises(MutationRejected) as changed:
+                    await asyncio.wait_for(task, 5)
+                assert changed.value.code == "project_scope_changed"
+            finally:
+                if not task.done():
+                    task.cancel()
+                    await asyncio.gather(task, return_exceptions=True)
+    async with repository._pool.connection() as conn:
+        async with conn.cursor() as cur:
+            await cur.execute("select is_deleted from split_rows")
+            assert [row["is_deleted"] for row in await cur.fetchall()] == [0, 0]
+            await cur.execute("select count(*) as count from business_mutations")
+            assert (await cur.fetchone())["count"] == 0
     await repository._pool.close()
 
 

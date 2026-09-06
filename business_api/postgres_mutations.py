@@ -379,19 +379,19 @@ async def read_authoritative_mutation(
         persisted = dict(await cur.fetchone() or {})
         if persisted:
             return persisted
-        if body.operation != "update" or _descriptor_field_key(body) not in {
+        if body.operation != "delete" and (body.operation != "update" or _descriptor_field_key(body) not in {
             "recognized_project_name",
             "recognized_cost_code",
             "split_amount",
-        }:
+        }):
             return {}
         await cur.execute(
             """select leaf.*,leaf.output_revision as revision,
               leaf.output_revision as authoritative_revision
             from business_flow_projection_leaf_rows leaf
-            where leaf.org_id=%s and leaf.row_id=%s and leaf.is_leaf=true
+            where leaf.org_id=%s and leaf.row_id=%s and (%s or leaf.is_leaf=true)
             order by leaf.source_key,leaf.record_key""",
-            (ORG_ID, str(body.entity_id or "").strip()),
+            (ORG_ID, str(body.entity_id or "").strip(), body.operation == "delete"),
         )
         projected = [dict(row) for row in await cur.fetchall()]
         if len(projected) > 1:
@@ -1949,15 +1949,17 @@ async def _materialize_automatic_projection_tree(
     body: MutationDryRunRequest,
     *,
     row_id: str,
+    allow_parent: bool = False,
 ) -> dict[str, Any]:
     """Persist one version-bound automatic flow tree before its first edit."""
+    from .split_structure import MAX_SPLIT_SUBTREE_ROWS
 
     await cur.execute(
         """select leaf.*
         from business_flow_projection_leaf_rows leaf
-        where leaf.org_id=%s and leaf.row_id=%s and leaf.is_leaf=true
+        where leaf.org_id=%s and leaf.row_id=%s and (%s or leaf.is_leaf=true)
         order by leaf.source_key,leaf.record_key""",
-        (ORG_ID, row_id),
+        (ORG_ID, row_id, allow_parent),
     )
     targets = [dict(row) for row in await cur.fetchall()]
     if not targets:
@@ -1995,10 +1997,13 @@ async def _materialize_automatic_projection_tree(
         where leaf.org_id=%s and leaf.source_key=%s and leaf.record_key=%s
           and leaf.record_id=%s and leaf.output_revision=%s
         order by leaf.sort_order,leaf.row_id
+        limit %s
         for update""",
-        (ORG_ID, source_key, record_key, record_id, output_revision),
+        (ORG_ID, source_key, record_key, record_id, output_revision, MAX_SPLIT_SUBTREE_ROWS + 1),
     )
     tree = [dict(row) for row in await cur.fetchall()]
+    if len(tree) > MAX_SPLIT_SUBTREE_ROWS:
+        raise MutationRejected(409, "split_structure_capacity", "split tree exceeds the 1000-row editing limit")
     if not tree or row_id not in {str(row.get("row_id") or "") for row in tree}:
         raise MutationRejected(
             409,
@@ -2094,6 +2099,8 @@ async def apply_split_row_mutation(
     )
     existing = dict(await cur.fetchone() or {})
     field_key = _descriptor_field_key(body)
+    if body.operation == "delete" and not existing:
+        existing = await _materialize_automatic_projection_tree(cur, body, row_id=row_id, allow_parent=True)
     if (
         body.operation == "update"
         and not existing
@@ -2115,19 +2122,24 @@ async def apply_split_row_mutation(
     if body.operation == "delete":
         if not existing or bool(existing.get("is_deleted", 0)):
             raise MutationRejected(404, "entity_not_found", "split row no longer exists")
-        await cur.execute(
-            """with recursive descendants(row_id) as (
-                select row_id from split_rows where org_id=%s and row_id=%s
-                union all
-                select child.row_id from split_rows child
-                join descendants parent on child.parent_row_id=parent.row_id
-                where child.org_id=%s
-            )
-            update split_rows set is_deleted=1,updated_at=extract(epoch from now()),
-                revision=revision+1
-            where org_id=%s and row_id in (select row_id from descendants)""",
-            (ORG_ID, row_id, ORG_ID, ORG_ID),
+        from .split_structure import (
+            publish_split_child_revisions,
+            retain_split_source_identity,
+            split_subtree,
         )
+
+        rows = await split_subtree(cur, row_id, org_id=user.org_id)
+        for affected_project in sorted({row["recognized_project_id"] for row in rows if row["recognized_project_id"]}):
+            await _require_project(cur, affected_project, user)
+        await retain_split_source_identity(cur, rows, org_id=user.org_id)
+        await cur.execute(
+            """update split_rows set is_deleted=1,updated_at=extract(epoch from now()),
+                revision=revision+1
+            where org_id=%s and row_id=any(%s::text[]) and coalesce(is_deleted,0)=0
+            returning row_id,revision""",
+            (ORG_ID, [row["row_id"] for row in rows]),
+        )
+        await publish_split_child_revisions(cur, await cur.fetchall(), root_id=row_id)
         return
     if body.operation == "insert" and existing and not bool(existing.get("is_deleted", 0)):
         raise MutationRejected(409, "entity_exists", "split row already exists")

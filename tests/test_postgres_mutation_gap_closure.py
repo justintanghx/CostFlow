@@ -163,20 +163,21 @@ class _AutomaticFlowLeafCursor:
             return
         if "from business_flow_projection_leaf_rows" in normalized:
             if "leaf.row_id=%s" in normalized:
-                row_id = str(params[-1])
+                row_id = str(params[1])
+                allow_parent = len(params) > 2 and params[2]
                 self._result = [
                     dict(row)
                     for row in self.projection_rows
-                    if row["row_id"] == row_id and row["is_leaf"]
+                    if row["row_id"] == row_id and (allow_parent or row["is_leaf"])
                 ]
                 if "as authoritative_revision" in normalized:
                     for row in self._result:
                         row["revision"] = row["output_revision"]
                         row["authoritative_revision"] = row["output_revision"]
                 return
-            source_key = str(params[-4])
-            record_key = str(params[-3])
-            output_revision = int(params[-1])
+            source_key = str(params[1])
+            record_key = str(params[2])
+            output_revision = int(params[4])
             self._result = [
                 dict(row)
                 for row in self.projection_rows

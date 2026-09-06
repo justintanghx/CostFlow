@@ -819,14 +819,21 @@ async def _derive_mutation_job_scope(
             project_ids.extend(str(value or "").strip() for value in raw_projects)
         return _ordered_unique(project_ids), {}
     if entity_type == "split_row":
+        project_ids = []
         row_id = str(body.entity_id or "").strip()
         await cur.execute(
-            """select distinct leaf.source_key,leaf.record_key,
-            leaf.recognized_project_id as project_id
-            from business_flow_projection_leaf_rows leaf
-            where leaf.org_id='local' and leaf.row_id=%s
-            order by leaf.source_key,leaf.record_key,leaf.recognized_project_id""",
-            (row_id,),
+            """with records as (
+              select record_id,record_key from split_rows where org_id='local' and row_id=%s
+              union select record_id,record_key from business_flow_projection_leaf_rows where org_id='local' and row_id=%s
+            ), affected as (
+              select source.source_key,source.record_key,input.recognized_project_id as project_id
+              from records join split_rows input on input.org_id='local' and input.record_id=records.record_id
+              join source_transactions source on source.org_id=input.org_id
+                and source.record_key=coalesce(nullif(input.record_key,''),nullif(records.record_key,''))
+              union select leaf.source_key,leaf.record_key,leaf.recognized_project_id
+              from records join business_flow_projection_leaf_rows leaf on leaf.org_id='local' and leaf.record_id=records.record_id
+            ) select distinct source_key,record_key,project_id from affected order by source_key,record_key,project_id""",
+            (row_id, row_id),
         )
         leaf_rows = [dict(row) for row in await cur.fetchall()]
         project_ids.extend(
@@ -837,7 +844,7 @@ async def _derive_mutation_job_scope(
             )
         )
         records = sorted(_source_record_pairs(leaf_rows))
-        return _ordered_unique(project_ids), {
+        return sorted(set(_ordered_unique(project_ids))), {
             "source_records": [
                 {"source_key": source_key, "record_key": record_key}
                 for source_key, record_key in records
@@ -1294,19 +1301,16 @@ class PostgresBusinessRepository:
         )
         if body.entity_type in {"contract_ledger", "contract_ledger_line"}:
             contract_projects.update(await contract_project_scope(cur, body, user))
+        project_ids, request_scope = await _derive_mutation_job_scope(cur, body=body, authoritative=authoritative)
+        publication_projects = contract_projects | (set(project_ids) if body.entity_type == "split_row" else set())
         event_sequence = 0
-        for publication_scope in sorted(contract_projects) or [None]:
+        for publication_scope in sorted(publication_projects) or [None]:
             event_sequence = await _append_change_event(
                 cur, body=body, user=user, audit_id=audit_id, operation_id=operation_id,
                 diagnostics_id=diagnostics_id, revision=next_revision, authoritative=authoritative,
                 content_hash=content_hash, scope_key=publication_scope,
             )
         queued_jobs: list[QueuedJob] = []
-        project_ids, request_scope = await _derive_mutation_job_scope(
-            cur,
-            body=body,
-            authoritative=authoritative,
-        )
         if contract_projects:
             project_ids = sorted(set(project_ids) | contract_projects)
         source_key, source_batch_id = _job_source_scope(body)
