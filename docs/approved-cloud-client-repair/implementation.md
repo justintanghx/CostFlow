@@ -26,6 +26,33 @@ The primary checkout and its untracked files remain untouched.
 - [ ] F: focused real integration terminals, documentation regeneration once,
   retained final candidate gate, review, commit/push and release handoff.
 
+### Unchanged Lark refresh and changed-record imports
+
+Speed Lark and Payment Lark compare normalized source values in batches of 512
+under the existing source collection revision lock. Only transport timestamps,
+download paths and batch receipt identifiers are excluded from comparison; source
+fields, unknown raw values, sheet/row provenance and source identities remain
+significant. Unchanged rows retain their raw data, source revision, batch identity
+and published leaves. Snapshots tombstone only absent identities; incremental
+imports preserve identities absent from the incoming subset. Returning deleted
+identities are reactivated and included in the normal computation scope.
+
+A successful unchanged refresh keeps the business revision and shared manifest,
+records its import/audit receipt, advances the server success timestamp, and emits
+only source metadata. It queues no compute jobs. Retry returns the exact original
+receipt/time; a stale source revision still fails. Desktop preview recovery and
+confirmation clear the pending import identity without invalidating shared caches.
+Manual and browser-collected unchanged imports accept the server timestamp and
+retain the visible grid instead of restarting projection polling or a full reload.
+
+Evidence: two real PostgreSQL source lifecycles passed through all five production
+worker stages for initial, changed/deleted and restored inputs. They verify
+metadata-only no-op/partial refresh, exact replay, OCC, and unchanged source/leaf
+preservation. Four retained PostgreSQL import/Ramp cases passed. Twenty-four
+desktop adapter and Qt checks passed, including actual manual and collected-file
+confirmation without a view reload. This remains a local development checkpoint;
+real remote browser collection and final candidate validation remain open.
+
 ### Persisted project analysis and bounded pending builds
 
 Review corrections after `6f267835`: user column preferences and other unrelated

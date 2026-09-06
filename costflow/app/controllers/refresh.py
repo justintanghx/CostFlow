@@ -766,6 +766,7 @@ class RefreshMixin(SourceStatusMixin):
         self._manual_source_import_worker = worker
         self._manual_source_import_label = label
         self._manual_source_import_source_key = source_key
+        self.__dict__.setdefault("_source_import_receipts_by_source", {}).pop(source_key, None)
         self._manual_source_import_result = False
         self._manual_source_import_preview_response = {}
         self._manual_source_import_confirmed_response = {}
@@ -1127,6 +1128,12 @@ class RefreshMixin(SourceStatusMixin):
         self._manual_source_import_confirmed_response = (
             dict(response) if isinstance(response, dict) else {}
         )
+        source_key = self.__dict__.get("_manual_source_import_source_key", "")
+        if source_key and isinstance(response, dict):
+            self.__dict__.setdefault("_source_import_receipts_by_source", {})[source_key] = dict(response)
+            accept_meta = getattr(self, "_v2_accept_source_meta", None)
+            if callable(accept_meta):
+                accept_meta(response.get("source_meta"))
         self._quit_manual_source_import_loop()
 
     def _on_manual_source_import_confirmed_signal(self, response: dict) -> None:
@@ -1210,6 +1217,11 @@ class RefreshMixin(SourceStatusMixin):
         from PyQt6.QtWidgets import QMessageBox
 
         from costflow.services.i18n import t
+        response = self.__dict__.get("_manual_source_import_confirmed_response") or {}
+        if response.get("business_changed") is False:
+            self._manual_import_refreshed = True
+            QMessageBox.information(self, t("import.confirmed.title"), t("import.confirmed.unchanged"))
+            return
         try:
             self.load_default_excel(startup=True)
         except Exception as exc:  # noqa: BLE001 - confirmation already succeeded
@@ -1617,6 +1629,8 @@ class RefreshMixin(SourceStatusMixin):
             self.btn_ramp_manual_done.setVisible(False)
 
     def on_source_refresh_succeeded(self, source_key, target_path, artifact_path):
+        business_changed = True
+        source_receipt = {}
         db = getattr(self, "_costflow_db", None)
         if db is not None:
             from costflow.services.business_api_read_models import (
@@ -1641,6 +1655,8 @@ class RefreshMixin(SourceStatusMixin):
                     )
                     self._start_next_collected_source_import()
                     return
+                source_receipt = (self.__dict__.get("_source_import_receipts_by_source") or {}).get(source_key) or {}
+                business_changed = source_receipt.get("business_changed") is not False
                 if source_key == SOURCE_RAMP:
                     worker = getattr(self, "source_refresh_workers", {}).get(source_key)
                     cleanup = getattr(worker, "cleanup_success_files", None)
@@ -1649,12 +1665,13 @@ class RefreshMixin(SourceStatusMixin):
         self.refresh_pending.discard(source_key)
         self.refresh_successes.append(source_key)
         self.refresh_results[source_key] = ("success", target_path, artifact_path)
-        self._set_source_meta(
-            source_key,
-            status="success",
-            detail=os.path.basename(artifact_path or target_path or ""),
-            excel_path=target_path or "",
-        )
+        if not isinstance(source_receipt.get("source_meta"), dict):
+            self._set_source_meta(
+                source_key,
+                status="success",
+                detail=os.path.basename(artifact_path or target_path or ""),
+                excel_path=target_path or "",
+            )
         if source_key == SOURCE_RAMP:
             self._v2_set_source_refresh_state(
                 SOURCE_RAMP,
@@ -1675,14 +1692,15 @@ class RefreshMixin(SourceStatusMixin):
                 tone="success",
             )
             self._start_next_lark_source_refresh()
-        if db is not None:
+        if db is not None and business_changed:
             from costflow.services.business_api_read_models import business_api_read_models_enabled
 
             if business_api_read_models_enabled(db) and hasattr(
                 self, "_start_business_api_flow_projection_refresh"
             ):
                 self._start_business_api_flow_projection_refresh()
-        self.schedule_refresh_reload()
+        if business_changed:
+            self.schedule_refresh_reload()
         self.finish_combined_refresh_if_ready()
         self._start_next_collected_source_import()
 

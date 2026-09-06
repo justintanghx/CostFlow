@@ -1,0 +1,140 @@
+"""Bounded source comparison using the same normalization as source persistence."""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass
+
+from .source_identity import record_id_for_key
+
+FLOW_TRANSACTION_COLUMNS = (
+    "record_key",
+    "source_key",
+    "flow_type",
+    "request_no",
+    "status",
+    "desc_project",
+    "has_attachment",
+    "url",
+    "attachment_count",
+    "desc_reason",
+    "desc_details",
+    "desc_cost_code",
+    "sw_cost_code",
+    "payer",
+    "payee",
+    "amount",
+    "flow_split_amount",
+    "sw_split_amount",
+    "d_door_numbers",
+    "fg_door_numbers",
+    "desc_project_addr",
+    "sw_project_addr",
+    "split_row_type",
+    "split_basis",
+    "remark",
+    "source_artifact_path",
+    "source_sheet",
+    "source_row",
+    "source_record_id",
+    "imported_at",
+    "updated_at",
+    "raw_json",
+)
+
+
+def _flow_text(value: object) -> str:
+    return str(value or "").strip()
+
+
+def _flow_int(value: object) -> int | None:
+    if value in (None, ""):
+        return None
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _flow_float(value: object, default: float) -> float:
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return float(default)
+
+
+def _flow_raw_json_payload(raw_json: object, fallback_row: dict[str, object]) -> dict[str, object]:
+    from .currency import normalize_currency_mapping
+
+    if isinstance(raw_json, dict):
+        return normalize_currency_mapping(raw_json)
+    if isinstance(raw_json, str) and raw_json.strip():
+        try:
+            data = json.loads(raw_json)
+        except json.JSONDecodeError:
+            return normalize_currency_mapping({"raw_text": raw_json})
+        if isinstance(data, dict):
+            return normalize_currency_mapping(data)
+        return normalize_currency_mapping({"raw_value": data})
+    return normalize_currency_mapping(fallback_row)
+
+
+
+_RECEIPT_FIELDS = frozenset({"imported_at", "updated_at", "source_artifact_path", "source_batch_id"})
+
+
+def source_business_values(row: dict, source_key: str) -> dict:
+    """Keep business/raw values, excluding only transport timestamps and paths.
+
+    Imported source text is never rewritten by this comparison. Provenance such
+    as sheet, row and original record identity remains significant.
+    """
+    values = {key: _flow_text(row.get(key)) for key in FLOW_TRANSACTION_COLUMNS
+              if key not in _RECEIPT_FIELDS and key not in {"raw_json", "source_row"}}
+    values["source_key"] = source_key
+    values["source_row"] = _flow_int(row.get("source_row"))
+    values["source_record_id"] = values["source_record_id"] or str(record_id_for_key(values["record_key"]))
+    raw = _flow_raw_json_payload(row.get("raw_json"), row)
+    values["raw_json"] = {key: value for key, value in raw.items() if key not in _RECEIPT_FIELDS}
+    return values
+
+
+@dataclass(frozen=True)
+class SourceImportChanges:
+    changed_rows: list[dict]
+    removed_keys: list[str]
+    accepted_count: int
+
+    @property
+    def business_changed(self) -> bool:
+        return bool(self.changed_rows or self.removed_keys)
+
+
+async def plan_source_import_changes(cur, body) -> SourceImportChanges:
+    """Caller holds the source collection revision lock until the import commits."""
+    source_key = str(body.source_key).strip()
+    incoming = {}
+    accepted = 0
+    for row in body.rows:
+        key = _flow_text(row.get("record_key"))
+        if key:
+            incoming[key] = row  # Retain the import's existing last-row-wins rule.
+            accepted += 1
+    keys = list(incoming)
+    changed = []
+    for offset in range(0, len(keys), 512):
+        batch = keys[offset:offset + 512]
+        await cur.execute(f"select {', '.join(FLOW_TRANSACTION_COLUMNS)},is_deleted "
+                          "from source_transactions where source_key=%s and record_key=any(%s::text[])",
+                          (source_key, batch))
+        current = {row["record_key"]: dict(row) for row in await cur.fetchall()}
+        for key in batch:
+            old = current.get(key)
+            if old is None or old.get("is_deleted") or source_business_values(old, source_key) != source_business_values(incoming[key], source_key):
+                changed.append(incoming[key])
+    removed = []
+    if body.import_mode == "snapshot":
+        await cur.execute("select record_key from source_transactions where source_key=%s "
+                          "and coalesce(is_deleted,0)=0 order by record_key", (source_key,))
+        removed = [row["record_key"] for row in await cur.fetchall() if row["record_key"] not in incoming]
+    return SourceImportChanges(changed, removed, accepted)

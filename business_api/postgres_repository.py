@@ -100,40 +100,13 @@ from .source_identity import (
     SOURCE_RAMP,
     record_id_for_key,
 )
-
-FLOW_TRANSACTION_COLUMNS = (
-    "record_key",
-    "source_key",
-    "flow_type",
-    "request_no",
-    "status",
-    "desc_project",
-    "has_attachment",
-    "url",
-    "attachment_count",
-    "desc_reason",
-    "desc_details",
-    "desc_cost_code",
-    "sw_cost_code",
-    "payer",
-    "payee",
-    "amount",
-    "flow_split_amount",
-    "sw_split_amount",
-    "d_door_numbers",
-    "fg_door_numbers",
-    "desc_project_addr",
-    "sw_project_addr",
-    "split_row_type",
-    "split_basis",
-    "remark",
-    "source_artifact_path",
-    "source_sheet",
-    "source_row",
-    "source_record_id",
-    "imported_at",
-    "updated_at",
-    "raw_json",
+from .source_import_changes import (
+    FLOW_TRANSACTION_COLUMNS,
+    _flow_float,
+    _flow_int,
+    _flow_raw_json_payload,
+    _flow_text,
+    plan_source_import_changes,
 )
 
 
@@ -2385,16 +2358,21 @@ class PostgresBusinessRepository:
                         entity_key=entity_key,
                         expected_revision=int(body.base_revision),
                     )
-                next_revision = current_revision + 1
+                changes = await plan_source_import_changes(cur, body)
+                business_changed = changes.business_changed
+                next_revision = current_revision + int(business_changed)
+                receipt_status = RAMP_RECEIPT_APPLIED if business_changed else RAMP_RECEIPT_AUDIT_ONLY
+                payload.update(business_changed=business_changed, receipt_status=receipt_status)
                 audit_id = uuid.uuid4().hex
-                await cur.execute(
-                    """
-                    update business_revisions
-                    set revision = %s, updated_at = now()
-                    where entity_key = %s
-                    """,
-                    (next_revision, entity_key),
-                )
+                if business_changed:
+                    await cur.execute(
+                        """
+                        update business_revisions
+                        set revision = %s, updated_at = now()
+                        where entity_key = %s
+                        """,
+                        (next_revision, entity_key),
+                    )
                 await cur.execute(
                     """
                     insert into business_mutations(
@@ -2440,27 +2418,17 @@ class PostgresBusinessRepository:
                         "",
                     ),
                 )
-                affected_record_keys: list[str] = []
-                if body.import_mode == "snapshot":
-                    await cur.execute(
-                        """select record_key from source_transactions
-                        where source_key=%s and coalesce(is_deleted,0)=0
-                        order by record_key""",
-                        (source_key,),
-                    )
-                    affected_record_keys.extend(
-                        str(item["record_key"] or "").strip()
-                        for item in await cur.fetchall()
-                        if str(item["record_key"] or "").strip()
-                    )
+                affected_record_keys = list(changes.removed_keys)
+                if changes.removed_keys:
                     await cur.execute(
                         """update source_transactions
                         set revision=%s,is_deleted=1,deleted_at=now()
-                        where source_key=%s and coalesce(is_deleted,0)=0""",
-                        (next_revision, source_key),
+                        where source_key=%s and record_key=any(%s::text[])
+                          and coalesce(is_deleted,0)=0""",
+                        (next_revision, source_key, changes.removed_keys),
                     )
-                rows_imported = 0
-                for import_row in body.rows:
+                rows_imported = changes.accepted_count
+                for import_row in changes.changed_rows:
                     record_key = str(import_row.get("record_key") or "").strip()
                     if not record_key:
                         continue
@@ -2589,7 +2557,6 @@ class PostgresBusinessRepository:
                             next_revision,
                         ),
                     )
-                    rows_imported += 1
                     affected_record_keys.append(record_key)
                 await cur.execute(
                     """
@@ -2601,9 +2568,11 @@ class PostgresBusinessRepository:
                         rows_imported,
                         rows_skipped,
                         imported_at,
-                        raw_json
+                        raw_json,
+                        business_changed,
+                        receipt_status
                     )
-                    values (%s, %s, %s, %s, %s, %s, %s, %s)
+                    values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                     on conflict(source_batch_id) do update set
                         source_key = excluded.source_key,
                         source_kind = excluded.source_kind,
@@ -2611,7 +2580,9 @@ class PostgresBusinessRepository:
                         rows_imported = excluded.rows_imported,
                         rows_skipped = excluded.rows_skipped,
                         imported_at = excluded.imported_at,
-                        raw_json = excluded.raw_json
+                        raw_json = excluded.raw_json,
+                        business_changed = excluded.business_changed,
+                        receipt_status = excluded.receipt_status
                     """,
                     (
                         source_batch_id,
@@ -2627,6 +2598,8 @@ class PostgresBusinessRepository:
                                 "diagnostics_id": diagnostics_id,
                             }
                         ),
+                        business_changed,
+                        receipt_status,
                     ),
                 )
                 source_meta, source_meta_revision = await _persist_source_success(
@@ -2668,80 +2641,81 @@ class PostgresBusinessRepository:
                         ),
                     ),
                 )
-                await cur.execute(
-                    f"""select {', '.join(FLOW_TRANSACTION_COLUMNS)},source_batch_id
-                    from source_transactions where source_key=%s
-                      and coalesce(is_deleted,0)=0
-                    order by source_key,record_key""",
-                    (source_key,),
-                )
-                authoritative_rows = [dict(item) for item in await cur.fetchall()]
-                source_content_hash = _authoritative_content_hash(authoritative_rows)
-                await cur.execute(
-                    """insert into business_source_snapshot_manifests(
-                        source_key,revision,content_hash,row_count,source_batch_id,generated_at
-                    ) values (%s,%s,%s,%s,%s,now())
-                    on conflict(source_key) do update set
-                        revision=excluded.revision,content_hash=excluded.content_hash,
-                        row_count=excluded.row_count,source_batch_id=excluded.source_batch_id,
-                        generated_at=excluded.generated_at""",
-                    (
-                        source_key,
-                        next_revision,
-                        source_content_hash,
-                        len(authoritative_rows),
-                        source_batch_id,
-                    ),
-                )
-                await cur.execute(
-                    """update business_revisions set revision_scope='collection',
-                    entity_type=%s,entity_id=%s,field_key='',current_value=%s,
-                    modified_by=%s,modified_at=now(),content_hash=%s
-                    where entity_key=%s""",
-                    (
-                        source_kind,
-                        source_key,
-                        Jsonb(
-                            {
-                                "source_key": source_key,
-                                "source_batch_id": source_batch_id,
-                                "row_count": len(authoritative_rows),
-                                "content_hash": source_content_hash,
-                            }
+                if business_changed:
+                    await cur.execute(
+                        f"""select {', '.join(FLOW_TRANSACTION_COLUMNS)},source_batch_id
+                        from source_transactions where source_key=%s
+                          and coalesce(is_deleted,0)=0
+                        order by source_key,record_key""",
+                        (source_key,),
+                    )
+                    authoritative_rows = [dict(item) for item in await cur.fetchall()]
+                    source_content_hash = _authoritative_content_hash(authoritative_rows)
+                    await cur.execute(
+                        """insert into business_source_snapshot_manifests(
+                            source_key,revision,content_hash,row_count,source_batch_id,generated_at
+                        ) values (%s,%s,%s,%s,%s,now())
+                        on conflict(source_key) do update set
+                            revision=excluded.revision,content_hash=excluded.content_hash,
+                            row_count=excluded.row_count,source_batch_id=excluded.source_batch_id,
+                            generated_at=excluded.generated_at""",
+                        (
+                            source_key,
+                            next_revision,
+                            source_content_hash,
+                            len(authoritative_rows),
+                            source_batch_id,
                         ),
-                        str(user.display_name or user.user_id),
-                        source_content_hash,
-                        entity_key,
-                    ),
-                )
-                await _append_change_event(
-                    cur,
-                    body=MutationDryRunRequest(
-                        operation="import",
-                        entity_type=source_kind,
-                        entity_id=source_key,
-                        base_revision=int(body.base_revision),
-                        expected_revision=int(body.base_revision),
-                        revision_scope="collection",
-                        payload={"source_key": source_key, "source_batch_id": source_batch_id},
-                        client_mutation_id=str(body.client_import_id or idempotency_key),
-                        actor_session_id=str(body.actor_session_id or ""),
-                        idempotency_key=idempotency_key,
-                    ),
-                    user=user,
-                    audit_id=audit_id,
-                    operation_id=operation_id,
-                    diagnostics_id=diagnostics_id,
-                    revision=next_revision,
-                    authoritative={
-                        "source_meta": _source_success_values(source_meta, source_meta_revision),
-                        "source_key": source_key,
-                        "source_batch_id": source_batch_id,
-                        "row_count": len(authoritative_rows),
-                        "content_hash": source_content_hash,
-                    },
-                    content_hash=source_content_hash,
-                )
+                    )
+                    await cur.execute(
+                        """update business_revisions set revision_scope='collection',
+                        entity_type=%s,entity_id=%s,field_key='',current_value=%s,
+                        modified_by=%s,modified_at=now(),content_hash=%s
+                        where entity_key=%s""",
+                        (
+                            source_kind,
+                            source_key,
+                            Jsonb(
+                                {
+                                    "source_key": source_key,
+                                    "source_batch_id": source_batch_id,
+                                    "row_count": len(authoritative_rows),
+                                    "content_hash": source_content_hash,
+                                }
+                            ),
+                            str(user.display_name or user.user_id),
+                            source_content_hash,
+                            entity_key,
+                        ),
+                    )
+                    await _append_change_event(
+                        cur,
+                        body=MutationDryRunRequest(
+                            operation="import",
+                            entity_type=source_kind,
+                            entity_id=source_key,
+                            base_revision=int(body.base_revision),
+                            expected_revision=int(body.base_revision),
+                            revision_scope="collection",
+                            payload={"source_key": source_key, "source_batch_id": source_batch_id},
+                            client_mutation_id=str(body.client_import_id or idempotency_key),
+                            actor_session_id=str(body.actor_session_id or ""),
+                            idempotency_key=idempotency_key,
+                        ),
+                        user=user,
+                        audit_id=audit_id,
+                        operation_id=operation_id,
+                        diagnostics_id=diagnostics_id,
+                        revision=next_revision,
+                        authoritative={
+                            "source_meta": _source_success_values(source_meta, source_meta_revision),
+                            "source_key": source_key,
+                            "source_batch_id": source_batch_id,
+                            "row_count": len(authoritative_rows),
+                            "content_hash": source_content_hash,
+                        },
+                        content_hash=source_content_hash,
+                    )
                 queued_jobs: list[QueuedJob] = []
                 scoped_record_keys = tuple(sorted(set(affected_record_keys)))
                 request_scope = {
@@ -2750,7 +2724,7 @@ class PostgresBusinessRepository:
                         for record_key in scoped_record_keys
                     ]
                 }
-                for job_type in impact.compute_jobs:
+                for job_type in impact.compute_jobs if business_changed else ():
                     job_request_scope = _source_import_job_request_scope(job_type, request_scope)
                     job = QueuedJob(
                         job_id=uuid.uuid4().hex,
@@ -2799,6 +2773,18 @@ class PostgresBusinessRepository:
                             Jsonb(job_request_scope),
                         ),
                     )
+                if not business_changed:
+                    meta_values = _source_success_values(source_meta, source_meta_revision)
+                    await _append_change_event(
+                        cur, body=MutationDryRunRequest(
+                            operation="refresh", entity_type="source_metadata", entity_id=source_key,
+                            client_mutation_id=body.client_import_id,
+                            revision_scope="collection", payload={"source_key": source_key},
+                        ), user=user, audit_id=audit_id, operation_id=operation_id,
+                        diagnostics_id=diagnostics_id, revision=source_meta_revision,
+                        authoritative={"source_meta": meta_values},
+                        content_hash=hashlib.sha256(_authoritative_json_dump(meta_values).encode()).hexdigest(),
+                    )
                 response = SourceImportResponse(
                     revision=next_revision,
                     source_kind=body.source_kind,
@@ -2811,6 +2797,8 @@ class PostgresBusinessRepository:
                     diagnostics_id=diagnostics_id,
                     impacted=impact,
                     queued_jobs=queued_jobs,
+                    business_changed=business_changed,
+                    receipt_status=receipt_status,
                 )
                 payload = _source_import_payload_with_response(payload, response)
                 await cur.execute(
@@ -3651,42 +3639,6 @@ class PostgresBusinessRepository:
             offset=bounded_offset,
             has_more=len(rows) > bounded_limit,
         )
-
-
-def _flow_text(value: object) -> str:
-    return str(value or "").strip()
-
-
-def _flow_int(value: object) -> int | None:
-    if value in (None, ""):
-        return None
-    try:
-        return int(value)
-    except (TypeError, ValueError):
-        return None
-
-
-def _flow_float(value: object, default: float) -> float:
-    try:
-        return float(value)
-    except (TypeError, ValueError):
-        return float(default)
-
-
-def _flow_raw_json_payload(raw_json: object, fallback_row: dict[str, object]) -> dict[str, object]:
-    from .currency import normalize_currency_mapping
-
-    if isinstance(raw_json, dict):
-        return normalize_currency_mapping(raw_json)
-    if isinstance(raw_json, str) and raw_json.strip():
-        try:
-            data = json.loads(raw_json)
-        except json.JSONDecodeError:
-            return normalize_currency_mapping({"raw_text": raw_json})
-        if isinstance(data, dict):
-            return normalize_currency_mapping(data)
-        return normalize_currency_mapping({"raw_value": data})
-    return normalize_currency_mapping(fallback_row)
 
 
 def _compute_job_summary(row) -> ComputeJobSummary:

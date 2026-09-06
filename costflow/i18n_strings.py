@@ -1446,6 +1446,10 @@ EXTENDED_STRINGS: dict[str, dict[str, str]] = {
         "en": "Checking saved data. Outdated content will not be shown.",
     },
     "import.confirmed.title": {"zh": "导入已确认", "en": "Import Confirmed"},
+    "import.confirmed.unchanged": {
+        "zh": "刷新成功，源数据内容未变化。已更新最后刷新时间。",
+        "en": "Refresh successful. Source data is unchanged; the last refresh time has been updated.",
+    },
     "import.confirmed_refresh_failed.title": {
         "zh": "导入已确认，但刷新失败",
         "en": "Import Confirmed; Refresh Failed",

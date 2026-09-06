@@ -3,6 +3,8 @@ from __future__ import annotations
 import threading
 import time
 
+import pytest
+
 from costflow.services.raw_file_import_client import RawImportFailed
 from costflow.views.source_import_preview_dialog import SourceImportPreviewDialog
 
@@ -1193,6 +1195,52 @@ def test_resolved_ramp_preview_submits_bound_resolution_to_worker(
     )
 
     assert worker.confirmed == [resolution]
+
+
+@pytest.mark.parametrize("collected", [False, True])
+def test_unchanged_source_import_updates_time_without_reloading_views(loaded_window, qapp, tmp_path, monkeypatch, collected):
+    from PyQt6.QtWidgets import QMessageBox
+
+    from costflow.services import business_api_read_models
+    from costflow.services.i18n import t
+
+    path = tmp_path / "unchanged.xlsx"
+    path.write_bytes(b"xlsx")
+    window = loaded_window
+    lifecycle = _Lifecycle()
+    original_confirm = lifecycle.confirm
+    def confirm():
+        return {**original_confirm(), "business_changed": False,
+                "source_meta": {"source_key": "speed_lark", "status": "success", "updated_at": 1788600000}}
+    monkeypatch.setattr(lifecycle, "confirm", confirm)
+    _select_file(monkeypatch, path)
+    _install_adapter(window, monkeypatch, _Adapter(lifecycle))
+    _forbid_local_authority(monkeypatch)
+    monkeypatch.setattr(SourceImportPreviewDialog, "question", lambda *args, **kwargs: QMessageBox.StandardButton.Yes)
+    messages = []
+    monkeypatch.setattr(QMessageBox, "information", lambda *args: messages.append(args[2]))
+    def forbid(*args, **kwargs):
+        raise AssertionError("unchanged import must retain the visible shared data")
+    for name in ("load_default_excel", "_start_business_api_flow_projection_refresh", "schedule_refresh_reload"):
+        monkeypatch.setattr(window, name, forbid)
+    window.source_meta = {}
+    if collected:
+        monkeypatch.setattr(business_api_read_models, "business_api_read_models_enabled", lambda db: True)
+        for name in ("finish_combined_refresh_if_ready", "_start_next_lark_source_refresh"):
+            monkeypatch.setattr(window, name, lambda: None)
+        window.refresh_pending = {"speed_lark"}
+        window.refresh_successes = []
+        window.refresh_results = {}
+        window.on_source_refresh_succeeded("speed_lark", str(path), str(path))
+        assert window.refresh_successes == ["speed_lark"] and not window.refresh_pending
+    else:
+        assert window._import_source_artifact_manual("speed_lark", artifact_path=str(path))
+        assert messages == [t("import.confirmed.unchanged")]
+        assert window._manual_import_refreshed
+    qapp.processEvents()
+    assert window.source_meta["speed_lark"]["updated_at"] == 1788600000
+    assert [name for name, _ in lifecycle.calls] == ["preview", "confirm"]
+    assert window._manual_source_import_worker is None
 
 
 def test_manual_source_button_runs_preview_confirm_off_ui_thread_then_refreshes(

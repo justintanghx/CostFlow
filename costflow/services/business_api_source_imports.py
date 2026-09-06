@@ -146,7 +146,8 @@ class BusinessApiSourceImportLifecycle:
                 str(response.get("status") or "").strip().casefold()
                 == "succeeded"
             ):
-                self._invalidate_caches()
+                if response.get("business_changed") is not False:
+                    self._invalidate_caches()
                 self._clear_pending_identity()
             return response
         except Exception as exc:
@@ -173,7 +174,8 @@ class BusinessApiSourceImportLifecycle:
             )
         ):
             response.setdefault("status", "succeeded")
-            self._invalidate_caches()
+            if response.get("business_changed") is not False:
+                self._invalidate_caches()
             self._clear_pending_identity()
         return response
 
@@ -223,7 +225,8 @@ class BusinessApiFlowSourceImportAdapter:
             client_import_id=f"{import_type}-{uuid.uuid4().hex}",
         )
         response = _require_terminal_import_success(response)
-        self._invalidate_caches()
+        if response.get("business_changed") is not False:
+            self._invalidate_caches()
         return response
 
     def begin_import(

@@ -261,6 +261,19 @@ def test_resumed_terminal_success_invalidates_and_clears_pending_identity() -> N
     assert events == ["invalidate", "clear"]
 
 
+@pytest.mark.parametrize("entry", ["preview", "confirm"])
+def test_unchanged_success_clears_pending_without_invalidating_shared_cache(entry):
+    from costflow.services.business_api_source_imports import BusinessApiSourceImportLifecycle
+
+    response = {"status": "succeeded", "business_changed": False, "revision": 7}
+    worker = type("Worker", (), {entry: lambda self, **kwargs: dict(response)})()
+    events = []
+    lifecycle = BusinessApiSourceImportLifecycle(worker,
+        invalidate_caches=lambda: events.append("invalidate"), clear_pending_identity=lambda: events.append("clear"))
+    assert getattr(lifecycle, entry)() == response
+    assert events == ["clear"]
+
+
 def test_ramp_adapter_builds_fixed_complete_form_request(tmp_path, monkeypatch) -> None:
     from costflow.services import business_api_source_imports as module
 
