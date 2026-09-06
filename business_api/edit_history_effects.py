@@ -175,7 +175,7 @@ async def read_effects(cur, body, user, *, lock=False, before_forward=False):
         state = _json_value({key: row.get(key) for key in target["fields"]}) if row else None
         if target["table"] in {"cloud_project_profile", "cloud_custom_cell_values"} and row.get("is_deleted"):
             state = None
-        if not row and target["table"] == "split_rows" and before_forward:
+        if not row and target["table"] == "split_rows" and before_forward and not target.get("split_creation"):
             state = _json_value(await automatic_input(cur, body, user))
         if target["table"] == "split_rows" and state is not None:
             # Projection NUMERIC and legacy input DOUBLE/TEXT can encode the
@@ -214,7 +214,8 @@ async def read_effects(cur, body, user, *, lock=False, before_forward=False):
         if target["table"] == "split_rows" and not target.get("split_descendant"):
             from .split_structure import split_history_relations
 
-            related = _json_value(await split_history_relations(cur, target["keys"]["row_id"], org_id=user.org_id, lock=lock))
+            related = _json_value(await split_history_relations(cur, target["keys"]["row_id"], org_id=user.org_id,
+                                                               lock=lock, record_id=target.get("record_id")))
         if target["table"] == "cell_state":
             # Source revisions protect same-value changes and record identity
             # replacement without binding history to disposable projections.
@@ -282,7 +283,7 @@ async def describe_edit(cur, body, before, after, user, *, effects=None):
             (user.org_id, project_ids),
         )
         project_names = [str(row["project_name"] or "") for row in await cur.fetchall()]
-    if body.entity_type == "split_row" and body.operation in {"delete", "restore"}:
+    if body.entity_type == "split_row" and body.operation in {"insert", "delete", "restore"}:
         from .split_structure_history import structure_description
 
         return await structure_description(cur, body, before, after, user, project_names), project_ids

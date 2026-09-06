@@ -1,4 +1,4 @@
-"""Personal split deletion restores retained deletion flags, never source data."""
+"""Personal split creation/deletion restores guarded inputs through tombstones."""
 
 from copy import deepcopy
 
@@ -8,17 +8,21 @@ from .split_structure import advance_split_structure, publish_split_child_revisi
 
 
 def structure_target(body):
-    if body.entity_type != "split_row" or body.operation not in {"delete", "restore"}:
+    if body.entity_type != "split_row" or body.operation not in {"insert", "delete", "restore"}:
         return None
-    return {"table": "split_rows", "keys": {"row_id": body.entity_id}, "fields": list(SPLIT_INPUT_FIELDS),
-            "value_field": "split_amount", "split_structure": True}
+    target = {"table": "split_rows", "keys": {"row_id": body.entity_id}, "fields": list(SPLIT_INPUT_FIELDS),
+              "value_field": "split_amount", "split_structure": True}
+    if body.operation == "insert":
+        target.update(split_creation=True, record_id=int(body.payload.get("record_id") or -1))
+        target["fields"].extend(("record_id", "record_key", "parent_row_id", "level", "sort_order"))
+    return target
 
 
 async def structure_targets(cur, body, user):
     root = structure_target(body)
     if root is None:
         return []
-    rows = await split_subtree(cur, body.entity_id, org_id=user.org_id)
+    rows = [] if root.get("split_creation") else await split_subtree(cur, body.entity_id, org_id=user.org_id)
     result = [root]
     for row in rows:
         if row["row_id"] != body.entity_id:
@@ -41,6 +45,8 @@ async def read_structure_rows(cur, targets, user, *, lock=False):
         if not selected:
             continue
         fields = sorted({"row_id", "revision"} | {field for target in selected for field in target["fields"]})
+        if table == "split_rows":
+            fields = sorted(set(fields) | {"record_id", "record_key", "parent_row_id", "level", "sort_order"})
         await cur.execute(sql.SQL("select {} from {} where org_id=%s and row_id=any(%s::text[]) order by row_id{}").format(
             sql.SQL(",").join(map(sql.Identifier, fields)), sql.Identifier(table), sql.SQL(" for update" if lock else "")),
             (user.org_id, [target["keys"]["row_id"] for target in selected]))
@@ -52,8 +58,9 @@ def structure_inverse(body, effects, *, side):
     if structure_target(body) is None:
         return None
     desired = effects[0][side]
-    return body.model_copy(update={"operation": "delete" if desired["is_deleted"] else "restore", "field_key": "",
-        "payload": {"recognized_project_id": desired["recognized_project_id"]}})
+    project = (desired or effects[0]["after"])["recognized_project_id"]
+    return body.model_copy(update={"operation": "delete" if desired is None or desired["is_deleted"] else "restore", "field_key": "",
+        "payload": {"recognized_project_id": project}})
 
 
 async def apply_structure_inverse(cur, body, user, effects, *, side):
@@ -111,5 +118,6 @@ async def structure_description(cur, body, before, after, user, project_names):
                 if old["target"]["table"] == "split_rows")
     prefix = " / ".join(project_names)
     number = " / ".join(numbers)
-    return {"zh": f"{prefix} · 流程 {number} · {'删除' if body.operation == 'delete' else '恢复'}拆分行 {count} 项",
-            "en": f"{prefix} · Flow {number} · {'Delete' if body.operation == 'delete' else 'Restore'} {count} split rows"}
+    zh, en = {"insert": ("新增", "Add"), "delete": ("删除", "Delete"), "restore": ("恢复", "Restore")}[body.operation]
+    return {"zh": f"{prefix} · 流程 {number} · {zh}拆分行 {count} 项",
+            "en": f"{prefix} · Flow {number} · {en} {count} split rows"}

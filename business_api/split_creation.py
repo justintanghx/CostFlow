@@ -14,7 +14,9 @@ async def prepare_split_creation(cur, body, user):
 
     record_id = _required_int(body.payload.get("record_id"), field="record_id")
     parent_id = str(body.payload.get("parent_row_id") or "")
-    await cur.execute("select row_id from split_rows where org_id=%s and row_id=%s", (user.org_id, body.entity_id))
+    await cur.execute("""select row_id from split_rows where org_id=%s and row_id=%s
+        union all select row_id from business_flow_projection_leaf_rows where org_id=%s and row_id=%s limit 1""",
+        (user.org_id, body.entity_id, user.org_id, body.entity_id))
     if await cur.fetchone() is not None:
         raise MutationRejected(409, "entity_exists", "split identity already exists; use restore for a deleted row")
     await cur.execute("""select row_id,record_id,record_key,parent_row_id,level,revision,is_deleted,recognized_project_id

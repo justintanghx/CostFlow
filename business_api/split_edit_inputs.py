@@ -56,6 +56,11 @@ async def prepare_split_input(cur, body, user):
 
     from .postgres_mutations import _descriptor_field_key, _materialize_automatic_projection_tree
 
+    if body.entity_type == "split_row" and body.operation == "insert":
+        from .split_creation import prepare_split_creation
+
+        prepared = await prepare_split_creation(cur, body, user)
+        return prepared["materialized_ids"]
     if body.entity_type == "split_row" and body.operation == "delete":
         await cur.execute("select row_id from split_rows where org_id=%s and row_id=%s", (user.org_id, body.entity_id))
         if await cur.fetchone() is None:

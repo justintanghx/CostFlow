@@ -76,7 +76,7 @@ async def advance_split_structure(cur, record_id, *, org_id):
         (f"split_structure:{org_id}:{record_id}",))
 
 
-async def split_history_relations(cur, row_id, *, org_id, lock=False):
+async def split_history_relations(cur, row_id, *, org_id, lock=False, record_id=None):
     """Guard active topology and durable sources without reading audit history."""
     await cur.execute("select record_id from split_rows where org_id=%s and row_id=%s", (org_id, row_id))
     root = await cur.fetchone()
@@ -85,9 +85,16 @@ async def split_history_relations(cur, row_id, *, org_id, lock=False):
         await cur.execute("select distinct record_id from business_flow_projection_leaf_rows where org_id=%s and row_id=%s",
                           (org_id, row_id))
         roots = await cur.fetchall()
-        if len(roots) != 1:
+        if not roots and record_id is not None:
+            root = {"record_id": record_id}
+            await cur.execute("select 1 from split_rows where org_id=%s and record_id=%s limit 1", (org_id, record_id))
+            persisted = await cur.fetchone() is not None
+        elif len(roots) != 1:
             raise MutationRejected(409, "split_structure_conflict", "split record identity is missing or ambiguous")
-        root = roots[0]
+        else:
+            root = roots[0]
+    if record_id is not None and record_id != root["record_id"]:
+        raise MutationRejected(409, "split_structure_conflict", "split record identity changed")
     record_id = root["record_id"]
     table = "split_rows" if persisted else "business_flow_projection_leaf_rows"
     active = "and coalesce(is_deleted,0)=0" if persisted else ""

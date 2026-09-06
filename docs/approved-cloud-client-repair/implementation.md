@@ -28,6 +28,20 @@ The primary checkout and its untracked files remain untouched.
 
 ### Parent-bound split creation
 
+Creation now participates in personal history with a readable added-row label.
+Undo hides only the guarded new row; redo restores its retained inputs. Active
+topology and source guards bridge exact own changes across field edits and parent
+deletion, including first materialization and an empty rebuilt projection. A new
+identity is checked against both retained inputs and all published rows before
+record-scoped lookup, so it cannot overwrite an automatic row, even with another
+record ID in the payload. This fixes the review's creation collision finding.
+
+Two real PostgreSQL cases passed in 13.16 s: parent/capacity/identity rejection
+without input/audit writes, and assignment/create/amount/parent-delete followed
+by complete undo/redo twice with projection rebuilds and source fields preserved.
+Two more passed in 10.76 s: net-zero create/delete preserves prior redo, while
+another user's structural ABA still rejects old history atomically.
+
 The desktop now sends the selected parent's verified revision when adding a
 child. The server checks that version, active ancestry, record identity, supported
 level and the parent subtree's current projects before retaining the automatic
@@ -43,8 +57,8 @@ materialization/audit on failure, source-preserving input retention, actual
 projection rebuild and deleted-parent rejection. Two retained structural cases
 also passed. Qt structural/contract entry passed (6.12 s) after replacing its
 obsolete SimpleNamespace command fixture with the actual MutationCommand type;
-the parent revision is asserted in the dispatched request. Creation's personal
-history inverse is the next step, not completed by this input validation slice.
+the parent revision is asserted in the dispatched request. The creation inverse
+is covered by the subsequent checkpoint above; installed acceptance remains open.
 
 ### Personal split deletion and exact restoration
 
