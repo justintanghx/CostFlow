@@ -11,6 +11,9 @@ def selection_inverse(body, effects, *, side):
 
 
 def bridge_version_token(history, project_id, prior, current):
+    from .budget_move_history import bridge_move_version
+
+    bridge_move_version(history, project_id, prior, current)
     for action in history.actions:
         for effect in action["effects"]:
             if (effect["target"]["table"] != "cloud_project_budget_tabs"
@@ -22,7 +25,7 @@ def bridge_version_token(history, project_id, prior, current):
 
 
 async def rebase_selection_versions(cur, history, body, effects, updated, *, side, user):
-    if (body.entity_type != "project_budget_version" or not effects
+    if (body.entity_type != "project_budget_version" or body.operation == "rename" or not effects
             or effects[0]["target"]["table"] != "cloud_project_budget_tabs"):
         return
     from .budget_edit_history import budget_update_target, prepare_budget_inputs
@@ -31,9 +34,15 @@ async def rebase_selection_versions(cur, history, body, effects, updated, *, sid
     moved, now = effects[0], updated[0]
     project_id = moved["target"]["keys"]["project_id"]
     current = {row["version_id"]: row for row in now["related"]}
+    input_ids = {effect["target"]["keys"].get("version_id") for action in history.actions for effect in action["effects"]
+                 if effect["target"]["table"] == "cloud_project_budget_versions"
+                 and effect["target"]["keys"].get("project_id") == project_id}
     for prior in moved[f"{side}_versions"]:
         token = current.get(prior["version_id"])
         if token is None or token == prior:
+            continue
+        if prior["version_id"] not in input_ids:
+            bridge_version_token(history, project_id, prior, token)
             continue
         # Only versions actually affected by this selection are fetched. Old
         # workbook histories remain bounded metadata rather than copied sheets.

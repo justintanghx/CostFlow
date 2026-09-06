@@ -26,6 +26,26 @@ The primary checkout and its untracked files remain untouched.
 - [ ] F: focused real integration terminals, documentation regeneration once,
   retained final candidate gate, review, commit/push and release handoff.
 
+### Budget reassignment in personal history
+
+The existing budget-tab reassignment entry is now one personal edit across its
+source and destination projects. Its inverse restores the original project,
+all version/detail identities, tab order and exact legacy alias, including NULL
+and surrounding whitespace. History retains bounded version/detail metadata,
+not workbook copies. Only workbook versions already touched by active history
+are read when bridging the owner's restored revisions. Forward mixed batches
+containing reassignment remain unsupported; the existing menu sends one command.
+
+Three real PostgreSQL paths passed in 16.75 s: amount edit → reassignment → amount
+edit can undo/redo twice, with both legacy alias representations and unchanged
+raw workbook/snapshot inputs; an absent source rejects without writes. Five
+subsequent paths passed in 24.85 s: another user's empty-project ABA or content
+ABA, revoked source-project permission, retained selection/content history and
+split creation history. Rejections preserve the whole database/history state.
+Initial validation exposed a stale source-project revision during redo; inverse
+revision lookup and exact version bridging now use the restored project.
+This checkpoint does not close installed-client or final candidate acceptance.
+
 ### Bounded ledger upload and cumulative capacity
 
 Local parsing and server accounting now share a 20,000-payment project limit,

@@ -66,7 +66,8 @@ async def commit_batch(repository, body, *, user, operation_id, diagnostics_id):
 
     # Every child needs a domain inverse. Refuse an unsupported operation before
     # touching any row; never advertise a partially undoable batch as one action.
-    if any(not targets_for(command) for command in body.commands):
+    if any(not targets_for(command) or (command.entity_type, command.operation) == ("project_budget_version", "rename")
+           for command in body.commands):
         raise MutationRejected(400, "batch_edit_not_supported", "a selected edit has no atomic batch contract")
     digest = batch_request_hash(body)
     async with repository._pool.connection() as connection:

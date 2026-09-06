@@ -2996,6 +2996,10 @@ async def apply_budget_mutation(cur, body: MutationDryRunRequest, user: UserCont
                 400, "invalid_target_project", "target project must differ from source project"
             )
         await _require_project(cur, new_project_id, user)
+        await cur.execute("select project_id from cloud_project_budget_tabs where org_id=%s and project_id=%s for update",
+                          (ORG_ID, project_id))
+        if await cur.fetchone() is None:
+            raise MutationRejected(404, "entity_not_found", "source budget tab no longer exists")
         await cur.execute(
             """select 1 from cloud_project_budget_tabs
             where org_id=%s and project_id=%s

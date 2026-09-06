@@ -144,14 +144,15 @@ async def move_history(repository, request, *, user, operation_id, diagnostics_i
                     await lock_accounting_mutation_scope(cur, original, user)
                     current = await read_effects(cur, original, user, lock=True)
                     check_effect_guards(current, effects, side=expected_side)
-                    entity_key = _entity_key(original, user_id=user.user_id)
+                    replay = inverse_command(original, effects, side=side)
+                    entity_key = _entity_key(replay, user_id=user.user_id)
                     await cur.execute("select revision from business_revisions where entity_key=%s", (entity_key,))
                     revision_row = await cur.fetchone()
                     revision = (int(revision_row["revision"]) if revision_row else
-                                _authoritative_row_revision(await read_authoritative_mutation(cur, original, user=user)))
+                                _authoritative_row_revision(await read_authoritative_mutation(cur, replay, user=user)))
                     child_id = uuid.uuid5(uuid.NAMESPACE_URL,
                                          f"costflow-history:{user.org_id}:{user.user_id}:{key}:{index}:{command_index}").hex
-                    body = inverse_command(original, effects, side=side).model_copy(update={
+                    body = replay.model_copy(update={
                         "base_revision": revision, "expected_revision": revision,
                         "client_mutation_id": child_id, "idempotency_key": child_id,
                         "actor_session_id": request.get("actor_session_id", ""),
@@ -175,6 +176,9 @@ async def move_history(repository, request, *, user, operation_id, diagnostics_i
                     from .budget_edit_history import rebase_budget_relations
 
                     rebase_budget_relations(history, original, effects, updated, side=side)
+                    from .budget_move_history import rebase_move_relations
+
+                    await rebase_move_relations(cur, history, original, effects, updated, side=side, user=user)
                     from .budget_selection_history import rebase_selection_versions
 
                     await rebase_selection_versions(cur, history, original, effects, updated, side=side, user=user)

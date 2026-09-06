@@ -108,7 +108,7 @@ async def budget_tab_guard(cur, target, user):
 
 
 def rebase_budget_relations(history, original, effects, updated, *, side):
-    if original.entity_type != "project_budget_version" or not effects:
+    if original.entity_type != "project_budget_version" or original.operation == "rename" or not effects:
         return
     moved, current = effects[0], updated[0]
     keys = moved["target"]["keys"]

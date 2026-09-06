@@ -45,6 +45,7 @@ def _json_value(value):
 
 def targets_for(body):
     from .budget_edit_history import budget_tab_target, budget_update_target
+    from .budget_move_history import move_targets
     from .contract_edit_history import contract_target
     from .custom_column_history import column_target
     from .master_edit_history import master_target
@@ -58,6 +59,9 @@ def targets_for(body):
     from .split_structure_history import structure_target
 
     field = _descriptor_field_key(body)
+    moved_budget = move_targets(body)
+    if moved_budget:
+        return moved_budget
     structural = structure_target(body)
     if structural:
         return [structural]
@@ -147,7 +151,11 @@ async def read_effects(cur, body, user, *, lock=False, before_forward=False):
             await cur.execute(query, values)
             row = dict(await cur.fetchone() or {})
         related = []
-        if target["table"] == "cloud_project_budget_tabs":
+        if target.get("budget_move"):
+            from .budget_move_history import move_relations
+
+            related = await move_relations(cur, target, user, exists=bool(row))
+        elif target["table"] == "cloud_project_budget_tabs":
             from .budget_edit_history import budget_versions_guard
 
             related = await budget_versions_guard(cur, target, user)
@@ -289,6 +297,13 @@ async def describe_edit(cur, body, before, after, user, *, effects=None):
         return await structure_description(cur, body, before, after, user, project_names), project_ids
     identity_zh, identity_en = "业务记录", "Business record"
     if body.entity_type == "project_budget_version":
+        if body.operation == "rename":
+            source, destination = (item["target"]["keys"]["project_id"] for item in after)
+            await cur.execute("select project_id,project_name from cloud_project_master where org_id=%s and project_id=any(%s::text[])",
+                              (user.org_id, [source, destination]))
+            names = {row["project_id"]: row["project_name"] for row in await cur.fetchall()}
+            return {"zh": f"预算工作表 · 重挂项目 {names[source]} → {names[destination]}",
+                    "en": f"Budget sheet · Move project {names[source]} → {names[destination]}"}, project_ids
         if body.operation == "set_current":
             from .budget_selection_history import selection_description
 
@@ -424,9 +439,13 @@ async def describe_edit(cur, body, before, after, user, *, effects=None):
 
 
 def inverse_command(body, effects, *, side):
+    from .budget_move_history import move_inverse
     from .budget_selection_history import selection_inverse
     from .split_structure_history import structure_inverse
 
+    moved_budget = move_inverse(body, effects, side=side)
+    if moved_budget is not None:
+        return moved_budget
     structural = structure_inverse(body, effects, side=side)
     if structural is not None:
         return structural
@@ -493,6 +512,11 @@ async def apply_inverse(cur, body, user, effects, *, side):
     expected_targets = await structure_targets(cur, body, user) or await contract_targets(cur, body, user) or await budget_current_targets(cur, body, user) or targets_for(body)
     if [item["target"] for item in effects] != expected_targets:
         raise MutationRejected(409, "edit_history_rules_changed", "this edit's restoration rules changed")
+    if body.entity_type == "project_budget_version" and body.operation == "rename":
+        from .budget_move_history import apply_move_inverse
+
+        await apply_move_inverse(cur, body, user, effects, side=side)
+        return
     if structure_target(body):
         await apply_structure_inverse(cur, body, user, effects, side=side)
         return
