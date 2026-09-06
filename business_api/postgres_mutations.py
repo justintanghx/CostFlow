@@ -613,18 +613,15 @@ async def apply_project_master_mutation(
         if isinstance(raw, str):
             raw = json.loads(raw or "{}")
         raw = dict(raw) if isinstance(raw, dict) else {}
-        number = str(existing.get("project_number") or project_id).strip()
-        raw.update(
-            project_id=project_id,
-            project_number=number,
-            project_name=str(existing.get("project_name") or ""),
-            is_sub_row=_is_sub_row(value),
-        )
-        if (
-            not str(raw.get("parent_id") or "").strip()
-            or raw.get("parent_id") == "__child__"
-        ):
-            raw.pop("parent_id", None)
+        from .postgres_read_models import _project_is_sub_row
+
+        desired = _is_sub_row(value)
+        if desired != _project_is_sub_row({"project_raw_json": raw}):
+            # This edit owns the flag and its legacy child marker only.
+            # Equal saves preserve encoding and do not create an undo step.
+            raw["is_sub_row"] = desired
+            if not str(raw.get("parent_id") or "").strip() or raw.get("parent_id") == "__child__":
+                raw.pop("parent_id", None)
         await cur.execute(
             """update cloud_project_master set raw_json=%s::jsonb, updated_at=now(),
             revision=revision+1, is_deleted=0, deleted_at=null where org_id=%s and project_id=%s""",

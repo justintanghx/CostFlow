@@ -26,6 +26,21 @@ The primary checkout and its untracked files remain untouched.
 - [ ] F: focused real integration terminals, documentation regeneration once,
   retained final candidate gate, review, commit/push and release handoff.
 
+### Project child flag in personal edit history
+
+The existing project child-flag edit now participates in the same ten-step
+history as project names/numbers, including continuous multi-step undo/redo.
+History retains only the flag and legacy parent-key inputs from source JSON;
+restoration preserves absent keys, legacy child markers, real parent identities
+and unrelated imported content. Equal flag saves retain their encoding and do
+not clear redo. Descriptions use bilingual Yes/No rather than code values.
+
+Six focused PostgreSQL cases passed (25.20 s): repeated flag/name cycles from
+three legacy encodings, equal-save redo, a different user's ABA refusal, and
+retained project/vendor delete/restore name-conflict protection. The existing
+typed master input contract also passed. This does not close the remaining
+structural/budget/custom-column history or installed-client acceptance work.
+
 ### Persisted desktop project snapshots
 
 Migration 051 and `project_analysis.v3` extend the existing atomic project

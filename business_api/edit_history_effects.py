@@ -26,6 +26,7 @@ _LABELS = {
     "scope_cost_code": ("科目代码", "Cost code"), "recognized_name": ("识别收款单位", "Recognized recipient"),
     "supplier_name": ("供应商名称", "Supplier name"), "vendor_scope_of_work": ("工作范围", "Scope of work"),
     "project_info_project_name": ("项目名称", "Project name"), "project_info_project_id": ("项目编号", "Project number"),
+    "project_info_is_sub_row": ("是否为子行", "Is sub-row"),
     "description": ("科目释义", "Cost code description"), "desc_zh": ("中文释义", "Chinese description"),
     "scope_en": ("英文范围", "English scope"), "scope_zh": ("中文范围", "Chinese scope"),
     "contract_no": ("合同编号", "Contract number"), "contract_name": ("合同名称", "Contract name"),
@@ -126,6 +127,10 @@ async def read_effects(cur, body, user, *, lock=False, before_forward=False):
         )
         await cur.execute(query, values)
         row = dict(await cur.fetchone() or {})
+        if row and target["table"] == "cloud_project_master":
+            from .master_edit_history import project_master_inputs
+
+            project_master_inputs(row)
         if target["table"] == "cloud_project_profile":
             row = {key: format(value.normalize(), "f") if isinstance(value, Decimal) else value for key, value in row.items()}
         for name, column in target.get("json_fields", {}).items():
@@ -349,6 +354,9 @@ async def describe_edit(cur, body, before, after, user):
         if body.entity_type == "contract_row_override":
             return " / ".join(contract_labels.get(identity) or ("合同已不可用" if language == "zh" else "Unavailable contract")
                               for identity in json.loads(state.get("contract_ids_json") or "[]")) or ("未归属" if language == "zh" else "Unassigned")
+        if field == "project_info_is_sub_row":
+            return (("是" if state[value_field] else "否") if language == "zh"
+                    else ("Yes" if state[value_field] else "No"))
         return str(state.get(value_field) if state.get(value_field) is not None else "")
 
     result = {}
@@ -437,6 +445,11 @@ async def apply_inverse(cur, body, user, effects, *, side):
                 "payload": {**replay.payload, "field_key": "split_amount", "new_value": target["split_amount"]},
             })
     await apply_typed_mutation(cur, replay, user)
+    if body.entity_type == "project_master":
+        from .master_edit_history import restore_project_master_inputs
+
+        await restore_project_master_inputs(cur, body, user, effects, side=side)
+        return
     # The typed handler already advanced the row revision and validated present
     # permissions, dictionary/parent identity, values and deletion state.
     for effect in effects:

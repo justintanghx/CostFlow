@@ -12,6 +12,7 @@ MASTER_INPUTS = {
     }),
     "project_master": ("cloud_project_master", "project_id", {
         "project_info_project_name": "project_name", "project_info_project_id": "project_number",
+        "project_info_is_sub_row": "is_sub_row",
     }),
     "cost_code_dict": ("cloud_cost_code_dict", "code", {
         "description": "description", "desc_zh": "desc_zh", "scope_en": "scope_en", "scope_zh": "scope_zh",
@@ -34,9 +35,41 @@ def master_target(body):
               "value_field": fields.get(field, next(iter(fields.values())))}
     if body.entity_type == "worker_master":
         target["json_fields"] = {"recognized_name": "raw_json"}
+    if body.entity_type == "project_master":
+        target["fields"].append("sub_row_inputs")
     if body.entity_type == "cost_code_dict":
         target["fields"] += ["level", "sort_index", "source"]
     return target
+
+
+def project_master_inputs(row):
+    """Keep presence and legacy parent encoding, without saving imported JSON."""
+    import json
+
+    from .postgres_read_models import _project_is_sub_row
+
+    raw = row.get("raw_json") or {}
+    if isinstance(raw, str):
+        raw = json.loads(raw)
+    row["is_sub_row"] = _project_is_sub_row({"project_raw_json": raw})
+    row["sub_row_inputs"] = {key: raw[key] for key in ("is_sub_row", "parent_id") if key in raw}
+
+
+async def restore_project_master_inputs(cur, body, user, effects, *, side):
+    """The typed mutation already validated names, permissions and tombstones."""
+    from psycopg.types.json import Jsonb
+
+    desired = effects[0][side]
+    if desired is None:
+        return  # Typed delete retains the created row and its audit revision.
+    await cur.execute(
+        """update cloud_project_master set project_name=%s,project_number=%s,
+        is_deleted=%s,deleted_at=case when %s then now() else null end,
+        raw_json=(coalesce(raw_json,'{}'::jsonb) - 'is_sub_row' - 'parent_id') || %s
+        where org_id=%s and project_id=%s""",
+        (desired["project_name"], desired["project_number"], desired["is_deleted"],
+         bool(desired["is_deleted"]), Jsonb(desired["sub_row_inputs"]), user.org_id, body.entity_id),
+    )
 
 
 def master_inverse(body, effects, *, side):
