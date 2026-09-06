@@ -53,6 +53,49 @@ def test_later_commit_with_lower_source_sequence_reaches_both_clients(postgres_d
     _run_async(_commit_order(postgres_dsn, monkeypatch))
 
 
+def test_partial_delivery_keeps_the_final_multiscope_mutation_receipt(postgres_dsn, monkeypatch):
+    from business_api import event_delivery
+    from business_api.impact import ImpactGraph
+    from business_api.postgres_repository import (
+        PostgresBusinessRepository,
+        _event_sequence_for_audit,
+    )
+
+    async def check():
+        repository = PostgresBusinessRepository(postgres_dsn)
+        user = UserContext(user_id="editor", role="super_admin")
+        body = MutationDryRunRequest(operation="upsert", entity_type="project_profile", entity_id="project-1",
+            expected_revision=0, client_mutation_id=uuid.uuid4().hex,
+            payload={"field_key": "latest_progress", "new_value": "Framing"})
+        async with repository._pool.connection() as conn:
+            async with conn.cursor() as cur:
+                original = await repository._commit_mutation_in_transaction(
+                    cur, body, user=user, impact=ImpactGraph().resolve(body.operation, body.entity_type),
+                    operation_id="multi-scope", diagnostics_id="multi-scope")
+                # A cross-project mutation adds a second notification to the
+                # same immutable audit before committing either scope.
+                final_source = await _append_change_event(
+                    cur, body=body, user=user, audit_id=original.audit_id,
+                    operation_id=original.operation_id, diagnostics_id=original.diagnostics_id,
+                    revision=original.revision, authoritative=original.authoritative,
+                    content_hash=original.content_hash, scope_key="project-2")
+        monkeypatch.setattr(event_delivery, "DELIVERY_BATCH_SIZE", 1)
+        assert await event_delivery.publish_event_batch(repository._pool) == 1
+        async with repository._pool.connection() as conn:
+            async with conn.cursor() as cur:
+                assert await _event_sequence_for_audit(cur, original.audit_id) == final_source
+        result = await repository.commit_mutation(
+            body, user=user, impact=ImpactGraph().resolve(body.operation, body.entity_type),
+            operation_id="multi-scope", diagnostics_id="multi-scope")
+        async with repository._pool.connection() as conn:
+            async with conn.cursor() as cur:
+                await cur.execute("select delivery_sequence from business_change_events where event_sequence=%s", (final_source,))
+                assert result.event_sequence == (await cur.fetchone())["delivery_sequence"]
+        await repository._pool.close()
+
+    _run_async(check())
+
+
 def test_delivery_migration_keeps_legacy_cursors_and_is_safe_to_reapply(postgres_dsn):
     import os
     import re

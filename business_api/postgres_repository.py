@@ -768,8 +768,12 @@ async def _append_change_event(
 
 async def _event_sequence_for_audit(cur, audit_id: str) -> int:
     await cur.execute(
-        "select coalesce((select max(event_sequence) from business_mutation_event_receipts where audit_id=%s),"
-        "(select max(event_sequence) from business_change_events where audit_id=%s)) as event_sequence",
+        "select max(event_sequence) as event_sequence from ("
+        "select event_sequence from business_mutation_event_receipts where audit_id=%s union all "
+        "select event.event_sequence from business_change_events event join business_mutations mutation "
+        "on mutation.audit_id=event.audit_id and mutation.operation=event.operation "
+        "and mutation.entity_type=event.entity_type and mutation.revision=event.revision "
+        "where event.audit_id=%s) receipts",
         (audit_id, audit_id),
     )
     row = await cur.fetchone()

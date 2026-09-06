@@ -62,6 +62,10 @@ batch and undo replay remain successful after notification expiry and do not
 repeat any writes. The three focused PostgreSQL cases passed (13.14 s), including
 expiry with unchanged mutation count, profile values and zero new notifications.
 This schema is still unreleased; the migration backfills existing live receipts.
+The final source identity is the maximum across both retained mappings and live
+interactive notifications, including cross-project events straddling delivery
+batches. A partly published mapping cannot acknowledge an earlier cursor. Four
+focused PostgreSQL cases passed (16.08 s), including a one-event batch boundary.
 
 No production migration or rollout has occurred. Startup readiness now requires
 the delivery schema. Deployment/rollback must coordinate the API cursor contract
