@@ -26,6 +26,42 @@ The primary checkout and its untracked files remain untouched.
 - [ ] F: focused real integration terminals, documentation regeneration once,
   retained final candidate gate, review, commit/push and release handoff.
 
+### Persisted desktop project snapshots
+
+Migration 051 and `project_analysis.v3` extend the existing atomic project
+publication with validated desktop snapshots for subject, supplier, fee and
+payment views under presentation contract v3. The shared runtime builder moved
+out of the HTTP app; the worker uses the same builder and its existing injected
+transaction reader. Concurrent candidate queries serialize on that cursor, and
+cancellation still drains the builder before releasing it. One view is built at
+a time, with a 100,000-row preflight ceiling; current plus previous generations
+are retained. Normalized rows, candidates, financial facts, hashes and metadata
+are published with the raw sibling outputs in the same transaction.
+
+A cold project manifest query reads one small persisted metadata column. A
+snapshot reads its stored payload through the bounded cache, keyed by published
+revision/hash, then attaches the caller's own small preferences. It does not
+rebuild, normalize or hash the entire view. Every request verifies the active
+project and pending project jobs before reusing RAM. Queued/running jobs and
+new failed/cancelled jobs expose an awaiting-publication failure; a later repair
+records already included terminal jobs without deleting their audit history.
+This ordering does not rely on transaction-start timestamps.
+
+Focused evidence: the existing publication/rollback path passed (9.50 s); 43
+retained runtime/candidate checks passed (8.98 s); eight cancellation/cache
+checks passed (4.07 s). Three PostgreSQL cases passed (21.26 s): actual cold
+manifest/snapshot API requests for four views, two authenticated preference
+overlays, invalid scope refusal, a backdated pending job, failed-job recovery,
+cancelled ledger publication recovery, and foreign-project ledger publication.
+The cold-manifest assertion excludes the separately completed startup FLOW
+warm-up; each manifest makes exactly one provider metadata query and each cold
+payload two persisted-output queries. Exact client-side content hashes agree.
+
+This is not full performance acceptance: legacy v1/v2, organization aggregate
+views, and FLOW continue through their retained bounded paths. Actual large
+dataset construction/RSS, installed-client convergence and the release
+environment migration/rollback remain open. No production migration occurred.
+
 ### Commit-ordered multi-user notification delivery
 
 Real PostgreSQL reproduced the remaining global sequence race: one transaction

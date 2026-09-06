@@ -11,7 +11,7 @@ from threading import Event
 from .change_events import canonical_content_hash
 from .read_models import InvalidReadModelCursor, ReadModelUnavailable
 
-SCHEMA_VERSION = "project_analysis.v2"
+SCHEMA_VERSION = "project_analysis.v3"
 PROJECT_ANALYSIS_VIEWS = frozenset({"cost_code", "fee_category", "supplier", "payment"})
 PAYMENT_VARIANTS = ("month", "week", "half_month", "quarter")
 
@@ -39,10 +39,12 @@ async def _build_with_transaction_reader(cur, build: Callable):
     """
     loop = asyncio.get_running_loop()
     cancelled = Event()
+    query_lock = asyncio.Lock()
 
     async def query(sql, params):
-        await cur.execute(sql, params)
-        return [dict(row) for row in await cur.fetchall()]
+        async with query_lock:
+            await cur.execute(sql, params)
+            return [dict(row) for row in await cur.fetchall()]
 
     def fetchall(sql, params):
         if cancelled.is_set():
@@ -277,6 +279,11 @@ async def publish_project_analysis(cur, *, org_id: str, project_id: str, revisio
                       "values(%s,%s,%s,%s,%s) on conflict(org_id,project_id) do update set revision=excluded.revision,"
                       "schema_version=excluded.schema_version,manifest=excluded.manifest,generated_at=now()",
                       (org_id, project_id, revision, SCHEMA_VERSION, Jsonb(manifest)))
+    from .project_runtime_outputs import publish_project_runtime
+
+    await publish_project_runtime(cur, org_id=org_id, project_id=project_id, revision=revision,
+        previous_revision=int(previous["revision"]) if previous else revision,
+        row_counts=[view["row_count"] for view in manifest["views"].values()])
     # Keep the immediately preceding published generation for in-flight pages;
     # older generations have no valid current manifest and are disposable rows.
     await cur.execute("delete from business_project_analysis_rows where org_id=%s and project_id=%s and revision<>all(%s::bigint[])",

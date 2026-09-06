@@ -1,0 +1,128 @@
+"""Cold desktop requests read committed bytes; publication owns normalization."""
+
+import asyncio
+import uuid
+
+from business_api.postgres_repository import PostgresBusinessRepository
+from business_api.project_analysis_outputs import rebuild_project_analysis
+from tests.test_business_api_postgres_roundtrip import _run_async
+from tests.test_business_api_postgres_roundtrip import postgres_dsn as _postgres_dsn
+from tests.test_project_analysis_outputs_postgres import _seed
+
+postgres_dsn = _postgres_dsn
+
+
+def test_cold_desktop_reads_persisted_manifests_and_rejects_pending_generation(postgres_dsn, monkeypatch):
+    import business_api.app as app_module
+
+    async def forbidden_build(*args, **kwargs):
+        raise AssertionError("desktop reads must never reconstruct this project")
+
+    monkeypatch.setattr(app_module, "_runtime_complete_snapshot_payload", forbidden_build)
+    _run_async(_scenario(postgres_dsn))
+
+
+async def _scenario(dsn):
+    from business_api.impact import ImpactGraph
+    from business_api.models import MutationDryRunRequest, UserContext
+
+    repository = PostgresBusinessRepository(dsn)
+    await _seed(repository)
+    async with repository._pool.connection() as conn:
+        async with conn.cursor() as cur:
+            await rebuild_project_analysis(cur, {"job_id": uuid.uuid4().hex, "project_ids": ["project-1"]})
+    first = await asyncio.to_thread(_api, dsn)
+    command = MutationDryRunRequest(operation="upsert", entity_type="project_profile", entity_id="project-1",
+        expected_revision=0, client_mutation_id=uuid.uuid4().hex,
+        payload={"field_key": "latest_progress", "new_value": "Framing"})
+    result = await repository.commit_mutation(command, user=UserContext(user_id="editor", role="super_admin"),
+        impact=ImpactGraph().resolve(command.operation, command.entity_type), operation_id="runtime-edit", diagnostics_id="runtime-test")
+    assert [job.job_type for job in result.queued_jobs] == ["recalculate_project_rollups"]
+    async with repository._pool.connection() as conn:
+        async with conn.cursor() as cur:
+            # A source transaction can start before the snapshot and commit
+            # afterward. Readiness must not order transactions by created_at.
+            await cur.execute("update business_compute_jobs set created_at=created_at-interval '1 day' where job_id=%s",
+                              (result.queued_jobs[0].job_id,))
+    await asyncio.to_thread(_api, dsn, pending=True)
+    run = await repository.run_queued_compute_jobs(max_jobs=1)
+    assert len(run.items) == 1 and run.items[0].status == "succeeded", run
+    second = await asyncio.to_thread(_api, dsn)
+    assert second != first
+    async with repository._pool.connection() as conn:
+        async with conn.cursor() as cur:
+            # A late failed job blocks reads until a new publication includes
+            # the actual current inputs; the old failure remains auditable.
+            await cur.execute("update business_compute_jobs set status='dead' where job_id=%s", (result.queued_jobs[0].job_id,))
+    await asyncio.to_thread(_api, dsn, pending=True)
+    async with repository._pool.connection() as conn:
+        async with conn.cursor() as cur:
+            await rebuild_project_analysis(cur, {"job_id": uuid.uuid4().hex, "project_ids": ["project-1"]})
+    assert await asyncio.to_thread(_api, dsn) != second
+    await repository._pool.close()
+
+
+def _api(dsn, *, pending=False):
+    from fastapi.testclient import TestClient
+
+    from business_api.app import create_app
+    from business_api.config import Settings
+    from business_api.postgres_read_models import PostgresReadModelProvider
+    from costflow.services.cloud_runtime import canonical_snapshot_content_hash
+    from costflow.services.runtime_presentation import PRESENTATION_CONTRACT_VERSION
+    from tests.test_analysis_projection_read_model import _Auth, _headers
+
+    provider = PostgresReadModelProvider(dsn)
+    queries = []
+    original = provider._fetchall
+
+    def read(sql, params):
+        queries.append(sql)
+        return original(sql, params)
+
+    provider._fetchall = read
+    provider.user_column_preferences = lambda *, user_id, view_key: {
+        "revision": 1, "preferences": {"test_owner": user_id}}
+    application = create_app(Settings(api_version="0.1.0", min_client_version="2.2.0",
+        supabase_url="http://kong:8000", supabase_anon_key="anon"), auth_backend=_Auth(), read_model_provider=provider)
+    revisions = set()
+    try:
+        with TestClient(application) as client:
+            async def finish_startup():
+                task = application.state.flow_projection_warm_task
+                if task is not None:
+                    await asyncio.gather(task, return_exceptions=True)
+
+            # Measure request queries after the separate retained FLOW warm-up.
+            client.portal.call(finish_startup)
+            for view in ("cost_code", "supplier", "fee_category", "payment"):
+                headers = {**_headers("user-1"), "X-CostFlow-Presentation-Contract": PRESENTATION_CONTRACT_VERSION}
+                params = {"scope_key": "project-1", "view_key": view}
+                queries.clear()
+                manifest = client.get("/runtime/snapshots/manifest", headers=headers, params=params)
+                if pending:
+                    assert manifest.status_code == 503 and "awaiting publication" in manifest.text
+                    continue
+                assert manifest.status_code == 200, manifest.text
+                assert len(queries) == 1 and "select snapshot.manifest" in queries[0]
+                assert "snapshot.payload" not in queries[0]
+                queries.clear()
+                snapshot = client.get("/runtime/snapshots", headers=headers, params=params)
+                assert snapshot.status_code == 200, snapshot.text
+                body = snapshot.json()
+                assert body["content_hash"] == manifest.json()["content_hash"] == canonical_snapshot_content_hash(body["payload"])
+                assert len(queries) == 2 and all("business_project_runtime_snapshots" in sql for sql in queries)
+                assert body["payload"]["preferences"]["preferences"]["test_owner"] == "user-1"
+                revisions.add(body["revision"])
+                other = client.get("/runtime/snapshots", params=params,
+                    headers={**_headers("user-2"), "X-CostFlow-Presentation-Contract": PRESENTATION_CONTRACT_VERSION}).json()
+                assert other["content_hash"] == body["content_hash"]
+                assert other["payload"]["preferences"]["preferences"]["test_owner"] == "user-2"
+                rejected = client.get("/runtime/snapshots", headers=headers,
+                    params={**params, "project_ids": "project-2"})
+                assert rejected.status_code == 400
+            if not pending:
+                assert len(revisions) == 1
+    finally:
+        provider.close()
+    return revisions

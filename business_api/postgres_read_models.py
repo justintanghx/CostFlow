@@ -3186,6 +3186,12 @@ class PostgresReadModelProvider:
             _include_payment_widget=_include_payment_widget,
         )
 
+    def project_runtime_snapshot(self, *, project_id, view_key, metadata_only=True, expected_hash=""):
+        from .project_runtime_outputs import read_project_runtime
+
+        return read_project_runtime(self._fetchall, org_id=self._org_id, project_id=project_id,
+                                    view_key=view_key, metadata_only=metadata_only, expected_hash=expected_hash)
+
     def _scoped_analysis_projection(
         self,
         *,
