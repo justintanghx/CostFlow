@@ -26,6 +26,26 @@ The primary checkout and its untracked files remain untouched.
 - [ ] F: focused real integration terminals, documentation regeneration once,
   retained final candidate gate, review, commit/push and release handoff.
 
+### Completed e32f6f2a gate and retained read-scope fixture correction
+
+The frozen e32f6f2a/tree accb27f8 full gate completed every section with exit 1.
+Compile, maintained/touched-source Ruff (137 files, no added diagnostics) and
+generated documentation passed. JUnit recorded A: 5,396 cases, two failures and
+one retained opt-in skip; B: 677 cases, zero failures/errors; C: 189 real
+PostgreSQL cases, zero failures/errors. The immutable receipt remains at
+`C:/Users/thuai/.costflow-release/cloud-client-repair-20260906-gate-e32f6f2a/quality-gate.json`.
+
+Both failures were independently confirmed as retained fixture/expectation
+drift. An empty project edit scope does not remove the existing organization
+read grant; its metrics test now asserts both actual project rows, while the
+existing forbidden-project and empty-edit-scope mutation denial tests remain.
+The cost-report mock now answers the exact lightweight active-project-ID query
+and checks its organization parameter. Product authorization and queries are
+unchanged. The complete affected three-module focused selection passed 143
+cases in 27.53 seconds, including the retained write denial assertions; Ruff
+passed. No costflow code changed, so a second documentation generation is not
+needed. A final frozen candidate gate is still required after this correction.
+
 ### Final runtime, history location and ledger confirmation closure
 
 The gate on 967f3de1/tree af90e0d3 was intentionally interrupted before these

@@ -2463,7 +2463,7 @@ def test_analysis_projection_etag_and_cursor_fail_closed_across_scope_and_revisi
     assert stale_revision.json()["code"] == "invalid_cursor"
 
 
-def test_analysis_projection_empty_authorization_never_queries_domain_rows() -> None:
+def test_analysis_projection_empty_edit_scope_retains_organization_read_access() -> None:
     runner = _AnalysisRunner()
     client = _client(runner)
 
@@ -2473,8 +2473,12 @@ def test_analysis_projection_empty_authorization_never_queries_domain_rows() -> 
     )
 
     assert response.status_code == 200
-    assert response.json()["payload"]["rows"] == []
-    assert not any("business_project_rollup_rows" in sql for sql, _params in runner.calls)
+    payload = response.json()["payload"]
+    assert payload["project_ids"] == ["project-1", "project-2"]
+    assert [(row["group_key"], row["values"]["project_name"]) for row in payload["rows"]] == [
+        ("project-1", "Project One"), ("project-2", "Project Two"),
+    ]
+    assert any("business_project_rollup_rows" in sql for sql, _params in runner.calls)
 
 
 def test_payment_projection_is_flat_zero_filled_and_revision_scoped() -> None:

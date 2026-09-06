@@ -25,6 +25,9 @@ class _Auth:
 class _Runner:
     def __call__(self, query: str, params: tuple[object, ...]):
         normalized = " ".join(query.lower().split())
+        if normalized == "select project_id from cloud_project_master where org_id=%s and coalesce(is_deleted,0)=0 order by project_id":
+            assert params == ("local",)
+            return [{"project_id": "project-allowed"}]
         if "p.raw_json as project_raw_json" in normalized:
             return [
                 {
