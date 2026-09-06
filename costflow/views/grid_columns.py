@@ -550,8 +550,8 @@ COLUMNS: List[GridColumn] = [
         width=180,
         visible_modes={ViewMode.COST_CODE},
     ),
-    # owner 2026-06-24 大改造: 预算超支 = 严格 动态 > 预算 时显 (动态−预算), 否则空白 (不显结余,
-    # 旧 G2 带符号语义已退役)。叶子 = max(0, dynamic-budget) when strict; 父级 = Σ 叶子 (不允许改)。
+    # 每一级科目按本级动态成本减预算计算净超支，正数显示，否则空白。
+    # 父级不累计子级超支列；不同子科目的超支与结余在父级净额中相抵。
     GridColumn(
         "subject_budget_overrun",
         "预算超支",
@@ -562,8 +562,8 @@ COLUMNS: List[GridColumn] = [
         visible_modes={ViewMode.COST_CODE},
         is_amount=True,
     ),
-    # owner 2026-06-24 大改造新增 (规则 4): 预算结余 = 严格 预算 > 动态 时显 (预算-动态), 否则空白。
-    # 叶子 = max(0, budget-dynamic) when strict; 父级 = Σ 叶子 (不允许改)。与「预算超支」严格互斥。
+    # 每一级科目按本级预算减动态成本计算净结余，正数显示，否则空白。
+    # 与本级预算超支互斥，不能通过累加子级结余列得出。
     GridColumn(
         "subject_budget_surplus",
         "预算结余",

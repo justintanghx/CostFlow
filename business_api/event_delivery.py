@@ -35,7 +35,14 @@ async def publish_event_batch(pool):
                   select event_sequence,row_number() over(order by event_sequence) as ordinal from pending
                 ), published as (
                   update business_change_events event set delivery_sequence=%s+ordered.ordinal
-                  from ordered where event.event_sequence=ordered.event_sequence returning event.delivery_sequence
+                  from ordered where event.event_sequence=ordered.event_sequence returning event.*
+                ), receipts as (
+                  insert into business_mutation_event_receipts(event_sequence,org_id,audit_id,delivery_sequence)
+                  select event.event_sequence,event.org_id,event.audit_id,event.delivery_sequence
+                  from published event join business_mutations mutation
+                    on mutation.audit_id=event.audit_id and mutation.operation=event.operation
+                    and mutation.entity_type=event.entity_type and mutation.revision=event.revision
+                  on conflict(event_sequence) do nothing
                 ) select count(*) as count,max(delivery_sequence) as last_sequence from published""",
                 (DELIVERY_BATCH_SIZE, counter["last_sequence"]),
             )
@@ -63,8 +70,12 @@ async def delivered_mutation_result(pool, result):
         for _ in range(51):
             async with pool.connection() as conn:
                 async with conn.cursor() as cur:
-                    await cur.execute("select event_sequence,delivery_sequence from business_change_events "
-                                      "where org_id='local' and event_sequence=any(%s)", (identities,))
+                    await cur.execute("select event_sequence,max(delivery_sequence) as delivery_sequence from ("
+                                      "select event_sequence,delivery_sequence from business_change_events "
+                                      "where org_id='local' and event_sequence=any(%s) union all "
+                                      "select event_sequence,delivery_sequence from business_mutation_event_receipts "
+                                      "where org_id='local' and event_sequence=any(%s)) receipts group by event_sequence",
+                                      (identities, identities))
                     rows = await cur.fetchall()
             if len(rows) != len(identities):
                 raise ReadModelUnavailable("edit saved; its retained notification receipt is unavailable")

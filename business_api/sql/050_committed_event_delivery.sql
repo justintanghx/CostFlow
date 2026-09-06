@@ -29,3 +29,27 @@ grant update(delivery_sequence) on public.business_change_events to costflow_bus
 drop policy if exists costflow_business_event_delivery on public.business_event_delivery_counter;
 create policy costflow_business_event_delivery on public.business_event_delivery_counter
   for all to costflow_business using(org_id='local') with check(org_id='local');
+
+-- Keep compact interactive receipts for as long as their immutable mutation
+-- audit. Notification payloads may expire independently after 180 days.
+create table if not exists public.business_mutation_event_receipts (
+  event_sequence bigint primary key,
+  org_id text not null,
+  audit_id text not null references public.business_mutations(audit_id),
+  delivery_sequence bigint not null check(delivery_sequence>0)
+);
+create index if not exists idx_mutation_event_receipts_audit
+  on public.business_mutation_event_receipts(audit_id,event_sequence desc);
+insert into public.business_mutation_event_receipts
+  select event.event_sequence,event.org_id,event.audit_id,event.delivery_sequence
+  from public.business_change_events event join public.business_mutations mutation
+    on mutation.audit_id=event.audit_id and mutation.operation=event.operation
+    and mutation.entity_type=event.entity_type and mutation.revision=event.revision
+  where event.delivery_sequence is not null and event.org_id='local'
+  on conflict(event_sequence) do nothing;
+alter table public.business_mutation_event_receipts enable row level security;
+revoke all on public.business_mutation_event_receipts from public,anon,authenticated;
+grant select,insert on public.business_mutation_event_receipts to costflow_business;
+drop policy if exists costflow_business_receipts on public.business_mutation_event_receipts;
+create policy costflow_business_receipts on public.business_mutation_event_receipts
+  for all to costflow_business using(org_id='local') with check(org_id='local');

@@ -54,6 +54,15 @@ An isolated legacy-cursor upgrade/reapply test passed (6.63 s), with table-wide
 UPDATE revoked before verifying the actual column-only delivery grant and denial
 of audit-field edits. Source rollback consumes no delivery cursor.
 
+Review follow-up: migration 050 also retains compact source/delivery mappings
+for interactive mutation audits, atomically with publication. They share the
+mutation audit lifetime, independently of the 180-day notification payload
+retention; runtime can insert/read but cannot modify a retained mapping. Single,
+batch and undo replay remain successful after notification expiry and do not
+repeat any writes. The three focused PostgreSQL cases passed (13.14 s), including
+expiry with unchanged mutation count, profile values and zero new notifications.
+This schema is still unreleased; the migration backfills existing live receipts.
+
 No production migration or rollout has occurred. Startup readiness now requires
 the delivery schema. Deployment/rollback must coordinate the API cursor contract
 and reconnect clients to an authoritative manifest; simultaneous old/new API

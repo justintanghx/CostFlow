@@ -175,8 +175,9 @@ async def _commit_order(dsn, monkeypatch):
         client_mutation_id=uuid.uuid4().hex, payload={"field_key": field, "new_value": value})
         for field, value in (("latest_progress", "Roofing"), ("cost_owner", "Team"))])
     batch_result = await repository.commit_mutation_batch(batch, user=user, operation_id="delivery-batch", diagnostics_id="delivery-test")
-    moved = await _move(repository, user, direction="undo", target=batch_result["history"]["undo"][0]["action_id"],
-                        revision=batch_result["history"]["revision"])
+    move_arguments = {"direction": "undo", "target": batch_result["history"]["undo"][0]["action_id"],
+                      "revision": batch_result["history"]["revision"], "key": uuid.uuid4().hex}
+    moved = await _move(repository, user, **move_arguments)
     receipts = [result.model_dump(), *batch_result["mutations"], *moved["mutations"]]
     async with first_client._pool.connection() as conn:
         async with conn.cursor() as cur:
@@ -186,6 +187,36 @@ async def _commit_order(dsn, monkeypatch):
             cursors = {row["audit_id"]: row for row in await cur.fetchall()}
     assert all(item["event_sequence"] == cursors[item["audit_id"]]["delivered"]
                and item["event_sequence"] != cursors[item["audit_id"]]["source"] for item in receipts)
+
+    # Notification retention cannot turn a saved operation into an endless
+    # retry. Expire only this disposable fixture's notification payloads.
+    import os
+    import re
+
+    from psycopg import AsyncConnection, conninfo
+
+    async with first_client._pool.connection() as conn:
+        async with conn.cursor() as cur:
+            await cur.execute("select current_schema() as name")
+            schema = (await cur.fetchone())["name"]
+            await cur.execute("select count(*) as count from business_mutations")
+            before = (await cur.fetchone())["count"]
+    assert re.fullmatch(r"costflow_lane_a_[a-f0-9]+", schema)
+    admin_dsn = conninfo.make_conninfo(os.environ["COSTFLOW_TEST_POSTGRES_ADMIN_DSN"], options=f"-c search_path={schema}")
+    async with await AsyncConnection.connect(admin_dsn) as admin:
+        await admin.execute("delete from business_change_events")
+    assert await repository.commit_mutation(body, **arguments) == result
+    assert await repository.commit_mutation_batch(
+        batch, user=user, operation_id="delivery-batch", diagnostics_id="delivery-test") == batch_result
+    assert await _move(repository, user, **move_arguments) == moved
+    async with first_client._pool.connection() as conn:
+        async with conn.cursor() as cur:
+            await cur.execute("select count(*) as count from business_mutations")
+            assert (await cur.fetchone())["count"] == before
+            await cur.execute("select count(*) as count from business_change_events")
+            assert (await cur.fetchone())["count"] == 0
+            await cur.execute("select latest_progress,cost_owner from cloud_project_profile where project_id='project-1'")
+            assert dict(await cur.fetchone()) == {"latest_progress": "Framing", "cost_owner": None}
     await repository._pool.close()
     await first_client._pool.close()
     await second_client._pool.close()

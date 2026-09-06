@@ -2,7 +2,8 @@
 
 Pending defaults to ``max(scope budget - scope incurred, 0)`` and is editable
 on L1/L2/L3.  Child edits cascade through unlocked ancestors; manual ancestors
-remain locked.  Only L1 exposes overrun/surplus and owns project totals.  Blank
+remain locked. Every level exposes its own net overrun/surplus; only L1 owns
+project footer totals so overlapping levels are not counted again. Blank
 values already present in legacy calculation input are ignored; every new UI
 clear is normalized to an explicit numeric-zero lock before this calculator.
 """
