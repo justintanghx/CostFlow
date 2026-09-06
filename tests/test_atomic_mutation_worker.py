@@ -74,6 +74,74 @@ def test_worker_refuses_nonatomic_fallback_before_any_child_is_sent(qtbot):
     assert not calls and not completed
 
 
+@pytest.mark.parametrize("closed, rejected, elsewhere", [(False, False, False), (True, False, False), (False, True, False), (False, False, True)])
+def test_payment_dialog_unknown_result_recovers_original_request_and_ack(qtbot, tmp_path, closed, rejected, elsewhere):
+    import weakref
+
+    from costflow.app.controllers.cloud_authority import CloudAuthorityMixin
+    from costflow.views.off_process_payment_dialog import OffProcessPaymentDialog
+    from tests.test_personal_edit_history_ui import HistoryServer, _window
+
+    server = HistoryServer()
+    server.ensure_session_ready = lambda: SimpleNamespace(active=True)
+    calls = []
+
+    def submit(commands, *, expected_user_id=""):
+        assert expected_user_id == "alice"
+        calls.append(tuple(commands))
+        if len(calls) == 1:
+            raise TimeoutError("the result is unknown")
+        if rejected:
+            error = RuntimeError("rejected")
+            error.status_code = 422
+            raise error
+        return tuple(SimpleNamespace(revision="2") for _ in commands)
+
+    server.submit_mutations = submit
+    window, history = _window(qtbot, tmp_path, server)
+    window._v2_undo_stack = history
+    dialog = OffProcessPaymentDialog([], on_save=lambda rows: True, on_delete=lambda row: True)
+    qtbot.addWidget(dialog)
+    dialog.show()
+    dialog.add_button.click()
+    dialog.table.item(0, 2).setText("30")
+    dialog.save_button.click()
+    entry = {"command": _commands(), "context": {"mutation_dialog": weakref.ref(dialog)}}
+    window._v2_take_active_mutation = lambda generation: entry
+    worker = CloudMutationWorker(runtime=server, command=_commands(), generation=1,
+                                 pending_store=history.store, pending_identity=("org", "alice"))
+    worker.failed.connect(lambda generation, error: CloudAuthorityMixin._v2_on_authoritative_mutation_failed(window, generation, error))
+    with qtbot.waitSignal(worker.finished, timeout=5000):
+        worker.start()
+    qtbot.waitUntil(lambda: bool(history.pending) and history.worker is None)
+    assert dialog.isVisible() and not dialog.save_button.isEnabled() and dialog.status.text()
+    if closed:
+        dialog.reject()
+        dialog.deleteLater()
+        qtbot.waitUntil(lambda: dialog._closed)
+    if elsewhere:
+        _, recovery = _window(qtbot, tmp_path, server)
+    else:
+        recovery = history
+    recovery.setIndex(-1)
+    qtbot.waitUntil(lambda: recovery.worker is None and recovery.pending is None)
+    if elsewhere:
+        history.refresh()
+        qtbot.waitUntil(lambda: history.worker is None and history.pending is None)
+    assert len(calls) == 2 and calls[0] == calls[1]
+    assert history.store.read(("org", "alice")) is None
+    if not closed:
+        if elsewhere:
+            assert dialog.isVisible() and not dialog.save_button.isEnabled()
+            assert dialog.status.text() and window.refreshes == [{"preserve_verified_surface": True}]
+            assert "_v2_cloud_pending_retry_entry" not in window.__dict__
+        elif rejected:
+            assert dialog.isVisible() and dialog.save_button.isEnabled() and dialog.table.item(0, 2).text() == "30"
+            assert dialog.status.text()
+        else:
+            assert not dialog.isVisible() and dialog.result() == dialog.DialogCode.Accepted
+
+
 @pytest.mark.parametrize("single", [False, True])
 def test_lost_batch_response_recovers_original_request_from_menu_after_reopen(qtbot, tmp_path, single):
     from costflow.app.controllers.cloud_authority import CloudAuthorityMixin

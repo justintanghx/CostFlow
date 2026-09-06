@@ -679,6 +679,11 @@ class CloudAuthorityMixin:
         self._v2_cloud_loading_scope = None
         self._v2_cloud_mutation_worker = None
         self._v2_cloud_job_worker = None
+        active_edit = self.__dict__.get("_v2_cloud_active_mutation")
+        if active_edit is not None:
+            self._v2_notify_mutation_dialog(active_edit, "pending")
+        for queued_edit in self.__dict__.get("_v2_cloud_mutation_queue") or ():
+            self._v2_notify_mutation_dialog(queued_edit, "failed", t("status.cloud.session_closed"))
         self._v2_cloud_mutation_queue = []
         self._v2_cloud_active_mutation = None
         self._v2_cloud_job_workers_by_scope = {}
@@ -6584,6 +6589,8 @@ class CloudAuthorityMixin:
     def _v2_submit_authoritative_action_batch(
         self,
         actions: list[dict[str, Any]],
+        *,
+        mutation_dialog=None,
     ) -> bool:
         """Submit one atomic typed batch from the background worker."""
         runtime = self._v2_cloud_runtime_instance()
@@ -6591,6 +6598,8 @@ class CloudAuthorityMixin:
         if runtime is None:
             return False
         if snapshot is None:
+            if mutation_dialog is not None:
+                return False
             self._v2_publish_cloud_empty_state(
                 getattr(self, "_v2_view_mode", ViewMode.FLOW),
                 _semantic_cloud_message("status.cloud.business_actions_rejected"),
@@ -6608,6 +6617,8 @@ class CloudAuthorityMixin:
             entity_id = str(action.get("entity_id") or "")
             row_id = str(action.get("metadata_row_id") or entity_id)
             row_meta = metadata.get(row_id)
+            if mutation_dialog is not None and not row_meta:
+                return False
             if not create and not row_meta:
                 self._v2_publish_cloud_empty_state(
                     getattr(self, "_v2_view_mode", ViewMode.FLOW),
@@ -6620,6 +6631,8 @@ class CloudAuthorityMixin:
                 else action.get("expected_revision", row_meta["row_revision"])
             )
             if expected_revision in (None, ""):
+                if mutation_dialog is not None:
+                    return False
                 self._v2_publish_cloud_empty_state(
                     getattr(self, "_v2_view_mode", ViewMode.FLOW),
                     _semantic_cloud_message("status.cloud.selected_row_version_missing"),
@@ -6641,6 +6654,10 @@ class CloudAuthorityMixin:
         if not commands:
             return True
         self._v2_cloud_mutation_context = {}
+        if mutation_dialog is not None:
+            import weakref
+
+            self._v2_cloud_mutation_context["mutation_dialog"] = weakref.ref(mutation_dialog)
         return self._v2_dispatch_authoritative_mutation(tuple(commands))
 
     def _v2_dispatch_authoritative_mutation(self, command) -> bool:
@@ -7199,6 +7216,7 @@ class CloudAuthorityMixin:
         entry = self._v2_take_active_mutation(generation)
         if entry is None:
             return
+        self._v2_notify_mutation_dialog(entry, "completed")
         personal_history = self.__dict__.get("_v2_undo_stack")
         if callable(getattr(personal_history, "request_refresh", None)):
             personal_history.request_refresh()
@@ -7235,6 +7253,7 @@ class CloudAuthorityMixin:
         if entry is None:
             return
         if _is_cloud_auth_failure(error):
+            self._v2_notify_mutation_dialog(entry, "failed", _localized_cloud_state(_mutation_error_state(error)))
             self._v2_handle_cloud_auth_failure(error)
             return
         personal_history = self.__dict__.get("_v2_undo_stack")
@@ -7245,6 +7264,7 @@ class CloudAuthorityMixin:
             # The other window can finish before this callback is delivered.
             # This command was never sent regardless of the current slot state.
             self.__dict__.setdefault("_v2_cloud_mutation_queue", []).insert(0, entry)
+            self._v2_notify_mutation_dialog(entry, "waiting")
             if callable(history_gate):
                 history_gate()
                 personal_history.request_refresh()
@@ -7252,6 +7272,7 @@ class CloudAuthorityMixin:
             return
         if callable(history_gate) and history_gate():
             self._v2_cloud_pending_retry_entry = entry
+            self._v2_notify_mutation_dialog(entry, "pending")
             personal_history.request_refresh()
             self._v2_cloud_last_mutation_error = ""
             # The shared encrypted request is the retry authority. Do not call
@@ -7314,8 +7335,19 @@ class CloudAuthorityMixin:
                 )
                 hint.setStyleSheet("color: #b3261e; font-weight: bold;")
         if retry_entry is None:
+            self._v2_notify_mutation_dialog(entry, "failed", _localized_cloud_state(self._v2_cloud_last_mutation_error))
             self._v2_refresh_scoped_dialog_after_mutation(entry)
-        self._v2_continue_authoritative_mutations()
+        self._v2_continue_authoritative_mutations(
+            preserve_verified_surface=bool(dict(entry.get("context") or {}).get("mutation_dialog")),
+        )
+
+    def _v2_notify_mutation_dialog(self, entry, state: str, message: str = "") -> None:
+        from PyQt6 import sip
+
+        reference = dict(entry.get("context") or {}).get("mutation_dialog")
+        dialog = reference() if reference is not None else None
+        if dialog is not None and not sip.isdeleted(dialog):
+            dialog.mutation_state_changed(state, message)
 
     def _v2_refresh_scoped_dialog_after_mutation(self, entry) -> None:
         dialog = dict(entry.get("context") or {}).get("refresh_scoped_dialog")

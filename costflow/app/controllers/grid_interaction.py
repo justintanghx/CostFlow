@@ -823,9 +823,7 @@ class GridInteractionMixin:
         return sections
 
     def _v2_show_off_process_payment_details(self, grid, row_id: str) -> None:
-        from costflow.services.business_api_master_mutations import (
-            BusinessApiOffProcessPaymentMutationAdapter,
-        )
+        from costflow.services.off_process_payment_edit import payment_actions
         from costflow.views.off_process_payment_dialog import OffProcessPaymentDialog
 
         rows = grid.grid_model().rows() if grid is not None else ()
@@ -840,28 +838,22 @@ class GridInteractionMixin:
             if selected is not None
             else ""
         )
-        adapter = BusinessApiOffProcessPaymentMutationAdapter(
-            self._costflow_db,
-            getattr(self, "_costflow_cloud", None),
-        )
+        identity = (self.__dict__.get("_v2_cloud_org_id"), self.__dict__.get("_v2_cloud_account_id"))
 
-        def save(payment) -> None:
-            adapter.save_payment(
-                off_process_cost_id=off_process_cost_id,
-                payment=payment,
-            )
-            self._v2_refresh_grid()
+        def submit(payments, *, delete=False) -> bool:
+            if identity != (self.__dict__.get("_v2_cloud_org_id"), self.__dict__.get("_v2_cloud_account_id")):
+                return False
+            actions = payment_actions(off_process_cost_id, row_id, payments, delete=delete)
+            return self._v2_submit_authoritative_action_batch(actions, mutation_dialog=dialog)
 
-        def delete(payment) -> None:
-            adapter.delete_payment(payment)
-            self._v2_refresh_grid()
-
-        OffProcessPaymentDialog(
+        dialog = OffProcessPaymentDialog(
             payments,
-            on_save=save,
-            on_delete=delete,
+            on_save=submit,
+            on_delete=lambda payment: submit([payment], delete=True),
             parent=self,
-        ).exec()
+        )
+        dialog.exec()
+        dialog.deleteLater()
 
     def _v2_open_contract_links(
         self,

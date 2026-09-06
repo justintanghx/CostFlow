@@ -3,15 +3,14 @@ from __future__ import annotations
 import re
 from types import SimpleNamespace
 
+import pytest
 from PyQt6.QtWidgets import QWidget
 
 from costflow.app.controllers.grid_interaction import GridInteractionMixin
 from costflow.app.main_window import MainWindow
-from costflow.services import business_api_master_mutations as mutation_module
-from costflow.services.business_api_master_mutations import (
-    BusinessApiOffProcessPaymentMutationAdapter,
-)
 from costflow.services.i18n import t_for_language
+from costflow.services.off_process_cost import payment_id_for
+from costflow.services.off_process_payment_edit import payment_actions
 from costflow.views.off_process_payment_dialog import OffProcessPaymentDialog
 from costflow.views.presenter import build_off_process_rows_from_source
 
@@ -58,166 +57,196 @@ def test_presenter_keeps_parent_once_and_attaches_authoritative_child_payments()
     ]
 
 
-def test_payment_dialog_sends_only_changed_and_new_rows_and_deletes_selected(
-    qapp,
-) -> None:
-    saved: list[dict[str, object]] = []
-    deleted: list[dict[str, object]] = []
+def test_payment_dialog_waits_for_atomic_save_ack_and_preserves_failed_input(qapp):
+    saved = []
     dialog = OffProcessPaymentDialog(
-        [
-            {
-                "payment_id": "p1",
-                "paid_at": "2026-07-15",
-                "payee": "City",
-                "amount": "1200",
-                "source_link": "https://example.invalid/p1",
-                "revision": 7,
-            },
-            {
-                "payment_id": "p2",
-                "paid_at": "2026-07-16",
-                "payee": "County",
-                "amount": "800",
-                "revision": 3,
-            },
-        ],
-        on_save=lambda payload: saved.append(dict(payload)),
-        on_delete=lambda payload: deleted.append(dict(payload)),
+        [{"payment_id": "p1", "amount": "1200", "revision": 7},
+         {"payment_id": "p2", "amount": "800", "revision": 3}],
+        on_save=lambda rows: saved.append(rows) or True, on_delete=lambda row: True,
     )
-
+    dialog.show()
     dialog.table.item(0, 2).setText("1250")
     dialog.add_button.click()
-    new_row = dialog.table.rowCount() - 1
-    dialog.table.item(new_row, 0).setText("2026-07-17")
-    dialog.table.item(new_row, 1).setText("State")
-    dialog.table.item(new_row, 2).setText("300")
+    dialog.table.item(2, 2).setText("300")
     dialog.save_button.click()
+    assert len(saved) == 1
+    assert [(row.get("payment_id"), row["amount"]) for row in saved[0]] == [("p1", "1250"), (None, "300")]
+    assert saved[0][0]["revision"] == 7
+    assert dialog.isVisible() and not dialog.save_button.isEnabled()
+    dialog.save_button.click()
+    assert len(saved) == 1
+    dialog.mutation_state_changed("failed", "Conflict; input retained")
+    assert dialog.save_button.isEnabled() and dialog.table.item(0, 2).text() == "1250"
+    assert "Conflict" in dialog.status.text()
+    dialog.save_button.click()
+    assert len(saved) == 2
+    dialog.mutation_state_changed("pending")
+    assert dialog.isVisible() and not dialog.save_button.isEnabled() and dialog.status.text()
+    dialog.mutation_state_changed("completed")
+    assert not dialog.isVisible() and dialog.result() == dialog.DialogCode.Accepted
+    dialog.deleteLater()
 
-    assert [(row.get("payment_id"), row["amount"]) for row in saved] == [
-        ("p1", "1250"),
-        (None, "300"),
-    ]
-    assert saved[0]["revision"] == 7
-    assert all(row.get("payment_id") != "p2" for row in saved)
 
-    dialog.table.selectRow(1)
+def test_payment_dialog_removes_cloud_row_only_after_delete_ack_and_cancel_does_not_submit(qapp):
+    deleted = []
+    dialog = OffProcessPaymentDialog(
+        [{"payment_id": "p1", "amount": 0, "revision": 7}],
+        on_save=lambda rows: pytest.fail("closing must not save"),
+        on_delete=lambda row: deleted.append(row) or True,
+    )
+    assert dialog.table.item(0, 2).text() == "0"
+    assert not dialog._changed(dialog._row_payload(0), {"payment_id": "p1", "amount": 0, "revision": 7})
+    dialog.table.selectRow(0)
     dialog.delete_button.click()
-    assert deleted == [
-        {
-            "payment_id": "p2",
-            "paid_at": "2026-07-16",
-            "payee": "County",
-            "amount": "800",
-            "revision": 3,
-            "source_link": "",
-        }
-    ]
+    assert len(deleted) == 1 and deleted[0]["revision"] == 7 and dialog.table.rowCount() == 1
+    dialog.mutation_state_changed("failed", "Not deleted")
+    assert dialog.table.rowCount() == 1 and dialog.delete_button.isEnabled()
+    dialog.delete_button.click()
+    dialog.mutation_state_changed("completed")
+    assert dialog.table.rowCount() == 0
+    dialog.add_button.click()
+    dialog.table.item(0, 2).setText("100")
+    dialog.reject()
+    assert len(deleted) == 2
+    dialog.deleteLater()
 
 
-def test_payment_detail_controller_routes_typed_changes_and_refreshes(qapp, monkeypatch) -> None:
+def test_payment_detail_controller_routes_one_batch_without_full_grid_refresh(qapp, monkeypatch):
     class Harness(QWidget):
         pass
 
-    rows = build_off_process_rows_from_source([_source_row()])
+    source = _source_row()
+    parent = source["off_process_cost_id"]
+    for row in source["payments"]:
+        row["idempotency_key"] = row["payment_id"]
+        row["payment_id"] = payment_id_for(parent, row["idempotency_key"])
+    rows = build_off_process_rows_from_source([source])
     grid = SimpleNamespace(grid_model=lambda: SimpleNamespace(rows=lambda: rows))
-    captured: dict[str, object] = {"saved": [], "deleted": [], "refreshes": 0}
+    captured = []
+    harness = Harness()
+    harness._v2_cloud_org_id, harness._v2_cloud_account_id = "org", "alice"
+    harness._v2_submit_authoritative_action_batch = lambda actions, **kwargs: captured.append((actions, kwargs)) or True
+    harness._v2_refresh_grid = lambda: pytest.fail("the old full refresh must not run")
 
-    def capture_exec(dialog: OffProcessPaymentDialog) -> int:
-        captured["rows"] = dialog.table.rowCount()
-        captured["revision_visible"] = any(
-            "revision" in dialog.table.horizontalHeaderItem(index).text().casefold()
-            for index in range(dialog.table.columnCount())
-        )
+    def capture_exec(dialog):
         dialog.table.item(0, 2).setText("1250")
+        dialog.add_button.click()
+        dialog.table.item(2, 2).setText("25")
         dialog.save_button.click()
-        dialog.table.selectRow(1)
-        dialog.delete_button.click()
+        assert len(captured) == 1 and captured[0][1]["mutation_dialog"] is dialog
+        actions = captured[0][0]
+        assert len(actions) == 2
+        assert actions[0]["expected_revision"] == 7 and not actions[0]["create"]
+        assert actions[0]["payload"]["idempotency_key"] == "p1"
+        assert actions[1]["create"] and actions[1]["entity_id"] != "new"
+        assert all(a["metadata_row_id"] == "offproc-legacy-1" for a in actions)
+        dialog.mutation_state_changed("failed", "Rejected")
+        harness._v2_cloud_account_id = "bob"
+        dialog.save_button.click()
+        assert len(captured) == 1 and dialog.save_button.isEnabled() and dialog.status.text()
         return 0
 
-    class Adapter:
-        def __init__(self, *_args) -> None:
-            pass
-
-        def save_payment(self, **kwargs) -> None:
-            captured["saved"].append(kwargs)
-
-        def delete_payment(self, payment) -> None:
-            captured["deleted"].append(dict(payment))
-
     monkeypatch.setattr(OffProcessPaymentDialog, "exec", capture_exec)
-    monkeypatch.setattr(
-        mutation_module,
-        "BusinessApiOffProcessPaymentMutationAdapter",
-        Adapter,
-    )
-    harness = Harness()
-    harness._costflow_db = object()
-    harness._costflow_cloud = object()
-    harness._v2_refresh_grid = lambda: captured.__setitem__(
-        "refreshes", int(captured["refreshes"]) + 1
-    )
-
     GridInteractionMixin._v2_show_off_process_payment_details(harness, grid, "offproc-legacy-1")
-
-    assert captured["rows"] == 2
-    assert captured["revision_visible"] is False
-    assert captured["saved"] == [
-        {
-            "off_process_cost_id": "11111111-1111-1111-1111-111111111111",
-            "payment": {
-                "payment_id": "p1",
-                "amount": "1250",
-                "paid_at": "2026-07-15",
-                "payee": "",
-                "source_link": "",
-                "revision": 7,
-            },
-        }
-    ]
-    assert captured["deleted"][0]["payment_id"] == "p2"
-    assert captured["refreshes"] == 2
+    harness.deleteLater()
 
 
-def test_payment_adapter_preserves_revision_and_idempotency(monkeypatch) -> None:
-    calls: list[dict[str, object]] = []
-    client = SimpleNamespace(
-        is_available=lambda: True,
-        commit_mutation=lambda payload: calls.append(payload),
+def test_payment_edit_uses_published_identity_and_child_revision():
+    parent, key = "11111111-1111-1111-1111-111111111111", "payment-one"
+    payment_id = payment_id_for(parent, key)
+    payment = {"payment_id": payment_id, "idempotency_key": key, "revision": 7, "amount": "-25.50"}
+    action = payment_actions(parent, "row", [payment])[0]
+    assert action["entity_id"] == payment_id and action["expected_revision"] == 7
+    assert action["payload"]["amount"] == "-25.50"
+    assert payment_actions(parent, "row", [payment], delete=True)[0]["entity_id"] == payment_id
+    for invalid in ({**payment, "revision": None}, {**payment, "idempotency_key": ""}, {**payment, "amount": "NaN"}):
+        with pytest.raises(ValueError):
+            payment_actions(parent, "row", [invalid])
+
+
+@pytest.mark.parametrize("reject", [False, True])
+def test_payment_window_entry_stays_responsive_and_keeps_surface_until_ack(loaded_window, qapp, monkeypatch, reject):
+    import threading
+    import time
+
+    from costflow.views.grid_columns import ViewMode
+    from tests.test_cloud_view_authority import (
+        _Envelope,
+        _hash,
+        _Manifest,
+        _payload,
+        _row,
+        _Runtime,
+        _Scope,
+        _wait_until,
     )
-    monkeypatch.setattr(
-        mutation_module,
-        "build_business_api_client_from_cloud",
-        lambda *_args: client,
-    )
-    monkeypatch.setattr(
-        "costflow.services.business_api_read_models.invalidate_all_read_model_caches",
-        lambda _db: None,
-    )
-    adapter = BusinessApiOffProcessPaymentMutationAdapter(object(), object())
 
-    payment = {
-        "payment_id": "p1",
-        "revision": 7,
-        "amount": "1250",
-        "paid_at": "2026-07-15",
-        "payee": "City",
-        "source_link": "https://example.invalid/p1",
-    }
-    adapter.save_payment(off_process_cost_id="parent-1", payment=payment)
-    adapter.delete_payment(payment)
-    adapter.save_payment(off_process_cost_id="parent-1", payment={"amount": "25"})
+    window = loaded_window
+    scope = _Scope("acct", "org", "project", "off_process_cost")
+    parent = "11111111-1111-1111-1111-111111111111"
+    payments = [{"payment_id": payment_id_for(parent, "one"), "idempotency_key": "one", "revision": 7, "amount": "1200"}]
+    payload = _payload(scope, rows=[_row("offproc-cost", entity_type="off_process_cost", entity_id="cost", row_revision="3",
+        values={"op_amount": "5000", "op_paid_amount": "1200", "off_process_cost_id": parent, "off_process_payments": payments})])
+    runtime = _Runtime({scope.view_key: _Envelope(_Manifest(scope, "r1", _hash(payload), 7), payload)})
+    release, started = threading.Event(), threading.Event()
+    calls, threads = [], []
 
-    assert calls[0]["operation"] == "upsert"
-    assert calls[0]["entity_type"] == "off_process_payment"
-    assert calls[0]["base_revision"] == 7
-    assert calls[0]["payload"]["idempotency_key"] == "p1"
-    assert calls[0]["payload"]["off_process_cost_id"] == "parent-1"
-    assert calls[1]["operation"] == "delete"
-    assert calls[1]["entity_id"] == "p1"
-    assert calls[1]["base_revision"] == 7
-    assert calls[2]["entity_id"] != "new"
-    assert calls[2]["entity_id"]
-    assert calls[2]["payload"]["idempotency_key"]
+    def submit(commands):
+        calls.append(tuple(commands))
+        threads.append(threading.get_ident())
+        started.set()
+        assert release.wait(5), "UI did not release the test request"
+        if reject:
+            error = RuntimeError("payment rejected")
+            error.status_code = 422
+            raise error
+        return tuple(SimpleNamespace(revision="8", content_hash="confirmed", event_sequence=8) for _ in commands)
+
+    runtime.submit_mutations = submit
+    window._v2_configure_cloud_runtime(runtime, account_id="acct", org_id="org", project_id="project",
+                                      authorized_project_ids=("project",), scope_factory=_Scope)
+    window._v2_view_mode = ViewMode.OFF_PROCESS_COST
+    assert window._v2_request_authoritative_view()
+    assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None, timeout=8)
+    grid = window._v2_dyn_grid
+    refreshes = []
+    monkeypatch.setattr(window, "_v2_request_authoritative_view", lambda **kwargs: refreshes.append(kwargs))
+    monkeypatch.setattr(window, "_v2_refresh_grid", lambda: pytest.fail("full grid refresh"))
+
+    def interact(dialog):
+        dialog.show()
+        assert dialog.table.rowCount() == 1
+        dialog.table.item(0, 2).setText("1250")
+        dialog.add_button.click()
+        dialog.table.item(1, 2).setText("25")
+        before = time.perf_counter()
+        dialog.save_button.click()
+        assert time.perf_counter() - before < 0.2
+        try:
+            assert _wait_until(qapp, started.is_set, timeout=3)
+            assert dialog.isVisible() and not dialog.save_button.isEnabled()
+            assert grid.grid_model().rows()[0].cells["op_paid_amount"] == "1,200.00"
+            assert not refreshes
+        finally:
+            release.set()
+        assert _wait_until(qapp, lambda: bool(refreshes), timeout=5)
+        assert refreshes == [{"preserve_verified_surface": True}]
+        if reject:
+            assert dialog.isVisible() and dialog.save_button.isEnabled()
+            assert dialog.table.item(0, 2).text() == "1250" and dialog.status.text()
+            dialog.reject()
+        else:
+            assert not dialog.isVisible() and dialog.result() == dialog.DialogCode.Accepted
+        return dialog.result()
+
+    monkeypatch.setattr(OffProcessPaymentDialog, "exec", interact)
+    try:
+        window._v2_show_off_process_payment_details(grid, "offproc-cost")
+    finally:
+        release.set()
+    assert len(calls) == 1 and len(calls[0]) == 2 and threads != [threading.get_ident()]
+    assert [command.expected_revision for command in calls[0]] == ["7", "0"]
+    assert calls[0][0].entity_id == payments[0]["payment_id"]
 
 
 def test_paid_cell_double_click_and_context_action_open_details_only(qapp) -> None:
@@ -269,6 +298,14 @@ def test_payment_dialog_i18n_surface_has_no_chinese_in_english() -> None:
         "dlg.off_process_payment.add",
         "dlg.off_process_payment.save",
         "dlg.off_process_payment.delete",
+        "dlg.off_process_payment.saving",
+        "dlg.off_process_payment.pending",
+        "dlg.off_process_payment.waiting",
+        "dlg.off_process_payment.resolved_elsewhere",
+        "dlg.off_process_payment.deleted",
+        "dlg.off_process_payment.not_submitted",
+        "dlg.off_process_payment.identity_missing",
+        "dlg.off_process_payment.invalid_amount",
     )
     assert all(not re.search(r"[\u4e00-\u9fff]", t_for_language(key, "en")) for key in keys)
     assert t_for_language("dlg.off_process_payment.title", "zh") == "支付明细"

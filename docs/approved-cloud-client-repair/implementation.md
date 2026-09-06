@@ -55,10 +55,24 @@ payments through two complete undo/redo cycles, parent/payment equal-value saves
 and retained other-user/new-child/ABA conflicts. No unrelated child's guard is
 rebased and failed cumulative moves still roll back without moving the cursor.
 
-Desktop payment-dialog writes still use their retained synchronous adapter and
-full grid refresh. Routing that real entry through the existing acknowledged
-mutation queue and showing its personal history immediately remain open, as do
-the other structural split/budget input operations in the approved history scope.
+Desktop payment details now use the existing background mutation queue. One Save
+sends all changed/new rows atomically, using each published child revision and
+canonical payment identity; it closes only after acknowledgement. Delete removes
+the displayed row only after confirmation. A rejected request retains input and
+shows a sanitized failure. In-flight edits disable duplicate submission, keep the
+verified grid visible, and share the existing encrypted own-user recovery slot.
+Closing does not cancel a submitted edit; retry uses the same request and updates
+an open dialog. A result resolved by another window requests fresh data without
+claiming whether the unknown edit succeeded. The obsolete synchronous payment
+adapter and its full-cache invalidation are deleted.
+
+Thirty-two focused Qt/worker/history checks passed (8.86 s), including actual
+MainWindow entry, event-loop responsiveness, success/failure surface retention,
+lost replies, closed dialogs, independent windows and account-change rejection.
+A real PostgreSQL payment batch additionally verifies one two-edit history step,
+two undo/redo cycles with identical UUIDs, exact replay, and complete rollback
+when a later payment has an invalid date. Published cross-client content
+convergence and the other structural split/budget input operations remain open.
 
 ### Shared business snapshots with personal display preferences
 

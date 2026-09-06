@@ -150,6 +150,9 @@ class PersonalEditHistory(QObject):
                         refresh_dialog = getattr(self.window, "_v2_refresh_scoped_dialog_after_mutation", None)
                         if callable(refresh_dialog):
                             refresh_dialog(recovered)
+                        notify_dialog = getattr(self.window, "_v2_notify_mutation_dialog", None)
+                        if callable(notify_dialog):
+                            notify_dialog(recovered, "completed")
                     self._hint(t("undo_history.saved_refreshing"))
                     history_error = worker.result.get("history_error")
                     if history_error is not None:
@@ -165,13 +168,20 @@ class PersonalEditHistory(QObject):
                         resume()
                 elif moving:
                     self._hint(t("undo_history.resolve_pending"))
-                elif not self.pending and self.window.__dict__.get("_v2_cloud_mutation_queue"):
+                elif not self.pending:
                     # Another window may have resolved the shared request.
                     # Keep original OCC tokens: unknown intervening edits must
                     # conflict visibly, never be rebased as our own work.
-                    resume = getattr(self.window, "_v2_start_next_authoritative_mutation", None)
-                    if callable(resume):
-                        resume()
+                    recovered = self.window.__dict__.pop("_v2_cloud_pending_retry_entry", None)
+                    if recovered is not None:
+                        notify_dialog = getattr(self.window, "_v2_notify_mutation_dialog", None)
+                        if callable(notify_dialog):
+                            notify_dialog(recovered, "resolved_elsewhere")
+                        self.window._v2_request_authoritative_view(preserve_verified_surface=True)
+                    if self.window.__dict__.get("_v2_cloud_mutation_queue"):
+                        resume = getattr(self.window, "_v2_start_next_authoritative_mutation", None)
+                        if callable(resume):
+                            resume()
             elif valid and worker.error is not None:
                 if moving:
                     # Definitive rejection leaves the cursor untouched. A lost
@@ -179,6 +189,10 @@ class PersonalEditHistory(QObject):
                     self._show_error(worker.error)
                     if (self.pending and self.pending.get("kind") in FORWARD_EDIT_KINDS
                             and getattr(worker.error, "status_code", None) in {400, 403, 404, 405, 409, 410, 413, 422}):
+                        recovered = self.window.__dict__.pop("_v2_cloud_pending_retry_entry", None)
+                        notify_dialog = getattr(self.window, "_v2_notify_mutation_dialog", None)
+                        if recovered is not None and callable(notify_dialog):
+                            notify_dialog(recovered, "failed", t("undo_history.edit_rejected"))
                         resume = getattr(self.window, "_v2_start_next_authoritative_mutation", None)
                         if callable(resume):
                             resume()

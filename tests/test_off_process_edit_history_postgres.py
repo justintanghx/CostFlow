@@ -4,17 +4,59 @@ import uuid
 from decimal import Decimal
 
 import pytest
+from psycopg.errors import InvalidDatetimeFormat
 
 from business_api.impact import ImpactGraph
-from business_api.models import MutationDryRunRequest, UserContext
+from business_api.models import MutationBatchRequest, MutationDryRunRequest, UserContext
 from business_api.postgres_repository import PostgresBusinessRepository
 from business_api.repository import MutationRejected
 from costflow.services.off_process_cost import payment_id_for
+from costflow.services.off_process_payment_edit import payment_actions
 from tests.test_business_api_postgres_roundtrip import _run_async
 from tests.test_business_api_postgres_roundtrip import postgres_dsn as _postgres_dsn
 from tests.test_edit_history_postgres import _move
 
 postgres_dsn = _postgres_dsn
+
+
+def test_payment_dialog_batch_is_one_atomic_reversible_step(postgres_dsn):
+    _run_async(_dialog_batch(postgres_dsn))
+
+
+async def _dialog_batch(dsn):
+    repo = PostgresBusinessRepository(dsn)
+    alice = UserContext(user_id="alice", role="super_admin")
+    try:
+        cost = await _commit(repo, alice.model_copy(update={"user_id": "fixture"}), "off_process_cost", "cost",
+                             {"project_id": "project-1", "amount": "100", "payee": "Acme"})
+        parent = cost.authoritative["off_process_cost_id"]
+        actions = payment_actions(parent, "offproc-cost", [{"amount": "30", "payee": "Acme"}, {"amount": "-5", "payee": "Acme"}])
+        body = MutationBatchRequest(idempotency_key=uuid.uuid4().hex, commands=[MutationDryRunRequest(
+            operation=action["operation"], entity_type=action["entity_type"], entity_id=action["entity_id"],
+            payload=action["payload"], expected_revision=0, client_mutation_id=uuid.uuid4().hex) for action in actions])
+        result = await repo.commit_mutation_batch(body, user=alice, operation_id="dialog-batch", diagnostics_id="dialog-batch")
+        history = result["history"]
+        assert len(history["undo"]) == 1 and history["undo"][0]["edit_count"] == 2
+        assert sum(row["amount"] for row in await _read(repo, "select amount from cloud_off_process_payments")) == 25
+        for _ in range(2):
+            history = (await _move(repo, alice, direction="undo", target=history["undo"][0]["action_id"], revision=history["revision"]))["history"]
+            assert all(row["is_deleted"] == 1 for row in await _read(repo, "select is_deleted from cloud_off_process_payments"))
+            history = (await _move(repo, alice, direction="redo", target=history["redo"][0]["action_id"], revision=history["revision"]))["history"]
+            rows = await _read(repo, "select payment_id,amount,is_deleted from cloud_off_process_payments")
+            assert {str(row["payment_id"]) for row in rows} == {action["entity_id"] for action in actions}
+            assert all(row["is_deleted"] == 0 for row in rows) and sum(row["amount"] for row in rows) == 25
+        assert await repo.commit_mutation_batch(body, user=alice, operation_id="retry", diagnostics_id="retry") == result
+        before = await _read(repo, "select * from cloud_off_process_payments order by payment_id")
+        failed_actions = payment_actions(parent, "offproc-cost", [{"amount": "10"}, {"amount": "20", "paid_at": "invalid-date"}])
+        failed = MutationBatchRequest(idempotency_key=uuid.uuid4().hex, commands=[MutationDryRunRequest(
+            operation="upsert", entity_type="off_process_payment", entity_id=action["entity_id"], payload=action["payload"],
+            expected_revision=0, client_mutation_id=uuid.uuid4().hex) for action in failed_actions])
+        with pytest.raises(InvalidDatetimeFormat):
+            await repo.commit_mutation_batch(failed, user=alice, operation_id="invalid-dialog", diagnostics_id="invalid-dialog")
+        assert await _read(repo, "select * from cloud_off_process_payments order by payment_id") == before
+        assert await repo.edit_history(user=alice) == history
+    finally:
+        await repo._pool.close()
 
 
 async def _commit(repo, user, kind, identity, payload, revision=0, operation="upsert"):
