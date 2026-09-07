@@ -194,12 +194,21 @@ splits, contract attribution or financial projections locally.
   PostgreSQL for shared business data. SQLite may contain only allowlisted
   device-private state and is never a shared-business fallback.
 - Entry point: `python CostFlow.py` (thin launcher) or `python -m costflow`.
-The active 2.3.0 candidate release authority is the exact-H retained Gate, the
+The active 2.3.1 candidate release authority is the exact-H retained Gate, the
 certificate-store-only signed local Build manifest, and the independently
 authorized receipts validated by `scripts/release_226_tail.py`. The public
-v2.2.8 tag, versioned assets and captured feed/release evidence are immutable
-release history and cannot be overwritten or relabelled as 2.3.0 evidence. The
+v2.3.0 tag, versioned assets and captured feed/release evidence are immutable
+release history and cannot be overwritten or relabelled as 2.3.1 evidence. The
 live feed may advance only after the new versioned assets pass remote readback.
+The formal successor deployment validates the installed migration ledger and
+applies only missing migrations045–058 in one transaction with every database
+client stopped. Readback covers057 tenant permissions and058 coverage references.
+Before public ingress reopens, recovery can restore the protected database clone.
+After public writes resume, recovery must retain the current database: stop all
+writers, run the hash-bound coverage-array restore SQL in the rollback receipt,
+restore the verified2.3.0 image/configuration, rebuild its project views, and check
+readiness before reopening ingress. Never replace subsequent edits with the old
+clone. Shared coverage/schema remain available for re-upgrade.
 The 2.2.2 and 2.2.3 plans and their receipts likewise remain historical, not a
 current Gate, action inventory, or future execution authority.
 The `docs/ui_redesign/` documents define its field, PostgreSQL, formula,

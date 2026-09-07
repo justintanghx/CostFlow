@@ -1,5 +1,28 @@
 # CostFlow_X 版本演进
 
+## 2.3.1
+
+- Store compact authoritative project facts and shared job coverage, and assemble
+  project views on the client. Project edits use dependency-scoped guards and
+  bounded workers; ordinary reads no longer require project-view compute jobs.
+- Reduce publication queries, serialization and GUI installation work. Preserve
+  authoritative amounts, cross-client revisions and conflict checks for batch
+  Cost Code, contract and financial-ledger edits.
+- Keep verified same-account cached views visible and read-only during temporary
+  connection failures; preserve permission revocation and reject stale edits.
+- Show Cost Code English descriptions and area totals in cost summary details;
+  restore budget quantity/unit-price details and project contract choices.
+- Keep raw workflow codes faithful to the source and show recognition warnings
+  only on recognized codes. Open download controls directly from the top menu.
+- Show the installed version and an update entry before login, including the
+  required-update path. Older clients without that entry can use Full Setup.
+- Close detached views without ending the shared session, and finish owned
+  loading workers so closing and reopening does not leave an invisible instance.
+- Apply migrations057/058 through the formal deployment transaction with tenant
+  permission and reference readback; retain current-data recovery after public
+  writes resume. Production capacity and installed-client acceptance are recorded
+  in the release evidence, separately from local tests.
+
 ## 2.3.0
 
 ### Supplier and project workspace

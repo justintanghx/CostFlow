@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Recoverable, fail-closed Git/GitHub finalization for CostFlow 2.3.0.
+"""Recoverable, fail-closed Git/GitHub finalization for CostFlow 2.3.1.
 
 The finalizer accepts only the immutable release-tail receipts, finishes the
 fast-forward main/tag/GitHub steps without force or clobber, and independently

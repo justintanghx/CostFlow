@@ -163,7 +163,7 @@ def _load_product_recovery_signed_build(
     *,
     git_output: Callable[[list[str]], str] = _git_output,
 ) -> dict[str, Any]:
-    """Validate the 2.3.0 signed manifest and the current exact-H checkout."""
+    """Validate the 2.3.1 signed manifest and the current exact-H checkout."""
 
     signed, binding, _assets, asset_set_sha256 = release_226_tail._validate_signed_build(
         path
@@ -194,7 +194,7 @@ def _load_product_recovery_floor_chain(
     feed_promotion_readback_path: Path,
     post_promotion_canary_path: Path,
 ) -> dict[str, Any]:
-    """Validate the complete 2.3.0 feed and canary chain before a floor write."""
+    """Validate the complete 2.3.1 feed and canary chain before a floor write."""
 
     signed = _load_product_recovery_signed_build(signed_build_manifest_path)
     prepared = release_226_tail.load_prepared_manifest(prepared_manifest_path)
@@ -250,7 +250,7 @@ def _product_recovery_deploy_report(
     deployment_readback: Mapping[str, Any],
     rollback_report: Mapping[str, Any],
 ) -> dict[str, Any]:
-    """Build the detailed outer deploy receipt consumed by the 2.3.0 tail."""
+    """Build the detailed outer deploy receipt consumed by the 2.3.1 tail."""
 
     return {
         "schema": PRODUCT_RECOVERY_DEPLOY_SCHEMA,
@@ -796,7 +796,7 @@ def promote_min_client_floor(
     if target_floor == release_226_tail.RELEASE_VERSION:
         if signed_build_manifest_path is None or post_promotion_canary_path is None:
             raise ValueError(
-                "2.3.0 floor promotion requires signed build and post-promotion canary"
+                "2.3.1 floor promotion requires signed build and post-promotion canary"
             )
         successor_chain = _load_product_recovery_floor_chain(
             signed_build_manifest_path=signed_build_manifest_path,
@@ -1573,12 +1573,12 @@ def _validate_apply_rollback_inputs(
     operator = _required_apply_value(operator_identity, option="--operator-identity")
     if release_version == release_226_tail.RELEASE_VERSION:
         if public_8443_reopen_evidence is not None:
-            raise ValueError("2.3.0 provider firewall snapshot cannot use public 8443 reopen evidence")
+            raise ValueError("2.3.1 provider firewall snapshot cannot use public 8443 reopen evidence")
         if provider_firewall_snapshot is None:
-            raise SystemExit("--provider-firewall-snapshot is required for release 2.3.0")
+            raise SystemExit("--provider-firewall-snapshot is required for release 2.3.1")
         reopen_path = provider_firewall_snapshot.expanduser().resolve()
     elif provider_firewall_snapshot is not None or expected_provider_firewall_snapshot_sha256:
-        raise ValueError("provider firewall snapshot is only supported for release 2.3.0")
+        raise ValueError("provider firewall snapshot is only supported for release 2.3.1")
     elif public_8443_reopen_evidence is None:
         raise SystemExit("--public-8443-reopen-evidence is required with --apply")
     else:
@@ -2071,6 +2071,14 @@ def _rollback_payload(
         payload["database_migrations"]["rollback_authority"] = "_restore_upgrade_maintenance: database cutback, verified configuration, old services, readiness, ingress last"
         payload["database_migrations"]["recovery_state"] = "clone_verified" if payload["ready"] else "not_prepared"
         payload["database_migrations"]["automatic_cutback_window"] = "only the active maintenance operation before public entry may reopen; this checkpoint is not current authorization to overwrite later user writes"
+        payload["database_migrations"]["post_public_recovery"] = {
+            "automatic": False,
+            "preserve_current_database": True,
+            "prerequisite": "close ingress and stop every database client; restore coverage in the current database before starting the verified previous image; rebuild previous-version project views before reopening ingress",
+            "coverage_restore_sql": _restore_legacy_terminal_coverage_sql(),
+            "coverage_restore_sql_sha256": _text_sha256(_restore_legacy_terminal_coverage_sql()),
+            "forbidden": "never replace post-public user writes with the pre-upgrade clone",
+        }
     return payload
 
 
@@ -2568,8 +2576,8 @@ def _migration_contracts(release_version: str = "2.2.2") -> tuple[dict[str, str]
         from phase9_shadow_gate import discover_migrations
 
         paths = tuple((item.version, ROOT / "business_api" / "sql" / item.filename)
-                      for item in discover_migrations(ROOT) if "045" <= item.version <= "056")
-        if tuple(version for version, _path in paths) != tuple(f"{number:03d}" for number in range(45, 57)):
+                      for item in discover_migrations(ROOT) if "045" <= item.version <= "058")
+        if tuple(version for version, _path in paths) != tuple(f"{number:03d}" for number in range(45, 59)):
             raise ValueError("2.3 migration catalog is incomplete")
     for version, path in paths:
         raw = path.read_bytes()
@@ -2590,8 +2598,8 @@ def _upgrade_migration_sql(contracts: tuple[dict[str, str], ...]) -> str:
     """Validate the whole installed ledger before any DDL; safely resume a retry."""
     from phase9_shadow_gate import MIGRATION_LOCK_KEY, discover_migrations
 
-    if tuple(item["version"] for item in contracts) != tuple(f"{number:03d}" for number in range(45, 57)):
-        raise ValueError("2.3 requires exactly migrations 045 through 056")
+    if tuple(item["version"] for item in contracts) != tuple(f"{number:03d}" for number in range(45, 59)):
+        raise ValueError("2.3.1 requires exactly migrations 045 through 058")
     catalog = discover_migrations(ROOT)
     expected = []
     for migration in catalog:
@@ -2639,6 +2647,36 @@ end $costflow_apply$;
 """)
     statements.append("commit;")
     return "\n".join(statements)
+
+
+def _restore_legacy_terminal_coverage_sql() -> str:
+    """Restore v8's arrays from current facts, without reverting later writes.
+
+    Call only in a separately controlled maintenance window with all writers
+    stopped. The schema and deduplicated data remain available for re-upgrade.
+    """
+    return """
+begin;
+set local lock_timeout='2s';
+set local statement_timeout='600s';
+lock table public.business_project_runtime_snapshots,
+           public.business_project_terminal_coverage in share row exclusive mode;
+do $costflow_coverage_restore$
+begin
+  if exists (
+    select 1 from public.business_project_runtime_snapshots snapshot
+    left join public.business_project_terminal_coverage coverage
+      on coverage.org_id=snapshot.org_id and coverage.content_hash=snapshot.terminal_coverage_hash
+    where snapshot.terminal_coverage_hash is not null and coverage.content_hash is null
+  ) then raise exception 'terminal coverage restore has an unresolved reference'; end if;
+end $costflow_coverage_restore$;
+update public.business_project_runtime_snapshots snapshot
+set included_terminal_jobs=coverage.job_ids
+from public.business_project_terminal_coverage coverage
+where coverage.org_id=snapshot.org_id and coverage.content_hash=snapshot.terminal_coverage_hash
+  and snapshot.included_terminal_jobs is distinct from coverage.job_ids;
+commit;
+"""
 
 
 def _migration_apply_command(contracts: tuple[dict[str, str], ...]) -> str:
@@ -2741,6 +2779,10 @@ _MIGRATION_SCHEMA_TOKENS = {
             "table.business_supplier_retirement_links", "table.business_retained_flow_recognition",
             "cloud_vendor_master.retirement_notes", "security.retired_worker_read_only",
             "security.retirement_records_append_only", "schema.worker_master_absent"},
+    "057": {"table.business_dependency_revisions", "security.dependency_scope"},
+    "058": {"table.business_project_terminal_coverage",
+            "business_project_runtime_snapshots.terminal_coverage_hash",
+            "security.terminal_coverage", "schema.terminal_coverage_foreign_key"},
 }
 _MIGRATION_043_GENERATED_EXPRESSIONS = {
     "contract_match_code": (
@@ -2985,7 +3027,38 @@ where not exists (
      or has_table_privilege('costflow_business',relation.oid,'UPDATE,DELETE,TRUNCATE')
      or has_table_privilege('anon',relation.oid,'SELECT,INSERT,UPDATE,DELETE')
      or has_table_privilege('authenticated',relation.oid,'SELECT,INSERT,UPDATE,DELETE')
-) order by 1
+)
+union all select expected.token
+from (values ('business_dependency_revisions','costflow_dependency_scope','security.dependency_scope',true),
+             ('business_project_terminal_coverage','costflow_project_terminal_coverage','security.terminal_coverage',false))
+  expected(name,policy_name,token,mutable)
+join pg_class relation on relation.oid=to_regclass('public.' || expected.name)
+join pg_policies policy on policy.schemaname='public' and policy.tablename=expected.name
+  and policy.policyname=expected.policy_name
+where relation.relrowsecurity and policy.roles=array['costflow_business']::name[]
+  and (select count(*) from pg_policies all_policies
+       where all_policies.schemaname='public' and all_policies.tablename=expected.name)=1
+  and policy.cmd='ALL' and policy.qual='(org_id = ''local''::text)'
+  and policy.with_check='(org_id = ''local''::text)'
+  and has_table_privilege('costflow_business',relation.oid,'SELECT')
+  and has_table_privilege('costflow_business',relation.oid,'INSERT')
+  and has_table_privilege('costflow_business',relation.oid,'UPDATE')=expected.mutable
+  and has_table_privilege('costflow_business',relation.oid,'DELETE')=expected.mutable
+  and not has_table_privilege('costflow_business',relation.oid,'TRUNCATE')
+  and not has_table_privilege('anon',relation.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE')
+  and not has_table_privilege('authenticated',relation.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE')
+union all select 'schema.terminal_coverage_foreign_key'
+from pg_constraint constraint_row
+where constraint_row.conrelid='public.business_project_runtime_snapshots'::regclass
+  and constraint_row.confrelid='public.business_project_terminal_coverage'::regclass
+  and constraint_row.contype='f' and constraint_row.convalidated
+  and constraint_row.conkey=array[
+    (select attnum from pg_attribute where attrelid=constraint_row.conrelid and attname='org_id'),
+    (select attnum from pg_attribute where attrelid=constraint_row.conrelid and attname='terminal_coverage_hash')]
+  and constraint_row.confkey=array[
+    (select attnum from pg_attribute where attrelid=constraint_row.confrelid and attname='org_id'),
+    (select attnum from pg_attribute where attrelid=constraint_row.confrelid and attname='content_hash')]
+order by 1
 """
     return (
         "select table_name || '.' || column_name "
@@ -3399,7 +3472,7 @@ def _deploy_restart_readback(
         run_remote("database:reopen-for-upgrade", _database_sql_command(
             _reopen_upgrade_database_sql(recovery["source_identity"])), timeout=60)
         recovery["stage"] = "upgrading"
-    migration_stage = "migration:apply-045-056" if successor_release else "migration:apply-042-044"
+    migration_stage = "migration:apply-045-058" if successor_release else "migration:apply-042-044"
     run_remote(
         migration_stage,
         _migration_apply_command(migration_contracts),
@@ -3528,7 +3601,7 @@ def _deploy_restart_readback(
             _step(
                 migration_stage,
                 "pass",
-                ("missing migrations 045 through 056 applied in one hash-bound transaction"
+                ("missing migrations 045 through 058 applied in one hash-bound transaction"
                  if successor_release else "migrations 042 through 044 applied in one hash-bound transaction"),
             ),
             _step(
@@ -3951,7 +4024,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.release_version == release_226_tail.RELEASE_VERSION:
             if args.signed_build_manifest is None or args.post_promotion_canary is None:
                 raise SystemExit(
-                    "2.3.0 MIN_CLIENT_VERSION promotion requires "
+                    "2.3.1 MIN_CLIENT_VERSION promotion requires "
                     "--signed-build-manifest and --post-promotion-canary"
                 )
             successor_floor = _load_product_recovery_floor_chain(
@@ -4135,7 +4208,7 @@ def main(argv: list[str] | None = None) -> int:
                 field="expected current business image",
             )
             if args.signed_build_manifest is None:
-                raise SystemExit("--signed-build-manifest is required for release 2.3.0")
+                raise SystemExit("--signed-build-manifest is required for release 2.3.1")
             product_recovery = _load_product_recovery_signed_build(
                 args.signed_build_manifest
             )

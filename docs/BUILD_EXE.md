@@ -1,15 +1,18 @@
-# CostFlow_X 2.3.0 Windows 构建与发布手册
+# CostFlow_X 2.3.1 Windows 构建与发布手册
 
 > 当前发布顺序固定为：冻结提交与版本 → 执行一次 retained Gate → 从 Windows 本地证书库签名并只生成
 > 本地产物 → 部署/smoke → 固定发布前 feed 基线 → 独立 release tail 按 feed-last 发布 → 真实更新 canary →
 > 提高最低版本 → main/tag/GitHub readback → final/terminal。
 > 发布不清空云端或本地业务数据，也不覆盖任何既有版本的标签、版本化资产或已保存的 feed/release 证据。
 
-**2.3.0 本次发布例外（2026-09-07）：** 用户明确要求不重复执行完整门禁。保留候选
+**2.3.1 当前候选：** 完成057/058正式部署入口和版本适配后，按最终提交执行一次完整门禁。下述2.3.0豁免仅属历史记录，不作为2.3.1通过证据。
+
+**2.3.0 历史发布例外（2026-09-07）：** 用户明确要求不重复执行完整门禁。保留候选
 `e85257d2efaedb08a63072711339d6cdbcd33055` 已通过的完整门禁，本轮审计修补和发布适配只执行定向检查；
 不将该旧回执标为最终提交的门禁通过。此次 Build 使用 `-ProductOwnerGateWaiver` 替代
 `-FullGateEvidence`，签名构建和发布证据保留 `full_gate.status=waived` 及明确授权原因。
 签名、哈希、真实 PostgreSQL 迁移/恢复、部署冒烟及实际更新 canary 仍按下述要求执行。
+
 
 ## 0. 已就绪（代码层，已合入分支）
 - **依赖自检跳过冻结态** `bootstrap.install_requirements()`：EXE 里不再 pip 安装（`sys.frozen` 守卫）。
@@ -64,17 +67,17 @@ explicit i18n registry + Qt key render OK / `SELFTEST_OK`；在此之前不得�
 - 数据库迁移必须是已提交、可演练、可回读的增量迁移；生产环境不能成为迁移或回滚的第一次真实执行环境。
 - 若发布前需要清理测试夹具，只能处理本次任务明确创建且已核对绝对路径/数据库身份的临时资源；不得把它写入发布流程。
 
-## 3. 2.3.0 自动更新与发布顺序
+## 3. 2.3.1 自动更新与发布顺序
 
-`release_226_*` 文件名保留用于现有调用兼容；当前提交中的发布契约为 2.2.8 → 2.3.0。
-2.2.8 历史工具和资产仍由原不可变标签保留。
+`release_226_*` 文件名保留用于现有调用兼容；当前提交中的发布契约为 2.3.0 → 2.3.1。
+2.3.0 历史工具和资产仍由原不可变标签保留。
 
 客户端仍通过已验证的 Velopack feed 获取更新，但生成资产、生产部署与 feed 发布是三个独立事务。任何一步
 缺少 exact-H、签名、哈希、备份/回滚或 readback 证据都必须停止，不能用旧版本证据补齐。
 
 ### 3.1 冻结候选并执行 retained Gate
 
-先把 `costflow/__init__.py`、`CHANGELOG.md`、发布入口和文档冻结到 2.3.0，提交并推送候选，随后在具备真实
+先把 `costflow/__init__.py`、`CHANGELOG.md`、发布入口和文档冻结到 2.3.1，提交并推送候选，随后在具备真实
 PostgreSQL 连接的发布环境只执行一次：
 
 ```powershell
@@ -89,21 +92,21 @@ section 必须与待构建提交完全一致。`-AllowMissingPostgres` 仅供本
 当前 Build 只接受 `Cert:\CurrentUser\My` 中含私钥的证书 thumbprint，不读取文件式签名密钥或密码：
 
 ```powershell
-.\scripts\release.ps1 -Version 2.3.0 -ReleasePhase Build -DryRun -FullSetup `
+.\scripts\release.ps1 -Version 2.3.1 -ReleasePhase Build -DryRun -FullSetup `
   -ReleaseWorkspace <仓库外的新目录> `
   -SourceArchivePath <exact-H-source-archive> `
-  -DeltaBaselineNupkgPath <CostFlow-2.2.8-full.nupkg> `
-  -PreviousFeedPath <verified-2.2.8-releases.win.json> `
+  -DeltaBaselineNupkgPath <CostFlow-2.3.0-full.nupkg> `
+  -PreviousFeedPath <verified-2.3.0-releases.win.json> `
   -FullGateEvidence <exact-H-quality-gate.json> `
   -SignerThumbprint <40位证书指纹> `
   -CaCerPath <CA公钥证书>
 ```
 
 `-DryRun` 对 2.2.3+ Build 是强制的无远端写保证，不代表跳过签名或验证。该命令只在新建的仓库外目录
-生成一套资产和 `signed-build-2.3.0.json`；不能重用或覆盖 2.2.8 的文件。若签名证书、2.2.8 full nupkg
-基线、已核验的 2.2.8 公共 feed、source archive 或 Gate 回执缺失，应在产生发布字节前 fail closed。
-Build 会验证公共 feed 中的 2.2.8 Full 条目与本地 delta 基线为同一字节，保留全部历史条目，并仅为新生成的
-2.3.0 full/delta 包写入内容寻址文件名；旧版本包和旧 feed 证据不被改名或覆盖。
+生成一套资产和 `signed-build-2.3.1.json`；不能重用或覆盖 2.3.0 的文件。若签名证书、2.3.0 full nupkg
+基线、已核验的 2.3.0 公共 feed、source archive 或 Gate 回执缺失，应在产生发布字节前 fail closed。
+Build 会验证公共 feed 中的 2.3.0 Full 条目与本地 delta 基线为同一字节，保留全部历史条目，并仅为新生成的
+2.3.1 full/delta 包写入内容寻址文件名；旧版本包和旧 feed 证据不被改名或覆盖。
 
 ### 3.3 独立 release tail（部署、feed 基线、feed-last、canary、终结）
 
@@ -113,11 +116,11 @@ Build 会验证公共 feed 中的 2.2.8 Full 条目与本地 delta 基线为同�
 不追溯改变已有发布，详见 [GitHub 官方说明](https://docs.github.com/en/code-security/how-tos/secure-your-supply-chain/establish-provenance-and-integrity/prevent-release-changes)。
 
 先用独立执行器完成生产等价演练、备份/回滚与磁盘预检，再部署 exact-H 服务镜像并取得 deploy、production
-smoke 回执，并以绕缓存 readback 固定发布前仍为 2.2.8 的 feed 基线。此时尚未发布 2.3.0，因此不能提前
-声称已经完成 2.2.8→2.3.0 更新 canary。`scripts/release_226_tail.py` 是这些回执的控制/验证适配器；真实
+smoke 回执，并以绕缓存 readback 固定发布前仍为 2.3.0 的 feed 基线。此时尚未发布 2.3.1，因此不能提前
+声称已经完成 2.3.0→2.3.1 更新 canary。`scripts/release_226_tail.py` 是这些回执的控制/验证适配器；真实
 COS 独占发布锁与真实写入由 `scripts/release_226_cos.py` 提供，不能把纯验证入口描述成单独一条命令即可完成线上上传。
 
-2.3.0 deploy 使用 `--release-version 2.3.0`。`--business-image` 可传入预载的不可变镜像 ID，
+2.3.1 deploy 使用 `--release-version 2.3.1`。`--business-image` 可传入预载的不可变镜像 ID，
 无需为该非密钥参数改写受保护环境文件；镜像标签不能作为正式输入。
 在任何远端写入前，还须读取镜像内置的 `com.costflow.source.commit`、`com.costflow.source.tree`
 和 `com.costflow.source.archive-sha256` 标签并与 exact-H 来源逐项相等；运行时覆盖环境变量不能代替来源证明。
@@ -129,13 +132,13 @@ COS 独占发布锁与真实写入由 `scripts/release_226_cos.py` 提供，不�
 
 本次包含045—056结构升级及工人迁移。发布前须按现有入口新鲜采集并验证预写完整备份；维护内另建同机、禁连的数据库副本，作为精确静止点回滚数据。副本不是外部备份，也不代替现有云端备份控制。
 
-2.3.0 恢复路径限定到已演练的 PostgreSQL15.8：先核对并停止9个应用/网关容器，拒绝未完成的外部HTTP请求、启用的cron任务、未知数据库连接、逻辑复制和预备事务，再禁止原库新连接并仅终止已核身份的pg_cron/pg_net后台进程。原库静止后创建任务专属副本，复制并核对数据库owner、ACL、角色/数据库配置及注释摘要；敏感配置正文不输出。运行045—056、供应商退休、候选容器就绪读回后，才恢复内部服务，最后开放Kong入口。两个一次性升级进程以本次任务名称、镜像及标签识别。
+2.3.1 恢复路径限定到已演练的 PostgreSQL15.8：先核对并停止9个应用/网关容器，拒绝未完成的外部HTTP请求、启用的cron任务、未知数据库连接、逻辑复制和预备事务，再禁止原库新连接并仅终止已核身份的pg_cron/pg_net后台进程。原库静止后创建任务专属副本，复制并核对数据库owner、ACL、角色/数据库配置及注释摘要；敏感配置正文不输出。运行缺失的045—058、供应商退休、候选容器就绪读回后，才恢复内部服务，最后开放Kong入口。两个一次性升级进程以本次任务名称、镜像及标签识别。
 
 维护内失败先停本次升级进程及候选写入者：未完成副本校验时只重新开放原OID；升级后则在同一事务交换库名，保留故障库，恢复原配置与旧服务，并在旧服务就绪后开放入口。入口已开放或启动结果不确定时，不自动用旧副本覆盖可能产生的新用户写入；须保留两库并根据最新数据核对恢复。配置写入失败也按已保存哈希复原，程序源码目录不移动。当前仅保留本次必要恢复资源，后续按既有存储规则与显式清单处理。
 
 上述行为须通过真实同版本恢复及故障测试后才可执行apply。完整门禁C lane中的恢复测试使用独立任务容器，不对配置DSN执行数据库改名；发布环境预先具备固定镜像 `supabase/postgres@sha256:af083ef64d0408c8f098ee6f5c364a59b26f36fbc0f3a334a62c5c1d57362e9b`。测试保留真实pg_cron/pg_net、数据/权限/配置读回和第二次改名失败的原子回滚断言。
 
-2.3.0 apply 要求
+2.3.1 apply 要求
 `--provider-firewall-snapshot` 与 `--expected-provider-firewall-snapshot-sha256`：只读快照必须来自
 当前准确实例，包含全部规则，捕获时间不超过 10 分钟，并绑定预写备份中的 provider-firewall 文件。
 控制台读回必须如实标记 `console_read_only`，不得伪装成 tccli 执行或编造已删除的 8443 规则。
@@ -152,20 +155,20 @@ COS 独占发布锁与真实写入由 `scripts/release_226_cos.py` 提供，不�
 ```powershell
 python scripts/release_226_cos.py baseline `
   --phase9-env <受保护的phase9环境文件> --target prod `
-  --signed-build <signed-build-2.3.0.json> --prefix costflow/velopack `
-  --json-out <feed-baseline-2.2.8.json>
+  --signed-build <signed-build-2.3.1.json> --prefix costflow/velopack `
+  --json-out <feed-baseline-2.3.0.json>
 
 python scripts/release_226_tail.py prepare `
-  --signed-build <signed-build-2.3.0.json> `
+  --signed-build <signed-build-2.3.1.json> `
   --deploy <deploy-readback.json> `
   --smoke <production-smoke.json> `
-  --feed-baseline <feed-baseline-2.2.8.json> `
-  --json-out <promotion-prepared-2.3.0.json>
+  --feed-baseline <feed-baseline-2.3.0.json> `
+  --json-out <promotion-prepared-2.3.1.json>
 ```
 
 `promote` 默认仅 dry-run；真实 COS CLI 如下。先不带 `--apply` 和 `--confirm` 运行并核对计划，
 再以新回执文件名执行授权的 apply。只读检查同名远端对象后，apply 取得同存储桶、同发布频道共用的
-独占锁，并在锁内重新核验 feed 基线，逐个写入并回读明确列出的 2.3.0 资产，最后才写
+独占锁，并在锁内重新核验 feed 基线，逐个写入并回读明确列出的 2.3.1 资产，最后才写
 `releases.win.json`；禁止递归上传目录。任一同名资产或 feed 基线身份不一致时必须停止；取得锁后的
 异常保留锁供核验，不自动释放。
 
@@ -186,38 +189,38 @@ DELETE 只接受 204，不能把 SDK 未抛异常当成功。当前目标的真�
 ```powershell
 python scripts/release_226_cos.py promote `
   --phase9-env <受保护的phase9环境文件> --target prod `
-  --prepared-manifest <promotion-prepared-2.3.0.json> --prefix costflow/velopack `
-  --apply --confirm "PROMOTE COSTFLOW 2.3.0 FEED LAST" `
+  --prepared-manifest <promotion-prepared-2.3.1.json> --prefix costflow/velopack `
+  --apply --confirm "PROMOTE COSTFLOW 2.3.1 FEED LAST" `
   --json-out <feed-promotion-readback.json>
 ```
 
-feed-last 写入和绕缓存 readback 完成后，必须由真实已安装 2.2.8 客户端从该 feed 更新至 2.3.0，并通过
+feed-last 写入和绕缓存 readback 完成后，必须由真实已安装 2.3.0 客户端从该 feed 更新至 2.3.1，并通过
 self-test、首次启动与第二次启动激活检查；只有这份发布后 canary 通过，才允许提高 `MIN_CLIENT_VERSION`。
 `scripts/release_226_canary.py` 使用仓库外的新目录及 Windows Sandbox；它不会重用用户的已安装目录。
-需要传入 signed-build、prepared-manifest、feed-readback、从官方 2.2.8 便携包提取的已签名 Update.exe、官方已发布的 2.2.8 Setup、
-CA 公钥证书和输出路径；先用旧 Setup 在 Sandbox 中真实首装并核验 2.2.8 字节，不能在空目录用更新器代替首装。
+需要传入 signed-build、prepared-manifest、feed-readback、从官方 2.3.0 便携包提取的已签名 Update.exe、官方已发布的 2.3.0 Setup、
+CA 公钥证书和输出路径；先用旧 Setup 在 Sandbox 中真实首装并核验 2.3.0 字节，不能在空目录用更新器代替首装。
 Update.exe 必须与该基线安装后的更新器逐字节一致；不要使用新版本中重新签名的副本。
 打包和 canary 的 CA 必须来自实际签名证书链的根证书。`scripts/Test-SigningCa.ps1` 在构建前及
 Full Setup 打包前验证该绑定，不修改主机信任库，也不替代安装包的 Authenticode 检查。
 2.2.7 候选因打包 CA 与签名链不匹配而撤回更新源，资产和失败证据保留；2.2.8 继续使用已接受的
 2.2.6 feed/full 包作为升级基线，不能按目标版本号减一推算基线。
-2.3.0 使用当前正式发布的 2.2.8 feed/full 包为基线。
-正式执行的确认文本为 `RUN COSTFLOW 2.2.8 TO 2.3.0 WINDOWS SANDBOX CANARY`。
+2.3.1 使用当前正式发布的 2.3.0 feed/full 包为基线。
+正式执行的确认文本为 `RUN COSTFLOW 2.3.0 TO 2.3.1 WINDOWS SANDBOX CANARY`。
 
-canary 在隔离窗口中启动真实 2.2.8 客户端，由操作者走「检查更新 → 下载 → 安装」入口；不能直接调用
-Update.exe 应用 2.3.0 full 包来替代用户路径。验收应保留实际下载/应用日志、delta 或明确 full fallback
+canary 在隔离窗口中启动真实 2.3.0 客户端，由操作者走「检查更新 → 下载 → 安装」入口；不能直接调用
+Update.exe 应用 2.3.1 full 包来替代用户路径。验收应保留实际下载/应用日志、delta 或明确 full fallback
 结果，并把安装后的 CostFlow.exe SHA-256/大小与已签名 full nupkg 内的唯一 EXE 对比；同签名但不同
 字节也必须失败。人工点击本身不是通过证据。
 操作说明保留在 `ATTENDED-CANARY.txt` 并由执行者提示，不依赖 Sandbox 中的记事本组件。
 第二次启动前必须验证主窗口确实已最小化且不在前台，再验证第二次启动恢复并激活原窗口。
 
-随后由 `scripts/release_226_finalize.py` 以非 force fast-forward 更新 main、创建 annotated `v2.3.0`，
+随后由 `scripts/release_226_finalize.py` 以非 force fast-forward 更新 main、创建 annotated `v2.3.1`，
 按「创建草稿 → 无覆盖逐项上传 → 完整草稿读回 → 公开发布 → 不可变读回」完成 GitHub Release。
 精确身份的未完成草稿可续传；已公开但非不可变的发布会被拒绝。该入口默认 dry-run，正式确认文本为
-`FINALIZE COSTFLOW 2.3.0`。最后由 `release_226_tail.py finalize` 与 `terminal` 验证全部终结回执。
-公共 `v2.2.8` 标签、版本化资产、feed 快照和历史证据在全过程保持不变。
+`FINALIZE COSTFLOW 2.3.1`。最后由 `release_226_tail.py finalize` 与 `terminal` 验证全部终结回执。
+公共 `v2.3.0` 标签、版本化资产、feed 快照和历史证据在全过程保持不变。
 
-若发布后需要恢复更新源，以下入口只恢复准备清单中已经绑定的 2.2.8 feed，不接受另选旧文件，
+若发布后需要恢复更新源，以下入口只恢复准备清单中已经绑定的 2.3.0 feed，不接受另选旧文件，
 也不改服务镜像、业务数据或最低客户端版本。若版本下限已经提高，必须先按对应服务恢复方案核验
 旧客户端仍可使用，不能把 feed-only 成功当作整个系统回滚成功。先去掉 `--apply/--confirm` 只读预检；
 实际恢复与推广共用同一频道锁，锁内核验当前 feed 只能是该候选或其已绑定的旧 feed，同时验证旧版
@@ -226,8 +229,8 @@ Update.exe 应用 2.3.0 full 包来替代用户路径。验收应保留实际下
 ```powershell
 python scripts/release_226_cos.py restore-feed `
   --phase9-env <受保护的phase9环境文件> --target prod `
-  --prepared-manifest <promotion-prepared-2.3.0.json> --prefix costflow/velopack `
-  --apply --confirm "RESTORE COSTFLOW 2.2.8 FEED" `
+  --prepared-manifest <promotion-prepared-2.3.1.json> --prefix costflow/velopack `
+  --apply --confirm "RESTORE COSTFLOW 2.3.0 FEED" `
   --json-out <feed-restore-readback.json>
 ```
 
@@ -270,7 +273,7 @@ Build 只接收 40 位 `-SignerThumbprint`，不会从命令行或环境变量�
 ### 7.3 发布与客户端更新
 
 按 §3.3 取得部署、smoke 与发布前 feed 基线后，由独立 release tail 对明确资产逐个条件写入和 readback，
-并把 feed 留到最后；随后再取得真实 2.2.8→2.3.0 更新 canary。老用户由 Velopack 从已验证 feed 更新；
+并把 feed 留到最后；随后再取得真实 2.3.0→2.3.1 更新 canary。老用户由 Velopack 从已验证 feed 更新；
 新用户只接收同一清单中的 Full Setup。任何资产都不能
 通过目录级上传绕过清单、条件写入或远端哈希核验。
 
