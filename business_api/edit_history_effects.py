@@ -601,6 +601,10 @@ async def apply_inverse(cur, body, user, effects, *, side):
                     value = Jsonb(value)
                 parameters.append(value)
         assignments.append(sql.SQL("deleted_at={}").format(deleted_expression))
+        if target["table"].startswith("cloud_"):
+            # Every physical mirror write obeys production OCC. The public edit
+            # token advances once in business_revisions for the whole command.
+            assignments.append(sql.SQL("revision=revision+1,updated_at=now()"))
         where, keys = _where(target, user.org_id)
         await cur.execute(
             sql.SQL("update {} set {} where {}").format(

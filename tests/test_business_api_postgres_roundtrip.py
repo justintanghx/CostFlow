@@ -401,6 +401,8 @@ async def _assert_postgres_ramp_idempotent_receipt(postgres_dsn: str) -> None:
 @pytest.fixture
 def postgres_dsn(request):
     migration_ceiling = getattr(request, "param", "056")
+    if migration_ceiling == "production_occ":
+        migration_ceiling = "056"
     assert migration_ceiling in {"055", "056"}
     base_dsn = os.environ.get(_RUNTIME_DSN_ENV)
     if not base_dsn:
@@ -634,6 +636,17 @@ def postgres_dsn(request):
                     or migration.version >= "031"
                 ):
                     conn.execute(migration.sql.replace("public.", f'"{schema}".'))
+            if getattr(request, "param", None) == "production_occ":
+                from psycopg import sql
+
+                hardening = Path("admin_service/sync_hardening.sql").read_text(encoding="utf-8")
+                function = hardening.split("create or replace function public.cf_reject_stale_write()", 1)[1].split("$fn$;", 1)[0]
+                conn.execute("create or replace function cf_reject_stale_write()" + function + "$fn$;")
+                tables = hardening.split("handshake_tbls text[] := array[", 1)[1].split("];", 1)[0]
+                for table in re.findall(r"'([a-z_]+)'", tables):
+                    if conn.execute("select to_regclass(%s)", (table,)).fetchone()[0] is not None:
+                        conn.execute(sql.SQL("create or replace trigger cf_reject_stale_write before update on {} "
+                                             "for each row execute function cf_reject_stale_write()").format(sql.Identifier(table)))
         admin.execute(f'grant usage on schema "{schema}" to costflow_business')
         admin.execute(
             f'grant select, insert, update on all tables in schema "{schema}" to costflow_business'

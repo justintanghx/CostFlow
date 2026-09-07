@@ -31,7 +31,7 @@ def test_supplier_amount_includes_off_process_cost_without_inventing_a_flow():
 async def _seed(repository):
     async with repository._pool.connection() as conn:
         async with conn.cursor() as cur:
-            await cur.execute("update cloud_project_master set project_name='Published project' where project_id='project-1'")
+            await cur.execute("update cloud_project_master set project_name='Published project',revision=revision+1 where project_id='project-1'")
             await cur.execute("insert into cloud_cost_code_dict(org_id,code,description,level) values"
                               "('local','01-00-0000','General',1),('local','01-01-0000','Labor',2),('local','01-01-0010','Labor',3)")
             await cur.execute("insert into cloud_vendor_master(org_id,vendor_id,vendor_name) values('local','A','Recipient A'),('local','B','Recipient B')")

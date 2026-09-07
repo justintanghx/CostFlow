@@ -198,6 +198,9 @@ async def rebuild_vendor_resolution(
             flow_output_revision=int(replay.get("flow_output_revision") or 0),
         )
 
+    from .supplier_master import lock_supplier_master
+
+    await lock_supplier_master(cur)  # Before projection and supplier revision locks.
     required_flow_revision = 0
     scope = job.get("request_scope") or {}
     recognition_upgrade = False
@@ -362,7 +365,7 @@ async def rebuild_vendor_resolution(
 
     from .supplier_scope_codes import refresh_automatic_supplier_codes
 
-    await refresh_automatic_supplier_codes(cur)
+    await refresh_automatic_supplier_codes(cur, job)
     masters = await _active_vendor_masters(cur)
     master_by_id = {_text(row.get("vendor_id")): row for row in masters}
     from costflow.services.supplier_identity import supplier_resolver

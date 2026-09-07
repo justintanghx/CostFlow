@@ -14,6 +14,7 @@ from tests.test_business_api_postgres_roundtrip import _run_async
 from tests.test_business_api_postgres_roundtrip import postgres_dsn as _postgres_dsn
 
 postgres_dsn = _postgres_dsn
+pytestmark = pytest.mark.parametrize("postgres_dsn", ["production_occ"], indirect=True)
 
 
 @pytest.mark.parametrize("initial_code", ["01-00-0000", "", "unmatched source code"])
@@ -29,7 +30,7 @@ async def _split_history(dsn, initial_code="01-00-0000", scenario=None):
     conn = await repository._pool.acquire()
     async with conn:
         async with conn.cursor() as cur:
-            await cur.execute("update cloud_project_master set project_name='History project' where project_id='project-1'")
+            await cur.execute("update cloud_project_master set project_name='History project',revision=revision+1 where project_id='project-1'")
             await cur.execute(
                 """insert into cloud_cost_code_dict(org_id,code,description,level)
                 values('local','01-00-0000','General',1),('local','02-00-0000','Site',1)"""
@@ -284,7 +285,11 @@ async def _row(repository, row="history-cost"):
     conn = await repository._pool.acquire()
     async with conn:
         async with conn.cursor() as cur:
-            await cur.execute("select amount,revision,is_deleted from cloud_off_process_cost where id=%s", (row,))
+            # The product edits through the business token; mirror versions may
+            # advance twice when restoring a value plus its original input mode.
+            await cur.execute("select c.amount,coalesce(r.revision,c.revision) as revision,c.is_deleted "
+                              "from cloud_off_process_cost c left join business_revisions r "
+                              "on r.entity_key='off_process_cost:'||c.id where c.id=%s", (row,))
             return dict(await cur.fetchone())
 
 
@@ -502,7 +507,7 @@ async def _supplier_history(dsn):
     conn = await repository._pool.acquire()
     async with conn:
         async with conn.cursor() as cur:
-            await cur.execute("update cloud_project_master set project_name='History project' where project_id='project-1'")
+            await cur.execute("update cloud_project_master set project_name='History project',revision=revision+1 where project_id='project-1'")
             for number, name in enumerate(("ABC", "DEF", "GHI"), 1):
                 await cur.execute(
                     "insert into cloud_vendor_master(org_id,vendor_id,vendor_name) values('local',%s,%s)",

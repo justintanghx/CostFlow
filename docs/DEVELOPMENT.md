@@ -2721,6 +2721,16 @@ Bilingual anchors for fields and UI labels. Canonical keys live in
 | `unconfirmed row` | 未确认 | Cost-summary row for unmatched/ambiguous source project token |
 | `scoped workbench` | 独立窗口 | Non-modal window filtered by cost owner, project type or project |
 | `plan acceptance` | 计划验收 | Runtime checklist against redesign plan UI requirements |
+Supplier scope recognition keeps its input hash and cached suggestions in
+`business_supplier_scope_code_cache`, separate from the editable supplier master.
+A cache-only stamp does not advance an editor's revision; changed visible defaults
+advance the master and business revisions and produce a system audit entry.
+Supplier rename and alias retention are one versioned write. History restoration
+retains the production rule that every physical mirror update increments its
+record version, while one user command advances its public business edit token
+once. The focused supplier and shared-history PostgreSQL contracts enable the
+same OCC trigger definition and table allowlist as production.
+
 ## 11. Maintenance contract (read this first)
 This project is maintained by changing code through AI assistants. To keep the
 codebase and this document from drifting, every change — by any AI or human —

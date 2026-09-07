@@ -13,13 +13,23 @@ from tests.test_edit_history_postgres import _move
 from tests.test_master_edit_history_postgres import _commit
 
 postgres_dsn = _postgres_dsn
+pytestmark = pytest.mark.parametrize("postgres_dsn", ["production_occ"], indirect=True)
 
 
 async def _state(repository, table, clause="true"):
     # Identifiers are literal test-owned inputs, never fixture/user data.
     async with repository._pool.connection() as conn:
         async with conn.cursor() as cur:
-            await cur.execute(f"select * from {table} where {clause} order by revision")
+            if table == "cloud_project_profile":
+                await cur.execute("select p.*,coalesce(r.revision,p.revision) as revision from cloud_project_profile p "
+                                  "left join business_revisions r on r.entity_key='project_profile:'||p.project_id "
+                                  f"where {clause} order by p.revision")
+            elif table == "cloud_custom_cell_values":
+                await cur.execute("select c.*,coalesce(r.revision,c.revision) as revision from cloud_custom_cell_values c "
+                                  "left join business_revisions r on r.entity_key='custom_cell_value:'||c.view_key||':'||c.row_key||':'||c.column_key "
+                                  f"where {clause} order by c.revision")
+            else:
+                await cur.execute(f"select * from {table} where {clause} order by revision")
             return [dict(row) for row in await cur.fetchall()]
 
 

@@ -2734,7 +2734,7 @@ _MIGRATION_SCHEMA_TOKENS = {
     "052": {"business_project_runtime_snapshots.payload_gzip"},
     "053": {"table.business_runtime_query_transfers"},
     "054": {"cloud_vendor_master.scope_cost_codes", "cloud_vendor_master.scope_codes_manual",
-            "cloud_vendor_master.scope_codes_input_hash"},
+            "table.business_supplier_scope_code_cache"},
     "055": {"cloud_vendor_master.is_supplemental", "cloud_vendor_master.recognition_aliases",
             "business_vendor_resolution_rows.recognition_schema_version"},
     "056": {"table.business_retired_worker_master", "table.business_supplier_retirement",

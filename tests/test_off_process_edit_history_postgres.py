@@ -17,6 +17,7 @@ from tests.test_business_api_postgres_roundtrip import postgres_dsn as _postgres
 from tests.test_edit_history_postgres import _move
 
 postgres_dsn = _postgres_dsn
+pytestmark = pytest.mark.parametrize("postgres_dsn", ["production_occ"], indirect=True)
 
 
 def test_payment_dialog_batch_is_one_atomic_reversible_step(postgres_dsn):
@@ -212,8 +213,10 @@ async def _alias(dsn):
         undone = await _move(repo, user, direction="undo", target=history["undo"][0]["action_id"], revision=history["revision"])
         history = undone["history"]
         await _move(repo, user, direction="redo", target=history["redo"][0]["action_id"], revision=history["revision"])
-        rows = await _read(repo, "select payment_id,revision,is_deleted from cloud_off_process_payments")
-        assert rows == [{"payment_id": uuid.UUID(payment_id), "revision": 3, "is_deleted": 0}]
+        rows = await _read(repo, "select p.payment_id,p.revision as physical_revision,r.revision,p.is_deleted "
+                           "from cloud_off_process_payments p join business_revisions r "
+                           "on r.entity_key='off_process_payment:'||p.payment_id::text")
+        assert rows == [{"payment_id": uuid.UUID(payment_id), "physical_revision": 5, "revision": 3, "is_deleted": 0}]
         await _commit(repo, user, "off_process_payment", payment_id, {
             "off_process_cost_id": parent_id, "idempotency_key": "stable", "amount": "25", "payee": "Recipient B"}, revision=3)
         latest = (await repo.edit_history(user=user))["undo"][0]

@@ -106,7 +106,8 @@ class _VendorCursor:
                     "vendor_name": "Home Depot",
                     "scope_of_work": "Materials",
                     "scope_cost_codes": "",
-                    "scope_codes_input_hash": "",
+                    "input_hash": "",
+                    "cached_codes": "",
                 },
                 {
                     "vendor_id": "V-2",
@@ -114,7 +115,8 @@ class _VendorCursor:
                     "vendor_name": "Fresh Supply",
                     "scope_of_work": "Supply",
                     "scope_cost_codes": "",
-                    "scope_codes_input_hash": "",
+                    "input_hash": "",
+                    "cached_codes": "",
                 },
             ]
         elif "from source_transactions source" in normalized:
@@ -269,7 +271,8 @@ class _SupplierCursor:
                     "vendor_name": "Home Depot",
                     "scope_of_work": "Materials",
                     "scope_cost_codes": "",
-                    "scope_codes_input_hash": "",
+                    "input_hash": "",
+                    "cached_codes": "",
                 },
                 {
                     "vendor_id": "V-2",
@@ -277,7 +280,8 @@ class _SupplierCursor:
                     "vendor_name": "Zero Flow Vendor",
                     "scope_of_work": "Other",
                     "scope_cost_codes": "",
-                    "scope_codes_input_hash": "",
+                    "input_hash": "",
+                    "cached_codes": "",
                 },
             ]
         elif "from business_flow_projection_leaf_rows leaf" in normalized:

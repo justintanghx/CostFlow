@@ -13,6 +13,7 @@ from tests.test_business_api_postgres_roundtrip import postgres_dsn as _postgres
 from tests.test_edit_history_postgres import _move
 
 postgres_dsn = _postgres_dsn
+pytestmark = pytest.mark.parametrize("postgres_dsn", ["production_occ"], indirect=True)
 
 
 async def _commit(repository, user, entity, identity, *, operation="upsert", revision=0, payload=None):
@@ -81,8 +82,8 @@ async def _supplier_source_fields(dsn):
     try:
         async with repository._pool.connection() as conn:
             async with conn.cursor() as cur:
-                await cur.execute("update cloud_vendor_master set raw_json=%s where vendor_id='vendor-1'", (json.dumps(raw),))
-        await _commit(repository, user, "vendor_master", "vendor-1",
+                await cur.execute("update cloud_vendor_master set raw_json=%s,revision=revision+1 where vendor_id='vendor-1'", (json.dumps(raw),))
+        await _commit(repository, user, "vendor_master", "vendor-1", revision=1,
                       payload={"field_key": "supplier_name", "new_value": "Changed"})
         history = await repository.edit_history(user=user)
         await _move(repository, user, direction="undo", target=history["undo"][0]["action_id"], revision=history["revision"])

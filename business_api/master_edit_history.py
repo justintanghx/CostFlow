@@ -62,7 +62,8 @@ async def restore_project_master_inputs(cur, body, user, effects, *, side):
     await cur.execute(
         """update cloud_project_master set project_name=%s,project_number=%s,
         is_deleted=%s,deleted_at=case when %s then now() else null end,
-        raw_json=(coalesce(raw_json,'{}'::jsonb) - 'is_sub_row' - 'parent_id') || %s
+        raw_json=(coalesce(raw_json,'{}'::jsonb) - 'is_sub_row' - 'parent_id') || %s,
+        revision=revision+1,updated_at=now()
         where org_id=%s and project_id=%s""",
         (desired["project_name"], desired["project_number"], desired["is_deleted"],
          bool(desired["is_deleted"]), Jsonb(desired["sub_row_inputs"]), user.org_id, body.entity_id),

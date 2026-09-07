@@ -12,6 +12,7 @@ from tests.test_edit_history_postgres import _move
 from tests.test_master_edit_history_postgres import _commit
 
 postgres_dsn = _postgres_dsn
+pytestmark = pytest.mark.parametrize("postgres_dsn", ["production_occ"], indirect=True)
 
 
 async def _seed(repository):
@@ -26,7 +27,10 @@ async def _seed(repository):
 async def _row(repository):
     async with repository._pool.connection() as conn:
         async with conn.cursor() as cur:
-            await cur.execute("select * from cloud_vendor_master where vendor_id='trade-supplier'")
+            # Match the product read model's edit token, not its internal mirror version.
+            await cur.execute("select v.*,coalesce(r.revision,v.revision) as revision from cloud_vendor_master v "
+                              "left join business_revisions r on r.entity_key='vendor_master:'||v.vendor_id "
+                              "where v.vendor_id='trade-supplier'")
             return await cur.fetchone()
 
 
@@ -93,7 +97,7 @@ async def _cache(dsn, monkeypatch):
     monkeypatch.setattr(module, "suggest_supplier_codes", recognize)
     async with repository._pool.connection() as conn:
         async with conn.cursor() as cur:
-            await cur.execute("update cloud_vendor_master set scope_of_work='Plumbing' where vendor_id='trade-supplier'")
+            await cur.execute("update cloud_vendor_master set scope_of_work='Plumbing',revision=revision+1 where vendor_id='trade-supplier'")
             await module.refresh_automatic_supplier_codes(cur)
             first_count = len(observed)
             assert first_count > 0
@@ -101,6 +105,12 @@ async def _cache(dsn, monkeypatch):
             assert len(observed) == first_count
             await cur.execute("select scope_cost_codes,scope_codes_manual from cloud_vendor_master where vendor_id='trade-supplier'")
             assert await cur.fetchone() == {"scope_cost_codes": "22-00-0000", "scope_codes_manual": False}
+            await cur.execute("select revision from cloud_vendor_master where vendor_id='trade-supplier'")
+            assert (await cur.fetchone())["revision"] == 2
+            await cur.execute("select revision from business_revisions where entity_key='vendor_master:trade-supplier'")
+            assert (await cur.fetchone())["revision"] == 2
+            await cur.execute("select count(*) as n from business_mutations where user_id='system:supplier-scope'")
+            assert (await cur.fetchone())["n"] == 1
 
 
 def test_supplier_import_preserves_manual_defaults_and_rejects_batch_before_writes(postgres_dsn):
@@ -138,7 +148,7 @@ async def _identities(dsn):
     await _seed(repository)
     async with repository._pool.connection() as conn:
         async with conn.cursor() as cur:
-            await cur.execute("update cloud_vendor_master set vendor_number='S001' where vendor_id='trade-supplier'")
+            await cur.execute("update cloud_vendor_master set vendor_number='S001',revision=revision+1 where vendor_id='trade-supplier'")
             await _apply_vendor_master(cur, [{"vendor_name": "Trade supplier", "scope_cost_codes": "22-00-0000"}])
             await _apply_vendor_master(cur, [{"vendor_number": "S001", "vendor_name": "Trade supplier revised", "scope_cost_codes": "26-00-0000"}])
             await cur.execute("select vendor_id,vendor_number,vendor_name,scope_cost_codes,revision "
@@ -164,7 +174,7 @@ async def _alias_import(dsn):
     await _seed(repository)
     async with repository._pool.connection() as conn:
         async with conn.cursor() as cur:
-            await cur.execute("update cloud_vendor_master set vendor_name='E Rivas Plumbing, Inc.' where vendor_id='trade-supplier'")
+            await cur.execute("update cloud_vendor_master set vendor_name='E Rivas Plumbing, Inc.',revision=revision+1 where vendor_id='trade-supplier'")
             await _apply_vendor_master(cur, [{"vendor_name": "E.Rivas plumb", "scope_of_work": "Plumbing"}])
             await cur.execute("select vendor_id,vendor_name,scope_cost_codes,raw_json from cloud_vendor_master where vendor_id='trade-supplier'")
             row = await cur.fetchone()

@@ -755,17 +755,19 @@ async def apply_vendor_master_mutation(cur, body: MutationDryRunRequest, user: U
         if cur.rowcount != 1:
             raise MutationRejected(404, "entity_not_found", "vendor master row no longer exists")
         return
+    alias_assignment = ""
+    parameters = [value]
     if field == "supplier_name" and existing.get("vendor_name") != value:
         from psycopg.types.json import Jsonb
 
         aliases = list(dict.fromkeys([*(existing.get("recognition_aliases") or []), str(existing.get("vendor_name") or "")]))
-        await cur.execute("update cloud_vendor_master set recognition_aliases=%s where org_id=%s and vendor_id=%s",
-                          (Jsonb([alias for alias in aliases if alias]), ORG_ID, vendor_id))
+        alias_assignment = "recognition_aliases=%s,"
+        parameters.append(Jsonb([alias for alias in aliases if alias]))
     await cur.execute(
-        f"""update cloud_vendor_master set {column} = %s, updated_at = now(),
+        f"""update cloud_vendor_master set {column} = %s, {alias_assignment} updated_at = now(),
             revision = revision + 1, is_deleted = 0, deleted_at = null
             where org_id = %s and vendor_id = %s and coalesce(is_deleted, 0) = 0""",
-        (value, ORG_ID, vendor_id),
+        (*parameters, ORG_ID, vendor_id),
     )
     if cur.rowcount != 1:
         raise MutationRejected(404, "entity_not_found", "vendor master row no longer exists")
