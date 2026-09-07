@@ -536,6 +536,11 @@ async def apply_inverse(cur, body, user, effects, *, side):
     if body.entity_type in CONTRACT_INPUTS:
         await apply_contract_inverse(cur, body, user, effects, side=side)
         return
+    if body.entity_type == "project_master":
+        from .master_edit_history import restore_project_master_inputs
+
+        await restore_project_master_inputs(cur, body, user, effects, side=side)
+        return
     replay = inverse_command(body, effects, side=side)
     from .master_edit_history import prepare_master_inverse
 
@@ -567,11 +572,6 @@ async def apply_inverse(cur, body, user, effects, *, side):
         await apply_typed_mutation(cur, replay, user)
     if body.entity_type == "custom_column":
         return  # Typed column upsert/deletion restores exactly its input fields.
-    if body.entity_type == "project_master":
-        from .master_edit_history import restore_project_master_inputs
-
-        await restore_project_master_inputs(cur, body, user, effects, side=side)
-        return
     # The typed handler already advanced the row revision and validated present
     # permissions, dictionary/parent identity, values and deletion state.
     for effect in effects:

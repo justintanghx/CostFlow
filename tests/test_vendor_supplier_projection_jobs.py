@@ -437,6 +437,49 @@ def _persisted_supplier_rows(cursor: _SupplierCursor) -> list[dict[str, Any]]:
     return rows
 
 
+@pytest.mark.parametrize("entity,candidate_change,projects,scoped", [
+    ("split_row", False, ["project-1"], True),
+    ("split_row", True, ["project-1"], True),
+    ("project_master", False, ["project-1"], False),
+    ("project_mapping", False, ["project-1"], False),
+    ("split_row", False, [], False),
+])
+def test_scoped_vendor_freshness_does_not_relax_master_or_unknown_project_coverage(
+    entity, candidate_change, projects, scoped,
+) -> None:
+    class PendingPeerCursor(_VendorCursor):
+        async def execute(self, sql, params=()):
+            await super().execute(sql, params)
+            if "as current_resolution_count" in sql:
+                scoped_query = len(params) == 3
+                self._rows = [{
+                    "organization_active_identity_count": 5,
+                    "active_identity_count": 1 if scoped_query else 5,
+                    "current_resolution_count": 1 if scoped_query else 4,
+                    "missing_resolution_count": 0,
+                    "duplicate_resolution_count": 0,
+                    "stale_batch_count": 0,
+                    "stale_revision_count": 0 if scoped_query else 1,
+                    "missing_match_key_count": 0,
+                }]
+
+    cursor = PendingPeerCursor(stale_record_indexes=(0,))
+    job = {"job_id": "vendor-scoped", "job_type": "rebuild_vendor_resolution",
+           "operation_id": "operation-1", "project_ids": projects,
+           "request_scope": {"mutation_entity_type": entity, "candidate_change": candidate_change,
+               "source_records": [{"source_key": "speed", "record_key": cursor.record_keys[0]}]}}
+    if scoped:
+        result = asyncio.run(rebuild_vendor_resolution(cursor, job))
+        assert result == VendorResolutionResult(5, 5, 11)
+        assert [row["record_key"] for row in _persisted_vendor_rows(cursor)] == [cursor.record_keys[0]]
+        coverage_call = next(params for sql, params in cursor.calls if "as current_resolution_count" in sql)
+        assert coverage_call == ("local", ["speed"], [cursor.record_keys[0]])
+    else:
+        with pytest.raises(RuntimeError, match="stale_revision=1"):
+            asyncio.run(rebuild_vendor_resolution(cursor, job))
+        assert not any("insert into business_vendor_resolution_outputs" in sql for sql, _params in cursor.calls)
+
+
 def test_vendor_resolution_preserves_user_override_and_recomputes_all_automatic_rows() -> None:
     cursor = _VendorCursor()
     job = {

@@ -101,9 +101,9 @@ async def refresh_ledger_comparisons(cur, job, *, input_generation=None, org_id=
     projects = [project for project in projects if published.get(project) != hashes[project]]
     changed = set()
     if projects:
-        if not (await ledger_flow_input_coverage(cur, scope))["complete"]:
+        if not (await ledger_flow_input_coverage(cur, scope, ledger_project_ids=projects))["complete"]:
             raise ReadModelUnavailable("ledger comparison awaits complete Flow publication")
-        rows, groups, aliases = await load_flow_comparison_context(cur, org_id=org_id, scope=scope)
+        rows, groups, aliases = await load_flow_comparison_context(cur, org_id=org_id, scope=scope, ledger_project_ids=projects)
         del rows
         flow_hash = ledger_group_content_hash(groups)
         candidates_hash = ledger_group_content_hash(groups, include_dynamic=False)

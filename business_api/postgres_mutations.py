@@ -564,7 +564,7 @@ async def apply_project_profile_mutation(
 
 
 async def apply_project_master_mutation(
-    cur, body: MutationDryRunRequest, user: UserContext
+    cur, body: MutationDryRunRequest, user: UserContext, *, restoring_inputs=None
 ) -> None:
     project_id = str(body.entity_id or "").strip()
     if not project_id:
@@ -576,6 +576,36 @@ async def apply_project_master_mutation(
         (ORG_ID, project_id),
     )
     existing = await cur.fetchone()
+    if restoring_inputs is not None:
+        # Only guarded personal-history replay supplies this keyword; public
+        # payload fields cannot opt into restoring the complete editable input.
+        if existing is None or (body.operation == "restore" and not existing["is_deleted"]):
+            raise MutationRejected(404, "entity_not_found", "project master row no longer exists")
+        deleted = bool(restoring_inputs["is_deleted"])
+        if deleted != (body.operation == "delete"):
+            raise MutationRejected(409, "edit_history_rules_changed", "project deletion state changed")
+        if body.operation == "delete" and existing["is_deleted"]:
+            raise MutationRejected(404, "entity_not_found", "project master row no longer exists")
+        if not deleted:
+            for column in ("project_name", "project_number"):
+                value = str(restoring_inputs[column] or "")
+                if body.operation == "upsert" and field == "project_info_project_name" and column == "project_name" and not value.strip():
+                    raise MutationRejected(400, "project_name_required", "project name is required")
+                await _reject_duplicate_master_value(cur, table="cloud_project_master", id_column="project_id",
+                    entity_id=project_id, value_column=column, value=value,
+                    code="duplicate_project_name" if column == "project_name" else "duplicate_project_number")
+        # Imported JSON remains current; history owns only these two legacy
+        # child markers. The final state and OCC revision are written together.
+        await cur.execute(
+            """update cloud_project_master set project_name=%s,project_number=%s,
+            is_deleted=%s,deleted_at=case when %s then now() else null end,
+            raw_json=(coalesce(raw_json,'{}'::jsonb) - 'is_sub_row' - 'parent_id') || %s::jsonb,
+            updated_at=now(),revision=revision+1 where org_id=%s and project_id=%s""",
+            (restoring_inputs["project_name"], restoring_inputs["project_number"], int(deleted), deleted,
+             _json_payload({key: value for key, value in restoring_inputs["sub_row_inputs"].items()
+                            if key in {"is_sub_row", "parent_id"}}), ORG_ID, project_id),
+        )
+        return
     if body.operation == "delete":
         if existing is None or bool(existing.get("is_deleted", 0)):
             raise MutationRejected(404, "entity_not_found", "project master row no longer exists")

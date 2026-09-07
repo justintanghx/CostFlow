@@ -118,15 +118,99 @@ async def _master_delete(dsn, entity, identity, field, new_name):
     repository = PostgresBusinessRepository(dsn)
     user = UserContext(user_id="alice", role="super_admin", project_ids=["project-1"])
     await _commit(repository, user, entity, identity, payload={"field_key": field, "new_value": new_name})
+    if entity == "project_master":
+        await _project_state(repository, identity, revision=1)
     await _commit(repository, user, entity, identity, operation="delete", revision=1)
+    if entity == "project_master":
+        await _project_state(repository, identity, revision=2)
     history = await repository.edit_history(user=user)
     target = history["undo"][0]["action_id"]
     await _move(repository, user, direction="undo", target=target, revision=history["revision"])
+    if entity == "project_master":
+        assert not (await _project_state(repository, identity, revision=3))["is_deleted"]
     history = await repository.edit_history(user=user)
     await _move(repository, user, direction="redo", target=target, revision=history["revision"])
+    if entity == "project_master":
+        assert (await _project_state(repository, identity, revision=4))["is_deleted"]
     other = user.model_copy(update={"user_id": "bob"})
     await _commit(repository, other, entity, "replacement-master", payload={"field_key": field, "new_value": new_name})
     history = await repository.edit_history(user=user)
     with pytest.raises(MutationRejected, match="already"):
         await _move(repository, user, direction="undo", target=target, revision=history["revision"])
     assert await repository.edit_history(user=user) == history
+
+
+async def _project_state(repository, identity, *, revision):
+    async with repository._pool.connection() as conn:
+        row = await (await conn.execute(
+            "select project.*,guard.revision as guarded_revision from cloud_project_master project "
+            "join business_revisions guard on guard.entity_key='project_master:'||project.project_id "
+            "where project.org_id='local' and project.project_id=%s", (identity,),
+        )).fetchone()
+    assert row["revision"] == row["guarded_revision"] == revision
+    return dict(row)
+
+
+def test_project_creation_history_revives_in_one_physical_and_occ_write(postgres_dsn):
+    async def scenario():
+        repository = PostgresBusinessRepository(postgres_dsn)
+        user = UserContext(user_id="alice", role="super_admin")
+        identity = "created-project"
+        try:
+            await _commit(repository, user, "project_master", identity,
+                          payload={"field_key": "project_info_project_name", "new_value": "Created project"})
+            original = await _project_state(repository, identity, revision=1)
+            for revision in range(2, 6):
+                direction = "undo" if revision % 2 == 0 else "redo"
+                history = await repository.edit_history(user=user)
+                await _move(repository, user, direction=direction, target=history[direction][0]["action_id"],
+                            revision=history["revision"])
+                row = await _project_state(repository, identity, revision=revision)
+                assert bool(row["is_deleted"]) is (direction == "undo")
+                assert row["project_name"] == original["project_name"]
+                assert row["project_number"] == original["project_number"]
+                assert row["raw_json"] == original["raw_json"]
+        finally:
+            await repository._pool.close()
+    _run_async(scenario())
+
+
+@pytest.mark.parametrize("legacy", [{}, {"parent_id": "__child__"},
+                                   {"is_sub_row": True, "parent_id": "parent-project"}])
+def test_project_history_restores_only_legacy_child_inputs_in_one_write(postgres_dsn, legacy):
+    from psycopg.types.json import Jsonb
+
+    from business_api.postgres_read_models import _project_is_sub_row
+
+    async def scenario():
+        repository = PostgresBusinessRepository(postgres_dsn)
+        user = UserContext(user_id="alice", role="super_admin")
+        raw = {**legacy, "imported_note": "[]", "source_fields": {"keep": ["unchanged"]}}
+        try:
+            async with repository._pool.connection() as conn:
+                await conn.execute("update cloud_project_master set raw_json=%s,revision=revision+1 "
+                                   "where project_id='project-1'", (Jsonb(raw),))
+            desired = not _project_is_sub_row({"project_raw_json": raw})
+            await _commit(repository, user, "project_master", "project-1", revision=1,
+                          payload={"field_key": "project_info_is_sub_row", "new_value": desired,
+                                   "restoring_inputs": {"project_name": "Client cannot restore fields",
+                                                        "sub_row_inputs": {"imported_note": "overwritten"}}})
+            edited = await _project_state(repository, "project-1", revision=2)
+            assert edited["project_name"] != "Client cannot restore fields"
+            assert edited["raw_json"]["imported_note"] == "[]"
+            for revision in range(3, 7):
+                direction = "undo" if revision % 2 else "redo"
+                history = await repository.edit_history(user=user)
+                await _move(repository, user, direction=direction, target=history[direction][0]["action_id"],
+                            revision=history["revision"])
+                restored = await _project_state(repository, "project-1", revision=revision)
+                assert restored["raw_json"] == (raw if direction == "undo" else edited["raw_json"])
+        finally:
+            await repository._pool.close()
+    _run_async(scenario())
+
+
+def test_project_flag_noop_and_other_user_aba_with_production_occ(postgres_dsn):
+    from tests.test_project_sub_row_history_postgres import _noops_and_conflict
+
+    _run_async(_noops_and_conflict(postgres_dsn))

@@ -81,6 +81,98 @@ async def _seed_load(repository):
                                "values(%s,1,'load-fixture',%s,'load-batch')", (source, count))
 
 
+@pytest.mark.parametrize("stage", ["flow_only", "all_jobs"])
+def test_foreign_code_edit_preserves_ledger_preview_through_worker_windows(postgres_dsn, stage):  # noqa: F811
+    async def scenario():
+        from tests.test_ledger_source_readiness_postgres import _TABLES
+        from tests.test_projection_replay_postgres import _business_hashes
+
+        repository = PostgresBusinessRepository(postgres_dsn)
+        control = PostgresJobRuntimeControl(repository._pool, lease_seconds=120)
+
+        class Auth:
+            async def user_from_bearer(self, token):
+                return UserContext(user_id=token, role="super_admin")
+
+        app = create_app(_settings(), auth_backend=Auth(), session_checker=FakeSessionChecker(), repository=repository)
+        headers = {"Authorization": "Bearer window-owner", "X-CostFlow-Actor-Session-Id": "window-session",
+                   "X-CostFlow-Client-Version": "2.3.0"}
+
+        async def run_one(job_id):
+            async with repository._pool.connection() as conn:
+                result = await run_compute_projection_jobs(conn, max_jobs=1, target_job_id=job_id,
+                    worker_id="ledger-window", control=control, lease_seconds=120)
+                assert len(result.items) == 1 and result.items[0].status == "succeeded", result
+                return result
+
+        try:
+            await _seed_load(repository)
+            await _baseline_jobs(repository, run_one)
+            async with repository._pool.connection() as conn:
+                row = await (await conn.execute("select row_id from business_flow_projection_leaf_rows "
+                    "where source_key='ramp' and record_key='load-1-0' and is_leaf")).fetchone()
+            request = {"project_id": "project-3", "rule_version": RULE_VERSION, "currency": "USD",
+                       "currency_confirmed": True, "mode": "complete",
+                       "lines": [asdict(PaymentLine(uuid.uuid4().hex, "Payments", 2, "-100",
+                            payee="Supplier 3 0", ledger_type="Ramp"))]}
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://window") as client:
+                before = await client.post("/financial-ledgers/preview", headers=headers, json=request)
+                assert before.status_code == 200, before.text
+                before = before.json()
+
+                async def edit(field, value, revision):
+                    key = uuid.uuid4().hex
+                    response = await client.post("/mutations", headers={**headers, "Idempotency-Key": key}, json={
+                        "operation": "update", "entity_type": "split_row", "entity_id": row["row_id"],
+                        "expected_revision": revision, "base_revision": revision, "field_key": field,
+                        "client_mutation_id": key, "payload": {"project_id": "project-1", "row_id": row["row_id"],
+                            "field_key": field, "new_value": value}})
+                    assert response.status_code == 200, response.text
+                    return response.json()
+
+                mutation = await edit("recognized_cost_code", "01-01-0020", 1)
+                local = await client.post("/financial-ledgers/preview", headers=headers,
+                    json={**request, "project_id": "project-1"})
+                assert local.status_code == 409 and local.json()["code"] == "ledger_projection_pending", local.text
+                jobs = mutation["queued_jobs"]
+                for job in jobs:
+                    if stage == "all_jobs" or job["job_type"] == "rebuild_split_rows":
+                        await run_one(job["job_id"])
+                async with repository._pool.connection() as conn:
+                    binding = await (await conn.execute("select leaf.output_revision,vendor.flow_output_revision "
+                        "from business_flow_projection_leaf_rows leaf join business_vendor_resolution_rows vendor "
+                        "using(org_id,source_key,record_key) where leaf.record_key='load-1-0' and leaf.is_leaf")).fetchone()
+                    assert (binding["output_revision"] > binding["flow_output_revision"]) == (stage == "flow_only")
+                after = await client.post("/financial-ledgers/preview", headers=headers, json=request)
+                assert after.status_code == 200, after.text
+                assert after.json()["preview_hash"] == before["preview_hash"]
+                assert after.json()["aliases"] == before["aliases"]
+                key = uuid.uuid4().hex
+                saved = await client.post("/financial-ledgers/commit", headers={**headers, "Idempotency-Key": key}, json={
+                    "operation": "upsert", "entity_type": "financial_ledger", "entity_id": "project-3",
+                    "base_revision": before["revision"], "client_mutation_id": key,
+                    "payload": {**before["request"], "preview_hash": before["preview_hash"]}})
+                assert saved.status_code == 200, saved.text
+                async with repository._pool.connection() as conn:
+                    stored = await (await conn.execute("select revision,jsonb_array_length(ledger_lines) as n "
+                        "from business_financial_ledgers where project_id='project-3'")).fetchone()
+                    assert stored["revision"] == 1 and stored["n"] == 1
+                if stage == "all_jobs":
+                    changed = await edit("split_amount", "120", 2)
+                    async with repository._pool.connection() as conn:
+                        await conn.execute("update business_compute_jobs set status='dead' where job_id=any(%s)",
+                            ([job["job_id"] for job in changed["queued_jobs"]],))
+                    await edit("recognized_cost_code", "01-01-0010", 3)
+                    unchanged = await _business_hashes(repository, _TABLES)
+                    blocked = await client.post("/financial-ledgers/preview", headers=headers, json=request)
+                    assert blocked.status_code == 409 and blocked.json()["code"] == "ledger_projection_pending", blocked.text
+                    assert await _business_hashes(repository, _TABLES) == unchanged
+        finally:
+            await repository._pool.close()
+
+    _run_async(scenario())
+
+
 async def _acceptance(dsn):
     repository = PostgresBusinessRepository(dsn)
     provider = PostgresReadModelProvider(dsn)

@@ -22,7 +22,15 @@ VENDOR_RECOGNITION_SCHEMA_VERSION = "vendor_names.v2"
 SUPPLIER_ROLLUP_JOB_TYPE = "recalculate_supplier_rollups"
 SUPPLIER_ROLLUP_KEY = "supplier_rollup"
 
-VENDOR_RESOLUTION_COVERAGE_SQL = """
+def _vendor_resolution_coverage_sql(*, record_scoped: bool = False) -> str:
+    # Count the whole organization for the retained publication protocol, but
+    # freshness belongs to the records this operation actually rebuilt. Each
+    # selected identity includes its leaves in every project, not just one view.
+    record_filter = """where exists (
+      select 1 from unnest(%s::text[],%s::text[]) selected(source_key,record_key)
+      where selected.source_key=active.source_key and selected.record_key=active.record_key
+    )""" if record_scoped else ""
+    return f"""
 with active_identities as (
   select distinct on (leaf.org_id,leaf.source_key,leaf.record_key)
          leaf.org_id,leaf.source_key,leaf.record_key,
@@ -45,7 +53,8 @@ resolution_identity_constraint as (
     and pg_get_constraintdef(constraint_row.oid,true)=
           'PRIMARY KEY (org_id, source_key, record_key)'
 )
-select count(*)::integer as active_identity_count,
+select (select count(*)::integer from active_identities) as organization_active_identity_count,
+       count(*)::integer as active_identity_count,
        count(*) filter (
          where resolution.record_key is not null
            and resolution.source_batch_id is not distinct from active.source_batch_id
@@ -78,7 +87,11 @@ left join business_vendor_resolution_rows resolution
  on resolution.org_id=active.org_id
  and resolution.source_key=active.source_key
  and resolution.record_key=active.record_key
+{record_filter}
 """
+
+
+VENDOR_RESOLUTION_COVERAGE_SQL = _vendor_resolution_coverage_sql()
 VENDOR_RESOLUTION_COVERAGE_FIELDS = (
     "active_identity_count",
     "current_resolution_count",
@@ -486,12 +499,26 @@ async def rebuild_vendor_resolution(
         or int(identity.get("max_output_revision") or 0) != output_revision
     ):
         raise RuntimeError("vendor resolution published mixed revisions")
-    await cur.execute(VENDOR_RESOLUTION_COVERAGE_SQL, (ORG_ID,))
-    coverage = validate_vendor_resolution_coverage(dict(await cur.fetchone() or {}))
-    if row_count != coverage["active_identity_count"]:
+    record_scoped_coverage = bool(
+        source_records and job.get("project_ids") and not repairing_stale_scope
+        and not maintain_master and not scope.get("bootstrap")
+        and scope.get("mutation_entity_type") not in {
+            "project_master", "project_mapping", "vendor_master", "cost_code_dict",
+        }
+    )
+    # A candidate-changing amount edit may hold the organization dependency
+    # lock while still rebuilding only its exact persisted record set.
+    coverage_params = (ORG_ID, [item[0] for item in source_records], [item[1] for item in source_records]) \
+        if record_scoped_coverage else (ORG_ID,)
+    await cur.execute(_vendor_resolution_coverage_sql(record_scoped=record_scoped_coverage), coverage_params)
+    coverage_row = dict(await cur.fetchone() or {})
+    coverage = validate_vendor_resolution_coverage(coverage_row)
+    organization_active_count = int(coverage_row.get("organization_active_identity_count", -1)) \
+        if record_scoped_coverage else coverage["active_identity_count"]
+    if row_count != organization_active_count:
         raise RuntimeError(
             "vendor resolution published extra identities "
-            f"(rows={row_count}, active={coverage['active_identity_count']})"
+            f"(rows={row_count}, active={organization_active_count})"
         )
     await _persist_vendor_resolution_output(
         cur,

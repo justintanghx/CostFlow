@@ -2,7 +2,10 @@
 
 import asyncio
 import uuid
+from decimal import Decimal
 from types import SimpleNamespace
+
+import pytest
 
 from business_api.compute_projection_jobs import (
     _dead_letter_expired_compute_jobs,
@@ -21,6 +24,121 @@ from tests.test_edit_history_postgres import _move
 from tests.test_project_analysis_outputs_postgres import _seed
 
 postgres_dsn = _postgres_dsn
+
+
+@pytest.mark.parametrize("field,value", [("recognized_cost_code", "01-01-0020"), ("split_amount", "125")])
+def test_record_scoped_vendors_publish_after_both_projects_flow_jobs(postgres_dsn, field, value):
+    """Another project's pending vendor generation cannot deadlock either job."""
+    from business_api.impact import ImpactGraph
+    from business_api.vendor_supplier_jobs import (
+        VENDOR_RESOLUTION_COVERAGE_SQL,
+        validate_vendor_resolution_coverage,
+    )
+    from tests.test_projection_project_concurrency_postgres import _queue_job
+
+    async def scenario():
+        repository = PostgresBusinessRepository(postgres_dsn)
+
+        async def run_one(job_id):
+            run = await repository.run_queued_compute_jobs(max_jobs=1, target_job_ids=(job_id,))
+            assert len(run.items) == 1 and run.items[0].status == "succeeded", run
+            return run
+
+        async def bindings():
+            async with repository._pool.connection() as conn:
+                return await (await conn.execute("select leaf.record_key,leaf.recognized_project_id,leaf.split_amount,"
+                    "leaf.recognized_cost_code,leaf.output_revision,vendor.flow_output_revision,"
+                    "vendor.recognized_vendor_name from business_flow_projection_leaf_rows leaf "
+                    "join business_vendor_resolution_rows vendor using(org_id,source_key,record_key) "
+                    "where leaf.org_id='local' and leaf.is_leaf order by leaf.record_key")).fetchall()
+
+        try:
+            async with repository._pool.connection() as conn:
+                await conn.execute("insert into cloud_cost_code_dict(org_id,code,description,level) values"
+                    "('local','01-00-0000','General',1),('local','01-01-0000','Labor',2),"
+                    "('local','01-01-0010','Labor',3),('local','01-01-0020','Materials',3)")
+                for index, source in ((1, "speed_lark"), (2, "ramp")):
+                    project, name, key = f"project-{index}", f"Scope Project {index}", f"scope-{index}"
+                    await conn.execute("insert into cloud_project_master(org_id,project_id,project_name) "
+                        "values('local',%s,%s) on conflict(org_id,project_id) do update set project_name=excluded.project_name",
+                        (project, name))
+                    await conn.execute("insert into cloud_vendor_master(org_id,vendor_id,vendor_name) values('local',%s,%s)",
+                        (key, f"Supplier {index}"))
+                    await conn.execute("insert into source_transactions(source_key,record_key,request_no,payee,amount,"
+                        "flow_type,status,desc_project,sw_project_addr,sw_cost_code,desc_cost_code,source_batch_id) "
+                        "values(%s,%s,%s,%s,'100',%s,'Approved',%s,%s,'01-01-0010','01-01-0010','scope-batch')",
+                        (source, key, f"FLOW-{index}" if index == 1 else "", f"Supplier {index}",
+                         "Speed Lark" if index == 1 else "Ramp", name, name))
+                    await conn.execute("insert into business_source_snapshot_manifests"
+                        "(source_key,revision,content_hash,row_count,source_batch_id) values(%s,1,'fixture',1,'scope-batch')", (source,))
+            for stage in ("fingerprint_source_rows", "rebuild_split_rows", "rebuild_vendor_resolution",
+                          "recalculate_supplier_rollups", "recalculate_contract_rollups", "recalculate_project_rollups"):
+                job_id = f"scope-baseline-{stage}"
+                async with repository._pool.connection() as conn:
+                    await _queue_job(conn, job_id, [])
+                    await conn.execute("update business_compute_jobs set job_type=%s,operation_id='scope-baseline' where job_id=%s",
+                        (stage, job_id))
+                await run_one(job_id)
+            before = await bindings()
+            assert len(before) == 2 and all(row["output_revision"] == row["flow_output_revision"] for row in before)
+            async with repository._pool.connection() as conn:
+                leaves = await (await conn.execute("select row_id,recognized_project_id from business_flow_projection_leaf_rows "
+                                                  "where is_leaf order by record_key")).fetchall()
+            operations = []
+            for index, row in enumerate(leaves, 1):
+                body = MutationDryRunRequest(operation="update", entity_type="split_row", entity_id=row["row_id"],
+                    expected_revision=1, field_key=field, client_mutation_id=uuid.uuid4().hex,
+                    payload={"project_id": row["recognized_project_id"], "row_id": row["row_id"], "field_key": field, "new_value": value})
+                result = await repository.commit_mutation(body,
+                    user=UserContext(user_id=f"scope-user-{index}", role="super_admin"),
+                    impact=ImpactGraph().resolve("update", "split_row"),
+                    operation_id=f"scope-edit-{index}", diagnostics_id=f"scope-edit-{index}")
+                operations.append(result.queued_jobs)
+            # Deliberately complete both genuine FLOW handlers before either vendor handler.
+            for jobs in operations:
+                await run_one(next(job.job_id for job in jobs if job.job_type == "rebuild_split_rows"))
+            pending = await bindings()
+            assert len(pending) == 2 and all(row["output_revision"] > row["flow_output_revision"] for row in pending)
+            async with repository._pool.connection() as conn:
+                coverage = await (await conn.execute(VENDOR_RESOLUTION_COVERAGE_SQL, ("local",))).fetchone()
+                with pytest.raises(RuntimeError, match="stale_revision=2"):
+                    validate_vendor_resolution_coverage(coverage)
+            for index, jobs in enumerate(operations):
+                vendor_id = next(job.job_id for job in jobs if job.job_type == "rebuild_vendor_resolution")
+                await run_one(vendor_id)
+                current = await bindings()
+                assert current[index]["output_revision"] == current[index]["flow_output_revision"]
+                if index == 0:
+                    assert current[1]["output_revision"] > current[1]["flow_output_revision"]
+                async with repository._pool.connection() as conn:
+                    state = await (await conn.execute("select status,attempts from business_compute_jobs where job_id=%s", (vendor_id,))).fetchone()
+                    assert state == {"status": "succeeded", "attempts": 1}
+                    output = await (await conn.execute("select output.row_count,output.output_revision,"
+                        "min(vendor.output_revision) as minimum,max(vendor.output_revision) as maximum "
+                        "from business_vendor_resolution_outputs output cross join business_vendor_resolution_rows vendor "
+                        "where output.job_id=%s and vendor.org_id='local' group by output.row_count,output.output_revision",
+                        (vendor_id,))).fetchone()
+                    assert output["row_count"] == 2 and output["minimum"] == output["maximum"] == output["output_revision"]
+                    if index == 0:
+                        coverage = await (await conn.execute(VENDOR_RESOLUTION_COVERAGE_SQL, ("local",))).fetchone()
+                        with pytest.raises(RuntimeError, match="stale_revision=1"):
+                            validate_vendor_resolution_coverage(coverage)
+            for jobs in operations:
+                for job in jobs:
+                    if job.job_type not in {"rebuild_split_rows", "rebuild_vendor_resolution"}:
+                        await run_one(job.job_id)
+            final = await bindings()
+            assert [row["recognized_vendor_name"] for row in final] == ["Supplier 1", "Supplier 2"]
+            assert all(row["output_revision"] == row["flow_output_revision"] for row in final)
+            assert {Decimal(str(row["split_amount"])) for row in final} == {Decimal(125 if field == "split_amount" else 100)}
+            assert {row["recognized_cost_code"] for row in final} == ({value} if field == "recognized_cost_code" else {"01-01-0010"})
+            async with repository._pool.connection() as conn:
+                coverage = await (await conn.execute(VENDOR_RESOLUTION_COVERAGE_SQL, ("local",))).fetchone()
+                assert validate_vendor_resolution_coverage(coverage)["current_resolution_count"] == 2
+        finally:
+            await repository._pool.close()
+
+    _run_async(scenario())
 
 
 def test_confirmed_supplier_codes_publish_identically_for_independent_clients(postgres_dsn):

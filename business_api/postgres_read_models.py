@@ -174,7 +174,8 @@ class PostgresReadModelProvider:
             self._payment_widget_cache_payload = None
 
     def project_input_coverage(self, *, project_ids: tuple[str, ...],
-                               source_records: tuple[tuple[str, str], ...] | None = None) -> dict[str, Any]:
+                               source_records: tuple[tuple[str, str], ...] | None = None,
+                               ledger_project_ids: tuple[str, ...] | None = None) -> dict[str, Any]:
         """Prove project inputs, or an explicit accounting candidate record set."""
         from .authority_jobs import _hash
         from .flow_leaf_projection import _project_recognition_authority_from_rows
@@ -184,6 +185,8 @@ class PostgresReadModelProvider:
         if not projects and source_records is None:
             raise ReadModelUnavailable("project input coverage requires explicit projects")
         explicit = source_records is not None
+        if ledger_project_ids is not None and not explicit:
+            raise ValueError("ledger candidate coverage requires an explicit record set")
         records = tuple(sorted(set(source_records or ())))
         if explicit and not records:
             return {"complete": True, "authority": "record_scoped_source_inputs", "project_ids": list(projects),
@@ -237,6 +240,15 @@ class PostgresReadModelProvider:
         )
         if manifests:
             missing["source.snapshot_row_count"] = len(manifests)
+        candidate_states = None
+        if ledger_project_ids is not None:
+            from .ledger_candidate_dependencies import (
+                preserves_vendor_binding,
+                read_candidate_job_state,
+            )
+
+            candidate_states = read_candidate_job_state(self._fetchall, org_id=self._org_id,
+                source_records=records, ledger_project_ids=ledger_project_ids)
         for row in rows:
             source = row.get("source_row") or {}
             if not source or _int(source.get("is_deleted")):
@@ -246,8 +258,12 @@ class PostgresReadModelProvider:
                 mark("source.fingerprint")
             if row.get("current_batch") is not True:
                 mark("leaf.stale_rows")
-            if (row.get("vendor_batch") != source.get("source_batch_id")
-                    or row.get("vendor_leaf_revision") != row.get("leaf_revision")
+            current_vendor = row.get("vendor_leaf_revision") == row.get("leaf_revision")
+            if not current_vendor and candidate_states is not None:
+                current_vendor = preserves_vendor_binding(
+                    candidate_states.get((source.get("source_key"), source.get("record_key"))),
+                    vendor_revision=row.get("vendor_leaf_revision"), leaf_revision=row.get("leaf_revision"))
+            if (row.get("vendor_batch") != source.get("source_batch_id") or not current_vendor
                     or row.get("effective_match_key") is None
                     or row.get("recognition_schema_version") != VENDOR_RECOGNITION_SCHEMA_VERSION):
                 mark("vendor.current_rows")
@@ -302,7 +318,8 @@ class PostgresReadModelProvider:
               from business_flow_projection_leaf_rows where org_id=%s
                 and recognized_project_id=any(%s::text[])
             """)
-        pending = self._fetchall(
+        pending = ([{"pending_count": sum(state["pending_count"] for state in candidate_states.values())}]
+                   if candidate_states is not None else self._fetchall(
             f"""with records as (
               {records_sql}
             ), latest as (
@@ -331,7 +348,7 @@ class PostgresReadModelProvider:
                 and not (status='cancelled' and cancel_requested_at is null
                          and coalesce(coalesced,false) and coalesce(retained_status in ('succeeded','done'),false))""",
             (*scope_params, self._org_id) if explicit else (self._org_id, list(projects)),
-        )
+        ))
         pending_count = _int((pending[0] if pending else {}).get("pending_count"))
         if pending_count:
             missing["source.project_jobs_pending"] = pending_count
