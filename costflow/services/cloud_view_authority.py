@@ -79,6 +79,17 @@ class ValidatedViewSnapshot:
     source_manifest: Any = None
 
 
+def snapshot_presentation_identity(snapshot: ValidatedViewSnapshot) -> tuple:
+    """Bind reusable display data to its validated scope, facts and preferences."""
+    source = snapshot.source_manifest
+    return (
+        _scope_signature(snapshot.scope), snapshot.revision, snapshot.content_hash,
+        snapshot.projection_revision,
+        (_scope_signature(source.scope), str(source.revision), source.content_hash) if source is not None else None,
+        canonical_preferences_hash(snapshot.payload.get("preferences") or {}),
+    )
+
+
 class CloudAuthorityState:
     """Generation-guarded atomic publication state for cloud business views."""
 
@@ -309,18 +320,28 @@ class CloudAuthorityState:
             raise SnapshotValidationError("active cloud session is required")
         current = self.current(scope)
         revalidate = getattr(runtime, "revalidate_authoritative_snapshot", None)
-        envelope = (
-            revalidate(scope)
-            if current is not None and callable(revalidate)
-            else runtime.load_authoritative_snapshot(scope)
-        )
-        manifest = getattr(envelope, "manifest", None)
+        verified_reader = getattr(runtime, "load_validated_view_snapshot", None)
+        prepared = None
+        if callable(verified_reader):
+            prepared = verified_reader(scope, revalidate=current is not None)
+            if not isinstance(prepared, ValidatedViewSnapshot) or _scope_signature(prepared.scope) != _scope_signature(scope):
+                raise SnapshotValidationError("verified runtime returned an invalid UI scope")
+            envelope = None
+            manifest = prepared
+        else:
+            envelope = (
+                revalidate(scope)
+                if current is not None and callable(revalidate)
+                else runtime.load_authoritative_snapshot(scope)
+            )
+            manifest = getattr(envelope, "manifest", None)
         if (
             manifest is not None
             and current is not None
             and current.revision == str(getattr(manifest, "revision", "") or "")
             and current.content_hash == str(getattr(manifest, "content_hash", "") or "")
             and current.event_sequence == int(getattr(manifest, "event_sequence", 0) or 0)
+            and (prepared is None or current.payload.get("preferences") == prepared.payload.get("preferences"))
         ):
             with self._lock:
                 if (
@@ -331,7 +352,7 @@ class CloudAuthorityState:
                 self._snapshots[_scope_signature(scope)] = current
             return current
         try:
-            snapshot = validate_view_snapshot(envelope, expected_scope=scope)
+            snapshot = prepared if prepared is not None else validate_view_snapshot(envelope, expected_scope=scope)
         except SnapshotValidationError:
             discard = getattr(runtime, "discard_candidate", None)
             if callable(discard):

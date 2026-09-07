@@ -51,8 +51,12 @@ def parse_int(value):
     return int(match.group(0)) if match else 0
 
 
-def attachment_display(has_attachment, attachment_count):
-    from costflow.services.i18n import t
+def attachment_display(has_attachment, attachment_count, *, language=None):
+    from functools import partial
+
+    from costflow.services.i18n import current_language, t_for_language
+
+    t = partial(t_for_language, lang=language or current_language())
 
     count = parse_int(attachment_count)
     if count > 0:

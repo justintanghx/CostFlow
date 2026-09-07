@@ -93,6 +93,313 @@ def test_two_views_download_and_persist_one_facts_generation(tmp_path, qapp):
     assert cache.load_current(scope) is None
 
 
+@pytest.fixture
+def project_view_builds(monkeypatch):
+    from costflow.services import project_fact_snapshot
+
+    original = project_fact_snapshot.materialize_project_view
+    assembled = []
+
+    def track(*args, **kwargs):
+        assembled.append(args[1])
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(project_fact_snapshot, "materialize_project_view", track)
+    return assembled
+
+
+def test_cached_then_online_same_facts_assemble_once_without_sharing_mutable_rows(tmp_path, project_view_builds):
+    runtime, adapter, cache, scope = _runtime(tmp_path)
+    runtime.load_authoritative_snapshot(scope)
+    project_view_builds.clear()
+    restarted = HttpCloudRuntime(adapter, cache=cache, authorized_project_ids=("project-1",))
+    cached = restarted.load_last_known_snapshot(scope)
+    assert restarted.peek_verified_snapshot(scope) is None
+    assert restarted._known_hashes == {}
+    cached.payload["rows"][0]["values"]["window_only"] = "old window"
+    fresh = restarted.load_authoritative_snapshot(scope)
+    assert all("window_only" not in row["values"] for row in fresh.payload["rows"])
+    fresh.payload["rows"][0]["field_revisions"]["window_only"] = 99
+    peeked = restarted.peek_verified_snapshot(scope)
+    assert "window_only" not in peeked.payload["rows"][0]["field_revisions"]
+    revisited = restarted.revalidate_authoritative_snapshot(scope)
+    assert validate_view_snapshot(revisited, expected_scope=scope).state == "ready"
+    assert project_view_builds == ["cost_code"]
+    assert revisited.manifest.content_hash == cached.manifest.content_hash
+    assert revisited.source_manifest == cached.source_manifest
+    with cache._connect() as conn:
+        assert conn.execute("select count(*) from verified_snapshots").fetchone()[0] == 1
+
+
+def test_derived_cache_reuses_sequence_but_rebuilds_new_preferences_and_facts(tmp_path, project_view_builds):
+    runtime, adapter, _, scope = _runtime(tmp_path)
+    first = runtime.load_authoritative_snapshot(scope)
+    adapter.sequence += 1
+    same = runtime.revalidate_authoritative_snapshot(scope)
+    assert same.source_manifest.event_sequence == first.source_manifest.event_sequence + 1
+    assert same.manifest.content_hash == first.manifest.content_hash
+    assert project_view_builds == ["cost_code"]
+    pref = {"view_key": "cost_code", "revision": 1, "preferences": {"hidden_keys": ["remark"]}}
+    pref["content_hash"] = canonical_preferences_hash(pref)
+    adapter.preferences = {"cost_code": pref}
+    adapter.sequence += 1
+    updated = runtime.revalidate_authoritative_snapshot(scope)
+    assert updated.payload["preferences"]["preferences"] == {"hidden_keys": ["remark"]}
+    assert first.payload["preferences"]["preferences"] == {}
+    assert project_view_builds == ["cost_code", "cost_code"]
+    adapter.bundle["source_records"][0]["flow_details"] = "a new authoritative generation"
+    adapter.bundle["revision"] = str(int(adapter.bundle["revision"]) + 1)
+    adapter.sequence += 1
+    changed = runtime.revalidate_authoritative_snapshot(scope)
+    assert changed.source_manifest.content_hash != first.source_manifest.content_hash
+    assert project_view_builds == ["cost_code"] * 3
+
+
+def test_derived_cache_never_bypasses_source_hash_or_account_validation(tmp_path):
+    runtime, adapter, _, scope = _runtime(tmp_path)
+    runtime.load_authoritative_snapshot(scope)
+    facts = runtime.load_authoritative_snapshot(replace(scope, view_key="project_facts"))
+    facts.payload["leaves"][0]["split_amount"] = 999999
+    with pytest.raises(SnapshotVerificationError, match="hash"):
+        runtime.load_authoritative_snapshot(scope)
+    adapter.user_id = "other-user"
+    with pytest.raises(SnapshotVerificationError, match="account identity"):
+        runtime.load_authoritative_snapshot(scope)
+
+
+def test_derived_cache_evicts_oldest_view_and_releases_it_on_close(tmp_path, monkeypatch, project_view_builds):
+    from costflow.services import cloud_runtime
+
+    assert cloud_runtime._PROJECT_VIEW_CACHE_MAX_ENTRIES == 4
+    monkeypatch.setattr(cloud_runtime, "_PROJECT_VIEW_CACHE_MAX_ENTRIES", 2)
+    runtime, _, _, scope = _runtime(tmp_path)
+    for view in ("cost_code", "supplier", "fee_category", "supplier", "cost_code"):
+        runtime.load_authoritative_snapshot(replace(scope, view_key=view))
+    assert project_view_builds == ["cost_code", "supplier", "fee_category", "cost_code"]
+    assert len(runtime._project_view_cache) == 2
+    assert all(item.source_manifest is None for item in runtime._memory_snapshots.values())
+    runtime.close()
+    assert not runtime._project_view_cache
+
+
+def test_derived_cache_respects_byte_budget_and_skips_oversized_view(tmp_path, monkeypatch, project_view_builds):
+    from costflow.services import cloud_runtime
+
+    assert cloud_runtime._PROJECT_VIEW_CACHE_MAX_BYTES == 128 * 1024 * 1024
+    runtime, _, _, scope = _runtime(tmp_path)
+    runtime.load_authoritative_snapshot(scope)
+    cost_size = len(next(iter(runtime._project_view_cache.values())).payload)
+    monkeypatch.setattr(cloud_runtime, "_PROJECT_VIEW_CACHE_MAX_BYTES", cost_size)
+    runtime.load_authoritative_snapshot(replace(scope, view_key="supplier"))
+    assert len(runtime._project_view_cache) == 1
+    assert sum(len(item.payload) for item in runtime._project_view_cache.values()) <= cost_size
+    runtime.load_authoritative_snapshot(scope)
+    assert project_view_builds == ["cost_code", "supplier", "cost_code"]
+    runtime.discard_candidate(scope)
+    assert not runtime._project_view_cache
+    monkeypatch.setattr(cloud_runtime, "_PROJECT_VIEW_CACHE_MAX_BYTES", cost_size - 1)
+    first = runtime.load_authoritative_snapshot(scope)
+    second = runtime.load_authoritative_snapshot(scope)
+    assert first.manifest.content_hash == second.manifest.content_hash
+    assert not runtime._project_view_cache
+    assert project_view_builds[-2:] == ["cost_code", "cost_code"]
+
+
+def test_event_invalidation_does_not_wait_for_cached_view_decode(tmp_path, monkeypatch):
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    from costflow.services import cloud_runtime
+
+    runtime, _, _, scope = _runtime(tmp_path)
+    runtime.load_authoritative_snapshot(scope)
+    cached_bytes = next(iter(runtime._project_view_cache.values())).payload
+    entered, release = threading.Event(), threading.Event()
+    original = cloud_runtime.json.loads
+
+    def delayed(value, *args, **kwargs):
+        if value is cached_bytes:
+            entered.set()
+            assert release.wait(5)
+        return original(value, *args, **kwargs)
+
+    monkeypatch.setattr(cloud_runtime.json, "loads", delayed)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        pending = pool.submit(runtime.load_authoritative_snapshot, scope)
+        try:
+            assert entered.wait(5)
+            runtime.invalidate_snapshot(scope)
+        finally:
+            release.set()
+        with pytest.raises(SnapshotVerificationError, match="authority changed"):
+            pending.result(timeout=5)
+    assert runtime.peek_verified_snapshot(scope) is None
+
+
+def test_real_snapshot_worker_reuses_readonly_candidate_for_online_terminal(tmp_path, qapp, project_view_builds):
+    from costflow.services.cloud_view_authority import CloudAuthorityState
+    from costflow.workers.cloud_runtime_worker import CloudSnapshotWorker
+
+    runtime, adapter, cache, scope = _runtime(tmp_path)
+    runtime.load_authoritative_snapshot(scope)
+    restarted = HttpCloudRuntime(adapter, cache=cache, authorized_project_ids=("project-1",))
+    project_view_builds.clear()
+    state = CloudAuthorityState()
+    worker = CloudSnapshotWorker(state=state, runtime=restarted, scope=scope, generation=state.begin(scope))
+    cached, loaded, failed = [], [], []
+    worker.last_known.connect(lambda *args: cached.append(args[-1]))
+    worker.loaded.connect(lambda *args: loaded.append(args[-1]))
+    worker.failed.connect(lambda *args: failed.append(args[-1]))
+    worker.start()
+    assert worker.wait(5000)
+    qapp.processEvents()
+    assert not failed
+    assert len(cached) == len(loaded) == 1
+    assert cached[0].content_hash == loaded[0].content_hash
+    assert loaded[0].state == "ready"
+    assert project_view_builds == ["cost_code"]
+
+
+def test_private_typed_reader_validates_default_preferences_once_and_keeps_row_ownership(tmp_path, monkeypatch):
+    from costflow.services import cloud_view_authority
+
+    runtime, _, _, scope = _runtime(tmp_path)
+    original = cloud_view_authority.validate_view_snapshot
+    calls = []
+
+    def tracked(*args, **kwargs):
+        calls.append(True)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(cloud_view_authority, "validate_view_snapshot", tracked)
+    first = runtime.load_validated_view_snapshot(scope, last_known=True)
+    assert first is None
+    first = runtime.load_validated_view_snapshot(scope)
+    second = runtime.load_validated_view_snapshot(scope, last_known=True)
+    assert calls == [True], "same verified default-pref bytes must not repeat the full validator"
+    assert first.content_hash == second.content_hash == canonical_snapshot_content_hash(first.payload)
+    row = next(row for row in first.rows if row["editable_fields"])
+    raw = next(raw for raw in first.payload["rows"] if raw["row_key"] == row["row_key"])
+    field = row["editable_fields"][0]
+    baseline = deepcopy(raw)
+    row["values"][field] = "window edit"
+    row["field_revisions"][field] = "999"
+    row["editable_fields"].clear()
+    row["field_mutations"][field]["entity_id"] = "window edit"
+    assert raw == baseline
+    assert first.content_hash == canonical_snapshot_content_hash(first.payload)
+    other = next(row for row in second.rows if row["row_key"] == raw["row_key"])
+    assert other["values"] == baseline["values"]
+    assert other["field_mutations"] == baseline["field_mutations"]
+
+
+def test_altered_memory_is_rejected_without_falling_back_to_disk(tmp_path, monkeypatch):
+    runtime, _, cache, scope = _runtime(tmp_path)
+    runtime.load_authoritative_snapshot(scope)
+    facts = runtime.load_authoritative_snapshot(replace(scope, view_key="project_facts"))
+    facts.payload["source_records"][0]["flow_details"] = "tampered"
+    monkeypatch.setattr(cache, "load_current", lambda *_: pytest.fail("integrity failure is not a cache miss"))
+    with pytest.raises(SnapshotVerificationError, match="content hash"):
+        runtime.load_last_known_snapshot(scope)
+    assert not runtime._project_view_cache
+
+
+def test_close_during_session_check_cannot_repopulate_derived_cache(tmp_path, monkeypatch):
+    from costflow.services.cloud_runtime import CloudRuntimeAuthError
+
+    runtime, adapter, _, scope = _runtime(tmp_path)
+    runtime.load_authoritative_snapshot(scope)
+    original = adapter.ensure_session_ready
+
+    def close_during_ready():
+        runtime.close()
+        return original()
+
+    monkeypatch.setattr(adapter, "ensure_session_ready", close_during_ready)
+    with pytest.raises(CloudRuntimeAuthError, match="closed"):
+        runtime.load_validated_view_snapshot(scope, last_known=True)
+    assert not runtime._project_view_cache
+
+
+def test_close_after_session_check_cannot_refill_last_known_cache(tmp_path, monkeypatch):
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    runtime, _, _, scope = _runtime(tmp_path)
+    facts = runtime.load_authoritative_snapshot(replace(scope, view_key="project_facts"))
+    entered, release = threading.Event(), threading.Event()
+    ready = runtime.ensure_session_ready()
+
+    def checked_session():
+        entered.set()
+        assert release.wait(3)
+        return ready
+
+    monkeypatch.setattr(runtime, "ensure_session_ready", checked_session)
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        future = executor.submit(runtime._materialize_project_facts, scope, facts, remember=False)
+        try:
+            assert entered.wait(3)
+            runtime.close()
+        finally:
+            release.set()
+        with pytest.raises(SnapshotVerificationError, match="authority changed"):
+            future.result(timeout=3)
+    assert not runtime._project_view_cache
+
+
+def test_snapshot_worker_cancel_during_preparation_publishes_nothing(tmp_path, qapp):
+    import threading
+
+    from costflow.services.cloud_view_authority import CloudAuthorityState
+    from costflow.workers.cloud_runtime_worker import CloudSnapshotWorker
+
+    runtime, _, _, scope = _runtime(tmp_path)
+    entered = threading.Event()
+    state = CloudAuthorityState()
+    signals = []
+
+    def prepare(snapshot, *, cancelled):
+        entered.set()
+        assert cancelled.wait(3)
+        return snapshot.rows
+
+    worker = CloudSnapshotWorker(state=state, runtime=runtime, scope=scope,
+                                 generation=state.begin(scope), prepare_snapshot=prepare)
+    for signal in (worker.prepared, worker.last_known, worker.loaded, worker.failed):
+        signal.connect(lambda *_: signals.append(True))
+    worker.start()
+    try:
+        assert entered.wait(3)
+        worker.cancel()
+        assert worker.wait(1000)
+        qapp.processEvents()
+        assert not signals
+    finally:
+        worker.cancel()
+        worker.wait(3000)
+
+
+def test_nonfacts_typed_read_does_not_wait_for_the_project_facts_lock(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+
+    from tests.test_cloud_runtime import _Adapter, _envelope, _manifest, _scope
+    from tests.test_cloud_view_authority import _envelope as ui_envelope
+
+    scope = _scope(project_id="project")
+    payload = ui_envelope(scope).payload
+    payload["presentation"]["authority_evidence"]["project_row_counts"] = {scope.project_id: len(payload["rows"])}
+    manifest = _manifest("1", payload, 1, scope=scope)
+    runtime = HttpCloudRuntime(_Adapter([manifest], [_envelope(manifest, payload)]),
+        cache=VerifiedSnapshotStore(tmp_path / "parallel.sqlite", protector=_Protector()))
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        with runtime._project_fact_lock(scope):
+            future = executor.submit(runtime.load_validated_view_snapshot, scope)
+            snapshot = future.result(timeout=3)
+        assert snapshot.scope == scope
+        assert snapshot.state == "ready"
+
+
 def test_offline_other_view_uses_old_facts_without_marking_them_current(tmp_path, qapp):
     runtime, adapter, cache, scope = _runtime(tmp_path)
     first = runtime.load_authoritative_snapshot(scope)

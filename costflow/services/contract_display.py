@@ -2,11 +2,14 @@
 
 from collections.abc import Mapping
 from decimal import Decimal, InvalidOperation
+from functools import partial
 
-from costflow.services.i18n import t
+from costflow.services.i18n import current_language, t_for_language
 
 
-def contract_scope_text(entries) -> str:
+def contract_scope_text(entries, *, language: str | None = None) -> str:
+    language = language or current_language()
+    t = partial(t_for_language, lang=language)
     lines = []
     for entry in entries:
         if not isinstance(entry, Mapping):
@@ -29,7 +32,9 @@ def contract_scope_text(entries) -> str:
     return "\n".join(lines)
 
 
-def attributed_contract_text(values: Mapping) -> str:
+def attributed_contract_text(values: Mapping, *, language: str | None = None) -> str:
+    language = language or current_language()
+    t = partial(t_for_language, lang=language)
     ids = values.get("contract_ids") or ()
     if not ids:
         return ""
@@ -44,7 +49,7 @@ def attributed_contract_text(values: Mapping) -> str:
     for contract_id in ids:
         entry = entries.get(str(contract_id))
         labels.append(
-            contract_scope_text([entry])
+            contract_scope_text([entry], language=language)
             if entry and (entry.get("name") or entry.get("resolved"))
             else t("contract.attribution.unavailable")
         )

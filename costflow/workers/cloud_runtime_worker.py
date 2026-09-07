@@ -14,6 +14,7 @@ class CloudSnapshotWorker(QThread):
     loaded = pyqtSignal(int, object, object)
     last_known = pyqtSignal(int, object, object)
     failed = pyqtSignal(int, object, object)
+    prepared = pyqtSignal(int, object, object, object)
 
     def __init__(
         self,
@@ -27,6 +28,7 @@ class CloudSnapshotWorker(QThread):
         expected_logical_hash: str = "",
         query_first_page: bool = False,
         expected_event_sequence: int = 0,
+        prepare_snapshot=None,
         parent=None,
     ) -> None:
         super().__init__(parent)
@@ -40,6 +42,21 @@ class CloudSnapshotWorker(QThread):
         self._query_first_page = bool(query_first_page)
         self._expected_event_sequence = int(expected_event_sequence)
         self._cancelled = threading.Event()
+        self._prepare_snapshot = prepare_snapshot
+        self._prepared_identity = None
+        self._prepared_rows = None
+
+    def _prepare(self, snapshot) -> None:
+        if not callable(self._prepare_snapshot):
+            return
+        from costflow.services.cloud_view_authority import snapshot_presentation_identity
+
+        identity = snapshot_presentation_identity(snapshot)
+        if self._prepared_identity != identity:
+            self._prepared_rows = self._prepare_snapshot(snapshot, cancelled=self._cancelled)
+            self._prepared_identity = identity
+        if not self._cancelled.is_set():
+            self.prepared.emit(self._generation, self._scope, snapshot, self._prepared_rows)
 
     def cancel(self) -> None:
         self._cancelled.set()
@@ -53,12 +70,21 @@ class CloudSnapshotWorker(QThread):
                 try:
                     from costflow.services.cloud_view_authority import validate_view_snapshot
 
-                    envelope = load_cached(self._scope)
-                    if envelope is not None and not self._cancelled.is_set():
-                        cached = validate_view_snapshot(envelope, expected_scope=self._scope)
+                    verified_reader = getattr(self._runtime, "load_validated_view_snapshot", None)
+                    if callable(verified_reader):
+                        cached = verified_reader(self._scope, last_known=True)
+                    else:
+                        envelope = load_cached(self._scope)
+                        cached = None if envelope is None else validate_view_snapshot(envelope, expected_scope=self._scope)
+                    if cached is not None and not self._cancelled.is_set():
+                        self._prepare(cached)
+                        if self._cancelled.is_set():
+                            return
                         self.last_known.emit(self._generation, self._scope, cached)
                 except Exception as exc:  # noqa: BLE001 - a rejected cache never prevents online validation
                     _mark_perf("CLOUD-CACHE-REJECTED", error=type(exc).__name__)
+        if self._cancelled.is_set():
+            return
         try:
             if self._query_first_page:
                 snapshot = self._state.load_query(
@@ -91,6 +117,14 @@ class CloudSnapshotWorker(QThread):
                 _mark_perf("CLOUD-VIEW-FAILED", error=str(exc)[:160])
             return
         if not self._cancelled.is_set():
+            try:
+                self._prepare(snapshot)
+            except Exception as exc:  # noqa: BLE001 - a failed display must not become a blank success
+                if not self._cancelled.is_set():
+                    self.failed.emit(self._generation, self._scope, exc)
+                return
+            if self._cancelled.is_set():
+                return
             # Verified publication is the business-critical path.  Offline
             # diagnostics may rotate/encrypt their spool, so the GUI signal
             # must not wait for that ancillary work.

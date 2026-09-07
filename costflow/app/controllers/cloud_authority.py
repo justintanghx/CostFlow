@@ -8,8 +8,9 @@ import hashlib
 import json
 import re
 import uuid
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from decimal import Decimal, InvalidOperation
+from functools import partial
 from typing import Any
 
 from costflow import ui_colors
@@ -31,12 +32,13 @@ from costflow.services.cloud_view_authority import (
     CloudAuthorityState,
     SnapshotValidationError,
     canonical_snapshot_content_hash,
+    snapshot_presentation_identity,
 )
 from costflow.services.error_guard import (
     log_exception,
     record_error_diagnostic,
 )
-from costflow.services.i18n import current_language, t
+from costflow.services.i18n import current_language, t, t_for_language
 from costflow.services.i18n import t as _ui_t
 from costflow.services.link_opening import normalize_authoritative_url
 from costflow.services.runtime_presentation import (
@@ -61,6 +63,51 @@ class _SharedDropdownCandidatePayload(dict[str, Any]):
     def __deepcopy__(self, memo):
         del memo
         return self
+
+
+_PREPARED_FACT_GRID_MODES = frozenset({ViewMode.COST_CODE, ViewMode.SUPPLIER,
+                                    ViewMode.FEE_CATEGORY, ViewMode.COST_SUMMARY_DETAIL})
+
+
+@dataclass(frozen=True)
+class _CloudGridContext:
+    mode: ViewMode
+    hidden_keys: frozenset[str]
+    columns: tuple
+    language: str
+    is_admin: bool
+    candidate_sources: dict
+
+    @property
+    def identity(self):
+        return (self.mode, self.hidden_keys, self.language, self.is_admin,
+                tuple((column.key, column.is_amount, column.is_percent) for column in self.columns))
+
+
+@dataclass(frozen=True)
+class _PreparedCloudGrid:
+    context: _CloudGridContext
+    snapshot_identity: tuple
+    rows: list
+    flat_layout: bool
+    metadata: dict
+
+
+def _capture_cloud_grid_context(window, mode, *, hidden_keys=None, candidate_fallback=True):
+    hidden = frozenset(getattr(window, "_v2_hidden_keys", set()) if hidden_keys is None else hidden_keys)
+    admin = getattr(window, "_v2_is_admin_user", None)
+    current = getattr(window, "_v2_cloud_snapshot", None) if candidate_fallback else None
+    fallback = (getattr(current, "payload", {}) or {}).get("candidate_sources") or {}
+    return _CloudGridContext(mode, hidden, tuple(visible_columns(mode, set(hidden))), current_language(),
+                             bool(admin()) if callable(admin) else False, copy.deepcopy(fallback))
+
+
+def _prepare_cloud_grid(context, snapshot, *, cancelled=None):
+    if snapshot.source_manifest is None:
+        return None  # Legacy views retain their existing presentation entry.
+    rows, flat, metadata = CloudAuthorityMixin._v2_cloud_grid_rows_with_metadata(
+        None, snapshot, context.mode, prepared_context=context, cancelled=cancelled)
+    return _PreparedCloudGrid(context, snapshot_presentation_identity(snapshot), rows, flat, metadata)
 
 
 def _localized_missing_requirements(requirements) -> str:
@@ -433,6 +480,8 @@ class CloudAuthorityMixin:
         self._v2_cloud_row_metadata = {}
         self._v2_cloud_derived_row_ids = set()
         self._v2_cloud_snapshot = None
+        self._v2_cloud_prepared_grid = None
+        self._v2_cloud_grid_installation = None
         self._v2_cloud_financial_display = None
         self._v2_reset_flow_paging()
         grid = getattr(self, "_v2_dyn_grid", None)
@@ -726,6 +775,8 @@ class CloudAuthorityMixin:
         self._v2_cloud_job_workers_by_scope = {}
         self._v2_cloud_job_scope_by_generation = {}
         self._v2_cloud_snapshot = None
+        self._v2_cloud_prepared_grid = None
+        self._v2_cloud_grid_installation = None
         self._v2_cloud_row_metadata = {}
         self._v2_cloud_derived_row_ids = set()
         self._v2_cloud_financial_display = None
@@ -2704,13 +2755,22 @@ class CloudAuthorityMixin:
         if hint is not None and not preserve_verified_surface:
             hint.setText(t("status.cloud.loading_snapshot"))
             hint.setStyleSheet("color: #b06000; font-weight: bold;")
+        prepare = None
+        if mode in _PREPARED_FACT_GRID_MODES:
+            context = _capture_cloud_grid_context(
+                self, mode, hidden_keys=self._v2_hidden_keys_for_mode(mode), candidate_fallback=False,
+            )
+            prepare = partial(_prepare_cloud_grid, context)
+        self._v2_cloud_prepared_grid = None
         worker = CloudSnapshotWorker(
             state=state,
             runtime=runtime,
             scope=scope,
             generation=generation,
+            prepare_snapshot=prepare,
             parent=self,
         )
+        worker.prepared.connect(self._v2_on_cloud_grid_prepared)
         worker.loaded.connect(self._v2_on_authoritative_view_loaded)
         worker.last_known.connect(self._v2_on_last_known_view_loaded)
         worker.failed.connect(self._v2_on_authoritative_view_failed)
@@ -2869,6 +2929,16 @@ class CloudAuthorityMixin:
         self._v2_cloud_snapshot_worker = None
         self._v2_cloud_loading_scope = None
 
+    def _v2_on_cloud_grid_prepared(self, generation, scope, snapshot, prepared) -> None:
+        state = self.__dict__.get("_v2_cloud_authority_state")
+        if state is None or not state.is_current(scope, generation) or prepared is None:
+            return
+        mode = getattr(self, "_v2_view_mode", None)
+        if (mode != prepared.context.mode
+                or _cloud_scope_identity(scope) != _cloud_scope_identity(self._v2_cloud_scope_for_mode(mode))):
+            return
+        self._v2_cloud_prepared_grid = (generation, prepared)
+
     def _v2_on_last_known_view_loaded(self, generation, scope, snapshot) -> None:
         state = self.__dict__.get("_v2_cloud_authority_state")
         if state is None or not state.is_current(scope, generation):
@@ -2909,6 +2979,20 @@ class CloudAuthorityMixin:
             # a queued Qt signal after navigation.  Never let that stale result
             # clear the new worker reference or repaint rows from another scope.
             return
+        pending = self.__dict__.get("_v2_cloud_prepared_grid")
+        if (pending is not None and pending[0] == generation
+                and pending[1].snapshot_identity == snapshot_presentation_identity(snapshot)):
+            context = _capture_cloud_grid_context(
+                self, mode, hidden_keys=self._v2_hidden_keys_for_mode(mode), candidate_fallback=False,
+            )
+            if pending[1].context.identity != context.identity:
+                worker = self.__dict__.get("_v2_cloud_snapshot_worker")
+                if worker is not None:
+                    worker.cancel()
+                self._v2_cloud_snapshot_worker = None
+                self._v2_request_authoritative_view(mode, preserve_verified_surface=True)
+                return
+        was_last_known = bool(self.__dict__.get("_v2_cloud_showing_last_known"))
         if not local_repaint:
             self._v2_cloud_showing_last_known = False
             self._v2_cloud_snapshot_worker = None
@@ -3082,7 +3166,20 @@ class CloudAuthorityMixin:
             else:
                 state.discard(scope, generation)
             return
-        rows, flat_layout = self._v2_cloud_grid_rows(snapshot, mode)
+        installed = self.__dict__.get("_v2_cloud_grid_installation")
+        reuse_installation = bool(
+            was_last_known and not local_repaint and mode in _PREPARED_FACT_GRID_MODES
+            and installed is not None
+            and installed["identity"] == snapshot_presentation_identity(snapshot)
+            and installed["context"] == _capture_cloud_grid_context(self, mode, candidate_fallback=False).identity
+            and installed["grid"] is self._v2_dyn_grid
+            and installed["model"] is self._v2_dyn_grid.grid_model()
+            and installed["rows"] == tuple(id(row) for row in self._v2_dyn_grid.grid_model().rows())
+        )
+        if reuse_installation:
+            rows, flat_layout = self._v2_base_grid_rows, installed["flat_layout"]
+        else:
+            rows, flat_layout = self._v2_cloud_grid_rows(snapshot, mode)
         if (
             not local_repaint
             and mode == ViewMode.PROJECT_INFO
@@ -3107,7 +3204,10 @@ class CloudAuthorityMixin:
         if callable(filter_scoped_rows):
             rows = filter_scoped_rows(rows, mode)
         try:
-            display, footer = self._v2_cloud_financial_binding(snapshot, mode, rows)
+            if reuse_installation:
+                display, footer = self._v2_cloud_financial_display, installed["footer"]
+            else:
+                display, footer = self._v2_cloud_financial_binding(snapshot, mode, rows)
         except CloudFinancialDisplayError as exc:
             state.discard(scope, generation)
             self._v2_publish_cloud_candidate_error(
@@ -3142,27 +3242,39 @@ class CloudAuthorityMixin:
                 complete=presentation_complete,
                 flat_layout=flat_layout,
             )
-        display_rows, display_flat_layout = self._v2_cloud_local_display_rows(
-            rows,
-            mode,
-            flat_layout,
-            complete=presentation_complete,
-        )
         self._v2_bind_download_scope(self._v2_dyn_grid, snapshot, complete=presentation_complete)
-        self._v2_dyn_grid.apply_authoritative_rows(
-            rows=display_rows,
-            mode=mode,
-            hidden_keys=getattr(self, "_v2_hidden_keys", set()),
-            flat_layout=display_flat_layout,
-            footer=footer,
-            frozen_count=int(
-                (
-                    getattr(self, "_v2_frozen_count_by_mode", {}) or {}
-                ).get(mode.value, 0)
-                or 0
-            ),
-            collapsed_groups=self._v2_collapsed_groups_for_mode(mode),
-        )
+        if not reuse_installation:
+            display_rows, display_flat_layout = self._v2_cloud_local_display_rows(
+                rows,
+                mode,
+                flat_layout,
+                complete=presentation_complete,
+            )
+            self._v2_dyn_grid.apply_authoritative_rows(
+                rows=display_rows,
+                mode=mode,
+                hidden_keys=getattr(self, "_v2_hidden_keys", set()),
+                flat_layout=display_flat_layout,
+                footer=footer,
+                frozen_count=int(
+                    (
+                        getattr(self, "_v2_frozen_count_by_mode", {}) or {}
+                    ).get(mode.value, 0)
+                    or 0
+                ),
+                collapsed_groups=self._v2_collapsed_groups_for_mode(mode),
+            )
+            if mode in _PREPARED_FACT_GRID_MODES and getattr(snapshot, "source_manifest", None) is not None:
+                model = self._v2_dyn_grid.grid_model()
+                self._v2_cloud_grid_installation = {
+                    "identity": snapshot_presentation_identity(snapshot),
+                    "context": _capture_cloud_grid_context(self, mode, candidate_fallback=False).identity,
+                    "grid": self._v2_dyn_grid, "model": model,
+                    "rows": tuple(id(row) for row in model.rows()),
+                    "flat_layout": flat_layout, "footer": footer,
+                }
+            else:
+                self._v2_cloud_grid_installation = None
         repaint_state = self.__dict__.pop("_v2_cloud_repaint_state", None)
         if (
             mode == ViewMode.FLOW
@@ -5316,6 +5428,8 @@ class CloudAuthorityMixin:
         if mode == ViewMode.FLOW:
             self._v2_reset_flow_paging()
         self._v2_cloud_snapshot = None
+        self._v2_cloud_prepared_grid = None
+        self._v2_cloud_grid_installation = None
         self._v2_cloud_row_metadata = {}
         self._v2_cloud_derived_row_ids = set()
         self._v2_cloud_financial_display = None
@@ -5351,10 +5465,18 @@ class CloudAuthorityMixin:
                 widget.clear_authoritative()
 
     def _v2_cloud_grid_rows(self, snapshot, mode: ViewMode) -> tuple[list[GridRow], bool]:
-        rows, flat_layout, metadata = self._v2_cloud_grid_rows_with_metadata(
-            snapshot,
-            mode,
-        )
+        pending = self.__dict__.get("_v2_cloud_prepared_grid")
+        state = self.__dict__.get("_v2_cloud_authority_state")
+        prepared = pending[1] if pending else None
+        context = (_capture_cloud_grid_context(self, mode, candidate_fallback=False)
+                   if prepared is not None else None)
+        if (prepared is not None and state is not None
+                and state.is_current(snapshot.scope, pending[0])
+                and prepared.snapshot_identity == snapshot_presentation_identity(snapshot)
+                and prepared.context.identity == context.identity):
+            rows, flat_layout, metadata = prepared.rows, prepared.flat_layout, prepared.metadata
+        else:
+            rows, flat_layout, metadata = self._v2_cloud_grid_rows_with_metadata(snapshot, mode)
         self._v2_cloud_row_metadata = metadata
         self._v2_cloud_derived_row_ids = set()
         return rows, flat_layout
@@ -5841,11 +5963,11 @@ class CloudAuthorityMixin:
         mode: ViewMode,
         *,
         hidden_keys=None,
+        prepared_context=None,
+        cancelled=None,
     ) -> tuple[list[GridRow], bool, dict[str, dict[str, Any]]]:
-        effective_hidden = (
-            getattr(self, "_v2_hidden_keys", set()) if hidden_keys is None else set(hidden_keys)
-        )
-        columns = visible_columns(mode, effective_hidden)
+        context = prepared_context or _capture_cloud_grid_context(self, mode, hidden_keys=hidden_keys)
+        columns = context.columns
         all_keys = {column.key for column in columns}
         column_by_key = {column.key: column for column in columns}
         presentation = getattr(snapshot, "presentation", {}) or {}
@@ -5859,14 +5981,7 @@ class CloudAuthorityMixin:
             else {}
         )
         if not isinstance(candidate_sources, dict) or not candidate_sources:
-            current = self.__dict__.get("_v2_cloud_snapshot")
-            current_payload = getattr(current, "payload", {}) or {}
-            current_sources = (
-                current_payload.get("candidate_sources")
-                if isinstance(current_payload, dict)
-                else {}
-            )
-            candidate_sources = current_sources if isinstance(current_sources, dict) else {}
+            candidate_sources = context.candidate_sources
         source_rows = snapshot.rows
         if mode in {ViewMode.FLOW, ViewMode.COST_CODE} and "contract_ledger" in candidate_sources:
             from costflow.services.cloud_dropdown_candidates import bind_contract_candidates
@@ -5879,9 +5994,10 @@ class CloudAuthorityMixin:
         rows: list[GridRow] = []
         flat_layout = True
         metadata: dict[str, dict[str, Any]] = {}
-        admin_check = getattr(self, "_v2_is_admin_user", None)
-        is_admin_user = bool(admin_check()) if callable(admin_check) else False
+        is_admin_user = context.is_admin
         for index, item in enumerate(source_rows):
+            if cancelled is not None and cancelled.is_set():
+                return [], True, {}
             row_key = str(item.get("row_key") or item.get("entity_id") or f"row-{index}")
             if row_key in metadata:
                 raise ValueError("validated cloud snapshot contains a duplicate row identity")
@@ -5938,6 +6054,7 @@ class CloudAuthorityMixin:
                     value,
                     field_key=str(key),
                     source_values=source_values,
+                    language=context.language,
                     is_amount=bool(
                         getattr(column_by_key.get(str(key)), "is_amount", False)
                     ),
@@ -6045,7 +6162,7 @@ class CloudAuthorityMixin:
                             row.cells["sw_cost_code"] = "" if raw_code is None else str(raw_code)
                             break
             if isinstance(contract_ids, list) and len(contract_ids) > 1:
-                row.tooltips["attributed_contract"] = t("contract.attribution.multiple").format(count=len(contract_ids))
+                row.tooltips["attributed_contract"] = t_for_language("contract.attribution.multiple", context.language).format(count=len(contract_ids))
             if cost_code_level or row.parent_row_key or row.level:
                 flat_layout = False
             rows.append(row)
@@ -7689,6 +7806,7 @@ def _display_value(
     source_values: dict[str, Any] | None = None,
     is_amount: bool = False,
     is_percent: bool = False,
+    language: str | None = None,
 ) -> str:
     from costflow.constants import (
         BUCKET_TRANSLATION_KEYS,
@@ -7698,6 +7816,8 @@ def _display_value(
     from costflow.dynamic_cost import parse_in_dynamic_override
     from costflow.text_utils import attachment_display, parse_int
 
+    language = language or current_language()
+    translate = partial(t_for_language, lang=language)
     source = source_values or {}
     if value is None:
         return "—" if field_key.startswith("csd_") else ""
@@ -7710,7 +7830,7 @@ def _display_value(
     }:
         parsed = parse_in_dynamic_override(value)
         if parsed is not None:
-            return t("common.yes" if parsed else "common.no")
+            return translate("common.yes" if parsed else "common.no")
     if field_key in {"cc_code", "cost_code"}:
         semantic = str(
             source.get("cost_code_key")
@@ -7719,23 +7839,23 @@ def _display_value(
         )
         bucket_key = BUCKET_TRANSLATION_KEYS.get(semantic)
         if bucket_key:
-            return t(bucket_key)
+            return translate(bucket_key)
     if field_key == "fee_category":
         from costflow.cost_logic import fee_category_translation_key
 
         semantic = source.get("fee_category_key", value)
-        return t(fee_category_translation_key(semantic))
+        return translate(fee_category_translation_key(semantic))
     if field_key == "fee_notes":
         count = source.get("fee_leaf_code_count")
         if count not in {None, ""}:
             try:
-                return t("fee_category.notes.leaf_count").format(count=int(count))
+                return translate("fee_category.notes.leaf_count").format(count=int(count))
             except (TypeError, ValueError):
                 pass
     if field_key == "led_award_status":
         message_key = contract_award_status_translation_key(value)
         if message_key:
-            return t(message_key)
+            return translate(message_key)
     if field_key == "period_label":
         period_key = str(source.get("period_key") or "")
         if period_key:
@@ -7744,7 +7864,7 @@ def _display_value(
             return period_label_for_language(
                 period_key,
                 str(source.get("granularity") or "half_month"),
-                current_language(),
+                language,
             )
     if field_key == "attachment":
         attachment_count = source.get("attachment_count")
@@ -7754,20 +7874,20 @@ def _display_value(
             or legacy_value.casefold().startswith("yes/")
         ):
             attachment_count = parse_int(legacy_value)
-        return attachment_display(value, attachment_count)
+        return attachment_display(value, attachment_count, language=language)
     if field_key == "split_row_type":
         level = source.get("level")
         if level is not None:
-            return t(split_row_type_key(level))
+            return translate(split_row_type_key(level))
         text_value = str(value or "")
         if text_value.startswith("split.row_type."):
-            return t(text_value)
+            return translate(text_value)
         legacy = {
             label: split_row_type_key(index)
             for index, label in enumerate(SPLIT_ROW_LEVEL_LABELS)
         }
         if text_value in legacy:
-            return t(legacy[text_value])
+            return translate(legacy[text_value])
     if field_key == "sw_cost_code":
         from costflow.services.runtime_presentation import raw_flow_cost_code
 
@@ -7779,18 +7899,18 @@ def _display_value(
             except (TypeError, ValueError):
                 flow_count = 0
             if flow_count:
-                return t("presenter.flow_count").format(count=flow_count)
+                return translate("presenter.flow_count").format(count=flow_count)
         if source.get("flow_detail_semantic") is True:
             reason = str(source.get("flow_reason") or source.get("desc_reason") or "").strip()
             details = str(source.get("flow_details") or source.get("desc_details") or "").strip()
             project = str(source.get("flow_project") or source.get("desc_project") or "").strip()
             parts = []
             if reason:
-                parts.append(t("flow_detail.reason").format(value=reason))
+                parts.append(translate("flow_detail.reason").format(value=reason))
             if details:
-                parts.append(t("flow_detail.details").format(value=details))
+                parts.append(translate("flow_detail.details").format(value=details))
             if project:
-                parts.append(t("flow_detail.project").format(value=project))
+                parts.append(translate("flow_detail.project").format(value=project))
             if parts:
                 return "\n".join(parts)
         legacy_parts = []
@@ -7804,7 +7924,7 @@ def _display_value(
             for prefix, translation_key in legacy_prefixes.items():
                 if clean_line.startswith(prefix):
                     legacy_parts.append(
-                        t(translation_key).format(value=clean_line[len(prefix) :])
+                        translate(translation_key).format(value=clean_line[len(prefix) :])
                     )
                     break
         if legacy_parts:
@@ -7812,17 +7932,17 @@ def _display_value(
     if field_key == "flow_ledger_comparison":
         from costflow.services.financial_ledger import persisted_comparison_display
 
-        return persisted_comparison_display(source.get("ledger_comparison"), language=current_language())[0]
+        return persisted_comparison_display(source.get("ledger_comparison"), language=language)[0]
     if field_key == "attributed_contract" and "contract_ids" in source:
         from costflow.services.contract_display import attributed_contract_text
 
-        return attributed_contract_text(source)
+        return attributed_contract_text(source, language=language)
     if field_key == "subject_contract_names":
         from costflow.services.contract_display import contract_scope_text
 
         entries = source.get("subject_contract_entries")
         if isinstance(entries, list):
-            return contract_scope_text(entries)
+            return contract_scope_text(entries, language=language)
     if field_key in {"project_info_area_type", "summary_area_type", "metric_area_type"}:
         area_key = {
             "building_area": "area.type.building",
@@ -7832,16 +7952,16 @@ def _display_value(
             "生活面积": "area.type.living",
         }.get(str(value or "").strip())
         if area_key:
-            return t(area_key)
+            return translate(area_key)
     if field_key == "project_info_is_sub_row":
         if isinstance(value, bool):
-            return t("project.row_type.sub") if value else ""
+            return translate("project.row_type.sub") if value else ""
         if str(value or "").strip() in {"子行", "sub", "sub_row", "yes", "true", "1"}:
-            return t("project.row_type.sub")
+            return translate("project.row_type.sub")
         return ""
     if field_key == "csd_code":
         if source.get("unclassified"):
-            return t("summary_detail.unclassified")
+            return translate("summary_detail.unclassified")
         from costflow.cost_code_display import format_cost_code_display
 
         return format_cost_code_display(value, source.get("code_description", "")).text
@@ -7873,7 +7993,7 @@ def _display_value(
     if field_key == "supplier_name":
         bucket_key = BUCKET_TRANSLATION_KEYS.get(text_value)
         if bucket_key:
-            return t(bucket_key)
+            return translate(bucket_key)
     return text_value
 
 

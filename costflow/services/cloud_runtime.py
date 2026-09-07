@@ -19,7 +19,8 @@ import time
 import uuid
 import zlib
 from collections.abc import Callable, Iterable, Iterator, Mapping
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
+from copy import deepcopy
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Any, Protocol
@@ -59,6 +60,8 @@ CLOUD_UI_VIEW_KEYS = frozenset(
 )
 CLOUD_INTERNAL_SNAPSHOT_KEYS = frozenset({"ai_cost_analysis", "project_facts"})
 PROJECT_FACT_VIEW_KEYS = frozenset({"cost_code", "fee_category", "supplier", "cost_summary_detail", "payment"})
+_PROJECT_VIEW_CACHE_MAX_ENTRIES = 4
+_PROJECT_VIEW_CACHE_MAX_BYTES = 128 * 1024 * 1024
 CLOUD_AUTHORITY_SNAPSHOT_KEYS = CLOUD_UI_VIEW_KEYS | CLOUD_INTERNAL_SNAPSHOT_KEYS
 COMPOSITE_WIDGET_VIEW_KEYS = frozenset({"payment", "project_budget", "metrics", "cost_report"})
 CLOUD_JOB_STATUSES = frozenset(
@@ -183,6 +186,14 @@ class SnapshotEnvelope:
     manifest: SnapshotManifest
     payload: Any
     source_manifest: SnapshotManifest | None = None
+
+
+@dataclass(frozen=True)
+class _CachedProjectView:
+    identity: tuple[str, ...]
+    manifest: SnapshotManifest
+    payload: bytes
+    validated_template: Any = None
 
 
 @dataclass(frozen=True)
@@ -1298,6 +1309,7 @@ class HttpCloudRuntime:
         )
         self._known_hashes: dict[str, str] = {}
         self._authority_lock = threading.RLock()
+        self._closed = False
         self._authority_epoch = 0
         self._global_authority_epoch = 0
         self._project_authority_epochs: dict[tuple[str, str, str], int] = {}
@@ -1305,6 +1317,9 @@ class HttpCloudRuntime:
         self._project_fact_load_locks: dict[tuple[str, str, str], threading.RLock] = {}
         self._scope_validation_versions: dict[str, int] = {}
         self._memory_snapshots: dict[str, SnapshotEnvelope] = {}
+        # Immutable derived bytes are separate from freshness. Last-known reads
+        # may populate these candidates without authorizing an edit or a peek.
+        self._project_view_cache: dict[str, _CachedProjectView] = {}
         self._memory_snapshot_pages: dict[
             tuple[str, str, str, str, int], SnapshotEnvelope
         ] = {}
@@ -1315,6 +1330,10 @@ class HttpCloudRuntime:
     def close(self) -> None:
         """Interrupt in-flight transport work during final application shutdown."""
 
+        with self._authority_lock:
+            self._closed = True
+            self._mark_all_scopes_invalidated()
+            self._project_view_cache.clear()
         close = getattr(self._adapter, "close", None)
         if callable(close):
             close()
@@ -1379,7 +1398,7 @@ class HttpCloudRuntime:
 
     def _require_authority_epoch(self, expected: int, scope: CloudScope) -> None:
         with self._authority_lock:
-            if self._scope_epoch(scope) != int(expected):
+            if self._closed or self._scope_epoch(scope) != int(expected):
                 raise SnapshotVerificationError(
                     "cloud authority changed while the snapshot was loading"
                 )
@@ -1392,13 +1411,21 @@ class HttpCloudRuntime:
         if callable(setter):
             def publish_boundary(ready: SessionReady) -> None:
                 self._mark_all_scopes_invalidated()
+                with self._authority_lock:
+                    self._project_view_cache.clear()
                 if callable(callback):
                     callback(ready)
 
             setter(publish_boundary)
 
     def ensure_session_ready(self) -> SessionReady:
+        with self._authority_lock:
+            if self._closed:
+                raise CloudRuntimeAuthError("cloud runtime is closed", code="session_not_active")
         ready = self._adapter.ensure_session_ready()
+        with self._authority_lock:
+            if self._closed:
+                raise CloudRuntimeAuthError("cloud runtime is closed", code="session_not_active")
         if not ready.active:
             raise CloudRuntimeAuthError(
                 "active cloud session was not established",
@@ -1417,6 +1444,12 @@ class HttpCloudRuntime:
             self._mark_scope_invalidated(scope)
         scope_key = _scope_key(scope)
         self._memory_snapshots.pop(scope_key, None)
+        with self._authority_lock:
+            for key, item in tuple(self._project_view_cache.items()):
+                cached_scope = item.manifest.scope
+                if (cached_scope.account_id, cached_scope.org_id, cached_scope.project_id) == (
+                        scope.account_id, scope.org_id, scope.project_id):
+                    self._project_view_cache.pop(key)
         self._known_hashes.pop(scope_key, None)
         self._cache.clear_scope(scope)
         if self._uses_project_facts(scope):
@@ -1443,10 +1476,7 @@ class HttpCloudRuntime:
             # Independent windows can request different views concurrently. Share
             # one project fetch; never hold the authority lock across network I/O,
             # so incoming changes can still invalidate an in-flight generation.
-            with self._authority_lock:
-                lock = self._project_fact_load_locks.setdefault(
-                    (scope.account_id, scope.org_id, scope.project_id), threading.RLock())
-            with lock:
+            with self._project_fact_lock(scope):
                 facts = self.load_authoritative_snapshot(self._project_facts_scope(scope))
                 return self._materialize_project_facts(scope, facts, remember=True)
         ready = self.ensure_session_ready()
@@ -1526,7 +1556,7 @@ class HttpCloudRuntime:
                 # sequence does not require redownloading identical facts.
                 payload = dict(current.payload)
                 if manifest.preferences:
-                    payload["preferences"] = dict(manifest.preferences)
+                    payload["preferences"] = deepcopy(manifest.preferences)
                 cached = SnapshotEnvelope(manifest=manifest, payload=payload)
                 _verify_snapshot(cached, expected=manifest)
         if scope.view_key == "flow":
@@ -1617,6 +1647,11 @@ class HttpCloudRuntime:
         return (scope.view_key in PROJECT_FACT_VIEW_KEYS and scope.project_id != "__org__"
                 and bool(getattr(self._adapter, "supports_project_facts", False)))
 
+    def _project_fact_lock(self, scope: CloudScope):
+        with self._authority_lock:
+            return self._project_fact_load_locks.setdefault(
+                (scope.account_id, scope.org_id, scope.project_id), threading.RLock())
+
     @staticmethod
     def _project_facts_scope(scope: CloudScope) -> CloudScope:
         if scope.project_ids and scope.project_ids != (scope.project_id,):
@@ -1625,11 +1660,51 @@ class HttpCloudRuntime:
 
     def _materialize_project_facts(self, scope: CloudScope, facts: SnapshotEnvelope, *, remember: bool) -> SnapshotEnvelope:
         from .project_fact_snapshot import materialize_project_view
-        from .project_facts import ReadModelUnavailable
+        from .project_facts import ASSEMBLER_VERSION, ReadModelUnavailable
 
+        key = _scope_key(replace(scope, project_ids=()))
+        try:
+            ready = self.ensure_session_ready()
+            _validate_requested_scope(scope, ready_user_id=ready.user_id,
+                                      authorized_project_ids=self._authorized_project_ids)
+            if facts.manifest.scope != self._project_facts_scope(scope):
+                raise SnapshotVerificationError("project facts authority scope mismatch")
+        except (CloudRuntimeAuthError, SnapshotVerificationError):
+            with self._authority_lock:
+                self._project_view_cache.pop(key, None)
+            raise
         version, validated = self._scope_versions(facts.manifest.scope)
         if remember and version != validated:
             raise SnapshotVerificationError("cloud authority changed before the project view was assembled")
+        preferences = (facts.payload.get("preferences") or {}).get(scope.view_key) or {}
+        preference_hash = canonical_preferences_hash(preferences)
+        if preferences and (preferences.get("view_key") != scope.view_key or
+                            preferences.get("content_hash") != preference_hash):
+            raise SnapshotVerificationError("project facts preferences failed independent verification")
+        preference_hash = canonical_preferences_hash({"view_key": scope.view_key,
+            "preferences": dict(preferences.get("preferences") or {}), "revision": int(preferences.get("revision") or 0)})
+        identity = (facts.manifest.content_hash, str(facts.manifest.revision),
+                    str(facts.payload.get("schema_version") or ""),
+                    str(facts.payload.get("assembler_version") or ""), ASSEMBLER_VERSION, preference_hash)
+        with self._authority_lock:
+            cached = self._project_view_cache.get(key)
+        if cached is not None and cached.identity == identity:
+            # Facts are mutable at the public runtime boundary. Verify them
+            # again before reusing the immutable, already validated view bytes.
+            _verify_snapshot(facts, expected=facts.manifest)
+            result = SnapshotEnvelope(
+                manifest=replace(cached.manifest, scope=scope, event_sequence=facts.manifest.event_sequence),
+                payload=json.loads(cached.payload), source_manifest=facts.manifest)
+            _validate_project_view_source(result)
+            self._require_authority_epoch(version, scope)
+            with self._authority_lock:
+                if self._project_view_cache.get(key) is cached:
+                    self._project_view_cache.pop(key)
+                    self._project_view_cache[key] = cached
+            if remember:
+                self._known_hashes[_scope_key(scope)] = result.manifest.content_hash
+                self._mark_scope_validated(scope, version)
+            return result
         try:
             payload = materialize_project_view(facts.payload, scope.view_key,
                 expected_hash=facts.manifest.content_hash, expected_org_id=scope.org_id,
@@ -1645,19 +1720,77 @@ class HttpCloudRuntime:
         result = SnapshotEnvelope(manifest=manifest, payload=payload, source_manifest=facts.manifest)
         _validate_authoritative_snapshot_payload(result, expected_scope=scope,
                                                 authorized_project_ids=self._authorized_project_ids)
+        from .cloud_view_authority import validate_view_snapshot
+
+        validated_view = validate_view_snapshot(result, expected_scope=scope)
+        # The UI validator currently only changes row_revision's representation
+        # on these normalized project grids. Prove that before saving a reusable
+        # template; a future/different normalization keeps the complete validator.
+        template = None
+        if len(validated_view.rows) == len(payload["rows"]) and all(
+            checked == {**raw, "row_revision": str(raw["row_revision"])}
+            for raw, checked in zip(payload["rows"], validated_view.rows, strict=True)
+        ):
+            template = replace(validated_view, scope=None, payload={}, rows=(),
+                               presentation={}, preferences={}, source_manifest=None)
         self._require_authority_epoch(version, scope)
+        encoded = _canonical_json(payload).encode("utf-8")
+        with self._authority_lock:
+            self._require_authority_epoch(version, scope)
+            self._project_view_cache.pop(key, None)
+            if len(encoded) <= _PROJECT_VIEW_CACHE_MAX_BYTES:
+                self._project_view_cache[key] = _CachedProjectView(identity, manifest, encoded, template)
+                while (len(self._project_view_cache) > _PROJECT_VIEW_CACHE_MAX_ENTRIES or
+                       sum(len(item.payload) for item in self._project_view_cache.values()) >
+                       _PROJECT_VIEW_CACHE_MAX_BYTES):
+                    self._project_view_cache.pop(next(iter(self._project_view_cache)))
         if remember:
-            # Only the fact generation is persisted. Limit derived in-memory
-            # results; opened windows retain their own already-painted models.
-            key = _scope_key(scope)
-            self._memory_snapshots.pop(key, None)
-            self._memory_snapshots[key] = result
-            derived = [key for key, item in self._memory_snapshots.items() if item.source_manifest is not None]
-            for discarded in derived[:-4]:
-                self._memory_snapshots.pop(discarded, None)
-            self._known_hashes[key] = manifest.content_hash
+            # Only facts are persisted. Windows own independent decoded views;
+            # retaining another mutable full view here would duplicate memory.
+            self._known_hashes[_scope_key(scope)] = manifest.content_hash
             self._mark_scope_validated(scope, version)
         return result
+
+    def load_validated_view_snapshot(self, scope: CloudScope, *, last_known: bool = False,
+                                     revalidate: bool = False):
+        """Return a UI snapshot through this runtime's private verification path.
+
+        This accepts a scope, never caller-provided bytes or a wire trust flag.
+        External envelopes still enter the complete public UI validator.
+        """
+        from .cloud_view_authority import _validate_row, validate_view_snapshot
+
+        with self._project_fact_lock(scope) if self._uses_project_facts(scope) else nullcontext():
+            if last_known:
+                envelope = self.load_last_known_snapshot(scope)
+            elif revalidate:
+                envelope = self.revalidate_authoritative_snapshot(scope)
+            else:
+                envelope = self.load_authoritative_snapshot(scope)
+            if envelope is None:
+                return None
+            version, validated = self._scope_versions(scope)
+            if not last_known and version != validated:
+                raise SnapshotVerificationError("cloud authority changed before UI validation")
+            key = _scope_key(replace(scope, project_ids=()))
+            with self._authority_lock:
+                cached = self._project_view_cache.get(key) if self._uses_project_facts(scope) else None
+            if (cached is not None and cached.validated_template is not None
+                    and envelope.source_manifest is not None
+                    and cached.manifest.content_hash == envelope.manifest.content_hash
+                    and cached.identity[:2] == (envelope.source_manifest.content_hash,
+                                               str(envelope.source_manifest.revision))
+                    and cached.identity[-1] == envelope.payload["preferences"]["content_hash"]):
+                payload = envelope.payload
+                result = replace(cached.validated_template, scope=scope, payload=payload,
+                    rows=tuple(_validate_row(row) for row in payload["rows"]),
+                    presentation=dict(payload["presentation"]),
+                    preferences=dict(payload["preferences"]["preferences"]),
+                    event_sequence=envelope.manifest.event_sequence, source_manifest=envelope.source_manifest)
+            else:
+                result = validate_view_snapshot(envelope, expected_scope=scope)
+            self._require_authority_epoch(version, scope)
+            return result
 
     def peek_verified_snapshot(self, scope: CloudScope) -> SnapshotEnvelope | None:
         """Read an already verified complete scope locally, without transport I/O.
@@ -1666,12 +1799,13 @@ class HttpCloudRuntime:
         invalidated authority returns None and never implies global absence.
         """
         if self._uses_project_facts(scope):
-            facts_scope = self._project_facts_scope(scope)
-            invalidation, validated = self._scope_versions(facts_scope)
-            facts = self._memory_snapshots.get(_scope_key(facts_scope))
-            if facts is None or invalidation != validated:
-                return None
-            return self._materialize_project_facts(scope, facts, remember=False)
+            with self._project_fact_lock(scope):
+                facts_scope = self._project_facts_scope(scope)
+                invalidation, validated = self._scope_versions(facts_scope)
+                facts = self._memory_snapshots.get(_scope_key(facts_scope))
+                if facts is None or invalidation != validated:
+                    return None
+                return self._materialize_project_facts(scope, facts, remember=False)
         invalidation, validated = self._scope_versions(scope)
         if invalidation != validated:
             return None
@@ -1701,13 +1835,27 @@ class HttpCloudRuntime:
         This never fills the writable runtime cache or validates its authority epoch.
         """
         if self._uses_project_facts(scope):
-            facts = self.load_last_known_snapshot(self._project_facts_scope(scope))
-            return None if facts is None else self._materialize_project_facts(scope, facts, remember=False)
+            with self._project_fact_lock(scope):
+                facts = self.load_last_known_snapshot(self._project_facts_scope(scope))
+                return None if facts is None else self._materialize_project_facts(scope, facts, remember=False)
         ready = self.ensure_session_ready()
         _validate_requested_scope(
             scope, ready_user_id=ready.user_id,
             authorized_project_ids=self._authorized_project_ids,
         )
+        envelope = None
+        if scope.view_key == "project_facts":
+            candidate = self._memory_snapshots.get(_scope_key(scope))
+            if candidate is not None and candidate.manifest.state in {"ready", "verified_empty"}:
+                try:
+                    _verify_snapshot(candidate, expected=candidate.manifest)
+                    _validate_project_fact_preferences(candidate.payload)
+                    # An invalidated memory generation is still only last-known;
+                    # this path deliberately does not restore its freshness epoch.
+                    return candidate
+                except SnapshotVerificationError:
+                    self.discard_candidate(scope)
+                    raise
         envelope = self._cache.load_current(scope)
         if envelope is None:
             return None
@@ -3532,6 +3680,17 @@ def _validate_requested_scope(
         raise SnapshotVerificationError("snapshot project identity is unauthorized")
 
 
+def _validate_project_fact_preferences(payload: dict[str, Any]) -> None:
+    preferences = payload.get("preferences") or {}
+    if not isinstance(preferences, dict):
+        raise SnapshotVerificationError("project facts preferences are malformed")
+    for key, pref in preferences.items():
+        if (key not in PROJECT_FACT_VIEW_KEYS or not isinstance(pref, dict) or pref.get("view_key") != key
+                or not isinstance(pref.get("preferences"), dict)
+                or pref.get("content_hash") != canonical_preferences_hash(pref)):
+            raise SnapshotVerificationError("project facts preferences failed independent verification")
+
+
 def _validate_authoritative_snapshot_payload(
     envelope: SnapshotEnvelope,
     *,
@@ -3559,14 +3718,7 @@ def _validate_authoritative_snapshot_payload(
             raise SnapshotVerificationError("project facts verification failed: " + str(exc)) from exc
         if str(payload.get("revision")) != envelope.manifest.revision or envelope.manifest.state not in {"ready", "verified_empty"}:
             raise SnapshotVerificationError("project facts manifest generation is invalid")
-        preferences = payload.get("preferences") or {}
-        if not isinstance(preferences, dict):
-            raise SnapshotVerificationError("project facts preferences are malformed")
-        for key, pref in preferences.items():
-            if (key not in PROJECT_FACT_VIEW_KEYS or not isinstance(pref, dict) or pref.get("view_key") != key
-                    or not isinstance(pref.get("preferences"), dict)
-                    or pref.get("content_hash") != canonical_preferences_hash(pref)):
-                raise SnapshotVerificationError("project facts preferences failed independent verification")
+        _validate_project_fact_preferences(payload)
         return
     _validate_project_view_source(envelope)
     if payload.get("schema_version") != CLOUD_UI_SNAPSHOT_SCHEMA:
