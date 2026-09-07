@@ -26,6 +26,19 @@ def financial_values(budget, cost, building_area, living_area):
     return values
 
 
+def summary_detail_totals(rows):
+    """Recompute filtered totals and ratios from one project's published rows."""
+    rows = list(rows)
+    areas = {(number(row.get("building_area")), number(row.get("living_area"))) for row in rows}
+    if len(areas) > 1:
+        raise ValueError("cost summary detail rows have inconsistent project areas")
+    return financial_values(
+        sum(number(row.get("csd_budget")) for row in rows),
+        sum(number(row.get("csd_cost")) for row in rows),
+        *next(iter(areas), (0, 0)),
+    )
+
+
 def build_cost_summary_detail(scope, profile):
     totals = (scope["project_financial_rows"][0].get("values") or {})
     budget_total = number(totals["summary_budget_amount"])

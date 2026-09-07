@@ -31,6 +31,11 @@ from costflow.services.i18n import t as _ui_t
 
 _DETACHED_LOGIN_WORKERS: set[object] = set()
 
+
+def pending_login_workers() -> tuple[object, ...]:
+    """Let the application's final close keep cancelled login threads alive."""
+    return tuple(_DETACHED_LOGIN_WORKERS)
+
 _LOGIN_FAILURE_KEYS = {
     "credentials_required": "login.credentials_required.message",
     "authentication_failed": "login.authentication_failed.message",
@@ -330,6 +335,7 @@ class LoginForm(QWidget):
         super().__init__(parent)
         self._client = client
         self._login_worker = None
+        self._login_busy = False
         self._submit_after_worker_finished = False
         self.session_result: dict[str, object] | None = None
         self.offline_login = False  # compatibility flag; full-cloud login never sets it
@@ -381,6 +387,15 @@ class LoginForm(QWidget):
         header.addStretch(1)
         outer.addLayout(header)
 
+        from costflow.views.login_update_panel import (
+            LoginUpdatePanel,
+            installed_application_version,
+        )
+
+        self.lbl_version = QLabel(_ui_t("login.current_version").format(version=installed_application_version()), self)
+        self.lbl_version.setObjectName("Hint")
+        outer.addWidget(self.lbl_version)
+
         self.lbl_heading = QLabel(_ui_t("ui.chrome.log_in"), self)
         self.lbl_heading.setObjectName("Heading")
         outer.addWidget(self.lbl_heading)
@@ -410,6 +425,11 @@ class LoginForm(QWidget):
         self.lbl_error.setWordWrap(True)
         self.lbl_error.setVisible(False)
         outer.addWidget(self.lbl_error)
+
+        self.update_panel = LoginUpdatePanel(getattr(self._client, "db", None), self)
+        self.update_panel.loginAvailabilityChanged.connect(self._update_login_availability)
+        outer.addWidget(self.update_panel)
+        self._update_login_availability()
 
         self._prefill_remembered()
 
@@ -511,15 +531,22 @@ class LoginForm(QWidget):
     def _set_login_busy(self, busy: bool) -> None:
         """Expose the in-flight authentication state without inventing progress."""
         active = bool(busy)
-        self.btn_login.setEnabled(not active)
+        self._login_busy = active
+        self._update_login_availability()
+        self.update_panel.setEnabled(not active)
         self.lbl_login_progress.setVisible(active)
         self.login_progress.setVisible(active)
         if active:
             self.lbl_error.setVisible(False)
         self.adjustSize()
 
+    def _update_login_availability(self, *_args) -> None:
+        self.btn_login.setEnabled(not self._login_busy and self.update_panel.login_allowed)
+
     def _on_login(self) -> None:
         if self._login_worker is not None:
+            return
+        if not self.update_panel.login_allowed:
             return
         if not self._client.is_configured:
             self._error(_ui_t("login.server_not_connected.message"))
@@ -597,6 +624,10 @@ class LoginForm(QWidget):
             return
         self._submit_after_worker_finished = False
         self._set_login_busy(False)
+        if reason_code == "client_version_unsupported":
+            self.update_panel.require_update()
+            self._error(_ui_t("login.update.server_required"))
+            return
         self._error(_login_failure_message(reason_code, diagnostics_id))
 
     def _login_worker_finished(self, worker) -> None:
@@ -619,6 +650,7 @@ class LoginForm(QWidget):
 
     def cancel_login(self) -> None:
         _cancel_login_worker(self)
+        self.update_panel.cancel()
         self._set_login_busy(False)
 
     def closeEvent(self, event) -> None:
@@ -796,6 +828,10 @@ def run_login_gate(window, *, login_parent="use_window") -> bool:
     # entry, so the user cannot discover or activate it.
     parent = window if login_parent == "use_window" else login_parent
     dlg = LoginWindow(cloud, parent=parent)
+    form = getattr(dlg, "form", None)
+    panel = getattr(form, "update_panel", None)
+    if panel is not None:
+        panel.prepare_update = window._v2_prepare_login_update
     if dlg.exec() != QDialog.DialogCode.Accepted:
         _apply_session_readonly_reason(
             window,

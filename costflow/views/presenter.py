@@ -1288,13 +1288,9 @@ def build_footer_row(
         footer.cell_bold.add(first_key)
         footer.cell_fg[first_key] = ui_colors.FOOTER_FG
     if view_mode == ViewMode.COST_SUMMARY_DETAIL:
-        from costflow.services.cost_summary_detail import financial_values, number
+        from costflow.services.cost_summary_detail import summary_detail_totals
 
-        areas = {(number(row.raw_cells.get("building_area")), number(row.raw_cells.get("living_area"))) for row in rows}
-        if len(areas) != 1:
-            raise ValueError("cost summary detail rows have inconsistent project areas")
-        values = financial_values(sum(number(row.raw_cells.get("csd_budget")) for row in rows),
-                                  sum(number(row.raw_cells.get("csd_cost")) for row in rows), *next(iter(areas)))
+        values = summary_detail_totals(row.raw_cells for row in rows)
         footer.raw_cells.update(values)
         for column in columns:
             key = column.key
@@ -1473,19 +1469,9 @@ def _populate(
     grow.raw_cells["split_row_type_key"] = split_row_type_key(sr.level)
     cells["split_basis"] = sr.split_basis
     cells["remark"] = rec.get("remark")
-    _flow_code = str(rec.get("sw_cost_code") or "").strip()
-    _flow_code_display, _flow_code_matched = _cost_code_display(
-        _flow_code,
-        descriptions_by_code=_g_cost_code_combined(),
-    )
-    cells["sw_cost_code"] = _flow_code_display
+    _flow_code = str(rec.get("sw_cost_code") or "")
+    cells["sw_cost_code"] = _flow_code
     grow.raw_cells["sw_cost_code"] = _flow_code
-    _mark_unmatched_cost_code(
-        grow,
-        "sw_cost_code",
-        _flow_code,
-        _flow_code_matched,
-    )
     # 识别Cost Code (动态成本大改造 M1): 取数叶子(L0/L3)自身识别。显示 "code␠Description"
     # (随字典改名实时跟随, 不采信历史快照说明)。D3 未识别 → 保留原流程Cost Code 文本 + 黄底提示。
     # L1 汇总行 / 遗留 L2 不识别, 仅回显原码不着色。
@@ -1725,11 +1711,11 @@ def _populate(
 
     # Per-bullet warnings ----------------------------------------------------
     if "cost_code_count_mismatch" in (sr.warning_flags or []):
-        grow.cell_backgrounds["sw_cost_code"] = COLOR_WARN
-        grow.tooltips["sw_cost_code"] = _tooltip("grid.tooltip.split.cost_code_count_mismatch")
+        grow.cell_backgrounds["recognized_cost_code"] = COLOR_WARN
+        grow.tooltips["recognized_cost_code"] = _tooltip("grid.tooltip.split.cost_code_count_mismatch")
     if "unknown_cost_code" in (sr.warning_flags or []):
-        grow.cell_backgrounds["sw_cost_code"] = ui_colors.RECOGNITION_UNMATCHED
-        grow.tooltips["sw_cost_code"] = _tooltip("grid.tooltip.split.unknown_cost_code")
+        grow.cell_backgrounds["recognized_cost_code"] = ui_colors.RECOGNITION_UNMATCHED
+        grow.tooltips["recognized_cost_code"] = _tooltip("grid.tooltip.split.unknown_cost_code")
     if "split_amount_total_mismatch" in (sr.warning_flags or []):
         grow.cell_backgrounds["split_amount"] = COLOR_WARN
         grow.tooltips["split_amount"] = _tooltip("grid.tooltip.split.total_mismatch")
@@ -2073,21 +2059,21 @@ def _build_flow_cost_code_view(
             background=LEVEL_BG.get(ent.level if ent else 3, "#ECEFF1"),
         )
         description = str(getattr(ent, "description", "") or "").strip()
-        header.cells["sw_cost_code"] = (
+        header.cells["recognized_cost_code"] = (
             _ui_t("bucket.cost_code.uncategorized")
             if code == _NO_COST_CODE_LABEL
             else f"{code} {description}"
             if description
             else code
         )
-        header.raw_cells["sw_cost_code"] = code
+        header.raw_cells["recognized_cost_code"] = code
         header.cells["flow_detail"] = description
         if code != _NO_COST_CODE_LABEL and not description:
-            header.cell_backgrounds["sw_cost_code"] = ui_colors.RECOGNITION_UNMATCHED
-            header.tooltips["sw_cost_code"] = _tooltip("grid.tooltip.cost_code.unmatched")
+            header.cell_backgrounds["recognized_cost_code"] = ui_colors.RECOGNITION_UNMATCHED
+            header.tooltips["recognized_cost_code"] = _tooltip("grid.tooltip.cost_code.unmatched")
         header.cells["flow_amount"] = _fmt_amount(_sum_unique_flow_amount(bucket))
         header.cells["split_amount"] = _fmt_amount(_sum_leaf_split_amount(bucket))
-        header.cell_bold.update({"sw_cost_code", "flow_amount", "split_amount"})
+        header.cell_bold.update({"recognized_cost_code", "flow_amount", "split_amount"})
         out.append(header)
         for rec, sr in bucket:
             out.append(

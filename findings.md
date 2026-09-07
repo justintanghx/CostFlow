@@ -1,0 +1,28 @@
+# Findings
+
+- Screenshot COST_CODE transient-load banner diagnostic: c724d2e5d3d440b19827c33ab958f753 (verify exact text from original image/log).
+- Screenshot FLOW transient-load banner diagnostic: f9e735a159544087a07fd47452bd65ad (verify exact text).
+- Both banners say the table was hidden to avoid stale data; user now explicitly requires read-only last-known cache instead.
+- Screenshot final dialog: `CostFlow is already running. Please use the existing window.` after close during loading.
+- CONTEXT.md defines cost code as numeric code + English description and raw source fields as distinct from recognition fields.
+- Historical schema-stale, TLS failures and runtime-presentation ordering were separate failures; never conflate them without current evidence.
+
+
+## Confirmed on 2026-09-07 during this repair
+
+- Actual production original rows: approximately 34,021 source transactions / 49,302 projected split leaves. Database total 4,501,582,639 bytes; largest allocated relations: analysis rows 2,846,081,024 bytes (~1,994,045 estimated live rows), runtime snapshots 1,036,615,680 bytes (4,380 rows), source_transactions 125,648,896 bytes, flow leaves 101,638,144 bytes. This is derived-data amplification, not a justification to delete source data.
+- Snapshot per-column physical stored lengths total roughly 229 MB JSONB plus 129.5 MB gzip, excluding table/TOAST/index overhead and allocated reusable space. Relation file size is not equal to current live payload size. Full database compaction is a separate operational action; none performed.
+- S0043 (16970 Cypress) two retained payment generations include 22,848 weekly, 10,584 half-monthly, 5,376 monthly and 1,848 quarterly rows. Local actual _load_payment_rows reproduction expands 168 real events across 84 codes into 30,996 rows across four period variants. Actual Qt payment widget and export consume payment_widget.v1, which already preserves the complete time axis independently of these redundant flat zero combinations. Keep real zero-source entries and refund net-zero entries.
+- Production current S0043 analysis head revision 38 reports generated_at 10:31:33 UTC. Current read_project_runtime pending predicate returns no matching jobs; all 2,219 historical terminal jobs are covered by current snapshots. Do not claim historical dead jobs currently block it. Speed job timestamps span 10:03 creation / 10:04 start / 10:31 finish, but PostgreSQL now() transaction timestamps are not a verified wall-clock completion duration.
+- Client real log independently records temporary TLS EOF / handshake timeout through httpcore HTTP proxy for session heartbeat. A recent CloudRuntimeError says project changes are awaiting publication. Treat these as separate transport and publication paths.
+- Original refresh path clears the complete displayed snapshot before attempting online read. Real MainWindow/Qt test reproduced blank after timeout. Keeping complete same-scope memory snapshot passes; fresh-process disk-cache preload is now implemented as read-only and cannot grant runtime freshness authority.
+- New read-only tests also exposed the scoped-dialog write exception: a stale main grid could dispatch mutations with refresh_scoped_dialog context. Last-known display now fences that path too.
+- Actual 16970 current budget source remains intact: 215 recognized code buckets; quantity/unit price/detail metadata was dropped in projection. Private source replay recovers 215 headers, 60 quantity values, 57 unit prices, and 215 detail payloads. Cloud budget context-menu prefix also excluded scope: headers; repaired.
+- Contract dropdown had no contract candidate source, display preserved opaque IDs, and mutation checked only contract header project. Candidate source and readable display now use applicable contract child scope; exact split-row persistence remains independent and tested against real local PostgreSQL.
+- Summary detail footer skipped shared rate/area totals; raw flow code paths incorrectly applied recognized-code formatting/style. Actual grid, export, and Qt Download click regressions identified and verified these paths.
+- Login updater ran after authentication, leaving unsupported old clients trapped. Future login entry now checks versions before auth and exposes the existing verified updater. Existing shipped 2.2.8 requires the official signed Full Setup; a new source fix cannot retrofit its binary. Private GitHub release pages are not a regular-user fallback.
+- Detached child close showed session-ended state while waiting its own thread (owner session intact). Root close registry missed actual supplier preview QThread. Lifecycle fixes preserve thread ownership and were verified in an isolated real Qt process with mutex release/reacquisition; user live process was untouched.
+
+- Additional production read-only measurement: sum(pg_column_size(included_terminal_jobs)) across 4,380 runtime snapshots = 349,909,440 bytes. This repeated terminal-job coverage metadata is separate from business payloads and is not yet normalized by this candidate.
+- User proposed and discussed client display computation with future Web support. Proposal recorded separately; it does not authorize claiming or silently implementing a complete architecture migration during this bug repair. Current global publication/input-generation retry coupling remains a future design item, and no production timing recovery is claimed.
+- Proxy root reproduced with a local TLS service and failing HTTPS CONNECT proxy in actual login/heartbeat/SDK/admin transports. Direct controls succeeded; explicit first-party direct policy passed the focused cases. TLS verification remains enabled and machine settings untouched.

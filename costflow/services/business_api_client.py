@@ -46,7 +46,7 @@ def _plain_http_opener() -> urllib.request.OpenerDirector:
     """Build an HTTP-only opener without touching the platform TLS store."""
     opener = urllib.request.OpenerDirector()
     for handler in (
-        urllib.request.ProxyHandler(),
+        urllib.request.ProxyHandler({}),
         urllib.request.UnknownHandler(),
         urllib.request.HTTPHandler(),
         _LazyHTTPSHandler(),
@@ -109,6 +109,9 @@ class BusinessApiAuthError(BusinessApiError):
 
 class BusinessApiClientVersionError(BusinessApiError):
     """Raised when the desktop client is older than the API minimum version."""
+
+    def __init__(self, message: str, *, diagnostics_id: str = "") -> None:
+        super().__init__(message, code="client_version_unsupported", diagnostics_id=diagnostics_id)
 
 
 def load_business_api_url(db) -> str:
@@ -856,7 +859,11 @@ class BusinessApiClient:
         if url.lower().startswith("http://"):
             opener = _plain_http_opener()
         else:
-            handlers = [urllib.request.HTTPSHandler(context=context)] if context is not None else []
+            # First-party login/mutations use the same direct network policy as
+            # the runtime reader and session heartbeat. Preserve TLS validation.
+            handlers = [urllib.request.ProxyHandler({})]
+            if context is not None:
+                handlers.append(urllib.request.HTTPSHandler(context=context))
             opener = urllib.request.build_opener(*handlers)
         response_lock = Lock()
         response_holder: list[Any] = []
@@ -914,7 +921,10 @@ class BusinessApiClient:
                 diagnostics_id=_error_diagnostics_id(text),
             )
         if status == 426:
-            raise BusinessApiClientVersionError(detail or "desktop client version is unsupported")
+            raise BusinessApiClientVersionError(
+                detail or "desktop client version is unsupported",
+                diagnostics_id=_error_diagnostics_id(text),
+            )
         if status == 503:
             raise BusinessApiUnavailable(
                 detail or "business api read model is unavailable",

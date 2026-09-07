@@ -57,7 +57,7 @@ class CloudFinancialDisplay:
     project_count: int
     project_metrics: dict[str, float]
     footer_cells: dict[str, str]
-    footer_raw_cells: dict[str, float]
+    footer_raw_cells: dict[str, float | None]
     visible_detail_count: int
     detail_amount_key: str
     detail_amount_total: float
@@ -217,6 +217,23 @@ def build_cloud_financial_display(
                 totals[footer_key] = _decimal(metrics[metric_key])
     footer_cells = {key: _format_amount(value) for key, value in totals.items()}
     footer_raw = {key: _float(value) for key, value in totals.items()}
+    if view_key == "cost_summary_detail":
+        from costflow.services.cost_summary_detail import summary_detail_totals
+
+        detail_totals = summary_detail_totals(
+            getattr(row, "raw_cells", {}) or {} for row in rows
+            if _row_identity(row) != "__totals__" and not _row_is_deleted(row)
+        )
+        for column in columns:
+            key = str(getattr(column, "key", ""))
+            if key not in detail_totals:
+                continue
+            value = detail_totals[key]
+            footer_raw[key] = value
+            footer_cells[key] = (
+                "—" if value is None else f"{value * 100:.2f}%"
+                if key == "csd_rate" else _format_amount(_decimal(value))
+            )
     primary_key = _PRIMARY_DETAIL_AMOUNT.get(str(view_key or ""), "")
     if primary_key not in totals:
         primary_key = next(iter(totals), "")

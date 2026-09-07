@@ -1,0 +1,370 @@
+"""Contract attribution crosses the cloud snapshot and Qt editor boundary."""
+
+import asyncio
+from types import SimpleNamespace
+
+import pytest
+from PyQt6.QtCore import Qt
+from PyQt6.QtWidgets import QStyleOptionViewItem
+
+from business_api.analysis_projections import read_analysis_projection
+from business_api.runtime_snapshot_builder import _runtime_dropdown_candidate_source
+from business_api.runtime_snapshots import normalize_runtime_snapshot
+from costflow.app.controllers.cloud_authority import CloudAuthorityMixin
+from costflow.views.grid import Grid
+from costflow.views.grid_columns import ViewMode
+from tests.test_analysis_projection_read_model import _AnalysisRunner
+
+
+class ContractProvider:
+    def contract_ledger(self, *, project_ids, limit, cursor=""):
+        assert project_ids == ()
+        return {
+            "contracts": [
+                {
+                    "id": "contract-a",
+                    "project_id": "project-a",
+                    "contract_name": "Plumbing",
+                    "vendor_name": "Plumber",
+                    "contract_amount": 1000,
+                },
+                {
+                    "id": "contract-b",
+                    "project_id": "project-b",
+                    "contract_name": "Electrical",
+                    "vendor_name": "Electrician",
+                    "contract_amount": 2000,
+                },
+            ],
+            "lines": [
+                {
+                    "id": "line-a",
+                    "contract_id": "contract-a",
+                    "project_id": "project-a",
+                    "scope_cost_code": "22-11-0000",
+                    "split_amount": 1000,
+                },
+                {
+                    "id": "line-b",
+                    "contract_id": "contract-b",
+                    "project_id": "project-b",
+                    "scope_cost_code": "26-01-0010",
+                    "split_amount": 2000,
+                },
+            ],
+            "has_more": False,
+            "source_complete": True,
+            "projection_revision": "7",
+        }
+
+
+def test_contract_ledger_is_cloud_dropdown_authority():
+    source = asyncio.run(_runtime_dropdown_candidate_source(ContractProvider(), "contract_ledger"))
+    assert source["state"] == "ready"
+    assert {item["value"] for item in source["options"]} == {"contract-a", "contract-b"}
+    assert "Plumbing" in source["options"][0]["label"]
+
+
+@pytest.mark.parametrize(
+    "selected_code,expected", [("01-00-0010", ["contract-child"]), ("01-00-0020", [])]
+)
+def test_contract_choice_matches_project_child_code_and_qt_submit(qapp, selected_code, expected):
+    from business_api.contract_candidates import contract_candidate_catalog
+
+    runner = _AnalysisRunner()
+    runner.flow_rows[0]["recognized_cost_code"] = selected_code
+    native = read_analysis_projection(
+        runner,
+        org_id="local",
+        view_key="cost_code",
+        project_ids=("project-1",),
+        limit=250,
+        cursor="",
+    )
+    catalog = contract_candidate_catalog(
+        {
+            "source_complete": True,
+            "projection_revision": "7",
+            "contracts": [
+                {
+                    "id": "contract-child",
+                    "project_id": "other-project",
+                    "contract_name": "Framing labor",
+                    "contract_amount": 1000,
+                },
+                {
+                    "id": "foreign",
+                    "project_id": "project-2",
+                    "contract_name": "Foreign",
+                    "contract_amount": 2000,
+                },
+            ],
+            "lines": [
+                {
+                    "id": "a",
+                    "contract_id": "contract-child",
+                    "project_id": "project-1",
+                    "scope_cost_code": "01-00-0010",
+                },
+                {
+                    "id": "b",
+                    "contract_id": "foreign",
+                    "project_id": "project-2",
+                    "scope_cost_code": "01-00-0010",
+                },
+            ],
+        }
+    )
+    runtime = normalize_runtime_snapshot(
+        "cost_code", native, candidate_sources={"contract_ledger": catalog}
+    )
+    snapshot = SimpleNamespace(
+        rows=tuple(runtime["rows"]),
+        presentation=runtime["presentation"],
+        revision="7",
+        payload=runtime,
+    )
+    host = SimpleNamespace(_v2_hidden_keys=set(), _v2_is_admin_user=lambda: True)
+    rows, _, metadata = CloudAuthorityMixin._v2_cloud_grid_rows_with_metadata(
+        host, snapshot, ViewMode.COST_CODE
+    )
+    row = next(row for row in rows if row.source_row_id == "leaf-labor-1")
+    source = row.raw_cells["__cloud_dropdown_sources"]["attributed_contract"]
+    assert [option["value"] for option in source["options"]] == expected
+    assert (
+        metadata[row.row_id]["field_mutations"]["attributed_contract"]["payload"]["row_id"]
+        == "leaf-labor-1"
+    )
+    grid = Grid(dropdown_provider=lambda *_: [])
+    grid.apply_state(rows=[row], mode=ViewMode.COST_CODE)
+    try:
+        model = grid.grid_model()
+        index = model.index(
+            0,
+            next(
+                i for i, column in enumerate(model.columns()) if column.key == "attributed_contract"
+            ),
+        )
+        editor = grid.itemDelegate().createEditor(grid, QStyleOptionViewItem(), index)
+        if expected:
+            labels = [editor._list.item(i).text() for i in range(editor._list.count())]
+            assert len(labels) == 1 and "Framing labor" in labels[0]
+            emitted = []
+            grid.cellEdited.connect(lambda *args: emitted.append(args))
+            editor.set_value(labels[0])
+            grid.itemDelegate().setModelData(editor, model, index)
+            assert emitted[-1][-1] == "contract-child"
+            assert model.data(index, Qt.ItemDataRole.DisplayRole) == labels[0]
+        else:
+            assert source["state"] == "ready_empty"
+    finally:
+        grid.deleteLater()
+        qapp.processEvents()
+
+
+def test_parent_contract_scope_accepts_only_its_project_descendants():
+    from business_api.contract_candidates import applicable_contract
+
+    entry = {
+        "project_id": "other-project",
+        "lines": [
+            {"project_id": "project-a", "scope_cost_code": "22-00-0000"},
+            {"project_id": "project-b", "scope_cost_code": "26-01-0000"},
+        ],
+    }
+    assert applicable_contract(entry, "project-a", "22-11-0010")
+    assert not applicable_contract(entry, "project-a", "26-01-0010")
+    assert not applicable_contract(entry, "project-b", "22-11-0010")
+
+
+def test_readable_attribution_does_not_change_flow_identity_hash():
+    from costflow.services.cloud_runtime import canonical_flow_content_hash
+    from costflow.services.runtime_presentation import normalize_runtime_presentation_row
+
+    values = {
+        "row_id": "leaf-a",
+        "record_id": 1,
+        "project_id": "project-a",
+        "level": 0,
+        "contract_ids": ["internal-contract-id"],
+        "attributed_contract": "internal-contract-id",
+        "attributed_contract_entries": [
+            {"id": "internal-contract-id", "name": "Plumbing", "total_amount": 1000}
+        ],
+    }
+    before = canonical_flow_content_hash([values])
+    presentation, normalized = normalize_runtime_presentation_row(
+        "flow", row_key="leaf-a", raw=values, values=values
+    )
+    assert "Plumbing" in normalized["attributed_contract"]
+    assert "internal-contract-id" not in normalized["attributed_contract"]
+    assert canonical_flow_content_hash([{**presentation, "values": normalized}]) == before
+
+
+@pytest.mark.parametrize("next_project,next_code,expected_contract", [
+    ("project-a", "22-11-0010", "contract-a"), ("project-a", "26-01-0010", "contract-b"),
+    ("project-b", "26-01-0010", "contract-b"),
+])
+def test_continuation_inherits_candidates_for_existing_and_new_code_scope(tmp_path, next_project, next_code, expected_contract):
+    """Continuation carries no catalogs; its actual Qt row must inherit page one."""
+    from business_api.contract_candidates import contract_candidate_catalog
+    from costflow.services import cloud_runtime as cache
+
+    catalog_payload = ContractProvider().contract_ledger(project_ids=(), limit=1000)
+    catalog_payload["contracts"][1]["project_id"] = next_project
+    catalog_payload["lines"][1]["project_id"] = next_project
+    sources = {"contract_ledger": contract_candidate_catalog(catalog_payload)}
+    for name in ("project_info", "cost_code_dict", "vendor_master"):
+        sources[name] = {"state": "ready", "revision": "r1", "message_key": "",
+                         "options": [{"label": "Valid choice", "value": "valid"}]}
+
+    def page(project, code, *, candidate_sources, position):
+        native = {"source_complete": True, "details": [{
+            "row_id": "leaf-" + position, "record_id": 1 if position == "first" else 2, "level": 0,
+            "project_id": project, "recognized_project_id": project,
+            "recognized_cost_code": code, "cost_code": code,
+            "contract_ids": ["contract-a" if code == "22-11-0010" else "contract-b"],
+        }]}
+        payload = normalize_runtime_snapshot("flow", native, candidate_sources=candidate_sources)
+        return SimpleNamespace(rows=tuple(payload["rows"]), presentation=payload["presentation"],
+                               revision="r1", payload=payload)
+
+    first = page("project-a", "22-11-0010", candidate_sources=sources, position="first")
+    continuation = page(next_project, next_code, candidate_sources=None, position="second")
+    before = cache.canonical_snapshot_content_hash(continuation.payload)
+    flow_hash = cache.canonical_flow_content_hash(continuation.rows)
+    host = SimpleNamespace(_v2_hidden_keys=set(), _v2_is_admin_user=lambda: True,
+                           _v2_cloud_snapshot=first)
+    rows, _, _ = CloudAuthorityMixin._v2_cloud_grid_rows_with_metadata(host, continuation, ViewMode.FLOW)
+    candidates = rows[0].raw_cells["__cloud_dropdown_sources"]
+    assert candidates["recognized_project_name"]["state"] == "ready"
+    assert candidates["recognized_vendor_name"]["state"] == "ready"
+    assert candidates["recognized_cost_code"]["state"] == "ready"
+    assert candidates["attributed_contract"]["state"] == "ready"
+    assert [item["value"] for item in candidates["attributed_contract"]["options"]] == [expected_contract]
+    expected_label = "Plumbing" if expected_contract == "contract-a" else "Electrical"
+    assert expected_label in rows[0].cells["attributed_contract"]
+    assert cache.canonical_snapshot_content_hash(continuation.payload) == before
+    assert cache.canonical_flow_content_hash([rows[0].raw_cells]) == flow_hash
+    # Execute the retained store's verified cursor-chain assembly, including hash closure.
+    store = cache.VerifiedSnapshotStore(tmp_path / "pages.sqlite", protector=SimpleNamespace(
+        protect=lambda value: value, unprotect=lambda value: value))
+    full_hash = cache.canonical_flow_content_hash(first.rows + continuation.rows)
+    manifests = []
+    for source, cursor, next_cursor in ((first, "", "page-2"), (continuation, "page-2", "")):
+        payload = {**source.payload, "total_count": 2, "paging": {
+            "cursor": cursor, "next_cursor": next_cursor, "has_more": bool(next_cursor),
+            "page_count": 1, "total_count": 2, "logical_hash": "logical-r1", "full_content_hash": full_hash}}
+        manifest = cache.SnapshotManifest(
+            cache.CloudScope("account", "org", "__org__", "flow"), "r1",
+            cache.canonical_snapshot_content_hash(payload), 1, total_count=2,
+            full_content_hash=full_hash, logical_hash="logical-r1", next_cursor=next_cursor,
+            authoritative_footer={"row_count": 2}, state=payload["state"],
+            presentation_contract_version=payload["presentation_contract_version"],
+            missing_requirements=tuple(payload["missing_requirements"]))
+        store.activate_page(cache.SnapshotEnvelope(manifest, payload))
+        manifests.append(manifest)
+    assembled = store.load_complete_flow(manifests[0])
+    assert assembled is not None and cache.canonical_flow_content_hash(assembled.payload["rows"]) == full_hash
+    complete = SimpleNamespace(rows=tuple(assembled.payload["rows"]), presentation=first.presentation,
+                               revision="r1", payload=assembled.payload)
+    full_rows, _, _ = CloudAuthorityMixin._v2_cloud_grid_rows_with_metadata(host, complete, ViewMode.FLOW)
+    assert [item["value"] for item in full_rows[-1].raw_cells["__cloud_dropdown_sources"]["attributed_contract"]["options"]] == [expected_contract]
+
+
+def test_contract_catalog_is_restricted_to_scope_but_keeps_authorized_split_line():
+    class Provider(ContractProvider):
+        def contract_ledger(self, *, project_ids, limit, cursor=""):
+            assert project_ids == ("project-a",)
+            payload = super().contract_ledger(project_ids=(), limit=limit, cursor=cursor)
+            payload["contracts"][0]["project_id"] = "header-project"
+            payload["contracts"].append({"id": "contract-c", "project_id": "project-a",
+                                         "project_ids": ["project-a", "private-project"],
+                                         "contract_name": "Only foreign split lines"})
+            payload["lines"].append({"id": "private-line", "contract_id": "contract-a",
+                                      "project_id": "private-project", "scope_cost_code": "99-00-0000"})
+            return payload
+
+    source = asyncio.run(_runtime_dropdown_candidate_source(Provider(), "contract_ledger", project_ids=("project-a",)))
+    assert [entry["id"] for entry in source["entries"]] == ["contract-a"]
+    assert source["entries"][0]["lines"] == [{"project_id": "project-a", "scope_cost_code": "22-11-0000"}]
+    assert "private-project" not in str(source) and "contract-b" not in str(source) and "contract-c" not in str(source)
+    empty = asyncio.run(_runtime_dropdown_candidate_source(Provider(), "contract_ledger", project_ids=()))
+    assert empty["state"] == "ready_empty" and not empty["entries"]
+
+
+def test_explicit_unavailable_first_page_catalog_never_borrows_old_candidates():
+    from costflow.services.cloud_dropdown_candidates import (
+        bind_contract_candidates,
+        unavailable_source_payload,
+    )
+
+    sources = {"contract_ledger": unavailable_source_payload("contract_ledger")}
+    rows = bind_contract_candidates([{"values": {"project_id": "project-a", "recognized_cost_code": "22-11-0010"}}], sources)
+    assert sources[rows[0]["values"]["_contract_options_source"]]["state"] == "unavailable"
+
+
+def test_cloud_budget_context_action_opens_transported_detail(qapp, monkeypatch):
+    from PyQt6.QtWidgets import QWidget
+
+    from costflow.app.controllers.grid_interaction import GridInteractionMixin
+    from costflow.app.main_window import MainWindow
+    from costflow.views.budget_detail_dialog import BudgetDetailDialog
+    from costflow.views.grid_columns import GridRow
+
+    host = QWidget()
+    grid = Grid()
+    row = GridRow(
+        row_id="scope:01-11-0010",
+        record_id=-1,
+        level=0,
+        is_group=True,
+        cells={"cc_code": "01-11-0010 Labor"},
+        raw_cells={
+            "cc_code": "01-11-0010",
+            "__budget_detail": [
+                {
+                    "item": "Budget item",
+                    "quantity": 4,
+                    "unit": "SF",
+                    "unit_price": 25,
+                    "budget": 100,
+                }
+            ],
+        },
+    )
+    grid.apply_state(rows=[row], mode=ViewMode.COST_CODE)
+    host._v2_cloud_authority_active = lambda: True
+    host._v2_view_mode = ViewMode.COST_CODE
+    host._v2_grid_row_values_for_context = lambda *_args, **_kwargs: row.raw_cells
+    host._v2_show_budget_detail_for_code = lambda selected_grid, row_id: (
+        MainWindow._v2_show_budget_detail_for_code(host, selected_grid, row_id)
+    )
+    opened = []
+    monkeypatch.setattr(
+        BudgetDetailDialog,
+        "exec",
+        lambda dialog: opened.append(
+            [
+                [dialog._table.item(r, c).text() for c in range(dialog._table.columnCount())]
+                for r in range(dialog._table.rowCount())
+            ]
+        ),
+    )
+    try:
+        sections = GridInteractionMixin._v2_build_grid_context_extra_sections(
+            host, row.row_id, "bg_qty", grid=grid
+        )
+        action = next(
+            action
+            for section in sections
+            for action in section.actions
+            if len(action) > 3 and action[3] == "budget.view_detail"
+        )
+        action[1]()
+        assert len(opened) == 1 and len(opened[0]) == 1
+        assert "Budget item" in opened[0][0] and "25.00" in opened[0][0]
+    finally:
+        grid.deleteLater()
+        host.deleteLater()
+        qapp.processEvents()

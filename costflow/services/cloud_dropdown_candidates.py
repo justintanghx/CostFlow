@@ -7,15 +7,20 @@ descriptors refer to it by source key, avoiding an O(rows * candidates) payload.
 
 from __future__ import annotations
 
+import json
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from hashlib import sha256
 from typing import Any
 
 from costflow.cost_code_display import format_cost_code_display
+from costflow.cost_rollup import code_ancestors
+from costflow.services.cost_code_utils import normalise_cost_code
 
 PROJECT_SOURCE = "project_info"
 VENDOR_SOURCE = "vendor_master"
 COST_CODE_SOURCE = "cost_code_dict"
+CONTRACT_SOURCE = "contract_ledger"
 
 READY = "ready"
 READY_EMPTY = "ready_empty"
@@ -23,6 +28,7 @@ UNAVAILABLE = "unavailable"
 SOURCE_STATES = frozenset({READY, READY_EMPTY, UNAVAILABLE})
 
 FIELD_SOURCE_KEYS = {
+    "attributed_contract": CONTRACT_SOURCE,
     "recognized_project_name": PROJECT_SOURCE,
     "recognized_vendor_name": VENDOR_SOURCE,
     "recognized_cost_code": COST_CODE_SOURCE,
@@ -37,9 +43,9 @@ FIELD_SOURCE_KEYS = {
 }
 
 VIEW_SOURCE_KEYS = {
-    "flow": (PROJECT_SOURCE, VENDOR_SOURCE, COST_CODE_SOURCE),
-    "flow_projection": (PROJECT_SOURCE, VENDOR_SOURCE, COST_CODE_SOURCE),
-    "cost_code": (PROJECT_SOURCE, VENDOR_SOURCE, COST_CODE_SOURCE),
+    "flow": (PROJECT_SOURCE, VENDOR_SOURCE, COST_CODE_SOURCE, CONTRACT_SOURCE),
+    "flow_projection": (PROJECT_SOURCE, VENDOR_SOURCE, COST_CODE_SOURCE, CONTRACT_SOURCE),
+    "cost_code": (PROJECT_SOURCE, VENDOR_SOURCE, COST_CODE_SOURCE, CONTRACT_SOURCE),
     "contract_ledger": (PROJECT_SOURCE, VENDOR_SOURCE, COST_CODE_SOURCE),
     "off_process_cost": (PROJECT_SOURCE, VENDOR_SOURCE, COST_CODE_SOURCE),
 }
@@ -298,3 +304,86 @@ __all__ = [
     "source_keys_for_view",
     "unavailable_source_payload",
 ]
+
+
+def _contract_cost_code(value):
+    return normalise_cost_code(str(value or "").split()[0]) if str(value or "").split() else ""
+
+
+def applicable_contract(entry, project_id, cost_code):
+    """Contract split lines, when present, define project and child-code scope."""
+    if not project_id:
+        return False
+    lines = entry.get("lines") or ()
+    if not lines:
+        return entry.get("project_id") == project_id
+    cost_code = _contract_cost_code(cost_code)
+    ancestors = {*code_ancestors(cost_code), cost_code} if cost_code else set()
+    return any(
+        line.get("project_id") == project_id
+        and (
+            not _contract_cost_code(line.get("scope_cost_code"))
+            or _contract_cost_code(line.get("scope_cost_code")) in ancestors
+        )
+        for line in lines
+    )
+
+
+def bind_contract_candidates(rows, sources):
+    """Store one typed list per project/code scope, reused by every split row."""
+    catalog = sources.get("contract_ledger") or unavailable_source_payload("contract_ledger")
+    entries = {entry["id"]: entry for entry in catalog.get("entries") or ()}
+    entries_by_project = {}
+    for entry in entries.values():
+        projects = {line.get("project_id") for line in entry.get("lines") or ()} or {
+            entry.get("project_id")
+        }
+        for project_id in projects:
+            entries_by_project.setdefault(project_id, []).append(entry)
+    result = []
+    for raw in rows:
+        row = dict(raw)
+        values = dict(row.get("values") or row)
+        project_id = str(values.get("recognized_project_id") or values.get("project_id") or "")
+        code = _contract_cost_code(
+            values.get("recognized_cost_code_key")
+            or values.get("_source_recognized_cost_code")
+            or values.get("recognized_cost_code")
+            or values.get("scope_cost_code")
+        )
+        key = "contract_ledger:" + sha256(json.dumps([project_id, code]).encode()).hexdigest()[:20]
+        if CONTRACT_SOURCE in sources and key not in sources:
+            if catalog.get("state") not in {"ready", "ready_empty"}:
+                sources[key] = unavailable_source_payload("contract_ledger")
+            else:
+                choices = [
+                    entry
+                    for entry in entries_by_project.get(project_id, ())
+                    if applicable_contract(entry, project_id, code)
+                ]
+                sources[key] = {
+                    "state": "ready" if choices else "ready_empty",
+                    "revision": catalog.get("revision", ""),
+                    "message_key": "",
+                    "options": [
+                        {"label": entry["label"], "value": entry["id"]} for entry in choices
+                    ],
+                }
+        values["_contract_options_source"] = key
+        # Rehydrate legacy snapshot IDs from the same current contract authority.
+        ids = values.get("contract_ids")
+        if isinstance(ids, list) and entries:
+            values["attributed_contract_entries"] = [
+                {
+                    key: value
+                    for key, value in entries.get(
+                        str(cid), {"id": str(cid), "resolved": False}
+                    ).items()
+                    if key
+                    in {"id", "resolved", "name", "vendor", "total_amount", "contract_method"}
+                }
+                for cid in ids
+            ]
+        row["values"] = values
+        result.append(row)
+    return result

@@ -1047,6 +1047,7 @@ def normalize_runtime_presentation_row(
         # columns and do not change the released display wire.
         for field in (
             "sw_cost_code",
+            "attributed_contract",
             "recognized_cost_code",
             "payee",
             "recognized_vendor_name",
@@ -1217,6 +1218,12 @@ def _runtime_style_defaults(
     foregrounds = dict(cell_fg)
     bold = list(cell_bold)
     tips = dict(tooltips)
+    if view_key in {"flow", "cost_code"}:
+        # Older published snapshots may carry recognition styles on the source
+        # field. Source text has no matching state; review belongs to the leaf's
+        # recognized code, even while showing a previously cached snapshot.
+        backgrounds.pop("sw_cost_code", None)
+        tips.pop("sw_cost_code", None)
 
     def value(*keys: str) -> Any:
         for key in keys:
@@ -1262,17 +1269,6 @@ def _runtime_style_defaults(
             )
             recognized_description = _text(value("recognized_cost_code_description"))
             source_cost_code = _text(value("flow_cost_code", "cost_code", "sw_cost_code"))
-            source_description = _text(value("flow_cost_code_description"))
-            source_match_state = value("flow_cost_code_all_matched")
-            source_has_unmatched_token = source_match_state is False or str(
-                source_match_state or ""
-            ).strip().casefold() in {"false", "0", "no"}
-            if source_cost_code and (
-                cost_code_unmatched(source_cost_code, source_description)
-                or source_has_unmatched_token
-            ):
-                backgrounds.setdefault("sw_cost_code", ui_colors.RECOGNITION_UNMATCHED)
-                tip("sw_cost_code", "grid.tooltip.cost_code.unmatched")
             if (
                 cost_state in {"ambiguous", "unmatched"}
                 or not recognized_cost_code
@@ -1280,7 +1276,7 @@ def _runtime_style_defaults(
                     recognized_cost_code,
                     recognized_description,
                 )
-            ) and source_cost_code:
+            ) and (source_cost_code or recognized_cost_code):
                 backgrounds.setdefault("recognized_cost_code", ui_colors.RECOGNITION_UNMATCHED)
                 tip("recognized_cost_code", "grid.tooltip.cost_code.unmatched")
             elif cost_state == "user":
@@ -1306,7 +1302,7 @@ def _runtime_style_defaults(
             flag in warning_flags
             for flag in ("cost_code_count_mismatch", "unknown_cost_code")
         ):
-            backgrounds["sw_cost_code"] = ui_colors.WARN
+            backgrounds["recognized_cost_code"] = ui_colors.WARN
         if any(
             flag in warning_flags
             for flag in (
@@ -1341,19 +1337,6 @@ def _runtime_style_defaults(
                     "params": {},
                 }
         elif row_kind == "detail":
-            source_code = _text(value("flow_cost_code", "cost_code", "sw_cost_code"))
-            source_description = _text(value("flow_cost_code_description"))
-            source_match_state = value("flow_cost_code_all_matched")
-            source_has_unmatched_token = source_match_state is False or str(
-                source_match_state or ""
-            ).strip().casefold() in {"false", "0", "no"}
-            if source_code and (
-                cost_code_unmatched(source_code, source_description)
-                or source_has_unmatched_token
-            ):
-                backgrounds.setdefault("sw_cost_code", ui_colors.RECOGNITION_UNMATCHED)
-                tip("sw_cost_code", "grid.tooltip.cost_code.unmatched")
-
             recognized_code = _text(
                 value("recognized_cost_code_key", "recognized_cost_code")
             )
@@ -1654,6 +1637,14 @@ def validate_runtime_presentation_rows(
     return tuple(normalized)
 
 
+def _contract_attribution_alias(values: Mapping[str, Any]) -> str:
+    if "contract_ids" in values:
+        from costflow.services.contract_display import attributed_contract_text
+
+        return attributed_contract_text(values)
+    return _text(values.get("attributed_contract"))
+
+
 def cost_code_display_aliases(
     values: Mapping[str, Any],
     *,
@@ -1669,6 +1660,10 @@ def cost_code_display_aliases(
 
     if values.get("_exact_p1_display") is True:
         aliases = {field: values.get(field, "") for field in COST_CODE_DISPLAY_FIELDS}
+        if "contract_ids" in values:
+            from costflow.services.contract_display import attributed_contract_text
+
+            aliases["attributed_contract"] = attributed_contract_text(values)
         scope_code = _text(values.get("scope_cost_code") or values.get("scope_cost_code_key"))
         scope_description = _text(values.get("cost_code_description"))
         if scope_code and scope_code != UNCATEGORIZED_COST_CODE_BUCKET_ID:
@@ -1677,12 +1672,7 @@ def cost_code_display_aliases(
                 scope_description,
             )
         if _text(values.get("row_kind")) == "detail":
-            flow_code = _text(
-                values.get("flow_cost_code")
-                or values.get("_source_sw_cost_code")
-                or values.get("sw_cost_code")
-            )
-            flow_description = _text(values.get("flow_cost_code_description"))
+            flow_code = raw_flow_cost_code(values)
             recognized_code = _text(
                 values.get("recognized_cost_code_key")
                 or values.get("_source_recognized_cost_code")
@@ -1692,11 +1682,7 @@ def cost_code_display_aliases(
             recognized_description = _text(
                 values.get("recognized_cost_code_description")
             )
-            if flow_code:
-                aliases["sw_cost_code"] = _cost_code_with_english(
-                    flow_code,
-                    flow_description,
-                )
+            aliases["sw_cost_code"] = flow_code
             if recognized_code:
                 aliases["recognized_cost_code"] = _cost_code_with_english(
                     recognized_code,
@@ -1731,12 +1717,7 @@ def cost_code_display_aliases(
     flow_reason = _text(values.get("flow_reason") or values.get("desc_reason"))
     flow_details = _text(values.get("flow_details") or values.get("desc_details"))
     flow_project = _text(values.get("flow_project") or values.get("desc_project"))
-    flow_code = _text(
-        values.get("flow_cost_code")
-        or values.get("sw_cost_code")
-        or values.get("cost_code")
-    )
-    flow_description = _text(values.get("flow_cost_code_description"))
+    flow_code = raw_flow_cost_code(values)
     recognized_code = (
         _text(values.get("recognized_cost_code"))
         if "recognized_cost_code" in values
@@ -1746,7 +1727,7 @@ def cost_code_display_aliases(
         values.get("recognized_cost_code_description")
         or description
     )
-    flow_code_display = _cost_code_with_english(flow_code, flow_description)
+    flow_code_display = flow_code
     recognized_code_display = (
         _cost_code_with_english(recognized_code, recognized_description)
         if recognized_code
@@ -1777,8 +1758,7 @@ def cost_code_display_aliases(
         "subject_budget_surplus": values.get("subject_budget_surplus", ""),
         "subject_contract_names": values.get("subject_contract_names", ""),
         "subject_contract_amount": values.get("subject_contract_amount", ""),
-        "attributed_contract": values.get("attributed_contract")
-        or _joined(values.get("contract_ids")),
+        "attributed_contract": _contract_attribution_alias(values),
         "sw_cost_code": flow_code_display,
         "recognized_cost_code": recognized_code_display if is_detail else "",
         "flow_detail": _text(values.get("flow_detail"))
@@ -1820,6 +1800,15 @@ def cost_code_display_aliases(
     }
     aliases["flow_url"] = normalize_authoritative_url(values.get("flow_url") or values.get("url") or values.get("attachment")) if is_detail else ""
     return {field: aliases.get(field, "") for field in COST_CODE_DISPLAY_FIELDS}
+
+
+def raw_flow_cost_code(values: Mapping[str, Any]) -> str:
+    """Return the first supplied source field verbatim, including an empty value."""
+    for field in ("flow_cost_code", "_source_sw_cost_code", "sw_cost_code"):
+        if field in values:
+            value = values[field]
+            return "" if value is None else str(value)
+    return ""
 
 
 def _legacy_cost_code_display_aliases(values: Mapping[str, Any]) -> dict[str, Any]:
@@ -1928,8 +1917,7 @@ def _legacy_cost_code_display_aliases(values: Mapping[str, Any]) -> dict[str, An
         "subject_budget_surplus": values.get("subject_budget_surplus", ""),
         "subject_contract_names": values.get("subject_contract_names", ""),
         "subject_contract_amount": values.get("subject_contract_amount", ""),
-        "attributed_contract": values.get("attributed_contract")
-        or _joined(values.get("contract_ids")),
+        "attributed_contract": _contract_attribution_alias(values),
         "sw_cost_code": flow_code_display,
         "recognized_cost_code": recognized_code_display if is_detail else "",
         "flow_detail": "\n".join(item for item in detail_parts if item)

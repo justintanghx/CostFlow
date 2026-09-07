@@ -9362,7 +9362,7 @@ def test_language_toggle_retranslates_loaded_contract_status_without_reload(
         set_language(previous)
 
 
-def test_cloud_recalc_discards_the_verified_scope_before_online_reload(
+def test_cloud_recalc_retains_verified_bytes_while_reloading_online(
     loaded_window, qapp
 ) -> None:
     window = loaded_window
@@ -9382,7 +9382,7 @@ def test_cloud_recalc_discards_the_verified_scope_before_online_reload(
 
     window._v2_recalc_and_refresh()
 
-    assert runtime.discarded == [scope]
+    assert runtime.discarded == []
     assert _wait_until(qapp, lambda: len(runtime.scopes) == 2)
 
 

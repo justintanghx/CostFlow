@@ -153,6 +153,7 @@ class UpdateCheckService(QObject):
 
     checkFinished = pyqtSignal(object)  # updater.UpdateInfo
     checkFailed = pyqtSignal(str)
+    checkUnavailable = pyqtSignal(str)
 
     def __init__(
         self,
@@ -254,6 +255,7 @@ class UpdateCheckService(QObject):
 
     def _handle_cache_fallback(self, net_msg: str) -> None:
         """共用的缓存兜底分支: 在线失败 → 看缓存 → 走 7 天宽限期或 emit checkFailed."""
+        self.checkUnavailable.emit("update_check_unavailable")
         # ★第二步: 在线拿不到, 看缓存。
         cached_manifest, cached_ts = _load_manifest_cache(self._db)
         if cached_manifest is not None and cached_ts > 0:

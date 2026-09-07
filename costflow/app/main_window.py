@@ -901,6 +901,14 @@ class MainWindow(
             self._v2_log_update_apply_shutdown(f"update_shutdown checkpoint_failed {type(e).__name__}: {e}")
         self._v2_log_update_apply_shutdown(f"update_shutdown done ({phase})")
 
+    def _v2_prepare_login_update(self) -> bool:
+        """A re-login update must finish the owner's work before replacing code."""
+        if not self._v2_close_independent_views():
+            return False
+        self._v2_stop_presence(wait_for_server=False)
+        self._v2_close_cloud_runtime_transport()
+        return self._v2_stop_running_qthreads_for_close(wait_ms=0)
+
     def _v2_stop_running_qthreads_for_close(self, *, wait_ms: int = 3000) -> bool:
         permission_workers_stopped = True
         try:
@@ -908,9 +916,10 @@ class MainWindow(
                 drain_detached_permission_workers,
             )
 
-            permission_workers_stopped = drain_detached_permission_workers(
-                wait_ms=wait_ms
-            )
+            if not self.__dict__.get("_v2_view_owner"):
+                permission_workers_stopped = drain_detached_permission_workers(
+                    wait_ms=wait_ms
+                )
             if not permission_workers_stopped:
                 self._v2_log_update_apply_shutdown(
                     "permission worker shutdown timed out"
@@ -924,6 +933,17 @@ class MainWindow(
         cloud_workers = list(
             getattr(self, "_v2_close_pending_workers", ()) or ()
         )
+        # Parent ownership is authoritative too: previews can hold a QThread
+        # without registering it in the main cloud-worker list.
+        from PyQt6.QtCore import QThread
+
+        find_children = getattr(self, "findChildren", None)
+        if callable(find_children):
+            cloud_workers.extend(find_children(QThread))
+        if not self.__dict__.get("_v2_view_owner"):
+            from costflow.views.cloud_login_dialog import pending_login_workers
+
+            cloud_workers.extend(pending_login_workers())
         cloud_workers.extend(list(getattr(self, "_v2_cloud_workers", ()) or ()))
         cloud_workers.extend(
             worker
@@ -1008,6 +1028,10 @@ class MainWindow(
         if bool(getattr(self, "_v2_close_retry_scheduled", False)):
             return
         self._v2_close_retry_scheduled = True
+        if not self.__dict__.get("_v2_view_owner"):
+            self.show()
+            self.lbl_table_hint.setText(_ui_t("app.closing_pending_work"))
+            self.statusBar().showMessage(_ui_t("app.closing_pending_work"))
         QTimer.singleShot(250, self._v2_retry_close_after_workers_stop)
 
     def _v2_retry_close_after_workers_stop(self) -> None:
@@ -1658,7 +1682,7 @@ class MainWindow(
             self.controls_layout.addWidget(self.function_panel)
         root.addWidget(controls, 0)
         # Phase3b: 旧 Ribbon(项目+数据源/组合筛选/下载)默认隐藏 → 数据区只剩一条细工具条。
-        # 数据源已进「数据」菜单; 组合筛选/批量下载 经「工具」菜单开关(_v2_toggle_legacy_panels)按需召出。
+        # 数据源在「数据」菜单；组合筛选经「工具」打开；下载经顶部「下载」直接展开对应面板。
         controls.setVisible(False)
 
         self.filter_tab = QWidget()
@@ -6573,6 +6597,12 @@ def main():
     # The startup gate owns DB setup and admits the window only after an active
     # server-confirmed cloud session. Any exception remains fail-closed.
     if not _run_startup_login_gate(window):
+        # The gate can be cancelled after a login/first-read QThread has started.
+        # Use the same visible, non-destructive close as an admitted workspace.
+        window._v2_close_confirmation_granted = True
+        window.close()
+        if window.__dict__.get("_v2_close_retry_scheduled"):
+            app.exec()
         return
     window.show()
     # Deferred startup work — scheduled only now (post-login, post-show) so it never

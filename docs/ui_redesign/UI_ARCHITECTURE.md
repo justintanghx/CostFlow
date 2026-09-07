@@ -13,6 +13,10 @@ CostFlow must avoid duplicated buttons with different logic.
 
 Global menus contain actions that affect the whole application or shared data.
 
+The top-level Download action is immediately to the right of AI and directly
+opens the download controls and visible-row selection. Tools retains a separate
+combination-filter panel action without a duplicate download entry.
+
 - Data Import
   - Import source files: Speed Lark, Payment Lark and Ramp.
   - Ramp requires selection of `other_ramp` or `construction_ramp`; both accept
@@ -58,7 +62,6 @@ Right-click menus only contain actions directly related to selected rows or
 cells:
 
 - Modify details / formula lineage.
-- Translate selected cells.
 - Download attachments for selected rows.
 - AI analyze selected rows.
 - Edit mapping where the selected cell supports mapping edits.
@@ -87,14 +90,24 @@ It also receives the verified `revision` and snapshot/manifest hash. Within the
 same verified revision, view switching, filtering, sorting and presentation
 formatting reuse that snapshot without a network manifest request for every
 click. At session-ready, reconnect, SSE gap or revision change it must
-revalidate online. If validation fails or the client is offline, shared-business
-rows are not shown and business edits/import confirmation are disabled.
+revalidate online. During a transient read failure, a complete last-known cloud
+snapshot for the same authenticated and authorized scope remains visible with a
+read-only warning; business edits/import confirmations are disabled. Missing or
+invalid cache, identity/integrity failure and explicit session revocation do not
+grant fallback authority. Closing during refresh must retain verified cache
+bytes so a later authenticated launch can show them while checking freshness.
 An edit that cannot enter the typed cloud mutation path ends with a visible
 rejection. It must not continue through local undo, `analysis_overrides`,
 CostCodeOverrideService, a SQLite business DAO or a sync queue. Legacy
 analysis-override helpers remain only as non-shipping migration/development
 seams and fail before their first local business access whenever cloud
 authority is active.
+
+The login screen displays the installed version and checks updates before
+authentication. Unsupported versions show an update path independent of login;
+unknown update metadata shows Retry rather than a guessed installer. A detached
+view closes independently, preserving the main session and subscriptions. Its
+last-known/cache status must not become editable merely by opening a new window.
 
 ## Cost Summary View
 

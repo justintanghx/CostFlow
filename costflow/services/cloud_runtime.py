@@ -1367,6 +1367,10 @@ class HttpCloudRuntime:
             )
         return ready
 
+    def invalidate_snapshot(self, scope: CloudScope) -> None:
+        """Require a fresh manifest while retaining last-known verified bytes."""
+        self._mark_scope_invalidated(scope)
+
     def discard_candidate(self, scope: CloudScope) -> None:
         """Forget a rejected/nonterminal candidate so Retry must revalidate online."""
 
@@ -1569,6 +1573,36 @@ class HttpCloudRuntime:
         )
         self._require_authority_epoch(invalidation)
         return complete
+
+    def load_last_known_snapshot(self, scope: CloudScope) -> SnapshotEnvelope | None:
+        """Read complete verified bytes for display only, without granting freshness.
+
+        The current authenticated session and requested scope are still required.
+        This never fills the writable runtime cache or validates its authority epoch.
+        """
+        ready = self.ensure_session_ready()
+        _validate_requested_scope(
+            scope, ready_user_id=ready.user_id,
+            authorized_project_ids=self._authorized_project_ids,
+        )
+        envelope = self._cache.load_current(scope)
+        if envelope is None:
+            return None
+        paging = envelope.payload.get("paging") or {}
+        if envelope.payload.get("query_hash") or paging.get("query_hash"):
+            return None
+        if scope.view_key == "flow" and (
+            len(envelope.payload.get("rows") or ()) != envelope.manifest.total_count
+            or paging.get("has_more")
+        ):
+            envelope = self._cache.load_complete_flow_delta(envelope.manifest) or self._cache.load_complete_flow(envelope.manifest)
+        if envelope is None or envelope.manifest.state not in {"ready", "verified_empty"}:
+            return None
+        _validate_authoritative_snapshot_payload(
+            envelope, expected_scope=scope,
+            authorized_project_ids=self._authorized_project_ids,
+        )
+        return envelope
 
     def load_cached_complete_snapshot(self, scope: CloudScope) -> SnapshotEnvelope | None:
         """Return a fully closed FLOW cursor chain without any network request."""
@@ -3013,7 +3047,7 @@ def _canonical_flow_row_bytes(raw: Mapping[str, Any]) -> bytes:
         elif field_name == "is_group":
             value = bool(row.get(field_name, values.get(field_name, False)))
         elif field_name == "attributed_contract":
-            value = row.get(field_name, values.get(field_name, ""))
+            value = source_value("attributed_contract")
             if isinstance(value, (list, tuple)):
                 value = " | ".join(str(item).strip() for item in value if str(item).strip())
         elif field_name == "sw_cost_code":

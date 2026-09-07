@@ -77,12 +77,26 @@ class IndependentViewsMixin:
                 combo.setCurrentIndex(combo.findData(source_payment.current_granularity()))
                 combo.blockSignals(False)
             snapshot = self.__dict__.get("_v2_cloud_snapshot")
-            if snapshot is not None:
+            needs_validation = bool(
+                self.__dict__.get("_v2_cloud_showing_last_known")
+                or self.__dict__.get("_v2_cloud_loading_scope")
+                or self.__dict__.get("_v2_cloud_publication_error")
+            )
+            if snapshot is not None and needs_validation:
+                # Reuse the visible bytes, never the stale parent's freshness.
+                # Only this child's successful online response grants editing.
+                child._v2_request_authoritative_view()
+                scope = child._v2_cloud_scope_for_mode(child._v2_view_mode)
+                generation = child._v2_cloud_authority_state.current_generation(scope)
+                child._v2_on_last_known_view_loaded(generation, scope, snapshot)
+            elif snapshot is not None:
                 scope = child._v2_cloud_scope_for_mode(child._v2_view_mode)
                 state = child._v2_cloud_authority_state
                 generation = state.begin(scope)
                 state.restore(scope, snapshot, generation=generation)
-            if not child._v2_restore_cached_authoritative_view():
+            if not needs_validation and not child._v2_restore_cached_authoritative_view():
+                child._v2_request_authoritative_view()
+            elif snapshot is None and needs_validation:
                 child._v2_request_authoritative_view()
             source_report = getattr(self, "_v2_cost_report_widget", None)
             child_report = getattr(child, "_v2_cost_report_widget", None)

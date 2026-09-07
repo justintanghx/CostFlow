@@ -403,7 +403,7 @@ class CloudClient:
                     from supabase.lib.client_options import SyncClientOptions
 
                     options = SyncClientOptions(
-                        httpx_client=httpx.Client(verify=_httpx_verify_value())
+                        httpx_client=httpx.Client(verify=_httpx_verify_value(), trust_env=False)
                     )
                 except Exception as e:
                     print(f"cloud TLS option warning: {e}")
@@ -1530,7 +1530,7 @@ class CloudClient:
             "X-CostFlow-Client-Version": self.app_version(),
         }
         try:
-            with httpx.Client(verify=_httpx_verify_value(), timeout=20.0) as cli:
+            with httpx.Client(verify=_httpx_verify_value(), timeout=20.0, trust_env=False) as cli:
                 rsp = cli.request(method, url, headers=headers, json=payload)
         except Exception as e:
             if path == "/sessions/heartbeat":
@@ -1679,7 +1679,7 @@ class CloudClient:
 
         url = f"{self.admin_api_url()}{path}"
         try:
-            with httpx.Client(verify=_httpx_verify_value(), timeout=20.0) as cli:
+            with httpx.Client(verify=_httpx_verify_value(), timeout=20.0, trust_env=False) as cli:
                 rsp = cli.request(
                     method,
                     url,

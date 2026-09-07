@@ -908,12 +908,24 @@ class NavigationMixin:
             except Exception as e:  # noqa: BLE001
                 print(f"_nav_nudge_grid_reconcile warning: {e}")
 
-    def _v2_toggle_legacy_panels(self) -> None:
-        """开关旧功能面板(项目+数据源 / 组合筛选 / 批量下载)。
+    def _v2_show_command_panel(self, page) -> None:
+        """Select and expand one command page, including a previously hidden host."""
+        if page is None:
+            return
+        container = getattr(self, "controls_container", None)
+        if container is not None:
+            container.show()
+        ribbon = getattr(self, "_v2_ribbon", None)
+        if ribbon is not None:
+            index = ribbon.pages.indexOf(page)
+            if index >= 0:
+                ribbon.tab_bar.setCurrentIndex(index)
+                ribbon.pages.setCurrentIndex(index)
+                ribbon.expand()
+        else:
+            tabs = getattr(self, "function_tabs", None)
+            if tabs is not None:
+                tabs.setCurrentWidget(page)
 
-        Phase3b: 旧 Ribbon 默认隐藏让数据区只剩一条细工具条; 用户经「工具」菜单点此按需召出
-        (再点收起)。组合筛选 / 批量下载等功能由此暂存可达, 后续阶段再各归其位。
-        """
-        c = getattr(self, "controls_container", None)
-        if c is not None:
-            c.setVisible(not c.isVisible())
+    def _v2_open_combination_filter_panel(self) -> None:
+        self._v2_show_command_panel(getattr(self, "combo_tab", None))

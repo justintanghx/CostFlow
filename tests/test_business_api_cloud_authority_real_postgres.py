@@ -318,7 +318,7 @@ def test_flow_projection_normalizes_legacy_source_cost_codes_without_mutating_so
                       recognized_cost_code,recognized_cost_code_state,recognized_cost_code_desc,
                       split_amount,source_batch_id,output_revision
                     ) values('local',%s,%s,%s,%s,3,%s,true,%s,'confirmed',%s,
-                             %s,'confirmed',%s,10,%s,%s)""",
+                             %s,%s,%s,10,%s,%s)""",
                     (
                         source_key,
                         record_key,
@@ -327,8 +327,9 @@ def test_flow_projection_normalizes_legacy_source_cost_codes_without_mutating_so
                         index,
                         project_id,
                         f"PG Flow Code {token}",
-                        canonical_code,
-                        description,
+                        canonical_code if index < 5 else source_value,
+                        "confirmed" if index < 5 else "unmatched",
+                        description if index < 5 else "",
                         f"pg-code-batch-{token}",
                         output_revision,
                     ),
@@ -360,6 +361,12 @@ def test_flow_projection_normalizes_legacy_source_cost_codes_without_mutating_so
             row["values"]["record_key"]: row for row in runtime["rows"]
         }
 
+        for record_key, source_value in zip(record_keys, source_values, strict=True):
+            rendered = runtime_by_key[record_key]
+            assert rendered["values"]["sw_cost_code"] == source_value
+            assert "sw_cost_code" not in rendered["cell_backgrounds"]
+            assert "sw_cost_code" not in rendered["tooltips"]
+
         for record_key in record_keys[:3]:
             detail = details_by_key[record_key]
             assert detail["sw_cost_code"] == f"{canonical_code} {description}"
@@ -370,17 +377,17 @@ def test_flow_projection_normalizes_legacy_source_cost_codes_without_mutating_so
             f"{canonical_code} {description} | ABC 原始值"
         )
         assert multi["flow_cost_code_all_matched"] is False
-        assert (
-            runtime_by_key[record_keys[3]]["cell_backgrounds"]["sw_cost_code"]
-            == ui_colors.RECOGNITION_UNMATCHED
-        )
+        # The source contains an unrecognized token, but this leaf has a
+        # confirmed recognized code: only the recognized result owns status.
+        assert "recognized_cost_code" not in runtime_by_key[record_keys[3]]["cell_backgrounds"]
         unknown = details_by_key[record_keys[4]]
         assert unknown["sw_cost_code"] == "ABC 原始值"
         assert unknown["flow_cost_code_all_matched"] is False
         assert (
-            runtime_by_key[record_keys[4]]["cell_backgrounds"]["sw_cost_code"]
+            runtime_by_key[record_keys[4]]["cell_backgrounds"]["recognized_cost_code"]
             == ui_colors.RECOGNITION_UNMATCHED
         )
+        assert runtime_by_key[record_keys[4]]["values"]["recognized_cost_code"] == "ABC 原始值"
 
         with conn.cursor() as cur:
             cur.execute(

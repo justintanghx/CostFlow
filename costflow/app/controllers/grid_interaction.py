@@ -499,6 +499,15 @@ class GridInteractionMixin:
             # engines. Contract links are already backed by verified snapshot
             # metadata in ``_v2_open_contract_links`` and remain safe online.
             sections: list[GridContextMenuSection] = []
+            if str(row_id or "").startswith("scope:") and col_key in {
+                "bg_item", "bg_desc", "bg_qty", "bg_unit", "bg_price", "bg_amount", "bg_remark", "cc_code", "cc_desc",
+            }:
+                sections.append(GridContextMenuSection(actions=[(
+                    _ui_t("ui.chrome.view_budget_detail"),
+                    lambda: self._v2_show_budget_detail_for_code(grid, row_id),
+                    True,
+                    "budget.view_detail",
+                )], separator_before=True))
             if col_key in {
                 "subject_contract_names",
                 "subject_contract_amount",

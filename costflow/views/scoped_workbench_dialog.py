@@ -838,22 +838,13 @@ def _aliases_for_mode(
         scope_description,
         cost_codes,
     )
-    flow_code = str(values.get("flow_cost_code") or scope_code)
-    flow_description = str(
-        values.get("flow_cost_code_description")
-        or (scope_description if flow_code == scope_code else "")
-    )
-    flow_display, flow_matched = _cost_code_display(
-        flow_code,
-        flow_description,
-        cost_codes,
-    )
+    flow_code = str(values.get("flow_cost_code") or "")
     common = {
         "project_name": str(values.get("project_name") or values.get("project_id") or ""),
         "flow_detail": " | ".join(
             str(values.get(key) or "") for key in ("flow_reason", "flow_details") if values.get(key)
         ),
-        "sw_cost_code": flow_display,
+        "sw_cost_code": flow_code,
         "flow_amount": _display(values.get("flow_amount")),
         "split_amount": _display(values.get("split_amount")),
         "request_no": str(values.get("request_no") or ""),
@@ -861,8 +852,6 @@ def _aliases_for_mode(
         "flow_status": str(values.get("flow_status") or ""),
         "payee": str(values.get("vendor_name") or ""),
     }
-    if flow_code and not flow_matched:
-        unmatched.add("sw_cost_code")
     if mode == ViewMode.COST_CODE:
         common.update(
             {

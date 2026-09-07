@@ -21,6 +21,14 @@ class IndependentViewWindow(MainWindow):
     def _v2_stop_presence(self, **kwargs):
         pass  # Closing a view must not mark this desktop session offline.
 
+    def _v2_on_cloud_session_boundary(self, ready):
+        if not self.__dict__.get("_v2_view_close_requested"):
+            super()._v2_on_cloud_session_boundary(ready)
+
+    def _v2_flush_presence_warning(self):
+        if not self.__dict__.get("_v2_view_close_requested"):
+            super()._v2_flush_presence_warning()
+
     def _v2_logout(self):
         self._v2_view_owner._v2_logout()
 
@@ -37,6 +45,11 @@ class IndependentViewWindow(MainWindow):
         pass  # Keep this window's freeze/layout choices out of the main defaults.
 
     def closeEvent(self, event):
+        # The login owner keeps this object alive until its own workers finish.
+        # Hide immediately so cleanup never exposes a misleading session-ended
+        # page in the view the user has just closed.
+        self._v2_view_close_requested = True
+        self.hide()
         super().closeEvent(event)
         if event.isAccepted():
             children = self._v2_view_owner.__dict__.get("_v2_independent_views", [])

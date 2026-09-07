@@ -98,8 +98,8 @@ def build_menus(window, parent) -> list:
     m_tools.addSeparator()
     add_call(
         m_tools,
-        _t("menu.legacy_panels", "Combined filter / batch download panels"),
-        "_v2_toggle_legacy_panels",
+        _t("menu.combined_filter_panel", "Combined filter panel"),
+        "_v2_open_combination_filter_panel",
         action_id="panels.combined.toggle",
     )
     m_tools.addSeparator()
@@ -109,7 +109,7 @@ def build_menus(window, parent) -> list:
     add(m_ai, _t("tb.ai.batch_cost_analysis", "Batch AI cost analysis"), "ai.batch_cost_analysis")
     add(m_ai, _t("tb.ai.cost_analysis_summary", "AI cost analysis summary"), "ai.cost_analysis_summary")
     m_download = QMenu(_t("download.menu", "Download"), parent)
-    enter = getattr(window, "_v2_enter_download_mode", None)
+    enter = getattr(window, "_v2_open_download_panel", None)
     if enter is not None:
         m_download.aboutToShow.connect(enter)
     add_call(m_download, _t("download.start", "Start download"),

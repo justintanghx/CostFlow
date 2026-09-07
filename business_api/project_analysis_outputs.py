@@ -11,7 +11,8 @@ from threading import Event
 from .change_events import canonical_content_hash
 from .read_models import InvalidReadModelCursor, ReadModelUnavailable
 
-SCHEMA_VERSION = "project_analysis.v7"
+# v8 restores budget/contract presentation and stores sourced payment periods.
+SCHEMA_VERSION = "project_analysis.v8"
 PROJECT_ANALYSIS_VIEWS = frozenset({"cost_code", "fee_category", "supplier", "payment", "cost_summary_detail"})
 PAYMENT_VARIANTS = ("month", "week", "half_month", "quarter")
 
@@ -233,8 +234,9 @@ async def publish_project_analysis(cur, *, org_id: str, project_id: str, revisio
     from .analysis_projections import (
         _build_cost_code_rows,
         _build_fee_category_rows,
+        _build_payment_rows,
         _load_cost_scope,
-        _load_payment_rows,
+        _load_payment_source_rows,
         _metadata,
     )
     from .widget_projections import payment_widget_payload
@@ -288,9 +290,11 @@ async def publish_project_analysis(cur, *, org_id: str, project_id: str, revisio
     await write("cost_summary_detail", "", build_cost_summary_detail(scope, dict(await cur.fetchone() or {})))
     # Reuse the retained payment chronology with the same transaction's Flow
     # leaves and off-process payment children; never add parent cost twice.
+    payment_sources = await _build_with_transaction_reader(cur, lambda fetchall: _load_payment_source_rows(
+        fetchall, org_id=org_id, project_ids=(project_id,), record_keys=()))
     for variant in PAYMENT_VARIANTS:
-        rows = await _build_with_transaction_reader(cur, lambda fetchall, variant=variant: _load_payment_rows(
-            fetchall, org_id=org_id, project_ids=(project_id,), record_keys=(), granularity=variant))
+        rows = await _build_with_transaction_reader(cur, lambda _fetchall, variant=variant: _build_payment_rows(
+            *payment_sources, granularity=variant, sourced_periods_only=True))
         await write("payment", variant, rows)
     for kind, builder in (
         ("contract_links", lambda fetchall: read_contract_links(fetchall, org_id=org_id, project_ids=(project_id,))),

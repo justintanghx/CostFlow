@@ -250,20 +250,22 @@ def test_cost_code_display_is_identical_across_actual_presentation_paths(
     assert {
         indicator["cost_code_label"],
         metric.cells["mx_code"],
-        presenter.cells["sw_cost_code"],
-        scoped.cells["sw_cost_code"],
-        runtime["sw_cost_code"],
     } == {expected_text}
+    # Source process columns are not recognized fields. Dictionary changes
+    # must not relabel or mark the source text in any display path.
+    assert presenter.cells["sw_cost_code"] == code
+    assert scoped.cells["sw_cost_code"] == code
+    assert runtime["sw_cost_code"] == code
     assert indicator["cost_code_matched"] is expected_matched
 
     expected_yellow = not expected_matched
     assert ("mx_code" in metric.cell_backgrounds) is expected_yellow
-    assert ("sw_cost_code" in presenter.cell_backgrounds) is expected_yellow
-    assert ("sw_cost_code" in scoped.cell_backgrounds) is expected_yellow
-    assert (
-        runtime_presentation["cell_backgrounds"].get("sw_cost_code")
-        == ui_colors.RECOGNITION_UNMATCHED
-    ) is expected_yellow
+    assert "sw_cost_code" not in presenter.cell_backgrounds
+    assert "sw_cost_code" not in scoped.cell_backgrounds
+    assert "sw_cost_code" not in runtime_presentation["cell_backgrounds"]
+    assert "sw_cost_code" not in presenter.tooltips
+    assert "sw_cost_code" not in scoped.tooltips
+    assert "sw_cost_code" not in runtime_presentation["tooltips"]
 
     assert indicator["cost_code"] == code
     assert metric.raw_cells["cost_code"] == code
@@ -286,7 +288,7 @@ def test_scoped_workbench_cost_code_cells_use_dictionary_display_and_raw_identit
     displayed = _analysis_to_grid_row(row, ViewMode.COST_CODE, _cost_codes())
 
     assert displayed.cells["cc_code"] == "06-11-0010 Framing Labor"
-    assert displayed.cells["sw_cost_code"] == "06-11-0010 Framing Labor"
+    assert displayed.cells["sw_cost_code"] == "06-11-0010"
     assert displayed.raw_cells["scope_cost_code"] == "06-11-0010"
     assert displayed.raw_cells["flow_cost_code"] == "06-11-0010"
     assert "cc_code" not in displayed.cell_backgrounds
@@ -349,7 +351,7 @@ def test_flow_process_columns_stay_record_level_when_split_leaf_has_allocations(
         "Source Project A | Source Project B"
     }
     assert {row.cells["sw_cost_code"] for row in rows} == {
-        "06-11-0010 Framing Labor | 09-10-0010 Gypsum Board"
+        "06-11-0010 | 09-10-0010"
     }
     assert {row.raw_cells["sw_cost_code"] for row in rows} == {
         "06-11-0010 | 09-10-0010"
@@ -375,7 +377,7 @@ def test_scoped_workbench_unmatched_cost_code_keeps_source_and_is_yellow() -> No
     assert displayed.cells["sw_cost_code"] == "99-99-9999"
     assert displayed.raw_cells["scope_cost_code"] == "99-99-9999"
     assert displayed.cell_backgrounds["fee_cc_code"] == ui_colors.RECOGNITION_UNMATCHED
-    assert displayed.cell_backgrounds["sw_cost_code"] == ui_colors.RECOGNITION_UNMATCHED
+    assert "sw_cost_code" not in displayed.cell_backgrounds
 
 
 def test_scoped_fee_category_never_republishes_legacy_forecast_values() -> None:
@@ -587,7 +589,7 @@ def test_flow_source_code_with_missing_english_description_is_yellow() -> None:
 
     assert row.cells["sw_cost_code"] == "09-91-0010"
     assert row.raw_cells["sw_cost_code"] == "09-91-0010"
-    assert row.cell_backgrounds["sw_cost_code"] == ui_colors.RECOGNITION_UNMATCHED
+    assert "sw_cost_code" not in row.cell_backgrounds
 
     subject_rows = build_rows(
         [record],
@@ -606,7 +608,7 @@ def test_flow_source_code_with_missing_english_description_is_yellow() -> None:
     )
 
 
-def test_multi_source_codes_pair_each_english_description_and_yellow_unknown_token() -> None:
+def test_multi_source_codes_preserve_original_tokens_without_recognition_warnings() -> None:
     values = {
         "row_key": "flow-multi-code",
         "row_id": "flow-multi-code",
@@ -631,15 +633,13 @@ def test_multi_source_codes_pair_each_english_description_and_yellow_unknown_tok
     )
 
     assert displayed["sw_cost_code"] == (
-        "06-11-0010 Framing Labor | 99-99-9999 | 09-10-0010 Gypsum Board"
+        "06-11-0010 | 99-99-9999 | 09-10-0010"
     )
     assert displayed["flow_cost_code"] == (
         "06-11-0010 | 99-99-9999 | 09-10-0010"
     )
-    assert (
-        presentation["cell_backgrounds"]["sw_cost_code"]
-        == ui_colors.RECOGNITION_UNMATCHED
-    )
+    assert "sw_cost_code" not in presentation["cell_backgrounds"]
+    assert "sw_cost_code" not in presentation["tooltips"]
 
 
 def test_legacy_cloud_flow_fallback_uses_dictionary_display_only_at_cell_boundary() -> None:
@@ -651,6 +651,7 @@ def test_legacy_cloud_flow_fallback_uses_dictionary_display_only_at_cell_boundar
                 "recognized_project_id": "P-1",
                 "recognized_cost_code": "06-11-0010",
                 "cost_code": "06-11-0010",
+                "flow_cost_code": "06-11-0010",
                 "split_amount": "10",
             },
             {
@@ -659,6 +660,7 @@ def test_legacy_cloud_flow_fallback_uses_dictionary_display_only_at_cell_boundar
                 "recognized_project_id": "P-1",
                 "recognized_cost_code": "99-99-9999",
                 "cost_code": "99-99-9999",
+                "flow_cost_code": "99-99-9999",
                 "recognized_cost_code_description": "Stale Snapshot Description",
                 "flow_cost_code_description": "Stale Flow Snapshot Description",
                 "split_amount": "20",
@@ -674,11 +676,31 @@ def test_legacy_cloud_flow_fallback_uses_dictionary_display_only_at_cell_boundar
     rows = GridMixin._v2_cloud_flow_projection_rows(window)
 
     assert rows[0].cells["recognized_cost_code"] == "06-11-0010 Framing Labor"
-    assert rows[0].cells["sw_cost_code"] == "06-11-0010 Framing Labor"
+    assert rows[0].cells["sw_cost_code"] == "06-11-0010"
     assert rows[0].raw_cells["recognized_cost_code"] == "06-11-0010"
     assert rows[1].cells["recognized_cost_code"] == "99-99-9999"
     assert (
         rows[1].cell_backgrounds["recognized_cost_code"]
         == ui_colors.RECOGNITION_UNMATCHED
     )
-    assert rows[1].cell_backgrounds["sw_cost_code"] == ui_colors.RECOGNITION_UNMATCHED
+    assert "sw_cost_code" not in rows[1].cell_backgrounds
+
+
+@pytest.mark.parametrize("source", ["  unknown source | raw note  ", ""])
+@pytest.mark.parametrize("view", ["flow", "cost_code"])
+def test_raw_process_code_keeps_whitespace_empty_and_old_warning_metadata(source, view):
+    values = {
+        "row_kind": "detail", "row_id": "leaf", "record_id": 1, "level": 3,
+        "source_key": "speed_lark", "record_key": "process-1", "is_group": False,
+        "cost_code_level": 4, "parent_row_key": "header", "merge_group": "",
+        "shared_columns": [], "span_overrides": {}, "default_collapsed": False, "footer_own": {},
+        "flow_cost_code": source, "sw_cost_code": "outdated enriched display",
+        "recognized_cost_code": "99-99-9999", "recognized_cost_code_state": "unmatched",
+        "cell_backgrounds": {"sw_cost_code": ui_colors.RECOGNITION_UNMATCHED},
+        "tooltips": {"sw_cost_code": {"message_key": "grid.tooltip.cost_code.unmatched", "params": {}}},
+    }
+    presentation, displayed = normalize_runtime_presentation_row(view, row_key="leaf", raw=values, values=values)
+    assert displayed["sw_cost_code"] == source
+    assert "sw_cost_code" not in presentation["cell_backgrounds"]
+    assert "sw_cost_code" not in presentation["tooltips"]
+    assert presentation["cell_backgrounds"]["recognized_cost_code"] == ui_colors.RECOGNITION_UNMATCHED

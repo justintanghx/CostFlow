@@ -1198,6 +1198,34 @@ def _load_cost_scope(
         for row in cost_code_rows
         if _text(row.get("code"))
     }
+    from costflow.services.project_budget_projection import budget_rows_by_project_and_code
+
+    budget_versions = list(fetchall(
+        """select project_id,version_id,budget_amount,snapshot_json,column_label_map_json,
+                  recognized_json,summary_row_index,summary_row_manual,is_current,is_deleted
+           from cloud_project_budget_versions
+           where org_id=%s and project_id=any(%s) and is_current=1
+             and coalesce(is_deleted,0)=0 order by project_id,version_id""",
+        (org_id, list(project_ids)),
+    ))
+    if len({row["project_id"] for row in budget_versions}) != len(budget_versions):
+        raise ReadModelUnavailable("project has multiple current budget versions")
+    budgets_by_project = budget_rows_by_project_and_code(
+        budget_versions, resolve_cost_code=lambda value: _scope_cost_code(value, entries),
+    )
+    budget_details: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for by_code in budgets_by_project.values():
+        for code, details in by_code.items():
+            budget_details[code].extend(details)
+    contract_entries = {
+        _text(row.get("contract_id")): {
+            "id": _text(row.get("contract_id")), "resolved": True,
+            "name": _text(row.get("contract_name")), "vendor": _text(row.get("vendor_name")),
+            "total_amount": row.get("contract_amount"),
+            "contract_method": _text(row.get("contracting_method")),
+        }
+        for row in contract_rows if _text(row.get("contract_id"))
+    }
     from .ledger_projection import comparison_content_hash, load_ledger_details
 
     off_process_rows, ledger_annotations = load_ledger_details(
@@ -1227,6 +1255,13 @@ def _load_cost_scope(
             (entries.get(recognized_code) or {}).get("description")
         )
         row["contract_ids"] = _contract_ids(row.get("contract_ids_json"))
+        source_contract_entries = {str(entry.get("id")): entry
+                                   for entry in row.get("attributed_contract_entries") or ()
+                                   if isinstance(entry, Mapping)}
+        row["attributed_contract_entries"] = [
+            contract_entries.get(contract_id, source_contract_entries.get(contract_id, {"id": contract_id, "resolved": False}))
+            for contract_id in row["contract_ids"]
+        ]
         if not row.get("is_off_process"):
             row["ledger_comparison"] = ledger_annotations.get(("flow", row.get("row_id")), {})
         normalized_flows.append(row)
@@ -1256,6 +1291,7 @@ def _load_cost_scope(
         "project_ids": project_ids,
         "cost_code_override_revisions": cost_code_override_revisions,
         "contract_displays": contract_displays,
+        "project_budgets_by_code": dict(budget_details),
         "ledger_comparison_hash": comparison_content_hash(ledger_annotations.values()),
     }
 
@@ -1405,8 +1441,6 @@ def _p1_presenter_rows(
     from costflow.views.grid_columns import ViewMode
 
     flows = [dict(row) for row in scope.get("flows") or ()]
-    if not flows:
-        raise ReadModelUnavailable("P1 presenter flow scope is empty")
     records: list[Record] = []
     record_by_identity: dict[tuple[str, str], Record] = {}
     rows_by_record: dict[int, list[SplitRow]] = defaultdict(list)
@@ -1543,6 +1577,7 @@ def _p1_presenter_rows(
             view_mode=mode,
             contracts_by_row=contracts_by_row,
             project_resolver=project_resolver,
+            project_budgets_by_code=dict(scope.get("project_budgets_by_code") or {}),
         ),
         flow_by_row_id,
     )
@@ -1616,6 +1651,12 @@ def _string_values(value: Any) -> list[str]:
     if not isinstance(raw, Sequence) or isinstance(raw, (str, bytes, bytearray)):
         return []
     return [_text(item) for item in raw if _text(item)]
+
+
+def _attributed_contract_display(values: Mapping[str, Any]) -> str:
+    from costflow.services.contract_display import attributed_contract_text
+
+    return attributed_contract_text(values)
 
 
 def _empty_cost_code_source_values() -> dict[str, Any]:
@@ -1908,6 +1949,7 @@ def _build_cost_code_rows(scope: Mapping[str, Any]) -> list[dict[str, Any]]:
                 "subject_contract_summary_mode": _text(contract.get("summary_mode")),
                 "subject_contract_count": _int(contract.get("count")),
                 "_exact_p1_display": True,
+                "__budget_detail": list(row.raw_cells.get("__budget_detail") or ()),
             }
             # The display-field expansion above intentionally preserves every
             # released non-financial presenter cell.  Re-apply the persisted
@@ -2000,6 +2042,9 @@ def _build_cost_code_rows(scope: Mapping[str, Any]) -> list[dict[str, Any]]:
             "_exact_p1_display": True,
         }
         scoped_source = _cost_code_source_values(flow)
+        # The merged budget cells open their header's detail list.  Keep that
+        # list once per code instead of repeating it on every flow split.
+        values.pop("__budget_detail", None)
         scoped_flow_project = _text(scoped_source.get("flow_project"))
         # Presenter output owns formatting only.  Rebind all project-facing
         # business values to the exact total-flow DTO so this view cannot
@@ -2044,11 +2089,7 @@ def _build_cost_code_rows(scope: Mapping[str, Any]) -> list[dict[str, Any]]:
                 "flow_cost_code_description": flow_code_description,
                 "recognized_cost_code_key": recognized_code,
                 "recognized_cost_code_description": recognized_code_description,
-                "attributed_contract": " | ".join(
-                    _text(contract_id)
-                    for contract_id in scoped_source.get("contract_ids") or ()
-                    if _text(contract_id)
-                ),
+                "attributed_contract": _attributed_contract_display(scoped_source),
             }
         )
         values["flow_detail"] = "\n".join(
@@ -2180,6 +2221,13 @@ def _build_empty_flow_cost_code_rows(scope: Mapping[str, Any]) -> list[dict[str,
     contracts = dict(scope.get("contract_displays") or {})
     override_revisions = dict(scope.get("cost_code_override_revisions") or {})
     codes = sorted(facts, key=lambda code: _cost_code_sort_key(code, entries))
+    budget_presenter_rows = {}
+    if scope.get("project_budgets_by_code"):
+        budget_presenter_rows = {
+            _text(row.raw_cells.get("cc_code")): row
+            for row in _p1_presenter_rows(scope, view_key="cost_code")[0]
+            if row.is_group
+        }
     rows: list[dict[str, Any]] = []
     for index, code in enumerate(codes):
         fact = dict(facts[code])
@@ -2296,6 +2344,11 @@ def _build_empty_flow_cost_code_rows(scope: Mapping[str, Any]) -> list[dict[str,
                 "subject_contract_amount": _text(contract.get("amount")),
             }
         )
+        budget_row = budget_presenter_rows.get(code)
+        if budget_row is not None:
+            for field in ("bg_item", "bg_desc", "bg_qty", "bg_unit", "bg_price", "bg_remark"):
+                values[field] = _display_text(budget_row.cells.get(field))
+            values["__budget_detail"] = list(budget_row.raw_cells.get("__budget_detail") or ())
         rows.append(
             {
                 "_sort_key": f"{index:08d}",
@@ -3188,6 +3241,20 @@ def _load_payment_rows(
     cursor_key: str = "",
     limit: int | None = None,
 ) -> list[dict[str, Any]]:
+    return _build_payment_rows(
+        *_load_payment_source_rows(fetchall, org_id=org_id, project_ids=project_ids, record_keys=record_keys),
+        granularity=granularity, cursor_key=cursor_key, limit=limit,
+    )
+
+
+def _load_payment_source_rows(
+    fetchall: QueryRunner,
+    *,
+    org_id: str,
+    project_ids: tuple[str, ...],
+    record_keys: tuple[str, ...],
+) -> tuple[Sequence[Mapping[str, Any]], Sequence[Mapping[str, Any]]]:
+    """Read one transaction's payment facts for all four period variants."""
     flow_rows = fetchall(
         f"""with {canonical_flow_cost_facts_cte()}
         select fact.project_id,fact.cost_code,
@@ -3233,6 +3300,24 @@ def _load_payment_rows(
         group by parent.project_id,parent.cost_code,payment.paid_at,parent.project_name""",
         (org_id, list(project_ids)),
     )
+    return flow_rows, off_process
+
+
+def _build_payment_rows(
+    flow_rows: Sequence[Mapping[str, Any]],
+    off_process: Sequence[Mapping[str, Any]],
+    *,
+    granularity: str,
+    cursor_key: str = "",
+    limit: int | None = None,
+    sourced_periods_only: bool = False,
+) -> list[dict[str, Any]]:
+    """Keep sourced zero amounts while omitting fabricated storage combinations.
+
+    The legacy flat reader retains its dense matrix. Published rows need only
+    sourced code-period groups; the independent widget owns the full timeline,
+    empty period columns, dictionary rows and the user's matrix export.
+    """
     grouped: dict[tuple[str, str, date], dict[str, Any]] = {}
     ranges: dict[str, tuple[date, date]] = {}
     for raw in flow_rows:
@@ -3242,45 +3327,47 @@ def _load_payment_rows(
         row = dict(raw)
         _payment_add(grouped, ranges, row, _payment_date(row.get("pay_date")), granularity)
     rows: list[dict[str, Any]] = []
-    for project_id in sorted(ranges):
-        first, last = ranges[project_id]
-        codes = sorted({code for pid, code, _period in grouped if pid == project_id})
-        for code in codes:
-            for period in _payment_periods(first, last, granularity):
-                item = grouped.get((project_id, code, period), {})
-                sort_key = f"{project_id}\x1f{code}\x1f{period.isoformat()}"
-                if cursor_key and sort_key <= cursor_key:
-                    continue
-                rows.append(
-                    {
-                        "_sort_key": sort_key,
-                        "row_key": f"payment:{sort_key}",
-                        "section": "confirmed",
-                        "group_key": project_id,
-                        "values": {
-                            "project_id": project_id,
-                            "project_name": _text(item.get("project_name")),
-                            "cost_code": (
-                                _LEGACY_UNRECOGNIZED_PAYMENT_CODE
-                                if code == UNCATEGORIZED_COST_CODE_BUCKET_ID
-                                else code
-                            ),
-                            "cost_code_key": code,
-                            "cost_code_description": _text(item.get("cost_code_description")),
-                            "cost_code_description_zh": _text(item.get("cost_code_description_zh")),
-                            "budget_amount": _to_float(item.get("budget_amount")),
-                            "dynamic_cost": _to_float(item.get("dynamic_cost")),
-                            "incurred_cost": _to_float(item.get("incurred_cost")),
-                            "period_start": period.isoformat(),
-                            "period_label": _payment_legacy_label(period, granularity),
-                            "period_key": _payment_label(period, granularity),
-                            "granularity": granularity,
-                            "payment_amount": round(_to_float(item.get("payment_amount")), 2),
-                        },
-                    }
-                )
-                if limit is not None and len(rows) >= limit:
-                    return rows
+    keys = sorted(grouped) if sourced_periods_only else (
+        (project_id, code, period)
+        for project_id in sorted(ranges)
+        for code in sorted({code for pid, code, _period in grouped if pid == project_id})
+        for period in _payment_periods(*ranges[project_id], granularity)
+    )
+    for project_id, code, period in keys:
+        item = grouped.get((project_id, code, period), {})
+        sort_key = f"{project_id}\x1f{code}\x1f{period.isoformat()}"
+        if cursor_key and sort_key <= cursor_key:
+            continue
+        rows.append(
+            {
+                "_sort_key": sort_key,
+                "row_key": f"payment:{sort_key}",
+                "section": "confirmed",
+                "group_key": project_id,
+                "values": {
+                    "project_id": project_id,
+                    "project_name": _text(item.get("project_name")),
+                    "cost_code": (
+                        _LEGACY_UNRECOGNIZED_PAYMENT_CODE
+                        if code == UNCATEGORIZED_COST_CODE_BUCKET_ID
+                        else code
+                    ),
+                    "cost_code_key": code,
+                    "cost_code_description": _text(item.get("cost_code_description")),
+                    "cost_code_description_zh": _text(item.get("cost_code_description_zh")),
+                    "budget_amount": _to_float(item.get("budget_amount")),
+                    "dynamic_cost": _to_float(item.get("dynamic_cost")),
+                    "incurred_cost": _to_float(item.get("incurred_cost")),
+                    "period_start": period.isoformat(),
+                    "period_label": _payment_legacy_label(period, granularity),
+                    "period_key": _payment_label(period, granularity),
+                    "granularity": granularity,
+                    "payment_amount": round(_to_float(item.get("payment_amount")), 2),
+                },
+            }
+        )
+        if limit is not None and len(rows) >= limit:
+            return rows
     return rows
 
 

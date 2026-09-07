@@ -83,9 +83,14 @@ desktop must not infer omitted structure or fill missing business amounts.
 Level-3 detail rows extend their parent's financial merge group with the
 source-owned `attachment`, `download_info`, `flow_detail`, `flow_status`,
 `flow_type`, `payee`, `payer` and `request_no` columns; headers remain
-financial-only. Detail aliases use the canonical recognized cost-code
-description, bind `sw_cost_code` to that same recognized code and display
-missing download state as `0 / —`.
+financial-only. `recognized_cost_code` uses the canonical code and English
+description. `sw_cost_code` retains the source flow cost code verbatim, including
+empty values and whitespace, with no recognition color or warning; group labels
+belong in the recognized column. Missing download state displays as `0 / —`.
+Contract attribution stores split-row contract IDs separately from readable
+labels. Its candidate list uses the current project and the contract line's
+applicable child-code scope; a contract header assigned elsewhere does not
+exclude a line explicitly assigned to this project.
 
 ## Source Transaction Fields
 

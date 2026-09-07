@@ -117,7 +117,7 @@ def test_cost_code_display_keeps_description_that_is_a_code_substring() -> None:
     )
 
     assert aliases["recognized_cost_code"] == "12-30-0010 Framing Labor"
-    assert aliases["sw_cost_code"] == "12-30-0020 Framing Material"
+    assert aliases["sw_cost_code"] == "12-30-0020"
     assert aliases["download_info"] == "0 / —"
 
 
@@ -153,7 +153,7 @@ def test_exact_p1_cost_code_cells_are_rebound_to_live_english_descriptions() -> 
     )
 
     assert aliases["cc_code"] == "12-30-0010 Framing Labor"
-    assert aliases["sw_cost_code"] == "12-30-0020 Framing Material"
+    assert aliases["sw_cost_code"] == "12-30-0020"
     assert aliases["recognized_cost_code"] == "12-30-0010 Framing Labor"
 
 
@@ -222,7 +222,7 @@ def test_cost_code_view_never_uses_stale_recognition_snapshot_as_description() -
     assert detail["values"]["sw_cost_code"] == "99-99-9999"
     assert detail["values"]["recognized_cost_code"] == "99-99-9999"
     assert detail["values"]["recognized_cost_code_description"] == ""
-    assert detail["cell_backgrounds"]["sw_cost_code"] == "#FFF59D"
+    assert "sw_cost_code" not in detail["cell_backgrounds"]
     assert detail["cell_backgrounds"]["recognized_cost_code"] == "#FFF59D"
 
 
@@ -603,7 +603,6 @@ def test_flow_runtime_presentation_derives_hierarchy_and_recognition_styles() ->
     assert detail["background"] == "#C8E6C9"
     assert detail["cell_backgrounds"] == {
         "recognized_project_name": "#E0E0E0",
-        "sw_cost_code": "#FFF59D",
         "recognized_cost_code": "#FFF59D",
         "recognized_vendor_name": "#E1BEE7",
         "split_amount": "#FFCDD2",
@@ -2330,7 +2329,49 @@ def test_cost_code_view_uses_total_flow_contract_attribution_without_rematching(
         if row["values"].get("row_id") == "leaf-labor-1"
     )
     assert detail["contract_ids"] == ["live-contract"]
-    assert detail["attributed_contract"] == "live-contract"
+    assert "Live Contract" in detail["attributed_contract"]
+    assert "live-contract" not in detail["attributed_contract"]
+    assert detail["attributed_contract_entries"][0]["id"] == "live-contract"
+
+
+@pytest.mark.parametrize("with_flows", [True, False])
+def test_cost_code_budget_details_survive_actual_analysis_and_cloud_grid(with_flows) -> None:
+    runner = _AnalysisRunner()
+    if not with_flows:
+        runner.flow_rows = []
+    original = runner.__call__
+    version = {
+        "project_id": "project-1", "version_id": "budget-current", "is_current": 1,
+        "budget_amount": 100, "summary_row_index": -1, "summary_row_manual": 0,
+        "snapshot_json": {"values": [["01-00-0010", "Framing labor", 4, "SF", 25, 100]]},
+        "column_label_map_json": {"0": "cost_code", "1": "item", "2": "quantity", "3": "unit", "4": "unit_price", "5": "budget"},
+        "recognized_json": {"0": {"cost_code": "01-00-0010 Framing Labor"}},
+    }
+
+    def fetchall(sql, params):
+        if "from cloud_project_budget_versions" in sql:
+            return [version]
+        return original(sql, params)
+
+    native = read_analysis_projection(fetchall, org_id="local", view_key="cost_code",
+                                     project_ids=("project-1",), limit=250, cursor="")
+    header = next(row["values"] for row in native["rows"] if row["row_key"] == "scope:01-00-0010")
+    assert header["bg_qty"] == "4.0"
+    assert header["bg_unit"] == "SF"
+    assert header["bg_price"] == "25.00"
+    assert header["__budget_detail"][0]["item"] == "Framing labor"
+    # The workbook supplies detail; the persisted rollup remains money authority.
+    assert header["bg_amount"] == "30.00"
+    runtime = normalize_runtime_snapshot("cost_code", native)
+    snapshot = SimpleNamespace(rows=tuple(runtime["rows"]), presentation=runtime["presentation"],
+                               revision="r1", payload=runtime)
+    host = SimpleNamespace(_v2_hidden_keys=set(), _v2_is_admin_user=lambda: True)
+    from costflow.views.grid_columns import ViewMode
+    rows, _flat, _metadata = CloudAuthorityMixin._v2_cloud_grid_rows_with_metadata(host, snapshot, ViewMode.COST_CODE)
+    displayed = next(row for row in rows if row.row_id == "scope:01-00-0010")
+    assert displayed.cells["bg_qty"] in {"4.0", "4.00"}
+    assert displayed.cells["bg_price"] == "25.00"
+    assert displayed.raw_cells["__budget_detail"][0]["quantity"] == 4
 
 
 def test_p1_contract_matching_uses_contract_header_project_and_keeps_all_lines() -> None:
@@ -2850,7 +2891,8 @@ def test_cost_scope_reads_total_flow_contract_ids_without_secondary_query() -> N
         if row["row_key"] == "detail:01-00-0010:speed:record-labor:leaf-labor-1"
     )
     assert detail["values"]["contract_ids"] == ["contract-from-current-row"]
-    assert detail["values"]["attributed_contract"] == "contract-from-current-row"
+    assert "Demolition" in detail["values"]["attributed_contract"]
+    assert "contract-from-current-row" not in detail["values"]["attributed_contract"]
     assert detail["values"]["flow_url"] == "https://example.test/persisted-flow"
     assert detail["values"]["attributed_contract_entries"] == runner.flow_rows[0]["attributed_contract_entries"]
     assert not any(
@@ -3078,7 +3120,7 @@ def test_cost_code_provider_runtime_qt_footer_contract_is_end_to_end() -> None:
     assert first_detail.raw_cells["recognized_cost_code"] == "01-00-0010 Framing Labor"
     assert first_detail.raw_cells["payee"] == "Worker Payee"
     assert first_detail.raw_cells["download_info"] == "0 / —"
-    assert first_detail.raw_cells["sw_cost_code"] == "01-00-0020 Framing Material"
+    assert first_detail.raw_cells["sw_cost_code"] == "01-00-0020"
     assert COST_CODE_SOURCE_SHARED_COLUMNS.issubset(first_detail.shared_columns)
     assert labor_header.shared_columns == COST_CODE_SHARED_COLUMNS
     assert labor_details[1].shared_columns == COST_CODE_SHARED_COLUMNS

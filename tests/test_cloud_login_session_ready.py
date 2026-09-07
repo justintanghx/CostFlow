@@ -10,6 +10,14 @@ _LOGIN_ACCESS_TOKEN = "eyJhbGciOiJub25lIn0.eyJzdWIiOiJ1MSJ9.login"
 _LOGIN_REFRESH_TOKEN = "refresh-1"
 
 
+def _supported_update_info():
+    """Authentication contracts start after the separately tested version check."""
+    from costflow import __version__
+    from costflow.services.updater import check_for_update
+
+    return check_for_update({"latest_version": __version__}, __version__)
+
+
 def _attach_login_sdk(
     client,
     *,
@@ -114,6 +122,7 @@ def test_login_form_authenticates_and_establishes_active_session_off_ui_thread(q
             return False
 
     form = LoginForm(_Client())
+    form.update_panel._checked_update(_supported_update_info())
     submitted = []
     worker_at_submit = []
     form.submitted.connect(
@@ -176,6 +185,7 @@ def test_login_form_surfaces_session_diagnostics_and_does_not_submit(qapp, monke
             )
 
     form = LoginForm(_Client())
+    form.update_panel._checked_update(_supported_update_info())
     submitted = []
     form.submitted.connect(lambda: submitted.append(True))
     try:
@@ -254,6 +264,7 @@ def test_login_form_rejects_active_heartbeat_without_authoritative_identity(qapp
             raise AssertionError("MFA lookup must not run without an authoritative role")
 
     form = LoginForm(_Client())
+    form.update_panel._checked_update(_supported_update_info())
     submitted = []
     form.submitted.connect(lambda: submitted.append(True))
     try:
@@ -320,6 +331,7 @@ def test_login_worker_clears_exact_attempt_when_mfa_readiness_fails(qapp, monkey
 
     client = _Client()
     form = LoginForm(client)
+    form.update_panel._checked_update(_supported_update_info())
     submitted = []
     form.submitted.connect(lambda: submitted.append(True))
     try:
@@ -375,6 +387,7 @@ def test_login_form_ignores_repeat_submit_while_worker_is_in_flight(qapp):
             return False
 
     form = LoginForm(_Client())
+    form.update_panel._checked_update(_supported_update_info())
     submitted = []
     form.submitted.connect(lambda: submitted.append(True))
     try:
@@ -446,6 +459,7 @@ def test_closing_login_form_cancels_worker_callbacks_without_stale_submit(qapp):
 
     client = _Client()
     form = LoginForm(client)
+    form.update_panel._checked_update(_supported_update_info())
     submitted = []
     form.submitted.connect(lambda: submitted.append(True))
     form.edt_username.setText("justin")

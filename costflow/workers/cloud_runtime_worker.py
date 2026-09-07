@@ -12,6 +12,7 @@ from costflow.services.cloud_view_authority import SnapshotValidationError
 
 class CloudSnapshotWorker(QThread):
     loaded = pyqtSignal(int, object, object)
+    last_known = pyqtSignal(int, object, object)
     failed = pyqtSignal(int, object, object)
 
     def __init__(
@@ -46,6 +47,18 @@ class CloudSnapshotWorker(QThread):
     def run(self) -> None:
         if self._cancelled.is_set():
             return
+        if not self._cursor and not self._query_first_page:
+            load_cached = getattr(self._runtime, "load_last_known_snapshot", None)
+            if callable(load_cached):
+                try:
+                    from costflow.services.cloud_view_authority import validate_view_snapshot
+
+                    envelope = load_cached(self._scope)
+                    if envelope is not None and not self._cancelled.is_set():
+                        cached = validate_view_snapshot(envelope, expected_scope=self._scope)
+                        self.last_known.emit(self._generation, self._scope, cached)
+                except Exception as exc:  # noqa: BLE001 - a rejected cache never prevents online validation
+                    _mark_perf("CLOUD-CACHE-REJECTED", error=type(exc).__name__)
         try:
             if self._query_first_page:
                 snapshot = self._state.load_query(

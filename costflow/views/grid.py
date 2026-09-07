@@ -650,6 +650,7 @@ class GridModel(QAbstractTableModel):
         # ② 管理员放开数据列编辑：为真时 ADMIN_EDITABLE_KEYS 里的数据列在真实数据行
         # （record_id>=0、非分组行）上也可编辑。计算/派生/合成列不在白名单内，保持只读。
         self._admin_edit_all: bool = False
+        self._business_read_only: bool = False
         # 大改造III B1b: Excel 式行折叠(按科目层级)。_levels/_groups 由 _recompute_outline 据
         # 各行 cost_code_level 维护; OutlineHeader 经 getattr 读 _groups/_collapsed/_summary_row。
         # 无任何层级行时 _groups 为空 → 不折叠, 纵向表头退化为纯行号(对旧视图零影响)。
@@ -681,7 +682,18 @@ class GridModel(QAbstractTableModel):
     def set_admin_edit_all(self, enabled: bool) -> None:
         self._admin_edit_all = bool(enabled)
 
+    def set_business_read_only(self, enabled: bool) -> None:
+        """Fence business edits without changing row metadata or local selection."""
+        enabled = bool(enabled)
+        if enabled == self._business_read_only:
+            return
+        self._business_read_only = enabled
+        if self._rows and self._cols:
+            self.dataChanged.emit(self.index(0, 0), self.index(len(self._rows) - 1, len(self._cols) - 1), [])
+
     def _cell_editable(self, col: GridColumn, row: GridRow) -> bool:
+        if self._business_read_only:
+            return False
         # 条7: 内嵌固定合计行(row_id="__totals__")整行只读, 即便所在视图某列可编辑也不让改。
         if str(getattr(row, "row_id", "")) == "__totals__":
             return False

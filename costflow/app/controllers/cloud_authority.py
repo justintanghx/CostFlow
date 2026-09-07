@@ -397,6 +397,7 @@ class CloudAuthorityMixin:
         self._v2_cloud_snapshot_worker = None
         self._v2_cloud_flow_prefetch_worker = None
         self._v2_cloud_loading_scope = None
+        self._v2_cloud_showing_last_known = False
         self._v2_cloud_mutation_worker = None
         self._v2_cloud_job_worker = None
         self._v2_cloud_change_worker = None
@@ -502,6 +503,19 @@ class CloudAuthorityMixin:
             return None
         return self.__dict__.get("_v2_cloud_runtime")
 
+    def _v2_update_cloud_grid_editability(self) -> None:
+        grid = getattr(self, "_v2_dyn_grid", None)
+        model = grid.grid_model() if grid is not None else None
+        setter = getattr(model, "set_business_read_only", None)
+        if callable(setter):
+            setter(self._v2_cloud_authority_active() and bool(
+                self.__dict__.get("_v2_cloud_showing_last_known")
+                or self.__dict__.get("_v2_cloud_loading_scope")
+                or self.__dict__.get("_v2_cloud_publication_error")
+                or self.__dict__.get("_v2_cloud_session_loss_applied")
+                or self.__dict__.get("_v2_cloud_fail_closed_reason")
+            ))
+
     def _v2_update_transient_read_only_state(self) -> str:
         """Keep verified reads visible while a transport boundary is unavailable."""
 
@@ -515,7 +529,10 @@ class CloudAuthorityMixin:
             if self.__dict__.get(key)
         )
         message = " | ".join(dict.fromkeys(reasons))
+        if not message and self.__dict__.get("_v2_cloud_showing_last_known"):
+            message = t("status.cloud.last_known_readonly")
         self._v2_cloud_publication_error = message
+        self._v2_update_cloud_grid_editability()
         hint = getattr(self, "lbl_table_hint", None)
         if hint is None:
             return message
@@ -2626,19 +2643,20 @@ class CloudAuthorityMixin:
                 cached_snapshot,
                 local_repaint=True,
             )
-        # A reconnect, SSE/revision invalidation, explicit refresh, or view
-        # request starts a new online validation boundary. The previous
-        # revision is hidden until replacement evidence is verified. A local
-        # mutation acknowledgement is the narrow exception: its last verified
-        # same-scope surface remains visible and read-only during the follow-up
-        # read, without applying the acknowledgement as business row data.
+        # Keep an already verified same-scope surface while checking freshness.
+        # The loading scope fences edits; a failed read retains it read-only.
+        # A response never becomes business data until fully validated.
         self._v2_cloud_loading_scope = scope
+        self._v2_update_cloud_grid_editability()
         current_snapshot = self.__dict__.get("_v2_cloud_snapshot")
         preserve_ack_surface = (
-            bool(preserve_verified_surface)
-            and current_snapshot is not None
+            current_snapshot is not None
             and _cloud_scope_identity(getattr(current_snapshot, "scope", None))
             == _cloud_scope_identity(scope)
+            and (
+                bool(preserve_verified_surface)
+                or _snapshot_has_complete_last_known_view(current_snapshot)
+            )
         )
         preserve_verified_surface = (
             restore_cached_scope
@@ -2686,6 +2704,7 @@ class CloudAuthorityMixin:
             parent=self,
         )
         worker.loaded.connect(self._v2_on_authoritative_view_loaded)
+        worker.last_known.connect(self._v2_on_last_known_view_loaded)
         worker.failed.connect(self._v2_on_authoritative_view_failed)
         self._v2_retain_cloud_worker(worker)
         self._v2_cloud_snapshot_worker = worker
@@ -2810,6 +2829,7 @@ class CloudAuthorityMixin:
             # and the normal online load path would remain mandatory.
             worker.cancel()
             self._v2_cloud_snapshot_worker = None
+        self._v2_cloud_loading_scope = None
         generation = state.begin(scope)
         self._v2_on_authoritative_view_loaded(
             generation,
@@ -2841,6 +2861,26 @@ class CloudAuthorityMixin:
         self._v2_cloud_snapshot_worker = None
         self._v2_cloud_loading_scope = None
 
+    def _v2_on_last_known_view_loaded(self, generation, scope, snapshot) -> None:
+        state = self.__dict__.get("_v2_cloud_authority_state")
+        if state is None or not state.is_current(scope, generation):
+            return
+        current = self.__dict__.get("_v2_cloud_snapshot")
+        if current is not None and _cloud_scope_identity(current.scope) == _cloud_scope_identity(scope):
+            return
+        if not _snapshot_has_complete_last_known_view(snapshot):
+            return
+        worker = self.__dict__.get("_v2_cloud_snapshot_worker")
+        self._v2_on_authoritative_view_loaded(generation, scope, snapshot, local_repaint=True)
+        if self.__dict__.get("_v2_cloud_snapshot") is not snapshot:
+            return
+        self._v2_cloud_snapshot_worker = worker
+        self._v2_cloud_loading_scope = scope
+        self._v2_cloud_showing_last_known = True
+        self._v2_cloud_page_unavailable_reason = {"message_key": "status.cloud.last_known_readonly"}
+        self._v2_update_transient_read_only_state()
+        self._v2_set_data_state_banner(t("status.cloud.last_known_readonly"), tone="warning")
+
     def _v2_on_authoritative_view_loaded(
         self,
         generation,
@@ -2861,7 +2901,9 @@ class CloudAuthorityMixin:
             # a queued Qt signal after navigation.  Never let that stale result
             # clear the new worker reference or repaint rows from another scope.
             return
-        self._v2_cloud_snapshot_worker = None
+        if not local_repaint:
+            self._v2_cloud_showing_last_known = False
+            self._v2_cloud_snapshot_worker = None
         pending_cursor = str(
             self.__dict__.get("_v2_cloud_flow_pending_cursor") or ""
         )
@@ -2942,7 +2984,8 @@ class CloudAuthorityMixin:
         update_master_buttons = getattr(self, "_v2_update_master_edit_buttons", None)
         if callable(update_master_buttons):
             update_master_buttons()
-        self._v2_cloud_loading_scope = None
+        if not local_repaint:
+            self._v2_cloud_loading_scope = None
         # Column visibility, grouping, outline levels and freeze are this
         # device's presentation state.  A cloud snapshot must not overwrite
         # them or make a local display action depend on business-data I/O.
@@ -3141,8 +3184,9 @@ class CloudAuthorityMixin:
         if mode == ViewMode.FLOW:
             self.__dict__.pop("_v2_cloud_pending_repaint_state", None)
         self._v2_cloud_snapshot = snapshot
-        self._v2_cloud_page_unavailable_reason = ""
-        self._v2_cloud_sse_unavailable_reason = ""
+        if not local_repaint:
+            self._v2_cloud_page_unavailable_reason = ""
+            self._v2_cloud_sse_unavailable_reason = ""
         self._v2_base_grid_rows = list(rows)
         self._v2_cloud_financial_display = display
         if mode == ViewMode.FLOW:
@@ -3226,6 +3270,7 @@ class CloudAuthorityMixin:
             self._v2_set_data_state_banner("")
         if incomplete_message:
             self._v2_cloud_publication_error = incomplete_message
+            self._v2_update_cloud_grid_editability()
         else:
             self._v2_update_transient_read_only_state()
         if not local_repaint:
@@ -4969,8 +5014,9 @@ class CloudAuthorityMixin:
         ):
             self._v2_cloud_snapshot_worker = None
             self._v2_cloud_loading_scope = None
+            self._v2_cloud_showing_last_known = True
             message = _ui_error_message(
-                "status.cloud.data_unavailable",
+                "status.cloud.last_known_readonly",
                 error,
                 context="cloud_authority._v2_on_authoritative_view_failed.cached",
             )
@@ -5482,14 +5528,12 @@ class CloudAuthorityMixin:
                 background="#ECEFF1",
                 cost_code_level=1,
                 cells={
-                    "sw_cost_code": label,
                     "recognized_cost_code": label,
                     "flow_detail": description,
                     **amount_cells,
                 },
                 raw_cells={
                     "row_kind": "header",
-                    "sw_cost_code": code,
                     "recognized_cost_code": code,
                     "recognized_cost_code_desc": description,
                     "flow_amount": flow_total if complete else None,
@@ -5500,14 +5544,12 @@ class CloudAuthorityMixin:
                     column.key for column in visible_columns(ViewMode.FLOW, set())
                 },
                 cell_bold={
-                    "sw_cost_code",
                     "recognized_cost_code",
                     "flow_amount",
                     "split_amount",
                 },
             )
             if code != UNCATEGORIZED_COST_CODE_BUCKET_ID and not description:
-                header.cell_backgrounds["sw_cost_code"] = ui_colors.RECOGNITION_UNMATCHED
                 header.cell_backgrounds["recognized_cost_code"] = (
                     ui_colors.RECOGNITION_UNMATCHED
                 )
@@ -5817,13 +5859,21 @@ class CloudAuthorityMixin:
                 else {}
             )
             candidate_sources = current_sources if isinstance(current_sources, dict) else {}
+        source_rows = snapshot.rows
+        if mode in {ViewMode.FLOW, ViewMode.COST_CODE} and "contract_ledger" in candidate_sources:
+            from costflow.services.cloud_dropdown_candidates import bind_contract_candidates
+
+            # Page one carries the scope-bound catalog once. New page/code
+            # combinations and assembled caches reuse the same display rule.
+            candidate_sources = dict(candidate_sources)
+            source_rows = bind_contract_candidates(source_rows, candidate_sources)
         parsed_candidate_sources: dict[str, _SharedDropdownCandidatePayload] = {}
         rows: list[GridRow] = []
         flat_layout = True
         metadata: dict[str, dict[str, Any]] = {}
         admin_check = getattr(self, "_v2_is_admin_user", None)
         is_admin_user = bool(admin_check()) if callable(admin_check) else False
-        for index, item in enumerate(snapshot.rows):
+        for index, item in enumerate(source_rows):
             row_key = str(item.get("row_key") or item.get("entity_id") or f"row-{index}")
             if row_key in metadata:
                 raise ValueError("validated cloud snapshot contains a duplicate row identity")
@@ -5975,6 +6025,17 @@ class CloudAuthorityMixin:
                 parent_row_key=str(item.get("parent_row_key") or ""),
                 footer_own=footer_own,
             )
+            if mode in {ViewMode.FLOW, ViewMode.COST_CODE}:
+                # Older published snapshots may contain recognition styling on
+                # the source field. Render the retained raw source unchanged.
+                row.cell_backgrounds.pop("sw_cost_code", None)
+                row.tooltips.pop("sw_cost_code", None)
+                if not row.is_group and str(source_values.get("row_kind") or "") not in {"header", "budget"}:
+                    for source_field in ("flow_cost_code", "_source_sw_cost_code", "sw_cost_code"):
+                        if source_field in source_values:
+                            raw_code = source_values[source_field]
+                            row.cells["sw_cost_code"] = "" if raw_code is None else str(raw_code)
+                            break
             if isinstance(contract_ids, list) and len(contract_ids) > 1:
                 row.tooltips["attributed_contract"] = t("contract.attribution.multiple").format(count=len(contract_ids))
             if cost_code_level or row.parent_row_key or row.level:
@@ -6710,7 +6771,7 @@ class CloudAuthorityMixin:
             return False
         mutation_context = dict(self.__dict__.get("_v2_cloud_mutation_context") or {})
         scoped_dialog = mutation_context.get("refresh_scoped_dialog")
-        if scoped_dialog is None and (
+        if self.__dict__.get("_v2_cloud_showing_last_known") or scoped_dialog is None and (
             self.__dict__.get("_v2_cloud_loading_scope") is not None
             or str(self.__dict__.get("_v2_cloud_publication_error") or "")
         ):
@@ -7699,6 +7760,10 @@ def _display_value(
         }
         if text_value in legacy:
             return t(legacy[text_value])
+    if field_key == "sw_cost_code":
+        from costflow.services.runtime_presentation import raw_flow_cost_code
+
+        return raw_flow_cost_code(source)
     if field_key == "flow_detail":
         if str(source.get("row_kind") or "").strip() == "header":
             try:
@@ -7766,8 +7831,12 @@ def _display_value(
         if str(value or "").strip() in {"子行", "sub", "sub_row", "yes", "true", "1"}:
             return t("project.row_type.sub")
         return ""
-    if field_key == "csd_code" and source.get("unclassified"):
-        return t("summary_detail.unclassified")
+    if field_key == "csd_code":
+        if source.get("unclassified"):
+            return t("summary_detail.unclassified")
+        from costflow.cost_code_display import format_cost_code_display
+
+        return format_cost_code_display(value, source.get("code_description", "")).text
     if (is_amount or is_percent) and not isinstance(value, bool):
         raw_number = "" if value is None else str(value).strip()
         already_percent = raw_number.endswith("%")
@@ -8392,6 +8461,17 @@ def _is_terminal_cloud_session_error(error: object) -> bool:
         "session_revoked",
         "session_expired",
     }
+
+
+def _snapshot_has_complete_last_known_view(snapshot: object) -> bool:
+    if str(getattr(snapshot, "state", "")) not in {"ready", "verified_empty"}:
+        return False
+    if str(getattr(getattr(snapshot, "scope", None), "view_key", "")) == "flow":
+        return (
+            not str(getattr(snapshot, "query_hash", "") or "")
+            and len(getattr(snapshot, "rows", ())) == int(getattr(snapshot, "total_count", -1))
+        )
+    return True
 
 
 def _is_transient_cloud_read_failure(error: object) -> bool:

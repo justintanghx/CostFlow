@@ -262,7 +262,7 @@ def test_download_menu_is_after_ai_and_enters_checkbox_mode(qapp):
         def _v2_on_toolbar_action(self, *_args):
             pass
 
-        def _v2_enter_download_mode(self):
+        def _v2_open_download_panel(self):
             self.entered = True
 
     window = Window()

@@ -54,7 +54,14 @@ class GridMixin:
         # 清掉所有派生缓存(刷新输入 budgets、按码合同、成本汇总)+ 提升代次, 确保
         # 「改了识别/台账/主数据/预算…」后下次刷新全部现算、不出旧数据(owner 关切)。
         if self._v2_cloud_authority_active():
-            self._v2_discard_authoritative_candidate(self._v2_view_mode)
+            scope = self._v2_cloud_scope_for_mode(self._v2_view_mode)
+            runtime = self._v2_cloud_runtime_instance()
+            invalidate = getattr(runtime, "invalidate_snapshot", None)
+            if callable(invalidate):
+                invalidate(scope)
+            state = self.__dict__.get("_v2_cloud_authority_state")
+            if state is not None:
+                state.invalidate(scope)
             self._v2_request_authoritative_view()
             return
         if hasattr(self, "_v2_mark_db_dirty"):
@@ -2729,6 +2736,7 @@ class GridMixin:
     def _v2_cloud_flow_projection_rows(self):
         from costflow import ui_colors
         from costflow.schema import record_id_for_key
+        from costflow.services.runtime_presentation import raw_flow_cost_code
         from costflow.views.grid import GridRow
         from costflow.views.presenter import _cost_code_display
 
@@ -2744,11 +2752,7 @@ class GridMixin:
             recognized_cost_code = str(
                 detail.get("recognized_cost_code") or detail.get("cost_code") or ""
             ).strip()
-            flow_cost_code = str(
-                detail.get("flow_cost_code")
-                or detail.get("sw_cost_code")
-                or recognized_cost_code
-            ).strip()
+            flow_cost_code = raw_flow_cost_code(detail)
             cost_codes = getattr(self, "_costflow_cost_codes", None)
 
             def _display(
@@ -2773,10 +2777,6 @@ class GridMixin:
                 recognized_cost_code,
                 "recognized_cost_code_description",
             )
-            flow_display, flow_matched = _display(
-                flow_cost_code,
-                "flow_cost_code_description",
-            )
             amount = detail.get("amount", detail.get("split_amount"))
             try:
                 amount_text = f"{float(amount or 0):.2f}"
@@ -2784,7 +2784,7 @@ class GridMixin:
                 amount_text = str(amount or "")
             cells = {
                 "recognized_cost_code": recognized_display,
-                "sw_cost_code": flow_display,
+                "sw_cost_code": flow_cost_code,
                 "split_amount": amount_text,
                 "flow_amount": amount_text,
                 "recognized_project_name": project_id,
@@ -2810,8 +2810,6 @@ class GridMixin:
                 row.cell_backgrounds["recognized_cost_code"] = (
                     ui_colors.RECOGNITION_UNMATCHED
                 )
-            if flow_cost_code and not flow_matched:
-                row.cell_backgrounds["sw_cost_code"] = ui_colors.RECOGNITION_UNMATCHED
             row.readonly_override.update(cells)
             rows.append(row)
         return rows

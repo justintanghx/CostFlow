@@ -1715,7 +1715,10 @@ async def apply_contract_row_override_mutation(
     await _require_project(cur, project_id, user)
     await cur.execute("""select leaf.recognized_project_id,coalesce(manual.is_deleted,0) as split_deleted,
         case when manual.row_id is not null and coalesce(manual.is_deleted,0)=0 then manual.recognized_project_id
-             else leaf.recognized_project_id end as current_project_id
+             else leaf.recognized_project_id end as current_project_id,
+        case when manual.row_id is not null and coalesce(manual.is_deleted,0)=0
+             then coalesce(nullif(manual.recognized_cost_code,''),manual.cost_code)
+             else coalesce(nullif(leaf.recognized_cost_code,''),leaf.cost_code) end as current_cost_code
         from business_flow_projection_leaf_rows leaf join source_transactions source
           on source.org_id=leaf.org_id and source.source_key=leaf.source_key and source.record_key=leaf.record_key
           and source.is_deleted=0
@@ -1725,11 +1728,14 @@ async def apply_contract_row_override_mutation(
     if not leaves and restoring_history:
         from .flow_history_identity import retained_flow_identities
 
-        await cur.execute("select record_id from split_rows where org_id=%s and row_id=%s", (user.org_id, row_id))
+        await cur.execute("""select record_id,
+            coalesce(nullif(recognized_cost_code,''),cost_code) as current_cost_code
+            from split_rows where org_id=%s and row_id=%s""", (user.org_id, row_id))
         retained = await cur.fetchone()
         if retained is not None:
             identities = await retained_flow_identities(cur, retained["record_id"], org_id=user.org_id)
-            leaves = [{"current_project_id": row["project_id"], "split_deleted": 0}
+            leaves = [{"current_project_id": row["project_id"], "split_deleted": 0,
+                       "current_cost_code": retained["current_cost_code"]}
                       for row in identities if row["row_id"] == row_id]
     if len(leaves) != 1 or leaves[0]["split_deleted"]:
         raise MutationRejected(409, "contract_flow_changed", "the flow split is no longer available; refresh before assigning a contract")
@@ -1745,17 +1751,34 @@ async def apply_contract_row_override_mutation(
     )
     if contract_ids:
         await cur.execute(
-            """select id from cloud_contract_ledger
-            where org_id=%s and id=any(%s::text[]) and project_id=%s
-              and coalesce(is_deleted,0)=0""",
-            (ORG_ID, contract_ids, project_id),
+            """select contract.id,contract.project_id,line.id as line_id,
+                      coalesce(nullif(line.project_id,''),contract.project_id) as line_project_id,
+                      line.scope_cost_code
+               from cloud_contract_ledger contract
+               left join cloud_contract_ledger_lines line
+                 on line.org_id=contract.org_id and line.contract_id=contract.id
+                and coalesce(line.is_deleted,0)=0
+               where contract.org_id=%s and contract.id=any(%s::text[])
+                 and coalesce(contract.is_deleted,0)=0""",
+            (ORG_ID, contract_ids),
         )
-        existing = {str(row.get("id") or "") for row in await cur.fetchall()}
+        from .contract_candidates import applicable_contract
+
+        contracts = {}
+        for row in await cur.fetchall():
+            cid = str(row.get("id") or "")
+            entry = contracts.setdefault(cid, {"project_id": row.get("project_id"), "lines": []})
+            if row.get("line_id"):
+                entry["lines"].append({"project_id": row.get("line_project_id"),
+                                       "scope_cost_code": row.get("scope_cost_code")})
+        code = str(leaves[0].get("current_cost_code") or "")
+        existing = {cid for cid, entry in contracts.items()
+                    if applicable_contract(entry, project_id, code)}
         if existing != set(contract_ids):
             raise MutationRejected(
                 400,
                 "invalid_contract_scope",
-                "all contract_ids must be active contracts in the requested project",
+                "all contract_ids must be active contracts in the requested project and cost-code scope",
             )
     payload = {
         "row_id": row_id,

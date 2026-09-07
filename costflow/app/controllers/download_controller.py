@@ -96,6 +96,11 @@ def _download_event_text(event: object) -> str:
 
 
 class DownloadMixin:
+    def _v2_open_download_panel(self):
+        """Open the visible download controls from the permanent top menu."""
+        self._v2_show_command_panel(getattr(self, "download_tab", None))
+        return self._v2_enter_download_mode()
+
     def _v2_enter_download_mode(self, *, grid=None):
         from costflow.views.grid_columns import ViewMode
 

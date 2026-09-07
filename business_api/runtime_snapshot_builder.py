@@ -9,6 +9,7 @@ from typing import Any
 from fastapi.concurrency import run_in_threadpool
 
 from costflow.services.cloud_dropdown_candidates import (
+    CONTRACT_SOURCE,
     COST_CODE_SOURCE,
     PROJECT_SOURCE,
     VENDOR_SOURCE,
@@ -473,6 +474,8 @@ async def _runtime_cost_code_candidate_source(
 async def _runtime_dropdown_candidate_source(
     provider: ReadModelProvider,
     source_key: str,
+    *,
+    project_ids: tuple[str, ...] | None = None,
 ) -> dict[str, Any]:
     try:
         if source_key == PROJECT_SOURCE:
@@ -502,6 +505,28 @@ async def _runtime_dropdown_candidate_source(
             if not callable(reader):
                 return unavailable_source_payload(source_key)
             return await _runtime_cost_code_candidate_source(provider)
+        if source_key == CONTRACT_SOURCE:
+            from .contract_candidates import contract_candidate_catalog
+
+            if project_ids == ():
+                return contract_candidate_catalog({"source_complete": True, "projection_revision": "0"})
+            pages = []
+            cursor = ""
+            seen = {cursor}
+            for _ in range(10_000):
+                page = await run_in_threadpool(
+                    lambda cursor=cursor: provider.contract_ledger(project_ids=project_ids or (), limit=1000, cursor=cursor)
+                )
+                if not isinstance(page, dict):
+                    return unavailable_source_payload(source_key)
+                pages.append(page)
+                if not page.get("has_more"):
+                    return contract_candidate_catalog(merge_runtime_pages("contract_ledger", pages), project_ids=project_ids)
+                cursor = str(page.get("next_cursor") or "")
+                if not cursor or cursor in seen:
+                    return unavailable_source_payload(source_key)
+                seen.add(cursor)
+            return unavailable_source_payload(source_key)
     except Exception:
         # Candidate failure must not replace a valid read-only grid snapshot.
         # The fail-closed state is carried to the editor as visible feedback.
@@ -512,11 +537,12 @@ async def _runtime_dropdown_candidate_sources(
     provider: ReadModelProvider,
     *,
     view_key: str,
+    project_ids: tuple[str, ...] | None = None,
 ) -> dict[str, dict[str, Any]]:
     source_keys = source_keys_for_view(canonical_view_key(view_key))
     payloads = await asyncio.gather(
         *(
-            _runtime_dropdown_candidate_source(provider, source_key)
+            _runtime_dropdown_candidate_source(provider, source_key, project_ids=project_ids)
             for source_key in source_keys
         )
     )
@@ -716,6 +742,7 @@ async def _runtime_complete_snapshot_payload(
         candidate_sources = await _runtime_dropdown_candidate_sources(
             provider,
             view_key=clean_view,
+            project_ids=project_ids,
         )
     return normalize_runtime_snapshot(
         view_key,
