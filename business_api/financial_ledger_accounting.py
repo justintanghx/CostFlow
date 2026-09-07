@@ -340,31 +340,7 @@ async def _context(cur, request, user, *, committing):
     scope = await mutation_scope(cur, (body,), user)
     guard = await acquire_scope(cur, scope, write=committing)
     await _require_project(cur, project_id, user, lock=committing)
-    await cur.execute(
-        """select exists(
-          select 1 from source_transactions source
-          where source.org_id=%s and coalesce(source.is_deleted,0)=0
-            and (btrim(coalesce(source.request_no,''))=any(%s::text[]) or (%s and source.source_key='ramp'))
-            and not exists(select 1 from business_flow_projection_leaf_rows leaf
-              where leaf.org_id=source.org_id and leaf.source_key=source.source_key
-                and leaf.record_key=source.record_key and leaf.is_leaf)
-        ) as missing""", (user.org_id, list(scope.flow_numbers), scope.ramp),
-    )
-    if (await cur.fetchone())["missing"]:
-        raise MutationRejected(409, "ledger_flow_not_ready", "source projection is incomplete")
-    await cur.execute(
-        """select 1 from business_compute_jobs where status in ('queued','leased','running')
-        and job_type in ('fingerprint_source_rows','rebuild_split_rows','rebuild_project_resolution',
-                         'rebuild_vendor_resolution')
-        and (project_ids='[]'::jsonb or exists(select 1 from jsonb_array_elements_text(project_ids) project
-          where project=any(%s::text[])) or exists(
-          select 1 from jsonb_array_elements(coalesce(request_scope->'source_records','[]'::jsonb)) record
-          join source_transactions source on source.source_key=record->>'source_key'
-            and source.record_key=record->>'record_key'
-          where btrim(coalesce(source.request_no,''))=any(%s::text[]) or (%s and source.source_key='ramp')))
-        limit 1""", (list(scope.project_ids), list(scope.flow_numbers), scope.ramp)
-    )
-    if await cur.fetchone():
+    if not (await ledger_flow_input_coverage(cur, scope))["complete"]:
         raise MutationRejected(409, "ledger_projection_pending", "source projections are updating")
     rows, vendors = await _load_flow_comparison_inputs(cur, org_id=user.org_id, scope=scope)
     alias_rows = await _load_alias_rows(cur, org_id=user.org_id)
@@ -412,6 +388,36 @@ async def load_flow_comparison_context(cur, *, org_id, scope=None):
         return await _accounting_cpu(_flow_comparison_context, rows, vendors, alias_rows)
 
 
+async def ledger_flow_input_coverage(cur, scope):
+    """Validate exactly the candidate records protected by the caller's scope."""
+    from .analysis_projections import _ANALYSIS_INPUT_ROW_LIMIT
+    from .postgres_read_models import PostgresReadModelProvider
+    from .project_analysis_outputs import _build_with_transaction_reader
+    from .read_models import ReadModelUnavailable
+
+    await cur.execute(
+        """select source.source_key,source.record_key from source_transactions source
+        where source.org_id=%s and (%s or btrim(coalesce(source.request_no,''))=any(%s::text[])
+          or (%s and source.source_key='ramp') or exists(
+            select 1 from business_flow_projection_leaf_rows leaf where leaf.org_id=source.org_id
+              and leaf.source_key=source.source_key and leaf.record_key=source.record_key and leaf.is_leaf
+              and leaf.recognized_project_id=any(%s::text[])))
+          and (coalesce(source.is_deleted,0)=0 or exists(
+            select 1 from business_flow_projection_leaf_rows leaf where leaf.org_id=source.org_id
+              and leaf.source_key=source.source_key and leaf.record_key=source.record_key and leaf.is_leaf))
+        order by source.source_key,source.record_key limit %s""",
+        (scope.org_id, scope.global_write, list(scope.flow_numbers), scope.ramp,
+         list(scope.project_ids), _ANALYSIS_INPUT_ROW_LIMIT + 1),
+    )
+    records = tuple((row["source_key"], row["record_key"]) for row in await cur.fetchall())
+    if len(records) > _ANALYSIS_INPUT_ROW_LIMIT:
+        raise ReadModelUnavailable("ledger Flow coverage exceeds the bounded analysis input")
+    return await _build_with_transaction_reader(cur, lambda fetchall:
+        PostgresReadModelProvider("", org_id=scope.org_id, query_runner=fetchall,
+                                 query_runner_trust_jsonb=True).project_input_coverage(
+                                     project_ids=scope.project_ids, source_records=records))
+
+
 async def _load_flow_comparison_inputs(cur, *, org_id, scope=None):
     """Copy query results on the owning event loop; never pass a DB object out."""
     from .analysis_projections import _ANALYSIS_INPUT_ROW_LIMIT
@@ -455,18 +461,33 @@ async def _load_flow_comparison_inputs(cur, *, org_id, scope=None):
 
 
 async def _load_alias_rows(cur, *, org_id):
+    from .vendor_supplier_jobs import VENDOR_RECOGNITION_SCHEMA_VERSION, _text
+
     # Alias uniqueness is organization-wide. Keep this small identity read
     # independent from the much larger split/financial rows; alias writers use
     # the exclusive master gate, so scoped accounting sees one alias generation.
-    await cur.execute("""select distinct source.payee,
-        coalesce(nullif(vendor.recognized_vendor_name,''),source.payee,'') as recognized_vendor_name,
+    await cur.execute("""select distinct source.payee as source_payee,vendor.raw_payee as payee,
+        coalesce(nullif(vendor.recognized_vendor_name,''),vendor.raw_payee,'') as recognized_vendor_name,
         coalesce(vendor.recognized_vendor_id,'') as recognized_vendor_id
         from source_transactions source join business_vendor_resolution_rows vendor
           on vendor.org_id=source.org_id and vendor.source_key=source.source_key and vendor.record_key=source.record_key
-        where source.org_id=%s and coalesce(source.is_deleted,0)=0 and exists(
-          select 1 from business_flow_projection_leaf_rows leaf where leaf.org_id=source.org_id
-            and leaf.source_key=source.source_key and leaf.record_key=source.record_key and leaf.is_leaf)""", (org_id,))
-    return [dict(row) for row in await cur.fetchall()]
+        where source.org_id=%s and coalesce(source.is_deleted,0)=0
+          and vendor.source_batch_id is not distinct from source.source_batch_id
+          and vendor.recognition_schema_version=%s and vendor.effective_match_key is not null
+          and vendor.flow_output_revision=(select max(leaf.output_revision)
+            from business_flow_projection_leaf_rows leaf where leaf.org_id=source.org_id
+              and leaf.source_key=source.source_key and leaf.record_key=source.record_key and leaf.is_leaf
+            having bool_and(leaf.source_batch_id is not distinct from source.source_batch_id))""",
+        (org_id, VENDOR_RECOGNITION_SCHEMA_VERSION))
+    aliases = {}
+    for row in await cur.fetchall():
+        alias = dict(row)
+        # Match the producer's Python whitespace rules, including Excel tabs,
+        # newlines and non-breaking spaces; never normalize the source itself.
+        if alias["payee"] == _text(alias.pop("source_payee")):
+            identity = (alias["payee"], alias["recognized_vendor_name"], alias["recognized_vendor_id"])
+            aliases[identity] = alias
+    return list(aliases.values())
 
 
 def _flow_comparison_context(rows, vendors, alias_rows=None):
@@ -901,6 +922,8 @@ async def apply_financial_ledger_mutation(cur, body, user, *, prepared=None):
         raise MutationRejected(400, "ledger_project_mismatch", "ledger project identity mismatch")
     public, context, merged, results = (prepared if prepared is not None
         else await prepare_accounting(cur, body.payload, user, committing=True))
+    if prepared is not None and not (await ledger_flow_input_coverage(cur, context["dependency_guard"].scope))["complete"]:
+        raise MutationRejected(409, "ledger_projection_pending", "source projections are updating")
     if public["blocked"]:
         raise MutationRejected(409, "ledger_requires_review", "ledger has unresolved accounting decisions")
     if body.payload.get("preview_hash") != public["preview_hash"]:

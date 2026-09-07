@@ -10,7 +10,7 @@ from decimal import Decimal
 import pytest
 
 from business_api.impact import ImpactGraph
-from business_api.models import MutationDryRunRequest, UserContext
+from business_api.models import MutationDryRunRequest, SourceImportRequest, UserContext
 from business_api.postgres_repository import PostgresBusinessRepository
 from business_api.project_rollup_jobs import _load_p1_project_financial_facts
 from business_api.repository import MutationRejected, RevisionConflict
@@ -26,6 +26,43 @@ from tests.test_business_api_postgres_roundtrip import _run_async
 from tests.test_business_api_postgres_roundtrip import postgres_dsn as _postgres_dsn
 
 postgres_dsn = _postgres_dsn
+
+
+async def _published_flows(repository, user, flows):
+    """Create complete ledger inputs through the shipping import/worker chain."""
+    from business_api.authority_jobs import recalculate_contract_rollups
+
+    async with repository._pool.connection() as conn:
+        async with conn.cursor() as cur:
+            await cur.execute("update cloud_project_master set project_name='16970 Cypress Way' "
+                              "where project_id='project-1'")
+            await cur.execute("insert into cloud_cost_code_dict(org_id,code,description,level) values "
+                              "('local','01-00-0000','General',1),('local','01-01-0000','Labor',2),"
+                              "('local','01-01-0010','Labor',3)")
+            await recalculate_contract_rollups(cur, {"job_id": uuid.uuid4().hex,
+                                                     "project_ids": ["project-1"],
+                                                     "job_type": "recalculate_contract_rollups"})
+    request = SourceImportRequest(
+        source_kind="source_rows", source_key="payment_lark", base_revision=0,
+        client_import_id=uuid.uuid4().hex, import_mode="snapshot",
+        rows=[{"record_key": key, "request_no": number, "payee": payee, "amount": amount,
+               "flow_split_amount": amount, "status": "Approved",
+               "flow_type": "Payment - Project Expense (Hard Cost)",
+               "desc_project": "16970 Cypress Way", "sw_project_addr": "16970 Cypress Way",
+               "desc_cost_code": "01-01-0010", "sw_cost_code": "01-01-0010"}
+              for key, number, payee, amount in flows],
+    )
+    await repository.import_source(request, user=user, impact=ImpactGraph().resolve("import", "source_rows"),
+                                   operation_id=request.client_import_id, diagnostics_id="ledger-fixture")
+    result = await repository.run_queued_compute_jobs(max_jobs=5)
+    assert result.completed == 5, result.model_dump()
+    async with repository._pool.connection() as conn:
+        async with conn.cursor() as cur:
+            await cur.execute("select record_key,record_id,row_id from business_flow_projection_leaf_rows "
+                              "where source_key='payment_lark' and is_leaf")
+            leaves = {row["record_key"]: dict(row) for row in await cur.fetchall()}
+    assert set(leaves) == {key for key, *_ in flows}
+    return leaves
 
 
 def test_ledger_atomic_cost_refund_replay_and_manual_delete_preservation(postgres_dsn):
@@ -53,13 +90,11 @@ async def _large_http_accounting(dsn, monkeypatch):
             return user
 
     repository = PostgresBusinessRepository(dsn)
+    await _published_flows(repository, user, (("large-ledger", "001", "Recipient", "250"),))
     async with repository._pool.connection() as conn:
         async with conn.cursor() as cur:
-            await cur.execute("""insert into source_transactions(source_key,record_key,request_no,payee,amount,flow_type,status)
-                values('speed_lark','large-ledger','001','Recipient','250','Speed Lark','Approved')""")
-            await cur.execute("""insert into business_flow_projection_leaf_rows(org_id,source_key,record_key,record_id,row_id,
-                level,sort_order,is_leaf,recognized_project_id,recognized_project_name,split_amount,output_revision)
-                values('local','speed_lark','large-ledger',901,'large-ledger',0,0,true,'project-1','Project 1',250,1)""")
+            await cur.execute("select count(*) as count from business_mutations")
+            imported_mutation_count = (await cur.fetchone())["count"]
     checker = FakeSessionChecker()
     app = create_app(_settings(), auth_backend=Auth(), repository=repository, session_checker=checker)
     lines = [asdict(PaymentLine(uuid.uuid4().hex, "Payments", i + 1, "-1", flow_no="001", payee="Recipient",
@@ -98,7 +133,7 @@ async def _large_http_accounting(dsn, monkeypatch):
         async with repository._pool.connection() as conn:
             async with conn.cursor() as cur:
                 await cur.execute("select count(*) as count from business_mutations")
-                assert (await cur.fetchone())["count"] == 1
+                assert (await cur.fetchone())["count"] == imported_mutation_count + 1
                 await cur.execute("select count(*) as count from cloud_off_process_cost")
                 assert (await cur.fetchone())["count"] == 0  # All 250 payments match one flow, no duplicate costs.
                 await cur.execute("select revision,jsonb_array_length(ledger_lines) as count from business_financial_ledgers")
@@ -218,26 +253,18 @@ async def _concurrent_accounting(dsn, monkeypatch):
 async def _flow_accounting(dsn):
     repository = PostgresBusinessRepository(dsn)
     user = UserContext(user_id="ledger-editor", role="super_admin", project_ids=["project-1"])
+    # Three recipients/flows: exact, mismatch, previously excluded.
+    leaves = await _published_flows(repository, user, (
+        ("flow-1", "001", "Alpha", "100"), ("flow-2", "001", "Beta", "100"),
+        ("flow-3", "002", "Gamma", "100"),
+    ))
+    excluded_record_id = leaves["flow-3"]["record_id"]
     conn = await repository._pool.acquire()
     async with conn:
         async with conn.cursor() as cur:
-            # Three recipients/flows: exact, mismatch, previously excluded.
-            for index, (number, payee) in enumerate((("001", "Alpha"), ("001", "Beta"), ("002", "Gamma")), 1):
-                await cur.execute(
-                    """insert into source_transactions(source_key,record_key,request_no,payee,amount,flow_type,status)
-                    values('speed_lark',%s,%s,%s,'100','Speed Lark','Approved')""",
-                    (f"flow-{index}", number, payee),
-                )
-                await cur.execute(
-                    """insert into business_flow_projection_leaf_rows(
-                    org_id,source_key,record_key,record_id,row_id,level,sort_order,is_leaf,
-                    recognized_project_id,recognized_project_name,split_amount,output_revision)
-                    values('local','speed_lark',%s,%s,%s,0,0,true,'project-1','Project 1',100,1)""",
-                    (f"flow-{index}", index, f"leaf-{index}"),
-                )
             await cur.execute(
                 """insert into cell_state(record_id,"column",value,updated_at)
-                values(3,'include_in_dynamic','no',0)"""
+                values(%s,'include_in_dynamic','no',0)""", (excluded_record_id,),
             )
     lines = [PaymentLine(str(uuid.uuid4()), "Payments", index + 3, amount,
                          flow_no=number, payee=payee, payment_date="2026-08-31")
@@ -266,7 +293,7 @@ async def _flow_accounting(dsn):
     conn = await repository._pool.acquire()
     async with conn:
         async with conn.cursor() as cur:
-            await cur.execute("select value,revision from cell_state where record_id=3")
+            await cur.execute("select value,revision from cell_state where record_id=%s", (excluded_record_id,))
             assert dict(await cur.fetchone()) == {"value": "yes", "revision": 2}
             await cur.execute("select count(*) as count from cloud_off_process_cost")
             assert (await cur.fetchone())["count"] == 0
@@ -289,7 +316,12 @@ async def _flow_accounting(dsn):
     conn = await repository._pool.acquire()
     async with conn:
         async with conn.cursor() as cur:
-            await cur.execute("update business_flow_projection_leaf_rows set split_amount=101,output_revision=2 where row_id='leaf-1'")
+            from business_api.vendor_supplier_jobs import rebuild_vendor_resolution
+
+            await cur.execute("update business_flow_projection_leaf_rows set split_amount=101,"
+                              "output_revision=output_revision+1 where row_id=%s", (leaves["flow-1"]["row_id"],))
+            await rebuild_vendor_resolution(cur, {"job_id": uuid.uuid4().hex, "source_key": "payment_lark",
+                                                   "job_type": "rebuild_vendor_resolution"})
     stale = MutationDryRunRequest(
         operation="upsert", entity_type="financial_ledger", entity_id="project-1",
         base_revision=preview["revision"], client_mutation_id=uuid.uuid4().hex,
@@ -321,9 +353,9 @@ async def _flow_accounting(dsn):
     conn = await repository._pool.acquire()
     async with conn:
         async with conn.cursor() as cur:
-            await cur.execute("select value,revision from cell_state where record_id=3")
+            await cur.execute("select value,revision from cell_state where record_id=%s", (excluded_record_id,))
             assert dict(await cur.fetchone()) == {"value": "yes", "revision": 2}
-            await cur.execute("select retired from business_financial_ledger_flags where record_id=3")
+            await cur.execute("select retired from business_financial_ledger_flags where record_id=%s", (excluded_record_id,))
             assert not (await cur.fetchone())["retired"]
 
 

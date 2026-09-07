@@ -1,0 +1,258 @@
+"""Accounting must never join current source identities to obsolete flow leaves."""
+
+import uuid
+from dataclasses import asdict
+
+import httpx
+import pytest
+
+from business_api.app import create_app
+from business_api.impact import ImpactGraph
+from business_api.ledger_comparison_refresh import refresh_ledger_comparisons
+from business_api.models import SourceImportRequest, UserContext
+from business_api.postgres_repository import PostgresBusinessRepository
+from business_api.read_models import ReadModelUnavailable
+from costflow.services.financial_ledger import RULE_VERSION, PaymentLine
+from tests.test_business_api_contracts import FakeSessionChecker, _settings
+from tests.test_business_api_postgres_roundtrip import _run_async
+from tests.test_business_api_postgres_roundtrip import postgres_dsn as _postgres_dsn
+from tests.test_projection_replay_postgres import _business_hashes
+
+postgres_dsn = _postgres_dsn
+
+
+class _Auth:
+    async def user_from_bearer(self, token):
+        return UserContext(user_id=token, role="super_admin", project_ids=["project-1"])
+
+
+async def _start(dsn):
+    repository = PostgresBusinessRepository(dsn)
+    user = UserContext(user_id="ledger-owner", role="super_admin")
+    async with repository._pool.connection() as conn:
+        await conn.execute("update cloud_project_master set project_name='16970 Cypress Way' where project_id='project-1'")
+        await conn.execute("insert into cloud_cost_code_dict(org_id,code,description,level) values"
+                           "('local','01-00-0000','General',1),('local','01-01-0000','Labor',2),('local','01-01-0010','Labor',3)")
+        await conn.execute("insert into business_contract_rollup_outputs(output_revision,job_id,job_type,row_count) "
+                           "values(1,'contracts','recalculate_contract_rollups',0)")
+    row = {"record_key": "payment:one", "request_no": "FLOW-001", "amount": "100", "flow_split_amount": "100",
+           "payee": "Acme", "status": "Approved", "flow_type": "Payment - Project Expense (Hard Cost)",
+           "desc_project": "16970 Cypress Way", "sw_project_addr": "16970 Cypress Way",
+           "desc_cost_code": "01-01-0010", "sw_cost_code": "01-01-0010",
+           "desc_reason": "null", "desc_details": "[]"}
+
+    async def import_rows(rows, revision):
+        request = SourceImportRequest(source_kind="source_rows", source_key="payment_lark", base_revision=revision,
+                                      client_import_id=uuid.uuid4().hex, import_mode="snapshot", rows=rows)
+        return await repository.import_source(request, user=user, impact=ImpactGraph().resolve("import", "source_rows"),
+            operation_id=request.client_import_id, diagnostics_id="ledger-input-readiness")
+
+    first = await import_rows([row], 0)
+    jobs = await repository.run_queued_compute_jobs(max_jobs=5)
+    assert jobs.completed == 5, jobs.model_dump()
+    app = create_app(_settings(), auth_backend=_Auth(), repository=repository, session_checker=FakeSessionChecker())
+    headers = {"Authorization": "Bearer ledger-owner", "X-CostFlow-Client-Version": "2.3.0",
+               "X-CostFlow-Actor-Session-Id": "ledger-session"}
+    request = {"project_id": "project-1", "currency": "USD", "currency_confirmed": True,
+               "rule_version": RULE_VERSION, "mode": "complete",
+               "lines": [asdict(PaymentLine(uuid.uuid4().hex, "Payments", 2, "-100", flow_no="FLOW-001", payee="Acme"))]}
+    return repository, app, headers, request, row, first, import_rows
+
+
+_TABLES = ("business_financial_ledgers", "business_financial_ledger_links", "business_financial_ledger_flags",
+           "business_financial_ledger_comparisons", "cloud_off_process_cost", "cell_state", "business_revisions",
+           "business_dependency_revisions", "business_mutations", "business_change_events")
+
+
+def _command(preview):
+    return {"operation": "upsert", "entity_type": "financial_ledger", "entity_id": "project-1",
+            "base_revision": preview["revision"], "client_mutation_id": uuid.uuid4().hex,
+            "payload": {**preview["request"], "preview_hash": preview["preview_hash"]}}
+
+
+@pytest.mark.parametrize("terminal", ["failed", "dead", "cancelled", "cancelling"])
+def test_unpublished_source_blocks_ledger_preview_commit_without_drift(postgres_dsn, terminal):
+    async def scenario():
+        repository, app, headers, request, row, first, import_rows = await _start(postgres_dsn)
+        try:
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+                preview = await client.post("/financial-ledgers/preview", headers=headers, json=request)
+                assert preview.status_code == 200, preview.text
+                old = preview.json()
+                initial = _command(old)
+                saved = await client.post("/financial-ledgers/commit", headers={**headers, "Idempotency-Key": initial["client_mutation_id"]}, json=initial)
+                assert saved.status_code == 200, saved.text
+                published = await repository.run_queued_compute_jobs(max_jobs=5)
+                assert published.items and all(item.status == "succeeded" for item in published.items), published
+                old = (await client.post("/financial-ledgers/preview", headers=headers, json=request)).json()
+                changed = await import_rows([{**row, "amount": "150", "flow_split_amount": "150"}], first.revision)
+                ids = [job.job_id for job in changed.queued_jobs]
+                async with repository._pool.connection() as conn:
+                    await conn.execute("update business_compute_jobs set status=%s where job_id=any(%s::text[])", (terminal, ids))
+                    leaf = await (await conn.execute("select sum(split_amount) as amount from business_flow_projection_leaf_rows where is_leaf")).fetchone()
+                    assert leaf["amount"] == 100  # Preserve the actual preceding worker output.
+                before = await _business_hashes(repository, _TABLES)
+                pending = await client.post("/financial-ledgers/preview", headers=headers, json=request)
+                assert pending.status_code == 409 and pending.json()["code"] == "ledger_projection_pending", pending.text
+                command = _command(old)
+                rejected = await client.post("/financial-ledgers/commit", headers={**headers, "Idempotency-Key": command["client_mutation_id"]}, json=command)
+                assert rejected.status_code == 409 and rejected.json()["code"] == "ledger_projection_pending", rejected.text
+                with pytest.raises(ReadModelUnavailable, match="complete Flow publication"):
+                    async with repository._pool.connection() as conn:
+                        async with conn.cursor() as cur:
+                            await refresh_ledger_comparisons(cur, {"job_id": uuid.uuid4().hex,
+                                "job_type": "recalculate_project_rollups", "project_ids": ["project-1"],
+                                "request_scope": {"source_records": [], "candidate_change": False}})
+                assert await _business_hashes(repository, _TABLES) == before
+                if terminal == "dead":
+                    # A later genuine import/worker supersedes failed history;
+                    # the failed receipts themselves are never rewritten.
+                    await import_rows([{**row, "amount": "160", "flow_split_amount": "160"}], changed.revision)
+                else:
+                    async with repository._pool.connection() as conn:
+                        await conn.execute("update business_compute_jobs set status='queued',not_before=now(),cancel_requested_at=null "
+                                           "where job_id=any(%s::text[])", (ids,))
+                recovered = await repository.run_queued_compute_jobs(max_jobs=5)
+                assert recovered.completed == 5, recovered.model_dump()
+                ready = await client.post("/financial-ledgers/preview", headers=headers, json=request)
+                assert ready.status_code == 200, ready.text
+                assert ready.json()["comparisons"][0]["flow_amount"] == ("160.00" if terminal == "dead" else "150.00")
+        finally:
+            await repository._pool.close()
+    _run_async(scenario())
+
+
+def test_prepared_commit_rechecks_job_readiness_without_business_version_change(postgres_dsn, monkeypatch):
+    async def scenario():
+        from business_api import financial_ledger_accounting as accounting
+
+        repository, app, headers, request, _row, first, _import_rows = await _start(postgres_dsn)
+        try:
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+                preview = await client.post("/financial-ledgers/preview", headers=headers, json=request)
+                assert preview.status_code == 200, preview.text
+                command = _command(preview.json())
+                before = await _business_hashes(repository, _TABLES)
+                original = accounting.prepare_repository_accounting
+
+                async def prepared_then_failed(*args, **kwargs):
+                    prepared = await original(*args, **kwargs)
+                    target = next(job.job_id for job in first.queued_jobs if job.job_type == "rebuild_split_rows")
+                    async with repository._pool.connection() as conn:
+                        await conn.execute("update business_compute_jobs set status='failed' where job_id=%s", (target,))
+                    return prepared
+
+                monkeypatch.setattr(accounting, "prepare_repository_accounting", prepared_then_failed)
+                rejected = await client.post("/financial-ledgers/commit", headers={**headers, "Idempotency-Key": command["client_mutation_id"]}, json=command)
+                assert rejected.status_code == 409 and rejected.json()["code"] == "ledger_projection_pending", rejected.text
+                assert await _business_hashes(repository, _TABLES) == before
+        finally:
+            await repository._pool.close()
+    _run_async(scenario())
+
+
+async def _peer(repository, *, project_id="peer", source_key="payment_lark", flow_no="PEER", projected=True, payee="Acme"):
+    from psycopg.types.json import Jsonb
+
+    from business_api.authority_jobs import fingerprint_source_rows
+    from business_api.flow_projection_jobs import rebuild_flow_projection
+    from business_api.vendor_supplier_jobs import rebuild_vendor_resolution
+    from tests.test_projection_project_concurrency_postgres import _queue_job
+
+    async with repository._pool.connection() as conn:
+        async with conn.cursor() as cur:
+            if project_id:
+                await cur.execute("insert into cloud_project_master(org_id,project_id,project_name) values('local',%s,'Peer property')", (project_id,))
+            await cur.execute("insert into source_transactions(source_key,record_key,request_no,payee,amount,flow_split_amount,"
+                              "flow_type,status,desc_project,sw_project_addr,desc_cost_code,sw_cost_code) "
+                              "values(%s,'peer-source',%s,%s,'20','20',%s,'Approved',%s,%s,'01-01-0010','01-01-0010')",
+                              (source_key, flow_no, payee, "Ramp" if source_key == "ramp" else "Payment - Project Expense (Hard Cost)",
+                               "Peer property" if project_id else "", "Peer property" if project_id else ""))
+            refs = [{"source_key": source_key, "record_key": "peer-source"}]
+            projects = [project_id] if project_id else []
+            if projected:
+                await fingerprint_source_rows(cur, {"job_id": uuid.uuid4().hex, "source_key": source_key})
+                await rebuild_flow_projection(cur, {"job_id": uuid.uuid4().hex, "job_type": "rebuild_split_rows",
+                    "source_key": source_key, "project_ids": projects, "request_scope": {"source_records": refs}})
+    async with repository._pool.connection() as conn:
+        async with conn.cursor() as cur:
+            if projected:
+                await rebuild_vendor_resolution(cur, {"job_id": uuid.uuid4().hex, "job_type": "rebuild_vendor_resolution"})
+            target = uuid.uuid4().hex
+            await _queue_job(conn, target, projects, status="dead")
+            await cur.execute("update business_compute_jobs set job_type='rebuild_split_rows',source_key=%s,"
+                              "request_scope=%s where job_id=%s", (source_key, Jsonb({"source_records": refs}), target))
+    return target
+
+
+@pytest.mark.parametrize("domain", ["cross_project", "no_project", "ramp", "no_leaf", "unrelated"])
+def test_ledger_candidate_coverage_includes_missing_and_foreign_records_only_when_relevant(postgres_dsn, domain):
+    async def scenario():
+        repository, app, headers, request, _row, _first, _import_rows = await _start(postgres_dsn)
+        try:
+            await _peer(repository, project_id="peer" if domain in {"cross_project", "unrelated"} else "",
+                        source_key="ramp" if domain == "ramp" else "payment_lark",
+                        flow_no="PEER" if domain == "unrelated" else "FLOW-001", projected=domain != "no_leaf")
+            if domain == "ramp":
+                request["lines"][0].update(flow_no="", ledger_type="Ramp")
+            before = await _business_hashes(repository, _TABLES)
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+                response = await client.post("/financial-ledgers/preview", headers=headers, json=request)
+                assert response.status_code == (200 if domain == "unrelated" else 409), response.text
+                if domain != "unrelated":
+                    assert response.json()["code"] == "ledger_projection_pending"
+            assert await _business_hashes(repository, _TABLES) == before
+        finally:
+            await repository._pool.close()
+    _run_async(scenario())
+
+
+def test_unrelated_failed_source_cannot_publish_a_new_supplier_alias(postgres_dsn):
+    async def scenario():
+        repository, app, headers, request, _row, _first, _import_rows = await _start(postgres_dsn)
+        try:
+            from business_api.financial_ledger_accounting import _load_alias_rows
+
+            raw_payee = " \t\u00a0aCME\u00a0\r\n "
+            await _peer(repository, payee=raw_payee)
+            async with repository._pool.connection() as conn:
+                async with conn.cursor() as cur:
+                    aliases = await _load_alias_rows(cur, org_id="local")
+                    assert any(row["payee"] == "aCME" and row["recognized_vendor_id"] for row in aliases), aliases
+                    await cur.execute("select payee from source_transactions where record_key='peer-source'")
+                    assert (await cur.fetchone())["payee"] == raw_payee
+                    assert all(set(row) == {"payee", "recognized_vendor_name", "recognized_vendor_id"} for row in aliases)
+                record = await (await conn.execute("select record_id from business_flow_projection_leaf_rows "
+                    "where record_key='peer-source' and is_leaf limit 1")).fetchone()
+                await conn.execute("insert into cloud_vendor_master(org_id,vendor_id,vendor_name) "
+                                   "values('local','replacement-vendor','Replacement Supplier')")
+            override = {"operation": "upsert", "entity_type": "vendor_resolution_override",
+                        "entity_id": str(record["record_id"]), "expected_revision": 0,
+                        "client_mutation_id": uuid.uuid4().hex,
+                        "payload": {"record_id": record["record_id"], "source_key": "payment_lark",
+                                    "record_key": "peer-source", "project_id": "peer", "project_ids": ["peer"],
+                                    "field_key": "recognized_vendor_name", "new_value": "Replacement Supplier"}}
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+                saved = await client.post("/mutations", headers={**headers, "Idempotency-Key": override["client_mutation_id"]}, json=override)
+                assert saved.status_code == 200, saved.text
+            async with repository._pool.connection() as conn:
+                await conn.execute("update business_compute_jobs set status='failed' where operation_id="
+                                   "(select operation_id from business_mutations where client_mutation_id=%s)",
+                                   (override["client_mutation_id"],))
+                async with conn.cursor() as cur:
+                    published_aliases = await _load_alias_rows(cur, org_id="local")
+                    assert published_aliases == aliases, "An unpublished manual override cannot change published alias identity"
+                # The failed source replacement has a new raw name; the
+                # published vendor still identifies the previous Acme input.
+                await conn.execute("update source_transactions set payee='Unrelated new alias',source_batch_id='unpublished-peer' "
+                                   "where record_key='peer-source'")
+            request["lines"][0]["payee"] = "Unrelated new alias"
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+                response = await client.post("/financial-ledgers/preview", headers=headers, json=request)
+                assert response.status_code == 200, response.text
+                result = response.json()
+                assert "unrelated new alias" not in result["aliases"]
+                assert all(item["status"] != "matched" for item in result["comparisons"])
+        finally:
+            await repository._pool.close()
+    _run_async(scenario())

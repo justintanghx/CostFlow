@@ -173,15 +173,25 @@ class PostgresReadModelProvider:
             self._payment_widget_cache_key = None
             self._payment_widget_cache_payload = None
 
-    def project_input_coverage(self, *, project_ids: tuple[str, ...]) -> dict[str, Any]:
-        """Prove scoped source/leaf/vendor inputs before publishing new totals."""
+    def project_input_coverage(self, *, project_ids: tuple[str, ...],
+                               source_records: tuple[tuple[str, str], ...] | None = None) -> dict[str, Any]:
+        """Prove project inputs, or an explicit accounting candidate record set."""
         from .authority_jobs import _hash
         from .flow_leaf_projection import _project_recognition_authority_from_rows
         from .vendor_supplier_jobs import VENDOR_RECOGNITION_SCHEMA_VERSION
 
         projects = tuple(sorted(set(str(value).strip() for value in project_ids if str(value).strip())))
-        if not projects:
+        if not projects and source_records is None:
             raise ReadModelUnavailable("project input coverage requires explicit projects")
+        explicit = source_records is not None
+        records = tuple(sorted(set(source_records or ())))
+        if explicit and not records:
+            return {"complete": True, "authority": "record_scoped_source_inputs", "project_ids": list(projects),
+                    "active_source_count": 0, "missing_requirements": [], "missing_counts": {}}
+        scope_sql = ("select * from unnest(%s::text[],%s::text[]) as selected(source_key,record_key)" if explicit else
+                     "select distinct source_key,record_key from business_flow_projection_leaf_rows "
+                     "where org_id=%s and is_leaf and recognized_project_id=any(%s::text[])")
+        scope_params = ([record[0] for record in records], [record[1] for record in records]) if explicit else (self._org_id, list(projects))
         fingerprint_fields = (
             "source_key record_key flow_type request_no status desc_project has_attachment url attachment_count "
             "desc_reason desc_details desc_cost_code sw_cost_code payer payee amount flow_split_amount sw_split_amount "
@@ -189,10 +199,9 @@ class PostgresReadModelProvider:
             "source_sheet source_row source_record_id raw_json"
         ).split()
         rows = self._fetchall(
-            """/* project_input_coverage */
+            f"""/* project_input_coverage */
             with scoped as (
-              select distinct source_key,record_key from business_flow_projection_leaf_rows
-              where org_id=%s and is_leaf and recognized_project_id=any(%s::text[])
+              {scope_sql}
             ), leaves as (
               select leaf.source_key,leaf.record_key,max(leaf.output_revision) as revision,
                      bool_and(leaf.source_batch_id is not distinct from source.source_batch_id) as current_batch
@@ -205,20 +214,21 @@ class PostgresReadModelProvider:
                    fingerprint.row_fingerprint,
                    resolution.source_batch_id as vendor_batch, resolution.flow_output_revision as vendor_leaf_revision,
                    resolution.effective_match_key, resolution.recognition_schema_version
-            from leaves left join source_transactions source on source.org_id=%s
-              and source.source_key=leaves.source_key and source.record_key=leaves.record_key
+            from scoped left join leaves using(source_key,record_key)
+            left join source_transactions source on source.org_id=%s
+              and source.source_key=scoped.source_key and source.record_key=scoped.record_key
             left join business_source_fingerprint_rows fingerprint on fingerprint.org_id=%s
               and fingerprint.source_key=leaves.source_key and fingerprint.record_key=leaves.record_key
             left join business_vendor_resolution_rows resolution on resolution.org_id=%s
               and resolution.source_key=leaves.source_key and resolution.record_key=leaves.record_key""",
-            (self._org_id, list(projects), self._org_id, self._org_id, self._org_id, self._org_id),
+            (*scope_params, self._org_id, self._org_id, self._org_id, self._org_id),
         )
         missing: dict[str, int] = {}
 
         def mark(key):
             missing[key] = missing.get(key, 0) + 1
 
-        manifests = self._fetchall(
+        manifests = [] if explicit else self._fetchall(
             """select manifest.source_key from business_source_snapshot_manifests manifest
             left join source_transactions source on source.source_key=manifest.source_key
               and source.org_id=%s and coalesce(source.is_deleted,0)=0
@@ -246,12 +256,16 @@ class PostgresReadModelProvider:
             """select source.source_key,source.record_key,source.desc_project,source.desc_project_addr,
                       source.sw_project_addr,source.raw_json
             from source_transactions source where source.org_id=%s and coalesce(source.is_deleted,0)=0
+            """ + ("and (source.source_key,source.record_key) in (select * from unnest(%s::text[],%s::text[])) " if explicit else "") + """
               and not exists(select 1 from business_flow_projection_leaf_rows leaf
                 where leaf.org_id=source.org_id and leaf.source_key=source.source_key
                   and leaf.record_key=source.record_key and leaf.is_leaf
-                  and leaf.source_batch_id is not distinct from source.source_batch_id)""", (self._org_id,),
+                  and leaf.source_batch_id is not distinct from source.source_batch_id)""",
+            (self._org_id, *scope_params) if explicit else (self._org_id,),
         )
-        if unresolved:
+        if unresolved and explicit:
+            missing["leaf.missing_or_stale_rows"] = len(unresolved)
+        elif unresolved:
             masters = self._fetchall(
                 "select project_id,project_number,project_name,raw_json from cloud_project_master "
                 "where org_id=%s and coalesce(is_deleted,0)=0 order by project_id", (self._org_id,),
@@ -280,11 +294,17 @@ class PostgresReadModelProvider:
                 elif known.intersection(projects):
                     mark("leaf.missing_or_stale_rows")
 
-        pending = self._fetchall(
-            """with records as (
+        records_sql = ("select distinct selected.source_key,selected.record_key,leaf.recognized_project_id as project_id "
+                       "from unnest(%s::text[],%s::text[]) selected(source_key,record_key) "
+                       "left join business_flow_projection_leaf_rows leaf on leaf.org_id=%s and leaf.is_leaf "
+                       "and leaf.source_key=selected.source_key and leaf.record_key=selected.record_key" if explicit else """
               select distinct source_key,record_key,recognized_project_id as project_id
               from business_flow_projection_leaf_rows where org_id=%s
                 and recognized_project_id=any(%s::text[])
+            """)
+        pending = self._fetchall(
+            f"""with records as (
+              {records_sql}
             ), latest as (
               select distinct on (record.source_key,record.record_key,
                 case when job.job_type='rebuild_project_resolution' then 'rebuild_split_rows' else job.job_type end)
@@ -307,15 +327,15 @@ class PostgresReadModelProvider:
                 case when job.job_type='rebuild_project_resolution' then 'rebuild_split_rows' else job.job_type end,
                 job.created_at desc,job.job_id desc
             ) select count(*) as pending_count from latest
-              where status not in ('succeeded','done')
+              where (status not in ('succeeded','done') or cancel_requested_at is not null)
                 and not (status='cancelled' and cancel_requested_at is null
                          and coalesce(coalesced,false) and coalesce(retained_status in ('succeeded','done'),false))""",
-            (self._org_id, list(projects)),
+            (*scope_params, self._org_id) if explicit else (self._org_id, list(projects)),
         )
         pending_count = _int((pending[0] if pending else {}).get("pending_count"))
         if pending_count:
             missing["source.project_jobs_pending"] = pending_count
-        return {"complete": not missing, "authority": "project_scoped_source_inputs",
+        return {"complete": not missing, "authority": "record_scoped_source_inputs" if explicit else "project_scoped_source_inputs",
                 "project_ids": list(projects), "active_source_count": len(rows),
                 "missing_requirements": sorted(missing), "missing_counts": missing}
 

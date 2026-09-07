@@ -15,7 +15,12 @@ from costflow.services.financial_ledger import (
 )
 
 from .change_events import canonical_content_hash
-from .financial_ledger_accounting import _lines, load_flow_comparison_context, read_ledger
+from .financial_ledger_accounting import (
+    _lines,
+    ledger_flow_input_coverage,
+    load_flow_comparison_context,
+    read_ledger,
+)
 from .job_control import checkpoint_job
 from .ledger_projection import comparison_content_hash, store_comparisons
 from .read_models import ReadModelUnavailable
@@ -96,16 +101,7 @@ async def refresh_ledger_comparisons(cur, job, *, input_generation=None, org_id=
     projects = [project for project in projects if published.get(project) != hashes[project]]
     changed = set()
     if projects:
-        await cur.execute(
-            """select exists(select 1 from source_transactions source
-            where source.org_id=%s and coalesce(source.is_deleted,0)=0
-              and (%s or btrim(coalesce(source.request_no,''))=any(%s::text[])
-                or (%s and source.source_key='ramp')) and not exists(
-              select 1 from business_flow_projection_leaf_rows leaf where leaf.org_id=source.org_id
-                and leaf.source_key=source.source_key and leaf.record_key=source.record_key and leaf.is_leaf)) as missing""",
-            (org_id, scope.global_write, list(scope.flow_numbers), scope.ramp),
-        )
-        if (await cur.fetchone())["missing"]:
+        if not (await ledger_flow_input_coverage(cur, scope))["complete"]:
             raise ReadModelUnavailable("ledger comparison awaits complete Flow publication")
         rows, groups, aliases = await load_flow_comparison_context(cur, org_id=org_id, scope=scope)
         del rows

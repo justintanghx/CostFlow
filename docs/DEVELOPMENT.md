@@ -138,6 +138,14 @@ imports do not advance business dependency versions. Mutation receipts and
 privacy-preserving SSE signals each bind their own exact payload hash; notification
 scope is verified independently of that hash.
 
+Ledger previews, final accounting and background comparisons share an explicit
+candidate-record input check. Current source fingerprints, leaf batches, vendor
+bindings and the latest job per record/family must agree; failed or cancelled
+rebuilds cannot join old split amounts to new source identities. The check covers
+cross-project numbers, unknown-project records and Ramp candidates without adding
+an organization-wide readiness scan. Shared supplier aliases use coherent published
+names, preserving existing whitespace normalization and excluding mixed versions.
+
 Future deployment must apply migrations057/058 and republish corrected project
 heads before claiming the changes live. All API/worker writers must use the same
 dependency protocol. Migration058 shares terminal-job coverage by content hash;
@@ -180,7 +188,7 @@ historical and cannot replace the master Phase 0–9 plan.
 | [`FORMULAS_AND_LINEAGE.md`](ui_redesign/FORMULAS_AND_LINEAGE.md) | Cost formulas, split rollups, formula lineage |
 | [`REPORTS.md`](ui_redesign/REPORTS.md) | Weekly/monthly reports, snapshots, revisions |
 | [`PERMISSIONS.md`](ui_redesign/PERMISSIONS.md) | Roles, approval, project permissions, conflicts |
-| [`SPECIAL_MODULES.md`](ui_redesign/SPECIAL_MODULES.md) | Labor, contract ledger, worker/supplier maintenance |
+| [`SPECIAL_MODULES.md`](ui_redesign/SPECIAL_MODULES.md) | Historical labor, contract ledger and supplier module design |
 | [`SOURCE_VERSIONING.md`](ui_redesign/SOURCE_VERSIONING.md) | Source versions, fingerprints, incremental import |
 | [`HEADLESS_BROWSER_REFRESH.md`](ui_redesign/HEADLESS_BROWSER_REFRESH.md) | Login vs headless refresh, session fallback |
 | [`IMPLEMENTATION_PHASES.md`](ui_redesign/IMPLEMENTATION_PHASES.md) | Phases 0–15 deliverables and acceptance criteria |
@@ -215,7 +223,7 @@ See [§7.6](#76-redesign-phase-map) for the code/test mapping per phase.
 | Report versions and snapshots | `costflow/services/reports.py`, `costflow/views/report_browser.py`, `costflow/app/controllers/analysis.py` | Generate Phase 9 weekly/monthly report versions, immutable revisions and snapshot payloads for global, project, cost-owner and project-type scopes using the local report mirror tables; expose a real PyQt report browser with scoped generation, time-version/revision browsing, formatted snapshot sections, an editable final report surface, Word/PDF export and automatic generation rule settings. |
 | Auth, permissions and scoped windows | `business_api/auth.py`, `costflow/services/permission_contract.py`, `costflow/services/cloud_runtime.py`, `costflow/services/scoped_views.py`, `costflow/views/scoped_workbench_dialog.py` | Supabase Auth and PostgreSQL RLS are authoritative. The only assignable roles are `super_admin`, `editor` and `guest`; legacy `admin` and `special_editor` values canonicalize to `super_admin` and `editor`. Every active user can read all non-hidden business data. Project/edit scope limits writes only, not reads; a guest is read-only by default but an explicit per-user rule may grant a normal business operation. The frozen PRODUCT manifest determines action visibility/disablement and server rejection, and every denial is visible rather than a silent no-op. Admin-service mutations require a recent `aal2` token. Scoped windows render only verified cloud snapshots; historical local permission mirrors are migration/test-only. |
 | Source acquisition metadata | `costflow/services/source_versioning.py` | Retained only for local acquisition metadata, migration diagnostics and tests. It must not publish authoritative source rows or replace cloud source state; production source imports go through `business_api /imports/files`. |
-| Special business modules | `business_api/postgres_repository.py`, `business_api/postgres_read_models.py`, `costflow/views/contract_ledger_dialog.py`, `costflow/views/supplier_maintenance_dialog.py`, `costflow/app/controllers/analysis.py` | Worker, contract-ledger, supplier and labor operations use typed Business API mutations/imports, PostgreSQL revision/audit and verified snapshots. Contract-ledger import generates detail lines only when required source facts are present; incomplete facts retain user-owned rows without invented recognition. Add/delete actions use stable UUIDs and surface stale-row/OCC failures. Legacy local audit/sync implementations are not shipping authority. |
+| Special business modules | `business_api/postgres_repository.py`, `business_api/postgres_read_models.py`, `costflow/views/contract_ledger_dialog.py`, `costflow/views/supplier_maintenance_dialog.py`, `costflow/app/controllers/analysis.py` | Contract-ledger, supplier and labor operations use typed Business API mutations/imports, PostgreSQL revision/audit and verified snapshots. The separate worker roster is retired. Contract-ledger import generates detail lines only when required source facts are present; incomplete facts retain user-owned rows without invented recognition. Add/delete actions use stable UUIDs and surface stale-row/OCC failures. Legacy local audit/sync implementations are not shipping authority. |
 | Unified right-click actions | `costflow/services/right_click_actions.py`, `costflow/views/grid_context_menu.py`, `costflow/app/controllers/grid_interaction.py` | Phase 14 selection normalization and shared download/AI/modify-details actions; `grid_context_menu.py` renders the standard PyQt menu layout and `GridInteractionMixin` wires it into the main grid and scoped workbench with multi-cell selection support. Extra view-specific actions explicitly ignore Qt's `checked` argument so no-argument handlers such as contract detail-line deletion run reliably. |
 | Plan consistency acceptance | `costflow/services/plan_acceptance.py`, `costflow/views/plan_acceptance_dialog.py`, `costflow/app/controllers/plan_acceptance.py`, `costflow/views/toolbar.py` | Final redesign acceptance workbench: registry of plan/UI_ARCHITECTURE requirements, runtime MainWindow probes classifying each item as UI-operable vs service-only vs missing, filterable PyQt checklist with refresh/copy/open-shortcut, toolbar **计划验收** entry. |
 | Legacy auto-cache & recovery | `costflow/services/cache.py` | Migration/test-only snapshot tooling. It cannot restore, publish or compute shared business state in the shipping 2.2.2 runtime. |

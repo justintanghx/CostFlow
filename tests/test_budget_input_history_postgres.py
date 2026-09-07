@@ -203,17 +203,18 @@ async def _nullable_budget(dsn, change_empty_inputs):
 
 
 def test_budget_delta_capacity_stops_before_scanning_remaining_changes(monkeypatch):
+    from types import SimpleNamespace
+
     from business_api import budget_input_delta as delta
 
     monkeypatch.setattr(delta, "MAX_BUDGET_DELTA_EDITS", 2)
     encoded = []
-    encoder = json.JSONEncoder.iterencode
+    class MeasuredEncoder(json.JSONEncoder):
+        def iterencode(self, value, *args, **kwargs):
+            encoded.append(value)
+            return super().iterencode(value, *args, **kwargs)
 
-    def measured(self, value, *args, **kwargs):
-        encoded.append(value)
-        return encoder(self, value, *args, **kwargs)
-
-    monkeypatch.setattr(json.JSONEncoder, "iterencode", measured)
+    monkeypatch.setattr(delta, "json", SimpleNamespace(JSONEncoder=MeasuredEncoder, dumps=json.dumps))
     with pytest.raises(MutationRejected, match="changed-cell count"):
         delta.budget_input_delta({str(index): index for index in range(75_000)}, {})
     assert len(encoded) == 2

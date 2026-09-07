@@ -2879,12 +2879,18 @@ def test_new_registered_types_complete_only_after_typed_output(
         job,
         manifest,
     ]
+    if isinstance(handler_result, (VendorResolutionResult, SupplierRollupResult)):
+        # No prior typed output; the following job row is the separate live-lease read.
+        fetchones.insert(2, None)
     if not isinstance(handler_result, ApplyAiCostAnalysisResult):
         fetchones.append({"event_sequence": 51})
     cursor = _Cursor(fetchones=fetchones)
     connection = _Connection(cursor)
+    handler_calls = []
 
     async def persisted_handler(_cursor, _job_row):
+        assert _cursor is cursor
+        handler_calls.append(_job_row["job_id"])
         return handler_result
 
     result = asyncio.run(
@@ -2900,6 +2906,7 @@ def test_new_registered_types_complete_only_after_typed_output(
     assert result.failed == 0
     assert result.items[0].job_type == job_type
     assert result.items[0].output_revision == 5
+    assert handler_calls == [job["job_id"]]
     assert connection.rollbacks == 0
     assert connection.commits == 3
     if isinstance(handler_result, CostCodeProjectionScanResult):
@@ -2920,10 +2927,14 @@ def test_new_registered_types_complete_only_after_typed_output(
 )
 def test_registered_handler_failure_rolls_back_before_retry_state(job_type: str) -> None:
     job = _job(job_type)
-    cursor = _Cursor(fetchones=[job, {"job_id": job["job_id"]}, job])
+    # Typed replay is absent, then the independent lease check succeeds.
+    cursor = _Cursor(fetchones=[job, {"job_id": job["job_id"]}, None, job])
     connection = _Connection(cursor)
+    handler_calls = []
 
     async def broken_handler(_cursor, _job_row):
+        assert _cursor is cursor
+        handler_calls.append(_job_row["job_id"])
         raise RuntimeError("typed projection failed")
 
     result = asyncio.run(
@@ -2936,6 +2947,7 @@ def test_registered_handler_failure_rolls_back_before_retry_state(job_type: str)
     )
 
     assert connection.rollbacks == 1
+    assert handler_calls == [job["job_id"]]
     assert result.items[0].status == "failed"
     assert "typed projection failed" in result.items[0].detail
     assert any("status='failed'" in sql.lower() for sql, _params in cursor.calls)
@@ -2960,18 +2972,30 @@ def test_registered_handler_failure_rolls_back_before_retry_state(job_type: str)
 )
 def test_registered_job_lease_loss_is_visible_and_never_succeeds(job_type: str) -> None:
     job = _job(job_type)
-    cursor = _Cursor(fetchones=[job, {"job_id": job["job_id"]}, None])
+    fetchones = [job, {"job_id": job["job_id"]}, None]
+    if job_type in {"rebuild_vendor_resolution", "recalculate_supplier_rollups"}:
+        # Missing replay and missing live lease are distinct database reads.
+        fetchones.insert(2, None)
+    cursor = _Cursor(fetchones=fetchones)
     connection = _Connection(cursor)
+    handler_calls = []
+
+    async def unexpected_handler(_cursor, _job_row):
+        handler_calls.append(_job_row["job_id"])
+        raise AssertionError("lost lease must prevent handler execution")
 
     result = asyncio.run(
         run_compute_projection_jobs(
             connection,
             max_jobs=1,
             worker_id="worker-1",
+            handlers={job_type: unexpected_handler},
         )
     )
 
     assert connection.rollbacks == 1
+    assert handler_calls == []
+    assert cursor.fetchones == []
     assert result.completed == 0
     assert result.items[0].status == "failed"
     assert "lease was lost" in result.items[0].detail

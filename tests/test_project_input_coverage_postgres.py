@@ -13,7 +13,7 @@ postgres_dsn = _postgres_dsn
 
 async def _coverage(cur):
     return await _build_with_transaction_reader(cur, lambda fetchall:
-        PostgresReadModelProvider("", query_runner=fetchall).project_input_coverage(project_ids=("project-1",)))
+        PostgresReadModelProvider("", query_runner=fetchall, query_runner_trust_jsonb=True).project_input_coverage(project_ids=("project-1",)))
 
 
 def test_scoped_input_proofs_and_unrelated_pending_project(postgres_dsn):
