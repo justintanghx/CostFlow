@@ -16,6 +16,43 @@ from tests.test_project_analysis_outputs_postgres import _seed
 postgres_dsn = _postgres_dsn
 
 
+def test_bootstrap_recheck_accepts_published_facts_and_repairs_missing_bundle(postgres_dsn):
+    """The shipping worker rechecks its outputs after draining, not just before publication."""
+    from business_api.compute_projection_jobs import ensure_required_projection_bootstrap_jobs
+
+    async def scenario():
+        repository = PostgresBusinessRepository(postgres_dsn)
+        try:
+            async with repository._pool.connection() as conn:
+                await conn.execute("insert into business_flow_projection_outputs"
+                                   "(output_revision,detail_rows,rollup_rows,leaf_rows) values(1,0,0,0)")
+                await conn.execute("update business_projection_revisions set revision=1 where projection_key='flow'")
+                async with conn.cursor() as cur:
+                    assert await ensure_required_projection_bootstrap_jobs(cur)
+            completed = await repository.run_queued_compute_jobs(max_jobs=20)
+            assert completed.items and all(item.status == "succeeded" for item in completed.items)
+            async with repository._pool.connection() as conn:
+                async with conn.cursor() as cur:
+                    assert await ensure_required_projection_bootstrap_jobs(cur) == ()
+                    for mutation in (
+                        "delete from business_project_runtime_snapshots where view_key='project_facts'",
+                        "update business_project_runtime_snapshots set payload_gzip=''::bytea where view_key='project_facts'",
+                        "update business_project_runtime_snapshots set content_hash=repeat('0',64) where view_key='project_facts'",
+                        "update business_project_runtime_snapshots set contract_version='obsolete' where view_key='project_facts'",
+                        "update business_project_runtime_snapshots set manifest=jsonb_set(manifest,'{total_count}','1') where view_key='project_facts'",
+                        "update business_project_analysis_heads set manifest=jsonb_set(manifest,'{views}','{}')",
+                    ):
+                        await cur.execute("savepoint incomplete_facts")
+                        await cur.execute(mutation)
+                        assert await ensure_required_projection_bootstrap_jobs(cur) == ("recalculate_project_rollups",)
+                        await cur.execute("rollback to savepoint incomplete_facts")
+                    assert await ensure_required_projection_bootstrap_jobs(cur) == ()
+        finally:
+            await repository._pool.close()
+
+    _run_async(scenario())
+
+
 def test_large_published_project_is_shared_by_concurrent_readers(postgres_dsn, monkeypatch, record_property):
     import business_api.app as app_module
 

@@ -431,6 +431,10 @@ async def ensure_required_projection_bootstrap_jobs(cur: Any) -> tuple[str, ...]
     row exists.  A transaction advisory lock plus active-job deferral keeps
     concurrent worker starts from producing competing repair chains.
     """
+    from costflow.services.project_facts import SCHEMA_VERSION as PROJECT_FACTS_SCHEMA_VERSION
+    from costflow.services.runtime_presentation import PRESENTATION_CONTRACT_VERSION
+
+    from .project_analysis_outputs import PROJECT_ANALYSIS_VIEWS
 
     await cur.execute(
         "select pg_advisory_xact_lock(%s)",
@@ -620,11 +624,22 @@ async def ensure_required_projection_bootstrap_jobs(cur: Any) -> tuple[str, ...]
              left join business_project_analysis_heads head
                on head.org_id=project.org_id and head.project_id=project.project_id
              where project.org_id='local' and coalesce(project.is_deleted,0)=0
-               and (head.schema_version is distinct from %s or
-                 (select count(*) from business_project_analysis_rows output
-                  where output.org_id=head.org_id and output.project_id=head.project_id and output.revision=head.revision)
-                 <> (select coalesce(sum((item.value->>'row_count')::bigint),0)+2
-                     from jsonb_each(head.manifest->'views') item))) as project_analysis_missing_count,
+               and (head.schema_version is distinct from %s
+                 or head.manifest->'views' is distinct from %s::jsonb
+                 or not exists (
+                   select 1 from business_project_runtime_snapshots snapshot
+                   where snapshot.org_id=head.org_id and snapshot.project_id=head.project_id
+                     and snapshot.revision=head.revision and snapshot.view_key='project_facts'
+                     and snapshot.contract_version=%s
+                     and snapshot.content_hash=head.manifest#>>'{facts,content_hash}'
+                     and snapshot.content_hash ~ '^[0-9a-f]{64}$'
+                     and octet_length(snapshot.payload_gzip)>0
+                     and snapshot.manifest->>'schema_version'=%s
+                     and snapshot.manifest->>'projection_revision'=head.revision::text
+                     and snapshot.manifest->>'state'='ready'
+                     and snapshot.manifest->>'total_count' ~ '^(0|[1-9][0-9]*)$'
+                     and snapshot.manifest->'total_count'=head.manifest#>'{facts,row_count}'
+                 ))) as project_analysis_missing_count,
             (select count(*) from business_contract_rollup_rows
              where org_id='local') as contract_row_count,
             revisions.*,
@@ -677,6 +692,9 @@ async def ensure_required_projection_bootstrap_jobs(cur: Any) -> tuple[str, ...]
             VENDOR_RECOGNITION_SCHEMA_VERSION,
             COST_CODE_FINANCIAL_FACT_SCHEMA_VERSION,
             PROJECT_ANALYSIS_SCHEMA_VERSION,
+            json.dumps(sorted(PROJECT_ANALYSIS_VIEWS)),
+            PRESENTATION_CONTRACT_VERSION,
+            PROJECT_FACTS_SCHEMA_VERSION,
             list(foundational_types),
         ),
     )
