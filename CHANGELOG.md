@@ -1,8 +1,26 @@
 # CostFlow_X 版本演进
 
-## 2.2.8
+## 2.3.0
 
-### Cloud and desktop repair candidate
+### Supplier and project workspace
+
+- Unify workers with suppliers while retaining original records, rates and
+  historical recognition through an audited, atomic migration.
+- Add supplier scope Cost Code candidates, explicit import mapping, stronger
+  name recognition and refresh-time supplementation of unmatched payees.
+- Add opt-in project supplier recoding, including off-process costs, and exact
+  visible-row Excel code paste as personal atomic history actions.
+- Open full independent view windows with shared login and personal history.
+- Add twelve-column project cost summary detail and export from the same
+  published subject facts and project areas.
+- Restore checked downloads after server or local refiltering while preserving
+  account, revision, pagination and visible-scope guards.
+- Stream legacy recognition retention in one database query while keeping the
+  migration atomic and memory use bounded.
+- Upgrade schema with a verified database clone and restore the database and
+  previous services together if maintenance fails before public entry reopens.
+
+### Cloud and desktop repairs
 
 - Publish shared project views and compressed desktop snapshots once per changed
   generation; bound concurrent construction, caches and request bodies. Preserve
@@ -23,8 +41,8 @@
   using a shipped hash manifest and Windows handle-bound deletion. Preserve
   unknown, modified, linked and busy files and show retry guidance.
 - Show the three shared source refresh timestamps, including unchanged successes.
-- These changes are under candidate verification; local focused checks do not
-  claim production deployment, installed acceptance or release promotion.
+
+## 2.2.8
 
 ### Restore authoritative view loading
 

@@ -19,9 +19,9 @@ SUCCESSOR_ASSET_SET_SHA256 = "8" * 64
 
 
 def _successor_binding(tmp_path: Path) -> dict[str, str]:
-    archive = tmp_path / "CostFlow-2.2.8-source.zip"
+    archive = tmp_path / "CostFlow-2.3.0-source.zip"
     if not archive.exists():
-        archive.write_bytes(b"exact 2.2.8 source")
+        archive.write_bytes(b"exact 2.3.0 source")
     return {
         "commit": "a" * 40,
         "tree": "b" * 40,
@@ -48,21 +48,21 @@ def _strict_signed_build_and_deploy(tmp_path: Path) -> dict[str, object]:
     binding = _successor_binding(tmp_path)
     gate = tmp_path / "full-gate.json"
     gate.write_text('{"terminal_status":"passed"}\n', encoding="utf-8")
-    baseline_bytes = b"baseline-full-2.2.6"
-    full_bytes = b"full-package-2.2.8"
-    delta_bytes = b"delta-package-2.2.8"
+    baseline_bytes = b"baseline-full-2.2.8"
+    full_bytes = b"full-package-2.3.0"
+    delta_bytes = b"delta-package-2.3.0"
     baseline_remote_name = (
-        f"CostFlow-2.2.6-{hashlib.sha256(baseline_bytes).hexdigest()[:12]}-full.nupkg"
+        f"CostFlow-2.2.8-{hashlib.sha256(baseline_bytes).hexdigest()[:12]}-full.nupkg"
     )
     full_name = (
-        f"CostFlow-2.2.8-{hashlib.sha256(full_bytes).hexdigest()[:12]}-full.nupkg"
+        f"CostFlow-2.3.0-{hashlib.sha256(full_bytes).hexdigest()[:12]}-full.nupkg"
     )
     delta_name = (
-        f"CostFlow-2.2.8-{hashlib.sha256(delta_bytes).hexdigest()[:12]}-delta.nupkg"
+        f"CostFlow-2.3.0-{hashlib.sha256(delta_bytes).hexdigest()[:12]}-delta.nupkg"
     )
     previous_rows = [
         _release_feed_row(
-            version="2.2.6",
+            version="2.2.8",
             package_type="Full",
             name=baseline_remote_name,
             content=baseline_bytes,
@@ -75,13 +75,13 @@ def _strict_signed_build_and_deploy(tmp_path: Path) -> dict[str, object]:
     )
     feed_rows = [
         _release_feed_row(
-            version="2.2.8",
+            version="2.3.0",
             package_type="Full",
             name=full_name,
             content=full_bytes,
         ),
         _release_feed_row(
-            version="2.2.8",
+            version="2.3.0",
             package_type="Delta",
             name=delta_name,
             content=delta_bytes,
@@ -90,10 +90,10 @@ def _strict_signed_build_and_deploy(tmp_path: Path) -> dict[str, object]:
     ]
     feed_bytes = (json.dumps({"Assets": feed_rows}, separators=(",", ":")) + "\n").encode()
     asset_specs = [
-        ("setup", "CostFlow-win-Setup-2.2.8.exe", b"setup-2.2.8"),
-        ("portable", "CostFlow-win-Portable-2.2.8.zip", b"portable-2.2.8"),
-        ("full_setup", "CostFlow-Full-Setup-2.2.8.exe", b"full-setup-2.2.8"),
-        ("baseline_full_nupkg", "CostFlow-2.2.6-full.nupkg", baseline_bytes),
+        ("setup", "CostFlow-win-Setup-2.3.0.exe", b"setup-2.3.0"),
+        ("portable", "CostFlow-win-Portable-2.3.0.zip", b"portable-2.3.0"),
+        ("full_setup", "CostFlow-Full-Setup-2.3.0.exe", b"full-setup-2.3.0"),
+        ("baseline_full_nupkg", "CostFlow-2.2.8-full.nupkg", baseline_bytes),
         ("full_nupkg", full_name, full_bytes),
         ("delta_nupkg", delta_name, delta_bytes),
         ("feed", "releases.win.json", feed_bytes),
@@ -110,13 +110,13 @@ def _strict_signed_build_and_deploy(tmp_path: Path) -> dict[str, object]:
                 "sha256": hashlib.sha256(content).hexdigest(),
             }
         )
-    signed_path = tmp_path / "signed-build-2.2.8.json"
+    signed_path = tmp_path / "signed-build-2.3.0.json"
     signed_path.write_text(
         json.dumps(
             {
                 "schema": "costflow.product_recovery_signed_build.v1",
                 "ready": True,
-                "release_version": "2.2.8",
+                "release_version": "2.3.0",
                 "binding": binding,
                 "signer_thumbprint": "c" * 40,
                 "full_gate": {
@@ -139,14 +139,14 @@ def _strict_signed_build_and_deploy(tmp_path: Path) -> dict[str, object]:
     _signed, normalized_binding, _assets, asset_set_sha256 = (
         mod.release_226_tail._validate_signed_build(signed_path)
     )
-    deploy_path = tmp_path / "deploy-2.2.8.json"
+    deploy_path = tmp_path / "deploy-2.3.0.json"
     deploy_path.write_text(
         json.dumps(
             {
                 "schema": "costflow.product_recovery_deploy.v1",
                 "ready": True,
                 "terminal_status": "passed",
-                "release_version": "2.2.8",
+                "release_version": "2.3.0",
                 "binding": normalized_binding,
                 "asset_set_sha256": asset_set_sha256,
             }
@@ -201,7 +201,7 @@ def _formal_report(*, ready: bool = True) -> mod.SmokeReport:
 
 
 def test_default_smoke_client_version_matches_committed_release() -> None:
-    assert __version__ == "2.2.8"
+    assert __version__ == "2.3.0"
     assert mod.DEFAULT_CLIENT_VERSION == __version__
 
 
@@ -531,7 +531,7 @@ def test_product_recovery_smoke_report_is_tail_compatible(
     files = _strict_signed_build_and_deploy(tmp_path)
     output = mod.write_product_recovery_report(
         _formal_report(),
-        output_path=tmp_path / "production-smoke-2.2.8.json",
+        output_path=tmp_path / "production-smoke-2.3.0.json",
         signed_build_manifest_path=files["signed"],
         deploy_receipt_path=files["deploy"],
     )
@@ -562,7 +562,7 @@ def test_successor_main_requires_signed_build_and_deploy_before_network(
         mod.main(
             [
                 "--release-version",
-                "2.2.8",
+                "2.3.0",
                 "--target",
                 "prod",
                 "--base-url",
@@ -625,7 +625,7 @@ def test_successor_main_validates_release_chain_before_smoke_network(
         mod.main(
             [
                 "--release-version",
-                "2.2.8",
+                "2.3.0",
                 "--target",
                 "prod",
                 "--base-url",
@@ -642,7 +642,7 @@ def test_successor_main_validates_release_chain_before_smoke_network(
     )
     assert events[:3] == ["validate", "ssl", "smoke"]
     assert events[-1] == "validate"
-    assert json.loads(output.read_text(encoding="utf-8"))["release_version"] == "2.2.8"
+    assert json.loads(output.read_text(encoding="utf-8"))["release_version"] == "2.3.0"
 
 
 def test_write_release_report_marks_skipped_formal_check_red(tmp_path: Path) -> None:

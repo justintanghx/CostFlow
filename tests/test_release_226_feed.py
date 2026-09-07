@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -31,15 +33,15 @@ def _asset(path: Path, *, version: str, package_type: str) -> dict[str, object]:
 
 
 def _inputs(tmp_path: Path) -> dict[str, Path]:
-    baseline = tmp_path / "CostFlow-2.2.6-full.nupkg"
-    full = tmp_path / "CostFlow-2.2.8-full.nupkg"
-    delta = tmp_path / "CostFlow-2.2.8-delta.nupkg"
-    baseline.write_bytes(b"accepted 2.2.6 full")
-    full.write_bytes(b"new 2.2.8 full")
-    delta.write_bytes(b"new 2.2.8 delta")
+    baseline = tmp_path / "CostFlow-2.2.8-full.nupkg"
+    full = tmp_path / "CostFlow-2.3.0-full.nupkg"
+    delta = tmp_path / "CostFlow-2.3.0-delta.nupkg"
+    baseline.write_bytes(b"accepted 2.2.8 full")
+    full.write_bytes(b"new 2.3.0 full")
+    delta.write_bytes(b"new 2.3.0 delta")
     remote_baseline = {
-        **_asset(baseline, version="2.2.6", package_type="Full"),
-        "FileName": f"CostFlow-2.2.6-{_sha256(baseline)[:12]}-full.nupkg",
+        **_asset(baseline, version="2.2.8", package_type="Full"),
+        "FileName": f"CostFlow-2.2.8-{_sha256(baseline)[:12]}-full.nupkg",
     }
     previous = _write_json(
         tmp_path / "previous-feed.json",
@@ -48,9 +50,9 @@ def _inputs(tmp_path: Path) -> dict[str, Path]:
                 remote_baseline,
                 {
                     "PackageId": "CostFlow",
-                    "Version": "2.2.6",
+                    "Version": "2.2.8",
                     "Type": "Delta",
-                    "FileName": "CostFlow-2.2.6-123456789abc-delta.nupkg",
+                    "FileName": "CostFlow-2.2.8-123456789abc-delta.nupkg",
                     "SHA1": "1" * 40,
                     "SHA256": "2" * 64,
                     "Size": 123,
@@ -71,9 +73,9 @@ def _inputs(tmp_path: Path) -> dict[str, Path]:
         tmp_path / "releases.win.json",
         {
             "Assets": [
-                _asset(full, version="2.2.8", package_type="Full"),
-                _asset(delta, version="2.2.8", package_type="Delta"),
-                _asset(baseline, version="2.2.6", package_type="Full"),
+                _asset(full, version="2.3.0", package_type="Full"),
+                _asset(delta, version="2.3.0", package_type="Delta"),
+                _asset(baseline, version="2.2.8", package_type="Full"),
             ]
         },
     )
@@ -99,14 +101,14 @@ def test_prepare_release_feed_content_addresses_new_packages_and_preserves_histo
         delta_nupkg_path=paths["delta"],
     )
 
-    expected_full = tmp_path / f"CostFlow-2.2.8-{_sha256(result['full'])[:12]}-full.nupkg"
-    expected_delta = tmp_path / f"CostFlow-2.2.8-{_sha256(result['delta'])[:12]}-delta.nupkg"
+    expected_full = tmp_path / f"CostFlow-2.3.0-{_sha256(result['full'])[:12]}-full.nupkg"
+    expected_delta = tmp_path / f"CostFlow-2.3.0-{_sha256(result['delta'])[:12]}-delta.nupkg"
     assert result["full"] == expected_full
     assert result["delta"] == expected_delta
     assert expected_full.is_file() and expected_delta.is_file()
     assert not paths["full"].exists() and not paths["delta"].exists()
     feed = json.loads(paths["generated"].read_text(encoding="utf-8"))
-    assert [row["Version"] for row in feed["Assets"]] == ["2.2.8", "2.2.8", "2.2.6", "2.2.6", "2.2.4"]
+    assert [row["Version"] for row in feed["Assets"]] == ["2.3.0", "2.3.0", "2.2.8", "2.2.8", "2.2.4"]
     assert feed["Assets"][0]["FileName"] == expected_full.name
     assert feed["Assets"][1]["FileName"] == expected_delta.name
     assert feed["Assets"][2:] == json.loads(paths["previous"].read_text(encoding="utf-8"))["Assets"]
@@ -146,7 +148,7 @@ def test_prepare_release_feed_rejects_drift_before_renaming(
 
 def test_prepare_release_feed_refuses_existing_content_addressed_target(tmp_path: Path) -> None:
     paths = _inputs(tmp_path)
-    target = tmp_path / f"CostFlow-2.2.8-{_sha256(paths['full'])[:12]}-full.nupkg"
+    target = tmp_path / f"CostFlow-2.3.0-{_sha256(paths['full'])[:12]}-full.nupkg"
     target.write_bytes(b"existing")
 
     with pytest.raises(ValueError, match="already exists"):
@@ -172,7 +174,7 @@ def test_baseline_preflight_needs_no_built_assets_and_never_writes(
         if mutation == "hash":
             payload["Assets"][0]["SHA256"] = "0" * 64
         elif mutation == "version":
-            payload["Assets"][0]["Version"] = "2.2.8"
+            payload["Assets"][0]["Version"] = "2.3.0"
         else:
             payload = {"Assets": []}
         _write_json(paths["previous"], payload)
@@ -194,3 +196,43 @@ def test_build_checks_baseline_before_generating_or_signing_assets() -> None:
         encoding="utf-8-sig"
     )
     assert script.index("--validate-baseline-only") < script.index("python -m PyInstaller")
+
+
+@pytest.mark.parametrize(
+    ("requested", "current", "previous", "accepted"),
+    [
+        ("2.3.0", "2.3.0", "2.2.8", True),
+        ("3.0.0", "3.0.0", "2.3.0", True),
+        ("2.2.8", "2.3.0", "2.2.8", False),
+        ("2.3.1", "2.3.0", "2.2.8", False),
+        ("2.3.0", "2.3.0", "2.3.0", False),
+        ("2.3.0", "2.3.0", "2.3.1", False),
+    ],
+)
+def test_real_build_version_guard_accepts_minor_but_binds_current_and_older_baseline(
+    tmp_path: Path, requested: str, current: str, previous: str, accepted: bool
+) -> None:
+    powershell = shutil.which("powershell.exe") or shutil.which("pwsh")
+    if powershell is None:
+        pytest.skip("PowerShell is required to execute the release version guard")
+    script = (Path(__file__).resolve().parents[1] / "scripts" / "release.ps1").read_text(
+        encoding="utf-8-sig"
+    )
+    start = script.index("    $releaseVersions = @(python -c ")
+    guard = script[start:script.index('    $baselineName = ', start)]
+    harness = tmp_path / "build-version-guard.ps1"
+    harness.write_text(
+        "$ErrorActionPreference = 'Stop'\n"
+        f"$Version = '{requested}'\n$requestedReleaseVersion = [version]$Version\n"
+        "function python { $global:LASTEXITCODE = 0; "
+        f"@('{current}', '{previous}') }}\n"
+        + guard,
+        encoding="utf-8-sig",
+    )
+    result = subprocess.run(
+        [powershell, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", str(harness)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert (result.returncode == 0) is accepted, result.stdout + result.stderr

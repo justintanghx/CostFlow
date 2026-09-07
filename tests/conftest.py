@@ -68,7 +68,10 @@ _QUALITY_GATE_B_MODULES = {
     "test_signed_gui_acceptance.py",
 }
 _QUALITY_GATE_B_FIXTURES = {"main_window", "loaded_window"}
-_QUALITY_GATE_C_MODULES = {"test_business_api_cloud_authority_real_postgres.py"}
+_QUALITY_GATE_C_MODULES = {
+    "test_business_api_cloud_authority_real_postgres.py",
+    "test_phase9_database_recovery_postgres.py",
+}
 _QUALITY_POSTGRES_FIXTURES = {
     "postgres_dsn",
     "shared_postgres_dsn",

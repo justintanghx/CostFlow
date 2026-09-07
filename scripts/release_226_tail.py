@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fail-closed, 2.2.8-only release-tail adapter for CostFlow.
+"""Fail-closed, 2.3.0-only release-tail adapter for CostFlow.
 
 The module deliberately separates immutable local preparation from external
 effects.  Object-store writes are possible only through an injected adapter,
@@ -21,8 +21,10 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Protocol
 
-RELEASE_VERSION = "2.2.8"
-PREVIOUS_VERSION = "2.2.6"
+try:
+    from scripts.release_226_feed import PREVIOUS_VERSION, RELEASE_VERSION
+except ImportError:  # Direct script execution.
+    from release_226_feed import PREVIOUS_VERSION, RELEASE_VERSION  # type: ignore[no-redef]
 SIGNED_BUILD_SCHEMA = "costflow.product_recovery_signed_build.v1"
 PROMOTION_SCHEMA = "costflow.product_recovery_promotion.v1"
 FEED_READBACK_SCHEMA = "costflow.product_recovery_feed_readback.v1"
@@ -31,8 +33,8 @@ CANARY_SCHEMA = "costflow.product_recovery_canary.v1"
 RELEASE_SCHEMA = "costflow.product_recovery_release.v1"
 FEED_NAME = "releases.win.json"
 PROMOTION_LOCK_NAME = "release-promotion.lock.json"
-APPLY_CONFIRMATION = "PROMOTE COSTFLOW 2.2.8 FEED LAST"
-RESTORE_CONFIRMATION = "RESTORE COSTFLOW 2.2.6 FEED"
+APPLY_CONFIRMATION = f"PROMOTE COSTFLOW {RELEASE_VERSION} FEED LAST"
+RESTORE_CONFIRMATION = f"RESTORE COSTFLOW {PREVIOUS_VERSION} FEED"
 _HEX40 = re.compile(r"[0-9a-f]{40}")
 _HEX64 = re.compile(r"[0-9a-f]{64}")
 _FEED_HEX40 = re.compile(r"[0-9a-fA-F]{40}")
@@ -321,12 +323,27 @@ def _validate_signed_build(
     _require_hex(payload.get("signer_thumbprint"), 40, field="signer_thumbprint")
 
     gate = _require_mapping(payload.get("full_gate"), field="full_gate")
-    if gate.get("status") != "passed":
-        raise ValueError("signed build must bind a passed full Gate")
-    gate_path = Path(str(gate.get("path") or "")).resolve()
-    gate_sha = _require_hex(gate.get("sha256"), 64, field="full_gate.sha256")
-    if not gate_path.is_file() or _sha256(gate_path) != gate_sha:
-        raise ValueError("signed build full Gate evidence changed or is missing")
+    if gate.get("status") == "passed":
+        gate_path = Path(str(gate.get("path") or "")).resolve()
+        gate_sha = _require_hex(gate.get("sha256"), 64, field="full_gate.sha256")
+        if not gate_path.is_file() or _sha256(gate_path) != gate_sha:
+            raise ValueError("signed build full Gate evidence changed or is missing")
+        full_gate = {"status": "passed", "path": str(gate_path), "sha256": gate_sha}
+    elif gate.get("status") == "waived":
+        reason = gate.get("reason")
+        if (
+            gate.get("authority") != "explicit_product_owner_instruction"
+            or not isinstance(reason, str)
+            or not reason.strip()
+        ):
+            raise ValueError("full Gate waiver requires explicit product owner authority and reason")
+        full_gate = {
+            "status": "waived",
+            "authority": "explicit_product_owner_instruction",
+            "reason": reason.strip(),
+        }
+    else:
+        raise ValueError("signed build full Gate must be passed or explicitly waived")
 
     previous_feed = _normalize_file_descriptor(
         payload.get("previous_feed"), label="signed build previous_feed"
@@ -383,7 +400,7 @@ def _validate_signed_build(
         previous_full["bytes"] != baseline["bytes"]
         or previous_full["sha256"] != baseline["sha256"]
     ):
-        raise ValueError("signed build 2.2.6 baseline bytes do not match the previous feed")
+        raise ValueError("signed build 2.2.8 baseline bytes do not match the previous feed")
 
     current_raw, current_rows = _load_feed_rows(
         Path(by_label["feed"]["path"]), label="signed build release feed"
@@ -394,7 +411,7 @@ def _validate_signed_build(
         (RELEASE_VERSION, "Full"),
         (RELEASE_VERSION, "Delta"),
     ]:
-        raise ValueError("signed build release feed must begin with the 2.2.8 Full and Delta")
+        raise ValueError("signed build release feed must begin with the 2.3.0 Full and Delta")
     _require_feed_matches_local(
         _single_feed_row(
             current_rows,
@@ -421,6 +438,7 @@ def _validate_signed_build(
         "schema": SIGNED_BUILD_SCHEMA,
         "release_version": RELEASE_VERSION,
         "signer_thumbprint": str(payload["signer_thumbprint"]).strip().upper(),
+        "full_gate": full_gate,
         "previous_feed": previous_feed,
         "previous_full_nupkg": dict(previous_full),
     }
@@ -503,7 +521,7 @@ def _validate_feed_baseline(
     if payload.get("release_version") != RELEASE_VERSION:
         raise ValueError(f"feed baseline release_version must equal {RELEASE_VERSION}")
     if payload.get("previous_release_version") != PREVIOUS_VERSION:
-        raise ValueError("feed baseline previous release must equal 2.2.6")
+        raise ValueError("feed baseline previous release must equal 2.2.8")
     if _normalize_binding(payload.get("binding"), label="feed baseline") != dict(binding):
         raise ValueError("feed baseline release binding mismatch")
     if (
@@ -554,7 +572,7 @@ def _validate_feed_baseline(
         or baseline_remote.get("cache_bypassed") is not True
         or not str(baseline_remote.get("verified_at") or "").strip()
     ):
-        raise ValueError("feed baseline 2.2.6 full-package identity is incomplete or drifted")
+        raise ValueError("feed baseline 2.2.8 full-package identity is incomplete or drifted")
     return {
         **_file_descriptor(resolved),
         "schema": FEED_BASELINE_SCHEMA,
@@ -1355,6 +1373,7 @@ def finalize_release(
         "binding": dict(prepared["binding"]),
         "asset_set_sha256": prepared["asset_set_sha256"],
         "feed_sha256": prepared["feed"]["sha256"],
+        "full_gate": dict(prepared["signed_build"]["full_gate"]),
         "main_ref": "refs/heads/main",
         "annotated_tag": f"v{RELEASE_VERSION}",
         "evidence": evidence,

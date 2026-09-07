@@ -1,6 +1,8 @@
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 
+import pytest
 from PyQt6.QtCore import Qt
 from PyQt6.QtTest import QTest
 
@@ -108,6 +110,104 @@ def test_supplier_targets_accumulate_before_link_deduplication(tmp_path):
     assert len(tasks[0]["target_dirs"]) == 2
 
 
+def _query_snapshot(rows, *, search="", sorts=(), revision="rev-1", **scope_changes):
+    from costflow.app.controllers.cloud_authority import (
+        _canonical_flow_query_request,
+        _flow_query_hash,
+        _flow_query_request_cursor,
+    )
+
+    scope = dict(account_id="alice", org_id="org", project_id="project-1", view_key="flow", project_ids=())
+    scope.update(scope_changes)
+    query = _canonical_flow_query_request({"search": search, "sorts": sorts})
+    return SimpleNamespace(
+        scope=SimpleNamespace(**scope), rows=tuple(rows), revision=revision,
+        query_hash=_flow_query_hash(query), page_cursor=_flow_query_request_cursor(query),
+    )
+
+
+def test_server_query_refilter_reselects_but_sort_and_paging_keep_scope_guards(qapp):
+    from costflow.app.controllers.cloud_authority import CloudAuthorityMixin
+
+    grid = Grid()
+    grid.set_view_mode(ViewMode.FLOW)
+    rows = [_grid_row(index) for index in range(6)]
+
+    def publish(current, **query):
+        snapshot = _query_snapshot(current, **query)
+        CloudAuthorityMixin._v2_bind_download_scope(SimpleNamespace(), grid, snapshot, complete=True)
+        grid.set_rows(current)
+        qapp.processEvents()
+
+    try:
+        publish(rows[:4], search="first")
+        grid.set_download_mode(True)
+        selection = grid.grid_model().download_selection
+        selection.toggle(rows[0].row_id, False)
+        publish(rows[:4], search="second")
+        assert selection.checked == {row.row_id for row in rows[:4]}
+        assert not selection.needs_reselection
+        publish(rows[1:3], search="third")
+        assert selection.checked == {row.row_id for row in rows[1:3]}
+        selection.toggle(rows[1].row_id, False)
+        previous_binding = selection.binding
+        publish(list(reversed(rows[1:3])), search="third", sorts=(("request_no", "desc"),))
+        assert selection.binding != previous_binding
+        assert selection.checked == {rows[2].row_id}
+        assert not selection.needs_reselection
+        publish(rows[1:5], search="third", sorts=(("request_no", "desc"),))
+        assert selection.checked == set()
+        assert selection.needs_reselection
+        publish(rows[2:4], search="fourth")
+        assert selection.checked == {row.row_id for row in rows[2:4]}
+        assert not selection.needs_reselection
+    finally:
+        grid.close()
+        grid.deleteLater()
+        qapp.processEvents()
+
+
+def test_server_query_download_scope_validates_continuation_filter_identity():
+    import base64
+    import json
+
+    from costflow.app.controllers.cloud_authority import _flow_download_filter_key
+
+    snapshot = _query_snapshot([], search="supplier")
+    first_key = _flow_download_filter_key(snapshot)
+    query = json.loads(base64.urlsafe_b64decode(snapshot.page_cursor[4:] + "=" * (-len(snapshot.page_cursor[4:]) % 4)))
+    encoded = base64.urlsafe_b64encode(json.dumps([1, "scope", query, 200]).encode()).decode().rstrip("=")
+    snapshot.page_cursor = "fq2." + encoded
+    assert _flow_download_filter_key(snapshot) == first_key
+    snapshot.query_hash = "unrelated-query"
+    with pytest.raises(ValueError, match="query identity"):
+        _flow_download_filter_key(snapshot)
+
+
+@pytest.mark.parametrize("change", [
+    {"account_id": "bob"}, {"org_id": "other"}, {"project_id": "project-2"},
+    {"view_key": "cost_code"}, {"project_ids": ("project-2",)}, {"revision": "rev-2"},
+])
+def test_server_refilter_never_reselects_across_authority_change(qapp, change):
+    from costflow.app.controllers.cloud_authority import CloudAuthorityMixin
+
+    grid = Grid()
+    grid.set_view_mode(ViewMode.FLOW)
+    rows = [_grid_row(0), _grid_row(1)]
+    try:
+        CloudAuthorityMixin._v2_bind_download_scope(SimpleNamespace(), grid, _query_snapshot(rows, search="first"), complete=True)
+        grid.set_rows(rows)
+        grid.set_download_mode(True)
+        CloudAuthorityMixin._v2_bind_download_scope(SimpleNamespace(), grid, _query_snapshot(rows, search="second", **change), complete=True)
+        qapp.processEvents()
+        assert grid.checked_download_rows() == []
+        assert grid.grid_model().download_selection.needs_reselection
+    finally:
+        grid.close()
+        grid.deleteLater()
+        qapp.processEvents()
+
+
 def test_separate_ramp_receipts_same_day_never_share_the_skip_folder(tmp_path):
     first = replace(_selection(_grid_row(0), "CON"), source_key="ramp", request_no="20260831")
     second = replace(first, row_id="second-payment", flow_url="https://example.test/another-receipt")
@@ -173,3 +273,91 @@ def test_download_menu_is_after_ai_and_enters_checkbox_mode(qapp):
         assert window.entered
     finally:
         window.deleteLater()
+
+
+@pytest.mark.parametrize("mode", [ViewMode.FLOW, ViewMode.COST_CODE])
+def test_local_header_filter_callback_reselects_same_results_but_not_sort_or_repaint(
+    loaded_window, qapp, monkeypatch, mode
+):
+    from costflow.views.excel_header_menu import HeaderFilterSpec
+    from tests.test_cloud_view_authority import _envelope, _Runtime, _Scope, _wait_until
+
+    window = loaded_window
+    scope = _Scope("acct", "org", "project", mode.value)
+    runtime = _Runtime({mode.value: _envelope(scope)})
+    window._v2_configure_cloud_runtime(runtime, account_id="acct", org_id="org", project_id="project",
+        authorized_project_ids=("project",), scope_factory=_Scope)
+    window._v2_view_mode = mode
+    assert window._v2_request_authoritative_view()
+    assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None)
+    rows = [_grid_row(index) for index in range(3)]
+    for row, detail in zip(rows, ("Alpha", "Alpine", "Beta"), strict=True):
+        row.cells["flow_detail"] = detail
+        row.raw_cells["flow_detail"] = detail
+    window._v2_base_grid_rows = rows
+    window._v2_cloud_flow_base_rows = rows
+    window._v2_cloud_flow_base_total_count = len(rows)
+    window._v2_cloud_flow_base_next_cursor = ""
+    window._v2_cloud_flow_base_verified_complete = True
+    monkeypatch.setattr(window, "_v2_cloud_financial_binding", lambda *_args, **_kwargs: (SimpleNamespace(), None))
+    monkeypatch.setattr(window, "_v2_publish_cloud_financial_surfaces", lambda _display: None)
+    monkeypatch.setattr(window, "_v2_persist_active_filters", lambda: None)
+
+    def apply_filter(text):
+        window._v2_grid_header_filters = {"flow_detail": HeaderFilterSpec(
+            column_key="flow_detail", text_mode="contains", text_query=text)}
+        window._v2_owner_on_header_changed(window)
+        qapp.processEvents()
+
+    apply_filter("Al")
+    grid = window._v2_dyn_grid
+    grid.set_download_mode(True)
+    first = grid.checked_download_rows()
+    assert len(first) == 2
+    omitted = first[0].row_id
+    selection = grid.grid_model().download_selection
+    selection.toggle(omitted, False)
+    apply_filter("Alp")
+    assert len(grid.checked_download_rows()) == 2
+    assert not selection.needs_reselection
+    selection.toggle(omitted, False)
+    window._v2_grid_header_sorts = {"flow_detail": "desc"}
+    window._v2_owner_on_header_changed(window)
+    qapp.processEvents()
+    assert {row.row_id for row in grid.checked_download_rows()} == {first[1].row_id}
+    window._v2_apply_header_filters()
+    qapp.processEvents()
+    assert {row.row_id for row in grid.checked_download_rows()} == {first[1].row_id}
+    selection.checked.clear()
+    selection.needs_reselection = True
+    apply_filter("Alpi")
+    assert len(grid.checked_download_rows()) == 1
+    assert not selection.needs_reselection
+
+    # The real combination Apply button also owns its filter identity. Typing
+    # a draft and repainting must leave the previous choices intact.
+    from costflow.views.combo_filter import ComboCondition
+
+    window._v2_grid_header_filters = {}
+    monkeypatch.setattr(window, "_v2_project_filter", None)
+    window.cmb_source_filter.set_checked_data(set())
+    window.cmb_status_filter.set_checked_data(set())
+    panel = window._v2_combo_panel
+    for condition_row in panel._rows:
+        condition_row.restore(ComboCondition())
+    panel._rows[0].restore(ComboCondition(keys=["flow_detail"], terms=["Al"]))
+    panel.btn_apply.click()
+    assert _wait_until(qapp, lambda: len(grid.checked_download_rows()) == 2)
+    previous = grid.checked_download_rows()
+    selection.toggle(previous[0].row_id, False)
+    panel._rows[0].terms_edit.setText("Alp")
+    window._v2_bind_download_scope(grid, window._v2_cloud_snapshot, complete=True)
+    qapp.processEvents()
+    assert len(grid.checked_download_rows()) == 1
+    panel.btn_apply.click()
+    assert _wait_until(qapp, lambda: len(grid.checked_download_rows()) == 2)
+    selection.toggle(previous[0].row_id, False)
+    window._v2_apply_cloud_filters_locally()
+    qapp.processEvents()
+    assert len(grid.checked_download_rows()) == 1
+    assert _wait_until(qapp, lambda: not any(worker.isRunning() for worker in window._v2_cloud_workers))

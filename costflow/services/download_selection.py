@@ -28,18 +28,34 @@ class DownloadSelection:
     checked: set[str] = field(default_factory=set)
     visible: frozenset[str] = frozenset()
     binding: object = None
+    authority_binding: object = None
+    query_binding: object = None
     needs_reselection: bool = False
 
-    def rebind(self, row_ids, binding) -> bool:
+    def rebind(self, row_ids, binding, *, authority_binding=None, query_binding=None) -> bool:
         visible = frozenset(str(row_id) for row_id in row_ids)
-        if visible == self.visible and binding == self.binding:
+        authority = binding if authority_binding is None else authority_binding
+        if (visible == self.visible and binding == self.binding
+                and authority == self.authority_binding and query_binding == self.query_binding):
             return False
-        authority_changed = self.binding is not None and binding != self.binding
+        bound = self.binding is not None
+        authority_changed = bound and authority != self.authority_binding
+        query_changed = bound and query_binding != self.query_binding
+        rows_changed = visible != self.visible
+        page_changed = bound and binding != self.binding and rows_changed and not query_changed
+        if authority_changed or page_changed:
+            self.needs_reselection = True
+        elif query_changed:
+            self.needs_reselection = False
+        if not self.enabled or self.needs_reselection:
+            self.checked.clear()
+        elif not bound or rows_changed or query_changed:
+            self.checked = set(visible)
+        # A new sort over the same rows keeps the user's stable row choices.
         self.visible = visible
         self.binding = binding
-        if authority_changed:
-            self.needs_reselection = True
-        self.checked = set(visible) if self.enabled and not self.needs_reselection else set()
+        self.authority_binding = authority
+        self.query_binding = query_binding
         return True
 
     def toggle(self, row_id: str, checked: bool) -> bool:

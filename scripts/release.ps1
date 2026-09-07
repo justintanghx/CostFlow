@@ -3,19 +3,20 @@
   Build the signed local CostFlow release asset set.
 
 .DESCRIPTION
-  The current 2.2.8 release is deliberately split into three authorities:
-  1. Run the retained Gate once against the final committed candidate.
+  The current 2.3.0 release is deliberately split into three authorities:
+  1. Run the retained Gate once against the final committed candidate, unless
+     the product owner explicitly waives that run; preserve the exception.
   2. Run -ReleasePhase Build with a CurrentUser certificate store thumbprint;
      this creates, signs, hashes and reads back local assets only.
   3. Run scripts/release_226_tail.py as the separately authorized release-tail
-     controller after exact-H deploy/smoke and a no-cache 2.2.6 feed baseline.
-     It keeps the feed last, then requires a real 2.2.6-to-2.2.8 update canary
+     controller after exact-H deploy/smoke and a no-cache 2.2.8 feed baseline.
+     It keeps the feed last, then requires a real 2.2.8-to-2.3.0 update canary
      before the minimum-version floor and final main/tag/GitHub readbacks.
      Production writes require the exclusive-lock COS adapter and explicit apply
      confirmation.
 
-  The public v2.2.6 tag, versioned assets and captured feed/release evidence are
-  immutable and must never be overwritten or relabelled as 2.2.8. The live feed
+  The public v2.2.8 tag, versioned assets and captured feed/release evidence are
+  immutable and must never be overwritten or relabelled as 2.3.0. The live feed
   may advance only as the final write under the channel lock. Current release work never
   clears user data and never performs a recursive directory upload.
 
@@ -36,7 +37,7 @@
     Cert:\CurrentUser\My, then pass its 40-hex thumbprint.
 
 .PARAMETER Version
-  Committed release version. The current candidate is 2.2.8.
+  Committed release version. The current candidate is 2.3.0.
 
 .PARAMETER FullSetup
   Required for the complete current release asset set.
@@ -48,11 +49,11 @@
   Required for the 2.2.3+ Build path: proves that Build has no remote writes.
 
 .EXAMPLE
-  .\scripts\release.ps1 -Version 2.2.8 -ReleasePhase Build -DryRun -FullSetup `
+  .\scripts\release.ps1 -Version 2.3.0 -ReleasePhase Build -DryRun -FullSetup `
     -ReleaseWorkspace <external-empty-directory> `
     -SourceArchivePath <exact-H-source-archive> `
-    -DeltaBaselineNupkgPath <CostFlow-2.2.6-full.nupkg> `
-    -PreviousFeedPath <verified-2.2.6-releases.win.json> `
+    -DeltaBaselineNupkgPath <CostFlow-2.2.8-full.nupkg> `
+    -PreviousFeedPath <verified-2.2.8-releases.win.json> `
     -FullGateEvidence <exact-H-quality-gate.json> `
     -SignerThumbprint <40-hex-thumbprint>
 #>
@@ -202,7 +203,7 @@ function Get-Sha256([string]$Path) {
 
 function Invoke-ProductRecoveryBuild {
     if ($ReleasePhase -ne "Build") {
-        throw "2.2.3+ accepts -ReleasePhase Build only; run scripts/release_226_tail.py for the separately authorized 2.2.8 release tail"
+        throw "2.2.3+ accepts -ReleasePhase Build only; run scripts/release_226_tail.py for the separately authorized 2.3.0 release tail"
     }
     if (-not $DryRun) {
         throw "2.2.3+ Build creates local signed bytes only; remote upload is never implicit"
@@ -354,11 +355,12 @@ function Invoke-ProductRecoveryBuild {
     }
     $previousFeedSha256 = Get-Sha256 $previousFeed
     $baseline = [System.IO.Path]::GetFullPath($DeltaBaselineNupkgPath)
-    if ($requestedReleaseVersion.Build -le 0) {
-        throw "2.2.3+ Build requires a patch release with a preceding version"
+    $releaseVersions = @(python -c "from scripts.release_226_feed import RELEASE_VERSION, PREVIOUS_VERSION; print(RELEASE_VERSION); print(PREVIOUS_VERSION)")
+    if ($LASTEXITCODE -ne 0 -or $releaseVersions.Count -ne 2 -or $Version -ne [string]$releaseVersions[0]) {
+        throw "release version must match the current release tooling"
     }
-    $baselineVersion = python -c "from scripts.release_226_feed import PREVIOUS_VERSION; print(PREVIOUS_VERSION)"
-    if ($LASTEXITCODE -ne 0 -or [version]$baselineVersion -ge $requestedReleaseVersion) {
+    $baselineVersion = $releaseVersions[1]
+    if ([version]$baselineVersion -ge $requestedReleaseVersion) {
         throw "release baseline must be the frozen preceding published version"
     }
     $baselineName = "CostFlow-$baselineVersion-full.nupkg"
@@ -402,7 +404,7 @@ function Invoke-ProductRecoveryBuild {
         --previous-feed $previousFeed --generated-feed $feedPath `
         --baseline-full-nupkg $baselineCopy --full-nupkg $fullNupkg `
         --delta-nupkg $deltaNupkg
-    if ($LASTEXITCODE -ne 0) { throw "2.2.8 immutable feed preparation failed rc=$LASTEXITCODE" }
+    if ($LASTEXITCODE -ne 0) { throw "2.3.0 immutable feed preparation failed rc=$LASTEXITCODE" }
     $fullNupkg = Join-Path $releaseDir.FullName $fullContentName
     $deltaNupkg = Join-Path $releaseDir.FullName $deltaContentName
     foreach ($asset in @($fullNupkg, $deltaNupkg, $feedPath)) {
@@ -514,7 +516,7 @@ function Invoke-ProductRecoveryBuild {
             [ordered]@{
                 status = "waived"
                 authority = "explicit_product_owner_instruction"
-                reason = "Skip final Gate and proceed directly to package and release."
+                reason = "The product owner requested no repeated full Gate. Retain the prior candidate Gate and focused checks for audit fixes; the final source has no new full Gate pass."
             }
         } else {
             [ordered]@{

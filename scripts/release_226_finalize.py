@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Recoverable, fail-closed Git/GitHub finalization for CostFlow 2.2.8.
+"""Recoverable, fail-closed Git/GitHub finalization for CostFlow 2.3.0.
 
 The finalizer accepts only the immutable release-tail receipts, finishes the
 fast-forward main/tag/GitHub steps without force or clobber, and independently
@@ -27,9 +27,9 @@ except ImportError:  # pragma: no cover - direct script execution
     import release_226_tail  # type: ignore[no-redef]
 
 
-RELEASE_VERSION = "2.2.8"
+RELEASE_VERSION = release_226_tail.RELEASE_VERSION
 TAG_NAME = f"v{RELEASE_VERSION}"
-APPLY_CONFIRMATION = "FINALIZE COSTFLOW 2.2.8"
+APPLY_CONFIRMATION = f"FINALIZE COSTFLOW {RELEASE_VERSION}"
 MAIN_SCHEMA = "costflow.product_recovery_main.v1"
 TAG_SCHEMA = "costflow.product_recovery_tag.v1"
 GITHUB_RELEASE_SCHEMA = "costflow.product_recovery_github_release.v1"

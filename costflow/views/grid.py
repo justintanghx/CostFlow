@@ -2478,8 +2478,10 @@ class Grid(QTableView):
         self._model.rowsInserted.connect(self._queue_download_rebind)
 
     # ---- public API -------------------------------------------------------
-    def set_download_scope(self, token, *, complete: bool) -> None:
+    def set_download_scope(self, token, *, complete: bool, authority_token=None, query_token=None) -> None:
         self._download_scope_token = token
+        self._download_authority_token = token if authority_token is None else authority_token
+        self._download_query_token = query_token
         self._download_scope_complete = bool(complete)
         self._queue_download_rebind()
 
@@ -2488,6 +2490,8 @@ class Grid(QTableView):
             model.beginResetModel()
             model.download_selection.enabled = bool(enabled)
             model.download_selection.binding = None
+            model.download_selection.authority_binding = None
+            model.download_selection.query_binding = None
             model.download_selection.needs_reselection = False
             model.download_selection.visible = frozenset()
             model.download_selection.checked.clear()
@@ -2517,6 +2521,8 @@ class Grid(QTableView):
         changed = selection.rebind(
             (row.row_id for row in rows),
             (self._model._mode, getattr(self, "_download_scope_token", None)),
+            authority_binding=(self._model._mode, getattr(self, "_download_authority_token", None)),
+            query_binding=getattr(self, "_download_query_token", None),
         )
         if changed and self._model.rowCount() and self._model.columnCount():
             column = self._model.columnCount() - 1

@@ -13,8 +13,8 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 MODULE_PATH = ROOT / "scripts" / "release_226_tail.py"
-VERSION = "2.2.8"
-PREVIOUS_VERSION = "2.2.6"
+VERSION = "2.3.0"
+PREVIOUS_VERSION = "2.2.8"
 COMMIT = "a" * 40
 TREE = "b" * 40
 SIGNER = "C" * 40
@@ -183,19 +183,19 @@ def _feed_row(
 
 
 def _release_inputs(tmp_path: Path) -> dict[str, Any]:
-    source_archive = tmp_path / "CostFlow-2.2.8-source.zip"
-    source_archive.write_bytes(b"source archive 2.2.8")
+    source_archive = tmp_path / "CostFlow-2.3.0-source.zip"
+    source_archive.write_bytes(b"source archive 2.3.0")
     full_gate = tmp_path / "quality-gate.json"
     _write_json(full_gate, {"schema": "costflow.quality_gate.v2", "terminal_status": "passed"})
 
-    baseline_bytes = _package_bytes(b"baseline-full-2.2.6")
-    full_bytes = _package_bytes(b"full-2.2.8")
-    delta_bytes = b"delta-2.2.8"
+    baseline_bytes = _package_bytes(b"baseline-full-2.2.8")
+    full_bytes = _package_bytes(b"full-2.3.0")
+    delta_bytes = b"delta-2.3.0"
     remote_baseline_name = (
-        f"CostFlow-2.2.6-{_sha256_bytes(baseline_bytes)[:12]}-full.nupkg"
+        f"CostFlow-2.2.8-{_sha256_bytes(baseline_bytes)[:12]}-full.nupkg"
     )
-    full_name = f"CostFlow-2.2.8-{_sha256_bytes(full_bytes)[:12]}-full.nupkg"
-    delta_name = f"CostFlow-2.2.8-{_sha256_bytes(delta_bytes)[:12]}-delta.nupkg"
+    full_name = f"CostFlow-2.3.0-{_sha256_bytes(full_bytes)[:12]}-full.nupkg"
+    delta_name = f"CostFlow-2.3.0-{_sha256_bytes(delta_bytes)[:12]}-delta.nupkg"
     previous_feed_payload = {
         "Assets": [
             _feed_row(
@@ -233,10 +233,10 @@ def _release_inputs(tmp_path: Path) -> dict[str, Any]:
         + "\n"
     ).encode()
     asset_specs = [
-        ("setup", "CostFlow-win-Setup-2.2.8.exe", b"setup-2.2.8"),
-        ("portable", "CostFlow-win-Portable-2.2.8.zip", b"portable-2.2.8"),
-        ("full_setup", "CostFlow-Full-Setup-2.2.8.exe", b"full-setup-2.2.8"),
-        ("baseline_full_nupkg", "CostFlow-2.2.6-full.nupkg", baseline_bytes),
+        ("setup", "CostFlow-win-Setup-2.3.0.exe", b"setup-2.3.0"),
+        ("portable", "CostFlow-win-Portable-2.3.0.zip", b"portable-2.3.0"),
+        ("full_setup", "CostFlow-Full-Setup-2.3.0.exe", b"full-setup-2.3.0"),
+        ("baseline_full_nupkg", "CostFlow-2.2.8-full.nupkg", baseline_bytes),
         ("full_nupkg", full_name, full_bytes),
         ("delta_nupkg", delta_name, delta_bytes),
         ("feed", "releases.win.json", feed_bytes),
@@ -258,7 +258,7 @@ def _release_inputs(tmp_path: Path) -> dict[str, Any]:
     previous_feed_path = tmp_path / "releases.win.previous.json"
     previous_feed_path.write_bytes(previous_feed)
     signed_build = _write_json(
-        tmp_path / "signed-build-2.2.8.json",
+        tmp_path / "signed-build-2.3.0.json",
         {
             "schema": "costflow.product_recovery_signed_build.v1",
             "ready": True,
@@ -331,10 +331,16 @@ def _release_inputs(tmp_path: Path) -> dict[str, Any]:
     }
 
 
-def _prepare(tmp_path: Path) -> tuple[Any, dict[str, Any], Path, dict[str, Any]]:
+def _prepare(
+    tmp_path: Path, *, full_gate: dict[str, Any] | None = None
+) -> tuple[Any, dict[str, Any], Path, dict[str, Any]]:
     module = _load_module()
     inputs = _release_inputs(tmp_path)
-    output = tmp_path / "promotion-prepared-2.2.8.json"
+    if full_gate is not None:
+        signed = json.loads(inputs["signed_build"].read_text(encoding="utf-8"))
+        signed["full_gate"] = full_gate
+        _write_json(inputs["signed_build"], signed)
+    output = tmp_path / "promotion-prepared-2.3.0.json"
     manifest = module.prepare_promotion(
         signed_build_path=inputs["signed_build"],
         deploy_path=inputs["deploy"],
@@ -421,7 +427,7 @@ def test_prepare_is_strictly_bound_to_226_and_feed_last(tmp_path: Path) -> None:
     assert manifest["expected_previous_feed_sha256"] == _sha256_bytes(inputs["previous_feed"])
     assert "canary" not in manifest["evidence"]
     assert manifest["upload_order"][-1] == "releases.win.json"
-    assert "CostFlow-2.2.6-full.nupkg" not in manifest["upload_order"]
+    assert "CostFlow-2.2.8-full.nupkg" not in manifest["upload_order"]
     assert manifest["remote_writes"] is False
     assert module.load_prepared_manifest(prepared_path) == manifest
 
@@ -448,7 +454,7 @@ def test_signed_build_rejects_feed_history_or_content_address_drift(tmp_path: Pa
     feed = next(item for item in inputs["assets"] if item["label"] == "feed")
     feed_path = Path(feed["path"])
     payload = json.loads(feed_path.read_text(encoding="utf-8"))
-    payload["Assets"][0]["FileName"] = "CostFlow-2.2.8-badbadbadbad-full.nupkg"
+    payload["Assets"][0]["FileName"] = "CostFlow-2.3.0-badbadbadbad-full.nupkg"
     _write_json(feed_path, payload)
     feed["bytes"] = feed_path.stat().st_size
     feed["sha256"] = _sha256(feed_path)
@@ -458,6 +464,54 @@ def test_signed_build_rejects_feed_history_or_content_address_drift(tmp_path: Pa
 
     with pytest.raises(ValueError, match="feed|content-addressed"):
         module._validate_signed_build(inputs["signed_build"])
+
+
+@pytest.mark.parametrize(
+    "full_gate",
+    [
+        {"status": "failed", "authority": "explicit_product_owner_instruction", "reason": "Owner request"},
+        {"status": "skipped", "authority": "explicit_product_owner_instruction", "reason": "Owner request"},
+        {"status": "waived", "reason": "Owner request"},
+        {"status": "waived", "authority": "agent_decision", "reason": "Owner request"},
+        {"status": "waived", "authority": "explicit_product_owner_instruction"},
+        {"status": "waived", "authority": "explicit_product_owner_instruction", "reason": "  "},
+        {"status": "waived", "authority": "explicit_product_owner_instruction", "reason": 1},
+    ],
+)
+def test_full_gate_waiver_rejects_missing_authority_reason_or_other_status(
+    tmp_path: Path, full_gate: dict[str, Any]
+) -> None:
+    with pytest.raises(ValueError, match="Gate"):
+        _prepare(tmp_path, full_gate=full_gate)
+
+
+@pytest.mark.parametrize("missing", [False, True])
+def test_passed_full_gate_still_requires_the_bound_file_hash(tmp_path: Path, missing: bool) -> None:
+    module = _load_module()
+    inputs = _release_inputs(tmp_path)
+    signed = json.loads(inputs["signed_build"].read_text(encoding="utf-8"))
+    gate_path = Path(signed["full_gate"]["path"])
+    if missing:
+        signed["full_gate"]["path"] = str(tmp_path / "absent-gate.json")
+        _write_json(inputs["signed_build"], signed)
+    else:
+        gate_path.write_text("changed", encoding="utf-8")
+    with pytest.raises(ValueError, match="full Gate evidence changed or is missing"):
+        module._validate_signed_build(inputs["signed_build"])
+
+
+def test_waived_full_gate_does_not_waive_asset_integrity(tmp_path: Path) -> None:
+    module, _inputs, prepared_path, manifest = _prepare(
+        tmp_path,
+        full_gate={
+            "status": "waived",
+            "authority": "explicit_product_owner_instruction",
+            "reason": "Owner explicitly requested focused validation instead of repeating the full gate.",
+        },
+    )
+    Path(manifest["assets"][0]["path"]).write_bytes(b"changed after prepare")
+    with pytest.raises(ValueError, match="changed"):
+        module.load_prepared_manifest(prepared_path)
 
 
 def test_prepare_cli_requires_the_feed_baseline_receipt(tmp_path: Path) -> None:
@@ -490,7 +544,7 @@ def test_prepare_cli_requires_the_feed_baseline_receipt(tmp_path: Path) -> None:
     ("target", "value"),
     [
         ("signed_schema", "costflow.signed_build.v1"),
-        ("signed_version", "2.2.6"),
+        ("signed_version", "2.2.8"),
         ("deploy_commit", "d" * 40),
         ("smoke_tree", "e" * 40),
         ("feed_baseline_archive", "f" * 64),
@@ -618,11 +672,11 @@ def test_target_feed_cannot_precede_missing_target_assets(tmp_path: Path) -> Non
 @pytest.mark.parametrize(
     "drift_name",
     [
-        "CostFlow-win-Setup-2.2.8.exe",
-        "CostFlow-win-Portable-2.2.8.zip",
-        "CostFlow-Full-Setup-2.2.8.exe",
+        "CostFlow-win-Setup-2.3.0.exe",
+        "CostFlow-win-Portable-2.3.0.zip",
+        "CostFlow-Full-Setup-2.3.0.exe",
         "full_nupkg",
-        f"CostFlow-2.2.8-{_sha256_bytes(b'delta-2.2.8')[:12]}-delta.nupkg",
+        f"CostFlow-2.3.0-{_sha256_bytes(b'delta-2.3.0')[:12]}-delta.nupkg",
         "releases.win.json",
     ],
 )
@@ -774,8 +828,10 @@ def test_promotion_releases_only_after_durable_success_and_dry_run_never_locks(t
 
 def _finalize_inputs(
     tmp_path: Path,
+    *,
+    full_gate: dict[str, Any] | None = None,
 ) -> tuple[Any, dict[str, Any], dict[str, Path], Path]:
-    module, inputs, prepared_path, manifest = _prepare(tmp_path)
+    module, inputs, prepared_path, manifest = _prepare(tmp_path, full_gate=full_gate)
     store = FakeObjectStore(
         {"costflow/velopack/releases.win.json": inputs["previous_feed"]}
     )
@@ -836,7 +892,7 @@ def _finalize_inputs(
         {
             **common,
             "schema": "costflow.product_recovery_tag.v1",
-            "name": "v2.2.8",
+            "name": "v2.3.0",
             "target_commit": COMMIT,
             "object_type": "tag",
             "annotated": True,
@@ -856,7 +912,7 @@ def _finalize_inputs(
         {
             **common,
             "schema": "costflow.product_recovery_github_release.v1",
-            "tag": "v2.2.8",
+            "tag": "v2.3.0",
             "target_commit": COMMIT,
             "draft": False,
             "prerelease": False,
@@ -879,14 +935,25 @@ def _finalize(module: Any, paths: dict[str, Path], prepared_path: Path) -> dict[
     )
 
 
-def test_finalize_and_terminal_bind_the_complete_release_identity(tmp_path: Path) -> None:
-    module, _inputs, paths, prepared_path = _finalize_inputs(tmp_path)
+@pytest.mark.parametrize("waived", [False, True])
+def test_finalize_and_terminal_bind_the_complete_release_identity(tmp_path: Path, waived: bool) -> None:
+    full_gate = {
+        "status": "waived",
+        "authority": "explicit_product_owner_instruction",
+        "reason": "Owner explicitly requested focused validation instead of repeating the full gate.",
+    } if waived else None
+    module, _inputs, paths, prepared_path = _finalize_inputs(tmp_path, full_gate=full_gate)
     finalized = _finalize(module, paths, prepared_path)
     finalized_path = _write_json(tmp_path / "release-finalized.json", finalized)
 
     assert finalized["schema"] == "costflow.product_recovery_release.v1"
     assert finalized["stage"] == "finalized"
     assert finalized["ready"] is True
+    prepared = module.load_prepared_manifest(prepared_path)
+    assert finalized["full_gate"] == prepared["signed_build"]["full_gate"]
+    assert finalized["full_gate"]["status"] == ("waived" if waived else "passed")
+    if waived:
+        assert finalized["full_gate"] == full_gate
     terminal = module.terminal_release(
         finalized_path=finalized_path,
         prepared_manifest_path=prepared_path,
@@ -900,6 +967,7 @@ def test_finalize_and_terminal_bind_the_complete_release_identity(tmp_path: Path
     assert terminal["schema"] == "costflow.product_recovery_release.v1"
     assert terminal["stage"] == "terminal"
     assert terminal["terminal_status"] == "passed"
+    assert terminal["full_gate"] == finalized["full_gate"]
 
 
 def test_finalize_requires_a_post_promotion_update_canary(tmp_path: Path) -> None:
@@ -1022,7 +1090,7 @@ def test_finalize_requires_floor_to_follow_and_bind_the_update_canary(
 @pytest.mark.parametrize(
     ("name", "field", "value"),
     [
-        ("floor", "remote_env_readback", "2.2.6"),
+        ("floor", "remote_env_readback", "2.2.8"),
         ("canary", "asset_set_sha256", "0" * 64),
         ("feed", "feed_readback.sha256", "1" * 64),
         ("main", "fast_forward", False),

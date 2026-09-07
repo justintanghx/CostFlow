@@ -3740,14 +3740,19 @@ class CloudAuthorityMixin:
             )
         return projected, footer_scope
 
-    @staticmethod
-    def _v2_bind_download_scope(grid, snapshot, *, complete: bool) -> None:
+    def _v2_bind_download_scope(self, grid, snapshot, *, complete: bool) -> None:
         bind = getattr(grid, "set_download_scope", None)
         if callable(bind):
-            bind((_cloud_scope_identity(getattr(snapshot, "scope", None)),
-                  str(getattr(snapshot, "revision", "")), str(getattr(snapshot, "query_hash", "")),
+            from costflow.services.grid_filter_sort import serialize_header_filters
+
+            local_filters = serialize_header_filters(self.__dict__.get("_v2_grid_header_filters") or {})
+            authority = (_cloud_scope_identity(getattr(snapshot, "scope", None)),
+                         str(getattr(snapshot, "revision", "")))
+            bind((*authority, str(getattr(snapshot, "query_hash", "")),
                   len(tuple(getattr(snapshot, "rows", ()) or ()))),
-                 complete=complete)
+                 complete=complete, authority_token=authority,
+                 query_token=(_flow_download_filter_key(snapshot), canonical_content_hash(local_filters),
+                              self.__dict__.get("_v2_download_external_filter_key", "")))
 
     @staticmethod
     def _v2_snapshot_is_locally_complete(snapshot) -> bool:
@@ -3853,7 +3858,8 @@ class CloudAuthorityMixin:
     def _v2_apply_header_filters(self) -> None:
         """Filter verified cloud rows without re-entering legacy presenters/DAO."""
         mode = getattr(self, "_v2_view_mode", None)
-        if mode == ViewMode.FLOW and self.__dict__.get("_v2_cloud_flow_query_hash"):
+        if (mode == ViewMode.FLOW and self.__dict__.get("_v2_cloud_flow_query_hash")
+                and self._v2_flow_base_is_complete()):
             if not self._v2_restore_flow_base_page():
                 self._v2_update_header_markers()
                 self._v2_update_filter_status_label()
@@ -5736,6 +5742,19 @@ class CloudAuthorityMixin:
                 complete=complete,
             )
         captured = _capture_cloud_grid_repaint_state(grid)
+        # Capture panel conditions only when their local filtering result is
+        # applied. Editing an unapplied panel or repainting the table must not
+        # reset the user's download choices.
+        project_widget = getattr(self, "_v2_project_filter", None)
+        project_state = project_widget.state() if project_widget is not None else None
+        project_filter = {key: getattr(project_state, key, None) for key in
+                          ("keyword", "include_terms", "exclude_terms", "mode", "match_mode", "confirmed")}
+        project_filter["selected_names"] = sorted(getattr(project_state, "selected_names", ()) or ())
+        self._v2_download_external_filter_key = canonical_content_hash({
+            "project": project_filter,
+            "combo": self._v2_collect_combo_filter_payload(),
+            "source": self._v2_collect_source_filter_payload(),
+        })
         self._v2_bind_download_scope(grid, snapshot, complete=complete)
         grid.apply_authoritative_rows(
             rows=display_rows,
@@ -7835,6 +7854,25 @@ def _flow_query_hash(query: dict[str, Any]) -> str:
         separators=(",", ":"),
     )
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def _flow_download_filter_key(snapshot) -> str:
+    """Separate verified query filters from sorting and arriving page rows."""
+    query_hash = str(getattr(snapshot, "query_hash", "") or "")
+    query = {"filters": {}, "sorts": [], "search": ""}
+    if query_hash:
+        cursor = str(getattr(snapshot, "page_cursor", "") or "")
+        prefix, encoded = cursor.split(".", 1)
+        value = json.loads(base64.urlsafe_b64decode(encoded + "=" * (-len(encoded) % 4)))
+        if prefix == "fq1":
+            query = _canonical_flow_query_request(value)
+        elif prefix == "fq2" and isinstance(value, list) and len(value) == 4:
+            query = _canonical_flow_query_request(value[2])
+        else:
+            raise ValueError("download query cursor is invalid")
+        if _flow_query_hash(query) != query_hash:
+            raise ValueError("download query identity changed")
+    return _flow_query_hash({**query, "sorts": []})
 
 
 def _flow_query_request_cursor(query: dict[str, Any]) -> str:

@@ -2,6 +2,7 @@
 
 import uuid
 
+from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 from costflow.cost_code import CostCodeEntry, CostCodeIndex
@@ -79,33 +80,32 @@ async def _retain_old_results(cur, defaults, suppliers):
     if not defaults:
         return 0
     resolver = supplier_resolver([row for row in suppliers if not row.get("is_deleted")])
-    last = ("", "", "")
     count = 0
     fields = ",".join(f'source."{field}"' for field in RECOGNITION_INPUT_FIELDS)
-    while True:
-        await cur.execute(f"""select {fields},leaf.row_id,leaf.recognized_project_id,leaf.recognized_cost_code
+    # Keep a single query open in the caller's transaction. Repeating this join
+    # with LIMIT made PostgreSQL rescan the sources for every 500-row page.
+    async with cur.connection.cursor(name="supplier_retirement_" + uuid.uuid4().hex, row_factory=dict_row) as reader:
+        await reader.execute(f"""select {fields},leaf.row_id,leaf.recognized_project_id,leaf.recognized_cost_code
             from business_flow_projection_leaf_rows leaf join source_transactions source
               on source.source_key=leaf.source_key and source.record_key=leaf.record_key
             where leaf.org_id='local' and leaf.is_leaf and coalesce(source.is_deleted,0)=0
               and coalesce(leaf.recognized_cost_code,'')<>'' and leaf.recognized_cost_code_state<>'user'
-              and (leaf.source_key,leaf.record_key,leaf.row_id)>(%s,%s,%s)
-            order by leaf.source_key,leaf.record_key,leaf.row_id limit 500""", last)
-        rows = [dict(row) for row in await cur.fetchall()]
-        if not rows:
-            return count
-        pins = []
-        for row in rows:
-            match = resolver.resolve(str(row.get("payee") or ""))
-            if match.state not in {"confirmed", "suggested"} or not match.vendor_id:
-                continue
-            if defaults.get(str(match.vendor_name or "").casefold()) != row["recognized_cost_code"]:
-                continue
-            pins.append(("local", row["source_key"], row["record_key"], row["row_id"],
-                         row["recognized_project_id"], row["recognized_cost_code"], recognition_input_hash(row)))
-        if pins:
-            await cur.executemany("insert into business_retained_flow_recognition values(%s,%s,%s,%s,%s,%s,%s)", pins)
-            count += len(pins)
-        last = tuple(rows[-1][key] for key in ("source_key", "record_key", "row_id"))
+              and (leaf.source_key,leaf.record_key,leaf.row_id)>('','','')
+            order by leaf.source_key,leaf.record_key,leaf.row_id""")
+        while rows := await reader.fetchmany(500):
+            pins = []
+            for row in rows:
+                match = resolver.resolve(str(row.get("payee") or ""))
+                if match.state not in {"confirmed", "suggested"} or not match.vendor_id:
+                    continue
+                if defaults.get(str(match.vendor_name or "").casefold()) != row["recognized_cost_code"]:
+                    continue
+                pins.append(("local", row["source_key"], row["record_key"], row["row_id"],
+                             row["recognized_project_id"], row["recognized_cost_code"], recognition_input_hash(row)))
+            if pins:
+                await cur.executemany("insert into business_retained_flow_recognition values(%s,%s,%s,%s,%s,%s,%s)", pins)
+                count += len(pins)
+    return count
 
 
 async def attach_retained_recognition(cur, sources):

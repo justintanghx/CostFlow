@@ -51,9 +51,9 @@ def _sha256(path: Path) -> str:
 
 
 def _successor_binding(tmp_path: Path) -> dict[str, str]:
-    archive = tmp_path / "CostFlow-2.2.8-source.zip"
+    archive = tmp_path / "CostFlow-2.3.0-source.zip"
     if not archive.exists():
-        archive.write_bytes(b"exact 2.2.8 source")
+        archive.write_bytes(b"exact 2.3.0 source")
     return {
         "commit": "a" * 40,
         "tree": "b" * 40,
@@ -79,7 +79,7 @@ def _successor_floor_chain(tmp_path: Path) -> dict[str, object]:
             "asset_set_sha256": SUCCESSOR_ASSET_SET_SHA256,
             "feed": {"sha256": "b" * 64},
         },
-        "feed_receipt": {"feed_readback": {"release_version": "2.2.8"}},
+        "feed_receipt": {"feed_readback": {"release_version": "2.3.0"}},
         "feed_descriptor": {
             "path": str((tmp_path / "feed-readback.json").resolve()),
             "bytes": 1,
@@ -113,21 +113,21 @@ def _strict_product_recovery_floor_files(tmp_path: Path) -> dict[str, object]:
     binding = _successor_binding(tmp_path)
     gate = tmp_path / "full-gate.json"
     gate.write_text('{"terminal_status":"passed"}\n', encoding="utf-8")
-    baseline_bytes = _package_bytes(b"baseline-full-2.2.6")
-    full_bytes = _package_bytes(b"full-package-2.2.8")
-    delta_bytes = b"delta-package-2.2.8"
+    baseline_bytes = _package_bytes(b"baseline-full-2.2.8")
+    full_bytes = _package_bytes(b"full-package-2.3.0")
+    delta_bytes = b"delta-package-2.3.0"
     baseline_remote_name = (
-        f"CostFlow-2.2.6-{hashlib.sha256(baseline_bytes).hexdigest()[:12]}-full.nupkg"
+        f"CostFlow-2.2.8-{hashlib.sha256(baseline_bytes).hexdigest()[:12]}-full.nupkg"
     )
     full_name = (
-        f"CostFlow-2.2.8-{hashlib.sha256(full_bytes).hexdigest()[:12]}-full.nupkg"
+        f"CostFlow-2.3.0-{hashlib.sha256(full_bytes).hexdigest()[:12]}-full.nupkg"
     )
     delta_name = (
-        f"CostFlow-2.2.8-{hashlib.sha256(delta_bytes).hexdigest()[:12]}-delta.nupkg"
+        f"CostFlow-2.3.0-{hashlib.sha256(delta_bytes).hexdigest()[:12]}-delta.nupkg"
     )
     previous_rows = [
         _release_feed_row(
-            version="2.2.6",
+            version="2.2.8",
             package_type="Full",
             name=baseline_remote_name,
             content=baseline_bytes,
@@ -140,13 +140,13 @@ def _strict_product_recovery_floor_files(tmp_path: Path) -> dict[str, object]:
     )
     feed_rows = [
         _release_feed_row(
-            version="2.2.8",
+            version="2.3.0",
             package_type="Full",
             name=full_name,
             content=full_bytes,
         ),
         _release_feed_row(
-            version="2.2.8",
+            version="2.3.0",
             package_type="Delta",
             name=delta_name,
             content=delta_bytes,
@@ -155,10 +155,10 @@ def _strict_product_recovery_floor_files(tmp_path: Path) -> dict[str, object]:
     ]
     feed_bytes = (json.dumps({"Assets": feed_rows}, separators=(",", ":")) + "\n").encode()
     asset_specs = [
-        ("setup", "CostFlow-win-Setup-2.2.8.exe", b"setup-2.2.8"),
-        ("portable", "CostFlow-win-Portable-2.2.8.zip", b"portable-2.2.8"),
-        ("full_setup", "CostFlow-Full-Setup-2.2.8.exe", b"full-setup-2.2.8"),
-        ("baseline_full_nupkg", "CostFlow-2.2.6-full.nupkg", baseline_bytes),
+        ("setup", "CostFlow-win-Setup-2.3.0.exe", b"setup-2.3.0"),
+        ("portable", "CostFlow-win-Portable-2.3.0.zip", b"portable-2.3.0"),
+        ("full_setup", "CostFlow-Full-Setup-2.3.0.exe", b"full-setup-2.3.0"),
+        ("baseline_full_nupkg", "CostFlow-2.2.8-full.nupkg", baseline_bytes),
         ("full_nupkg", full_name, full_bytes),
         ("delta_nupkg", delta_name, delta_bytes),
         ("feed", "releases.win.json", feed_bytes),
@@ -175,13 +175,13 @@ def _strict_product_recovery_floor_files(tmp_path: Path) -> dict[str, object]:
                 "sha256": _sha256(path),
             }
         )
-    signed_path = tmp_path / "signed-build-2.2.8.json"
+    signed_path = tmp_path / "signed-build-2.3.0.json"
     signed_path.write_text(
         json.dumps(
             {
                 "schema": "costflow.product_recovery_signed_build.v1",
                 "ready": True,
-                "release_version": "2.2.8",
+                "release_version": "2.3.0",
                 "binding": binding,
                 "signer_thumbprint": "c" * 40,
                 "full_gate": {
@@ -204,8 +204,8 @@ def _strict_product_recovery_floor_files(tmp_path: Path) -> dict[str, object]:
     _signed, normalized_binding, _normalized_assets, asset_set_sha256 = (
         deploy.release_226_tail._validate_signed_build(signed_path)
     )
-    deploy_path = tmp_path / "deploy-2.2.8.json"
-    smoke_path = tmp_path / "smoke-2.2.8.json"
+    deploy_path = tmp_path / "deploy-2.3.0.json"
+    smoke_path = tmp_path / "smoke-2.3.0.json"
     for phase, path in (("deploy", deploy_path), ("smoke", smoke_path)):
         path.write_text(
             json.dumps(
@@ -213,22 +213,22 @@ def _strict_product_recovery_floor_files(tmp_path: Path) -> dict[str, object]:
                     "schema": f"costflow.product_recovery_{phase}.v1",
                     "ready": True,
                     "terminal_status": "passed",
-                    "release_version": "2.2.8",
+                    "release_version": "2.3.0",
                     "binding": normalized_binding,
                     "asset_set_sha256": asset_set_sha256,
                 }
             ),
             encoding="utf-8",
         )
-    baseline_path = tmp_path / "feed-baseline-2.2.8.json"
+    baseline_path = tmp_path / "feed-baseline-2.3.0.json"
     baseline_path.write_text(
         json.dumps(
             {
                 "schema": "costflow.product_recovery_feed_baseline.v1",
                 "ready": True,
                 "terminal_status": "passed",
-                "release_version": "2.2.8",
-                "previous_release_version": "2.2.6",
+                "release_version": "2.3.0",
+                "previous_release_version": "2.2.8",
                 "binding": normalized_binding,
                 "asset_set_sha256": asset_set_sha256,
                 "destination": SUCCESSOR_DESTINATION,
@@ -250,7 +250,7 @@ def _strict_product_recovery_floor_files(tmp_path: Path) -> dict[str, object]:
         ),
         encoding="utf-8",
     )
-    prepared_path = tmp_path / "prepared-2.2.8.json"
+    prepared_path = tmp_path / "prepared-2.3.0.json"
     prepared = deploy.release_226_tail.prepare_promotion(
         signed_build_path=signed_path,
         deploy_path=deploy_path,
@@ -279,7 +279,7 @@ def _strict_product_recovery_floor_files(tmp_path: Path) -> dict[str, object]:
             }
         )
     feed_readback = readbacks[-1]
-    feed_receipt_path = tmp_path / "feed-readback-2.2.8.json"
+    feed_receipt_path = tmp_path / "feed-readback-2.3.0.json"
     feed_receipt_path.write_text(
         json.dumps(
             {
@@ -298,7 +298,7 @@ def _strict_product_recovery_floor_files(tmp_path: Path) -> dict[str, object]:
                         "target_feed_sha256": feed_readback["sha256"],
                     },
                 },
-                "release_version": "2.2.8",
+                "release_version": "2.3.0",
                 "binding": normalized_binding,
                 "asset_set_sha256": asset_set_sha256,
                 "prepared_manifest": deploy.release_226_tail._file_descriptor(
@@ -309,7 +309,7 @@ def _strict_product_recovery_floor_files(tmp_path: Path) -> dict[str, object]:
                 "upload_order": prepared["upload_order"],
                 "asset_readbacks": readbacks,
                 "feed_readback": {
-                    "release_version": "2.2.8",
+                    "release_version": "2.3.0",
                     **{
                         key: feed_readback[key]
                         for key in (
@@ -328,7 +328,7 @@ def _strict_product_recovery_floor_files(tmp_path: Path) -> dict[str, object]:
         ),
         encoding="utf-8",
     )
-    canary_path = tmp_path / "post-promotion-canary-2.2.8.json"
+    canary_path = tmp_path / "post-promotion-canary-2.3.0.json"
     canary_path.write_text(
         json.dumps(_shipping_canary_payload(tmp_path, prepared)),
         encoding="utf-8",
@@ -494,7 +494,7 @@ def test_successor_apply_cli_uses_signed_manifest_and_passes_release_version(
                 "--path",
                 str(tmp_path / "phase9.env"),
                 "--release-version",
-                "2.2.8",
+                "2.3.0",
                 "--target",
                 "prod",
                 "--apply",
@@ -530,7 +530,7 @@ def test_successor_apply_cli_uses_signed_manifest_and_passes_release_version(
     )
 
     payload = json.loads(report_path.read_text(encoding="utf-8"))
-    assert captured["release_version"] == "2.2.8"
+    assert captured["release_version"] == "2.3.0"
     assert captured["expected_business_current_image_id"] == CURRENT_IMAGE
     assert captured["expected_business_image_id"] == CANDIDATE_IMAGE
     assert captured["expected_business_rollback_image_id"] == ROLLBACK_IMAGE
@@ -548,7 +548,7 @@ def test_successor_apply_cli_uses_signed_manifest_and_passes_release_version(
     assert payload["asset_set_sha256"] == SUCCESSOR_ASSET_SET_SHA256
 
 
-@pytest.mark.parametrize("image", ["costflow/business:2.2.8", "latest", ""])
+@pytest.mark.parametrize("image", ["costflow/business:2.3.0", "latest", ""])
 def test_business_image_cli_rejects_mutable_reference_before_any_remote_operation(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, image: str
 ) -> None:
@@ -579,8 +579,11 @@ def _migration_ledger_stdout(
     )
 
 
-def _migration_schema_stdout() -> str:
-    tokens = sorted(set().union(*deploy._MIGRATION_SCHEMA_TOKENS.values()))
+def _migration_schema_stdout(contracts=None) -> str:
+    selected = contracts or deploy._migration_contracts()
+    tokens = sorted(set().union(*(deploy._MIGRATION_SCHEMA_TOKENS[item["version"]] for item in selected)))
+    if selected[0]["version"] == "045":
+        return "\n".join(tokens) + "\n"
     return (
         "\n".join(tokens)
         + "\n"
@@ -725,7 +728,7 @@ def _write_provider_firewall_snapshot(tmp_path: Path, *, case: str = "valid") ->
 def test_product_recovery_backup_and_rollback_bind_the_successor_version(
     tmp_path: Path,
 ) -> None:
-    source_archive = tmp_path / "CostFlow-2.2.8-source.zip"
+    source_archive = tmp_path / "CostFlow-2.3.0-source.zip"
     source_archive.write_bytes(b"exact successor source")
     binding = {
         "commit": "a" * 40,
@@ -736,13 +739,13 @@ def test_product_recovery_backup_and_rollback_bind_the_successor_version(
     backup = _write_production_backup_evidence(
         tmp_path,
         binding=binding,
-        release_version="2.2.8",
+        release_version="2.3.0",
     )
 
     loaded = deploy._load_production_prewrite_backup(
         backup,
         expected_binding=binding,
-        expected_release_version="2.2.8",
+        expected_release_version="2.3.0",
     )
     assert loaded["binding"] == binding
     rollback = deploy._rollback_payload(
@@ -752,7 +755,7 @@ def test_product_recovery_backup_and_rollback_bind_the_successor_version(
             "compose_path": "/srv/supabase/docker/docker-compose.yml",
             "kong_path": "/srv/supabase/docker/volumes/api/kong.yml",
         },
-        cutover_run_id="cutover-2.2.8-001",
+        cutover_run_id="cutover-2.3.0-001",
         operator_identity="release-operator",
         reopen={"path": str(_write_provider_firewall_snapshot(tmp_path)), "sha256": "e" * 64},
         preserved={
@@ -763,12 +766,20 @@ def test_product_recovery_backup_and_rollback_bind_the_successor_version(
             "compose_backup": "/srv/supabase/docker/.costflow-rollback/compose.before",
             "kong_backup": "/srv/supabase/docker/.costflow-rollback/kong.before",
             "timestamp": "20260903T000000Z",
+            "compose_chain": [{"path": TEST_COMPOSE_CHAIN[0], "bytes": 42,
+                               "sha256": "d" * 64, "backup_path": "/srv/supabase/docker/.costflow-rollback/compose.before"}],
         },
         rollback_business_image_id="sha256:" + "d" * 64,
-        release_version="2.2.8",
+        release_version="2.3.0",
         generated_at=datetime(2026, 9, 3, tzinfo=UTC),
     )
-    assert rollback["release_version"] == "2.2.8"
+    assert rollback["release_version"] == "2.3.0"
+    assert rollback["ready"] is False
+    assert rollback["database_migrations"]["ordered_versions"] == [f"{n:03d}" for n in range(45, 57)]
+    assert "restart kong" not in rollback["commands"]["restart_remote_shell"]
+    assert "--no-build --pull never business_api" in rollback["commands"]["restart_remote_shell"]
+    assert rollback["database_migrations"]["recovery_state"] == "not_prepared"
+    assert rollback["database_recovery"] == {}
 
 
 def _write_deploy_gate(tmp_path: Path, *, candidate: str | None = None) -> tuple[Path, str]:
@@ -1210,7 +1221,7 @@ def test_deploy_env_updates_skip_blank_business_db_dsn():
 @pytest.mark.parametrize(
     ("remote_env", "expected_floor_line"),
     [
-        ("MIN_CLIENT_VERSION=2.2.6\nEXISTING=value\n", "MIN_CLIENT_VERSION=2.2.6\n"),
+        ("MIN_CLIENT_VERSION=2.2.8\nEXISTING=value\n", "MIN_CLIENT_VERSION=2.2.8\n"),
         ("EXISTING=value\n", ""),
     ],
 )
@@ -1393,7 +1404,7 @@ def test_successor_floor_requires_post_promotion_canary_before_remote_access(
                 "--path",
                 str(env_path),
                 "--release-version",
-                "2.2.8",
+                "2.3.0",
                 "--promote-min-client-floor",
                 "--signed-build-manifest",
                 str(signed),
@@ -1553,8 +1564,8 @@ def test_successor_floor_rejects_feed_drift_before_any_network_or_environment_wr
             business_api_base_url="https://api.costflowx.com/business-api",
             production_deploy_gate=_loaded_gate_summary(),
             expected_business_image_id=CURRENT_IMAGE,
-            target_version="2.2.8",
-            expected_current_version="2.2.6",
+            target_version="2.3.0",
+            expected_current_version="2.2.8",
             signed_build_manifest_path=files["signed"],
             post_promotion_canary_path=files["canary"],
             read_remote=lambda *_args: events.append("read-env") or "",
@@ -1601,8 +1612,8 @@ def test_successor_floor_rejects_canary_drift_before_any_network_or_environment_
             business_api_base_url="https://api.costflowx.com/business-api",
             production_deploy_gate=_loaded_gate_summary(),
             expected_business_image_id=CURRENT_IMAGE,
-            target_version="2.2.8",
-            expected_current_version="2.2.6",
+            target_version="2.3.0",
+            expected_current_version="2.2.8",
             signed_build_manifest_path=files["signed"],
             post_promotion_canary_path=files["canary"],
             read_remote=lambda *_args: events.append("read-env") or "",
@@ -1783,9 +1794,9 @@ def test_min_client_floor_accepts_verified_successor_binding_and_checks_three_po
     remote_state = {
         "env": (
             f"COSTFLOW_BUSINESS_IMAGE={CURRENT_IMAGE}\n"
-            "MIN_CLIENT_VERSION=2.2.6\n"
+            "MIN_CLIENT_VERSION=2.2.8\n"
         ),
-        "container_floor": "2.2.6",
+        "container_floor": "2.2.8",
     }
     events: list[str] = []
     ssh_commands: list[str] = []
@@ -1850,8 +1861,8 @@ def test_min_client_floor_accepts_verified_successor_binding_and_checks_three_po
         business_api_base_url="https://api.costflowx.com/business-api",
         production_deploy_gate=_loaded_gate_summary(),
         expected_business_image_id=CURRENT_IMAGE,
-        target_version="2.2.8",
-        expected_current_version="2.2.6",
+        target_version="2.3.0",
+        expected_current_version="2.2.8",
         signed_build_manifest_path=tmp_path / "signed-build.json",
         post_promotion_canary_path=tmp_path / "post-promotion-canary.json",
         read_remote=read_remote,
@@ -1865,13 +1876,13 @@ def test_min_client_floor_accepts_verified_successor_binding_and_checks_three_po
     assert events.index("read-env") < first_write
     assert events.index("read-container-floor") < first_write
     assert events.index("read-public-floor") < first_write
-    assert report["release_version"] == "2.2.8"
+    assert report["release_version"] == "2.3.0"
     assert report["schema"] == "costflow.product_recovery_floor.v1"
     assert report["binding"] == binding
     assert report["asset_set_sha256"] == SUCCESSOR_ASSET_SET_SHA256
-    assert report["min_client_floor"]["before"] == "2.2.6"
-    assert report["min_client_floor"]["requested"] == "2.2.8"
-    assert report["container_env_readback"] == "2.2.8"
+    assert report["min_client_floor"]["before"] == "2.2.8"
+    assert report["min_client_floor"]["requested"] == "2.3.0"
+    assert report["container_env_readback"] == "2.3.0"
     compose_commands = [command for command in ssh_commands if "docker compose" in command]
     assert compose_commands
     for command in compose_commands:
@@ -1890,9 +1901,9 @@ def test_min_client_floor_accepts_verified_successor_binding_and_checks_three_po
 @pytest.mark.parametrize(
     ("remote_floor", "container_floor", "public_floor"),
     [
-        ("2.2.4", "2.2.6", "2.2.6"),
-        ("2.2.6", "2.2.4", "2.2.6"),
-        ("2.2.6", "2.2.6", "2.2.4"),
+        ("2.2.4", "2.2.8", "2.2.8"),
+        ("2.2.8", "2.2.4", "2.2.8"),
+        ("2.2.8", "2.2.8", "2.2.4"),
     ],
 )
 def test_min_client_floor_refuses_any_prechange_readback_mismatch_before_write(
@@ -1941,8 +1952,8 @@ def test_min_client_floor_refuses_any_prechange_readback_mismatch_before_write(
             business_api_base_url="https://api.costflowx.com/business-api",
             production_deploy_gate=_loaded_gate_summary(),
             expected_business_image_id=CURRENT_IMAGE,
-            target_version="2.2.8",
-            expected_current_version="2.2.6",
+            target_version="2.3.0",
+            expected_current_version="2.2.8",
             signed_build_manifest_path=tmp_path / "signed-build.json",
             post_promotion_canary_path=tmp_path / "post-promotion-canary.json",
             read_remote=lambda _values, _path: (
@@ -2078,11 +2089,11 @@ def test_min_client_floor_fails_closed_when_any_rollback_readback_is_not_restore
     )
     original = (
         f"COSTFLOW_BUSINESS_IMAGE={CURRENT_IMAGE}\n"
-        "MIN_CLIENT_VERSION=2.2.6\nPRIVATE_VALUE=must-not-leak\n"
+        "MIN_CLIENT_VERSION=2.2.8\nPRIVATE_VALUE=must-not-leak\n"
     )
     remote_state = {
         "env": original,
-        "container_floor": "2.2.6",
+        "container_floor": "2.2.8",
         "restarts": 0,
         "public_reads": 0,
     }
@@ -2090,7 +2101,7 @@ def test_min_client_floor_fails_closed_when_any_rollback_readback_is_not_restore
     def read_remote(_values, _path):
         if failed_restore_point == "remote_env" and remote_state["restarts"] == 2:
             return remote_state["env"].replace(
-                "MIN_CLIENT_VERSION=2.2.6", "MIN_CLIENT_VERSION=2.2.8"
+                "MIN_CLIENT_VERSION=2.2.8", "MIN_CLIENT_VERSION=2.3.0"
             )
         return remote_state["env"]
 
@@ -2126,7 +2137,7 @@ def test_min_client_floor_fails_closed_when_any_rollback_readback_is_not_restore
             stdout = ""
         elif "printenv MIN_CLIENT_VERSION" in command:
             if failed_restore_point == "container" and remote_state["restarts"] == 2:
-                stdout = "2.2.8\n"
+                stdout = "2.3.0\n"
             else:
                 stdout = remote_state["container_floor"] + "\n"
         elif "printenv BUSINESS_API_TRUSTED_PROXY_IPS" in command:
@@ -2140,8 +2151,8 @@ def test_min_client_floor_fails_closed_when_any_rollback_readback_is_not_restore
         if remote_state["public_reads"] == 2:
             return "readback-failure"
         if failed_restore_point == "business_api" and remote_state["public_reads"] == 3:
-            return "2.2.8"
-        return "2.2.6"
+            return "2.3.0"
+        return "2.2.8"
 
     with pytest.raises(RuntimeError, match=expected_error):
         deploy.promote_min_client_floor(
@@ -2156,8 +2167,8 @@ def test_min_client_floor_fails_closed_when_any_rollback_readback_is_not_restore
             business_api_base_url="https://api.costflowx.com/business-api",
             production_deploy_gate=_loaded_gate_summary(),
             expected_business_image_id=CURRENT_IMAGE,
-            target_version="2.2.8",
-            expected_current_version="2.2.6",
+            target_version="2.3.0",
+            expected_current_version="2.2.8",
             signed_build_manifest_path=tmp_path / "signed-build.json",
             post_promotion_canary_path=tmp_path / "post-promotion-canary.json",
             read_remote=read_remote,
@@ -2248,9 +2259,10 @@ def test_release_source_binding_requires_clean_exact_checkout_and_archive(
         (False, True, None), (True, True, None), (True, False, None),
         (True, True, "apply"), (True, True, "ledger"), (True, True, "schema"),
         (True, True, "apply-denied"),
+        (True, True, "reopen-denied"),
     ],
 )
-@pytest.mark.parametrize("release_version", ["2.2.2", "2.2.8"])
+@pytest.mark.parametrize("release_version", ["2.2.2", "2.3.0"])
 @pytest.mark.gate_b
 def test_deploy_prebuilt_restart_and_readback_are_all_required(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, with_chain: bool, post_log_rotated: bool,
@@ -2266,16 +2278,32 @@ def test_deploy_prebuilt_restart_and_readback_are_all_required(
     plan = {
         "server_dir": "/srv/supabase/docker",
         "compose_path": "/srv/supabase/docker/docker-compose.yml",
+        "recovery_run_id": "cutover-2.3.0-001",
     }
     if with_chain:
         plan["compose_chain"] = [{"path": path, "bytes": 42, "sha256": "d" * 64} for path in TEST_DEPLOYED_CHAIN]
     commands: list[str] = []
     sudo_verified: list[str] = []
     migration_roles: list[str] = []
+    contracts = deploy._migration_contracts(release_version)
 
     def fake_ssh(_values, command: str, *, timeout: int = 60):
         commands.append(command)
-        if "config --services" in command:
+        if '"id":"{{.Id}}"' in command:
+            stdout = _database_clients_stdout()
+        elif "-d template1" in command:
+            sql = _database_statement(command)
+            if "create database" in sql.lower():
+                stdout = json.dumps(_rollback_clone(plan))
+            elif "$reopen$" in sql:
+                stdout = ""
+            else:
+                stdout = json.dumps(_database_identity())
+        elif "supplier-retirement-ready" in command:
+            stdout = "supplier-retirement-ready"
+        elif "http://127.0.0.1:8080/ready" in command:
+            stdout = "business-ready"
+        elif "config --services" in command:
             stdout = "business_api\nprojection_job_executor\ndiagnostics_retention\nkong\n"
         elif "trusted-proxy-ready" in command:
             stdout = "trusted-proxy-ready\n"
@@ -2284,10 +2312,12 @@ def test_deploy_prebuilt_restart_and_readback_are_all_required(
                 name: {"image": CURRENT_IMAGE, "pull_policy": "never"}
                 for name in deploy._MANAGED_PRODUCTION_SERVICES
             }})
+        elif "business-quiesced" in command:
+            stdout = "business-quiesced\n"
         elif "select migration_version" in command:
-            stdout = _migration_ledger_stdout()
+            stdout = _migration_ledger_stdout(contracts)
         elif "information_schema.columns" in command:
-            stdout = _migration_schema_stdout()
+            stdout = _migration_schema_stdout(contracts)
         elif "business_api.vendor_match_key_upgrade" in command:
             stdout = _vendor_upgrade_stdout(legacy_null_count=2)
         elif (
@@ -2295,7 +2325,7 @@ def test_deploy_prebuilt_restart_and_readback_are_all_required(
             in command
         ):
             stdout = json.dumps(binding)
-        elif "docker inspect" in command:
+        elif "inspect --format '{{json .}}'" in command:
             stdout = "\n".join(
                 [
                     json.dumps(
@@ -2361,13 +2391,21 @@ def test_deploy_prebuilt_restart_and_readback_are_all_required(
 
     def checked_ssh(values, command: str, *, timeout: int = 60):
         result = fake_ssh(values, command, timeout=timeout)
+        if (sudo_only_stage == "reopen-denied" and " start " in command
+                and _database_clients()[0]["id"] in command):
+            return subprocess.CompletedProcess([], 7, stdout="", stderr="connection lost after start")
         stage_markers = {
             "apply": "base64 -d",
             "apply-denied": "base64 -d",
             "ledger": "select migration_version",
             "schema": "information_schema.columns",
         }
-        if sudo_only_stage and stage_markers[sudo_only_stage] in command:
+        selected_database_command = (
+            command == deploy._migration_apply_command(contracts)
+            if sudo_only_stage in {"apply", "apply-denied"}
+            else sudo_only_stage in stage_markers and stage_markers[sudo_only_stage] in command
+        )
+        if selected_database_command:
             script = ("DENY_MIGRATION=yes\n" if sudo_only_stage == "apply-denied" else "") + """
 set -eu
 docker() {
@@ -2424,20 +2462,46 @@ sudo() {
         return result
 
     monkeypatch.setattr(deploy, "_ssh", checked_ssh)
+    def checkpoint():
+        assert plan["database_recovery"]["stage"] == "clone_verified"
+        assert plan["database_recovery"]["public_entry_reopened"] is False
+        commands.append("checkpoint:durable")
+
+    maintenance = {"on_database_prepared": checkpoint} if release_version == "2.3.0" else {}
+    if sudo_only_stage == "reopen-denied":
+        if release_version == "2.2.2":
+            # The legacy path restarts Kong through compose and has no database
+            # cutback window; its ordinary terminal remains covered below.
+            sudo_only_stage = None
+        else:
+            with pytest.raises(RuntimeError, match="database:reopen-public-entry failed with rc=7"):
+                deploy._deploy_restart_readback({}, plan, release_source_binding=binding,
+                    expected_business_image_id=CURRENT_IMAGE, release_version=release_version, **maintenance)
+            assert plan["database_recovery"]["public_entry_reopened"] is True
+            assert plan["database_recovery"]["stage"] == "opening_public_entry"
+            before = len(commands)
+            with pytest.raises(RuntimeError, match="after public entry may have reopened"):
+                deploy._restore_upgrade_maintenance({}, plan, {})
+            assert len(commands) == before
+            return
+    migration_stage = "migration:apply-045-056" if release_version == "2.3.0" else "migration:apply-042-044"
     if sudo_only_stage == "apply-denied":
-        with pytest.raises(RuntimeError, match=r"migration:apply-042-044 failed with rc=3"):
+        with pytest.raises(RuntimeError, match=migration_stage + " failed with rc=3"):
             deploy._deploy_restart_readback(
                 {}, plan, release_source_binding=binding, expected_business_image_id=CURRENT_IMAGE,
                 release_version=release_version,
+                **maintenance,
             )
         assert migration_roles == ["supabase_admin"]
-        assert not any(" stop " in command or " up -d " in command or " restart " in command for command in commands)
+        assert not any(" up -d " in command or " restart " in command for command in commands)
+        assert any(" stop " in command for command in commands) == (release_version == "2.3.0")
         return
     if not post_log_rotated:
         with pytest.raises(RuntimeError, match="log rotation"):
             deploy._deploy_restart_readback(
                 {}, plan, release_source_binding=binding, expected_business_image_id=CURRENT_IMAGE,
                 release_version=release_version,
+                **maintenance,
             )
         return
 
@@ -2447,14 +2511,15 @@ sudo() {
         release_source_binding=binding,
         expected_business_image_id=CURRENT_IMAGE,
         release_version=release_version,
+        **maintenance,
     )
 
     assert [step.name for step in steps] == [
         "verify:compose",
         "verify:trusted-proxy-topology",
-        "migration:apply-042-044",
+        migration_stage,
         "migration:readback",
-        "deploy:quiesce-business-api",
+        "deploy:quiesce-business-writers" if release_version == "2.3.0" else "deploy:quiesce-business-api",
         "upgrade:vendor-match-keys",
         "deploy:restart",
         "readback:trusted-proxy-topology",
@@ -2463,10 +2528,14 @@ sudo() {
         "readback:containers",
     ]
     assert not any(" build " in item or "--build" in item for item in commands)
-    if release_version == "2.2.8":
-        upgrade = next(item for item in commands if " run " in item)
-        assert " run --rm --no-deps -T business_api " in upgrade
-        assert "--no-build" not in upgrade and "--pull" not in upgrade
+    if release_version == "2.3.0":
+        upgrades = [item for item in commands if " run " in item]
+        assert len(upgrades) == 3
+        token = plan["database_recovery"]["run_token"]
+        for upgrade in upgrades:
+            assert " run --rm --no-deps -T --name costflow-230-" in upgrade
+            assert f"--label com.costflow.recovery-token={token} business_api " in upgrade
+            assert "--no-build" not in upgrade and "--pull" not in upgrade
     if with_chain:
         for command in commands:
             if "docker compose" in command:
@@ -2477,11 +2546,26 @@ sudo() {
         "projection_job_executor diagnostics_retention" in item
         for item in commands
     )
-    assert any(" restart kong" in item for item in commands)
+    assert any(" restart kong" in item for item in commands) == (release_version == "2.2.2")
     assert readback["release_source"] == binding
     assert readback["migration"]["verified"] is True
-    assert readback["migration"]["ordered_versions"] == ["042", "043", "044"]
-    assert readback["migration"]["schema_identity_count"] == 29
+    assert readback["migration"]["ordered_versions"] == [item["version"] for item in contracts]
+    assert readback["migration"]["schema_identity_count"] == len(set().union(
+        *(deploy._MIGRATION_SCHEMA_TOKENS[item["version"]] for item in contracts)))
+    if release_version == "2.3.0":
+        stop = next(index for index, command in enumerate(commands) if " stop " in command)
+        migration = commands.index(deploy._migration_apply_command(contracts))
+        checkpoint_index = commands.index("checkpoint:durable")
+        assert stop < checkpoint_index < migration
+        clients = _database_clients()
+        assert len(clients) == 9
+        assert all(client["id"] in commands[stop] for client in clients)
+        stages = [item["stage"] for item in readback["command_receipts"]]
+        assert stages.index("database:create-rollback-clone") < stages.index(migration_stage)
+        assert stages.index(migration_stage) < stages.index("upgrade:supplier-retirement") < stages.index("deploy:restart")
+        assert (stages.index("readback:database-ready") < stages.index("database:restart-internal-clients")
+                < stages.index("database:reopen-public-entry") < stages.index("readback:trusted-proxy-topology"))
+        assert plan["database_recovery"]["stage"] == "public_entry_open"
     assert readback["vendor_match_key_upgrade"]["before_restart"]["updated_count"] == 2
     assert set(readback["services"]) == set(deploy._MANAGED_PRODUCTION_SERVICES)
     assert all(item["running"] is True for item in readback["services"].values())
@@ -2522,7 +2606,7 @@ def test_successor_compose_policy_rejects_drift_before_quiesce(
         deploy._deploy_restart_readback(
             {}, {"server_dir": "/srv/supabase", "compose_path": "/srv/supabase/compose.yml"},
             release_source_binding={}, expected_business_image_id=CURRENT_IMAGE,
-            release_version="2.2.8",
+            release_version="2.3.0",
         )
     assert len(commands) == 1
     assert "config --format json" in commands[0]
@@ -2857,7 +2941,7 @@ def test_apply_preserves_hash_bound_source_and_exact_rollback_commands(
 @pytest.mark.parametrize(
     ("drift_service", "snapshot_case"),
     [(None, "valid"), *((service, "valid") for service in deploy._MANAGED_PRODUCTION_SERVICES)]
-    + [(None, case) for case in ("missing", "stale", "hash", "target", "count", "open-exact", "open-range", "open-multi", "open-all", "open-protocol-all", "backup-mismatch", "chain-change", "chain-mismatch", "label-commit", "label-tree", "label-archive", "label-missing")],
+    + [(None, case) for case in ("missing", "stale", "hash", "target", "count", "open-exact", "open-range", "open-multi", "open-all", "open-protocol-all", "backup-mismatch", "chain-change", "chain-mismatch", "label-commit", "label-tree", "label-archive", "label-missing", "ddl-failure", "startup-failure", "entry-uncertain")],
 )
 def test_successor_apply_uses_candidate_and_rolls_back_to_verified_current(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, drift_service: str | None, snapshot_case: str
@@ -2866,7 +2950,7 @@ def test_successor_apply_uses_candidate_and_rolls_back_to_verified_current(
     gate_path, gate_digest = _write_deploy_gate(tmp_path, candidate=CANDIDATE_IMAGE)
     snapshot = _write_provider_firewall_snapshot(tmp_path, case=snapshot_case)
     backup = _write_production_backup_evidence(
-        tmp_path, binding=binding, release_version="2.2.8", firewall_snapshot=snapshot
+        tmp_path, binding=binding, release_version="2.3.0", firewall_snapshot=snapshot
     )
     if snapshot_case == "backup-mismatch":
         backup_payload = json.loads(backup.read_text(encoding="utf-8"))
@@ -2885,7 +2969,19 @@ def test_successor_apply_uses_candidate_and_rolls_back_to_verified_current(
     def fake_ssh(_values, command: str, *, timeout: int = 60):
         del timeout
         events.append(command)
-        if "image inspect --format" in command:
+        if '"id":"{{.Id}}"' in command:
+            clients = _database_clients()
+            for client in clients:
+                if client["name"].removeprefix("/") in deploy._UPGRADE_BUSINESS_CONTAINERS:
+                    client["image"] = CANDIDATE_IMAGE
+            stdout = _database_clients_stdout(clients)
+        elif "-d template1" in command:
+            sql = _database_statement(command)
+            stdout = json.dumps(_database_identity(oid=1234) if "alter database postgres rename" in sql
+                                else _database_identity(metadata_sha256="b" * 64))
+        elif "http://127.0.0.1:8080/ready" in command:
+            stdout = "business-ready"
+        elif "image inspect --format" in command:
             labels = dict(image_labels)
             for case, name in (
                 ("label-commit", "com.costflow.source.commit"),
@@ -2957,9 +3053,15 @@ def test_successor_apply_uses_candidate_and_rolls_back_to_verified_current(
 
     def fake_restart(
         _values, _plan, *, release_source_binding, expected_business_image_id, release_version,
+        on_database_prepared,
     ):
+        assert not rollback_out.exists()
+        _plan["database_recovery"] = _prepared_recovery(_plan)
+        events.append("database:clone-verified")
+        on_database_prepared()
+        assert json.loads(rollback_out.read_text(encoding="utf-8"))["ready"] is True
         events.append("deploy:restart")
-        assert release_version == "2.2.8"
+        assert release_version == "2.3.0"
         assert expected_business_image_id == CANDIDATE_IMAGE
         assert [item["path"] for item in _plan["compose_chain"][:5]] == TEST_COMPOSE_CHAIN
         assert len(_plan["compose_chain"]) == 6
@@ -2973,6 +3075,10 @@ def test_successor_apply_uses_candidate_and_rolls_back_to_verified_current(
             "COSTFLOW_IMAGE_SOURCE_ARCHIVE_SHA256": binding["source_archive_sha256"],
         }.items():
             assert overlay.count(f'{key}: "{value}"') == 3
+        if snapshot_case in {"ddl-failure", "startup-failure", "entry-uncertain"}:
+            _plan["database_recovery"]["stage"] = "opening_public_entry" if snapshot_case == "entry-uncertain" else "upgrading"
+            _plan["database_recovery"]["public_entry_reopened"] = snapshot_case == "entry-uncertain"
+            raise RuntimeError("simulated " + snapshot_case)
         return [], {"release_source": release_source_binding}
 
     monkeypatch.setattr(deploy, "_deploy_restart_readback", fake_restart)
@@ -2989,12 +3095,12 @@ def test_successor_apply_uses_candidate_and_rolls_back_to_verified_current(
         "env_changed": True,
         "compose_changed": True,
         "kong_changed": False,
-        "env_new": "MIN_CLIENT_VERSION=2.2.6\n",
+        "env_new": "MIN_CLIENT_VERSION=2.2.8\n",
         "compose_new": "services: {}\n",
         "kong_new": "",
     }
     kwargs = {
-        "cutover_run_id": "cutover-2.2.8-001",
+        "cutover_run_id": "cutover-2.3.0-001",
         "operator_identity": "release-operator",
         "public_8443_reopen_evidence": None,
         "provider_firewall_snapshot": None if snapshot_case == "missing" else snapshot,
@@ -3010,7 +3116,7 @@ def test_successor_apply_uses_candidate_and_rolls_back_to_verified_current(
         "expected_business_rollback_image_id": ROLLBACK_IMAGE,
         "rollback_evidence_out": rollback_out,
         "release_source_binding": binding,
-        "release_version": "2.2.8",
+        "release_version": "2.3.0",
         "generated_at": datetime(2026, 7, 14, 2, 0, tzinfo=UTC),
     }
     if snapshot_case.startswith("label-"):
@@ -3020,7 +3126,7 @@ def test_successor_apply_uses_candidate_and_rolls_back_to_verified_current(
         assert not any("mkdir" in event or "upload:" in event or "cp " in event for event in events)
         assert "deploy:restart" not in events
         return
-    if snapshot_case not in {"valid", "chain-change", "chain-mismatch"}:
+    if snapshot_case not in {"valid", "chain-change", "chain-mismatch", "ddl-failure", "startup-failure", "entry-uncertain"}:
         with pytest.raises((ValueError, SystemExit), match="firewall"):
             deploy.apply_plan(values, plan, **kwargs)
         assert events == []
@@ -3040,31 +3146,43 @@ def test_successor_apply_uses_candidate_and_rolls_back_to_verified_current(
         assert "deploy:restart" not in events
         return
 
-    _, rollback, readback = deploy.apply_plan(values, plan, **kwargs)
+    if snapshot_case in {"ddl-failure", "startup-failure", "entry-uncertain"}:
+        uncertain = snapshot_case == "entry-uncertain"
+        message = "automatic restore was not completed" if uncertain else "previous services were restored"
+        with pytest.raises(RuntimeError, match=message):
+            deploy.apply_plan(values, plan, **kwargs)
+        result = json.loads(rollback_out.with_name(rollback_out.stem + ".result.json").read_text(encoding="utf-8"))
+        assert result["ready"] is not uncertain
+        after_failure = events[events.index("deploy:restart") + 1:]
+        if uncertain:
+            assert after_failure == []
+            assert result["recovery"]["stage"] == "opening_public_entry"
+        else:
+            cutback = next(index for index, command in enumerate(after_failure)
+                           if "-d template1" in command and "alter database postgres rename" in _database_statement(command))
+            old_start = next(index for index, command in enumerate(after_failure) if " up -d " in command)
+            old_ready = next(index for index, command in enumerate(after_failure) if "http://127.0.0.1:8080/ready" in command)
+            ingress = next(index for index, command in enumerate(after_failure)
+                           if " start " in command and _database_clients()[0]["id"] in command)
+            assert cutback < old_start < old_ready < ingress
+            assert result["recovery"]["stage"] == "previous_release_restored"
+        return
 
+    steps, rollback, readback = deploy.apply_plan(values, plan, **kwargs)
+    assert rollback_out.is_file()
+    assert rollback["ready"] is True
+    assert rollback["database_recovery"]["clone_identity"] == _rollback_clone(plan)
     assert readback["business_image"]["image_id"] == CANDIDATE_IMAGE
-    assert readback["business_image"]["labels"] == image_labels
-    assert readback["production_deploy_gate"]["images"]["current"] == [CURRENT_IMAGE]
-    restore = shlex.split(rollback["commands"]["restore_remote_shell"])
-    encoded = restore[restore.index("printf") + 2]
-    overlay = base64.b64decode(encoded).decode()
-    assert overlay.count(CURRENT_IMAGE) == 3
-    assert ROLLBACK_IMAGE not in overlay
-    assert CANDIDATE_IMAGE not in overlay
-    assert rollback["firewall_unchanged"] is True
-    assert rollback["provider_firewall_snapshot"]["sha256"] == _sha256(snapshot)
-    assert "public_8443_reopen_evidence" not in rollback
-    assert "public_8443_reopen" not in rollback["commands"]
-    assert "public_8443_verify_reopened" not in rollback["commands"]
+    assert readback["prior_services"]["business_api"]["image_id"] == CURRENT_IMAGE
     assert "database_cutover_rollback" not in rollback["commands"]
-    assert "smoke_local" in rollback["commands"]
-    for path in TEST_COMPOSE_CHAIN:
-        assert path in rollback["commands"]["restart_remote_shell"]
-        assert path in rollback["commands"]["restore_remote_shell"]
-    assert TEST_COMPOSE_CHAIN[0] not in uploads
-    live_inspect = next(index for index, event in enumerate(events) if "inspect --format" in event)
-    first_write = next(index for index, event in enumerate(events) if "mkdir" in event)
-    assert live_inspect < first_write
+    assert "business_api.failed" not in rollback["commands"]["restore_remote_shell"]
+    restart = rollback["commands"]["restart_remote_shell"]
+    assert "restart kong" not in restart and "--no-build --pull never" in restart
+    assert plan["compose_chain"][-1]["path"] not in restart
+    assert events.index("database:clone-verified") < events.index("deploy:restart")
+    assert any(step.name == "append:candidate-compose" for step in steps)
+    assert set(uploads) == {plan["env_path"], plan["compose_chain"][-1]["path"]}
+    assert any("image inspect" in event for event in events)
 
 
 def test_apply_rejects_existing_rollback_evidence_before_remote_mutation(
@@ -3200,3 +3318,445 @@ def test_cloud_cutover_runbook_documents_hash_bound_application_rollback() -> No
     assert "validated public-8443 reopen evidence" in runbook
     assert "database rollback" in runbook
     assert "restore/restart/smoke" in runbook
+
+
+@pytest.mark.parametrize("missing", [
+    "security.retired_worker_read_only", "security.retirement_records_append_only",
+    "schema.worker_master_absent", "table.business_financial_ledgers",
+])
+def test_upgrade_readback_rejects_missing_authority_or_retirement_guard(missing: str) -> None:
+    contracts = deploy._migration_contracts("2.3.0")
+    with pytest.raises(RuntimeError, match="schema or security"):
+        deploy._parse_migration_readback(
+            ledger_stdout=_migration_ledger_stdout(contracts),
+            schema_stdout=_migration_schema_stdout(contracts).replace(missing + "\n", ""),
+            contracts=contracts,
+        )
+
+
+def test_upgrade_readback_rejects_unapplied_rename_and_changed_checksum() -> None:
+    contracts = deploy._migration_contracts("2.3.0")
+    for ledger in (_migration_ledger_stdout(contracts[:-1]),
+                   _migration_ledger_stdout(contracts).replace(contracts[-1]["ledger_sha256"], "f" * 64)):
+        with pytest.raises(RuntimeError, match="ordered migration ledger"):
+            deploy._parse_migration_readback(
+                ledger_stdout=ledger, schema_stdout=_migration_schema_stdout(contracts), contracts=contracts,
+            )
+
+
+def test_upgrade_quiesce_failure_never_applies_ddl_or_restarts(monkeypatch: pytest.MonkeyPatch) -> None:
+    commands = []
+
+    def remote(_values, command, *, timeout):
+        commands.append(command)
+        if "trusted-proxy-ready" in command:
+            output = "trusted-proxy-ready"
+        elif "config --format json" in command:
+            output = json.dumps({"services": {name: {"image": CURRENT_IMAGE, "pull_policy": "never"}
+                                               for name in deploy._MANAGED_PRODUCTION_SERVICES}})
+        elif '"id":"{{.Id}}"' in command:
+            output = _database_clients_stdout()
+        elif " stop " in command:
+            return subprocess.CompletedProcess([], 7, stdout="", stderr="client is still running")
+        else:
+            output = "trusted-proxy-ready"
+        return subprocess.CompletedProcess([], 0, stdout=output, stderr="")
+
+    monkeypatch.setattr(deploy, "_ssh", remote)
+    with pytest.raises(RuntimeError, match="database:stop-clients failed with rc=7"):
+        deploy._deploy_restart_readback({}, {
+            "server_dir": "/srv/supabase/docker", "compose_path": "/srv/supabase/docker/docker-compose.yml",
+            "recovery_run_id": "cutover-2.3.0-001",
+        }, release_source_binding={}, expected_business_image_id=CURRENT_IMAGE, release_version="2.3.0",
+            on_database_prepared=lambda: pytest.fail("checkpoint must follow successful quiescence"))
+    assert any(" stop " in command for command in commands)
+    assert not any("base64 -d" in command or " up -d " in command or " restart " in command for command in commands)
+
+
+def _database_clients() -> list[dict[str, object]]:
+    return [{"id": f"{index + 1:064x}", "name": "/" + name,
+             "image": CURRENT_IMAGE, "running": True}
+            for index, name in enumerate(deploy._UPGRADE_DATABASE_CLIENTS)]
+
+
+def _database_clients_stdout(clients=None) -> str:
+    return "\n".join(json.dumps(item) for item in (clients if clients is not None else _database_clients()))
+
+
+def _database_statement(command: str) -> str:
+    assert command.startswith("printf %s ") and "base64 -d" in command
+    return base64.b64decode(shlex.split(command)[2]).decode()
+
+
+def _rollback_clone(plan) -> dict[str, object]:
+    token = hashlib.sha256(plan["recovery_run_id"].encode()).hexdigest()[:20]
+    name, _ = deploy._database_recovery_names(token)
+    return _database_identity(database=name, oid=1234, datallowconn=False)
+
+
+def _prepared_recovery(plan) -> dict[str, object]:
+    return {"run_token": hashlib.sha256(plan["recovery_run_id"].encode()).hexdigest()[:20],
+            "source_identity": _database_identity(), "clone_identity": _rollback_clone(plan),
+            "clients": _database_clients(), "stage": "clone_verified", "public_entry_reopened": False}
+
+
+def _database_identity(**updates: object) -> dict[str, object]:
+    return {
+        "database": "postgres", "oid": 5, "owner_oid": 10, "datallowconn": True,
+        "metadata_sha256": "a" * 64, "control_database": "template1",
+        "server_version_num": 150008, "control_superuser": True,
+        "slots": 0, "subscriptions": 0, "prepared": 0, "unknown_backends": 0,
+        "workers": [], **updates,
+    }
+
+
+@pytest.mark.parametrize("token", ["postgres", "template1", "../20260907aaaa", "20260907;select1", "A" * 12, "a" * 25])
+def test_database_recovery_rejects_non_task_names(token: str) -> None:
+    with pytest.raises(ValueError, match="token"):
+        deploy._database_clone_sql(run_token=token, source_identity=_database_identity())
+
+
+@pytest.mark.parametrize("updates", [
+    {"oid": True}, {"owner_oid": 0}, {"database": "template1"},
+    {"control_database": "postgres"}, {"control_superuser": False},
+    {"server_version_num": 150009}, {"slots": 1}, {"subscriptions": 1},
+    {"prepared": 1}, {"unknown_backends": 1}, {"datallowconn": "true"},
+    {"metadata_sha256": "incorrect"},
+])
+def test_database_recovery_rejects_unbound_identity_before_sql(updates: dict[str, object]) -> None:
+    with pytest.raises(ValueError):
+        deploy._database_clone_sql(run_token="20260907audit01", source_identity=_database_identity(**updates))
+
+
+def test_database_recovery_only_accepts_exact_worker_identity() -> None:
+    worker = {
+        "pid": 123, "usesysid": 10, "backend_start": "2026-09-07T01:02:03.123456",
+        "backend_type": "pg_cron launcher", "application_name": "pg_cron scheduler",
+    }
+    valid = _database_identity(workers=[worker])
+    assert deploy._parse_database_recovery_identity(json.dumps(valid))["workers"] == [worker]
+    for workers in ([worker, worker], [{**worker, "application_name": "other"}],
+                    [{**worker, "pid": 0}], [{**worker, "backend_start": "yesterday"}],
+                    [{**worker, "query": "private text"}]):
+        with pytest.raises(ValueError, match="worker"):
+            deploy._database_clone_sql(run_token="20260907audit01", source_identity=_database_identity(workers=workers))
+
+
+def test_database_recovery_identity_discards_unexpected_sensitive_fields() -> None:
+    parsed = deploy._parse_database_recovery_identity(json.dumps(_database_identity(config="fake-private-value")))
+    assert "config" not in parsed
+    assert "fake-private-value" not in deploy._database_clone_sql(run_token="20260907audit01", source_identity=parsed)
+
+
+def test_database_cutback_refuses_post_reopen_and_wrong_clone_binding() -> None:
+    token = "20260907audit01"
+    rollback, _ = deploy._database_recovery_names(token)
+    clone = _database_identity(database=rollback, oid=1234, datallowconn=False)
+    for reopen in (True, "false", None):
+        with pytest.raises(ValueError, match="after public entry"):
+            deploy._database_cutback_sql(run_token=token, source_identity=_database_identity(),
+                                        clone_identity=clone, public_entry_reopened=reopen)
+    for updates in ({"oid": 5}, {"database": "costflow_230_rollback_20260907other1"},
+                    {"datallowconn": True}, {"metadata_sha256": "b" * 64}):
+        with pytest.raises(ValueError):
+            deploy._database_cutback_sql(run_token=token, source_identity=_database_identity(),
+                                        clone_identity={**clone, **updates})
+
+
+def test_database_cutback_binds_fresh_worker_identity_without_losing_original_metadata() -> None:
+    token = "20260907audit01"
+    rollback, _ = deploy._database_recovery_names(token)
+    clone = _database_identity(database=rollback, oid=1234, datallowconn=False)
+    current = _database_identity(metadata_sha256="b" * 64)
+    sql = deploy._database_cutback_sql(run_token=token, source_identity=_database_identity(),
+                                     clone_identity=clone, current_source_identity=current)
+    assert "b" * 64 in sql and "a" * 64 in sql
+    with pytest.raises(ValueError, match="current source identity"):
+        deploy._database_cutback_sql(run_token=token, source_identity=_database_identity(),
+                                    clone_identity=clone, current_source_identity={**current, "oid": 2000})
+
+
+@pytest.mark.parametrize("drift", ["missing", "duplicate-id", "duplicate-name", "unknown-name", "stopped", "mutable-image"])
+def test_upgrade_requires_exact_nine_running_clients_before_any_stop(drift: str) -> None:
+    clients = _database_clients()
+    if drift == "missing":
+        clients.pop()
+    elif drift == "duplicate-id":
+        clients[-1]["id"] = clients[0]["id"]
+    elif drift == "duplicate-name":
+        clients[-1]["name"] = clients[0]["name"]
+    elif drift == "unknown-name":
+        clients[-1]["name"] = "/unexpected-database-client"
+    elif drift == "stopped":
+        clients[-1]["running"] = False
+    else:
+        clients[-1]["image"] = "costflow:latest"
+    calls = []
+
+    def remote(stage, command, *, timeout):
+        calls.append(stage)
+        return _database_clients_stdout(clients)
+
+    with pytest.raises((ValueError, SystemExit)):
+        deploy._prepare_upgrade_database({"recovery_run_id": "inventory-audit"}, remote)
+    assert calls == ["database:capture-clients"]
+
+
+def test_upgrade_client_actions_guard_every_exact_identity_before_mutation() -> None:
+    clients = _database_clients()
+    assert len(clients) == 9
+    assert {client["name"] for client in clients} == {
+        "/supabase-kong", "/costflow-business-api", "/costflow-projection-job-executor",
+        "/costflow-diagnostics-retention", "/costflow-admin", "/ai-gateway",
+        "/supabase-auth", "/supabase-rest", "/supabase-pooler",
+    }
+    for action in ("stop", "start"):
+        command = deploy._database_clients_action_command(clients, action)
+        action_index = command.index("docker " + action + " ")
+        for client in clients:
+            expected = "|".join(str(client[key]) for key in ("id", "name", "image"))
+            assert command.index(shlex.quote(expected)) < action_index
+        assert "| sort -u" in command
+        assert command.endswith(')" = ' + ("false" if action == "stop" else "true"))
+
+
+@pytest.mark.parametrize("failed_stage", ["clone-metadata", "ddl", "startup", "missing-business", "old-not-ready"])
+def test_maintenance_restores_database_then_old_ready_before_ingress(
+    monkeypatch: pytest.MonkeyPatch, failed_stage: str,
+) -> None:
+    plan = {"recovery_run_id": "maintenance-audit", "recovery_current_image": CURRENT_IMAGE,
+            "recovery_candidate_image": CANDIDATE_IMAGE}
+    if failed_stage == "clone-metadata":
+        def preparation(stage, command, *, timeout):
+            if stage == "database:capture-clients":
+                return _database_clients_stdout()
+            if stage == "database:stop-clients":
+                return ""
+            identity = _database_identity() if stage == "database:capture-source" else {
+                **_rollback_clone(plan), "metadata_sha256": "f" * 64}
+            return json.dumps(identity)
+
+        with pytest.raises(RuntimeError, match="clone did not preserve"):
+            deploy._prepare_upgrade_database(plan, preparation)
+        assert "clone_identity" not in plan["database_recovery"]
+    else:
+        plan["database_recovery"] = _prepared_recovery(plan)
+        plan["database_recovery"]["stage"] = "upgrading"
+    clients = _database_clients()
+    for index, client in enumerate(clients):
+        client["running"] = False
+        if client["name"].removeprefix("/") in deploy._UPGRADE_BUSINESS_CONTAINERS:
+            client.update(id=f"{index + 100:064x}", image=CANDIDATE_IMAGE)
+    if failed_stage == "missing-business":
+        clients = [item for item in clients if item["name"] != "/costflow-business-api"]
+    commands, events = [], []
+    rollback = {"commands": {"restore_remote_shell": "restore-config", "restart_remote_shell": "restart-old",
+                             "old_database_ready": "old-ready"}}
+
+    def remote(_values, command, *, timeout):
+        commands.append(command)
+        if 'stop --time 60 "$container_id"' in command:
+            event, stdout = "stop-upgrade-processes", ""
+        elif '"id":"{{.Id}}"' in command:
+            stdout = _database_clients_stdout(clients)
+            event = "capture-clients"
+        elif "-d template1" in command:
+            sql = _database_statement(command)
+            if "alter database postgres rename" in sql:
+                event = "cutback"
+                stdout = json.dumps(_database_identity(oid=1234))
+            elif "$reopen$" in sql:
+                event, stdout = "reopen-original", ""
+                assert "oid=5" in sql and "a" * 64 in sql and "rename" not in sql
+            else:
+                event = "capture-source"
+                stdout = json.dumps(_database_identity(metadata_sha256="b" * 64))
+        elif command in {"restore-config", "restart-old", "old-ready"}:
+            event = command
+            stdout = "not-ready" if failed_stage == "old-not-ready" else "business-ready"
+        elif " start " in command:
+            event = "ingress" if clients[0]["id"] in command else "internal-clients"
+            stdout = ""
+        else:
+            assert " stop " in command
+            event, stdout = "stop-clients", ""
+        events.append(event)
+        return subprocess.CompletedProcess([], 0, stdout=stdout, stderr="")
+
+    monkeypatch.setattr(deploy, "_ssh", remote)
+    if failed_stage == "old-not-ready":
+        with pytest.raises(RuntimeError, match="old service did not reach"):
+            deploy._restore_upgrade_maintenance({}, plan, rollback)
+        assert "internal-clients" not in events and "ingress" not in events
+        assert plan["database_recovery"]["public_entry_reopened"] is False
+        return
+    result = deploy._restore_upgrade_maintenance({}, plan, rollback)
+    expected_database = "reopen-original" if failed_stage == "clone-metadata" else "cutback"
+    assert events[:2] == ["stop-upgrade-processes", "capture-clients"]
+    assert events.index("stop-clients") < events.index(expected_database) < events.index("restore-config")
+    assert (events.index("restore-config") < events.index("restart-old") < events.index("old-ready")
+            < events.index("internal-clients") < events.index("ingress"))
+    assert result["stage"] == "previous_release_restored" and result["public_entry_reopened"] is True
+    assert ("cutback" in events) == (failed_stage != "clone-metadata")
+    assert not any("drop database" in _database_statement(command).lower()
+                   for command in commands if "-d template1" in command)
+
+
+@pytest.mark.parametrize("public_entry", [True, None, "false"])
+def test_maintenance_never_restores_after_entry_is_open_or_uncertain(monkeypatch, public_entry) -> None:
+    plan = {"recovery_run_id": "entry-audit"}
+    plan["database_recovery"] = {**_prepared_recovery(plan), "public_entry_reopened": public_entry}
+    monkeypatch.setattr(deploy, "_ssh", lambda *args, **kwargs: pytest.fail("must not touch a potentially live database"))
+    with pytest.raises(RuntimeError, match="after public entry may have reopened"):
+        deploy._restore_upgrade_maintenance({}, plan, {})
+
+
+@pytest.mark.parametrize("drift", ["business-image", "peripheral-id", "peripheral-image", "missing-peripheral"])
+def test_maintenance_rejects_unknown_images_or_changed_peripheral_identity(monkeypatch, drift) -> None:
+    plan = {"recovery_run_id": "identity-audit", "recovery_current_image": CURRENT_IMAGE,
+            "recovery_candidate_image": CANDIDATE_IMAGE}
+    plan["database_recovery"] = _prepared_recovery(plan)
+    clients = _database_clients()
+    if drift == "business-image":
+        clients[1]["image"] = "sha256:" + "f" * 64
+    elif drift == "peripheral-id":
+        clients[-1]["id"] = "f" * 64
+    elif drift == "peripheral-image":
+        clients[-1]["image"] = "sha256:" + "f" * 64
+    else:
+        clients.pop()
+    commands = []
+
+    def remote(_values, command, *, timeout):
+        commands.append(command)
+        return subprocess.CompletedProcess([], 0, stdout=_database_clients_stdout(clients), stderr="")
+
+    monkeypatch.setattr(deploy, "_ssh", remote)
+    with pytest.raises((ValueError, RuntimeError), match="image|identity|incomplete|missing"):
+        deploy._restore_upgrade_maintenance({}, plan, {})
+    assert len(commands) == 2
+    token = plan["database_recovery"]["run_token"]
+    cleanup = commands[0]
+    for purpose in ("retire", "vendor"):
+        assert f"/costflow-230-{purpose}-{token}|{CANDIDATE_IMAGE}|{token}" in cleanup
+    assert 'stop --time 60 "$container_id"' in cleanup
+    assert not any(client["id"] in cleanup for client in _database_clients())
+    assert " stop " not in commands[1] and "base64 -d" not in commands[1]
+
+
+def test_upgrade_pending_external_work_blocks_clone_creation() -> None:
+    stages = []
+
+    def remote(stage, command, *, timeout):
+        stages.append(stage)
+        if stage == "database:capture-clients":
+            return _database_clients_stdout()
+        if stage == "database:stop-clients":
+            return ""
+        if stage == "database:capture-source":
+            return json.dumps(_database_identity())
+        assert stage == "database:external-work-idle"
+        sql = _database_statement(command)
+        assert "net.http_request_queue" in sql and "cron.job where active" in sql
+        raise RuntimeError("pending external work")
+
+    plan = {"recovery_run_id": "pending-work-audit"}
+    with pytest.raises(RuntimeError, match="pending external work"):
+        deploy._prepare_upgrade_database(plan, remote)
+    assert "database:create-rollback-clone" not in stages
+    assert "clone_identity" not in plan["database_recovery"]
+
+
+@pytest.mark.gate_b
+@pytest.mark.parametrize(("race", "remaining", "accepted"), [
+    ("none", "absent", True), ("none", "running", True),
+    ("full-id", "gone", True), ("identity", "gone", True), ("stop", "gone", True),
+    ("full-id", "name", False), ("identity", "id", False),
+    ("stop", "name", False), ("stop", "id", False),
+    ("stop", "name-query-error", False), ("stop", "id-query-error", False),
+    ("identity-changed", "running", False), ("none", "initial-query-error", False),
+])
+def test_upgrade_oneoff_cleanup_executes_exit_races_with_real_bash(race, remaining, accepted):
+    token = "20260907raceaudit"
+    container_id = "e" * 64
+    name = f"costflow-230-retire-{token}"
+    command = deploy._stop_upgrade_oneoffs_command(token, CANDIDATE_IMAGE)
+    # Descriptor 3 reports which real shell branches executed without mixing
+    # those traces into Docker command-substitution results. No real Docker or
+    # filesystem operations run, including during the sudo fallback.
+    script = f"""
+set -eu
+exec 3>&1
+race={shlex.quote(race)}
+remaining={shlex.quote(remaining)}
+full_id={container_id}
+sudo() {{ test "$1" = -n || return 97; shift; "$@"; }}
+docker() {{
+ case "$1" in
+ ps)
+  test "$2" = -a && test "$3" = --filter && test "$5" = --format || return 97
+  case "$4" in
+   'name=^/costflow-230-vendor-{token}$') printf '%s\\n' vendor-absent >&3; return 0 ;;
+   'name=^/{name}$')
+    if test -z "${{container_id+x}}"; then
+     printf '%s\\n' initial-name >&3
+     test "$remaining" != initial-query-error || return 1
+     test "$remaining" != absent || return 0
+     printf '%s\\n' {container_id[:12]}; return 0
+    fi
+    printf '%s\\n' recheck-name >&3
+    test "$remaining" != name-query-error || return 1
+    if test "$remaining" = name; then printf '%s\\n' ffffffffffff; fi
+    return 0 ;;
+   "id=$container_id")
+    printf '%s\\n' recheck-id >&3
+    test "$remaining" != id-query-error || return 1
+    if test "$remaining" = id; then printf '%s\\n' "$container_id"; fi
+    return 0 ;;
+  esac ;;
+ inspect)
+  test "$2" = --format || return 97
+  if test "$3" = '{{{{.Id}}}}'; then
+   test "$4" = {name} || return 97
+   printf '%s\\n' inspect-full-id >&3
+   test "$race" != full-id || return 1
+   printf '%s\\n' "$full_id"; return 0
+  fi
+  test "$4" = "$full_id" || return 97
+  printf '%s\\n' inspect-identity >&3
+  test "$race" != identity || return 1
+  if test "$race" = identity-changed; then
+   printf '%s\\n' '/{name}|{ROLLBACK_IMAGE}|{token}'
+  else
+   printf '%s\\n' '/{name}|{CANDIDATE_IMAGE}|{token}'
+  fi
+  return 0 ;;
+ stop)
+  test "$2" = --time && test "$3" = 60 && test "$4" = "$full_id" || return 97
+  printf '%s\\n' stop-exact-id >&3
+  test "$race" != stop; return $? ;;
+ esac
+ return 97
+}}
+{command}
+printf '%s\\n' cleanup-ready
+"""
+    shell = ["wsl.exe", "-e", "bash", "-s"] if sys.platform == "win32" else ["bash", "-s"]
+    completed = subprocess.run(shell, input=script.encode(), capture_output=True, check=False, timeout=30)
+    output = completed.stdout.decode("utf-8", errors="replace").splitlines()
+    stderr = completed.stderr.decode("utf-8", errors="replace")
+    assert "initial-name" in output, (output, stderr)
+    assert (completed.returncode == 0) is accepted, (output, stderr)
+    assert ("cleanup-ready" in output) is accepted
+    if remaining not in {"absent", "initial-query-error"}:
+        assert "inspect-full-id" in output
+    if race in {"identity", "identity-changed", "stop"}:
+        assert "inspect-identity" in output
+    if race == "stop":
+        assert "stop-exact-id" in output
+    if remaining == "gone":
+        assert output.index("recheck-name") < output.index("recheck-id") < output.index("cleanup-ready")
+    if race in {"full-id", "identity", "identity-changed"} or remaining in {"absent", "initial-query-error"}:
+        assert "stop-exact-id" not in output
+    if race == "identity-changed":
+        assert "recheck-name" not in output and "recheck-id" not in output

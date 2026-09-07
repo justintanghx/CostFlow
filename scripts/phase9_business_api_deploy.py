@@ -163,7 +163,7 @@ def _load_product_recovery_signed_build(
     *,
     git_output: Callable[[list[str]], str] = _git_output,
 ) -> dict[str, Any]:
-    """Validate the 2.2.8 signed manifest and the current exact-H checkout."""
+    """Validate the 2.3.0 signed manifest and the current exact-H checkout."""
 
     signed, binding, _assets, asset_set_sha256 = release_226_tail._validate_signed_build(
         path
@@ -194,7 +194,7 @@ def _load_product_recovery_floor_chain(
     feed_promotion_readback_path: Path,
     post_promotion_canary_path: Path,
 ) -> dict[str, Any]:
-    """Validate the complete 2.2.8 feed and canary chain before a floor write."""
+    """Validate the complete 2.3.0 feed and canary chain before a floor write."""
 
     signed = _load_product_recovery_signed_build(signed_build_manifest_path)
     prepared = release_226_tail.load_prepared_manifest(prepared_manifest_path)
@@ -250,11 +250,11 @@ def _product_recovery_deploy_report(
     deployment_readback: Mapping[str, Any],
     rollback_report: Mapping[str, Any],
 ) -> dict[str, Any]:
-    """Build the detailed outer deploy receipt consumed by the 2.2.8 tail."""
+    """Build the detailed outer deploy receipt consumed by the 2.3.0 tail."""
 
     return {
         "schema": PRODUCT_RECOVERY_DEPLOY_SCHEMA,
-        "release_version": "2.2.8",
+        "release_version": release_226_tail.RELEASE_VERSION,
         "generated_at": generated_at,
         "terminal_status": "passed",
         "ready": True,
@@ -793,10 +793,10 @@ def promote_min_client_floor(
     if not target_floor or not expected_floor or target_floor == expected_floor:
         raise ValueError("MIN_CLIENT_VERSION promotion requires distinct current and target versions")
     successor_chain: dict[str, Any] | None = None
-    if target_floor == "2.2.8":
+    if target_floor == release_226_tail.RELEASE_VERSION:
         if signed_build_manifest_path is None or post_promotion_canary_path is None:
             raise ValueError(
-                "2.2.8 floor promotion requires signed build and post-promotion canary"
+                "2.3.0 floor promotion requires signed build and post-promotion canary"
             )
         successor_chain = _load_product_recovery_floor_chain(
             signed_build_manifest_path=signed_build_manifest_path,
@@ -881,7 +881,7 @@ def promote_min_client_floor(
     compose_plan: dict[str, Any] = {
         "server_dir": server_dir, "compose_path": f"{server_dir}/{compose_file}",
     }
-    if target_floor == "2.2.8":
+    if target_floor == release_226_tail.RELEASE_VERSION:
         services = _verify_running_business_services(
             values, compose_plan, expected_image_id=approved_image, run_ssh=run_ssh
         )
@@ -916,7 +916,7 @@ def promote_min_client_floor(
         "business_api": expected_floor,
     }:
         raise RuntimeError("MIN_CLIENT_VERSION pre-change readback mismatch")
-    if target_floor == "2.2.8":
+    if target_floor == release_226_tail.RELEASE_VERSION:
         _verify_compose_chain(values, compose_plan["compose_chain"], run_ssh=run_ssh)
     copy_remote(values, env_path, backup_path)
     restart = (
@@ -1571,14 +1571,14 @@ def _validate_apply_rollback_inputs(
 ) -> tuple[str, str, Path, Path, dict[str, Any]]:
     run_id = _required_apply_value(cutover_run_id, option="--cutover-run-id")
     operator = _required_apply_value(operator_identity, option="--operator-identity")
-    if release_version == "2.2.8":
+    if release_version == release_226_tail.RELEASE_VERSION:
         if public_8443_reopen_evidence is not None:
-            raise ValueError("2.2.8 provider firewall snapshot cannot use public 8443 reopen evidence")
+            raise ValueError("2.3.0 provider firewall snapshot cannot use public 8443 reopen evidence")
         if provider_firewall_snapshot is None:
-            raise SystemExit("--provider-firewall-snapshot is required for release 2.2.8")
+            raise SystemExit("--provider-firewall-snapshot is required for release 2.3.0")
         reopen_path = provider_firewall_snapshot.expanduser().resolve()
     elif provider_firewall_snapshot is not None or expected_provider_firewall_snapshot_sha256:
-        raise ValueError("provider firewall snapshot is only supported for release 2.2.8")
+        raise ValueError("provider firewall snapshot is only supported for release 2.3.0")
     elif public_8443_reopen_evidence is None:
         raise SystemExit("--public-8443-reopen-evidence is required with --apply")
     else:
@@ -1595,7 +1595,7 @@ def _validate_apply_rollback_inputs(
             expected_public_ip=expected_public_ip,
             now=now or datetime.now(UTC),
         )
-        if release_version == "2.2.8"
+        if release_version == release_226_tail.RELEASE_VERSION
         else _load_public_reopen_evidence(reopen_path)
     )
     return run_id, operator, reopen_path, rollback_path, reopen
@@ -1717,7 +1717,7 @@ def _load_production_prewrite_backup(
             label="production pre-write backup binding",
             require_archive_file=True,
         )
-    elif release_version == "2.2.8":
+    elif release_version == release_226_tail.RELEASE_VERSION:
         raw_binding = payload.get("binding")
         if not isinstance(raw_binding, dict) or set(raw_binding) != {
             "commit",
@@ -1882,7 +1882,7 @@ def _rollback_payload(
     release_version: str = "2.2.2",
     generated_at: datetime,
 ) -> dict[str, Any]:
-    if release_version not in {"2.2.2", "2.2.8"}:
+    if release_version not in {"2.2.2", release_226_tail.RELEASE_VERSION}:
         raise ValueError("rollback release version is unsupported")
     server_dir = str(plan["server_dir"]).rstrip("/")
     source_archive = str(preserved["source_archive"])
@@ -1963,7 +1963,7 @@ def _rollback_payload(
             ),
         )
     )
-    migration_contracts = _migration_contracts()
+    migration_contracts = _migration_contracts(release_version)
     payload = {
         "schema": ROLLBACK_SCHEMA,
         "release_version": release_version,
@@ -2042,12 +2042,35 @@ def _rollback_payload(
             ),
         },
     }
-    if release_version == "2.2.8":
+    if release_version == release_226_tail.RELEASE_VERSION:
         payload.pop("public_8443_reopen_evidence")
         payload["provider_firewall_snapshot"] = reopen
         payload["firewall_unchanged"] = True
         payload["commands"].pop("database_cutover_rollback")
-        payload["database_migrations"]["rollback_authority"] = "none: retain existing schema for service-only update"
+        # Only configuration and prebuilt images changed on this release path.
+        # The old source directory was never replaced and must not be moved.
+        restores = ["set -eu"]
+        for item in preserved.get("configuration", []):
+            backup = shlex.quote(item["backup_path"])
+            restores.append(f'test "$(sha256sum {backup} | awk \'{{print $1}}\')" = {shlex.quote(item["sha256"])}')
+            restores.append(f"cp {backup} {shlex.quote(item['path'])}")
+            restores.append(f'test "$(sha256sum {shlex.quote(item["path"])} | awk \'{{print $1}}\')" = {shlex.quote(item["sha256"])}')
+        if len(restores) == 1:
+            payload["commands"].pop("restore_remote_shell")
+        else:
+            payload["commands"]["restore_remote_shell"] = "; ".join(restores)
+        original_plan = dict(plan, compose_chain=preserved.get("compose_chain", plan.get("compose_chain", [])))
+        old_compose = _compose_command(original_plan)
+        prefix = f"cd {shlex.quote(server_dir)} && "
+        payload["commands"]["restart_remote_shell"] = prefix + _docker_cmd(
+            f"{old_compose} up -d --no-deps --no-build --pull never business_api projection_job_executor diagnostics_retention")
+        payload["commands"]["old_database_ready"] = prefix + _business_ready_command(old_compose, release_226_tail.PREVIOUS_VERSION)
+        recovery = plan.get("database_recovery") or {}
+        payload["database_recovery"] = dict(recovery)
+        payload["ready"] = bool(recovery.get("clone_identity") and preserved.get("configuration"))
+        payload["database_migrations"]["rollback_authority"] = "_restore_upgrade_maintenance: database cutback, verified configuration, old services, readiness, ingress last"
+        payload["database_migrations"]["recovery_state"] = "clone_verified" if payload["ready"] else "not_prepared"
+        payload["database_migrations"]["automatic_cutback_window"] = "only the active maintenance operation before public entry may reopen; this checkpoint is not current authorization to overwrite later user writes"
     return payload
 
 
@@ -2236,9 +2259,319 @@ def _parse_deployed_services(
     return services
 
 
-def _migration_contracts() -> tuple[dict[str, str], ...]:
+def _database_recovery_names(run_token: str) -> tuple[str, str]:
+    """Only task-owned names are accepted; postgres/template1 are never generated."""
+    if not isinstance(run_token, str) or not re.fullmatch(r"[a-z0-9]{12,24}", run_token):
+        raise ValueError("database recovery token must be 12-24 lowercase letters or digits")
+    return f"costflow_230_rollback_{run_token}", f"costflow_230_failed_{run_token}"
+
+
+def _database_metadata_rows_sql() -> str:
+    # Values remain inside PostgreSQL. Only a digest of settings/ACL/comment leaves it.
+    return """select d.oid, d.datname, d.datallowconn, d.datdba,
+ encode(sha256(convert_to(jsonb_build_object(
+  'properties', to_jsonb(d)-array['oid','datname','datallowconn','datfrozenxid','datminmxid','datacl'],
+  'acl_is_null', d.datacl is null,
+  'acl', coalesce((select jsonb_agg(jsonb_build_array(a.grantor,a.grantee,a.privilege_type,a.is_grantable)
+    order by a.grantor,a.grantee,a.privilege_type,a.is_grantable)
+    from aclexplode(coalesce(d.datacl,acldefault('d',d.datdba))) a), '[]'::jsonb),
+  'settings', coalesce((select jsonb_agg(jsonb_build_array(s.setrole,s.setconfig) order by s.setrole)
+    from pg_db_role_setting s where s.setdatabase=d.oid), '[]'::jsonb),
+  'comment', shobj_description(d.oid,'pg_database'),
+  'labels', coalesce((select jsonb_agg(jsonb_build_array(s.provider,s.label) order by s.provider)
+    from pg_shseclabel s where s.classoid='pg_database'::regclass and s.objoid=d.oid), '[]'::jsonb)
+ )::text,'UTF8')),'hex') as metadata_sha256
+ from pg_database d"""
+
+
+def _database_worker_json_sql(alias: str = "a") -> str:
+    if alias != "a":
+        raise ValueError("unsupported database activity alias")
+    return """jsonb_build_object('pid',a.pid,'usesysid',a.usesysid::bigint,
+ 'backend_start',to_char(a.backend_start at time zone 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.US'),
+ 'backend_type',a.backend_type,'application_name',a.application_name)"""
+
+
+def _database_recovery_capture_sql(database: str = "postgres") -> str:
+    """Read safe identity from template1. No config/ACL/query text is returned."""
+    if database != "postgres" and not re.fullmatch(r"costflow_230_(rollback|failed)_[a-z0-9]{12,24}", database):
+        raise ValueError("unsupported recovery database name")
+    worker = _database_worker_json_sql()
+    return f"""with identities as ({_database_metadata_rows_sql()})
+ select jsonb_build_object('database',i.datname,'oid',i.oid::bigint,'owner_oid',i.datdba::bigint,
+  'datallowconn',i.datallowconn,'metadata_sha256',i.metadata_sha256,
+  'control_database',current_database(),'server_version_num',current_setting('server_version_num')::int,
+  'control_superuser',(select rolsuper from pg_roles where rolname=current_user),
+  'slots',(select count(*) from pg_replication_slots where datoid=i.oid),
+  'subscriptions',(select count(*) from pg_subscription where subdbid=i.oid),
+  'prepared',(select count(*) from pg_prepared_xacts where database=i.datname),
+  'workers',coalesce((select jsonb_agg({worker} order by a.pid) from pg_stat_activity a
+    where a.datid=i.oid and ((a.backend_type='pg_cron launcher' and a.application_name='pg_cron scheduler')
+     or (a.backend_type='pg_net 0.14.0 worker' and a.application_name='pg_net 0.14.0'))),'[]'::jsonb),
+  'unknown_backends',(select count(*) from pg_stat_activity a where a.datid=i.oid
+    and not coalesce(((a.backend_type='pg_cron launcher' and a.application_name='pg_cron scheduler')
+     or (a.backend_type='pg_net 0.14.0 worker' and a.application_name='pg_net 0.14.0')),false)))
+ from identities i where i.datname='{database}';\n"""
+
+
+def _parse_database_recovery_identity(stdout: str) -> dict[str, Any]:
+    try:
+        value = json.loads(stdout.strip())
+    except (ValueError, TypeError) as exc:
+        raise ValueError("database recovery identity is not valid JSON") from exc
+    if not isinstance(value, dict):
+        raise ValueError("database recovery identity must be an object")
+    database = value.get("database")
+    if database != "postgres" and not re.fullmatch(r"costflow_230_(rollback|failed)_[a-z0-9]{12,24}", str(database)):
+        raise ValueError("database recovery identity name mismatch")
+    for key in ("oid", "owner_oid"):
+        if type(value.get(key)) is not int or not 0 < value[key] < 2**32:
+            raise ValueError("database recovery identity OID is invalid")
+    if value.get("control_database") != "template1" or value.get("control_superuser") is not True:
+        raise ValueError("database recovery requires a superuser connected to template1")
+    if value.get("server_version_num") != 150008 or type(value.get("datallowconn")) is not bool:
+        raise ValueError("database recovery requires the rehearsed PostgreSQL 15.8 identity")
+    for key in ("slots", "subscriptions", "prepared", "unknown_backends"):
+        if type(value.get(key)) is not int or value[key] != 0:
+            raise ValueError("database recovery has an unsupported connection or replication state")
+    digest = _clean_sha256(value.get("metadata_sha256"), field="database metadata")
+    workers = value.get("workers")
+    if not isinstance(workers, list) or len(workers) > 2:
+        raise ValueError("database worker identity list is invalid")
+    seen: set[str] = set()
+    seen_pids: set[int] = set()
+    for worker in workers:
+        if not isinstance(worker, dict) or set(worker) != {"pid", "usesysid", "backend_start", "backend_type", "application_name"}:
+            raise ValueError("database worker identity fields are invalid")
+        pair = (worker["backend_type"], worker["application_name"])
+        if pair not in {("pg_cron launcher", "pg_cron scheduler"), ("pg_net 0.14.0 worker", "pg_net 0.14.0")}:
+            raise ValueError("database worker identity is unsupported")
+        for key in ("pid", "usesysid"):
+            if type(worker[key]) is not int or not 0 < worker[key] < 2**32:
+                raise ValueError("database worker numeric identity is invalid")
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}", str(worker["backend_start"])):
+            raise ValueError("database worker start identity is invalid")
+        if worker["backend_type"] in seen or worker["pid"] in seen_pids:
+            raise ValueError("database worker identity is duplicated")
+        seen.add(worker["backend_type"])
+        seen_pids.add(worker["pid"])
+    return {key: value[key] for key in (
+        "database", "oid", "owner_oid", "datallowconn", "control_database", "control_superuser",
+        "server_version_num", "slots", "subscriptions", "prepared", "unknown_backends", "workers"
+    )} | {"metadata_sha256": digest}
+
+
+def _database_recovery_guard_sql(identity: Mapping[str, Any], *, require_allowconn: bool) -> str:
+    # All interpolated inputs were validated by _parse_database_recovery_identity.
+    workers = json.dumps(identity["workers"], ensure_ascii=True).replace("'", "''")
+    return f"""do $guard$
+ begin
+  if current_database()<>'template1' or current_setting('server_version_num')::int<>150008
+    or not (select rolsuper from pg_roles where rolname=current_user) then
+   raise exception 'database recovery control identity mismatch';
+  end if;
+  if not exists(select 1 from costflow_recovery_identity where datname='{identity['database']}'
+    and oid={identity['oid']} and datdba={identity['owner_oid']}
+    and datallowconn={'true' if require_allowconn else 'false'}
+    and metadata_sha256='{identity['metadata_sha256']}') then
+   raise exception 'database recovery source identity changed';
+  end if;
+  if exists(select 1 from pg_replication_slots where datoid={identity['oid']})
+    or exists(select 1 from pg_subscription where subdbid={identity['oid']})
+    or exists(select 1 from pg_prepared_xacts where database='{identity['database']}') then
+   raise exception 'database recovery replication or prepared state is unsupported';
+  end if;
+  perform pg_stat_clear_snapshot();
+  if exists(select 1 from pg_stat_activity a where a.datid={identity['oid']}
+    and not '{workers}'::jsonb @> jsonb_build_array({_database_worker_json_sql()})) then
+   raise exception 'database recovery encountered an unknown backend';
+  end if;
+ end $guard$;\n"""
+
+
+def _database_close_connections_sql(identity: Mapping[str, Any]) -> str:
+    workers = json.dumps(identity["workers"], ensure_ascii=True).replace("'", "''")
+    return f"""alter database {identity['database']} allow_connections false;
+do $quiesce$
+declare target record; deadline timestamptz := clock_timestamp()+interval '30 seconds';
+begin
+ perform pg_stat_clear_snapshot();
+ if exists(select 1 from pg_stat_activity a where a.datid={identity['oid']}
+   and not '{workers}'::jsonb @> jsonb_build_array({_database_worker_json_sql()})) then
+  raise exception 'database recovery encountered an unknown backend after fencing';
+ end if;
+ for target in select a.pid from pg_stat_activity a where a.datid={identity['oid']}
+   and '{workers}'::jsonb @> jsonb_build_array({_database_worker_json_sql()}) loop
+  if not pg_terminate_backend(target.pid,10000) then
+   raise exception 'database recovery worker did not terminate';
+  end if;
+ end loop;
+ loop
+  perform pg_stat_clear_snapshot();
+  exit when not exists(select 1 from pg_stat_activity where datid={identity['oid']});
+  if clock_timestamp()>deadline then raise exception 'database recovery did not reach zero backends'; end if;
+  perform pg_sleep(0.1);
+ end loop;
+ if exists(select 1 from pg_prepared_xacts where database='{identity['database']}') then
+  raise exception 'database recovery encountered a prepared transaction';
+ end if;
+end $quiesce$;\n"""
+
+
+def _database_clone_sql(*, run_token: str, source_identity: Mapping[str, Any]) -> str:
+    """One psql -X -qAt -v ON_ERROR_STOP=1 session on template1; no DROP/reopen.
+
+    CREATE DATABASE requires autocommit, hence the single bounded \\gexec.
+    The caller must keep all nine application entry points stopped throughout.
+    """
+    rollback, failed = _database_recovery_names(run_token)
+    source = _parse_database_recovery_identity(json.dumps(dict(source_identity)))
+    if source["database"] != "postgres" or not source["datallowconn"]:
+        raise ValueError("database clone requires the open, pre-upgrade postgres identity")
+    return "\\set ON_ERROR_STOP on\n" + f"""set statement_timeout='120s';
+set lock_timeout='5s';
+create temporary view costflow_recovery_identity as {_database_metadata_rows_sql()};
+""" + _database_recovery_guard_sql(source, require_allowconn=True) + f"""do $preflight$
+begin
+ if exists(select 1 from pg_database where datname in ('{rollback}','{failed}')) then
+  raise exception 'database recovery task name already exists';
+ end if;
+ if exists(select 1 from pg_database d, lateral aclexplode(d.datacl) a
+   where d.oid={source['oid']} and a.grantor<>d.datdba)
+   or exists(select 1 from pg_database where oid={source['oid']} and datistemplate)
+   or exists(select 1 from pg_shseclabel where classoid='pg_database'::regclass and objoid={source['oid']}) then
+  raise exception 'database recovery ACL chain or database labels are unsupported';
+ end if;
+end $preflight$;
+create temporary table costflow_recovery_database as select * from pg_database where oid={source['oid']};
+create temporary table costflow_recovery_settings as select * from pg_db_role_setting where setdatabase={source['oid']};
+create temporary table costflow_recovery_comment as select shobj_description({source['oid']},'pg_database') as comment;
+""" + _database_close_connections_sql(source) + f"""select format('create database %I with template postgres owner %I connection limit %s allow_connections false is_template false',
+ '{rollback}',pg_get_userbyid(datdba),datconnlimit) from costflow_recovery_database
+\\gexec
+begin;
+-- Session-local protection prevents copied configuration values entering statement logs/statistics.
+set local log_statement='none';
+set local log_min_error_statement='panic';
+set local log_min_duration_statement=-1;
+set local log_min_duration_sample=-1;
+set local log_transaction_sample_rate=0;
+set local pgaudit.log='none';
+set local pg_stat_statements.track='none';
+set local auto_explain.log_min_duration=-1;
+do $metadata$
+declare original record; entry record; setting text; setting_name text; setting_value text;
+        previous_setting text; list_setting boolean; command text;
+begin
+ select * into strict original from costflow_recovery_database;
+ if original.datacl is not null then
+  execute format('set local role %I',pg_get_userbyid(original.datdba));
+  execute format('revoke all on database %I from public', '{rollback}');
+  execute format('revoke all on database %I from %I', '{rollback}',pg_get_userbyid(original.datdba));
+  for entry in select * from aclexplode(original.datacl) order by grantor,grantee,privilege_type,is_grantable loop
+   execute format('grant %s on database %I to %s%s',entry.privilege_type,'{rollback}',
+    case when entry.grantee=0 then 'public' else quote_ident(pg_get_userbyid(entry.grantee)) end,
+    case when entry.is_grantable then ' with grant option' else '' end);
+  end loop;
+  reset role;
+ end if;
+ for entry in select * from costflow_recovery_settings order by setrole loop
+  foreach setting in array entry.setconfig loop
+   setting_name:=split_part(setting,'=',1);
+   setting_value:=substr(setting,length(setting_name)+2);
+   -- Only LIST_QUOTE settings need FROM CURRENT. Scalar settings retain their
+   -- stored text (for example 1000 rather than the normalized 1s), and cannot
+   -- change this session's audit/error-log protection during replay.
+   list_setting:=setting_name in ('search_path','temp_tablespaces','session_preload_libraries','local_preload_libraries');
+   if list_setting then
+    previous_setting:=current_setting(setting_name);
+    perform set_config(setting_name,setting_value,true);
+   end if;
+   if entry.setrole=0 then
+    command:=format('alter database %I set %I','{rollback}',setting_name);
+   else
+    command:=format('alter role %I in database %I set %I',pg_get_userbyid(entry.setrole),'{rollback}',setting_name);
+   end if;
+   if list_setting then
+    execute command || ' from current';
+    perform set_config(setting_name,previous_setting,true);
+   else
+    execute command || format(' to %L',setting_value);
+   end if;
+  end loop;
+ end loop;
+ execute format('comment on database %I is %L','{rollback}',(select comment from costflow_recovery_comment));
+ if not exists(select 1 from costflow_recovery_identity where datname='{rollback}'
+   and oid<>{source['oid']} and not datallowconn and metadata_sha256='{source['metadata_sha256']}') then
+  raise exception 'database recovery clone metadata mismatch';
+ end if;
+exception when others then
+ raise exception 'database recovery metadata replay failed';
+end $metadata$;
+commit;
+""" + _database_recovery_capture_sql(rollback)
+
+
+def _database_cutback_sql(*, run_token: str, source_identity: Mapping[str, Any],
+                          clone_identity: Mapping[str, Any], public_entry_reopened: bool = False,
+                          current_source_identity: Mapping[str, Any] | None = None) -> str:
+    """Return an atomic name swap, keeping the failed database and its data."""
+    if public_entry_reopened is not False:
+        raise ValueError("automatic database cutback is forbidden after public entry reopens")
+    rollback, failed = _database_recovery_names(run_token)
+    source = _parse_database_recovery_identity(json.dumps(dict(source_identity)))
+    clone = _parse_database_recovery_identity(json.dumps(dict(clone_identity)))
+    current = _parse_database_recovery_identity(json.dumps(dict(current_source_identity or source_identity)))
+    if source["database"] != "postgres" or clone["database"] != rollback or source["oid"] == clone["oid"]:
+        raise ValueError("database cutback name or OID binding mismatch")
+    if clone["datallowconn"] or clone["workers"] or source["metadata_sha256"] != clone["metadata_sha256"]:
+        raise ValueError("database cutback clone is not the protected pre-upgrade identity")
+    if any(current[key] != source[key] for key in ("database", "oid", "owner_oid")):
+        raise ValueError("database cutback current source identity mismatch")
+    # Source metadata can change during migrations; source OID/owner remain mandatory.
+    return "\\set ON_ERROR_STOP on\n" + f"""set statement_timeout='120s';
+set lock_timeout='5s';
+create temporary view costflow_recovery_identity as {_database_metadata_rows_sql()};
+""" + _database_recovery_guard_sql(clone, require_allowconn=False) + _database_recovery_guard_sql(
+        current, require_allowconn=current["datallowconn"]
+    ) + f"""do $source$
+begin
+ if not exists(select 1 from pg_database where datname='postgres' and oid={source['oid']} and datdba={source['owner_oid']})
+   or exists(select 1 from pg_database where datname='{failed}') then
+  raise exception 'database cutback source identity or destination changed';
+ end if;
+ if exists(select 1 from pg_replication_slots where datoid={source['oid']})
+   or exists(select 1 from pg_subscription where subdbid={source['oid']}) then
+  raise exception 'database cutback replication state is unsupported';
+ end if;
+end $source$;
+""" + _database_close_connections_sql(current) + f"""begin;
+alter database postgres rename to {failed};
+alter database {rollback} rename to postgres;
+do $readback$
+begin
+ if not exists(select 1 from pg_database where datname='{failed}' and oid={source['oid']} and not datallowconn)
+   or not exists(select 1 from costflow_recovery_identity where datname='postgres' and oid={clone['oid']}
+    and not datallowconn and metadata_sha256='{source['metadata_sha256']}') then
+  raise exception 'database cutback OID or metadata readback failed';
+ end if;
+end $readback$;
+commit;
+alter database postgres allow_connections {'true' if source['datallowconn'] else 'false'};
+""" + _database_recovery_capture_sql()
+
+
+def _migration_contracts(release_version: str = "2.2.2") -> tuple[dict[str, str], ...]:
     contracts: list[dict[str, str]] = []
-    for version, path in MIGRATION_PATHS:
+    paths = MIGRATION_PATHS
+    if release_version == release_226_tail.RELEASE_VERSION:
+        from phase9_shadow_gate import discover_migrations
+
+        paths = tuple((item.version, ROOT / "business_api" / "sql" / item.filename)
+                      for item in discover_migrations(ROOT) if "045" <= item.version <= "056")
+        if tuple(version for version, _path in paths) != tuple(f"{number:03d}" for number in range(45, 57)):
+            raise ValueError("2.3 migration catalog is incomplete")
+    for version, path in paths:
         raw = path.read_bytes()
         canonical = raw.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
         contracts.append(
@@ -2251,6 +2584,61 @@ def _migration_contracts() -> tuple[dict[str, str], ...]:
             }
         )
     return tuple(contracts)
+
+
+def _upgrade_migration_sql(contracts: tuple[dict[str, str], ...]) -> str:
+    """Validate the whole installed ledger before any DDL; safely resume a retry."""
+    from phase9_shadow_gate import MIGRATION_LOCK_KEY, discover_migrations
+
+    if tuple(item["version"] for item in contracts) != tuple(f"{number:03d}" for number in range(45, 57)):
+        raise ValueError("2.3 requires exactly migrations 045 through 056")
+    catalog = discover_migrations(ROOT)
+    expected = []
+    for migration in catalog:
+        hashes = ",".join("'" + value + "'" for value in (migration.sha256, *migration.compatible_sha256))
+        expected.append(f"('{migration.version}','{migration.filename}',array[{hashes}]::text[])")
+    identities = ",\n".join(expected)
+    statements = ["begin;", "set local lock_timeout='2s';", "set local statement_timeout='600s';",
+                  f"select pg_advisory_xact_lock({MIGRATION_LOCK_KEY});", f"""
+do $costflow_preflight$
+begin
+  if exists (
+    with expected(version,filename,hashes) as (values {identities})
+    select 1 from public.phase9_shadow_migrations observed full join expected
+      on expected.version=observed.migration_version
+    where (observed.migration_version>='013' and expected.version is null)
+       or (expected.version<='044' and observed.migration_version is null)
+       or (observed.migration_version is not null and expected.version is not null
+           and (observed.filename<>expected.filename or not observed.sha256=any(expected.hashes)))
+  ) then
+    raise exception 'installed migration ledger identity mismatch';
+  end if;
+end $costflow_preflight$;
+do $costflow_write_fence$
+declare targets text;
+begin
+  select string_agg(format('%I.%I',n.nspname,c.relname),',' order by c.relname)
+    into targets from pg_class c join pg_namespace n on n.oid=c.relnamespace
+    where n.nspname='public' and c.relkind in ('r','p');
+  if targets is not null then execute 'lock table ' || targets || ' in share row exclusive mode'; end if;
+end $costflow_write_fence$;
+"""]
+    for contract in contracts:
+        sql = contract["sql"]
+        if "$costflow_migration_body$" in sql:
+            raise ValueError("migration SQL conflicts with its execution delimiter")
+        statements.append(f"""
+do $costflow_apply$
+begin
+  if not exists(select 1 from public.phase9_shadow_migrations where migration_version='{contract['version']}') then
+    execute $costflow_migration_body${sql}$costflow_migration_body$;
+    insert into public.phase9_shadow_migrations(migration_version,filename,sha256)
+      values('{contract['version']}','{contract['filename']}','{contract['ledger_sha256']}');
+  end if;
+end $costflow_apply$;
+""")
+    statements.append("commit;")
+    return "\n".join(statements)
 
 
 def _migration_apply_command(contracts: tuple[dict[str, str], ...]) -> str:
@@ -2287,7 +2675,8 @@ $costflow$;
 """.strip(),
             ]
         )
-    transaction = "begin;\n" + "\n".join(migration_sql) + "\ncommit;\n"
+    transaction = (_upgrade_migration_sql(contracts) if contracts and contracts[0]["version"] == "045"
+                   else "begin;\n" + "\n".join(migration_sql) + "\ncommit;\n")
     encoded = base64.b64encode(transaction.encode("utf-8")).decode("ascii")
     return (
         "set -eu; "
@@ -2333,6 +2722,25 @@ _MIGRATION_SCHEMA_TOKENS = {
         "index.idx_business_vendor_resolution_effective_match",
     },
     "044": set(),
+    "045": {"table.business_financial_ledgers", "table.business_financial_ledger_links",
+            "table.business_financial_ledger_flags", "table.business_financial_ledger_comparisons"},
+    "046": {"table.business_edit_history", "table.business_edit_history_moves"},
+    "047": {"table.business_mutation_batches"},
+    "048": {"table.business_project_analysis_heads", "table.business_project_analysis_rows"},
+    "049": {"table.business_ledger_comparison_generation"},
+    "050": {"table.business_event_delivery_counter", "table.business_mutation_event_receipts",
+            "business_change_events.delivery_sequence"},
+    "051": {"table.business_project_runtime_snapshots"},
+    "052": {"business_project_runtime_snapshots.payload_gzip"},
+    "053": {"table.business_runtime_query_transfers"},
+    "054": {"cloud_vendor_master.scope_cost_codes", "cloud_vendor_master.scope_codes_manual",
+            "cloud_vendor_master.scope_codes_input_hash"},
+    "055": {"cloud_vendor_master.is_supplemental", "cloud_vendor_master.recognition_aliases",
+            "business_vendor_resolution_rows.recognition_schema_version"},
+    "056": {"table.business_retired_worker_master", "table.business_supplier_retirement",
+            "table.business_supplier_retirement_links", "table.business_retained_flow_recognition",
+            "cloud_vendor_master.retirement_notes", "security.retired_worker_read_only",
+            "security.retirement_records_append_only", "schema.worker_master_absent"},
 }
 _MIGRATION_043_GENERATED_EXPRESSIONS = {
     "contract_match_code": (
@@ -2426,6 +2834,17 @@ def _parse_migration_readback(
         *(_MIGRATION_SCHEMA_TOKENS[contract["version"]] for contract in contracts)
     )
     schema_lines = [line.strip() for line in schema_stdout.splitlines() if line.strip()]
+    if contracts and contracts[0]["version"] == "045":
+        if set(schema_lines) != expected_schema_tokens:
+            raise RuntimeError("2.3 migration schema or security readback mismatch")
+        return {
+            "ordered_versions": [contract["version"] for contract in contracts],
+            "migrations": [{key: item[key] for key in ("version", "filename", "raw_sha256", "ledger_sha256")}
+                           for item in contracts],
+            "ledger_readback_sha256": _text_sha256(ledger_stdout),
+            "schema_identity_sha256": _canonical_sha256(sorted(expected_schema_tokens)),
+            "schema_identity_count": len(expected_schema_tokens), "verified": True,
+        }
     generated_prefix = "generated_definitions|"
     indexes_prefix = "index_definitions|"
     generated_lines = [
@@ -2528,8 +2947,8 @@ def _parse_vendor_match_key_upgrade(stdout: str) -> dict[str, Any]:
     return dict(payload)
 
 
-def _migration_ledger_readback_sql() -> str:
-    versions = ",".join(f"'{version}'" for version, _path in MIGRATION_PATHS)
+def _migration_ledger_readback_sql(contracts: tuple[dict[str, str], ...] | None = None) -> str:
+    versions = ",".join(f"'{item['version']}'" for item in (contracts or _migration_contracts()))
     return (
         "select migration_version || '|' || filename || '|' || sha256 "
         "from public.phase9_shadow_migrations "
@@ -2538,7 +2957,36 @@ def _migration_ledger_readback_sql() -> str:
     )
 
 
-def _migration_schema_readback_sql() -> str:
+def _migration_schema_readback_sql(contracts: tuple[dict[str, str], ...] | None = None) -> str:
+    if contracts and contracts[0]["version"] == "045":
+        tokens = set().union(*(_MIGRATION_SCHEMA_TOKENS[item["version"]] for item in contracts))
+        tables = sorted(token.removeprefix("table.") for token in tokens if token.startswith("table."))
+        columns = sorted(token for token in tokens if token.split(".")[0] not in {"table", "schema", "security"})
+        table_values = ",".join(f"('{name}')" for name in tables)
+        column_values = ",".join(f"('{token.split('.')[0]}','{token.split('.')[1]}')" for token in columns)
+        return f"""
+select 'table.' || name from (values {table_values}) expected(name)
+where to_regclass('public.' || name) is not null
+union all select expected.table_name || '.' || expected.column_name
+from (values {column_values}) expected(table_name,column_name)
+join information_schema.columns observed using(table_name,column_name) where observed.table_schema='public'
+union all select 'schema.worker_master_absent' where to_regclass('public.cloud_worker_master') is null
+union all select 'security.retired_worker_read_only'
+where has_table_privilege('costflow_business','public.business_retired_worker_master','SELECT')
+  and not has_table_privilege('costflow_business','public.business_retired_worker_master','INSERT,UPDATE,DELETE,TRUNCATE')
+union all select 'security.retirement_records_append_only'
+where not exists (
+  select 1 from (values ('business_supplier_retirement'),('business_supplier_retirement_links'),
+                       ('business_retained_flow_recognition')) expected(name)
+  left join pg_class relation on relation.oid=to_regclass('public.' || name)
+  where relation.oid is null or not relation.relrowsecurity
+     or not has_table_privilege('costflow_business',relation.oid,'SELECT')
+     or not has_table_privilege('costflow_business',relation.oid,'INSERT')
+     or has_table_privilege('costflow_business',relation.oid,'UPDATE,DELETE,TRUNCATE')
+     or has_table_privilege('anon',relation.oid,'SELECT,INSERT,UPDATE,DELETE')
+     or has_table_privilege('authenticated',relation.oid,'SELECT,INSERT,UPDATE,DELETE')
+) order by 1
+"""
     return (
         "select table_name || '.' || column_name "
         "from information_schema.columns "
@@ -2623,6 +3071,258 @@ def _parse_prebuilt_compose_services(stdout: str, *, expected_image_id: str) -> 
     return set(services)
 
 
+_UPGRADE_DATABASE_CLIENTS = (
+    "supabase-kong", "costflow-business-api", "costflow-projection-job-executor",
+    "costflow-diagnostics-retention", "costflow-admin", "ai-gateway",
+    "supabase-auth", "supabase-rest", "supabase-pooler",
+)
+_UPGRADE_BUSINESS_CONTAINERS = frozenset(_UPGRADE_DATABASE_CLIENTS[1:4])
+
+
+def _database_sql_command(statement: str, *, database: str = "template1") -> str:
+    if database not in {"postgres", "template1"}:
+        raise ValueError("unsupported database control connection")
+    encoded = base64.b64encode(statement.encode()).decode("ascii")
+    return (f"printf %s {shlex.quote(encoded)} | base64 -d | "
+            + _docker_cmd("exec -i supabase-db psql -X -qAt -v ON_ERROR_STOP=1 -U supabase_admin -d " + database))
+
+
+def _database_clients_capture_command(*, allow_absent_business: bool = False) -> str:
+    template = '{"id":"{{.Id}}","name":"{{.Name}}","image":"{{.Image}}","running":{{.State.Running}}}'
+    if allow_absent_business:
+        commands = ["set -eu"]
+        for name in _UPGRADE_DATABASE_CLIENTS:
+            inspect = _docker_cmd("inspect --format " + shlex.quote(template) + " " + name)
+            if name in _UPGRADE_BUSINESS_CONTAINERS:
+                present = _docker_cmd("ps -a --filter " + shlex.quote(f"name=^/{name}$") + " --format '{{.ID}}'")
+                commands.append(f'ids=$( {present} ); if test -n "$ids"; then {inspect}; fi')
+            else:
+                commands.append(inspect)
+        return "; ".join(commands)
+    return _docker_cmd("inspect --format " + shlex.quote(template) + " " + " ".join(_UPGRADE_DATABASE_CLIENTS))
+
+
+def _parse_database_clients(stdout: str, *, require_running: bool = True,
+                            allow_absent_business: bool = False) -> list[dict[str, Any]]:
+    try:
+        clients = [json.loads(line) for line in stdout.splitlines() if line.strip()]
+    except ValueError as exc:
+        raise ValueError("database client inventory is invalid") from exc
+    if not (6 <= len(clients) <= 9 if allow_absent_business else len(clients) == 9):
+        raise ValueError("database client inventory is incomplete")
+    for client in clients:
+        if not isinstance(client, dict) or set(client) != {"id", "name", "image", "running"}:
+            raise ValueError("database client descriptor is invalid")
+        if (not re.fullmatch(r"[0-9a-f]{64}", str(client["id"])) or type(client["running"]) is not bool
+                or (require_running and client["running"] is not True)):
+            raise ValueError("database client must have a running immutable container identity")
+        _clean_image_id(client["image"], field="database client image")
+        if client["name"] not in {"/" + name for name in _UPGRADE_DATABASE_CLIENTS}:
+            raise ValueError("unexpected database client name")
+    by_name = {client["name"].removeprefix("/"): client for client in clients}
+    if len(by_name) != len(clients) or len({client["id"] for client in clients}) != len(clients):
+        raise ValueError("database client identity is duplicated")
+    required = set(_UPGRADE_DATABASE_CLIENTS) - (_UPGRADE_BUSINESS_CONTAINERS if allow_absent_business else set())
+    if not required <= set(by_name):
+        raise ValueError("required database client is missing")
+    return [by_name[name] for name in _UPGRADE_DATABASE_CLIENTS if name in by_name]
+
+
+def _database_clients_action_command(clients: list[dict[str, Any]], action: str) -> str:
+    if action not in {"start", "stop"} or not clients:
+        raise ValueError("database client action is invalid")
+    # Recheck ID, name and image immediately before every exact-container action.
+    commands = ["set -eu"]
+    for client in clients:
+        identity = client["id"]
+        if not re.fullmatch(r"[0-9a-f]{64}", str(identity)):
+            raise ValueError("database client action identity is invalid")
+        observed = _docker_cmd("inspect --format '{{.Id}}|{{.Name}}|{{.Image}}' " + identity)
+        expected = "|".join(str(client[key]) for key in ("id", "name", "image"))
+        commands.append(f'test "$( {observed} )" = {shlex.quote(expected)}')
+    ids = " ".join(client["id"] for client in clients)
+    commands.append(_docker_cmd(f"{action} " + ("--time 60 " if action == "stop" else "") + ids) + " >/dev/null")
+    states = _docker_cmd("inspect --format '{{.State.Running}}' " + ids)
+    expected_state = "false" if action == "stop" else "true"
+    commands.append(f'test "$( {states} | sort -u )" = {expected_state}')
+    return "; ".join(commands)
+
+
+def _reopen_upgrade_database_sql(identity: Mapping[str, Any]) -> str:
+    source = _parse_database_recovery_identity(json.dumps(dict(identity)))
+    if source["database"] != "postgres":
+        raise ValueError("only the verified live database can be reopened")
+    return f"""do $reopen$ begin
+ if not exists(select 1 from ({_database_metadata_rows_sql()}) d
+   where datname='postgres' and oid={source['oid']} and datdba={source['owner_oid']}
+     and metadata_sha256='{source['metadata_sha256']}') then
+  raise exception 'live database identity changed before reopening';
+ end if;
+ alter database postgres allow_connections true;
+end $reopen$;
+"""
+
+
+def _prepare_upgrade_database(plan: dict[str, Any], run_remote: Callable[..., str]) -> dict[str, Any]:
+    clients = _parse_database_clients(run_remote("database:capture-clients", _database_clients_capture_command(), timeout=60))
+    recovery: dict[str, Any] = {"run_token": hashlib.sha256(str(plan["recovery_run_id"]).encode()).hexdigest()[:20],
+                                "clients": clients, "public_entry_reopened": False, "stage": "captured"}
+    plan["database_recovery"] = recovery
+    run_remote("database:stop-clients", _database_clients_action_command(clients, "stop"), timeout=300)
+    recovery["stage"] = "clients_stopped"
+    source = _parse_database_recovery_identity(run_remote(
+        "database:capture-source", _database_sql_command(_database_recovery_capture_sql()), timeout=60))
+    recovery["source_identity"] = source
+    # A restored pending HTTP request must not repeat an external action that
+    # the live worker completed while the candidate was being validated.
+    side_effects = """do $effects$ declare pending boolean; begin
+ if to_regclass('net.http_request_queue') is not null then
+  execute 'select exists(select 1 from net.http_request_queue)' into pending;
+  if pending then raise exception 'pending external HTTP work blocks database maintenance'; end if;
+ end if;
+ if to_regclass('cron.job') is not null then
+  execute 'select exists(select 1 from cron.job where active)' into pending;
+  if pending then raise exception 'active scheduled work blocks database maintenance'; end if;
+ end if;
+end $effects$;"""
+    run_remote("database:external-work-idle", _database_sql_command(side_effects, database="postgres"), timeout=60)
+    clone = _parse_database_recovery_identity(run_remote("database:create-rollback-clone", _database_sql_command(
+        _database_clone_sql(run_token=recovery["run_token"], source_identity=source)), timeout=300))
+    if clone["metadata_sha256"] != source["metadata_sha256"] or clone["datallowconn"] or clone["oid"] == source["oid"]:
+        raise RuntimeError("database clone did not preserve the protected pre-upgrade identity")
+    recovery.update(clone_identity=clone, stage="clone_verified")
+    return recovery
+
+
+def _business_ready_command(compose: str, version: str) -> str:
+    if not re.fullmatch(r"\d+\.\d+\.\d+", version):
+        raise ValueError("readiness version is invalid")
+    program = """import json,time,urllib.request
+import costflow
+for attempt in range(60):
+ try:
+  with urllib.request.urlopen('http://127.0.0.1:8080/ready',timeout=3) as response:
+   ready=json.load(response)
+  with urllib.request.urlopen('http://127.0.0.1:8080/meta/version',timeout=3) as response:
+   metadata=json.load(response)
+  assert ready['ok'] is True and ready['configured'] is True
+  assert metadata['api_version']==ready['api_version']
+  assert costflow.__version__==VERSION
+  print('business-ready'); break
+ except Exception:
+  if attempt==59: raise SystemExit('business readiness failed') from None
+  time.sleep(1)
+""".replace("VERSION", repr(version))
+    return _docker_cmd(f"{compose} exec -T business_api python -c " + shlex.quote(program))
+
+
+def _upgrade_oneoff_options(run_token: str, purpose: str) -> tuple[str, str]:
+    _database_recovery_names(run_token)
+    if purpose not in {"retire", "vendor"}:
+        raise ValueError("unsupported upgrade process")
+    name = f"costflow-230-{purpose}-{run_token}"
+    return name, f"--rm --no-deps -T --name {name} --label com.costflow.recovery-token={run_token}"
+
+
+def _upgrade_oneoff_absent_command(name: str) -> str:
+    if not re.fullmatch(r"costflow-230-(retire|vendor)-[a-z0-9]{12,24}", name):
+        raise ValueError("unsupported upgrade process name")
+    inventory = _docker_cmd("ps -a --filter " + shlex.quote(f"name=^/{name}$") + " --format '{{.ID}}'")
+    return f'ids=$( {inventory} ); test -z "$ids"'
+
+
+def _stop_upgrade_oneoffs_command(run_token: str, image_id: str) -> str:
+    expected_image = _clean_image_id(image_id, field="upgrade process image")
+    commands = ["set -eu"]
+    for purpose in ("retire", "vendor"):
+        name, _options = _upgrade_oneoff_options(run_token, purpose)
+        inventory = _docker_cmd("ps -a --filter " + shlex.quote(f"name=^/{name}$") + " --format '{{.ID}}'")
+        full_id = _docker_cmd("inspect --format '{{.Id}}' " + name)
+        identity = _docker_cmd("inspect --format " + shlex.quote('{{.Name}}|{{.Image}}|{{index .Config.Labels "com.costflow.recovery-token"}}') + ' "$container_id"')
+        expected = shlex.quote(f"/{name}|{expected_image}|{run_token}")
+        old_id_inventory = _docker_cmd('ps -a --filter "id=$container_id" --format \'{{.ID}}\'')
+        gone = f'by_name=$( {inventory} ); test -z "$by_name"; by_id=$( {old_id_inventory} ); test -z "$by_id"'
+        stop = _docker_cmd('stop --time 60 "$container_id"')
+        # --rm may remove a completed process between inventory and inspection
+        # or stop. Only a successful second read proving both identities absent
+        # can turn that specific race into an already-finished result.
+        commands.append(
+            f'ids=$( {inventory} ); if test -n "$ids"; then '
+            f'if container_id=$( {full_id} ); then '
+            f'if observed=$( {identity} ); then test "$observed" = {expected}; '
+            f'if ! {stop} >/dev/null; then {gone}; fi; '
+            f'else {gone}; fi; '
+            f'else container_id="$ids"; {gone}; fi; fi'
+        )
+    return "; ".join(commands)
+
+
+def _retire_workers_command(compose: str, run_token: str) -> str:
+    program = """import asyncio,json,os,psycopg
+from psycopg.rows import dict_row
+from business_api.supplier_retirement import ensure_supplier_retirement
+async def migrate():
+ async with await psycopg.AsyncConnection.connect(os.environ['BUSINESS_DB_DSN'],row_factory=dict_row) as connection:
+  async with connection.cursor() as cursor:
+   await ensure_supplier_retirement(cursor)
+ print('supplier-retirement-ready')
+asyncio.run(migrate())
+"""
+    name, options = _upgrade_oneoff_options(run_token, "retire")
+    return ("set -eu; " + _upgrade_oneoff_absent_command(name) + "; "
+            + _docker_cmd(f"{compose} run {options} business_api python -c " + shlex.quote(program)))
+
+
+def _restore_upgrade_maintenance(values: dict[str, str], plan: dict[str, Any],
+                                 rollback: dict[str, Any]) -> dict[str, Any]:
+    recovery = plan.get("database_recovery")
+    if not recovery or recovery.get("public_entry_reopened") is not False:
+        raise RuntimeError("automatic database recovery is unavailable after public entry may have reopened")
+
+    def remote(stage: str, command: str, timeout: int = 300) -> str:
+        result = _ssh(values, command, timeout=timeout)
+        if result.returncode:
+            raise RuntimeError(f"maintenance recovery {stage} failed; stderr_sha256={_text_sha256(result.stderr or '')}")
+        return result.stdout or ""
+
+    remote("stop-upgrade-processes", _stop_upgrade_oneoffs_command(recovery["run_token"], plan["recovery_candidate_image"]))
+    current_clients = _parse_database_clients(remote("clients", _database_clients_capture_command(
+        allow_absent_business=True)), require_running=False, allow_absent_business=True)
+    previous = {item["name"]: item for item in recovery["clients"]}
+    for item in current_clients:
+        if item["name"].removeprefix("/") in _UPGRADE_BUSINESS_CONTAINERS:
+            if item["image"] not in {plan["recovery_current_image"], plan["recovery_candidate_image"]}:
+                raise RuntimeError("unapproved business image appeared during maintenance recovery")
+        elif any(item[key] != previous[item["name"]][key] for key in ("id", "image")):
+            raise RuntimeError("database client identity changed during maintenance recovery")
+    remote("stop-clients", _database_clients_action_command(current_clients, "stop"))
+    source = recovery.get("source_identity")
+    if recovery.get("clone_identity"):
+        current = _parse_database_recovery_identity(remote("source", _database_sql_command(_database_recovery_capture_sql())))
+        restored = _parse_database_recovery_identity(remote("cutback", _database_sql_command(_database_cutback_sql(
+            run_token=recovery["run_token"], source_identity=source, clone_identity=recovery["clone_identity"],
+            current_source_identity=current, public_entry_reopened=False))))
+        if restored["oid"] != recovery["clone_identity"]["oid"] or restored["metadata_sha256"] != source["metadata_sha256"]:
+            raise RuntimeError("restored database identity differs from the pre-upgrade clone")
+        recovery["restored_identity"] = restored
+    elif source:
+        # Clone construction can fail after fencing but before any migration.
+        # Reopen only the unchanged original OID and metadata, never an unverified clone.
+        remote("reopen-original", _database_sql_command(_reopen_upgrade_database_sql(source)))
+    remote("configuration", rollback["commands"]["restore_remote_shell"])
+    remote("old-business", rollback["commands"]["restart_remote_shell"])
+    if remote("old-readiness", rollback["commands"]["old_database_ready"]).strip() != "business-ready":
+        raise RuntimeError("old service did not reach database readiness after recovery")
+    internal = [item for item in recovery["clients"]
+                if item["name"].removeprefix("/") not in _UPGRADE_BUSINESS_CONTAINERS | {"supabase-kong"}]
+    remote("internal-clients", _database_clients_action_command(internal, "start"))
+    recovery["public_entry_reopened"] = True
+    remote("public-entry", _database_clients_action_command(
+        [item for item in recovery["clients"] if item["name"] == "/supabase-kong"], "start"))
+    recovery["stage"] = "previous_release_restored"
+    return dict(recovery)
+
+
 def _deploy_restart_readback(
     values: dict[str, str],
     plan: dict[str, Any],
@@ -2630,6 +3330,7 @@ def _deploy_restart_readback(
     release_source_binding: dict[str, Any],
     expected_business_image_id: str,
     release_version: str = "2.2.2",
+    on_database_prepared: Callable[[], None] | None = None,
 ) -> tuple[list[StepResult], dict[str, Any]]:
     server_dir = str(plan["server_dir"]).rstrip("/")
     command_receipts: list[dict[str, Any]] = []
@@ -2664,7 +3365,7 @@ def _deploy_restart_readback(
 
     compose_command = _compose_command(plan)
     remote_prefix = f"cd {shlex.quote(server_dir)} && "
-    successor_release = release_version == "2.2.8"
+    successor_release = release_version == release_226_tail.RELEASE_VERSION
     config_options = "--format json" if successor_release else "--services"
     services_stdout = run_remote(
         "verify:compose",
@@ -2689,9 +3390,18 @@ def _deploy_restart_readback(
     if trusted_proxy_terminal != "trusted-proxy-ready":
         raise RuntimeError("trusted proxy topology preflight did not reach ready")
 
-    migration_contracts = _migration_contracts()
+    migration_contracts = _migration_contracts(release_version)
+    if successor_release:
+        if on_database_prepared is None:
+            raise RuntimeError("database recovery evidence callback is required before maintenance")
+        recovery = _prepare_upgrade_database(plan, run_remote)
+        on_database_prepared()
+        run_remote("database:reopen-for-upgrade", _database_sql_command(
+            _reopen_upgrade_database_sql(recovery["source_identity"])), timeout=60)
+        recovery["stage"] = "upgrading"
+    migration_stage = "migration:apply-045-056" if successor_release else "migration:apply-042-044"
     run_remote(
-        "migration:apply-042-044",
+        migration_stage,
         _migration_apply_command(migration_contracts),
         timeout=600,
     )
@@ -2699,7 +3409,7 @@ def _deploy_restart_readback(
         "migration:ledger-readback",
         _docker_cmd(
             "exec supabase-db psql -X -At -v ON_ERROR_STOP=1 "
-            "-U postgres -d postgres -c " + shlex.quote(_migration_ledger_readback_sql())
+            "-U postgres -d postgres -c " + shlex.quote(_migration_ledger_readback_sql(migration_contracts))
         ),
         timeout=60,
     )
@@ -2707,7 +3417,7 @@ def _deploy_restart_readback(
         "migration:schema-readback",
         _docker_cmd(
             "exec supabase-db psql -X -At -v ON_ERROR_STOP=1 "
-            "-U postgres -d postgres -c " + shlex.quote(_migration_schema_readback_sql())
+            "-U postgres -d postgres -c " + shlex.quote(_migration_schema_readback_sql(migration_contracts))
         ),
         timeout=60,
     )
@@ -2717,22 +3427,31 @@ def _deploy_restart_readback(
         contracts=migration_contracts,
     )
 
-    run_remote(
-        "deploy:quiesce-business-api",
-        f"{remote_prefix}{_docker_cmd(f'{compose_command} stop business_api')}",
-        timeout=300,
-    )
+    if successor_release:
+        retirement = run_remote("upgrade:supplier-retirement", remote_prefix + _retire_workers_command(
+            compose_command, plan["database_recovery"]["run_token"]), timeout=300)
+        if retirement.strip() != "supplier-retirement-ready":
+            raise RuntimeError("supplier retirement did not reach its committed terminal")
+
+    if not successor_release:
+        run_remote(
+            "deploy:quiesce-business-api",
+            f"{remote_prefix}{_docker_cmd(f'{compose_command} stop business_api')}",
+            timeout=300,
+        )
     # Compose 2.27 run has neither --no-build nor --pull. The successor's
     # merged config was verified above to remove build and require pull=never.
-    run_options = (
-        "--rm --no-deps -T" if successor_release
-        else "--rm --no-deps --no-build --pull never"
-    )
+    oneoff_absent = ""
+    if successor_release:
+        oneoff_name, run_options = _upgrade_oneoff_options(plan["database_recovery"]["run_token"], "vendor")
+        oneoff_absent = "set -eu; " + _upgrade_oneoff_absent_command(oneoff_name) + "; "
+    else:
+        run_options = "--rm --no-deps --no-build --pull never"
     upgrade_compose_command = (
         f"{compose_command} run {run_options} business_api "
         "python -m business_api.vendor_match_key_upgrade"
     )
-    upgrade_command = f"{remote_prefix}{_docker_cmd(upgrade_compose_command)}"
+    upgrade_command = f"{remote_prefix}{oneoff_absent}{_docker_cmd(upgrade_compose_command)}"
     pre_restart_upgrade = _parse_vendor_match_key_upgrade(
         run_remote(
             "upgrade:vendor-match-keys",
@@ -2745,17 +3464,10 @@ def _deploy_restart_readback(
         (
             f"{remote_prefix}"
             f"{_docker_cmd(f'{compose_command} up -d --no-deps --no-build --pull never business_api projection_job_executor diagnostics_retention')}"
-            f" && {_docker_cmd(f'{compose_command} restart kong')}"
+            + ("" if successor_release else f" && {_docker_cmd(f'{compose_command} restart kong')}")
         ),
         timeout=600,
     )
-    trusted_proxy_post_terminal = run_remote(
-        "readback:trusted-proxy-topology",
-        remote_prefix + _trusted_proxy_topology_command(compose_command),
-        timeout=120,
-    ).strip()
-    if trusted_proxy_post_terminal != "trusted-proxy-ready":
-        raise RuntimeError("trusted proxy topology postcheck did not reach ready")
     post_restart_upgrade = _parse_vendor_match_key_upgrade(
         run_remote(
             "readback:vendor-match-keys",
@@ -2778,6 +3490,29 @@ def _deploy_restart_readback(
     services = _parse_deployed_services(
         inspect_stdout, expected_image_id=expected_business_image_id
     )
+    if successor_release:
+        ready = run_remote("readback:database-ready", remote_prefix + _business_ready_command(
+            compose_command, release_version), timeout=300).strip()
+        if ready != "business-ready":
+            raise RuntimeError("candidate database readiness did not reach its terminal")
+        recovery = plan["database_recovery"]
+        internal_clients = [item for item in recovery["clients"]
+                            if item["name"].removeprefix("/") not in _UPGRADE_BUSINESS_CONTAINERS | {"supabase-kong"}]
+        run_remote("database:restart-internal-clients", _database_clients_action_command(internal_clients, "start"), timeout=120)
+        # Treat an uncertain start result as potentially open. A stale clone must
+        # never overwrite user writes after the public entry may have reopened.
+        recovery["public_entry_reopened"] = True
+        recovery["stage"] = "opening_public_entry"
+        kong = [item for item in recovery["clients"] if item["name"] == "/supabase-kong"]
+        run_remote("database:reopen-public-entry", _database_clients_action_command(kong, "start"), timeout=120)
+        recovery["stage"] = "public_entry_open"
+    trusted_proxy_post_terminal = run_remote(
+        "readback:trusted-proxy-topology",
+        remote_prefix + _trusted_proxy_topology_command(compose_command),
+        timeout=120,
+    ).strip()
+    if trusted_proxy_post_terminal != "trusted-proxy-ready":
+        raise RuntimeError("trusted proxy topology postcheck did not reach ready")
     return (
         [
             _step(
@@ -2791,19 +3526,20 @@ def _deploy_restart_readback(
                 "business_api trusts only the verified Kong proxy address",
             ),
             _step(
-                "migration:apply-042-044",
+                migration_stage,
                 "pass",
-                "migrations 042 through 044 applied in one hash-bound transaction",
+                ("missing migrations 045 through 056 applied in one hash-bound transaction"
+                 if successor_release else "migrations 042 through 044 applied in one hash-bound transaction"),
             ),
             _step(
                 "migration:readback",
                 "pass",
-                "ordered migration ledger and schema identity match 042 through 044",
+                "ordered migration ledger and schema/security identity match the selected release",
             ),
             _step(
-                "deploy:quiesce-business-api",
+                "deploy:quiesce-business-writers" if successor_release else "deploy:quiesce-business-api",
                 "pass",
-                "legacy writer stopped before match-key upgrade",
+                "all business writers stopped before schema upgrade" if successor_release else "legacy writer stopped before match-key upgrade",
             ),
             _step(
                 "upgrade:vendor-match-keys",
@@ -2898,7 +3634,7 @@ def apply_plan(
         expected_binding=release_source_binding,
         expected_release_version=release_version,
     )
-    if release_version == "2.2.8":
+    if release_version == release_226_tail.RELEASE_VERSION:
         firewall_backup = production_backup["backups"]["provider_firewall"]
         backup_path = Path(firewall_backup["reference"]).resolve()
         if (
@@ -2916,7 +3652,7 @@ def apply_plan(
         field="expected business rollback image",
     )
     current_image_id = business_image_id
-    if release_version == "2.2.8":
+    if release_version == release_226_tail.RELEASE_VERSION:
         current_image_id = _clean_image_id(
             _required_apply_value(
                 expected_business_current_image_id,
@@ -2936,7 +3672,7 @@ def apply_plan(
         expected_backup_target_sha256=expected_backup_target_sha256,
         **(
             {"expected_candidate_image_ids": {business_image_id}}
-            if release_version == "2.2.8"
+            if release_version == release_226_tail.RELEASE_VERSION
             else {}
         ),
         now=created_at,
@@ -2949,7 +3685,7 @@ def apply_plan(
         )
     )
     current_services: dict[str, dict[str, Any]] | None = None
-    if release_version == "2.2.8":
+    if release_version == release_226_tail.RELEASE_VERSION:
         current_services = _verify_running_business_services(
             values, plan, expected_image_id=current_image_id
         )
@@ -2967,11 +3703,11 @@ def apply_plan(
         expected_image_id=business_image_id,
         **(
             {"release_source_binding": release_source_binding}
-            if release_version == "2.2.8"
+            if release_version == release_226_tail.RELEASE_VERSION
             else {}
         ),
     )
-    if release_version == "2.2.8":
+    if release_version == release_226_tail.RELEASE_VERSION:
         _verify_compose_chain(values, plan["compose_chain"])
     results.append(
         _step(
@@ -2979,7 +3715,7 @@ def apply_plan(
             "pass",
             (
                 "immutable candidate image and its source labels match the approved release"
-                if release_version == "2.2.8"
+                if release_version == release_226_tail.RELEASE_VERSION
                 else "immutable image reference resolves to the approved current image"
             ),
         )
@@ -2989,6 +3725,17 @@ def apply_plan(
         plan,
         generated_at=created_at,
     )
+    if release_version == release_226_tail.RELEASE_VERSION:
+        configuration = []
+        for name in ("env", "compose", "kong"):
+            descriptor = _read_compose_descriptor(values, preserved[f"{name}_backup"])
+            configuration.append(dict(descriptor, path=str(plan[f"{name}_path"]),
+                                      backup_path=preserved[f"{name}_backup"]))
+        for item in preserved.get("compose_chain", [])[1:]:
+            configuration.append(dict(item))
+        preserved["configuration"] = configuration
+        plan.update(recovery_run_id=run_id, recovery_current_image=current_image_id,
+                    recovery_candidate_image=business_image_id)
     rollback = _rollback_payload(
         plan=plan,
         cutover_run_id=run_id,
@@ -2996,12 +3743,13 @@ def apply_plan(
         reopen=reopen,
         preserved=preserved,
         rollback_business_image_id=(
-            current_image_id if release_version == "2.2.8" else rollback_image_id
+            current_image_id if release_version == release_226_tail.RELEASE_VERSION else rollback_image_id
         ),
         release_version=release_version,
         generated_at=created_at,
     )
-    _write_immutable_json(rollback_path, rollback)
+    if release_version != release_226_tail.RELEASE_VERSION:
+        _write_immutable_json(rollback_path, rollback)
     results.append(
         _step(
             "preserve:rollback",
@@ -3018,70 +3766,110 @@ def apply_plan(
         )
     )
 
-    if plan["env_changed"]:
-        _upload_text(values, str(plan["env_new"]), env_path)
-        results.append(
-            _step(
-                "patch:env",
-                "pass",
-                f"updated remote env; rollback copy {preserved['env_backup']}",
+    def patch_configuration() -> None:
+        if plan["env_changed"]:
+            _upload_text(values, str(plan["env_new"]), env_path)
+            results.append(
+                _step(
+                    "patch:env",
+                    "pass",
+                    f"updated remote env; rollback copy {preserved['env_backup']}",
+                )
             )
-        )
-    else:
-        results.append(
-            _step("patch:env", "skip", "remote env already contains business_api settings")
-        )
-
-    if release_version == "2.2.8":
-        override_text = _candidate_compose_override(business_image_id, release_source_binding)
-        override_path = f"{preserved['root']}/candidate.override.yml"
-        absent = _ssh(values, f"test ! -e {shlex.quote(override_path)}", timeout=60)
-        if absent.returncode != 0:
-            raise RuntimeError("candidate compose override already exists")
-        _upload_text(values, override_text, override_path)
-        override_descriptor = _read_compose_descriptor(values, override_path)
-        if (
-            override_descriptor["sha256"] != _text_sha256(override_text)
-            or override_descriptor["bytes"] != len(override_text.encode("utf-8"))
-        ):
-            raise RuntimeError("candidate compose override readback does not match exact bytes")
-        plan["compose_chain"] = [*plan["compose_chain"], override_descriptor]
-        plan["compose_changed"] = False
-        plan["compose_diff"] = ""
-        results.append(_step("append:candidate-compose", "pass", "hash-bound candidate override appended to the complete live config chain"))
-    elif plan["compose_changed"]:
-        _upload_text(values, str(plan["compose_new"]), compose_path)
-        results.append(
-            _step(
-                "patch:compose",
-                "pass",
-                f"updated compose; rollback copy {preserved['compose_backup']}",
+        else:
+            results.append(
+                _step("patch:env", "skip", "remote env already contains business_api settings")
             )
-        )
-    else:
-        results.append(
-            _step("patch:compose", "skip", "compose already contains business_api service")
-        )
 
-    if plan["kong_changed"]:
-        _upload_text(values, str(plan["kong_new"]), kong_path)
-        results.append(
-            _step(
-                "patch:kong",
-                "pass",
-                f"updated kong route; rollback copy {preserved['kong_backup']}",
+        if release_version == release_226_tail.RELEASE_VERSION:
+            override_text = _candidate_compose_override(business_image_id, release_source_binding)
+            override_path = f"{preserved['root']}/candidate.override.yml"
+            absent = _ssh(values, f"test ! -e {shlex.quote(override_path)}", timeout=60)
+            if absent.returncode != 0:
+                raise RuntimeError("candidate compose override already exists")
+            _upload_text(values, override_text, override_path)
+            override_descriptor = _read_compose_descriptor(values, override_path)
+            if (
+                override_descriptor["sha256"] != _text_sha256(override_text)
+                or override_descriptor["bytes"] != len(override_text.encode("utf-8"))
+            ):
+                raise RuntimeError("candidate compose override readback does not match exact bytes")
+            plan["compose_chain"] = [*plan["compose_chain"], override_descriptor]
+            plan["compose_changed"] = False
+            plan["compose_diff"] = ""
+            results.append(_step("append:candidate-compose", "pass", "hash-bound candidate override appended to the complete live config chain"))
+        elif plan["compose_changed"]:
+            _upload_text(values, str(plan["compose_new"]), compose_path)
+            results.append(
+                _step(
+                    "patch:compose",
+                    "pass",
+                    f"updated compose; rollback copy {preserved['compose_backup']}",
+                )
             )
-        )
-    else:
-        results.append(_step("patch:kong", "skip", "kong already contains business_api route"))
+        else:
+            results.append(
+                _step("patch:compose", "skip", "compose already contains business_api service")
+            )
 
-    deploy_steps, deployment_readback = _deploy_restart_readback(
-        values,
-        plan,
-        release_source_binding=release_source_binding,
-        expected_business_image_id=business_image_id,
-        release_version=release_version,
-    )
+        if plan["kong_changed"]:
+            _upload_text(values, str(plan["kong_new"]), kong_path)
+            results.append(
+                _step(
+                    "patch:kong",
+                    "pass",
+                    f"updated kong route; rollback copy {preserved['kong_backup']}",
+                )
+            )
+        else:
+            results.append(_step("patch:kong", "skip", "kong already contains business_api route"))
+
+    def database_prepared() -> None:
+        nonlocal rollback
+        rollback = _rollback_payload(plan=plan, cutover_run_id=run_id, operator_identity=operator,
+                                     reopen=reopen, preserved=preserved, rollback_business_image_id=current_image_id,
+                                     release_version=release_version, generated_at=created_at)
+        if not rollback["ready"]:
+            raise RuntimeError("pre-upgrade database recovery checkpoint is incomplete")
+        _write_immutable_json(rollback_path, rollback)
+
+    try:
+        patch_configuration()
+        deploy_steps, deployment_readback = _deploy_restart_readback(
+            values,
+            plan,
+            release_source_binding=release_source_binding,
+            expected_business_image_id=business_image_id,
+            release_version=release_version,
+            **({"on_database_prepared": database_prepared} if release_version == release_226_tail.RELEASE_VERSION else {}),
+        )
+    except Exception as deploy_error:
+        recovery = plan.get("database_recovery")
+        if recovery:
+            result: dict[str, Any] = {"ready": False, "deploy_error_type": type(deploy_error).__name__,
+                                      "recovery": dict(recovery)}
+            if recovery["public_entry_reopened"] is False:
+                try:
+                    result["recovery"] = _restore_upgrade_maintenance(values, plan, rollback)
+                    result["ready"] = True
+                except Exception as restore_error:
+                    result["restore_error_type"] = type(restore_error).__name__
+                    result["restore_error_sha256"] = _text_sha256(str(restore_error))
+            _write_immutable_json(rollback_path.with_name(rollback_path.stem + ".result.json"), result)
+            if result["ready"]:
+                raise RuntimeError("deployment failed; the pre-upgrade database and previous services were restored") from deploy_error
+            raise RuntimeError("deployment failed; automatic restore was not completed; preserve both databases and inspect recovery evidence") from deploy_error
+        if release_version == release_226_tail.RELEASE_VERSION:
+            restored = _ssh(values, rollback["commands"]["restore_remote_shell"], timeout=120)
+            result = {"ready": restored.returncode == 0, "database_touched": False,
+                      "deploy_error_type": type(deploy_error).__name__,
+                      "configuration_restore_stderr_sha256": _text_sha256(restored.stderr or "")}
+            _write_immutable_json(rollback_path.with_name(rollback_path.stem + ".result.json"), result)
+            if not result["ready"]:
+                raise RuntimeError("deployment configuration failed and its restoration is incomplete") from deploy_error
+        raise
+    if plan.get("database_recovery"):
+        deployment_readback["database_recovery"] = dict(plan["database_recovery"])
     deployment_readback["business_image"] = business_image
     if current_services is not None:
         deployment_readback["prior_services"] = current_services
@@ -3096,7 +3884,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--release-version",
-        choices=("2.2.2", "2.2.8"),
+        choices=("2.2.2", release_226_tail.RELEASE_VERSION),
         default="2.2.2",
     )
     parser.add_argument("--path", type=Path, default=DEFAULT_ENV_PATH)
@@ -3160,10 +3948,10 @@ def main(argv: list[str] | None = None) -> int:
                 "and --feed-promotion-readback"
             )
         successor_floor: dict[str, Any] | None = None
-        if args.release_version == "2.2.8":
+        if args.release_version == release_226_tail.RELEASE_VERSION:
             if args.signed_build_manifest is None or args.post_promotion_canary is None:
                 raise SystemExit(
-                    "2.2.8 MIN_CLIENT_VERSION promotion requires "
+                    "2.3.0 MIN_CLIENT_VERSION promotion requires "
                     "--signed-build-manifest and --post-promotion-canary"
                 )
             successor_floor = _load_product_recovery_floor_chain(
@@ -3180,7 +3968,7 @@ def main(argv: list[str] | None = None) -> int:
                 feed_promotion_readback_path=args.feed_promotion_readback,
             )
         if not args.apply:
-            requested_before = "2.2.6" if successor_floor is not None else "2.2.1"
+            requested_before = release_226_tail.PREVIOUS_VERSION if successor_floor is not None else "2.2.1"
             report = {
                 "schema": (
                     "costflow.product_recovery_floor_plan.v1"
@@ -3267,7 +4055,7 @@ def main(argv: list[str] | None = None) -> int:
             expected_business_image_id=promotion_business_image,
             target_version=args.release_version,
             expected_current_version=(
-                "2.2.6" if args.release_version == "2.2.8" else "2.2.1"
+                release_226_tail.PREVIOUS_VERSION if args.release_version == release_226_tail.RELEASE_VERSION else "2.2.1"
             ),
             signed_build_manifest_path=args.signed_build_manifest,
             post_promotion_canary_path=args.post_promotion_canary,
@@ -3338,7 +4126,7 @@ def main(argv: list[str] | None = None) -> int:
             field="expected business rollback image",
         )
         product_recovery: dict[str, Any] | None = None
-        if args.release_version == "2.2.8":
+        if args.release_version == release_226_tail.RELEASE_VERSION:
             expected_business_current_image_id = _clean_image_id(
                 _required_apply_value(
                     args.expected_business_current_image_id,
@@ -3347,7 +4135,7 @@ def main(argv: list[str] | None = None) -> int:
                 field="expected current business image",
             )
             if args.signed_build_manifest is None:
-                raise SystemExit("--signed-build-manifest is required for release 2.2.8")
+                raise SystemExit("--signed-build-manifest is required for release 2.3.0")
             product_recovery = _load_product_recovery_signed_build(
                 args.signed_build_manifest
             )
@@ -3433,7 +4221,7 @@ def main(argv: list[str] | None = None) -> int:
                     "provider_firewall_snapshot": args.provider_firewall_snapshot,
                     "expected_provider_firewall_snapshot_sha256": args.expected_provider_firewall_snapshot_sha256,
                 }
-                if args.release_version == "2.2.8"
+                if args.release_version == release_226_tail.RELEASE_VERSION
                 else {}
             ),
         )
@@ -3457,7 +4245,7 @@ def main(argv: list[str] | None = None) -> int:
         assert release_source_binding is not None
         assert deployment_readback is not None
         assert rollback_report is not None
-        if args.release_version == "2.2.8":
+        if args.release_version == release_226_tail.RELEASE_VERSION:
             assert product_recovery is not None
             report = _product_recovery_deploy_report(
                 generated_at=generated_at,

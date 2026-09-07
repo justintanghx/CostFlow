@@ -856,7 +856,7 @@ def _load_product_recovery_inputs(
     signed_build_manifest_path: Path,
     deploy_receipt_path: Path,
 ) -> dict[str, Any]:
-    """Validate the signed 2.2.8 build and matching deploy terminal receipt."""
+    """Validate the signed current build and matching deploy terminal receipt."""
 
     signed, binding, _assets, asset_set_sha256 = release_226_tail._validate_signed_build(
         signed_build_manifest_path
@@ -882,7 +882,7 @@ def write_product_recovery_report(
     signed_build_manifest_path: Path,
     deploy_receipt_path: Path,
 ) -> Path:
-    """Write a detailed smoke receipt accepted directly by the 2.2.8 tail."""
+    """Write a detailed smoke receipt accepted directly by the current release tail."""
 
     if report.target != "prod":
         raise ValueError("product recovery smoke evidence requires target=prod")
@@ -917,7 +917,7 @@ def write_product_recovery_report(
     }
     payload = {
         "schema": "costflow.product_recovery_smoke.v1",
-        "release_version": "2.2.8",
+        "release_version": release_226_tail.RELEASE_VERSION,
         "binding": dict(release_inputs["binding"]),
         "asset_set_sha256": release_inputs["asset_set_sha256"],
         "terminal_status": "passed" if machine_payload["ready"] else "failed",
@@ -945,7 +945,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Run safe smoke checks against business_api.")
     parser.add_argument(
         "--release-version",
-        choices=("2.2.2", "2.2.8"),
+        choices=("2.2.2", release_226_tail.RELEASE_VERSION),
         default="2.2.2",
     )
     parser.add_argument(
@@ -1017,17 +1017,17 @@ def main(argv: list[str] | None = None) -> int:
         env_values.get("PHASE9_TEST_EDITOR_PASSWORD") or ""
     ).strip()
     product_recovery_inputs: dict[str, Any] | None = None
-    if args.release_version == "2.2.8":
+    if args.release_version == release_226_tail.RELEASE_VERSION:
         if args.signed_build_manifest is None or args.deploy_receipt is None:
             parser.error(
-                "release 2.2.8 requires --signed-build-manifest and --deploy-receipt"
+                f"release {release_226_tail.RELEASE_VERSION} requires --signed-build-manifest and --deploy-receipt"
             )
         product_recovery_inputs = _load_product_recovery_inputs(
             signed_build_manifest_path=args.signed_build_manifest,
             deploy_receipt_path=args.deploy_receipt,
         )
     elif args.signed_build_manifest is not None or args.deploy_receipt is not None:
-        parser.error("2.2.8 release inputs require --release-version 2.2.8")
+        parser.error(f"current release inputs require --release-version {release_226_tail.RELEASE_VERSION}")
     if args.business_scenario is not None or product_recovery_inputs is not None:
         formal_input_failures = []
         if args.target != "prod":
