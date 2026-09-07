@@ -11,9 +11,44 @@ from tests.test_projection_project_concurrency_postgres import _queue_job
 postgres_dsn = _postgres_dsn
 
 
-async def _coverage(cur):
+async def _coverage(cur, **kwargs):
     return await _build_with_transaction_reader(cur, lambda fetchall:
-        PostgresReadModelProvider("", query_runner=fetchall, query_runner_trust_jsonb=True).project_input_coverage(project_ids=("project-1",)))
+        PostgresReadModelProvider("", query_runner=fetchall, query_runner_trust_jsonb=True).project_input_coverage(
+            project_ids=("project-1",), **kwargs))
+
+
+def test_record_coverage_checks_other_project_leaves_and_missing_leaf_identity(postgres_dsn):
+    async def scenario():
+        repository = PostgresBusinessRepository(postgres_dsn)
+        try:
+            await _seed(repository)
+            async with repository._pool.connection() as connection:
+                async with connection.cursor() as cur:
+                    await cur.execute("update business_flow_projection_leaf_rows set recognized_project_id='foreign-project',"
+                                      "output_revision=2 where row_id='published-1-1'")
+                    assert (await _coverage(cur))["missing_counts"] == {"vendor.current_rows": 1}
+                    await cur.execute("update business_vendor_resolution_rows set flow_output_revision=2 "
+                                      "where source_key='ramp' and record_key='published-1'")
+                    assert (await _coverage(cur))["complete"]
+                    await cur.execute("savepoint foreign_leaf_batch")
+                    await cur.execute("update business_flow_projection_leaf_rows set source_batch_id='stale' "
+                                      "where row_id='published-1-1'")
+                    assert (await _coverage(cur))["missing_counts"] == {"leaf.stale_rows": 1}
+                    await cur.execute("rollback to savepoint foreign_leaf_batch")
+                    await cur.execute("delete from business_flow_projection_leaf_rows "
+                                      "where source_key='ramp' and record_key='published-1'")
+                    missing_leaf = await _coverage(cur, source_records=(("ramp", "published-1"),))
+                    assert missing_leaf["active_source_count"] == 1
+                    assert missing_leaf["missing_counts"] == {
+                        "source.fingerprint": 1, "leaf.stale_rows": 1, "vendor.current_rows": 1,
+                        "leaf.missing_or_stale_rows": 1,
+                    }, "A source's fingerprint cannot stand in for missing projected leaf identity"
+                    missing_source = await _coverage(cur, source_records=(("ramp", "missing"),))
+                    assert missing_source["missing_counts"] == {"leaf.extra_rows": 1}
+        finally:
+            await repository._pool.close()
+
+    _run_async(scenario())
 
 
 def test_scoped_input_proofs_and_unrelated_pending_project(postgres_dsn):

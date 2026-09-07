@@ -1040,14 +1040,20 @@ def _load_cost_scope(
             select scope.project_id,
                    fact.source_key,fact.record_key,fact.record_id,fact.row_id,
                    array(
-                     select distinct sibling.recognized_project_id
-                     from business_flow_projection_leaf_rows sibling
-                     where sibling.org_id=leaf.org_id
-                       and sibling.source_key=leaf.source_key
-                       and sibling.record_key=leaf.record_key
-                       and sibling.is_leaf=true
-                       and nullif(btrim(sibling.recognized_project_id),'') is not null
-                     order by sibling.recognized_project_id
+                     -- Read one record before sorting its project names.  Without
+                     -- this boundary the planner can use the project-order index
+                     -- with no project predicate for every displayed leaf.
+                     with record_projects as materialized (
+                       select sibling.recognized_project_id
+                       from business_flow_projection_leaf_rows sibling
+                       where sibling.org_id=leaf.org_id
+                         and sibling.source_key=leaf.source_key
+                         and sibling.record_key=leaf.record_key
+                         and sibling.is_leaf=true
+                         and nullif(btrim(sibling.recognized_project_id),'') is not null
+                     )
+                     select distinct recognized_project_id from record_projects
+                     order by recognized_project_id
                    ) as record_project_ids,
                    fact.parent_row_id,fact.level,fact.sort_order,
                    fact.recognized_project_id,

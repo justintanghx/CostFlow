@@ -62,3 +62,60 @@ def test_publication_rejects_transfer_capacity_before_returning_partial_json(mon
     monkeypatch.setattr(transfer, limit, 20)
     with pytest.raises(ReadModelUnavailable, match="bounded byte capacity"):
         encode_published_payload({"rows": [{"note": "long value" * 20}]})
+
+
+def test_large_fact_containers_use_small_c_encoded_subtrees(monkeypatch):
+    original = {"facts": {"source_records": [{"name": "供应商😀", "amount": 1.25} for _ in range(300)],
+        "authority": {"cost_code": {f"row-{i}": {"field_mutations": {"amount": {"id": i, "revision": 1}}}
+                                    for i in range(300)}}}}
+    expected = json.dumps(original, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode("utf-8")
+
+    def forbidden_python_tokens(*_args, **_kwargs):
+        raise AssertionError("large publication must not generate millions of Python JSON tokens")
+
+    monkeypatch.setattr(json.encoder, "_make_iterencode", forbidden_python_tokens)
+    assert gzip.decompress(encode_published_payload(original)) == expected
+
+
+def test_long_string_and_keys_preserve_exact_json_and_bounded_writes(monkeypatch):
+    import business_api.runtime_snapshot_transfer as transfer
+
+    sizes = []
+    write = gzip.GzipFile.write
+
+    def measured_write(stream, data):
+        sizes.append(len(data))
+        return write(stream, data)
+
+    monkeypatch.setattr(gzip.GzipFile, "write", measured_write)
+    monkeypatch.setattr(transfer, "CHUNK_BYTES", 128)
+    long_text = '中文😀\\"\n\r\t\u0000' * 100
+    original = {long_text: long_text, "rows": list(range(100)), 7: False, None: True, 1.25: None,
+                "preferences": {"owner": "exclude"}}
+    expected = json.dumps({key: value for key, value in original.items() if key != "preferences"},
+                          ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode("utf-8")
+    assert gzip.decompress(encode_published_payload(original)) == expected
+    assert len(sizes) > 10 and max(sizes) <= 128
+
+
+@pytest.mark.parametrize("invalid", [float("nan"), float("inf"), -float("inf")])
+def test_publication_still_rejects_nonfinite_values_and_keys(invalid):
+    with pytest.raises(ValueError):
+        encode_published_payload({"rows": list(range(300)), "invalid": invalid})
+    with pytest.raises(ValueError):
+        encode_published_payload({"rows": list(range(300)), invalid: 1})
+
+
+def test_publication_still_rejects_cycles_and_unsupported_keys():
+    loop = []
+    loop.append(loop)
+    with pytest.raises(ValueError, match="Circular reference"):
+        encode_published_payload({"rows": loop})
+    with pytest.raises(TypeError):
+        encode_published_payload({"rows": list(range(300)), ("not", "a", "key"): 1})
+
+
+def test_shared_child_is_encoded_twice_without_becoming_a_false_cycle():
+    shared = {"values": list(range(300))}
+    original = {"a": shared, "b": shared}
+    assert json.loads(gzip.decompress(encode_published_payload(original))) == original

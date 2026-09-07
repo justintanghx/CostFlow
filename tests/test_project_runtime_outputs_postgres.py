@@ -126,7 +126,9 @@ def _concurrent_project_reads(dsn, record_property):
             record_property("retained_snapshot_entries", len(cache._entries))
             record_property("persisted_payload_reads", len(payload_reads))
             record_property("project_fact_leaves", results[0][2])
-            record_property("project_fact_wire_bytes", results[0][3])
+            # TestClient has already decoded Content-Encoding. This is JSON
+            # size, not measured network traffic or retained server memory.
+            record_property("project_fact_decoded_bytes", results[0][3])
             assert len(cache._entries) == 1
             assert cache._bytes < 8 * 1024 * 1024
             body = sample[0]

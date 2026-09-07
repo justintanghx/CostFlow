@@ -205,19 +205,21 @@ class PostgresReadModelProvider:
             f"""/* project_input_coverage */
             with scoped as (
               {scope_sql}
-            ), leaves as (
-              select leaf.source_key,leaf.record_key,max(leaf.output_revision) as revision,
-                     bool_and(leaf.source_batch_id is not distinct from source.source_batch_id) as current_batch
-              from business_flow_projection_leaf_rows leaf join scoped using(source_key,record_key)
-              left join source_transactions source on source.org_id=leaf.org_id
-                and source.source_key=leaf.source_key and source.record_key=leaf.record_key
-              where leaf.org_id=%s and leaf.is_leaf group by leaf.source_key,leaf.record_key
             )
             select to_jsonb(source) as source_row, leaves.current_batch,leaves.revision as leaf_revision,
                    fingerprint.row_fingerprint,
                    resolution.source_batch_id as vendor_batch, resolution.flow_output_revision as vendor_leaf_revision,
                    resolution.effective_match_key, resolution.recognition_schema_version
-            from scoped left join leaves using(source_key,record_key)
+            from scoped left join lateral (
+              select leaf.source_key,leaf.record_key,max(leaf.output_revision) as revision,
+                     bool_and(leaf.source_batch_id is not distinct from source.source_batch_id) as current_batch
+              from business_flow_projection_leaf_rows leaf
+              left join source_transactions source on source.org_id=leaf.org_id
+                and source.source_key=leaf.source_key and source.record_key=leaf.record_key
+              where leaf.org_id=%s and leaf.is_leaf
+                and leaf.source_key=scoped.source_key and leaf.record_key=scoped.record_key
+              group by leaf.source_key,leaf.record_key
+            ) leaves on true
             left join source_transactions source on source.org_id=%s
               and source.source_key=scoped.source_key and source.record_key=scoped.record_key
             left join business_source_fingerprint_rows fingerprint on fingerprint.org_id=%s
