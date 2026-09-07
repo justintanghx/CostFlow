@@ -16,6 +16,7 @@ from business_api.flow_projection_jobs import (
     run_flow_projection_jobs,
 )
 from business_api.jobs import execute_compute_job
+from tests.test_additional_compute_jobs import _unit_dependency_guard  # noqa: F401
 
 
 class _Cursor:

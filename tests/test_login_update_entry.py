@@ -145,6 +145,20 @@ def test_cancelled_update_surface_cannot_apply_late_download(qapp, monkeypatch):
     panel.close()
 
 
+def test_login_update_failure_keeps_diagnostic_and_retry_visible(qapp):
+    from costflow.views.login_update_panel import LoginUpdatePanel
+
+    panel = LoginUpdatePanel()
+    try:
+        panel._download_failed({"reason_code": "integrity_failed", "diagnostics_id": "diag-update-1"})
+        assert "diag-update-1" in panel.status.text()
+        assert panel.btn_retry.isEnabled() and panel.btn_update.isEnabled()
+        panel._download_failed({"diagnostics_id": "https://example.invalid/?secret=password"})
+        assert "password" not in panel.status.text()
+    finally:
+        panel.close()
+
+
 def test_login_starts_update_check_and_exposes_update_before_authentication(qapp, monkeypatch):
     from costflow.services import update_checker
     from costflow.services.updater import check_for_update

@@ -334,7 +334,10 @@ def attach_financial_contract(
         except (TypeError, ValueError) as exc:
             raise ValueError("cost summary projection revision is invalid") from exc
         project_revisions = _json_object(bound.get("project_revisions"))
-        if any(int(value or 0) != expected_revision for value in project_revisions.values()):
+        scoped_revisions = payload.get("project_financial_revisions")
+        mismatched = (dict(scoped_revisions) != project_revisions if isinstance(scoped_revisions, Mapping)
+                      else any(int(value or 0) != expected_revision for value in project_revisions.values()))
+        if mismatched:
             raise ValueError("cost summary financial contract revision mismatch")
     attached = dict(payload)
     attached["financial_contract"] = bound
@@ -611,6 +614,12 @@ def _normalize_row(
         values=values,
         presentation_contract_version=presentation_contract_version,
     )
+    return {**presentation, "row_key": row_key, "values": values,
+            **runtime_row_authority(view_key, row, values, native, row_key=row_key)}
+
+
+def runtime_row_authority(view_key, row, values, native, *, row_key):
+    """Server-only identity/OCC descriptors, independent of table geometry."""
     entity_type, entity_id = _entity_identity(view_key, row, values, row_key)
     row_revision = _row_revision(view_key, row, native, entity_id)
     mutations = _field_mutations(
@@ -651,9 +660,6 @@ def _normalize_row(
         native=native,
     )
     return {
-        **presentation,
-        "row_key": row_key,
-        "values": values,
         "entity_type": entity_type,
         "entity_id": entity_id,
         "row_revision": row_revision,

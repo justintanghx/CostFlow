@@ -1,0 +1,154 @@
+"""Versioned, JSON-only project facts shared by publishers and local displays.
+
+The server authorizes and selects the scope before packing. A caller must verify
+the externally supplied content hash and project identity before materializing
+any rows; a locally generated display hash is never source authority.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import hmac
+import json
+from collections.abc import Mapping
+from copy import deepcopy
+from datetime import UTC, datetime
+
+SCHEMA_VERSION = "project_facts.v1"
+ASSEMBLER_VERSION = "project_fact_views.v1"
+VIEW_KEYS = frozenset({"cost_code", "fee_category", "supplier", "cost_summary_detail", "payment", "cost_summary"})
+
+
+class ReadModelUnavailable(Exception):
+    """An authoritative read cannot safely produce a complete view."""
+
+
+_SOURCE_FIELDS = frozenset({
+    "source_key", "record_key", "record_id", "source_row", "flow_amount", "request_no",
+    "flow_type", "flow_status", "flow_reason", "flow_details", "flow_project", "flow_cost_code",
+    "payer", "payee", "has_attachment", "attachment_count", "attachment", "remark",
+    "include_in_dynamic", "cell_state_revision", "remark_state_revision", "vendor_id", "vendor_name",
+    "vendor_state", "vendor_override_revision", "flow_amount_override_revision", "record_project_ids",
+})
+_SCOPE_FIELDS = (
+    "facts", "contract_displays", "project_budgets_by_code", "ledger_comparison_hash",
+    "contract_rows",
+)
+
+
+def _json_default(value):
+    if isinstance(value, datetime):
+        return value.astimezone(UTC).isoformat()
+    return str(value)
+
+
+def project_facts_content_hash(payload: Mapping) -> str:
+    # Per-account preferences are independently verified transport overlays.
+    # They cannot change the hash of shared project business facts.
+    business = {key: value for key, value in payload.items() if key != "preferences"}
+    data = json.dumps(business, ensure_ascii=False, sort_keys=True, separators=(",", ":"),
+                      default=_json_default, allow_nan=False)
+    return hashlib.sha256(data.encode("utf-8")).hexdigest()
+
+
+def pack_project_facts(scope, *, org_id, project_id, revision, component_revisions,
+                       profile=None, supplier_masters=(), payment_facts=None, contract_links=None,
+                       authority=None, presentation_context=None):
+    """Pack one already-authorized project without repeating source records per leaf."""
+    org_id, project_id = str(org_id), str(project_id)
+    if not org_id or not project_id or tuple(scope.get("project_ids") or ()) != (project_id,):
+        raise ReadModelUnavailable("project facts must have exactly one authorized project")
+    if int(revision) <= 0:
+        raise ReadModelUnavailable("project facts revision is missing")
+    sources, leaves, source_indices = [], [], {}
+    row_ids = set()
+    for raw in scope.get("flows") or ():
+        flow = dict(raw)
+        row_id = str(flow.get("row_id") or "")
+        identity = (str(flow.get("source_key") or ""), str(flow.get("record_key") or ""))
+        if not all((*identity, row_id)) or row_id in row_ids:
+            raise ReadModelUnavailable("project facts contain ambiguous leaf identity")
+        if str(flow.get("project_id") or flow.get("recognized_project_id") or "") != project_id:
+            raise ReadModelUnavailable("project facts contain an out-of-scope leaf")
+        row_ids.add(row_id)
+        source = {key: flow.pop(key) for key in tuple(flow) if key in _SOURCE_FIELDS}
+        if identity not in source_indices:
+            source_indices[identity] = len(sources)
+            sources.append(source)
+        elif sources[source_indices[identity]] != source:
+            raise ReadModelUnavailable("project facts source fields disagree across split leaves")
+        leaves.append({"source_index": source_indices[identity], **flow})
+    financial_rows = []
+    for raw in scope.get("project_financial_rows") or ():
+        row = deepcopy(dict(raw))
+        row["values"] = {key: value for key, value in dict(row.get("values") or {}).items()
+                         if key != "financial_by_cost_code"}
+        financial_rows.append(row)
+    compact_scope = {key: deepcopy(scope[key]) for key in _SCOPE_FIELDS if key in scope}
+    compact_scope.update(
+        cost_code_rows=deepcopy(list(scope.get("cost_code_rows") or ())),
+        # Publisher supplies an authorized candidate directory. This function
+        # does not broaden that permission boundary by querying any directory.
+        project_master_rows=deepcopy(list(scope.get("project_master_rows") or ())),
+        project_financial_rows=financial_rows,
+        cost_code_override_revisions=[{"cost_code": str(code), "field_key": str(field), "revision": int(value)}
+                                      for (code, field), value in sorted(
+                                          dict(scope.get("cost_code_override_revisions") or {}).items())],
+    )
+    payload = {
+        "schema_version": SCHEMA_VERSION, "assembler_version": ASSEMBLER_VERSION,
+        "org_id": org_id, "project_id": project_id, "revision": str(revision),
+        "component_revisions": dict(component_revisions), "source_records": sources, "leaves": leaves,
+        "scope": compact_scope, "profile": dict(profile or {}), "supplier_masters": list(supplier_masters),
+        "payment_facts": dict(payment_facts or {}), "contract_links": dict(contract_links or {}),
+        "authority": dict(authority or {}), "presentation_context": dict(presentation_context or {}),
+    }
+    # Freeze database Decimals/dates into precisely the representation hashed
+    # and transmitted by the API, without retaining database-owned objects.
+    return json.loads(json.dumps(payload, ensure_ascii=False, default=_json_default, allow_nan=False))
+
+
+def unpack_project_facts(payload, *, expected_hash, expected_org_id, expected_project_id):
+    """Verify externally bound facts, then reconstruct display inputs losslessly."""
+    if not isinstance(payload, Mapping) or payload.get("schema_version") != SCHEMA_VERSION:
+        raise ReadModelUnavailable("project facts schema is unsupported")
+    if payload.get("assembler_version") != ASSEMBLER_VERSION:
+        raise ReadModelUnavailable("project facts assembler is unsupported")
+    if payload.get("org_id") != str(expected_org_id) or payload.get("project_id") != str(expected_project_id):
+        raise ReadModelUnavailable("project facts authorization scope changed")
+    if not expected_hash or not hmac.compare_digest(str(expected_hash), project_facts_content_hash(payload)):
+        raise ReadModelUnavailable("project facts content hash does not match its manifest")
+    scope = deepcopy(dict(payload.get("scope") or {}))
+    sources = list(payload.get("source_records") or ())
+    flows, row_ids = [], set()
+    for raw in payload.get("leaves") or ():
+        leaf = dict(raw)
+        index = leaf.pop("source_index", None)
+        if type(index) is not int or not 0 <= index < len(sources):
+            raise ReadModelUnavailable("project facts source reference is invalid")
+        if _SOURCE_FIELDS.intersection(leaf):
+            raise ReadModelUnavailable("project facts leaf overrides source fields")
+        flow = {**sources[index], **leaf}
+        row_id = str(flow.get("row_id") or "")
+        if not row_id or row_id in row_ids:
+            raise ReadModelUnavailable("project facts leaf identity is ambiguous")
+        if str(flow.get("project_id") or flow.get("recognized_project_id") or "") != str(expected_project_id):
+            raise ReadModelUnavailable("project facts leaf is outside the authorized project")
+        row_ids.add(row_id)
+        flows.append(flow)
+    overrides = {}
+    for item in scope.pop("cost_code_override_revisions", ()):
+        key = (str(item["cost_code"]), str(item["field_key"]))
+        if key in overrides:
+            raise ReadModelUnavailable("project facts override identity is ambiguous")
+        overrides[key] = int(item["revision"])
+    entries = {}
+    for row in scope.get("cost_code_rows") or ():
+        code = str(row.get("code") or "").strip()
+        if not code or code in entries:
+            raise ReadModelUnavailable("project facts dictionary identity is ambiguous")
+        entries[code] = {key: row.get(key, "") for key in
+                         ("code", "description", "desc_zh", "scope_en", "scope_zh", "level", "sort_index")}
+    scope.update(flows=flows, entries=entries, project_ids=(str(expected_project_id),),
+                 cost_code_override_revisions=overrides)
+    return scope

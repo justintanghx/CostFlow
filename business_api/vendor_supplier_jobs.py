@@ -11,6 +11,7 @@ from costflow.project_map import VendorResolver
 from costflow.schema import record_id_for_key
 
 from .canonical_cost_facts import canonical_flow_cost_facts_cte
+from .dependency_scopes import lock_projection_scope, validate_projection_scope
 from .flow_leaf_projection import source_record_scope
 from .job_control import checkpoint_job
 
@@ -175,6 +176,7 @@ async def rebuild_vendor_resolution(
     job: dict[str, Any],
 ) -> VendorResolutionResult:
     """Resolve each current projected flow against the active vendor master."""
+    await lock_projection_scope(cur, job)
     job_id = _text(job.get("job_id"))
     operation_id = _text(job.get("operation_id"))
     source_key = _text(job.get("source_key"))
@@ -200,7 +202,6 @@ async def rebuild_vendor_resolution(
 
     from .supplier_master import lock_supplier_master
 
-    await lock_supplier_master(cur)  # Before projection and supplier revision locks.
     required_flow_revision = 0
     scope = job.get("request_scope") or {}
     recognition_upgrade = False
@@ -212,6 +213,9 @@ async def rebuild_vendor_resolution(
               and resolution.recognition_schema_version is distinct from %s) as needed""",
                           (ORG_ID, VENDOR_RECOGNITION_SCHEMA_VERSION))
         recognition_upgrade = bool((await cur.fetchone() or {}).get("needed"))
+    maintain_master = bool(source_batch_id or recognition_upgrade or source_records is None)
+    if maintain_master:
+        await lock_supplier_master(cur)
     if source_batch_id or recognition_upgrade:
         from .supplier_master import supplement_refresh_suppliers
 
@@ -250,23 +254,6 @@ async def rebuild_vendor_resolution(
         if flow_output is None:
             raise RuntimeError("vendor resolution requires the matching persisted leaf projection")
         required_flow_revision = int(flow_output.get("output_revision") or 0)
-
-    await cur.execute(
-        """
-        insert into business_projection_revisions(projection_key,revision,updated_at)
-        values(%s,0,now()) on conflict(projection_key) do nothing
-        """,
-        (VENDOR_RESOLUTION_KEY,),
-    )
-    await cur.execute(
-        """
-        select revision from business_projection_revisions
-        where projection_key=%s for update
-        """,
-        (VENDOR_RESOLUTION_KEY,),
-    )
-    current = await cur.fetchone()
-    output_revision = int((current or {}).get("revision") or 0) + 1
 
     if source_records == ():
         await cur.execute(
@@ -320,6 +307,62 @@ async def rebuild_vendor_resolution(
             for row in await cur.fetchall()
         )
 
+    resolved_rows: list[_ResolvedVendor] = []
+    if source_records != ():
+        from .supplier_scope_codes import refresh_automatic_supplier_codes
+
+        if maintain_master:
+            await refresh_automatic_supplier_codes(cur, job)
+        masters = await _active_vendor_masters(cur)
+        master_by_id = {_text(row.get("vendor_id")): row for row in masters}
+        from costflow.services.supplier_identity import supplier_resolver
+
+        resolver = supplier_resolver(masters)
+        source_rows = await _projected_source_rows(
+            cur,
+            source_key=source_key,
+            source_records=source_records,
+        )
+        record_ids = [record_id_for_key(_text(row.get("record_key"))) for row in source_rows]
+        overrides = await _vendor_overrides(cur, record_ids=record_ids)
+
+        resolved_rows: list[_ResolvedVendor] = []
+        source_total = max(1, len(source_rows))
+        for index, row in enumerate(source_rows, start=1):
+            resolved_rows.append(
+                _resolve_row(
+                    row,
+                    resolver=resolver,
+                    master_by_id=master_by_id,
+                    overrides=overrides,
+                )
+            )
+            if index % 100 == 0 or index == len(source_rows):
+                await checkpoint_job(
+                    job,
+                    stage="resolve_vendors",
+                    current=index,
+                    total=source_total,
+                )
+
+    await validate_projection_scope(cur, job["_dependency_guard"])
+    await cur.execute(
+        """
+        insert into business_projection_revisions(projection_key,revision,updated_at)
+        values(%s,0,now()) on conflict(projection_key) do nothing
+        """,
+        (VENDOR_RESOLUTION_KEY,),
+    )
+    await cur.execute(
+        """
+        select revision from business_projection_revisions
+        where projection_key=%s for update
+        """,
+        (VENDOR_RESOLUTION_KEY,),
+    )
+    current = await cur.fetchone()
+    output_revision = int((current or {}).get("revision") or 0) + 1
+
     if source_records == ():
         await cur.execute(
             """update business_vendor_resolution_rows
@@ -363,22 +406,6 @@ async def rebuild_vendor_resolution(
             flow_output_revision=required_flow_revision,
         )
 
-    from .supplier_scope_codes import refresh_automatic_supplier_codes
-
-    await refresh_automatic_supplier_codes(cur, job)
-    masters = await _active_vendor_masters(cur)
-    master_by_id = {_text(row.get("vendor_id")): row for row in masters}
-    from costflow.services.supplier_identity import supplier_resolver
-
-    resolver = supplier_resolver(masters)
-    source_rows = await _projected_source_rows(
-        cur,
-        source_key=source_key,
-        source_records=source_records,
-    )
-    record_ids = [record_id_for_key(_text(row.get("record_key"))) for row in source_rows]
-    overrides = await _vendor_overrides(cur, record_ids=record_ids)
-
     if source_records is not None:
         source_keys = [item[0] for item in source_records]
         record_keys = [item[1] for item in source_records]
@@ -404,24 +431,6 @@ async def rebuild_vendor_resolution(
             (ORG_ID,),
         )
 
-    resolved_rows: list[_ResolvedVendor] = []
-    source_total = max(1, len(source_rows))
-    for index, row in enumerate(source_rows, start=1):
-        resolved_rows.append(
-            _resolve_row(
-                row,
-                resolver=resolver,
-                master_by_id=master_by_id,
-                overrides=overrides,
-            )
-        )
-        if index % 100 == 0 or index == len(source_rows):
-            await checkpoint_job(
-                job,
-                stage="resolve_vendors",
-                current=index,
-                total=source_total,
-            )
     total_rows = max(1, len(resolved_rows))
     for index, row in enumerate(resolved_rows, start=1):
         await _insert_vendor_resolution_row(
@@ -495,6 +504,7 @@ async def recalculate_supplier_rollups(
     job: dict[str, Any],
 ) -> SupplierRollupResult:
     """Persist project-scoped leaf totals plus one seed for every active vendor."""
+    await lock_projection_scope(cur, job)
     job_id = _text(job.get("job_id"))
     operation_id = _text(job.get("operation_id"))
     project_ids = _project_ids(job)
@@ -543,6 +553,14 @@ async def recalculate_supplier_rollups(
         project_ids = _project_ids(persisted_job)
         source_records = source_record_scope(persisted_job)
 
+    grouped = []
+    if source_records is None or project_ids:
+        masters = await _active_vendor_masters(cur)
+        leaf_rows = await _resolved_leaf_rows(cur, project_ids=project_ids)
+
+        grouped = _supplier_rollup_rows(masters=masters, leaf_rows=leaf_rows)
+
+    await validate_projection_scope(cur, job["_dependency_guard"])
     await cur.execute(
         """
         insert into business_projection_revisions(projection_key,revision,updated_at)
@@ -630,9 +648,6 @@ async def recalculate_supplier_rollups(
             leaf_output_revision=leaf_output_revision,
         )
 
-    masters = await _active_vendor_masters(cur)
-    leaf_rows = await _resolved_leaf_rows(cur, project_ids=project_ids)
-
     if project_ids:
         await cur.execute(
             """
@@ -653,7 +668,6 @@ async def recalculate_supplier_rollups(
             (ORG_ID,),
         )
 
-    grouped = _supplier_rollup_rows(masters=masters, leaf_rows=leaf_rows)
     total_grouped = max(1, len(grouped))
     for index, row in enumerate(grouped, start=1):
         await _insert_supplier_rollup_row(

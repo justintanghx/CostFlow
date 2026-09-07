@@ -1,0 +1,77 @@
+"""Scoped facts reject stale inputs without waiting on unrelated projects."""
+
+from business_api.postgres_read_models import PostgresReadModelProvider
+from business_api.postgres_repository import PostgresBusinessRepository
+from business_api.project_analysis_outputs import _build_with_transaction_reader
+from tests.test_business_api_postgres_roundtrip import _run_async
+from tests.test_business_api_postgres_roundtrip import postgres_dsn as _postgres_dsn
+from tests.test_project_analysis_outputs_postgres import _seed
+from tests.test_projection_project_concurrency_postgres import _queue_job
+
+postgres_dsn = _postgres_dsn
+
+
+async def _coverage(cur):
+    return await _build_with_transaction_reader(cur, lambda fetchall:
+        PostgresReadModelProvider("", query_runner=fetchall).project_input_coverage(project_ids=("project-1",)))
+
+
+def test_scoped_input_proofs_and_unrelated_pending_project(postgres_dsn):
+    async def scenario():
+        repository = PostgresBusinessRepository(postgres_dsn)
+        try:
+            await _seed(repository)
+            async with repository._pool.connection() as connection:
+                async with connection.cursor() as cur:
+                    assert (await _coverage(cur))["complete"]
+                    await _queue_job(connection, "foreign-work", ["foreign-project"])
+                    await cur.execute("update business_compute_jobs set job_type='rebuild_split_rows' where job_id='foreign-work'")
+                    assert (await _coverage(cur))["complete"], "Foreign project work does not invalidate this project's inputs"
+                    for mutation, missing in (
+                        ("delete from business_source_fingerprint_rows where record_key='published-1'", "source.fingerprint"),
+                        ("update business_flow_projection_leaf_rows set source_batch_id='stale' where record_key='published-1'", "leaf.stale_rows"),
+                        ("update business_vendor_resolution_rows set effective_match_key=null where record_key='published-1'", "vendor.current_rows"),
+                    ):
+                        await cur.execute("savepoint incomplete_input")
+                        await cur.execute(mutation)
+                        coverage = await _coverage(cur)
+                        assert not coverage["complete"] and coverage["missing_counts"][missing] == 1
+                        await cur.execute("rollback to savepoint incomplete_input")
+                    await cur.execute("insert into source_transactions(source_key,record_key) values('ramp','new-unresolved')")
+                    coverage = await _coverage(cur)
+                    assert not coverage["complete"] and coverage["missing_counts"]["source.unknown_project_pending"] == 1
+                    await cur.execute("insert into cloud_project_master(org_id,project_id,project_name) values('local','foreign-project','Foreign property')")
+                    await cur.execute("update source_transactions set desc_project='Foreign property' where record_key='new-unresolved'")
+                    assert (await _coverage(cur))["complete"], "A proven foreign source may still be awaiting its own projection"
+        finally:
+            await repository._pool.close()
+
+    _run_async(scenario())
+
+
+def test_dead_record_job_requires_that_record_to_be_repaired(postgres_dsn):
+    async def scenario():
+        repository = PostgresBusinessRepository(postgres_dsn)
+        try:
+            await _seed(repository)
+            async with repository._pool.connection() as connection:
+                async with connection.cursor() as cur:
+                    for job_id, record, status, age in (
+                        ("failed-first", "published-1", "dead", 3),
+                        ("repaired-other", "published-2", "succeeded", 2),
+                    ):
+                        await _queue_job(connection, job_id, ["project-1"], status=status, age=age)
+                        await cur.execute("update business_compute_jobs set job_type='rebuild_split_rows',request_scope="
+                                          "jsonb_build_object('source_records',jsonb_build_array(jsonb_build_object("
+                                          "'source_key','ramp','record_key',%s::text))) where job_id=%s", (record, job_id))
+                    coverage = await _coverage(cur)
+                    assert not coverage["complete"] and coverage["missing_counts"]["source.project_jobs_pending"] == 1
+                    await _queue_job(connection, "repaired-first", ["project-1"], status="succeeded", age=1)
+                    await cur.execute("update business_compute_jobs set job_type='rebuild_split_rows',request_scope="
+                                      "jsonb_build_object('source_records',jsonb_build_array(jsonb_build_object("
+                                      "'source_key','ramp','record_key','published-1'))) where job_id='repaired-first'")
+                    assert (await _coverage(cur))["complete"]
+        finally:
+            await repository._pool.close()
+
+    _run_async(scenario())

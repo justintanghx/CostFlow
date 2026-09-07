@@ -83,10 +83,6 @@ async def commit_batch(repository, body, *, user, operation_id, diagnostics_id):
                 if existing["request_hash"] != digest:
                     raise MutationRejected(409, "idempotency_payload_mismatch", "retry must use the original batch")
                 return existing["result"]
-            if any(command.entity_type == "vendor_master" for command in body.commands):
-                from .supplier_master import lock_supplier_master
-
-                await lock_supplier_master(cur)
             scopes = await lock_accounting_mutation_scopes(cur, body.commands, user)
             permissions = TransactionPermissions(cur, user.org_id)
             for command, projects in zip(body.commands, scopes, strict=True):

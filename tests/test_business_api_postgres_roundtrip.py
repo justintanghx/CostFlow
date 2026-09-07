@@ -400,10 +400,10 @@ async def _assert_postgres_ramp_idempotent_receipt(postgres_dsn: str) -> None:
 
 @pytest.fixture
 def postgres_dsn(request):
-    migration_ceiling = getattr(request, "param", "056")
+    migration_ceiling = getattr(request, "param", "058")
     if migration_ceiling == "production_occ":
-        migration_ceiling = "056"
-    assert migration_ceiling in {"055", "056"}
+        migration_ceiling = "058"
+    assert migration_ceiling in {"055", "056", "057", "058"}
     base_dsn = os.environ.get(_RUNTIME_DSN_ENV)
     if not base_dsn:
         pytest.skip(f"{_RUNTIME_DSN_ENV} is required for real PostgreSQL acceptance")
@@ -635,7 +635,15 @@ def postgres_dsn(request):
                     migration.version in required_projection_migrations
                     or migration.version >= "031"
                 ):
-                    conn.execute(migration.sql.replace("public.", f'"{schema}".'))
+                    scoped_sql = migration.sql.replace("public.", f'"{schema}".')
+                    # Migration 039 checks policy existence in pg_policies.
+                    # Its catalog predicate must refer to this isolated schema,
+                    # otherwise a public policy can suppress the required RLS rule.
+                    scoped_sql = scoped_sql.replace("schemaname='public'", f"schemaname='{schema}'")
+                    conn.execute(scoped_sql)
+            assert conn.execute("select exists(select 1 from pg_policies where schemaname=%s "
+                                "and tablename='business_contract_attribution_rows' "
+                                "and policyname='costflow_business_contract_attribution')", (schema,)).fetchone()[0]
             if getattr(request, "param", None) == "production_occ":
                 from psycopg import sql
 
@@ -1392,7 +1400,9 @@ async def _assert_postgres_master_mutations(postgres_dsn: str) -> None:
         diagnostics_id="diag-v",
     )
     assert vendor_response.authoritative["vendor_name"] == "Acme Prime"
-    assert all(job.request_scope == {} for job in vendor_response.queued_jobs)
+    assert all(job.request_scope == {"candidate_change": True, "mutation_entity_type": "vendor_master",
+                                     "dependency_global": True, "financial_change": True,
+                                     "requires_supplier_rollup": True} for job in vendor_response.queued_jobs)
     stale = vendor.model_copy(
         update={
             "idempotency_key": "vendor-master-stale",

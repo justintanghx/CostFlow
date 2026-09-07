@@ -330,6 +330,14 @@ def run_cloud_startup_gate(
 class CloudAuthorityMixin:
     """Route business view loads and cell writes through ``CloudRuntime`` only."""
 
+    def _v2_prepare_login_update(self) -> bool:
+        """A re-login update must drain the owner's work before replacing code."""
+        if not self._v2_close_independent_views():
+            return False
+        self._v2_stop_presence(wait_for_server=False)
+        self._v2_close_cloud_runtime_transport()
+        return self._v2_stop_running_qthreads_for_close(wait_ms=0)
+
     def _v2_configure_cloud_runtime(
         self,
         runtime,

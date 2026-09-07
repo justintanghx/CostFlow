@@ -169,6 +169,152 @@ class PostgresReadModelProvider:
             self._payment_widget_cache_key = None
             self._payment_widget_cache_payload = None
 
+    def project_input_coverage(self, *, project_ids: tuple[str, ...]) -> dict[str, Any]:
+        """Prove scoped source/leaf/vendor inputs before publishing new totals."""
+        from .authority_jobs import _hash
+        from .flow_leaf_projection import _project_recognition_authority_from_rows
+        from .vendor_supplier_jobs import VENDOR_RECOGNITION_SCHEMA_VERSION
+
+        projects = tuple(sorted(set(str(value).strip() for value in project_ids if str(value).strip())))
+        if not projects:
+            raise ReadModelUnavailable("project input coverage requires explicit projects")
+        fingerprint_fields = (
+            "source_key record_key flow_type request_no status desc_project has_attachment url attachment_count "
+            "desc_reason desc_details desc_cost_code sw_cost_code payer payee amount flow_split_amount sw_split_amount "
+            "d_door_numbers fg_door_numbers desc_project_addr sw_project_addr split_row_type split_basis remark "
+            "source_sheet source_row source_record_id raw_json"
+        ).split()
+        rows = self._fetchall(
+            """/* project_input_coverage */
+            with scoped as (
+              select distinct source_key,record_key from business_flow_projection_leaf_rows
+              where org_id=%s and is_leaf and recognized_project_id=any(%s::text[])
+            ), leaves as (
+              select leaf.source_key,leaf.record_key,max(leaf.output_revision) as revision,
+                     bool_and(leaf.source_batch_id is not distinct from source.source_batch_id) as current_batch
+              from business_flow_projection_leaf_rows leaf join scoped using(source_key,record_key)
+              left join source_transactions source on source.org_id=leaf.org_id
+                and source.source_key=leaf.source_key and source.record_key=leaf.record_key
+              where leaf.org_id=%s and leaf.is_leaf group by leaf.source_key,leaf.record_key
+            )
+            select to_jsonb(source) as source_row, leaves.current_batch,leaves.revision as leaf_revision,
+                   fingerprint.row_fingerprint,
+                   resolution.source_batch_id as vendor_batch, resolution.flow_output_revision as vendor_leaf_revision,
+                   resolution.effective_match_key, resolution.recognition_schema_version
+            from leaves left join source_transactions source on source.org_id=%s
+              and source.source_key=leaves.source_key and source.record_key=leaves.record_key
+            left join business_source_fingerprint_rows fingerprint on fingerprint.org_id=%s
+              and fingerprint.source_key=leaves.source_key and fingerprint.record_key=leaves.record_key
+            left join business_vendor_resolution_rows resolution on resolution.org_id=%s
+              and resolution.source_key=leaves.source_key and resolution.record_key=leaves.record_key""",
+            (self._org_id, list(projects), self._org_id, self._org_id, self._org_id, self._org_id),
+        )
+        missing: dict[str, int] = {}
+
+        def mark(key):
+            missing[key] = missing.get(key, 0) + 1
+
+        manifests = self._fetchall(
+            """select manifest.source_key from business_source_snapshot_manifests manifest
+            left join source_transactions source on source.source_key=manifest.source_key
+              and source.org_id=%s and coalesce(source.is_deleted,0)=0
+            group by manifest.source_key,manifest.row_count
+            having count(source.record_key)<>manifest.row_count""", (self._org_id,),
+        )
+        if manifests:
+            missing["source.snapshot_row_count"] = len(manifests)
+        for row in rows:
+            source = row.get("source_row") or {}
+            if not source or _int(source.get("is_deleted")):
+                mark("leaf.extra_rows")
+                continue
+            if row.get("row_fingerprint") != _hash({key: source.get(key) for key in fingerprint_fields}):
+                mark("source.fingerprint")
+            if row.get("current_batch") is not True:
+                mark("leaf.stale_rows")
+            if (row.get("vendor_batch") != source.get("source_batch_id")
+                    or row.get("vendor_leaf_revision") != row.get("leaf_revision")
+                    or row.get("effective_match_key") is None
+                    or row.get("recognition_schema_version") != VENDOR_RECOGNITION_SCHEMA_VERSION):
+                mark("vendor.current_rows")
+
+        unresolved = self._fetchall(
+            """select source.source_key,source.record_key,source.desc_project,source.desc_project_addr,
+                      source.sw_project_addr,source.raw_json
+            from source_transactions source where source.org_id=%s and coalesce(source.is_deleted,0)=0
+              and not exists(select 1 from business_flow_projection_leaf_rows leaf
+                where leaf.org_id=source.org_id and leaf.source_key=source.source_key
+                  and leaf.record_key=source.record_key and leaf.is_leaf
+                  and leaf.source_batch_id is not distinct from source.source_batch_id)""", (self._org_id,),
+        )
+        if unresolved:
+            masters = self._fetchall(
+                "select project_id,project_number,project_name,raw_json from cloud_project_master "
+                "where org_id=%s and coalesce(is_deleted,0)=0 order by project_id", (self._org_id,),
+            )
+            index, identities = _project_recognition_authority_from_rows(masters)
+            mappings = {str(row["source_project_token"]): row for row in self._fetchall(
+                "select source_project_token,project_id,mapping_state from cloud_project_mapping "
+                "where org_id=%s and coalesce(is_deleted,0)=0", (self._org_id,),
+            )}
+            for source in unresolved:
+                tokens = source_project_tokens(dict(source))
+                known: set[str] = set()
+                uncertain = not tokens
+                for token in tokens:
+                    mapped = mappings.get(token)
+                    if mapped and mapped.get("mapping_state") == "confirmed" and mapped.get("project_id"):
+                        known.add(str(mapped["project_id"]))
+                    else:
+                        match = index.resolve_one(token)
+                        if match.is_matched:
+                            known.add(str(identities[match.matched.project_id]["project_id"]))
+                        else:
+                            uncertain = True
+                if uncertain:
+                    mark("source.unknown_project_pending")
+                elif known.intersection(projects):
+                    mark("leaf.missing_or_stale_rows")
+
+        pending = self._fetchall(
+            """with records as (
+              select distinct source_key,record_key,recognized_project_id as project_id
+              from business_flow_projection_leaf_rows where org_id=%s
+                and recognized_project_id=any(%s::text[])
+            ), latest as (
+              select distinct on (record.source_key,record.record_key,
+                case when job.job_type='rebuild_project_resolution' then 'rebuild_split_rows' else job.job_type end)
+                job.status,job.cancel_requested_at,retained.status as retained_status,
+                retained.operation_id=job.operation_id and retained.job_type=job.job_type
+                  and retained.source_key is not distinct from job.source_key
+                  and retained.source_batch_id is not distinct from job.source_batch_id as coalesced
+              from records record join business_compute_jobs job
+                on ((job.request_scope ? 'source_records' and
+                     job.request_scope->'source_records' @> jsonb_build_array(
+                       jsonb_build_object('source_key',record.source_key,'record_key',record.record_key)))
+                    or (not (job.request_scope ? 'source_records') and
+                        (job.project_ids ? record.project_id or job.project_ids='[]'::jsonb)
+                        and (job.source_key='' or job.source_key=record.source_key)))
+              left join business_compute_jobs retained
+                on retained.job_id=job.request_scope->>'_coalesced_into_job_id'
+              where job.job_type in ('fingerprint_source_rows','rebuild_split_rows',
+                                    'rebuild_project_resolution','rebuild_vendor_resolution')
+              order by record.source_key,record.record_key,
+                case when job.job_type='rebuild_project_resolution' then 'rebuild_split_rows' else job.job_type end,
+                job.created_at desc,job.job_id desc
+            ) select count(*) as pending_count from latest
+              where status not in ('succeeded','done')
+                and not (status='cancelled' and cancel_requested_at is null
+                         and coalesce(coalesced,false) and coalesce(retained_status in ('succeeded','done'),false))""",
+            (self._org_id, list(projects)),
+        )
+        pending_count = _int((pending[0] if pending else {}).get("pending_count"))
+        if pending_count:
+            missing["source.project_jobs_pending"] = pending_count
+        return {"complete": not missing, "authority": "project_scoped_source_inputs",
+                "project_ids": list(projects), "active_source_count": len(rows),
+                "missing_requirements": sorted(missing), "missing_counts": missing}
+
     def source_projection_coverage(self) -> dict[str, Any]:
         """Prove every authoritative source snapshot reached the shared job chain."""
 
@@ -820,6 +966,11 @@ class PostgresReadModelProvider:
             "cache_hit": True,
             "entity_revisions": entity_revisions,
             "projection_revision": f"cost_summary:{output_revision}",
+            "project_financial_revisions": {
+                row["project_id"]: _int(row["values"].get("financial_output_revision", output_revision))
+                for row in snapshot["rows"]
+                if not requested_project_ids or row["project_id"] in requested_project_ids
+            },
             "content_hash": str(snapshot["content_hash"]),
             "generated_at": str(snapshot["generated_at"]),
         }
@@ -1397,6 +1548,7 @@ class PostgresReadModelProvider:
         scope_key: str,
         authorized_project_ids: tuple[str, ...],
         expected_output_revision: str = "",
+        explicit_project_scope: bool = False,
     ) -> dict[str, Any]:
         """Count source workflows once and optionally pin them to a FLOW snapshot."""
 
@@ -1414,7 +1566,8 @@ class PostgresReadModelProvider:
             raise ReadModelUnavailable("scope status flow identity is unavailable")
         project_clause = ""
         params: tuple[Any, ...] = (self._org_id,)
-        if clean_scope != "__org__":
+        scoped = clean_scope != "__org__" or explicit_project_scope
+        if scoped:
             project_clause = "and leaf.recognized_project_id=any(%s::text[])"
             params = (self._org_id, list(clean_projects))
         try:
@@ -1463,6 +1616,10 @@ class PostgresReadModelProvider:
             or str(raw_flow_count).strip() != str(flow_count)
         ):
             raise ReadModelUnavailable("scope status flow identity is unavailable")
+        if scoped:
+            output_revision, _ = self._flow_scope_generation(
+                clean_projects, output_revision, "", allow_unpublished=not expected_output_revision,
+            )
         expected_revision = _text(expected_output_revision)
         if expected_revision and str(output_revision) != expected_revision:
             raise ReadModelUnavailable(
@@ -1474,6 +1631,24 @@ class PostgresReadModelProvider:
             "flow_projection_revision": str(output_revision),
             "flow_count": flow_count,
         }
+
+    def _flow_scope_generation(self, project_ids, global_revision, generated_at, *, allow_unpublished=False):
+        """Bind pages to their published projects, including projects now empty."""
+        if not project_ids:
+            return global_revision, generated_at
+        heads = self._fetchall(
+            "select project_id,revision,generated_at from business_project_analysis_heads "
+            "where org_id=%s and project_id=any(%s::text[]) order by project_id",
+            (self._org_id, list(project_ids)),
+        )
+        if ({str(row["project_id"]) for row in heads} != set(project_ids)
+                or any(_int(row["revision"]) <= 0 for row in heads)):
+            if allow_unpublished:
+                # Initial facts preparation has no head yet. Its final binding
+                # replaces this temporary identity before making it visible.
+                return global_revision, generated_at
+            raise ReadModelUnavailable("flow project generation is awaiting publication")
+        return max(_int(row["revision"]) for row in heads), max(_text(row["generated_at"]) for row in heads)
 
     def complete_flow_projection(
         self,
@@ -1603,6 +1778,9 @@ class PostgresReadModelProvider:
         generated_at = _text(output.get("created_at"))
         if not generated_at:
             raise ReadModelUnavailable("flow projection output timestamp is unavailable")
+        output_revision, generated_at = self._flow_scope_generation(
+            clean_project_ids, output_revision, generated_at,
+        )
         # Cursor identity is bound to the projection revision and authority
         # scope.  The durable event cursor is validated independently by the
         # runtime envelope, so including it here would invalidate every cached
@@ -2948,12 +3126,10 @@ class PostgresReadModelProvider:
 
     def require_runtime_project_inputs(self, query):
         """Reuse publication-head and terminal-job guards before certifying a view."""
-        active = self.active_project_ids()
-        selected = tuple(query["project_ids"]) or ((query["scope_key"],) if query["scope_key"] != "__org__" else active)
-        if not set(selected).issubset(active):
-            raise ValueError("runtime scope references an unknown project")
-        for project_id in selected:
-            self.project_runtime_snapshot(project_id=project_id, view_key="cost_code")
+        from .project_runtime_outputs import read_project_generations
+
+        selected = tuple(query["project_ids"]) or ((query["scope_key"],) if query["scope_key"] != "__org__" else self.active_project_ids())
+        return read_project_generations(self._fetchall, org_id=self._org_id, project_ids=selected)
 
     def runtime_query_snapshot(self, *, query_key, query, encoded=False, expected_hash=""):
         from .runtime_query_transfers import (
@@ -2968,7 +3144,8 @@ class PostgresReadModelProvider:
             if not outputs:
                 raise ReadModelUnavailable("flow projection output is unavailable")
             projects = tuple(query["project_ids"]) or ((query["scope_key"],) if query["scope_key"] != "__org__" else ())
-            identity = dict(output_revision=_int(outputs[0]["output_revision"]), scope_hash=_flow_scope_hash(projects))
+            generation, _ = self._flow_scope_generation(projects, _int(outputs[0]["output_revision"]), "")
+            identity = dict(output_revision=generation, scope_hash=_flow_scope_hash(projects))
             flow_query, _offset = _decode_flow_query_cursor(query["cursor"], **identity)
             if flow_query is None:
                 _decode_flow_cursor(query["cursor"], **identity)

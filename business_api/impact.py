@@ -9,6 +9,23 @@ from __future__ import annotations
 
 from .models import ImpactManifest, ImpactRule
 
+
+def mutation_changes_financial_values(body) -> bool:
+    """Only these typed text overrides are proven independent of all amounts."""
+    if body.operation not in {"upsert", "delete", "restore"}:
+        return True
+    if body.entity_type == "cell_state":
+        from .postgres_mutations import _cell_state_identity
+
+        return _cell_state_identity(body)[1] != "remark"
+    note_fields = {"cost_code_override": "unincurred_remark",
+                   "project_cost_override": "override_pending_cost_note"}
+    if body.entity_type not in note_fields:
+        return True
+    field = str(body.payload.get("field_key") or body.field_key or str(body.entity_id).rpartition(":")[2])
+    return field != note_fields[body.entity_type]
+
+
 DEFAULT_RULES: tuple[ImpactRule, ...] = (
     ImpactRule(
         operation="bind",

@@ -545,6 +545,24 @@ async def stage_cost_code_projection_candidates(
     return len(sources)
 
 
+async def _run_inline_projection_chunk(payload):
+    """Keep DB/control tasks responsive and drain owned work before rollback."""
+    task = asyncio.create_task(asyncio.to_thread(_project_automatic_chunk, payload))
+    try:
+        return await asyncio.shield(task)
+    except asyncio.CancelledError:
+        while not task.done():
+            try:
+                await asyncio.shield(task)
+            except asyncio.CancelledError:
+                continue
+            except Exception:
+                break
+        if not task.cancelled():
+            task.exception()
+        raise
+
+
 async def _automatic_projection_batches(
     sources: list[tuple[int, dict[str, Any]]],
     *,
@@ -597,7 +615,7 @@ async def _automatic_projection_batches(
         for offset in range(0, len(sources), PROJECTION_MAX_SHARD_ROWS):
             chunk = sources[offset : offset + PROJECTION_MAX_SHARD_ROWS]
             projected.update(
-                _project_automatic_chunk(
+                await _run_inline_projection_chunk(
                     (
                         chunk,
                         project_rows,
@@ -1358,15 +1376,9 @@ def _unpack_manual_projection_row(
 
 
 def _projection_worker_count(source_count: int) -> int:
-    if source_count < PROJECTION_PARALLEL_THRESHOLD:
-        return 1
-    if multiprocessing.current_process().daemon:
-        return 1
-    configured = _int(
-        os.environ.get("COSTFLOW_PROJECTION_WORKERS"),
-        default=PROJECTION_WORKER_LIMIT,
-    )
-    return max(1, min(configured, PROJECTION_WORKER_LIMIT, _effective_cpu_count()))
+    # Project jobs already share a two-task CPU budget. Never multiply that
+    # budget by creating four additional recognition processes per project.
+    return 1
 
 
 def _effective_cpu_count() -> int:

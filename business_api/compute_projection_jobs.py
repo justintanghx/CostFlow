@@ -139,6 +139,23 @@ def _coalesced_dependency_sql(*, require_success: bool) -> str:
     )"""
 
 
+def _compute_worker_concurrency() -> int:
+    """The 4 GB deployment has one shared budget, independent of user count."""
+    return max(1, min(2, int(os.environ.get("BUSINESS_COMPUTE_CONCURRENCY", "2"))))
+
+
+def _compute_job_scopes_overlap_sql(left: str, right: str) -> str:
+    """An unknown/global scope conflicts with every project; records may move."""
+    return f"""(
+      {left}.project_ids='[]'::jsonb or {right}.project_ids='[]'::jsonb
+      or exists(select 1 from jsonb_array_elements_text({left}.project_ids) project
+                where {right}.project_ids ? project)
+      or exists(select 1
+                from jsonb_array_elements(coalesce({left}.request_scope->'source_records','[]'::jsonb)) record
+                where coalesce({right}.request_scope->'source_records','[]'::jsonb) @> jsonb_build_array(record))
+    )"""
+
+
 def _projection_change_event_scopes(job: Mapping[str, Any]) -> tuple[str, ...]:
     cache_scopes = {
         str(scope or "").strip()
@@ -804,6 +821,15 @@ async def claim_compute_job(
     bypass_terminal_gate: bool = False,
 ) -> dict[str, Any] | None:
     """Claim the next queued job of any type so unsupported work fails visibly."""
+    # Claims commit before domain execution. A separate statement is required:
+    # the candidate query must see the previous claimant's committed leases,
+    # rather than a snapshot taken before a mutex embedded in that query.
+    await cur.execute(
+        "select pg_try_advisory_xact_lock(hashtextextended('costflow:compute-job-claim',0)) as acquired"
+    )
+    claim_lock = await cur.fetchone()
+    if not claim_lock or not claim_lock.get("acquired"):
+        return None
     lease_token = uuid.uuid4().hex
     clean_target = str(target_job_id or "").strip()
     terminal_gate = (
@@ -826,6 +852,36 @@ async def claim_compute_job(
           where {terminal_gate}
             and candidate_job.attempts < candidate_job.max_attempts
             and candidate_job.cancel_requested_at is null
+            and (select count(*) from business_compute_jobs occupied
+                 where occupied.job_id<>candidate_job.job_id
+                   and occupied.status in ('leased','running')
+                   and (occupied.lease_expires_at is null or occupied.lease_expires_at>=now()))
+                < {_compute_worker_concurrency()}
+            and not exists (
+              select 1 from business_compute_jobs active_job
+              where active_job.job_id<>candidate_job.job_id
+                and active_job.status in ('leased','running')
+                and (active_job.lease_expires_at is null or active_job.lease_expires_at>=now())
+                and {_compute_job_scopes_overlap_sql("active_job", "candidate_job")}
+            )
+            and not exists (
+              select 1 from business_compute_jobs global_job
+              where global_job.project_ids='[]'::jsonb
+                and global_job.job_type<>'publish_runtime_transfer'
+                and global_job.status in ('queued','failed')
+                and global_job.attempts<global_job.max_attempts
+                and global_job.cancel_requested_at is null and global_job.not_before<=now()
+                and (global_job.not_before,global_job.created_at,global_job.job_id)
+                    < (candidate_job.not_before,candidate_job.created_at,candidate_job.job_id)
+                and not exists (
+                  select 1 from business_compute_jobs dependency
+                  where dependency.operation_id=global_job.operation_id
+                    and {_compute_job_dependency_order_sql("dependency.job_type")}
+                        < {_compute_job_dependency_order_sql("global_job.job_type")}
+                    and dependency.status not in ('succeeded','done')
+                    and not {_coalesced_dependency_sql(require_success=True)}
+                )
+            )
             and (candidate_job.job_type<>'publish_runtime_transfer' or not exists (
               select 1 from business_compute_jobs inputs
               where inputs.job_type in ('fingerprint_source_rows','rebuild_split_rows','rebuild_project_resolution',
@@ -1200,7 +1256,9 @@ async def complete_compute_job(
     await cur.execute(
         f"""
         update business_compute_jobs
-        set status='succeeded',output_revision=%s,
+        set status='succeeded',output_revision=%s,project_ids=%s::jsonb,
+            request_scope=case when %s::boolean is null then request_scope else
+              jsonb_set(request_scope,'{{dependency_global}}',to_jsonb(%s::boolean),true) end,
             output_detail={output_detail_sql},
             finished_at=now(),lease_owner=null,lease_token=null,
             lease_expires_at=null,heartbeat_at=now(),last_error=null,
@@ -1209,7 +1267,13 @@ async def complete_compute_job(
         where job_id=%s and status='running' and lease_token=%s
           and cancel_requested_at is null
         """,
-        (result.output_revision, *output_params, job_id, lease_token),
+        (
+            result.output_revision,
+            json.dumps(_json_list_value(job.get("project_ids")), separators=(",", ":")),
+            getattr(getattr(job.get("_dependency_guard"), "scope", None), "global_write", None),
+            getattr(getattr(job.get("_dependency_guard"), "scope", None), "global_write", None),
+            *output_params, job_id, lease_token,
+        ),
     )
     if cur.rowcount != 1:
         raise RuntimeError("compute job lease was lost before completion")
@@ -1323,6 +1387,10 @@ async def run_compute_projection_jobs(
                     )
                 )
             async with connection.cursor() as cur:
+                if job_type != RUNTIME_TRANSFER_JOB:
+                    from .dependency_scopes import lock_projection_scope
+
+                    await lock_projection_scope(cur, job)
                 await lock_running_flow_job(cur, job)
                 handler = active_handlers.get(job_type)
                 if handler is None:
@@ -1363,6 +1431,10 @@ async def run_compute_projection_jobs(
                     stop_requested=cancel_monitor_stop,
                 )
                 await checkpoint_job(job, stage="validating_output", current=3, total=4)
+                if job_type != RUNTIME_TRANSFER_JOB:
+                    from .dependency_scopes import validate_projection_scope
+
+                    await validate_projection_scope(cur, job["_dependency_guard"])
                 await complete_compute_job(cur, job, result)
             await connection.commit()
             items.append(
@@ -1558,9 +1630,8 @@ async def run_compute_projection_worker(
             flush=True,
         )
 
-    try:
-        bootstrap_jobs = await queue_required_bootstrap()
-        publish_bootstrap(bootstrap_jobs)
+    async def drain_lane(index: int) -> None:
+        lane_worker_id = f"{clean_worker_id}:{index + 1}"
         bootstrap_checked_since_work = True
         next_bootstrap_check = time.monotonic() + 5.0
         while not stopping.is_set():
@@ -1569,7 +1640,7 @@ async def run_compute_projection_worker(
                 result = await run_compute_projection_jobs(
                     conn,
                     max_jobs=max_jobs,
-                    worker_id=clean_worker_id,
+                    worker_id=lane_worker_id,
                     lease_seconds=lease_seconds,
                     retry_delay_seconds=retry_delay_seconds,
                     control=control,
@@ -1580,7 +1651,7 @@ async def run_compute_projection_worker(
                     json.dumps(
                         {
                             "event": "compute_jobs_drained",
-                            "worker_id": clean_worker_id,
+                            "worker_id": lane_worker_id,
                             "attempted": result.attempted,
                             "completed": result.completed,
                             "failed": result.failed,
@@ -1607,7 +1678,21 @@ async def run_compute_projection_worker(
                 )
             except TimeoutError:
                 pass
+
+    tasks: list[asyncio.Task[None]] = []
+    try:
+        publish_bootstrap(await queue_required_bootstrap())
+        # Each execution needs a spare pooled connection for cancellation and
+        # heartbeats; a configured pool of two therefore runs one lane.
+        lane_count = min(_compute_worker_concurrency(), pool_max // 2)
+        tasks = [asyncio.create_task(drain_lane(index)) for index in range(lane_count)]
+        await asyncio.gather(*tasks)
     finally:
+        stopping.set()
+        for task in tasks:
+            if not task.done():
+                task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
         await pool.close()
 
 

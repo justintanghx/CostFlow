@@ -1,6 +1,5 @@
-"""Stored payment rows scale with sourced periods; the visible matrix stays complete."""
+"""Payment facts are stored once; local periods preserve the complete visible matrix."""
 
-import asyncio
 import json
 import time
 import uuid
@@ -14,14 +13,18 @@ from business_api.analysis_projections import (
     _load_payment_rows,
     _load_payment_source_rows,
 )
+from business_api.authority_jobs import fingerprint_source_rows
 from business_api.postgres_repository import PostgresBusinessRepository
 from business_api.project_analysis_outputs import PAYMENT_VARIANTS, rebuild_project_analysis
 from business_api.runtime_snapshots import normalize_runtime_snapshot
+from business_api.vendor_supplier_jobs import VENDOR_RECOGNITION_SCHEMA_VERSION
 from costflow.app.controllers.cloud_authority import CloudAuthorityMixin
+from costflow.services.project_fact_views import build_project_view_native
+from costflow.services.project_facts import project_facts_content_hash
 from costflow.views.payment_widget import PaymentViewWidget
 from tests.test_business_api_postgres_roundtrip import _run_async
 from tests.test_business_api_postgres_roundtrip import postgres_dsn as _postgres_dsn
-from tests.test_project_analysis_outputs_postgres import _read, _seed
+from tests.test_project_analysis_outputs_postgres import _seed
 
 postgres_dsn = _postgres_dsn
 
@@ -107,7 +110,7 @@ def test_publication_stores_only_sourced_periods_and_keeps_zero_matrix_exports(p
     async def measured_reader(cursor, build):
         def measured_build(fetchall):
             def counted(query, params):
-                if "from canonical_flow_cost_facts fact" in query and "as budget_amount" in query:
+                if "from canonical_flow_cost_facts fact" in query and "fact.request_no,fact.flow_type,fact.flow_status as status" in query:
                     queries.append(query)
                 return fetchall(query, params)
             return build(counted)
@@ -137,22 +140,41 @@ def test_publication_stores_only_sourced_periods_and_keeps_zero_matrix_exports(p
                                        "recognized_cost_code_state,cost_code,split_amount,output_revision) values"
                                        "('local','ramp',%s,%s,%s,0,0,true,'project-1','confirmed',%s,'confirmed',%s,%s,1)",
                                        (key, 980 + index, key, code, code, amount))
+                    await conn.execute("insert into business_vendor_resolution_rows(org_id,source_key,record_key,record_id,"
+                                       "raw_payee,recognized_vendor_name,recognized_vendor_state,effective_match_key,"
+                                       "recognition_schema_version,output_revision,flow_output_revision) values"
+                                       "('local','ramp',%s,%s,'','','unmatched','',%s,1,1)",
+                                       (key, 980 + index, VENDOR_RECOGNITION_SCHEMA_VERSION))
                 await conn.execute("update business_flow_projection_outputs set detail_rows=5,leaf_rows=6")
+                async with conn.cursor() as cur:
+                    await fingerprint_source_rows(cur, {"job_id": uuid.uuid4().hex, "source_key": "ramp"})
             started = time.perf_counter()
             async with repository._pool.connection() as conn:
                 async with conn.cursor() as cur:
                     await rebuild_project_analysis(cur, {"job_id": uuid.uuid4().hex, "project_ids": ["project-1"]})
-                    await cur.execute("select variant,count(*) as count from business_project_analysis_rows "
-                                      "where view_key='payment' group by variant")
-                    counts = {row["variant"]: row["count"] for row in await cur.fetchall()}
-            print(f"payment publication local elapsed={time.perf_counter() - started:.3f}s rows={counts}")
+                    await cur.execute("select snapshot.payload,snapshot.content_hash,snapshot.view_key "
+                                      "from business_project_runtime_snapshots snapshot where project_id='project-1'")
+                    stored = await cur.fetchall()
+                    assert len(stored) == 1 and stored[0]["view_key"] == "project_facts"
+                    facts, digest = stored[0]["payload"], stored[0]["content_hash"]
+                    assert digest == project_facts_content_hash(facts)
+                    assert len(facts["payment_facts"]["events"]) == 6
+                    assert sum(event[3] for event in facts["payment_facts"]["events"]) == 85
+                    await cur.execute("select count(*) as count from business_project_analysis_rows where view_key='payment'")
+                    assert (await cur.fetchone())["count"] == 0
+            result = build_project_view_native(facts, "payment", expected_hash=digest,
+                                              expected_org_id="local", expected_project_id="project-1")
+            timelines = result["widget_payload"]["timelines_by_granularity"]
+            assert all(timeline["project_id"] == "project-1" for timeline in timelines.values())
+            counts = {variant: sum(len(values) for values in timelines[variant]["by_code"].values())
+                      for variant in PAYMENT_VARIANTS}
+            print(f"payment publication local elapsed={time.perf_counter() - started:.3f}s stored_events=6 local_periods={counts}")
             # Each variant has 3 sourced periods for code0010, an actual zero,
             # and a payment/refund pair whose same-period sum is zero.
             assert counts == dict.fromkeys(PAYMENT_VARIANTS, 5)
-            assert len(queries) == 1, "four period variants must reuse one transaction source read"
-            result = await asyncio.to_thread(_read, postgres_dsn, view_key="payment", limit=1000)
-            zero_rows = {row["values"]["cost_code_key"]: row["values"]["payment_amount"]
-                         for row in result["rows"] if row["values"]["cost_code_key"] != "01-01-0010"}
+            assert len(queries) == 1, "four local period variants must reuse one authoritative event read"
+            zero_rows = {code: sum(values.values()) for code, values in timelines["month"]["by_code"].items()
+                         if code != "01-01-0010"}
             assert zero_rows == {"01-01-0020": 0, "01-01-0030": 0}
             async with repository._pool.connection() as conn:
                 async with conn.cursor() as cur:

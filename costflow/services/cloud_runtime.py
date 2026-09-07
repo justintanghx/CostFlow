@@ -57,7 +57,8 @@ CLOUD_UI_VIEW_KEYS = frozenset(
         "off_process_cost",
     }
 )
-CLOUD_INTERNAL_SNAPSHOT_KEYS = frozenset({"ai_cost_analysis"})
+CLOUD_INTERNAL_SNAPSHOT_KEYS = frozenset({"ai_cost_analysis", "project_facts"})
+PROJECT_FACT_VIEW_KEYS = frozenset({"cost_code", "fee_category", "supplier", "cost_summary_detail", "payment"})
 CLOUD_AUTHORITY_SNAPSHOT_KEYS = CLOUD_UI_VIEW_KEYS | CLOUD_INTERNAL_SNAPSHOT_KEYS
 COMPOSITE_WIDGET_VIEW_KEYS = frozenset({"payment", "project_budget", "metrics", "cost_report"})
 CLOUD_JOB_STATUSES = frozenset(
@@ -174,12 +175,14 @@ class SnapshotManifest:
     state: str = "incomplete"
     presentation_contract_version: str = ""
     missing_requirements: tuple[str, ...] = ()
+    preferences: dict[str, Any] = field(default_factory=dict, compare=False, repr=False)
 
 
 @dataclass(frozen=True)
 class SnapshotEnvelope:
     manifest: SnapshotManifest
     payload: Any
+    source_manifest: SnapshotManifest | None = None
 
 
 @dataclass(frozen=True)
@@ -236,6 +239,7 @@ class JobStatus:
     progress_stage: str = "queued"
     progress_updated_at: str = ""
     cancel_requested_at: str = ""
+    invalidation: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True)
@@ -1295,6 +1299,10 @@ class HttpCloudRuntime:
         self._known_hashes: dict[str, str] = {}
         self._authority_lock = threading.RLock()
         self._authority_epoch = 0
+        self._global_authority_epoch = 0
+        self._project_authority_epochs: dict[tuple[str, str, str], int] = {}
+        self._project_change_epochs: dict[str, int] = {}
+        self._project_fact_load_locks: dict[tuple[str, str, str], threading.RLock] = {}
         self._scope_validation_versions: dict[str, int] = {}
         self._memory_snapshots: dict[str, SnapshotEnvelope] = {}
         self._memory_snapshot_pages: dict[
@@ -1312,35 +1320,66 @@ class HttpCloudRuntime:
             close()
 
     def _mark_scope_invalidated(self, scope: CloudScope) -> int:
-        """Invalidate every dependent view before the next publication."""
-
-        del scope
+        """Revalidate a known scope without expiring unrelated project views."""
         with self._authority_lock:
             self._authority_epoch += 1
+            if scope.project_id == "__org__":
+                self._global_authority_epoch = self._authority_epoch
+            else:
+                self._project_authority_epochs[(scope.account_id, scope.org_id, scope.project_id)] = self._authority_epoch
             return self._authority_epoch
 
     def _mark_all_scopes_invalidated(self) -> int:
         with self._authority_lock:
             self._authority_epoch += 1
+            self._global_authority_epoch = self._authority_epoch
+            return self._authority_epoch
+
+    def _scope_epoch(self, scope: CloudScope) -> int:
+        if scope.project_id == "__org__":
+            return self._authority_epoch
+        return max(self._global_authority_epoch,
+                   self._project_change_epochs.get(scope.project_id, 0),
+                   self._project_authority_epochs.get(
+                       (scope.account_id, scope.org_id, scope.project_id), 0))
+
+    def _invalidate_authoritative_dependencies(self, payload: Any) -> int:
+        """Use only the server's complete edit footprint, never the active view.
+
+        Older servers, shared master edits and unknown jobs retain the safe
+        global fallback. A cross-project move includes both old and new IDs.
+        """
+        descriptor = payload.get("invalidation") if isinstance(payload, dict) else None
+        if not isinstance(descriptor, dict) or descriptor.get("global") is not False:
+            return self._mark_all_scopes_invalidated()
+        projects = descriptor.get("project_ids")
+        if (not isinstance(projects, list) or not projects
+                or any(not isinstance(p, str) or not p.strip() or p != p.strip()
+                       or p == "__org__" for p in projects)):
+            return self._mark_all_scopes_invalidated()
+        with self._authority_lock:
+            self._authority_epoch += 1
+            for project in projects:
+                self._project_change_epochs[project] = self._authority_epoch
             return self._authority_epoch
 
     def _scope_versions(self, scope: CloudScope) -> tuple[int, int]:
         key = _scope_key(scope)
         with self._authority_lock:
             return (
-                self._authority_epoch,
+                self._scope_epoch(scope),
                 self._scope_validation_versions.get(key, 0),
             )
 
     def _mark_scope_validated(self, scope: CloudScope, invalidation_version: int) -> None:
         key = _scope_key(scope)
         with self._authority_lock:
-            if self._authority_epoch == int(invalidation_version):
+            if self._scope_epoch(scope) == int(invalidation_version):
                 self._scope_validation_versions[key] = int(invalidation_version)
 
-    def _require_authority_epoch(self, expected: int) -> None:
+    def _require_authority_epoch(self, expected: int, scope: CloudScope) -> None:
         with self._authority_lock:
-            if self._authority_epoch != int(expected):
+            if self._scope_epoch(scope) != int(expected):
                 raise SnapshotVerificationError(
                     "cloud authority changed while the snapshot was loading"
                 )
@@ -1380,6 +1419,10 @@ class HttpCloudRuntime:
         self._memory_snapshots.pop(scope_key, None)
         self._known_hashes.pop(scope_key, None)
         self._cache.clear_scope(scope)
+        if self._uses_project_facts(scope):
+            facts_scope = self._project_facts_scope(scope)
+            self._memory_snapshots.pop(_scope_key(facts_scope), None)
+            self._cache.clear_scope(facts_scope)
 
     def revalidate_authoritative_snapshot(self, scope: CloudScope) -> SnapshotEnvelope:
         """Check the online manifest while retaining matching verified payload bytes.
@@ -1396,6 +1439,16 @@ class HttpCloudRuntime:
         return self.load_authoritative_snapshot(scope)
 
     def load_authoritative_snapshot(self, scope: CloudScope) -> SnapshotEnvelope:
+        if self._uses_project_facts(scope):
+            # Independent windows can request different views concurrently. Share
+            # one project fetch; never hold the authority lock across network I/O,
+            # so incoming changes can still invalidate an in-flight generation.
+            with self._authority_lock:
+                lock = self._project_fact_load_locks.setdefault(
+                    (scope.account_id, scope.org_id, scope.project_id), threading.RLock())
+            with lock:
+                facts = self.load_authoritative_snapshot(self._project_facts_scope(scope))
+                return self._materialize_project_facts(scope, facts, remember=True)
         ready = self.ensure_session_ready()
         _validate_requested_scope(
             scope,
@@ -1461,10 +1514,21 @@ class HttpCloudRuntime:
                 expected_scope=scope,
                 authorized_project_ids=self._authorized_project_ids,
             )
-            self._require_authority_epoch(invalidation_version)
+            self._require_authority_epoch(invalidation_version, scope)
             self._known_hashes[scope_key] = manifest.content_hash
             return candidate
-        cached = self._cache.load(manifest)
+        cached = None if scope.view_key == "project_facts" else self._cache.load(manifest)
+        if scope.view_key == "project_facts":
+            current = self._memory_snapshots.get(scope_key) or self._cache.load_current(scope)
+            if (current is not None and current.manifest.revision == manifest.revision
+                    and current.manifest.content_hash == manifest.content_hash):
+                # Only a small manifest/preferences overlay changed. Its new
+                # sequence does not require redownloading identical facts.
+                payload = dict(current.payload)
+                if manifest.preferences:
+                    payload["preferences"] = dict(manifest.preferences)
+                cached = SnapshotEnvelope(manifest=manifest, payload=payload)
+                _verify_snapshot(cached, expected=manifest)
         if scope.view_key == "flow":
             cached_page = self._cache.load_page(
                 scope,
@@ -1483,7 +1547,7 @@ class HttpCloudRuntime:
             cached = cached or self._cache.load_flow_delta_page(manifest)
         if cached is not None:
             cached = _bind_authoritative_footer(cached, manifest)
-            if cached.payload.get("complete") is not True:
+            if scope.view_key != "project_facts" and cached.payload.get("complete") is not True:
                 self._cache.clear_scope(scope)
                 raise SnapshotVerificationError("cloud UI snapshot is incomplete")
             if scope.view_key == "flow":
@@ -1499,12 +1563,15 @@ class HttpCloudRuntime:
                     authorized_project_ids=self._authorized_project_ids,
                 )
             except SnapshotVerificationError:
-                self._cache.clear_scope(scope)
+                if scope.view_key != "project_facts":
+                    self._cache.clear_scope(scope)
                 raise
-            self._require_authority_epoch(invalidation_version)
+            self._require_authority_epoch(invalidation_version, scope)
             self._memory_snapshots[_scope_key(scope)] = cached
             self._known_hashes[_scope_key(scope)] = manifest.content_hash
             self._mark_scope_validated(scope, invalidation_version)
+            if scope.view_key == "project_facts":
+                self._cache._activate_verified_envelope(cached)
             return cached
         downloaded = self._adapter.fetch_snapshot(manifest)
         try:
@@ -1529,7 +1596,7 @@ class HttpCloudRuntime:
             expected_scope=scope,
             authorized_project_ids=self._authorized_project_ids,
         )
-        self._require_authority_epoch(invalidation_version)
+        self._require_authority_epoch(invalidation_version, scope)
         if downloaded.manifest.state not in {"ready", "verified_empty"}:
             self._cache.clear_scope(scope)
             self._memory_snapshots[_scope_key(scope)] = downloaded
@@ -1546,12 +1613,65 @@ class HttpCloudRuntime:
         self._mark_scope_validated(scope, invalidation_version)
         return activated
 
+    def _uses_project_facts(self, scope: CloudScope) -> bool:
+        return (scope.view_key in PROJECT_FACT_VIEW_KEYS and scope.project_id != "__org__"
+                and bool(getattr(self._adapter, "supports_project_facts", False)))
+
+    @staticmethod
+    def _project_facts_scope(scope: CloudScope) -> CloudScope:
+        if scope.project_ids and scope.project_ids != (scope.project_id,):
+            raise SnapshotVerificationError("single-project facts selection does not match its authority scope")
+        return replace(scope, view_key="project_facts", project_ids=())
+
+    def _materialize_project_facts(self, scope: CloudScope, facts: SnapshotEnvelope, *, remember: bool) -> SnapshotEnvelope:
+        from .project_fact_snapshot import materialize_project_view
+        from .project_facts import ReadModelUnavailable
+
+        version, validated = self._scope_versions(facts.manifest.scope)
+        if remember and version != validated:
+            raise SnapshotVerificationError("cloud authority changed before the project view was assembled")
+        try:
+            payload = materialize_project_view(facts.payload, scope.view_key,
+                expected_hash=facts.manifest.content_hash, expected_org_id=scope.org_id,
+                expected_project_id=scope.project_id)
+        except (ReadModelUnavailable, TypeError, ValueError, KeyError) as exc:
+            raise SnapshotVerificationError("project facts cannot produce a complete view: " + str(exc)) from exc
+        manifest = SnapshotManifest(
+            scope=scope, revision=facts.manifest.revision, content_hash=canonical_snapshot_content_hash(payload),
+            event_sequence=facts.manifest.event_sequence, total_count=int(payload["total_count"]),
+            state=str(payload["state"]), presentation_contract_version=str(payload["presentation_contract_version"]),
+            missing_requirements=tuple(payload["missing_requirements"]),
+        )
+        result = SnapshotEnvelope(manifest=manifest, payload=payload, source_manifest=facts.manifest)
+        _validate_authoritative_snapshot_payload(result, expected_scope=scope,
+                                                authorized_project_ids=self._authorized_project_ids)
+        self._require_authority_epoch(version, scope)
+        if remember:
+            # Only the fact generation is persisted. Limit derived in-memory
+            # results; opened windows retain their own already-painted models.
+            key = _scope_key(scope)
+            self._memory_snapshots.pop(key, None)
+            self._memory_snapshots[key] = result
+            derived = [key for key, item in self._memory_snapshots.items() if item.source_manifest is not None]
+            for discarded in derived[:-4]:
+                self._memory_snapshots.pop(discarded, None)
+            self._known_hashes[key] = manifest.content_hash
+            self._mark_scope_validated(scope, version)
+        return result
+
     def peek_verified_snapshot(self, scope: CloudScope) -> SnapshotEnvelope | None:
         """Read an already verified complete scope locally, without transport I/O.
 
         A draft may use this as a version-bound comparison baseline. Missing or
         invalidated authority returns None and never implies global absence.
         """
+        if self._uses_project_facts(scope):
+            facts_scope = self._project_facts_scope(scope)
+            invalidation, validated = self._scope_versions(facts_scope)
+            facts = self._memory_snapshots.get(_scope_key(facts_scope))
+            if facts is None or invalidation != validated:
+                return None
+            return self._materialize_project_facts(scope, facts, remember=False)
         invalidation, validated = self._scope_versions(scope)
         if invalidation != validated:
             return None
@@ -1571,7 +1691,7 @@ class HttpCloudRuntime:
         _validate_authoritative_snapshot_payload(
             complete, expected_scope=scope, authorized_project_ids=self._authorized_project_ids,
         )
-        self._require_authority_epoch(invalidation)
+        self._require_authority_epoch(invalidation, scope)
         return complete
 
     def load_last_known_snapshot(self, scope: CloudScope) -> SnapshotEnvelope | None:
@@ -1580,6 +1700,9 @@ class HttpCloudRuntime:
         The current authenticated session and requested scope are still required.
         This never fills the writable runtime cache or validates its authority epoch.
         """
+        if self._uses_project_facts(scope):
+            facts = self.load_last_known_snapshot(self._project_facts_scope(scope))
+            return None if facts is None else self._materialize_project_facts(scope, facts, remember=False)
         ready = self.ensure_session_ready()
         _validate_requested_scope(
             scope, ready_user_id=ready.user_id,
@@ -1970,7 +2093,7 @@ class HttpCloudRuntime:
         )
         cached = self._memory_snapshot_pages.get(cache_key)
         if cached is not None:
-            self._require_authority_epoch(invalidation_version)
+            self._require_authority_epoch(invalidation_version, scope)
             return cached
         cached = self._cache.load_page(
             scope,
@@ -1980,7 +2103,7 @@ class HttpCloudRuntime:
             event_sequence=clean_event_sequence,
         )
         if cached is not None:
-            self._require_authority_epoch(invalidation_version)
+            self._require_authority_epoch(invalidation_version, scope)
             self._memory_snapshot_pages[cache_key] = cached
             return cached
         fetch_page = getattr(self._adapter, "fetch_authoritative_page", None)
@@ -2020,7 +2143,7 @@ class HttpCloudRuntime:
             or clean_logical_hash not in page_logical_hashes
         ):
             raise SnapshotVerificationError("snapshot page logical identity mismatch")
-        self._require_authority_epoch(invalidation_version)
+        self._require_authority_epoch(invalidation_version, scope)
         activated = self._cache.activate_page(downloaded)
         self._memory_snapshot_pages[cache_key] = activated
         return activated
@@ -2033,7 +2156,7 @@ class HttpCloudRuntime:
         if self.ensure_session_ready().user_id != ready.user_id:
             raise CloudRuntimeAuthError("account changed while submitting the edit", code="account_changed")
         _validate_mutation_result(result)
-        self._mark_all_scopes_invalidated()
+        self._invalidate_authoritative_dependencies(result.payload)
         return result
 
     def get_edit_history(self, *, expected_user_id: str = "") -> dict[str, Any]:
@@ -2060,7 +2183,8 @@ class HttpCloudRuntime:
             raise SnapshotVerificationError("atomic edit response omitted a result")
         for result in results:
             _validate_mutation_result(result)
-        self._mark_all_scopes_invalidated()
+        for result in results:
+            self._invalidate_authoritative_dependencies(result.payload)
         return results
 
     def move_edit_history(self, request: dict[str, Any], *, expected_user_id: str = "") -> dict[str, Any]:
@@ -2109,7 +2233,7 @@ class HttpCloudRuntime:
         status = self._adapter.observe_job(clean_job_id)
         _validate_job_status(status, expected_job_id=clean_job_id)
         if status.status in {"succeeded", "failed", "cancelled"}:
-            self._mark_all_scopes_invalidated()
+            self._invalidate_authoritative_dependencies({"invalidation": status.invalidation})
         return status
 
     def cancel_job(self, job_id: str) -> JobStatus:
@@ -2119,7 +2243,7 @@ class HttpCloudRuntime:
             raise ValueError("job_id is required")
         status = self._adapter.cancel_job(clean_job_id)
         _validate_job_status(status, expected_job_id=clean_job_id)
-        self._mark_all_scopes_invalidated()
+        self._invalidate_authoritative_dependencies({"invalidation": status.invalidation})
         return status
 
     def subscribe_scope_changes(
@@ -2182,7 +2306,7 @@ class HttpCloudRuntime:
                         # Metadata notifications are not business-view hashes. A
                         # missing sequence still requires normal reconciliation.
                         if gap:
-                            self._mark_scope_invalidated(scope)
+                            self._mark_all_scopes_invalidated()
                             snapshot = self.load_authoritative_snapshot(scope)
                             last_sequence = snapshot.manifest.event_sequence
                             yield ChangeEvent(
@@ -2205,7 +2329,7 @@ class HttpCloudRuntime:
                         and event.previous_content_hash != known_hash
                     )
                     if gap or hash_mismatch:
-                        self._mark_scope_invalidated(scope)
+                        self._mark_all_scopes_invalidated()
                         snapshot = self.load_authoritative_snapshot(scope)
                         last_sequence = snapshot.manifest.event_sequence
                         yield ChangeEvent(
@@ -2220,7 +2344,8 @@ class HttpCloudRuntime:
                         )
                         continue
                     last_sequence = event.sequence
-                    invalidation_version = self._mark_scope_invalidated(scope)
+                    self._invalidate_authoritative_dependencies(event.payload)
+                    invalidation_version, _ = self._scope_versions(scope)
                     incremental = self._try_apply_complete_flow_event(
                         scope,
                         event,
@@ -2264,7 +2389,7 @@ class HttpCloudRuntime:
                 if admission_event is not None:
                     admission_event.clear()
                 known_hash = self._known_hashes.get(_scope_key(scope), "")
-                self._mark_scope_invalidated(scope)
+                self._mark_all_scopes_invalidated()
                 snapshot = self.load_authoritative_snapshot(scope)
                 last_sequence = snapshot.manifest.event_sequence
                 reconnect_attempts = 0
@@ -2290,7 +2415,7 @@ class HttpCloudRuntime:
                 if not disconnection_announced:
                     known_hash = self._known_hashes.get(_scope_key(scope), "")
                     disconnection_announced = True
-                    self._mark_scope_invalidated(scope)
+                    self._mark_all_scopes_invalidated()
                     yield ChangeEvent(
                         sequence=last_sequence,
                         scope=scope,
@@ -2314,6 +2439,8 @@ class HttpCloudRuntime:
 
 class HttpxCloudRuntimeAdapter:
     """Persistent HTTP/SSE adapter for the production Business API."""
+
+    supports_project_facts = True
 
     def __init__(
         self,
@@ -3333,6 +3460,30 @@ def _verify_snapshot(envelope: SnapshotEnvelope, *, expected: SnapshotManifest) 
         raise SnapshotVerificationError("downloaded snapshot content hash mismatch")
 
 
+def _validate_project_view_source(envelope: SnapshotEnvelope) -> None:
+    """Bind a locally assembled view to its separately verified server facts."""
+    source = getattr(envelope, "source_manifest", None)
+    payload = envelope.payload if isinstance(envelope.payload, dict) else {}
+    authority = payload.get("source_authority")
+    if source is None and authority is None:
+        return
+    from .project_facts import ASSEMBLER_VERSION, SCHEMA_VERSION
+
+    if source is None or not isinstance(authority, dict):
+        raise SnapshotVerificationError("local view source manifest is missing")
+    scope = envelope.manifest.scope
+    expected = {
+        "schema_version": SCHEMA_VERSION, "content_hash": source.content_hash,
+        "org_id": scope.org_id, "project_id": scope.project_id,
+        "revision": source.revision, "assembler_version": ASSEMBLER_VERSION,
+    }
+    if (source.scope.view_key != "project_facts" or source.scope.account_id != scope.account_id
+            or source.scope.org_id != scope.org_id or source.scope.project_id != scope.project_id
+            or source.revision != envelope.manifest.revision or source.event_sequence != envelope.manifest.event_sequence
+            or authority != expected):
+        raise SnapshotVerificationError("local view source authority does not match its manifest")
+
+
 def _validate_requested_scope(
     scope: CloudScope,
     *,
@@ -3396,6 +3547,28 @@ def _validate_authoritative_snapshot_payload(
     payload = envelope.payload
     if not isinstance(payload, dict):
         raise SnapshotVerificationError("cloud UI snapshot payload is malformed")
+    if view_key == "project_facts":
+        from .project_facts import ReadModelUnavailable, unpack_project_facts
+
+        if expected_scope.project_id == "__org__":
+            raise SnapshotVerificationError("project facts require one authorized project")
+        try:
+            unpack_project_facts(payload, expected_hash=envelope.manifest.content_hash,
+                                 expected_org_id=expected_scope.org_id, expected_project_id=expected_scope.project_id)
+        except (ReadModelUnavailable, TypeError, ValueError, KeyError) as exc:
+            raise SnapshotVerificationError("project facts verification failed: " + str(exc)) from exc
+        if str(payload.get("revision")) != envelope.manifest.revision or envelope.manifest.state not in {"ready", "verified_empty"}:
+            raise SnapshotVerificationError("project facts manifest generation is invalid")
+        preferences = payload.get("preferences") or {}
+        if not isinstance(preferences, dict):
+            raise SnapshotVerificationError("project facts preferences are malformed")
+        for key, pref in preferences.items():
+            if (key not in PROJECT_FACT_VIEW_KEYS or not isinstance(pref, dict) or pref.get("view_key") != key
+                    or not isinstance(pref.get("preferences"), dict)
+                    or pref.get("content_hash") != canonical_preferences_hash(pref)):
+                raise SnapshotVerificationError("project facts preferences failed independent verification")
+        return
+    _validate_project_view_source(envelope)
     if payload.get("schema_version") != CLOUD_UI_SNAPSHOT_SCHEMA:
         raise SnapshotVerificationError("cloud UI snapshot schema is unsupported")
     if str(payload.get("view_key") or "") != view_key:
@@ -3764,6 +3937,7 @@ def _manifest_from_payload(scope: CloudScope, payload: Mapping[str, Any]) -> Sna
         logical_hash=str(payload.get("logical_hash") or ""),
         next_cursor=str(payload.get("next_cursor") or ""),
         authoritative_footer=dict(payload.get("authoritative_footer") or {}),
+        preferences=dict(payload.get("preferences") or {}),
     )
 
 
@@ -3797,6 +3971,7 @@ def _job_from_payload(
         progress_stage=str(payload.get("progress_stage") or raw_status),
         progress_updated_at=str(payload.get("progress_updated_at") or ""),
         cancel_requested_at=str(payload.get("cancel_requested_at") or ""),
+        invalidation=dict(payload["invalidation"]) if isinstance(payload.get("invalidation"), dict) else None,
     )
     _validate_job_status(status, expected_job_id=expected_job_id)
     return status

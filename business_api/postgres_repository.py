@@ -722,6 +722,7 @@ async def _append_change_event(
     from psycopg.types.json import Jsonb
 
     event_id = uuid.uuid4().hex
+    invalidation = dict(authoritative.get("invalidation") or {})
     if body.entity_type == "financial_ledger":
         # SSE carries a revision signal, never imported bank/payment details.
         authoritative = {key: authoritative.get(key) for key in
@@ -737,6 +738,11 @@ async def _append_change_event(
         # an invalidation signal, not another project's row contents.
         authoritative = {"row_id": body.entity_id, "revision": revision,
                          "is_deleted": bool(authoritative.get("is_deleted"))}
+        content_hash = _authoritative_content_hash(authoritative)
+    if invalidation:
+        visible_scope = scope_key if scope_key is not None else _event_scope_key(body)
+        authoritative["invalidation"] = ({"global": bool(invalidation.get("global")), "project_ids": [visible_scope]}
+                                         if visible_scope and visible_scope != "__org__" else invalidation)
         content_hash = _authoritative_content_hash(authoritative)
     await cur.execute(
         """
@@ -991,13 +997,10 @@ class PostgresBusinessRepository:
         self._pool = connection_pool or AsyncPostgresPool(dsn)
 
     async def preview_financial_ledger(self, payload: dict, *, user: UserContext) -> dict:
-        from .financial_ledger_accounting import prepare_accounting
+        from .financial_ledger_accounting import prepare_repository_accounting
 
-        conn = await self._pool.acquire()
-        async with conn:
-            async with conn.cursor() as cur:
-                public, _, _, _ = await prepare_accounting(cur, payload, user)
-                return public
+        public, _, _, _ = await prepare_repository_accounting(self, payload, user)
+        return public
 
     async def edit_history(self, *, user: UserContext) -> dict:
         from .edit_history import load_history
@@ -1025,6 +1028,20 @@ class PostgresBusinessRepository:
 
         _validate_typed_mutation_revision_contract(body)
         _expected_revisions(body, primary_entity_key=_entity_key(body, user_id=user.user_id))
+        prepared_accounting = None
+        if body.entity_type == "financial_ledger":
+            from .financial_ledger_accounting import prepare_repository_accounting
+
+            # A retry returns the original atomic result even if inputs changed
+            # after that successful commit. The final transaction checks again.
+            async with self._pool.connection() as replay_conn:
+                async with replay_conn.cursor() as replay_cur:
+                    previous = await self._mutation_by_idempotency_key(
+                        replay_cur, str(body.idempotency_key or body.client_mutation_id or ""))
+                    if previous is not None:
+                        _assert_idempotent_replay_matches(previous, body, user=user)
+                        return await self._mutation_response_from_row(replay_cur, previous)
+            prepared_accounting = await prepare_repository_accounting(self, body.payload, user)
         conn = await self._pool.acquire()
         async with conn:
             async with conn.cursor() as cur:
@@ -1032,6 +1049,7 @@ class PostgresBusinessRepository:
                 result = await self._commit_mutation_in_transaction(
                     cur, body, user=user, impact=impact, operation_id=operation_id,
                     diagnostics_id=diagnostics_id, history=history,
+                    prepared_accounting=prepared_accounting,
                 )
         return await delivered_mutation_result(self._pool, result)
 
@@ -1054,6 +1072,7 @@ class PostgresBusinessRepository:
         history=None,
         restore=None,
         history_actions=None,
+        prepared_accounting=None,
     ) -> MutationCommitResponse:
         if impact.operation == "*":
             raise UnknownImpact
@@ -1084,12 +1103,20 @@ class PostgresBusinessRepository:
         if existing is not None:
             _assert_idempotent_replay_matches(existing, body, user=user)
             return await self._mutation_response_from_row(cur, existing)
-        if body.entity_type == "vendor_master":
-            from .supplier_master import lock_supplier_master
-
-            await lock_supplier_master(cur)
         from .financial_ledger_accounting import lock_accounting_mutation_scope
 
+        if prepared_accounting is not None:
+            from psycopg.errors import LockNotAvailable
+
+            from .dependency_scopes import lock_mutation_scope
+
+            await cur.execute("set local lock_timeout='2s'")
+            try:
+                await lock_mutation_scope(cur, (body,), user,
+                                         expected_versions=prepared_accounting[1]["dependency_guard"].versions)
+            except LockNotAvailable as exc:
+                raise MutationRejected(503, "ledger_accounting_busy",
+                                       "Accounting inputs are updating; retry with the same idempotency key") from exc
         await lock_accounting_mutation_scope(cur, body, user)
         contract_projects = set()
         if body.entity_type in {"contract_ledger", "contract_ledger_line"}:
@@ -1164,7 +1191,12 @@ class PostgresBusinessRepository:
                                                         desired={"is_deleted": 0}, user=user, extra_actions=history_actions or ())
         before_effects = await read_effects(cur, body, user, lock=True, before_forward=True) if history is not None else []
         if restore is None:
-            await apply_typed_mutation(cur, body, user)
+            if prepared_accounting is not None:
+                from .financial_ledger_accounting import apply_financial_ledger_mutation
+
+                await apply_financial_ledger_mutation(cur, body, user, prepared=prepared_accounting)
+            else:
+                await apply_typed_mutation(cur, body, user)
         else:
             await apply_inverse(cur, restore.get("original", body), user, restore["effects"], side=restore["side"])
         for revision_key in sorted(current_revisions):
@@ -1179,6 +1211,15 @@ class PostgresBusinessRepository:
         authoritative = _normalize_authoritative_snapshot(
             await read_authoritative_mutation(cur, body, user=user)
         )
+        held_scope = getattr(cur.connection, "_costflow_dependency_scope", None)
+        if held_scope:
+            from costflow.services.permission_contract import ROLE_SUPER_ADMIN, canonical_role
+
+            scope = held_scope[1]
+            projects = list(scope.project_ids)
+            if canonical_role(user.role) != ROLE_SUPER_ADMIN:
+                projects = [project for project in projects if project in user.project_ids]
+            authoritative["invalidation"] = {"global": scope.global_write, "project_ids": projects}
         content_hash = _authoritative_content_hash(authoritative)
         if history is not None:
             from .edit_history import EditHistory, publish_history_revision, save_history
@@ -1331,6 +1372,14 @@ class PostgresBusinessRepository:
         if body.entity_type in {"contract_ledger", "contract_ledger_line"}:
             contract_projects.update(await contract_project_scope(cur, body, user))
         project_ids, request_scope = await _derive_mutation_job_scope(cur, body=body, authoritative=authoritative)
+        from .dependency_scopes import mutation_changes_candidates
+
+        request_scope["candidate_change"] = mutation_changes_candidates(body)
+        request_scope["mutation_entity_type"] = body.entity_type
+        from .impact import mutation_changes_financial_values
+
+        request_scope["financial_change"] = mutation_changes_financial_values(body)
+        request_scope["requires_supplier_rollup"] = "recalculate_supplier_rollups" in impact.compute_jobs
         publication_projects = contract_projects | (set(project_ids) if body.entity_type == "split_row" else set())
         event_sequence = 0
         for publication_scope in sorted(publication_projects) or [None]:
@@ -1352,6 +1401,11 @@ class PostgresBusinessRepository:
                 cur, org_id=user.org_id, project_id=body.entity_id, content_hash=comparison.get("comparison_hash"))
             compute_jobs = [] if ready else ["recalculate_project_rollups"]
         for job_type in compute_jobs:
+            from .dependency_scopes import projection_global_write
+
+            job_request_scope = {**request_scope, "dependency_global": projection_global_write({
+                "job_type": job_type, "project_ids": project_ids, "source_batch_id": source_batch_id,
+                "request_scope": request_scope})}
             job = QueuedJob(
                 job_id=uuid.uuid4().hex,
                 job_type=job_type,
@@ -1359,7 +1413,7 @@ class PostgresBusinessRepository:
                 project_ids=project_ids,
                 source_key=source_key,
                 source_batch_id=source_batch_id,
-                request_scope=request_scope,
+                request_scope=job_request_scope,
             )
             queued_jobs.append(job)
             await cur.execute(
@@ -1829,6 +1883,9 @@ class PostgresBusinessRepository:
                     return await self._source_import_response_from_row(
                         cur, existing_mutation
                     )
+                from .dependency_scopes import lock_global_scope
+
+                await lock_global_scope(cur, org_id=user.org_id)
                 await cur.execute(
                     """insert into business_revisions(entity_key,revision)
                     values(%s,0) on conflict(entity_key) do nothing""",
@@ -2420,6 +2477,9 @@ class PostgresBusinessRepository:
                         ),
                     )
                     return await self._source_import_response_from_row(cur, existing)
+                from .dependency_scopes import lock_global_scope
+
+                await lock_global_scope(cur, org_id=user.org_id)
                 await cur.execute(
                     """
                     insert into business_revisions(entity_key, revision)
@@ -3127,6 +3187,9 @@ class PostgresBusinessRepository:
         clean_job_type = str(body.job_type or "").strip()
         if clean_job_type not in KNOWN_JOB_TYPES:
             raise MutationRejected(400, "unknown_job_type", "compute job type is not registered")
+        if {"mutation_entity_type", "dependency_global", "candidate_change", "financial_change",
+            "requires_supplier_rollup"} & body.scope.keys():
+            raise MutationRejected(400, "invalid_compute_scope", "dependency classification is server-owned")
         project_ids = _trusted_compute_job_project_ids(body, user)
         if clean_job_type == APPLY_AI_COST_ANALYSIS_JOB_TYPE:
             try:
@@ -3174,7 +3237,8 @@ class PostgresBusinessRepository:
                             "idempotency_record_incomplete",
                             "idempotent compute job record is incomplete",
                         )
-                    return ComputeJobResponse(**_compute_job_summary(existing).model_dump())
+                    return ComputeJobResponse(**_visible_compute_job_summary(
+                        {**existing, "owner_user_id": user.user_id}, user).model_dump())
                 if idempotency_key:
                     await cur.execute(
                         "select * from business_compute_jobs where idempotency_key=%s",
@@ -3261,6 +3325,7 @@ class PostgresBusinessRepository:
                         project_ids,
                         source_key,
                         source_batch_id,
+                        request_scope,
                         source_detail,
                         rows_imported,
                         rows_skipped,
@@ -3288,13 +3353,14 @@ class PostgresBusinessRepository:
         if row is None:
             raise ComputeJobNotFound(str(job_id))
         summary = _compute_job_summary(row)
-        if not _user_can_observe_compute_job(
+        owns_job = str(row.get("owner_user_id") or "") == str(user.user_id)
+        if not owns_job and not _user_can_observe_compute_job(
             tuple(summary.project_ids),
             user,
             owner_user_id=str(row.get("owner_user_id") or ""),
         ):
             raise ComputeJobNotFound(str(job_id))
-        return ComputeJobResponse(**summary.model_dump())
+        return ComputeJobResponse(**_visible_compute_job_summary(row, user).model_dump())
 
     async def cancel_compute_job(
         self,
@@ -3402,6 +3468,7 @@ class PostgresBusinessRepository:
                         project_ids,
                         source_key,
                         source_batch_id,
+                        request_scope,
                         source_detail,
                         rows_imported,
                         rows_skipped,
@@ -3426,9 +3493,9 @@ class PostgresBusinessRepository:
                 )
                 rows = await cur.fetchall()
         items = [
-            _compute_job_summary(row)
+            _visible_compute_job_summary(row, user)
             for row in rows
-            if _user_can_observe_compute_job(
+            if str(row.get("owner_user_id") or "") == str(user.user_id) or _user_can_observe_compute_job(
                 tuple(_compute_job_summary(row).project_ids),
                 user,
                 owner_user_id=str(row.get("owner_user_id") or ""),
@@ -3748,7 +3815,30 @@ class PostgresBusinessRepository:
         )
 
 
+def _visible_compute_job_summary(row, user) -> ComputeJobSummary:
+    """A creator can finish observing its job without receiving foreign scope."""
+    from costflow.services.permission_contract import ROLE_SUPER_ADMIN, canonical_role
+
+    summary = _compute_job_summary(row)
+    if (canonical_role(user.role) != ROLE_SUPER_ADMIN
+        and str(row.get("owner_user_id") or "") == str(user.user_id)):
+        visible = set(user.project_ids)
+        summary.project_ids = [project for project in summary.project_ids if project in visible]
+        if summary.invalidation:
+            summary.invalidation = {**summary.invalidation, "project_ids": [
+                project for project in summary.invalidation.get("project_ids", []) if project in visible]}
+    return summary
+
+
 def _compute_job_summary(row) -> ComputeJobSummary:
+    request_scope = row.get("request_scope") or {}
+    dependency_global = request_scope.get("dependency_global") if isinstance(request_scope, dict) else None
+    invalidation = {}
+    if row.get("source_batch_id"):
+        dependency_global = True
+    if type(dependency_global) is bool:
+        invalidation = {"global": dependency_global,
+                        "project_ids": [str(item) for item in (row.get("project_ids") or []) if item]}
     return ComputeJobSummary(
         job_id=str(row["job_id"] or ""),
         audit_id=str(row["audit_id"] or ""),
@@ -3758,6 +3848,7 @@ def _compute_job_summary(row) -> ComputeJobSummary:
         status=str(row["status"] or "queued"),  # type: ignore[arg-type]
         cache_scopes=[str(item) for item in (row["cache_scopes"] or []) if str(item or "").strip()],
         project_ids=[str(item) for item in (row["project_ids"] or []) if str(item or "").strip()],
+        invalidation=invalidation,
         source_key=str(row["source_key"] or ""),
         source_batch_id=str(row["source_batch_id"] or ""),
         source_detail=str(row["source_detail"] or ""),

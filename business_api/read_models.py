@@ -8,11 +8,9 @@ from dataclasses import asdict, is_dataclass
 from datetime import UTC, datetime
 from typing import Any, Protocol
 
+from costflow.services.project_facts import ReadModelUnavailable as ReadModelUnavailable
+
 from .models import ReadModelEnvelope, UserContext
-
-
-class ReadModelUnavailable(Exception):
-    """Raised when no read-model backend is configured."""
 
 
 class InvalidReadModelCursor(ValueError):

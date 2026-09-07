@@ -10,10 +10,34 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable, Mapping, Sequence
-from datetime import date, datetime, timedelta
+from datetime import date, datetime
 from typing import Any
 
 from costflow.constants import UNCATEGORIZED_COST_CODE_BUCKET_ID
+from costflow.services.project_fact_payment import (
+    _empty_timeline as _empty_timeline,
+)
+from costflow.services.project_fact_payment import (
+    _legacy_payment_period as _legacy_payment_period,
+)
+from costflow.services.project_fact_payment import (
+    _legacy_payment_timeline as _legacy_payment_timeline,
+)
+from costflow.services.project_fact_payment import (
+    _period_key as _period_key,
+)
+from costflow.services.project_fact_payment import (
+    _period_range as _period_range,
+)
+from costflow.services.project_fact_payment import (
+    _timelines as _timelines,
+)
+from costflow.services.project_fact_payment import (
+    _timelines_by_granularity as _timelines_by_granularity,
+)
+from costflow.services.project_fact_payment import (
+    payment_widget_from_facts,
+)
 
 from .canonical_cost_facts import canonical_flow_cost_facts_cte
 
@@ -28,6 +52,17 @@ def payment_widget_payload(
     org_id: str,
     project_ids: tuple[str, ...],
 ) -> dict[str, Any]:
+    """Legacy read compatibility; new project publication stores payment facts."""
+    return payment_widget_from_facts(payment_fact_payload(fetchall, org_id=org_id, project_ids=project_ids))
+
+
+def payment_fact_payload(
+    fetchall: QueryRunner,
+    *,
+    org_id: str,
+    project_ids: tuple[str, ...],
+    prepared_financial_rows: Sequence[Mapping[str, Any]] | None = None,
+) -> dict[str, Any]:
     projects = tuple(sorted({_text(value) for value in project_ids if _text(value)}))
     dictionaries = _cost_code_dictionary(fetchall, org_id=org_id)
     names = _project_names(fetchall, org_id=org_id, project_ids=projects)
@@ -36,8 +71,12 @@ def payment_widget_payload(
         org_id=org_id,
         project_ids=projects,
         dictionaries=dictionaries,
+        prepared_financial_rows=prepared_financial_rows,
     )
     if amounts is None:
+        if prepared_financial_rows is not None:
+            from .read_models import ReadModelUnavailable
+            raise ReadModelUnavailable("prepared payment financial authority is incomplete")
         amounts, budget_totals = _budget_amounts(
             fetchall,
             org_id=org_id,
@@ -57,35 +96,13 @@ def payment_widget_payload(
             )
         }
     events = _dynamic_events(fetchall, org_id=org_id, project_ids=projects)
-    semantic_timelines = _timelines_by_granularity(events)
-    legacy_timelines = {
-        granularity: {
-            project_id: _legacy_payment_timeline(timeline, granularity=granularity)
-            for project_id, timeline in timelines.items()
-        }
-        for granularity, timelines in semantic_timelines.items()
-    }
-
-    def selected_shape(timelines):
-        return (
-            timelines.get(projects[0], _empty_timeline(projects[0]))
-            if len(projects) == 1
-            else timelines
-        )
-
-    timelines_by_granularity = {
-        granularity: (
-            selected_shape(timelines)
-        )
-        for granularity, timelines in legacy_timelines.items()
-    }
     legacy_amounts = _legacy_payment_amounts(amounts)
     return {
-        "schema_version": "payment_widget.v1",
-        "semantic_contract_version": "system_identity.v1",
-        "granularity": "month",
-        "timelines": timelines_by_granularity["month"],
-        "timelines_by_granularity": timelines_by_granularity,
+        "schema_version": "project_payment_facts.v1",
+        "project_ids": list(projects),
+        "events": [[project_id, code, paid_at.isoformat(), amount]
+                   for project_id, code, paid_at, amount in events],
+        "context": {
         "desc_by_code": {code: value["desc"] for code, value in dictionaries.items()},
         "project_names": names,
         "amounts_by_project": legacy_amounts,
@@ -95,6 +112,7 @@ def payment_widget_payload(
         "budget_total_by_project": budget_totals,
         "incurred_total_by_project": {
             project_id: incurred.get(project_id, 0.0) for project_id in projects
+        },
         },
     }
 
@@ -395,6 +413,7 @@ def _p1_financial_amounts(
     org_id: str,
     project_ids: tuple[str, ...],
     dictionaries: Mapping[str, Mapping[str, str]],
+    prepared_financial_rows: Sequence[Mapping[str, Any]] | None = None,
 ) -> tuple[
     dict[str, dict[str, dict[str, Any]]] | None,
     dict[str, float],
@@ -407,7 +426,7 @@ def _p1_financial_amounts(
     from costflow.cost_logic import classify_fee_category
     from costflow.cost_rollup import code_ancestors, code_level
 
-    rows = fetchall(
+    rows = list(prepared_financial_rows) if prepared_financial_rows is not None else fetchall(
         """select project_id,values,output_revision
         from (
           select distinct on (project_id) project_id,values,output_revision
@@ -588,13 +607,6 @@ def _p1_payment_code(code: str) -> str:
     return UNCATEGORIZED_COST_CODE_BUCKET_ID if code == "(unrecognized)" else code
 
 
-def _empty_timeline(project_id: str) -> dict[str, Any]:
-    return {
-        "project_id": project_id,
-        "months": [],
-        "by_code": {},
-        "code_total": {},
-    }
 
 
 def _legacy_payment_amounts(
@@ -624,101 +636,16 @@ def _payment_amount_code_keys(
     }
 
 
-def _legacy_payment_timeline(
-    timeline: Mapping[str, Any],
-    *,
-    granularity: str,
-) -> dict[str, Any]:
-    periods = [
-        _legacy_payment_period(period, granularity=granularity)
-        for period in timeline.get("months") or ()
-    ]
-    by_code: dict[str, dict[str, float]] = {}
-    for code, values in dict(timeline.get("by_code") or {}).items():
-        legacy_code = "(未识别)" if code == UNCATEGORIZED_COST_CODE_BUCKET_ID else str(code)
-        by_code[legacy_code] = {
-            _legacy_payment_period(period, granularity=granularity): float(amount or 0.0)
-            for period, amount in dict(values).items()
-        }
-    return {
-        "project_id": str(timeline.get("project_id") or ""),
-        "months": periods,
-        "period_keys": [str(period) for period in timeline.get("months") or ()],
-        "by_code": by_code,
-        "cost_code_keys": {
-            ("(未识别)" if code == UNCATEGORIZED_COST_CODE_BUCKET_ID else str(code)): str(code)
-            for code in dict(timeline.get("by_code") or {})
-        },
-        "code_total": {
-            ("(未识别)" if code == UNCATEGORIZED_COST_CODE_BUCKET_ID else str(code)): float(
-                amount or 0.0
-            )
-            for code, amount in dict(timeline.get("code_total") or {}).items()
-        },
-    }
 
 
-def _legacy_payment_period(value: object, *, granularity: str) -> str:
-    text = str(value or "")
-    if granularity != "half_month":
-        return text
-    match = re.fullmatch(r"(\d{2}M\d+)H([12])", text)
-    if match is None:
-        return text
-    return f"{match.group(1)}{'上' if match.group(2) == '1' else '下'}"
 
 
 def _optional_float(value: Any) -> float | None:
     return None if value is None else _float(value)
 
 
-def _timelines(
-    events: Sequence[tuple[str, str, date, float]], *, granularity: str
-) -> dict[str, dict[str, Any]]:
-    return _timelines_by_granularity(events, granularities=(granularity,))[granularity]
 
 
-def _timelines_by_granularity(
-    events: Sequence[tuple[str, str, date, float]],
-    *,
-    granularities: Sequence[str] = GRANULARITIES,
-) -> dict[str, dict[str, dict[str, Any]]]:
-    clean_granularities = tuple(dict.fromkeys(granularities))
-    grouped: dict[str, dict[str, dict[str, dict[str, float]]]] = {
-        granularity: {} for granularity in clean_granularities
-    }
-    project_ranges: dict[str, tuple[date, date]] = {}
-    for project_id, code, paid_at, amount in events:
-        old_range = project_ranges.get(project_id)
-        project_ranges[project_id] = (
-            (paid_at, paid_at)
-            if old_range is None
-            else (min(old_range[0], paid_at), max(old_range[1], paid_at))
-        )
-        for granularity in clean_granularities:
-            period = _period_key(paid_at, granularity)
-            by_period = grouped[granularity].setdefault(project_id, {}).setdefault(code, {})
-            by_period[period] = round(by_period.get(period, 0.0) + amount, 2)
-    output: dict[str, dict[str, dict[str, Any]]] = {}
-    for granularity, by_project in grouped.items():
-        timelines: dict[str, dict[str, Any]] = {}
-        for project_id, codes in by_project.items():
-            first, last = project_ranges[project_id]
-            periods = _period_range(first, last, granularity)
-            by_code = {
-                code: {period: round(values.get(period, 0.0), 2) for period in periods}
-                for code, values in codes.items()
-            }
-            timelines[project_id] = {
-                "project_id": project_id,
-                "months": periods,
-                "by_code": by_code,
-                "code_total": {
-                    code: round(sum(values.values()), 2) for code, values in by_code.items()
-                },
-            }
-        output[granularity] = timelines
-    return output
 
 
 def _metrics_matrix(
@@ -1040,28 +967,8 @@ def _payment_date(value: Any) -> date | None:
         return None
 
 
-def _period_key(value: date, granularity: str) -> str:
-    if granularity == "quarter":
-        return f"{value.year % 100}Q{(value.month - 1) // 3 + 1}"
-    if granularity == "week":
-        iso = value.isocalendar()
-        return f"{iso.year % 100}W{iso.week:02d}"
-    if granularity == "half_month":
-        return f"{value.year % 100}M{value.month}H{1 if value.day <= 15 else 2}"
-    return f"{value.year % 100}M{value.month}"
 
 
-def _period_range(first: date, last: date, granularity: str) -> list[str]:
-    values: list[str] = []
-    seen: set[str] = set()
-    current = first
-    while current <= last:
-        key = _period_key(current, granularity)
-        if key not in seen:
-            seen.add(key)
-            values.append(key)
-        current += timedelta(days=1)
-    return values
 
 
 def _code_level(code: str) -> int:

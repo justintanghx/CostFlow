@@ -1,0 +1,148 @@
+"""Published facts preserve the same view values and server edit descriptors."""
+
+import json
+from copy import deepcopy
+from types import SimpleNamespace
+
+import pytest
+
+from business_api.analysis_projections import _load_cost_scope, _metadata
+from business_api.financial_consistency import build_financial_contract
+from business_api.runtime_snapshots import normalize_runtime_snapshot
+from costflow.app.controllers.cloud_authority import CloudAuthorityMixin
+from costflow.services.cloud_runtime import canonical_snapshot_content_hash
+from costflow.services.cloud_view_authority import validate_view_snapshot
+from costflow.services.project_fact_snapshot import materialize_project_view
+from costflow.services.project_fact_views import build_project_view_native
+from costflow.services.project_facts import (
+    ReadModelUnavailable,
+    pack_project_facts,
+    project_facts_content_hash,
+    unpack_project_facts,
+)
+from costflow.views.grid import Grid
+from costflow.views.grid_columns import ViewMode
+from tests.test_analysis_projection_read_model import _AnalysisRunner
+
+
+def _fixture():
+    runner = _AnalysisRunner()
+    metadata = _metadata(runner, org_id="local", view_key="cost_code", project_ids=("project-1",))
+    scope = _load_cost_scope(runner, org_id="local", project_ids=("project-1",), metadata=metadata)
+    # The retained synthetic view fixture labels each split as its source
+    # description. A real canonical source join supplies one immutable value.
+    descriptions = {}
+    for flow in scope["flows"]:
+        identity = (flow["source_key"], flow["record_key"])
+        flow["flow_details"] = descriptions.setdefault(identity, flow["flow_details"])
+    scope["project_master_rows"] = [row for row in scope["project_master_rows"] if row["project_id"] == "project-1"]
+    bundle = pack_project_facts(scope, org_id="local", project_id="project-1", revision=9,
+                                component_revisions=metadata["component_revisions"],
+                                presentation_context={"native": {
+                                    "generated_at": "2026-09-07T00:00:00Z",
+                                    "financial_contract": build_financial_contract(scope["project_financial_rows"], scope_key="project-1"),
+                                }})
+    return scope, bundle
+
+
+def _args(bundle):
+    return dict(expected_hash=project_facts_content_hash(bundle), expected_org_id="local", expected_project_id="project-1")
+
+
+def test_project_fact_pack_preserves_leaf_fields_and_occ_without_duplicate_sources():
+    scope, bundle = _fixture()
+    unpacked = unpack_project_facts(bundle, **_args(bundle))
+    assert unpacked["flows"] == json.loads(json.dumps(scope["flows"], default=str))
+    assert unpacked["facts"] == json.loads(json.dumps(scope["facts"], default=str))
+    assert unpacked["cost_code_override_revisions"] == scope["cost_code_override_revisions"]
+    assert len(bundle["source_records"]) == len({(row["source_key"], row["record_key"]) for row in scope["flows"]})
+    assert len(bundle["leaves"]) == len(scope["flows"])
+    assert all("flow_details" not in row and "flow_cost_code" not in row for row in bundle["leaves"])
+    assert "entries" not in bundle["scope"]
+    assert all("financial_by_cost_code" not in row["values"] for row in bundle["scope"]["project_financial_rows"])
+    assert "project-2" not in {row["project_id"] for row in bundle["scope"]["project_master_rows"]}
+
+
+def test_conflicting_source_text_is_rejected_instead_of_silently_deduplicated():
+    scope, bundle = _fixture()
+    identity = scope["flows"][0]["record_key"]
+    sibling = next(row for row in scope["flows"][1:] if row["record_key"] == identity)
+    sibling["flow_details"] = "different source text"
+    with pytest.raises(ReadModelUnavailable, match="source fields disagree"):
+        pack_project_facts(scope, org_id="local", project_id="project-1", revision=9,
+                           component_revisions=bundle["component_revisions"])
+
+
+@pytest.mark.parametrize("changed", ["content", "project", "schema", "assembler", "reference"])
+def test_project_fact_identity_is_checked_before_render(changed):
+    _, original = _fixture()
+    bundle = deepcopy(original)
+    args = _args(bundle)
+    if changed == "content":
+        bundle["leaves"][0]["split_amount"] = 999
+    elif changed == "project":
+        args["expected_project_id"] = "project-2"
+    elif changed == "schema":
+        bundle["schema_version"] = "project_facts.v999"
+    elif changed == "assembler":
+        bundle["assembler_version"] = "project_fact_views.v999"
+    else:
+        bundle["leaves"][0]["source_index"] = 9999
+        args["expected_hash"] = project_facts_content_hash(bundle)
+    with pytest.raises(ReadModelUnavailable):
+        build_project_view_native(bundle, "cost_code", **args)
+
+
+@pytest.mark.parametrize("view", ["cost_code", "fee_category", "supplier", "cost_summary_detail"])
+def test_local_project_render_preserves_existing_normalized_rows_and_edit_authority(view, qapp):
+    _, bundle = _fixture()
+    native = build_project_view_native(bundle, view, **_args(bundle))
+    expected = normalize_runtime_snapshot(view, native)
+    fields = ("entity_type", "entity_id", "row_revision", "field_revisions", "editable_fields", "field_mutations", "row_actions")
+    bundle["authority"][view] = {
+        row["row_key"]: {**{key: row[key] for key in fields},
+                         "binding_values": {key: value for key, value in row["values"].items()
+                                            if key.startswith("_contract_")}}
+        for row in expected["rows"]
+    }
+    actual = materialize_project_view(bundle, view, **_args(bundle))
+    assert actual["rows"] == expected["rows"]
+    assert actual["total_count"] == expected["total_count"]
+    assert actual["state"] == expected["state"]
+    assert actual["state"] == "ready"
+    assert actual["missing_requirements"] == expected["missing_requirements"]
+    assert actual["source_authority"]["content_hash"] == project_facts_content_hash(bundle)
+    assert actual["source_authority"]["assembler_version"] == "project_fact_views.v1"
+    scope = SimpleNamespace(account_id="user-1", org_id="local", project_id="project-1", view_key=view)
+    envelope = SimpleNamespace(manifest=SimpleNamespace(scope=scope, revision="9", event_sequence=1,
+                                                       content_hash=canonical_snapshot_content_hash(actual)), payload=actual,
+                               source_manifest=SimpleNamespace(scope=SimpleNamespace(account_id="user-1", org_id="local",
+                                    project_id="project-1", view_key="project_facts"), revision="9", event_sequence=1,
+                                    content_hash=project_facts_content_hash(bundle)))
+    snapshot = validate_view_snapshot(envelope, expected_scope=scope)
+    mode = ViewMode(view)
+    rows, _, _ = CloudAuthorityMixin._v2_cloud_grid_rows_with_metadata(SimpleNamespace(_v2_hidden_keys=set()), snapshot, mode)
+    widget = Grid()
+    try:
+        widget.set_view_mode(mode)
+        widget.set_rows(rows)
+        widget.resize(1100, 500)
+        widget.show()
+        qapp.processEvents()
+        assert widget.isVisible()
+        assert widget.model().rowCount() == len(rows)
+        assert len(rows) == len(actual["rows"])
+        visible_key = {"cost_code": "cc_code", "fee_category": "fee_category",
+                       "supplier": "supplier_name", "cost_summary_detail": "csd_code"}[view]
+        column_index = next(index for index, column in enumerate(widget.model().columns()) if column.key == visible_key)
+        assert any(str(widget.model().index(index, column_index).data() or "") for index in range(len(rows)))
+    finally:
+        widget.close()
+        widget.deleteLater()
+        qapp.processEvents()
+
+
+def test_missing_server_edit_authority_fails_instead_of_inventing_mutations(qapp):
+    _, bundle = _fixture()
+    with pytest.raises(ReadModelUnavailable, match="edit authority"):
+        materialize_project_view(bundle, "cost_code", **_args(bundle))

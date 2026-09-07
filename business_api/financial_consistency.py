@@ -48,7 +48,9 @@ def build_financial_contract(
         row = dict(raw_row)
         values = _mapping(row.get("values"))
         project_id = _text(row.get("project_id") or values.get("summary_project_id"))
-        revision = _int(row.get("output_revision"))
+        # The catalog counter can advance for an unrelated project. Financial
+        # identity advances only when this project's authoritative values do.
+        revision = _int(values.get("financial_output_revision", row.get("output_revision")))
         if not project_id:
             raise FinancialConsistencyError(
                 "financial rollup row has no project identity",

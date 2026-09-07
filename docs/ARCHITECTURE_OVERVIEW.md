@@ -1,5 +1,9 @@
 # CostFlow 架构总览（人读版）
 
+> 当前云端与客户端分工以 [DEVELOPMENT.md](DEVELOPMENT.md) 和
+> [已批准的事实/展示方案](CLOUD_FACTS_CLIENT_VIEWS_PROPOSAL.md) 为准。
+> 本文下方保留的是 2026-06 本地架构历史记录；其中 SQLite 业务库、客户端识别及本地同步路径不是当前发行权限。
+
 > 本文是给人（和接力的 AI 助手）看的**高层架构地图**。逐符号 / 逐模块的权威细节在自动生成的
 > [`SYMBOLS.md`](SYMBOLS.md) 与 [`DEVELOPMENT.md`](DEVELOPMENT.md)（改 `costflow/` 后跑
 > `python scripts/gen_docs.py` 刷新）。质量门：`python -m pytest -q`。

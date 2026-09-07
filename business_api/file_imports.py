@@ -593,6 +593,9 @@ async def apply_business_file_import(
     conn = await pool.acquire()
     async with conn:
         async with conn.cursor() as cur:
+            from .dependency_scopes import lock_global_scope
+
+            await lock_global_scope(cur, org_id=user.org_id)
             await cur.execute(
                 """
                 insert into business_revisions(entity_key, revision)

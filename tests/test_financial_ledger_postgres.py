@@ -379,7 +379,8 @@ async def _accounting_roundtrip(dsn):
                     facts["ledger-project"].dynamic) == (Decimal("80"),) * 3
             await cur.execute("select authoritative_result from business_change_events where audit_id=%s", (first.audit_id,))
             event = (await cur.fetchone())["authoritative_result"]
-            assert set(event) == {"project_id", "revision", "version_id", "financial_changed"}
+            assert set(event) == {"project_id", "revision", "version_id", "financial_changed", "invalidation"}
+            assert event["invalidation"] == {"global": False, "project_ids": ["ledger-project"]}
             await cur.execute("select cost_id from business_financial_ledger_links where line_id=%s", (lines[0].line_id,))
             cost_id = (await cur.fetchone())["cost_id"]
     # Same explicit line identity produces no duplicate costs or recalculation.

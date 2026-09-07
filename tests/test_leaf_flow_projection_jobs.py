@@ -52,6 +52,7 @@ from costflow.cost_code import CostCodeEntry, CostCodeIndex
 from costflow.project_map import Project, ProjectIndex
 from costflow.schema import Record, record_id_for_key
 from costflow.split_engine import SplitEngine
+from tests.test_additional_compute_jobs import _unit_dependency_guard  # noqa: F401
 
 
 class _FakeEvent:
@@ -226,8 +227,12 @@ class _SequenceCursor:
 
     async def execute(self, sql: str, params: tuple[Any, ...] = ()) -> None:
         self.calls.append((" ".join(sql.split()), tuple(params)))
+        self.claim_mutex_pending = "costflow:compute-job-claim" in sql
 
     async def fetchone(self) -> dict[str, Any] | None:
+        if getattr(self, "claim_mutex_pending", False):
+            self.claim_mutex_pending = False
+            return {"acquired": True}
         return self.fetchones.pop(0) if self.fetchones else None
 
 
@@ -414,9 +419,15 @@ def test_flow_projection_persists_exact_local_oracle_leaf_tree() -> None:
             ),
             "is_user_modified": False,
             "source_batch_id": "batch-7",
-            "output_revision": 5,
+            "output_revision": 0,
         }
     assert sum(row["split_amount"] for row in persisted if row["is_leaf"]) == 100.0
+    assert result.output_revision == 5
+    binding = [
+        params for sql, params in cursor.calls
+        if "update business_flow_projection_leaf_rows set output_revision=%s" in sql
+    ]
+    assert binding == [(5, "speed_lark", "speed_lark")]
     output = _inserted_rows(cursor, "business_flow_projection_outputs")
     assert output[0]["leaf_rows"] == len(oracle)
 
@@ -3031,7 +3042,7 @@ def test_projection_workers_are_bounded_and_small_scopes_stay_inline(
     monkeypatch.setattr("business_api.flow_leaf_projection._effective_cpu_count", lambda: 12)
 
     assert _projection_worker_count(1) == 1
-    assert _projection_worker_count(2_000) == 4
+    assert _projection_worker_count(2_000) == 1
 
 
 def test_projection_authority_key_is_stable_but_changes_with_authority_content() -> None:

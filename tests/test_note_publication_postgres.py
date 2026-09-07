@@ -1,0 +1,214 @@
+"""Real edit/undo publication distinguishes notes from financial dependencies."""
+
+import uuid
+
+import httpx
+import pytest
+
+from business_api.app import create_app
+from business_api.models import UserContext
+from business_api.postgres_read_models import PostgresReadModelProvider
+from business_api.postgres_repository import PostgresBusinessRepository
+from business_api.project_analysis_outputs import rebuild_project_analysis
+from costflow.services.project_fact_snapshot import materialize_project_view
+from costflow.services.runtime_presentation import (
+    PRESENTATION_CONTRACT_VERSION,
+    cost_code_display_aliases,
+)
+from tests.test_business_api_contracts import FakeSessionChecker, _settings
+from tests.test_business_api_postgres_roundtrip import _run_async
+from tests.test_business_api_postgres_roundtrip import postgres_dsn as _postgres_dsn
+from tests.test_project_analysis_outputs_postgres import _seed
+
+postgres_dsn = _postgres_dsn
+
+
+class _Auth:
+    async def user_from_bearer(self, token):
+        return UserContext(user_id=token, role="super_admin", project_ids=["project-1"])
+
+
+def _command(entity, identity, field, value, **payload):
+    return {"operation": "upsert", "entity_type": entity, "entity_id": identity,
+            "expected_revision": 0, "client_mutation_id": uuid.uuid4().hex,
+            "payload": {"project_id": "project-1", "field_key": field, "new_value": value, **payload}}
+
+
+async def _start(dsn, *, contract=False):
+    repository = PostgresBusinessRepository(dsn)
+    await _seed(repository)
+    async with repository._pool.connection() as conn:
+        async with conn.cursor() as cur:
+            if contract:
+                await cur.execute("insert into cloud_contract_ledger(id,org_id,contract_name,project_id,contract_amount,vendor_id) "
+                                  "values('note-contract','local','Labor agreement','project-1',50,'A')")
+                await cur.execute("insert into cloud_contract_ledger_lines(id,org_id,contract_id,scope_cost_code,split_amount,project_id) "
+                                  "values('note-line','local','note-contract','01-01-0010',50,'project-1')")
+                # The sibling has an explicit user choice to stay unassigned;
+                # automatic matching must not replace it when its peer changes.
+                await cur.execute("insert into cloud_contract_row_overrides(org_id,row_id,contract_ids_json) "
+                                  "values('local','published-1-1','[]')")
+            await rebuild_project_analysis(cur, {"job_id": uuid.uuid4().hex, "project_ids": ["project-1"]})
+    provider = PostgresReadModelProvider(dsn)
+    app = create_app(_settings(), auth_backend=_Auth(), repository=repository,
+                     read_model_provider=provider, session_checker=FakeSessionChecker())
+    headers = {"Authorization": "Bearer note-editor", "X-CostFlow-Client-Version": "2.3.0",
+               "X-CostFlow-Actor-Session-Id": "note-session",
+               "X-CostFlow-Presentation-Contract": PRESENTATION_CONTRACT_VERSION}
+    return repository, provider, app, headers
+
+
+async def _snapshot(client, headers):
+    response = await client.get("/runtime/snapshots", headers=headers,
+                                params={"view_key": "project_facts", "scope_key": "project-1"})
+    assert response.status_code == 200, response.text
+    body = response.json()
+    local = materialize_project_view(body["payload"], "cost_code", expected_hash=body["content_hash"],
+                                     expected_org_id="local", expected_project_id="project-1")
+    assert local["state"] == "ready", local["missing_requirements"]
+    return body, local
+
+
+async def _run_jobs(repository):
+    result = await repository.run_queued_compute_jobs(max_jobs=10)
+    assert result.items and all(item.status == "succeeded" for item in result.items), result
+
+
+async def _submit(client, headers, command):
+    response = await client.post("/mutations", headers={**headers, "Idempotency-Key": command["client_mutation_id"]},
+                                 json=command)
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+@pytest.mark.parametrize("kind", ["flow", "subject", "project"])
+def test_note_api_worker_client_and_undo_preserve_financial_identity(postgres_dsn, monkeypatch, kind):
+    async def scenario():
+        import business_api.project_rollup_jobs as rollups
+
+        repository, provider, app, headers = await _start(postgres_dsn)
+        commands = {
+            "flow": _command("cell_state", "901:remark", "remark", "Visible note", record_id=901, column="remark"),
+            "subject": _command("cost_code_override", "project-1:01-01-0010:unincurred_remark",
+                                "unincurred_remark", "Visible note", cost_code="01-01-0010", cost_code_level=3),
+            "project": _command("project_cost_override", "project-1:override_pending_cost_note",
+                                "override_pending_cost_note", "Visible note"),
+        }
+
+        async def forbidden_financial_calculation(*args, **kwargs):
+            raise AssertionError("a pure note must never rebuild P1 financial facts")
+
+        monkeypatch.setattr(rollups, "_load_p1_project_financial_facts", forbidden_financial_calculation)
+        try:
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://test") as client:
+                before, prior = await _snapshot(client, headers)
+                financial = prior["presentation"]["metadata"]["financial_contract"]
+                response = await _submit(client, headers, commands[kind])
+                jobs = response["queued_jobs"]
+                assert jobs and all(job["request_scope"]["financial_change"] is False for job in jobs)
+                await _run_jobs(repository)
+                current, local = await _snapshot(client, headers)
+                assert current["content_hash"] != before["content_hash"]
+                assert local["presentation"]["metadata"]["financial_contract"] == financial
+                if kind == "flow":
+                    leaves = [row for row in local["rows"] if row["values"].get("record_key") == "published-1"]
+                    assert len(leaves) == 2 and all(row["values"]["remark"] == "Visible note" for row in leaves)
+                elif kind == "subject":
+                    assert any(row["values"].get("subject_unincurred_remark") == "Visible note" for row in local["rows"])
+                else:
+                    rows = current["payload"]["scope"]["project_financial_rows"]
+                    assert any("Visible note" in row["values"].values() for row in rows)
+                history = (await client.get("/edit-history", headers=headers)).json()
+                undo = await client.post("/edit-history/move", headers=headers, json={"direction": "undo",
+                    "target_action_id": history["undo"][0]["action_id"], "expected_revision": history["revision"],
+                    "idempotency_key": uuid.uuid4().hex})
+                assert undo.status_code == 200, undo.text
+                await _run_jobs(repository)
+                restored, restored_local = await _snapshot(client, headers)
+                assert restored_local["presentation"]["metadata"]["financial_contract"] == financial
+                assert "Visible note" not in str(restored["payload"]["scope"])
+        finally:
+            provider.close()
+            await repository._pool.close()
+    _run_async(scenario())
+
+
+def test_dynamic_inclusion_api_runs_project_worker_without_supplier_job(postgres_dsn):
+    async def scenario():
+        repository, provider, app, headers = await _start(postgres_dsn)
+        try:
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://test") as client:
+                _, before = await _snapshot(client, headers)
+                response = await _submit(client, headers,
+                    _command("cell_state", "901:include_in_dynamic", "include_in_dynamic", "no",
+                             record_id=901, column="include_in_dynamic"))
+                jobs = response["queued_jobs"]
+                assert len(jobs) == 1 and jobs[0]["request_scope"]["requires_supplier_rollup"] is False
+                assert jobs[0]["request_scope"]["financial_change"] is True
+                await _run_jobs(repository)
+                _, after = await _snapshot(client, headers)
+                old = before["presentation"]["metadata"]["financial_contract"]
+                new = after["presentation"]["metadata"]["financial_contract"]
+                assert old["metrics"]["incurred_cost"] == 120 and new["metrics"]["incurred_cost"] == 70
+                assert new["content_hash"] != old["content_hash"]
+        finally:
+            provider.close()
+            await repository._pool.close()
+    _run_async(scenario())
+
+
+def test_contract_assignment_api_reaches_project_worker_without_supplier_job(postgres_dsn):
+    async def scenario():
+        repository, provider, app, headers = await _start(postgres_dsn, contract=True)
+        try:
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://test") as client:
+                response = await _submit(client, headers, _command("contract_row_override", "published-1-0",
+                                         "contract_ids", ["note-contract"]))
+                assert all(job["request_scope"]["requires_supplier_rollup"] is False for job in response["queued_jobs"])
+                await _run_jobs(repository)
+                _, local = await _snapshot(client, headers)
+                leaves = {row["values"].get("row_id"): row for row in local["rows"]}
+                target = leaves["published-1-0"]
+                label = cost_code_display_aliases(target["values"])["attributed_contract"]
+                assert "Labor agreement" in label and "note-contract" not in label
+                assert target["values"]["contract_ids"] == ["note-contract"]
+                assert local["presentation"]["metadata"]["financial_contract"]["metrics"]["incurred_cost"] == 120
+                async with repository._pool.connection() as conn:
+                    rows = await (await conn.execute("select row_id,contract_ids_json from business_contract_attribution_rows "
+                                                     "where row_id like 'published-1-%%' order by row_id")).fetchall()
+                selected = {row["row_id"]: row["contract_ids_json"] for row in rows}
+                assert "note-contract" in selected["published-1-0"]
+                assert "note-contract" not in selected.get("published-1-1", "")
+        finally:
+            provider.close()
+            await repository._pool.close()
+    _run_async(scenario())
+
+
+def test_note_and_amount_batch_uses_financial_path_and_updates_client(postgres_dsn):
+    async def scenario():
+        repository, provider, app, headers = await _start(postgres_dsn)
+        try:
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://test") as client:
+                _, before = await _snapshot(client, headers)
+                batch = {"idempotency_key": uuid.uuid4().hex, "commands": [
+                    _command("cost_code_override", "project-1:01-01-0010:unincurred_remark", "unincurred_remark",
+                             "Mixed note", cost_code="01-01-0010", cost_code_level=3),
+                    _command("cost_code_override", "project-1:01-01-0010:unincurred", "unincurred",
+                             "25", cost_code="01-01-0010", cost_code_level=3)]}
+                response = await client.post("/mutations/batch",
+                    headers={**headers, "Idempotency-Key": batch["idempotency_key"]}, json=batch)
+                assert response.status_code == 200, response.text
+                jobs = response.json()["queued_jobs"]
+                assert len(jobs) == 1 and jobs[0]["request_scope"]["financial_change"] is True
+                await _run_jobs(repository)
+                _, after = await _snapshot(client, headers)
+                old = before["presentation"]["metadata"]["financial_contract"]
+                new = after["presentation"]["metadata"]["financial_contract"]
+                assert new["metrics"]["dynamic_cost"] == old["metrics"]["dynamic_cost"] + 25
+                assert new["content_hash"] != old["content_hash"]
+                assert any(row["values"].get("subject_unincurred_remark") == "Mixed note" for row in after["rows"])
+        finally:
+            provider.close()
+            await repository._pool.close()
+    _run_async(scenario())

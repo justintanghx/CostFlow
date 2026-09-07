@@ -13,19 +13,73 @@ from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import Future
 from concurrent.futures import TimeoutError as FutureTimeout
 from datetime import date, datetime, timedelta
-from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any
 
 from costflow.constants import UNCATEGORIZED_COST_CODE_BUCKET_ID
 from costflow.cost_rollup import code_ancestors, code_level
 from costflow.schema import split_multi_token
-from costflow.services.cost_code_utils import normalise_cost_code
-from costflow.services.runtime_presentation import (
-    COST_CODE_BUDGET_SPAN_FIELDS,
-    COST_CODE_DISPLAY_FIELDS,
-    COST_CODE_SHARED_COLUMNS,
-    COST_CODE_SOURCE_SHARED_COLUMNS,
-    FEE_CATEGORY_DISPLAY_FIELDS,
+from costflow.services.project_fact_views import (
+    _attributed_contract_display as _attributed_contract_display,
+)
+from costflow.services.project_fact_views import (
+    _build_cost_code_rows as _build_cost_code_rows,
+)
+from costflow.services.project_fact_views import (
+    _build_empty_flow_cost_code_rows as _build_empty_flow_cost_code_rows,
+)
+from costflow.services.project_fact_views import (
+    _build_empty_flow_fee_category_rows as _build_empty_flow_fee_category_rows,
+)
+from costflow.services.project_fact_views import (
+    _build_fee_category_rows as _build_fee_category_rows,
+)
+from costflow.services.project_fact_views import (
+    _cost_code_parent_key as _cost_code_parent_key,
+)
+from costflow.services.project_fact_views import (
+    _cost_code_sort_key as _cost_code_sort_key,
+)
+from costflow.services.project_fact_views import (
+    _cost_code_source_values as _cost_code_source_values,
+)
+from costflow.services.project_fact_views import (
+    _display_text as _display_text,
+)
+from costflow.services.project_fact_views import (
+    _empty_cost_code_source_values as _empty_cost_code_source_values,
+)
+from costflow.services.project_fact_views import (
+    _fmt_amount as _fmt_amount,
+)
+from costflow.services.project_fact_views import (
+    _fmt_optional_amount as _fmt_optional_amount,
+)
+from costflow.services.project_fact_views import (
+    _grid_row_presentation_values as _grid_row_presentation_values,
+)
+from costflow.services.project_fact_views import (
+    _int as _int,
+)
+from costflow.services.project_fact_views import (
+    _legacy_fee_leaf_note as _legacy_fee_leaf_note,
+)
+from costflow.services.project_fact_views import (
+    _p1_presenter_rows as _p1_presenter_rows,
+)
+from costflow.services.project_fact_views import (
+    _scope_cost_code as _scope_cost_code,
+)
+from costflow.services.project_fact_views import (
+    _string_values as _string_values,
+)
+from costflow.services.project_fact_views import (
+    _supplier_row as _supplier_row,
+)
+from costflow.services.project_fact_views import (
+    _text as _text,
+)
+from costflow.services.project_fact_views import (
+    _to_float as _to_float,
 )
 
 from .cache_memory import retained_payload_bytes
@@ -601,6 +655,7 @@ def _metadata(
     org_id: str,
     view_key: str,
     project_ids: tuple[str, ...],
+    prepared_project_revision: int | None = None,
 ) -> dict[str, Any]:
     if view_key == "supplier":
         rows = fetchall(
@@ -795,7 +850,8 @@ def _metadata(
         raise ReadModelUnavailable("flow projection output is unavailable")
     row = dict(rows[0])
     output_revision = _int(row.get("output_revision"))
-    project_rollup_revision = _int(row.get("project_rollup_revision"))
+    project_rollup_revision = (_int(prepared_project_revision) if prepared_project_revision is not None
+                               else _int(row.get("project_rollup_revision")))
     contract_rollup_revision = _int(row.get("contract_rollup_revision"))
     generated_at = max(
         _text(row.get("flow_generated_at") or row.get("generated_at")),
@@ -891,6 +947,7 @@ def _load_cost_scope(
     org_id: str,
     project_ids: tuple[str, ...],
     metadata: Mapping[str, Any],
+    prepared_financial_rows: Sequence[Mapping[str, Any]] | None = None,
 ) -> dict[str, Any]:
     revisions = metadata.get("component_revisions")
     if not isinstance(revisions, Mapping):
@@ -1087,7 +1144,7 @@ def _load_cost_scope(
     if len(flow_rows) > _ANALYSIS_INPUT_ROW_LIMIT:
         raise ReadModelUnavailable("flow projection exceeds the bounded analysis input")
 
-    project_rows = list(
+    project_rows = list(prepared_financial_rows) if prepared_financial_rows is not None else list(
         fetchall(
             """
             select project_id,values,output_revision
@@ -1424,163 +1481,6 @@ def _financial_facts_by_code(
     return out
 
 
-def _p1_presenter_rows(
-    scope: Mapping[str, Any],
-    *,
-    view_key: str,
-) -> tuple[list[Any], dict[str, dict[str, Any]]]:
-    """Run the shipping P1 presenter over the exact Cloud projection inputs."""
-
-    from types import SimpleNamespace
-
-    from costflow.cost_code import CostCodeEntry, CostCodeIndex
-    from costflow.project_map import ProjectIndex, ProjectResolver, make_project
-    from costflow.schema import Record
-    from costflow.split_engine import SplitRow
-    from costflow.views import presenter
-    from costflow.views.grid_columns import ViewMode
-
-    flows = [dict(row) for row in scope.get("flows") or ()]
-    records: list[Record] = []
-    record_by_identity: dict[tuple[str, str], Record] = {}
-    rows_by_record: dict[int, list[SplitRow]] = defaultdict(list)
-    flow_by_row_id: dict[str, dict[str, Any]] = {}
-    for flow in flows:
-        source_key = _text(flow.get("source_key"))
-        record_key = _text(flow.get("record_key"))
-        row_id = _text(flow.get("row_id"))
-        record_id = _int(flow.get("record_id"))
-        identity = (source_key, record_key)
-        if not all((*identity, row_id)) or record_id <= 0:
-            raise ReadModelUnavailable("P1 presenter source identity is incomplete")
-        record = record_by_identity.get(identity)
-        effective = {
-            "amount": flow.get("flow_amount"),
-            "flow_type": flow.get("flow_type"),
-            "status": flow.get("flow_status"),
-            "request_no": flow.get("request_no"),
-            "desc_reason": flow.get("flow_reason"),
-            "desc_details": flow.get("flow_details"),
-            "desc_project": flow.get("flow_project"),
-            "payer": flow.get("payer"),
-            "payee": flow.get("payee"),
-            "has_attachment": flow.get("has_attachment"),
-            "attachment_count": flow.get("attachment_count"),
-            "url": flow.get("attachment"),
-            "remark": flow.get("remark"),
-        }
-        if record is None:
-            record = Record(
-                record_id=record_id,
-                excel_row=_int(flow.get("source_row")),
-                raw=dict(effective),
-                effective=dict(effective),
-                record_key=record_key,
-                derived={
-                    "include_in_dynamic": _text(flow.get("include_in_dynamic")),
-                    "recognized_vendor_id": _text(flow.get("vendor_id")),
-                    "recognized_vendor_name": _text(flow.get("vendor_name")),
-                    "recognized_vendor_state": _text(flow.get("vendor_state")),
-                    "is_off_process": bool(flow.get("is_off_process")),
-                    "off_process_id": _text(flow.get("off_process_id")),
-                },
-            )
-            records.append(record)
-            record_by_identity[identity] = record
-        elif record.record_id != record_id:
-            raise ReadModelUnavailable("P1 presenter record scope is ambiguous")
-        if row_id in flow_by_row_id:
-            raise ReadModelUnavailable("P1 presenter split identity is duplicated")
-        split = SplitRow(
-            row_id=row_id,
-            record_id=record_id,
-            parent_row_id=_text(flow.get("parent_row_id")) or None,
-            level=_int(flow.get("level")),
-            sort_order=_int(flow.get("sort_order")),
-            project_name=_text(flow.get("project_name")),
-            cost_code=_text(flow.get("cost_code")),
-            split_amount=_to_float(flow.get("split_amount")),
-            split_basis=_text(flow.get("projection_split_basis") or flow.get("split_basis")),
-            warning_flags=_string_values(flow.get("warning_flags")),
-            is_user_modified=bool(flow.get("is_user_modified")),
-            recognized_project_id=_text(
-                flow.get("recognized_project_id") or flow.get("project_id")
-            ),
-            recognized_project_state=_text(flow.get("recognized_project_state")),
-            recognized_project_name=_text(flow.get("recognized_project_name")),
-            recognized_cost_code=_text(flow.get("recognized_cost_code")),
-            recognized_cost_code_state=_text(flow.get("recognized_cost_code_state")),
-            recognized_cost_code_desc=_text(flow.get("recognized_cost_code_desc")),
-            is_off_process=bool(flow.get("is_off_process")),
-        )
-        rows_by_record[record_id].append(split)
-        flow_by_row_id[row_id] = flow
-    if set(rows_by_record) != {record.record_id for record in records}:
-        raise ReadModelUnavailable("P1 presenter record projection is incomplete")
-    for record_rows in rows_by_record.values():
-        record_rows.sort(key=lambda item: (item.sort_order, item.row_id))
-
-    cost_codes = CostCodeIndex(
-        [
-            CostCodeEntry(
-                code=_text(row.get("code")),
-                description=_text(row.get("description")),
-                desc_zh=_text(row.get("desc_zh")),
-                scope_en=_text(row.get("scope_en")),
-                scope_zh=_text(row.get("scope_zh")),
-                level=_int(row.get("level")) or 3,
-                sort_index=_int(row.get("sort_index")),
-            )
-            for row in sorted(
-                scope.get("cost_code_rows") or (),
-                key=lambda item: (
-                    _text(item.get("code")),
-                    _text(item.get("description")).casefold(),
-                    _text(item.get("desc_zh")).casefold(),
-                    _int(item.get("sort_index")),
-                ),
-            )
-            if _text(row.get("code"))
-        ]
-    )
-    project_resolver = ProjectResolver(
-        ProjectIndex(
-            [
-                make_project(
-                    _text(row.get("project_id")),
-                    _text(row.get("project_name")),
-                    project_number=_text(row.get("project_number"))
-                    or _text(row.get("project_id")),
-                )
-                for row in scope.get("project_master_rows") or ()
-                if _text(row.get("project_id")) and _text(row.get("project_name"))
-            ]
-        )
-    )
-    # Contract attribution is already authoritative on each Total Flow leaf.
-    # The Cost Code presenter receives no matcher input: downstream views may
-    # format and aggregate those leaves, but must never recognize them again.
-    contracts_by_row: dict[str, dict[str, Any]] = {}
-    presenter.set_contract_match_context()
-    engine = SimpleNamespace(
-        rows_by_record=rows_by_record,
-        all_rows={
-            split.row_id: split for record_rows in rows_by_record.values() for split in record_rows
-        },
-    )
-    mode = ViewMode.COST_CODE if view_key == "cost_code" else ViewMode.FEE_CATEGORY
-    return (
-        presenter.build_rows(
-            records,
-            engine,
-            cost_codes,
-            view_mode=mode,
-            contracts_by_row=contracts_by_row,
-            project_resolver=project_resolver,
-            project_budgets_by_code=dict(scope.get("project_budgets_by_code") or {}),
-        ),
-        flow_by_row_id,
-    )
 
 
 def _p1_ledger_contracts(
@@ -1641,1011 +1541,22 @@ def _p1_ledger_contracts(
     return [LedgerContract(**contract) for contract in grouped.values()]
 
 
-def _string_values(value: Any) -> list[str]:
-    raw = value
-    if isinstance(raw, str):
-        try:
-            raw = json.loads(raw)
-        except json.JSONDecodeError:
-            raw = [raw]
-    if not isinstance(raw, Sequence) or isinstance(raw, (str, bytes, bytearray)):
-        return []
-    return [_text(item) for item in raw if _text(item)]
 
 
-def _attributed_contract_display(values: Mapping[str, Any]) -> str:
-    from costflow.services.contract_display import attributed_contract_text
-
-    return attributed_contract_text(values)
 
 
-def _empty_cost_code_source_values() -> dict[str, Any]:
-    return {
-        "source_key": "",
-        "record_key": "",
-        "record_id": -1,
-        "project_id": "",
-        "project_name": "",
-        "recognized_project_name": "",
-        "request_no": "",
-        "flow_url": "",
-        "flow_type": "",
-        "flow_status": "",
-        "vendor_name": "",
-        "recognized_vendor_name": "",
-        "flow_reason": "",
-        "flow_details": "",
-        "flow_project": "",
-        "flow_detail_semantic": False,
-        "flow_cost_code": "",
-        "flow_cost_code_description": "",
-        "recognized_cost_code": "",
-        "recognized_cost_code_desc": "",
-        "recognized_cost_code_description": "",
-        "include_in_dynamic": "",
-        "_source_include_in_dynamic": "",
-        "payer": "",
-        "payee": "",
-        "has_attachment": False,
-        "attachment_count": 0,
-        "attachment": "",
-        "_source_attachment": "",
-        "split_row_type": "",
-        "split_basis": "",
-        "remark": "",
-        "contract_ids": [],
-    }
 
 
-def _cost_code_source_values(flow: Mapping[str, Any]) -> dict[str, Any]:
-    source_project_name = _text(flow.get("project_name"))
-    source_flow_project = _text(flow.get("flow_project"))
-    process_project_name = source_flow_project or source_project_name
-    recognized_project_name = _text(flow.get("recognized_project_name"))
-    return {
-        "source_key": _text(flow.get("source_key")),
-        "record_key": _text(flow.get("record_key")),
-        "record_id": _int(flow.get("record_id")),
-        "project_ids": [
-            _text(value)
-            for value in (
-                flow.get("record_project_ids")
-                or flow.get("project_ids")
-                or ()
-            )
-            if _text(value)
-        ],
-        "project_id": _text(flow.get("project_id")),
-        "recognized_project_id": _text(
-            flow.get("recognized_project_id") or flow.get("project_id")
-        ),
-        "row_revision": _int(flow.get("row_revision") or flow.get("output_revision")),
-        "cell_state_revision": _int(flow.get("cell_state_revision")),
-        "remark_state_revision": _int(flow.get("remark_state_revision")),
-        "contract_override_revision": _int(flow.get("contract_override_revision")),
-        "vendor_override_revision": _int(flow.get("vendor_override_revision")),
-        "flow_amount_override_revision": _int(
-            flow.get("flow_amount_override_revision")
-        ),
-        # These source fields are immutable lineage evidence.  Project scoping
-        # is carried by project_id; it must never replace the visible source
-        # project name in a downstream analysis view.
-        "_source_project_name": source_project_name,
-        "_source_flow_project": source_flow_project,
-        "project_name": process_project_name,
-        "recognized_project_name": recognized_project_name,
-        "request_no": _text(flow.get("request_no")),
-        "flow_url": _text(flow.get("flow_url") or flow.get("url") or flow.get("attachment")),
-        "flow_type": _text(flow.get("flow_type")),
-        "flow_status": _text(flow.get("flow_status")),
-        "vendor_name": _text(flow.get("vendor_name")),
-        "recognized_vendor_name": _text(flow.get("vendor_name")),
-        "vendor_id": _text(flow.get("vendor_id")),
-        "flow_reason": _text(flow.get("flow_reason")),
-        "flow_details": _text(flow.get("flow_details")),
-        "flow_project": source_flow_project,
-        "flow_detail_semantic": not bool(flow.get("is_off_process")),
-        "is_off_process": bool(flow.get("is_off_process")),
-        "off_process_id": _text(flow.get("off_process_id")),
-        "ledger_comparison": dict(flow.get("ledger_comparison") or {}),
-        "flow_cost_code": _text(flow.get("flow_cost_code")),
-        "flow_cost_code_description": _text(flow.get("flow_cost_code_description")),
-        "flow_cost_code_all_matched": bool(flow.get("flow_cost_code_all_matched")),
-        "recognized_cost_code": _text(flow.get("recognized_cost_code")),
-        "recognized_cost_code_desc": _text(flow.get("recognized_cost_code_desc")),
-        "recognized_cost_code_description": _text(
-            flow.get("recognized_cost_code_description")
-        ),
-        "include_in_dynamic": _text(flow.get("include_in_dynamic")),
-        "_source_include_in_dynamic": _text(flow.get("include_in_dynamic")),
-        "payer": _text(flow.get("payer")),
-        "payee": _text(flow.get("payee")),
-        "has_attachment": flow.get("has_attachment"),
-        "attachment_count": _int(flow.get("attachment_count")),
-        "attachment": _text(flow.get("attachment")),
-        "_source_attachment": _text(flow.get("attachment")),
-        "split_row_type": _text(flow.get("split_row_type")),
-        "split_basis": _text(flow.get("projection_split_basis") or flow.get("split_basis")),
-        "remark": _text(flow.get("remark")),
-        "contract_ids": list(flow.get("contract_ids") or ()),
-        "attributed_contract_entries": list(flow.get("attributed_contract_entries") or ()),
-    }
 
 
-def _grid_row_presentation_values(row: Any) -> dict[str, Any]:
-    """Preserve the released presenter styling across the runtime wire seam.
-
-    The presenter is the authority for hierarchy, recognition, edited/error
-    cells and their explanatory tooltips.  Reconstructing only its text cells
-    makes distinct business states look identical in the cloud runtime.
-    """
-
-    return {
-        "background": _text(getattr(row, "background", "")),
-        "cell_backgrounds": dict(getattr(row, "cell_backgrounds", {}) or {}),
-        "cell_fg": dict(getattr(row, "cell_fg", {}) or {}),
-        "cell_bold": sorted(str(value) for value in (getattr(row, "cell_bold", set()) or set())),
-        "tooltips": dict(getattr(row, "tooltips", {}) or {}),
-    }
 
 
-def _build_cost_code_rows(scope: Mapping[str, Any]) -> list[dict[str, Any]]:
-    if not scope.get("flows"):
-        return _build_empty_flow_cost_code_rows(scope)
-    presenter_rows, flow_by_row_id = _p1_presenter_rows(scope, view_key="cost_code")
-    entries = dict(scope.get("entries") or {})
-    facts = dict(scope.get("facts") or {})
-    # Source/presenter rows may still carry a human suffix (``04-1400
-    # Material``) while the persisted financial fact is correctly keyed by
-    # ``04-1400``.  Dictionary entries are not guaranteed for every historical
-    # source code, so identity resolution must also recognize the finite set of
-    # authoritative fact keys.  This is display binding only: original source
-    # text remains in the private/source fields below.
-    authority_markers = (
-        "row_count",
-        "own_budget_amount",
-        "own_incurred_amount",
-        "own_paid_amount",
-        "own_contract_amount",
-        "budget_amount",
-        "incurred_amount",
-        "paid_amount",
-        "contract_amount",
-        "dynamic_amount",
-        "pending_amount",
-        "budget_overrun",
-        "budget_surplus",
-        "has_own_budget",
-        "has_budget",
-    )
-    identity_entries = {
-        code: {}
-        for code, fact in facts.items()
-        if any(fact.get(field) not in (None, "", 0, 0.0) for field in authority_markers)
-    }
-    identity_entries.update(entries)
-    contracts = dict(scope.get("contract_displays") or {})
-    override_revisions = dict(scope.get("cost_code_override_revisions") or {})
-    rows: list[dict[str, Any]] = []
-    group_stack: dict[int, str] = {}
-    header_values: dict[str, dict[str, Any]] = {}
-    for index, row in enumerate(presenter_rows):
-        source_row_id = _text(row.row_id)
-        is_group = bool(row.is_group)
-        if is_group:
-            code = _text(row.raw_cells.get("cc_code"))
-            if not code and source_row_id.startswith("cc-"):
-                code = source_row_id[3:]
-            if code != UNCATEGORIZED_COST_CODE_BUCKET_ID:
-                code = _scope_cost_code(code, identity_entries)
-            level = _int(row.cost_code_level) or 3
-            ancestors = code_ancestors(code)
-            if ancestors:
-                parent_key = ""
-                for ancestor in ancestors:
-                    candidate_key = f"scope:{ancestor}"
-                    candidate = header_values.get(candidate_key)
-                    if candidate is not None and (
-                        _int(candidate.get("cost_code_level")) == level - 1
-                    ):
-                        parent_key = candidate_key
-                        break
-            else:
-                lower_levels = [known for known in group_stack if known < level]
-                parent_key = f"scope:{group_stack[max(lower_levels)]}" if lower_levels else ""
-            group_stack = {
-                known: known_code for known, known_code in group_stack.items() if known < level
-            }
-            group_stack[level] = code
-            header_key = f"scope:{code}"
-            if header_key in header_values:
-                # The frozen presenter can emit a legacy display alias as a
-                # second group header (for example ``001-2100 Allowances``)
-                # after the canonical company-dictionary row.  Both represent
-                # the same Cost Code authority.  Keep one canonical header and
-                # let following detail rows resolve to it instead of publishing
-                # duplicate runtime row identities.
-                continue
-            entry = entries.get(code, {})
-            fact_key = (
-                "(unrecognized)"
-                if code == UNCATEGORIZED_COST_CODE_BUCKET_ID
-                else code
-            )
-            fact = dict(facts.get(fact_key) or {})
-            if not fact:
-                raise ReadModelUnavailable(
-                    f"project rollup cost-code fact is missing for {code or '(empty)'}"
-                )
-            contract = dict(contracts.get(code) or {})
-            footer_own = {
-                "bg_amount": _to_float(fact.get("own_budget_amount")),
-                "subject_incurred_dynamic_cost": _to_float(
-                    fact.get("footer_incurred_amount")
-                ),
-                "subject_unincurred_dynamic_cost": _to_float(
-                    fact.get("footer_pending_amount")
-                ),
-                "subject_dynamic_cost": _to_float(fact.get("footer_dynamic_amount")),
-                "subject_budget_overrun": _to_float(fact.get("footer_budget_overrun")),
-                "subject_budget_surplus": _to_float(fact.get("footer_budget_surplus")),
-                "subject_contract_amount": _to_float(
-                    fact.get("own_contract_amount")
-                ),
-            }
-            values = {
-                "row_kind": "header",
-                "parent_row_key": parent_key,
-                "row_id": source_row_id,
-                "level": int(row.level),
-                "cost_code_level": level,
-                "is_group": True,
-                "merge_group": _text(row.merge_group),
-                "shared_columns": sorted(COST_CODE_SHARED_COLUMNS),
-                "span_overrides": dict(row.span_overrides),
-                "default_collapsed": bool(row.default_collapsed),
-                "scope_cost_code": code,
-                "scope_cost_code_key": code,
-                "cost_code_key": code,
-                "cost_code_description": _text(entry.get("description")),
-                "cost_code_description_zh": _text(entry.get("desc_zh")),
-                "bg_amount": _fmt_amount(fact.get("budget_amount")),
-                "subject_dynamic_cost": _fmt_amount(fact.get("dynamic_amount")),
-                "subject_incurred_dynamic_cost": _fmt_amount(fact.get("incurred_amount")),
-                "subject_unincurred_dynamic_cost": _fmt_optional_amount(
-                    fact.get("pending_amount")
-                ),
-                "subject_unincurred_remark": _text(fact.get("pending_remark")),
-                "pending_children_mismatch": bool(
-                    fact.get("pending_children_mismatch")
-                ),
-                "cost_code_override_revisions": {
-                    field_key: _int(override_revisions.get((code, field_key)))
-                    for field_key in (
-                        "incurred",
-                        "unincurred",
-                        "unincurred_remark",
-                    )
-                },
-                "subject_budget_overrun": _fmt_optional_amount(
-                    fact.get("budget_overrun")
-                ),
-                "subject_budget_surplus": _fmt_optional_amount(
-                    fact.get("budget_surplus")
-                ),
-                "subject_contract_names": _text(contract.get("names")),
-                "subject_contract_amount": _text(contract.get("amount")),
-                "subject_contract_commitment": _to_float(footer_own.get("subject_contract_amount")),
-                "footer_own": footer_own,
-                "flow_count": 0,
-                "flow_amount": _text(row.cells.get("flow_amount")),
-                "split_amount": _text(row.cells.get("split_amount")),
-                **_empty_cost_code_source_values(),
-                **{
-                    field: _display_text(row.cells.get(field)) for field in COST_CODE_DISPLAY_FIELDS
-                },
-                **_grid_row_presentation_values(row),
-                "subject_contract_entries": list(contract.get("entries") or ()),
-                "subject_contract_summary_mode": _text(contract.get("summary_mode")),
-                "subject_contract_count": _int(contract.get("count")),
-                "_exact_p1_display": True,
-                "__budget_detail": list(row.raw_cells.get("__budget_detail") or ()),
-            }
-            # The display-field expansion above intentionally preserves every
-            # released non-financial presenter cell.  Re-apply the persisted
-            # rollup authority last so that a populated Flow scope cannot
-            # overwrite budget/dynamic facts with the legacy local presenter.
-            values.update(
-                {
-                    "bg_amount": _fmt_amount(fact.get("budget_amount")),
-                    "subject_dynamic_cost": _fmt_amount(fact.get("dynamic_amount")),
-                    "subject_incurred_dynamic_cost": _fmt_amount(
-                        fact.get("incurred_amount")
-                    ),
-                    "subject_unincurred_dynamic_cost": _fmt_optional_amount(
-                        fact.get("pending_amount")
-                    ),
-                    "subject_unincurred_remark": _text(fact.get("pending_remark")),
-                    "subject_budget_overrun": _fmt_optional_amount(
-                        fact.get("budget_overrun")
-                    ),
-                    "subject_budget_surplus": _fmt_optional_amount(
-                        fact.get("budget_surplus")
-                    ),
-                    "subject_contract_names": _text(contract.get("names")),
-                    "subject_contract_amount": _text(contract.get("amount")),
-                }
-            )
-            if code == UNCATEGORIZED_COST_CODE_BUCKET_ID:
-                # Keep the released display field intact for 2.2.3 clients;
-                # new clients consume the additive semantic key above.
-                values["cc_code"] = _LEGACY_UNCATEGORIZED_COST_CODE
-            header_values[header_key] = values
-            rows.append(
-                {
-                    "_sort_key": f"{index:08d}",
-                    "row_key": header_key,
-                    "section": (
-                        "unmatched_scope"
-                        if code == UNCATEGORIZED_COST_CODE_BUCKET_ID
-                        else "confirmed"
-                    ),
-                    "group_key": code,
-                    "values": values,
-                }
-            )
-            continue
-
-        flow = flow_by_row_id.get(source_row_id)
-        if flow is None:
-            raise ReadModelUnavailable("P1 presenter emitted an unbound Cost Code detail row")
-        parent_key = _cost_code_parent_key(row.merge_group, identity_entries)
-        parent = header_values.get(parent_key)
-        if parent is None:
-            raise ReadModelUnavailable("P1 presenter Cost Code hierarchy is incomplete")
-        values = {
-            **parent,
-            "row_kind": "detail",
-            "parent_row_key": parent_key,
-            "row_id": source_row_id,
-            "level": int(row.level),
-            "cost_code_level": int(row.cost_code_level),
-            "is_group": False,
-            # A legacy presenter alias may be the source row's merge label,
-            # while the runtime hierarchy is keyed by the canonical company
-            # dictionary code.  Geometry and identity must follow the same
-            # canonical parent, not the historical display alias.
-            "merge_group": _text(parent.get("merge_group")),
-            "shared_columns": sorted(
-                COST_CODE_SHARED_COLUMNS
-                | (COST_CODE_SOURCE_SHARED_COLUMNS if int(row.level) == 3 else frozenset())
-            ),
-            "span_overrides": dict(parent.get("span_overrides") or {}),
-            "default_collapsed": bool(row.default_collapsed),
-            "bg_amount": parent["bg_amount"],
-            "subject_dynamic_cost": parent["subject_dynamic_cost"],
-            "subject_incurred_dynamic_cost": parent["subject_incurred_dynamic_cost"],
-            "subject_unincurred_dynamic_cost": "",
-            "subject_unincurred_remark": _text(row.cells.get("subject_unincurred_remark")),
-            "subject_budget_overrun": "",
-            "subject_budget_surplus": "",
-            "subject_contract_names": parent["subject_contract_names"],
-            "subject_contract_amount": parent["subject_contract_amount"],
-            "subject_contract_commitment": 0.0,
-            "footer_own": {},
-            "flow_count": 0 if flow.get("is_off_process") else 1,
-            "flow_amount": _text(row.cells.get("flow_amount")),
-            "split_amount": _text(row.cells.get("split_amount")),
-            **_cost_code_source_values(flow),
-            **{field: _display_text(row.cells.get(field)) for field in COST_CODE_DISPLAY_FIELDS},
-            **_grid_row_presentation_values(row),
-            "_exact_p1_display": True,
-        }
-        scoped_source = _cost_code_source_values(flow)
-        # The merged budget cells open their header's detail list.  Keep that
-        # list once per code instead of repeating it on every flow split.
-        values.pop("__budget_detail", None)
-        scoped_flow_project = _text(scoped_source.get("flow_project"))
-        # Presenter output owns formatting only.  Rebind all project-facing
-        # business values to the exact total-flow DTO so this view cannot
-        # re-recognize or rewrite source/recognized project fields.
-        values.update(
-            {
-                key: scoped_source[key]
-                for key in (
-                    "_source_project_name",
-                    "_source_flow_project",
-                    "project_name",
-                    "recognized_project_name",
-                    "flow_project",
-                    "flow_url",
-                )
-            }
-        )
-        flow_code = _text(scoped_source.get("flow_cost_code"))
-        flow_code_description = _text(
-            scoped_source.get("flow_cost_code_description")
-        )
-        recognized_code = _text(scoped_source.get("recognized_cost_code"))
-        recognized_code_description = _text(
-            scoped_source.get("recognized_cost_code_description")
-        )
-        values.update(
-            {
-                # These visible cells are formatting-only aliases of the same
-                # canonical leaf used by Total Flow. The downstream Cost Code
-                # presenter must never substitute its own recognition result.
-                "sw_cost_code": (
-                    f"{flow_code} {flow_code_description}"
-                    if flow_code and flow_code_description
-                    else flow_code
-                ),
-                "recognized_cost_code": (
-                    f"{recognized_code} {recognized_code_description}"
-                    if recognized_code and recognized_code_description
-                    else recognized_code or flow_code
-                ),
-                "flow_cost_code": flow_code,
-                "flow_cost_code_description": flow_code_description,
-                "recognized_cost_code_key": recognized_code,
-                "recognized_cost_code_description": recognized_code_description,
-                "attributed_contract": _attributed_contract_display(scoped_source),
-            }
-        )
-        values["flow_detail"] = "\n".join(
-            item
-            for item in (
-                _text(flow.get("flow_reason")),
-                _text(flow.get("flow_details")),
-                scoped_flow_project,
-            )
-            if item
-        )
-        values.update(
-            {
-                field: parent[field]
-                for field in (
-                    "bg_amount",
-                    "subject_dynamic_cost",
-                    "subject_incurred_dynamic_cost",
-                    "subject_contract_names",
-                    "subject_contract_amount",
-                )
-            }
-        )
-        # Summary-only cells belong to Cost Code headers.  Presenter aliases
-        # and the authoritative parent rebind above must never copy them onto
-        # a Flow or split detail row.
-        values.update(
-            {
-                "subject_unincurred_dynamic_cost": "",
-                "subject_budget_overrun": "",
-                "subject_budget_surplus": "",
-            }
-        )
-        # The frozen presenter can still carry a historical display alias
-        # (for example ``001-2100 Allowances``) after the row has resolved to
-        # the canonical ``01-21-0000`` authority bucket.  A detail row must
-        # display the same Cost Code identity as its canonical parent.  The
-        # source-specific fields below continue to preserve the original
-        # imported text for diagnostics.
-        values.update(
-            {
-                "cc_code": parent.get("cc_code", ""),
-                "cc_desc_zh": parent.get("cc_desc_zh", ""),
-                "cost_code_description": parent.get("cost_code_description", ""),
-                "cost_code_description_zh": parent.get(
-                    "cost_code_description_zh", ""
-                ),
-            }
-        )
-        stable = ":".join(
-            (
-                values["source_key"],
-                values["record_key"],
-                source_row_id,
-            )
-        )
-        rows.append(
-            {
-                "_sort_key": f"{index:08d}:{stable}",
-                "row_key": f"detail:{parent['scope_cost_code']}:{stable}",
-                "section": (
-                    "unmatched_scope"
-                    if parent["scope_cost_code"] == UNCATEGORIZED_COST_CODE_BUCKET_ID
-                    else "confirmed"
-                ),
-                "group_key": parent["scope_cost_code"],
-                "values": values,
-            }
-        )
-    # A legacy alias can make P1 emit a second, late group header.  The
-    # duplicate header is suppressed above, but its detail rows previously
-    # retained the late presenter position.  That split one canonical group
-    # into distant blocks, so merged values appeared beneath unrelated Cost
-    # Codes while scrolling.  Rebuild the finite hierarchy from the already
-    # authoritative parent_row_key and keep every detail adjacent to its one
-    # canonical header.
-    headers_by_parent: dict[str, list[dict[str, Any]]] = {}
-    details_by_parent: dict[str, list[dict[str, Any]]] = {}
-    for item in rows:
-        item_values = item.get("values") or {}
-        parent_key = _text(item_values.get("parent_row_key"))
-        target = (
-            headers_by_parent
-            if _text(item_values.get("row_kind")) == "header"
-            else details_by_parent
-        )
-        target.setdefault(parent_key, []).append(item)
-
-    ordered: list[dict[str, Any]] = []
-    emitted: set[str] = set()
-
-    def append_header(item: dict[str, Any]) -> None:
-        row_key = _text(item.get("row_key"))
-        if not row_key or row_key in emitted:
-            return
-        emitted.add(row_key)
-        ordered.append(item)
-        for detail in details_by_parent.get(row_key, ()):
-            detail_key = _text(detail.get("row_key"))
-            if detail_key and detail_key not in emitted:
-                emitted.add(detail_key)
-                ordered.append(detail)
-        for child in headers_by_parent.get(row_key, ()):
-            append_header(child)
-
-    for root in headers_by_parent.get("", ()):
-        append_header(root)
-    # Preserve observability if malformed historical data contains an orphan;
-    # normal verified snapshots do not enter this fail-safe branch.
-    for item in rows:
-        item_key = _text(item.get("row_key"))
-        if item_key in emitted:
-            continue
-        if _text((item.get("values") or {}).get("row_kind")) == "header":
-            append_header(item)
-        else:
-            emitted.add(item_key)
-            ordered.append(item)
-    for position, item in enumerate(ordered):
-        item["_sort_key"] = f"{position:08d}"
-    return ordered
 
 
-def _build_empty_flow_cost_code_rows(scope: Mapping[str, Any]) -> list[dict[str, Any]]:
-    """Render authoritative budget facts when a project legitimately has no Flow rows."""
-
-    entries = dict(scope.get("entries") or {})
-    facts = dict(scope.get("facts") or {})
-    contracts = dict(scope.get("contract_displays") or {})
-    override_revisions = dict(scope.get("cost_code_override_revisions") or {})
-    codes = sorted(facts, key=lambda code: _cost_code_sort_key(code, entries))
-    budget_presenter_rows = {}
-    if scope.get("project_budgets_by_code"):
-        budget_presenter_rows = {
-            _text(row.raw_cells.get("cc_code")): row
-            for row in _p1_presenter_rows(scope, view_key="cost_code")[0]
-            if row.is_group
-        }
-    rows: list[dict[str, Any]] = []
-    for index, code in enumerate(codes):
-        fact = dict(facts[code])
-        entry = entries.get(code, {})
-        unmatched = code == "(unrecognized)"
-        display_code = "" if unmatched else code
-        level = 1 if unmatched else (_int(fact.get("level")) or 3)
-        parent_code = ""
-        for ancestor in code_ancestors(code):
-            ancestor_fact = dict(facts.get(ancestor) or {})
-            ancestor_level = _int(ancestor_fact.get("level")) or 3
-            if ancestor_fact and ancestor_level == level - 1:
-                parent_code = ancestor
-                break
-        pending = _to_float(fact.get("footer_pending_amount"))
-        overrun = _to_float(fact.get("footer_budget_overrun"))
-        surplus = _to_float(fact.get("footer_budget_surplus"))
-        own_incurred = _to_float(fact.get("own_incurred_amount"))
-        contract = contracts.get(
-            code,
-            {"names": "", "amount": "", "commitment": 0.0},
-        )
-        values = {
-            "row_kind": "header",
-            "parent_row_key": f"scope:{parent_code}" if parent_code else "",
-            "row_id": f"cc-{display_code or '__unmatched__'}",
-            "level": 0,
-            "cost_code_level": level,
-            "is_group": True,
-            "merge_group": f"cc-{display_code or '__unmatched__'}",
-            "shared_columns": sorted(COST_CODE_SHARED_COLUMNS),
-            "span_overrides": {
-                field: f"bgcc-{display_code or '__unmatched__'}"
-                for field in sorted(COST_CODE_BUDGET_SPAN_FIELDS)
-            },
-            "default_collapsed": False,
-            "scope_cost_code": display_code,
-            "scope_cost_code_key": (
-                UNCATEGORIZED_COST_CODE_BUCKET_ID if unmatched else display_code
-            ),
-            "cost_code_key": (
-                UNCATEGORIZED_COST_CODE_BUCKET_ID if unmatched else display_code
-            ),
-            "cost_code_description": _text(entry.get("description")),
-            "cost_code_description_zh": _text(entry.get("desc_zh")),
-            "bg_amount": _fmt_amount(fact.get("budget_amount")),
-            "subject_dynamic_cost": _fmt_amount(fact.get("dynamic_amount")),
-            "subject_incurred_dynamic_cost": _fmt_amount(fact.get("incurred_amount")),
-            "subject_unincurred_dynamic_cost": _fmt_optional_amount(
-                fact.get("pending_amount")
-            ),
-            "subject_unincurred_remark": _text(fact.get("pending_remark")),
-            "pending_children_mismatch": bool(
-                fact.get("pending_children_mismatch")
-            ),
-            "cost_code_override_revisions": {
-                field_key: _int(override_revisions.get((code, field_key)))
-                for field_key in (
-                    "incurred",
-                    "unincurred",
-                    "unincurred_remark",
-                )
-            },
-            "subject_budget_overrun": _fmt_optional_amount(
-                fact.get("budget_overrun")
-            ),
-            "subject_budget_surplus": _fmt_optional_amount(
-                fact.get("budget_surplus")
-            ),
-            "subject_contract_names": _text(contract.get("names")),
-            "subject_contract_amount": _text(contract.get("amount")),
-            "subject_contract_entries": list(contract.get("entries") or ()),
-            "subject_contract_summary_mode": _text(contract.get("summary_mode")),
-            "subject_contract_count": _int(contract.get("count")),
-            "subject_contract_commitment": _to_float(fact.get("own_contract_amount")),
-            "footer_own": {
-                "bg_amount": _to_float(fact.get("own_budget_amount")),
-                "subject_incurred_dynamic_cost": own_incurred,
-                "subject_unincurred_dynamic_cost": pending,
-                "subject_dynamic_cost": _to_float(fact.get("footer_dynamic_amount")),
-                "subject_budget_overrun": overrun,
-                "subject_budget_surplus": surplus,
-                "subject_contract_amount": _to_float(fact.get("own_contract_amount")),
-            },
-            "flow_count": 0,
-            "flow_amount": "",
-            "split_amount": "",
-            **_empty_cost_code_source_values(),
-            **{field: "" for field in COST_CODE_DISPLAY_FIELDS},
-            "_exact_p1_display": True,
-        }
-        # Explicit authority values win over the empty display-field defaults.
-        values.update(
-            {
-                "cc_code": display_code or _LEGACY_UNCATEGORIZED_COST_CODE,
-                "cc_desc_zh": _text(entry.get("desc_zh")),
-                "scope_cost_code": display_code,
-                "cost_code_description": _text(entry.get("description")),
-                "cost_code_description_zh": _text(entry.get("desc_zh")),
-                "bg_amount": _fmt_amount(fact.get("budget_amount")),
-                "subject_dynamic_cost": _fmt_amount(fact.get("dynamic_amount")),
-                "subject_incurred_dynamic_cost": _fmt_amount(fact.get("incurred_amount")),
-                "subject_unincurred_dynamic_cost": _fmt_optional_amount(
-                    fact.get("pending_amount")
-                ),
-                "subject_unincurred_remark": _text(fact.get("pending_remark")),
-                "subject_budget_overrun": _fmt_optional_amount(
-                    fact.get("budget_overrun")
-                ),
-                "subject_budget_surplus": _fmt_optional_amount(
-                    fact.get("budget_surplus")
-                ),
-                "subject_contract_names": _text(contract.get("names")),
-                "subject_contract_amount": _text(contract.get("amount")),
-            }
-        )
-        budget_row = budget_presenter_rows.get(code)
-        if budget_row is not None:
-            for field in ("bg_item", "bg_desc", "bg_qty", "bg_unit", "bg_price", "bg_remark"):
-                values[field] = _display_text(budget_row.cells.get(field))
-            values["__budget_detail"] = list(budget_row.raw_cells.get("__budget_detail") or ())
-        rows.append(
-            {
-                "_sort_key": f"{index:08d}",
-                "row_key": f"scope:{display_code or '__unmatched__'}",
-                "section": "unmatched_scope" if unmatched else "confirmed",
-                "group_key": display_code or "__unmatched__",
-                "values": values,
-            }
-        )
-    return rows
 
 
-def _build_fee_category_rows(scope: Mapping[str, Any]) -> list[dict[str, Any]]:
-    if not scope.get("flows"):
-        return _build_empty_flow_fee_category_rows(scope)
-    presenter_rows, _flow_by_row_id = _p1_presenter_rows(
-        scope,
-        view_key="fee_category",
-    )
-    entries = dict(scope.get("entries") or {})
-    rows: list[dict[str, Any]] = []
-    header_values: dict[str, dict[str, Any]] = {}
-    from costflow.cost_logic import fee_category_key, fee_category_legacy_value
-
-    for index, row in enumerate(presenter_rows):
-        category = fee_category_key(row.raw_cells.get("fee_category"))
-        legacy_category = fee_category_legacy_value(category)
-        if row.is_group:
-            header_key = f"fee:{category}"
-            values = {
-                "row_kind": "header",
-                "parent_row_key": "",
-                "row_id": _text(row.row_id),
-                "record_id": -1,
-                "level": int(row.level),
-                "cost_code_level": int(row.cost_code_level),
-                "is_group": True,
-                "merge_group": header_key,
-                "shared_columns": ["fee_category"],
-                "span_overrides": {},
-                "default_collapsed": bool(row.default_collapsed),
-                "footer_own": {},
-                "source_key": "",
-                "record_key": "",
-                "fee_category": legacy_category,
-                "fee_category_key": category,
-                "fee_leaf_code_count": _int(row.raw_cells.get("fee_leaf_code_count")),
-                "scope_cost_code": "",
-                "cost_code_description": "",
-                "cost_code_description_zh": "",
-                "fee_budget_amount": _text(row.cells.get("fee_budget_amount")),
-                "fee_incurred_dynamic_cost": _text(row.cells.get("fee_incurred_dynamic_cost")),
-                "fee_unincurred_dynamic_cost": _text(row.cells.get("fee_unincurred_dynamic_cost")),
-                "fee_dynamic_cost": _text(row.cells.get("fee_dynamic_cost")),
-                "fee_budget_overrun": _text(row.cells.get("fee_budget_overrun")),
-                "fee_budget_surplus": _text(row.cells.get("fee_budget_surplus")),
-                **{field: _text(row.cells.get(field)) for field in FEE_CATEGORY_DISPLAY_FIELDS},
-                **_grid_row_presentation_values(row),
-                "_exact_p1_display": True,
-            }
-            values["fee_category"] = legacy_category
-            if values["fee_leaf_code_count"]:
-                values["fee_notes"] = _legacy_fee_leaf_note(
-                    values["fee_leaf_code_count"]
-                )
-            header_values[header_key] = values
-            rows.append(
-                {
-                    "_sort_key": f"{index:08d}",
-                    "row_key": header_key,
-                    "section": "confirmed",
-                    "group_key": category,
-                    "values": values,
-                }
-            )
-            continue
-        source_row_id = _text(row.row_id)
-        prefix = f"fee-{category}-"
-        code = source_row_id[len(prefix) :] if source_row_id.startswith(prefix) else ""
-        if not code:
-            raise ReadModelUnavailable(
-                "P1 presenter emitted an unidentified Fee Category detail row"
-            )
-        header_key = f"fee:{category}"
-        header = header_values.get(header_key)
-        if header is None:
-            raise ReadModelUnavailable("P1 presenter Fee Category hierarchy is incomplete")
-        entry = entries.get(code, {})
-        values = {
-            **header,
-            "row_kind": "detail",
-            "parent_row_key": header_key,
-            "row_id": source_row_id,
-            "cost_code_level": int(row.cost_code_level),
-            "is_group": False,
-            "merge_group": header_key,
-            "scope_cost_code": code,
-            "scope_cost_code_key": code,
-            "cost_code_description": _text(entry.get("description")),
-            "cost_code_description_zh": _text(entry.get("desc_zh")),
-            "fee_budget_amount": _text(row.cells.get("fee_budget_amount")),
-            "fee_incurred_dynamic_cost": _text(row.cells.get("fee_incurred_dynamic_cost")),
-            "fee_unincurred_dynamic_cost": _text(row.cells.get("fee_unincurred_dynamic_cost")),
-            "fee_dynamic_cost": _text(row.cells.get("fee_dynamic_cost")),
-            "fee_budget_overrun": _text(row.cells.get("fee_budget_overrun")),
-            "fee_budget_surplus": _text(row.cells.get("fee_budget_surplus")),
-            **{field: _text(row.cells.get(field)) for field in FEE_CATEGORY_DISPLAY_FIELDS},
-            **_grid_row_presentation_values(row),
-            "_exact_p1_display": True,
-        }
-        values["fee_category"] = legacy_category
-        rows.append(
-            {
-                "_sort_key": f"{index:08d}:{code}",
-                "row_key": f"fee:{category}:scope:{code}",
-                "section": (
-                    "unmatched_scope"
-                    if code == UNCATEGORIZED_COST_CODE_BUCKET_ID
-                    else "confirmed"
-                ),
-                "group_key": category,
-                "values": values,
-            }
-        )
-    # The presenter remains the authority for released hierarchy styling, but
-    # its financial inputs are Flow-only in the Business API process.  Use the
-    # persisted project-rollup facts for every amount and include budget-only
-    # codes that have no Flow row, then carry over styling where identities
-    # coincide.
-    presented_by_key = {row["row_key"]: row for row in rows}
-    authoritative_rows = _build_empty_flow_fee_category_rows(scope)
-    presentation_fields = (
-        "background",
-        "cell_backgrounds",
-        "cell_fg",
-        "cell_bold",
-        "tooltips",
-    )
-    for authority_row in authoritative_rows:
-        presented = presented_by_key.get(authority_row["row_key"])
-        if presented is None:
-            continue
-        presented_values = dict(presented.get("values") or {})
-        authority_values = authority_row["values"]
-        for field in presentation_fields:
-            if field in presented_values:
-                authority_values[field] = presented_values[field]
-    return authoritative_rows
 
 
-def _build_empty_flow_fee_category_rows(scope: Mapping[str, Any]) -> list[dict[str, Any]]:
-    """Aggregate the same project-rollup facts used by the empty-flow Cost Code view."""
-
-    from costflow.cost_logic import (
-        FEE_CATEGORIES,
-        classify_fee_category,
-        fee_category_key,
-        fee_category_legacy_value,
-    )
-    entries = dict(scope.get("entries") or {})
-    dictionary_codes = {
-        _text(row.get("code"))
-        for row in scope.get("cost_code_rows") or ()
-        if _text(row.get("code"))
-    }
-    buckets: dict[str, list[dict[str, Any]]] = defaultdict(list)
-    for code, raw_fact in dict(scope.get("facts") or {}).items():
-        fact = dict(raw_fact)
-        # Recognition snapshots can carry a descriptive hint for a raw code,
-        # but only the company dictionary may classify business Cost Codes.
-        entry = entries.get(code, {}) if code in dictionary_codes else {}
-        category = fee_category_key(
-            classify_fee_category(
-                "" if code == "(unrecognized)" else code,
-                _text(entry.get("description")),
-                fact.get("own_contract_amount"),
-            )
-        )
-        if not bool(fact.get("has_own_budget")) and not any(
-            _to_float(fact.get(field))
-            for field in (
-                "own_budget_amount",
-                "own_incurred_amount",
-                "own_paid_amount",
-                "own_contract_amount",
-                "row_count",
-            )
-        ):
-            continue
-        buckets[category].append(fact)
-
-    rows: list[dict[str, Any]] = []
-    for category_index, legacy_category in enumerate(FEE_CATEGORIES):
-        category = fee_category_key(legacy_category)
-        code_facts = sorted(
-            buckets.get(category, ()),
-            key=lambda fact: _cost_code_sort_key(_text(fact.get("cost_code")), entries),
-        )
-        if not code_facts:
-            continue
-        budget = round(sum(_to_float(f.get("own_budget_amount")) for f in code_facts), 2)
-        incurred = round(
-            sum(_to_float(f.get("own_incurred_amount")) for f in code_facts), 2
-        )
-        header_key = f"fee:{category}"
-        header_values = {
-            "row_kind": "header",
-            "parent_row_key": "",
-            "row_id": f"fee-{category}",
-            "record_id": -1,
-            "level": 0,
-            "cost_code_level": 1,
-            "is_group": True,
-            "merge_group": header_key,
-            "shared_columns": ["fee_category"],
-            "span_overrides": {},
-            "default_collapsed": False,
-            "footer_own": {},
-            "source_key": "",
-            "record_key": "",
-            "fee_category": category,
-            "fee_category_key": category,
-            "fee_leaf_code_count": len(code_facts),
-            "scope_cost_code": "",
-            "cost_code_description": "",
-            "cost_code_description_zh": "",
-            "fee_budget_amount": _fmt_amount(budget),
-            "fee_incurred_dynamic_cost": _fmt_amount(incurred),
-            "fee_unincurred_dynamic_cost": "",
-            "fee_dynamic_cost": "",
-            "fee_budget_overrun": "",
-            "fee_budget_surplus": "",
-            **{field: "" for field in FEE_CATEGORY_DISPLAY_FIELDS},
-            "_exact_p1_display": True,
-        }
-        header_values.update(
-            {
-                "fee_category": fee_category_legacy_value(category),
-                "fee_category_key": category,
-                "fee_leaf_code_count": len(code_facts),
-                "fee_budget_amount": _fmt_amount(budget),
-                "fee_incurred_dynamic_cost": _fmt_amount(incurred),
-                "fee_unincurred_dynamic_cost": "",
-                "fee_dynamic_cost": "",
-                "fee_budget_overrun": "",
-                "fee_budget_surplus": "",
-                "fee_notes": _legacy_fee_leaf_note(len(code_facts)),
-            }
-        )
-        rows.append(
-            {
-                "_sort_key": f"{category_index:02d}:0",
-                "row_key": header_key,
-                "section": "confirmed",
-                "group_key": category,
-                "values": header_values,
-            }
-        )
-        for detail_index, fact in enumerate(code_facts):
-            code = _text(fact.get("cost_code"))
-            display_code = "" if code == "(unrecognized)" else code
-            entry = entries.get(code, {}) if code in dictionary_codes else {}
-            values = {
-                **header_values,
-                "row_kind": "detail",
-                "parent_row_key": header_key,
-                "row_id": f"fee-{category}-{display_code or '__unmatched__'}",
-                "cost_code_level": 2,
-                "is_group": False,
-                "scope_cost_code": display_code,
-                "scope_cost_code_key": (
-                    UNCATEGORIZED_COST_CODE_BUCKET_ID
-                    if code == "(unrecognized)"
-                    else display_code
-                ),
-                "cost_code_description": _text(entry.get("description")),
-                "cost_code_description_zh": _text(entry.get("desc_zh")),
-                "fee_budget_amount": _fmt_amount(fact.get("own_budget_amount")),
-                "fee_incurred_dynamic_cost": _fmt_amount(
-                    fact.get("own_incurred_amount")
-                ),
-                "fee_unincurred_dynamic_cost": "",
-                "fee_dynamic_cost": "",
-                "fee_budget_overrun": "",
-                "fee_budget_surplus": "",
-            }
-            values["fee_category"] = fee_category_legacy_value(category)
-            rows.append(
-                {
-                    "_sort_key": f"{category_index:02d}:1:{detail_index:08d}:{display_code}",
-                    "row_key": f"fee:{category}:scope:{display_code or '__unmatched__'}",
-                    "section": "unmatched_scope" if not display_code else "confirmed",
-                    "group_key": category,
-                    "values": values,
-                }
-            )
-    return rows
 
 
 def _contract_display_by_code(
@@ -2821,86 +1732,10 @@ def _contract_display_by_code(
     return out
 
 
-def _scope_cost_code(
-    raw_code: str,
-    entries: Mapping[str, Mapping[str, Any]],
-) -> str:
-    unmatched = ""
-    for token in _text(raw_code).split("|"):
-        clean = token.strip()
-        # The released presenter uses a language-neutral semantic bucket on
-        # the wire, while persisted project-rollup facts historically use the
-        # financial authority key ``(unrecognized)``.  They are the same
-        # business bucket; normalize before dictionary matching so a project
-        # with uncategorized Flow rows does not become an unavailable view.
-        if clean == UNCATEGORIZED_COST_CODE_BUCKET_ID:
-            return "(unrecognized)"
-        if clean in entries:
-            return clean
-        # Some released source sheets carry the human description in the
-        # same cell (for example ``001-2100 Allowances``).  The dictionary key
-        # is still the canonical identity; never let the display suffix create
-        # a second financial bucket or bypass the persisted rollup fact.
-        code_prefix = clean.split(maxsplit=1)[0] if clean else ""
-        if code_prefix in entries:
-            return code_prefix
-        # A source row may carry a valid leaf code that the company dictionary
-        # intentionally represents only at its parent section. Resolve that
-        # normalized code to the nearest existing dictionary ancestor instead
-        # of publishing the human display string as a second financial bucket.
-        normalized = normalise_cost_code(clean)
-        if normalized in entries:
-            return normalized
-        for ancestor in code_ancestors(normalized):
-            if ancestor in entries:
-                return ancestor
-        description_suffix = clean[len(code_prefix) :].strip() if code_prefix else ""
-        if description_suffix:
-            description_matches = [
-                code
-                for code, entry in entries.items()
-                if description_suffix.casefold()
-                in {
-                    _text(entry.get("description")).casefold(),
-                    _text(entry.get("desc_zh")).casefold(),
-                }
-            ]
-            if len(description_matches) == 1:
-                return description_matches[0]
-        if clean and not unmatched:
-            unmatched = clean
-    return unmatched or "(unrecognized)"
 
 
-def _cost_code_parent_key(
-    merge_group: Any,
-    entries: Mapping[str, Mapping[str, Any]],
-) -> str:
-    """Bind a presenter detail to the same canonical dictionary header.
-
-    Released source rows can carry a human description in the presenter merge
-    group (for example ``cc-001-2100 Allowances``).  Header construction already
-    resolves that alias through the company dictionary; detail lookup must use
-    the identical resolution instead of treating the display token as a second
-    hierarchy identity.
-    """
-
-    raw_group = _text(merge_group)
-    raw_code = raw_group[3:] if raw_group.startswith("cc-") else raw_group
-    canonical = _scope_cost_code(raw_code, entries)
-    if canonical == "(unrecognized)":
-        canonical = UNCATEGORIZED_COST_CODE_BUCKET_ID
-    return f"scope:{canonical}"
 
 
-def _cost_code_sort_key(
-    code: str,
-    entries: Mapping[str, Mapping[str, Any]],
-) -> tuple[int, int, str]:
-    if code == "(unrecognized)":
-        return (1, _ANALYSIS_INPUT_ROW_LIMIT, code)
-    entry = entries.get(code, {})
-    return (0, _int(entry.get("sort_index")), code)
 
 
 def _contract_ids(value: Any) -> list[str]:
@@ -2927,13 +1762,8 @@ def _unique_flow_amount(rows: Sequence[Mapping[str, Any]]) -> float:
     return round(amount, 2)
 
 
-def _fmt_amount(value: Any) -> str:
-    number = _to_float(value)
-    return "" if not number else f"{number:,.2f}"
 
 
-def _fmt_optional_amount(value: Any) -> str:
-    return "" if value is None else _fmt_amount(value)
 
 
 def _format_amount_or_dash(value: float) -> str:
@@ -3146,31 +1976,6 @@ def _load_supplier_rows(
     )
 
 
-def _supplier_row(row: Mapping[str, Any]) -> dict[str, Any]:
-    group_key = _text(row.get("group_key"))
-    try:
-        split_amount = Decimal(str(row.get("split_amount") or 0)).quantize(
-            Decimal("0.01"),
-            rounding=ROUND_HALF_UP,
-        )
-    except (InvalidOperation, TypeError, ValueError) as exc:
-        raise ReadModelUnavailable("supplier split amount is invalid") from exc
-    return {
-        "_sort_key": f"{_text(row.get('sort_key'))}\x00{group_key}",
-        "row_key": f"supplier:{group_key}",
-        "section": _text(row.get("section")),
-        "group_key": group_key,
-        "values": {
-            "vendor_id": _text(row.get("vendor_id")),
-            "vendor_number": _text(row.get("vendor_number")),
-            "vendor_name": _text(row.get("vendor_name")),
-            "vendor_scope_of_work": _text(row.get("vendor_scope_of_work")),
-            "vendor_scope_cost_codes": _text(row.get("vendor_scope_cost_codes")),
-            "retirement_notes": row.get("retirement_notes") or [],
-            "flow_count": _int(row.get("flow_count")),
-            "split_amount": float(split_amount),
-        },
-    }
 
 
 def _payment_rows(
@@ -3453,8 +2258,6 @@ def _payment_legacy_label(period: date, granularity: str) -> str:
     return _payment_label(period, granularity)
 
 
-def _legacy_fee_leaf_note(count: int) -> str:
-    return f"叶子 Cost Code {int(count)} 项(已去重一级/有子二级)。"
 
 
 def _projection_revision(view_key: str, metadata: Mapping[str, Any]) -> str:
@@ -3539,26 +2342,12 @@ def _canonical_hash(payload: Mapping[str, Any]) -> str:
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
-def _text(value: Any) -> str:
-    return str(value or "").strip()
 
 
-def _display_text(value: Any) -> str:
-    return str(value or "")
 
 
-def _int(value: Any) -> int:
-    try:
-        return int(value or 0)
-    except (TypeError, ValueError):
-        return 0
 
 
-def _to_float(value: Any) -> float:
-    try:
-        return float(value or 0)
-    except (TypeError, ValueError):
-        return 0.0
 
 
 def _optional_float(value: Any) -> float | None:

@@ -1,4 +1,4 @@
-"""Cold desktop requests read committed bytes; publication owns normalization."""
+"""Cold requests share committed facts; clients alone materialize project views."""
 
 import asyncio
 import time
@@ -39,6 +39,15 @@ def test_large_published_project_is_shared_by_concurrent_readers(postgres_dsn, m
                     select 'local','speed_lark','load-'||i,i,'load-leaf-'||i,0,i,true,'project-1','Published project','confirmed',
                     '01-01-0010','confirmed','01-01-0010',1,1 from generate_series(10000,19999) i""")
                 await cur.execute("update business_flow_projection_outputs set detail_rows=10002,rollup_rows=10002,leaf_rows=10003")
+                from business_api.authority_jobs import fingerprint_source_rows
+                from business_api.vendor_supplier_jobs import (
+                    VENDOR_RECOGNITION_SCHEMA_VERSION,
+                    _effective_vendor_match_key,
+                )
+                await fingerprint_source_rows(cur, {"job_id": uuid.uuid4().hex, "source_key": "speed_lark"})
+                await cur.execute("update business_vendor_resolution_rows set raw_payee='Recipient A',effective_match_key=%s,"
+                                  "recognition_schema_version=%s where source_key='speed_lark'",
+                                  (_effective_vendor_match_key("Recipient A", "Recipient A"), VENDOR_RECOGNITION_SCHEMA_VERSION))
                 started = time.perf_counter()
                 await rebuild_project_analysis(cur, {"job_id": uuid.uuid4().hex, "project_ids": ["project-1"]})
                 record_property("publish_10003_leaves_seconds", round(time.perf_counter() - started, 3))
@@ -55,6 +64,8 @@ def _concurrent_project_reads(dsn, record_property):
     from business_api.app import create_app
     from business_api.config import Settings
     from business_api.postgres_read_models import PostgresReadModelProvider
+    from costflow.services.project_fact_snapshot import materialize_project_view
+    from costflow.services.project_facts import project_facts_content_hash
     from costflow.services.runtime_presentation import PRESENTATION_CONTRACT_VERSION
     from tests.test_analysis_projection_read_model import _Auth, _headers
 
@@ -80,41 +91,57 @@ def _concurrent_project_reads(dsn, record_property):
                     await asyncio.gather(task, return_exceptions=True)
 
             client.portal.call(finish_startup)
-            views = ("cost_code", "supplier", "fee_category", "payment")
+            views = ("cost_code", "supplier", "fee_category", "payment", "cost_summary_detail")
+            import threading
+            sample_lock = threading.Lock()
+            sample = []
 
             def load(index):
-                view, user = views[index % 4], f"user-{index % 2 + 1}"
-                params = {"scope_key": "project-1", "view_key": view}
+                user = f"user-{index % 2 + 1}"
+                params = {"scope_key": "project-1", "view_key": "project_facts"}
                 headers = {**_headers(user), "X-CostFlow-Presentation-Contract": PRESENTATION_CONTRACT_VERSION}
                 manifest = client.get("/runtime/snapshots/manifest", headers=headers, params=params)
                 assert manifest.status_code == 200, manifest.text
                 snapshot = client.get("/runtime/snapshots", headers=headers, params=params)
                 assert snapshot.status_code == 200, snapshot.text
                 body = snapshot.json()
-                assert body["content_hash"] == manifest.json()["content_hash"]
-                assert body["payload"]["preferences"]["preferences"]["owner"] == user
-                row_count = len(body["payload"].get("rows") or ())
-                if view == "cost_code":
-                    assert row_count >= 10000, "the large fixture must actually reach the subject snapshot"
-                return view, body["revision"], body["content_hash"], row_count, len(snapshot.content)
+                assert body["content_hash"] == manifest.json()["content_hash"] == project_facts_content_hash(body["payload"])
+                assert all(pref["preferences"]["owner"] == user for pref in body["payload"]["preferences"].values())
+                leaf_count = len(body["payload"]["leaves"])
+                assert leaf_count == 10004  # 10,003 process leaves plus independent off-process cost.
+                with sample_lock:
+                    if not sample:
+                        sample.append(body)
+                return body["revision"], body["content_hash"], leaf_count, len(snapshot.content)
 
             started = time.perf_counter()
             with ThreadPoolExecutor(max_workers=8) as executor:
                 results = list(executor.map(load, range(16)))
-            record_property("sixteen_reads_seconds", round(time.perf_counter() - started, 3))
-            assert len({result[1] for result in results}) == 1
-            assert all(len({result[2] for result in results if result[0] == view}) == 1 for view in views)
-            assert len(payload_reads) == 4  # One persisted payload per view, shared across readers.
+            record_property("sixteen_fact_reads_seconds", round(time.perf_counter() - started, 3))
+            assert len({result[0] for result in results}) == len({result[1] for result in results}) == 1
+            assert len(payload_reads) == 1  # One compressed project generation across users and views.
             cache = application.state.runtime_snapshot_cache
             assert cache._bytes <= 128 * 1024 * 1024 and not cache._pending
             record_property("retained_snapshot_bytes", cache._bytes)
             record_property("retained_snapshot_entries", len(cache._entries))
             record_property("persisted_payload_reads", len(payload_reads))
-            for view, _, _, row_count, wire_bytes in results[:4]:
-                record_property(view + "_rows", row_count)
-                record_property(view + "_wire_bytes", wire_bytes)
-            assert len(cache._entries) == 4  # The large subject now retains compressed bytes too.
+            record_property("project_fact_leaves", results[0][2])
+            record_property("project_fact_wire_bytes", results[0][3])
+            assert len(cache._entries) == 1
             assert cache._bytes < 8 * 1024 * 1024
+            body = sample[0]
+            for view in views:
+                started = time.perf_counter()
+                local = materialize_project_view(body["payload"], view, expected_hash=body["content_hash"],
+                                                 expected_org_id="local", expected_project_id="project-1")
+                assert local["state"] == "ready", local["missing_requirements"]
+                assert local["source_authority"]["content_hash"] == body["content_hash"]
+                assert local["preferences"]["preferences"]["owner"] in {"user-1", "user-2"}
+                if view == "cost_code":
+                    assert len(local["rows"]) >= 10000, "the actual client view must contain the large fixture"
+                record_property(view + "_local_rows", len(local["rows"]))
+                record_property(view + "_assemble_seconds", round(time.perf_counter() - started, 3))
+            assert len(payload_reads) == 1, "local views must never query the publication store"
     finally:
         provider.close()
 
@@ -150,8 +177,8 @@ async def _candidate_failed_cost(dsn, terminal):
         async with conn.cursor() as cur:
             await cur.execute("insert into cloud_project_master(org_id,project_id,project_name) values('local','project-2','Other old')")
             await rebuild_project_analysis(cur, {"job_id": uuid.uuid4().hex, "project_ids": []})
-            await cur.execute("select manifest->'views' as views from business_project_analysis_heads where project_id='project-1'")
-            before = (await cur.fetchone())["views"]
+            await cur.execute("select snapshot.payload->'scope'->'facts' as financial from business_project_analysis_heads head join business_project_runtime_snapshots snapshot on snapshot.org_id=head.org_id and snapshot.project_id=head.project_id and snapshot.revision=head.revision where head.project_id='project-1' and snapshot.view_key='project_facts'")
+            before = (await cur.fetchone())["financial"]
     user = UserContext(user_id="editor", role="super_admin")
     command = MutationDryRunRequest(operation="upsert", entity_type="cost_code_override",
         entity_id="project-1:01-00-0000:unincurred", client_mutation_id=uuid.uuid4().hex,
@@ -174,11 +201,11 @@ async def _candidate_failed_cost(dsn, terminal):
     await asyncio.to_thread(_api, dsn, pending=True)
     async with repository._pool.connection() as conn:
         async with conn.cursor() as cur:
-            await cur.execute("select manifest->'views' as views from business_project_analysis_heads where project_id='project-1'")
-            assert (await cur.fetchone())["views"] == before
+            await cur.execute("select snapshot.payload->'scope'->'facts' as financial from business_project_analysis_heads head join business_project_runtime_snapshots snapshot on snapshot.org_id=head.org_id and snapshot.project_id=head.project_id and snapshot.revision=head.revision where head.project_id='project-1' and snapshot.view_key='project_facts'")
+            assert (await cur.fetchone())["financial"] == before
             await rebuild_project_analysis(cur, {"job_id": uuid.uuid4().hex, "project_ids": ["project-1"]})
-            await cur.execute("select manifest->'views' as views from business_project_analysis_heads where project_id='project-1'")
-            assert (await cur.fetchone())["views"] != before
+            await cur.execute("select snapshot.payload->'scope'->'facts' as financial from business_project_analysis_heads head join business_project_runtime_snapshots snapshot on snapshot.org_id=head.org_id and snapshot.project_id=head.project_id and snapshot.revision=head.revision where head.project_id='project-1' and snapshot.view_key='project_facts'")
+            assert (await cur.fetchone())["financial"] != before
             await cur.execute("select status from business_compute_jobs where job_id=%s", (failed_id,))
             assert (await cur.fetchone())["status"] == terminal
     await asyncio.to_thread(_api, dsn, expected_projects={"Other new", "Published project"})
@@ -200,8 +227,8 @@ async def _candidate_failed_master(dsn, terminal):
         async with conn.cursor() as cur:
             await cur.execute("insert into cloud_project_master(org_id,project_id,project_name) values('local','project-2','Other old')")
             await rebuild_project_analysis(cur, {"job_id": uuid.uuid4().hex, "project_ids": []})
-            await cur.execute("select manifest->'views' as views from business_project_analysis_heads where project_id='project-1'")
-            before = (await cur.fetchone())["views"]
+            await cur.execute("select snapshot.payload->'scope'->'facts' as financial from business_project_analysis_heads head join business_project_runtime_snapshots snapshot on snapshot.org_id=head.org_id and snapshot.project_id=head.project_id and snapshot.revision=head.revision where head.project_id='project-1' and snapshot.view_key='project_facts'")
+            before = (await cur.fetchone())["financial"]
     result = await _commit(repository, UserContext(user_id="editor", role="super_admin"), "project_master", "project-2",
                            payload={"field_key": "project_info_project_name", "new_value": "Other new"})
     run = await repository.run_queued_compute_jobs(max_jobs=3)
@@ -214,8 +241,8 @@ async def _candidate_failed_master(dsn, terminal):
     async with repository._pool.connection() as conn:
         async with conn.cursor() as cur:
             await rebuild_project_analysis(cur, {"job_id": uuid.uuid4().hex, "project_ids": ["project-2"]})
-            await cur.execute("select manifest->'views' as views from business_project_analysis_heads where project_id='project-1'")
-            assert (await cur.fetchone())["views"] == before
+            await cur.execute("select snapshot.payload->'scope'->'facts' as financial from business_project_analysis_heads head join business_project_runtime_snapshots snapshot on snapshot.org_id=head.org_id and snapshot.project_id=head.project_id and snapshot.revision=head.revision where head.project_id='project-1' and snapshot.view_key='project_facts'")
+            assert (await cur.fetchone())["financial"] == before
             await cur.execute("select status from business_compute_jobs where job_id=%s", (failed_id,))
             assert (await cur.fetchone())["status"] == terminal
     await asyncio.to_thread(_api, dsn, expected_projects={"Other new", "Published project"})
@@ -233,8 +260,8 @@ async def _candidate_change(dsn, monkeypatch, operation):
         async with conn.cursor() as cur:
             await cur.execute("insert into cloud_project_master(org_id,project_id,project_name) values('local','project-2','Other old')")
             await rebuild_project_analysis(cur, {"job_id": uuid.uuid4().hex, "project_ids": []})
-            await cur.execute("select manifest->'views' as views from business_project_analysis_heads where project_id='project-1'")
-            before = (await cur.fetchone())["views"]
+            await cur.execute("select snapshot.payload->'scope'->'facts' as financial from business_project_analysis_heads head join business_project_runtime_snapshots snapshot on snapshot.org_id=head.org_id and snapshot.project_id=head.project_id and snapshot.revision=head.revision where head.project_id='project-1' and snapshot.view_key='project_facts'")
+            before = (await cur.fetchone())["financial"]
     await asyncio.to_thread(_api, dsn, expected_projects={"Other old", "Published project"})
     original = analysis_projections._load_cost_scope
 
@@ -253,8 +280,8 @@ async def _candidate_change(dsn, monkeypatch, operation):
     await asyncio.to_thread(_api, dsn, expected_projects=expected)
     async with repository._pool.connection() as conn:
         async with conn.cursor() as cur:
-            await cur.execute("select manifest->'views' as views from business_project_analysis_heads where project_id='project-1'")
-            assert (await cur.fetchone())["views"] == before
+            await cur.execute("select snapshot.payload->'scope'->'facts' as financial from business_project_analysis_heads head join business_project_runtime_snapshots snapshot on snapshot.org_id=head.org_id and snapshot.project_id=head.project_id and snapshot.revision=head.revision where head.project_id='project-1' and snapshot.view_key='project_facts'")
+            assert (await cur.fetchone())["financial"] == before
     await repository._pool.close()
 
 
@@ -309,7 +336,8 @@ def _api(dsn, *, pending=False, expected_projects=None):
     from business_api.app import create_app
     from business_api.config import Settings
     from business_api.postgres_read_models import PostgresReadModelProvider
-    from costflow.services.cloud_runtime import canonical_snapshot_content_hash
+    from costflow.services.project_fact_snapshot import materialize_project_view
+    from costflow.services.project_facts import project_facts_content_hash
     from costflow.services.runtime_presentation import PRESENTATION_CONTRACT_VERSION
     from tests.test_analysis_projection_read_model import _Auth, _headers
 
@@ -336,37 +364,40 @@ def _api(dsn, *, pending=False, expected_projects=None):
 
             # Measure request queries after the separate retained FLOW warm-up.
             client.portal.call(finish_startup)
-            for view in ("cost_code", "supplier", "fee_category", "payment"):
-                headers = {**_headers("user-1"), "X-CostFlow-Presentation-Contract": PRESENTATION_CONTRACT_VERSION}
-                params = {"scope_key": "project-1", "view_key": view}
-                queries.clear()
-                manifest = client.get("/runtime/snapshots/manifest", headers=headers, params=params)
-                if pending:
-                    assert manifest.status_code == 503 and "awaiting publication" in manifest.text
-                    continue
-                assert manifest.status_code == 200, manifest.text
-                assert len(queries) == 1 and "select snapshot.manifest" in queries[0]
-                assert "snapshot.payload" not in queries[0]
-                queries.clear()
-                snapshot = client.get("/runtime/snapshots", headers=headers, params=params)
-                assert snapshot.status_code == 200, snapshot.text
-                body = snapshot.json()
+            headers = {**_headers("user-1"), "X-CostFlow-Presentation-Contract": PRESENTATION_CONTRACT_VERSION}
+            params = {"scope_key": "project-1", "view_key": "project_facts"}
+            queries.clear()
+            manifest = client.get("/runtime/snapshots/manifest", headers=headers, params=params)
+            if pending:
+                assert manifest.status_code == 503 and "awaiting publication" in manifest.text
+                return revisions
+            assert manifest.status_code == 200, manifest.text
+            assert len(queries) == 1 and "snapshot.manifest as payload" in queries[0]
+            assert "snapshot.payload" not in queries[0]
+            queries.clear()
+            snapshot = client.get("/runtime/snapshots", headers=headers, params=params)
+            assert snapshot.status_code == 200, snapshot.text
+            body = snapshot.json()
+            assert body["content_hash"] == manifest.json()["content_hash"] == project_facts_content_hash(body["payload"])
+            assert len(queries) == 2 and all("business_project_runtime_snapshots" in sql for sql in queries)
+            for view in ("cost_code", "supplier", "fee_category", "payment", "cost_summary_detail"):
+                local = materialize_project_view(body["payload"], view, expected_hash=body["content_hash"],
+                                                 expected_org_id="local", expected_project_id="project-1")
+                assert local["state"] == "ready", local["missing_requirements"]
+                assert local["source_authority"]["content_hash"] == body["content_hash"]
                 if view == "cost_code" and expected_projects is not None:
-                    options = body["payload"]["candidate_sources"]["project_info"]["options"]
+                    options = local["candidate_sources"]["project_info"]["options"]
                     assert {option["label"] for option in options} == expected_projects
-                assert body["content_hash"] == manifest.json()["content_hash"] == canonical_snapshot_content_hash(body["payload"])
-                assert len(queries) == 2 and all("business_project_runtime_snapshots" in sql for sql in queries)
-                assert body["payload"]["preferences"]["preferences"]["test_owner"] == "user-1"
-                revisions.add(body["revision"])
-                other = client.get("/runtime/snapshots", params=params,
-                    headers={**_headers("user-2"), "X-CostFlow-Presentation-Contract": PRESENTATION_CONTRACT_VERSION}).json()
-                assert other["content_hash"] == body["content_hash"]
-                assert other["payload"]["preferences"]["preferences"]["test_owner"] == "user-2"
-                rejected = client.get("/runtime/snapshots", headers=headers,
-                    params={**params, "project_ids": "project-2"})
-                assert rejected.status_code == 400
-            if not pending:
-                assert len(revisions) == 1
+                assert local["preferences"]["preferences"]["test_owner"] == "user-1"
+                revisions.add(local["projection_revision"])
+            other = client.get("/runtime/snapshots", params=params,
+                headers={**_headers("user-2"), "X-CostFlow-Presentation-Contract": PRESENTATION_CONTRACT_VERSION}).json()
+            assert other["content_hash"] == body["content_hash"]
+            assert all(pref["preferences"]["test_owner"] == "user-2" for pref in other["payload"]["preferences"].values())
+            rejected = client.get("/runtime/snapshots", headers=headers,
+                params={**params, "project_ids": "project-2"})
+            assert rejected.status_code == 400
+            assert len(revisions) == 1
     finally:
         provider.close()
     return revisions

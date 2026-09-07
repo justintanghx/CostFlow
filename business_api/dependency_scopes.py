@@ -1,0 +1,338 @@
+"""Financial input scopes shared by mutations and projection publishers.
+
+The organization gate is shared for proven project/record work. Master changes
+and legacy/global imports take its exclusive form. Candidate-number locks also
+cover absent matches; Ramp uses a conservative shared candidate domain because
+its match identity can change when split amounts or recipient names change.
+"""
+
+from __future__ import annotations
+
+import hashlib
+from collections.abc import Mapping
+from dataclasses import dataclass
+
+_GLOBAL_MUTATIONS = frozenset({
+    "cost_code_dict", "project_mapping", "project_master", "vendor_master",
+    "flow_amount_override", "contract_vendor_resolution_override", "vendor_resolution_override",
+})
+
+def _rejected(*args):
+    from .repository import MutationRejected
+
+    return MutationRejected(*args)
+
+
+def _physical_lock(key):
+    # Advisory locks occupy PostgreSQL shared memory. Bound that resource for
+    # large pasted batches while preserving exact per-identity version tokens.
+    # A bucket collision only makes two otherwise unrelated operations wait.
+    category = key.partition(":")[0]
+    if category in {"flow", "record"}:
+        bucket = int.from_bytes(hashlib.sha256(key.encode()).digest()[:4], "big") % 256
+        return f"{category}-bucket:{bucket:03d}"
+    return key
+
+
+@dataclass(frozen=True)
+class DependencyScope:
+    org_id: str = "local"
+    global_write: bool = False
+    project_ids: tuple[str, ...] = ()
+    source_records: tuple[tuple[str, str], ...] = ()
+    flow_numbers: tuple[str, ...] = ()
+    ramp: bool = False
+    candidate_write: bool = False
+    comparison_write: bool = False
+
+    @property
+    def keys(self):
+        return tuple(sorted({*(f"project:{p}" for p in self.project_ids),
+                             *(f"comparison:{p}" for p in self.project_ids),
+                             *(f"record:{s}:{r}" for s, r in self.source_records),
+                             *(f"flow:{n}" for n in self.flow_numbers),
+                             *(("ramp",) if self.ramp else ())}))
+
+    @property
+    def write_keys(self):
+        return self.keys if self.candidate_write else tuple(sorted({
+            *(f"project:{p}" for p in self.project_ids),
+            *(f"comparison:{p}" for p in self.project_ids if self.comparison_write)}))
+
+
+@dataclass(frozen=True)
+class ScopeGuard:
+    scope: DependencyScope
+    versions: tuple[tuple[str, int], ...]
+    transaction_id: int
+    connection: int
+
+    @property
+    def project_ids(self):
+        return self.scope.project_ids
+
+
+async def _versions(cur, scope):
+    keys = ("global", *scope.keys)
+    await cur.execute("select scope_key,revision from business_dependency_revisions "
+                      "where org_id=%s and scope_key=any(%s::text[])", (scope.org_id, list(keys)))
+    values = {row["scope_key"]: int(row["revision"]) for row in await cur.fetchall()}
+    return tuple((key, values.get(key, 0)) for key in keys)
+
+
+async def acquire_scope(cur, scope, *, write=True, expected_versions=None):
+    """Call before project, source, master and publication-counter locks."""
+    await cur.execute("select txid_current() as transaction_id")
+    transaction_id = (await cur.fetchone())["transaction_id"]
+    connection = cur.connection
+    held = getattr(connection, "_costflow_dependency_scope", None)
+    if held and held[0] == transaction_id:
+        previous, previous_write = held[1:]
+        if previous.global_write or (not scope.global_write and set(scope.keys) <= set(previous.keys)
+                                     and (not write or set(scope.write_keys) <= set(previous.write_keys))
+                                     and (previous_write or not write)):
+            versions = await _versions(cur, scope)
+            if expected_versions is not None and versions != expected_versions:
+                raise _rejected(409, "ledger_preview_stale", "Accounting inputs changed; review again")
+            return ScopeGuard(scope, versions, transaction_id, id(connection))
+        raise _rejected(409, "dependency_scope_expanded", "Input scope changed; retry the complete operation")
+    gate = "pg_advisory_xact_lock" if scope.global_write else "pg_advisory_xact_lock_shared"
+    await cur.execute(f"select {gate}(hashtextextended(%s,0))", (f"costflow-dependency:{scope.org_id}:gate",))
+    write_keys = scope.write_keys if write else ()
+    physical_keys = sorted({_physical_lock(key) for key in scope.keys})
+    physical_writes = sorted({_physical_lock(key) for key in write_keys})
+    await cur.execute("""select case when key=any(%s::text[])
+        then pg_advisory_xact_lock(hashtextextended(%s || key,0))
+        else pg_advisory_xact_lock_shared(hashtextextended(%s || key,0)) end
+        from (select unnest(%s::text[]) key order by key offset 0) ordered""",
+        (physical_writes, f"costflow-dependency:{scope.org_id}:", f"costflow-dependency:{scope.org_id}:", physical_keys))
+    await cur.fetchall()
+    if expected_versions is not None and await _versions(cur, scope) != expected_versions:
+        raise _rejected(409, "ledger_preview_stale", "Accounting inputs changed; review again")
+    if write:
+        keys = ("global",) if scope.global_write else write_keys
+        if keys:
+            await cur.execute("""insert into business_dependency_revisions(org_id,scope_key,revision)
+                select %s,key,1 from unnest(%s::text[]) key
+                on conflict(org_id,scope_key) do update
+                  set revision=business_dependency_revisions.revision+1""", (scope.org_id, list(keys)))
+    connection._costflow_dependency_scope = (transaction_id, scope, write)
+    return ScopeGuard(scope, await _versions(cur, scope), transaction_id, id(connection))
+
+
+async def validate_projection_scope(cur, guard):
+    # Locks fence all participating writers, while this check also catches an
+    # accidental nested write that changed the captured input scope.
+    await cur.execute("select txid_current() as transaction_id")
+    if (id(cur.connection) != guard.connection
+        or (await cur.fetchone())["transaction_id"] != guard.transaction_id
+        or await _versions(cur, guard.scope) != guard.versions):
+        raise _rejected(409, "dependency_scope_changed", "Inputs changed; refresh and retry")
+
+
+async def _expand_scope(cur, *, org_id="local", projects=(), records=(), numbers=(), ramp=False,
+                        global_write=False, candidate_write=False, expand_ledgers=False, comparison_write=False,
+                        expand_project_candidates=False):
+    projects, records, numbers = set(filter(None, projects)), set(records), set(filter(None, numbers))
+    if global_write:
+        return DependencyScope(org_id=org_id, global_write=True,
+                               project_ids=tuple(sorted(projects)))
+    # Include old and manually edited project ownership before taking any lock.
+    # Repeating this derivation after acquisition detects a move while waiting.
+    scoped_records = set(records)
+    source_keys = [item[0] for item in records]
+    record_keys = [item[1] for item in records]
+    await cur.execute("""with selected(source_key,record_key) as (
+        select * from unnest(%s::text[],%s::text[])), inputs as (
+        select org_id,source_key,record_key,recognized_project_id project_id from business_flow_projection_leaf_rows
+        union select split.org_id,source.source_key,split.record_key,split.recognized_project_id
+          from split_rows split join source_transactions source
+            on source.org_id=split.org_id and source.record_key=split.record_key)
+        select distinct input.source_key,input.record_key,input.project_id,source.request_no
+        from inputs input left join source_transactions source on source.org_id=input.org_id
+          and source.source_key=input.source_key and source.record_key=input.record_key
+        where input.org_id=%s and (input.project_id=any(%s::text[]) or exists(
+          select 1 from selected where selected.source_key=input.source_key and selected.record_key=input.record_key))""",
+        (source_keys, record_keys, org_id, sorted(projects)))
+    for row in await cur.fetchall():
+        if row["project_id"]:
+            projects.add(str(row["project_id"]))
+        records.add((row["source_key"], row["record_key"]))
+        candidate = expand_project_candidates or (row["source_key"], row["record_key"]) in scoped_records
+        if row["request_no"] and candidate:
+            numbers.add(str(row["request_no"]).strip())
+        ramp = ramp or (row["source_key"] == "ramp" and candidate)
+    if scoped_records:
+        await cur.execute("""select source.request_no,source.source_key,source.record_key from source_transactions source
+          join unnest(%s::text[],%s::text[]) selected(source_key,record_key)
+          on selected.source_key=source.source_key and selected.record_key=source.record_key where source.org_id=%s""",
+          ([r[0] for r in scoped_records], [r[1] for r in scoped_records], org_id))
+        for row in await cur.fetchall():
+            if row["request_no"]:
+                numbers.add(str(row["request_no"]).strip())
+            ramp = ramp or (row["source_key"] == "ramp" and (row["source_key"], row["record_key"]) in scoped_records)
+    # A flow appearing or changing in B can change an imported ledger in A.
+    # Close over saved candidate references before acquiring sorted project locks.
+    while True:
+        await cur.execute("""select ledger.project_id,ledger.ledger_lines from business_financial_ledgers ledger
+          where ledger.org_id=%s and (ledger.project_id=any(%s::text[]) or (%s and exists(
+            select 1 from jsonb_array_elements(ledger.ledger_lines) line
+            where btrim(coalesce(line->>'flow_no',''))=any(%s::text[])
+              or (%s and lower(coalesce(line->>'ledger_type','')) like '%%ramp%%'))))""",
+          (org_id, sorted(projects), expand_ledgers, sorted(numbers), ramp))
+        previous = (len(projects), len(numbers), ramp)
+        for row in await cur.fetchall():
+            projects.add(str(row["project_id"]))
+            for line in row["ledger_lines"]:
+                if line.get("flow_no"):
+                    numbers.add(str(line["flow_no"]).strip())
+                ramp = ramp or "ramp" in str(line.get("ledger_type") or "").lower()
+        if not expand_ledgers or previous == (len(projects), len(numbers), ramp):
+            break
+    return DependencyScope(org_id, False, tuple(sorted(projects)), tuple(sorted(scoped_records)),
+                           tuple(sorted(numbers)), ramp, candidate_write, comparison_write)
+
+
+def projection_global_write(job: Mapping):
+    from .flow_leaf_projection import source_record_scope
+
+    projects = tuple(str(p) for p in (job.get("project_ids") or ()) if p)
+    records = source_record_scope(dict(job))
+    # This field is stamped from the typed mutation by the repository. It is
+    # absent from the public start-job request and survives project fan-out.
+    mutation_type = (job.get("request_scope") or {}).get("mutation_entity_type")
+    global_write = ((not projects and not records) or bool(job.get("source_batch_id"))
+                    or mutation_type in _GLOBAL_MUTATIONS)
+    if records is None and job.get("job_type") in {
+        "fingerprint_source_rows", "rebuild_split_rows", "rebuild_project_resolution", "scan_cost_code_projection_changes"
+    }:
+        global_write = True
+    if job.get("job_type") == "rebuild_vendor_resolution" and (
+        records is None or (job.get("request_scope") or {}).get("bootstrap")
+        or (job.get("request_scope") or {}).get("candidate_change", False)
+    ):
+        global_write = True
+    return global_write
+
+
+async def candidate_directory_hash(cur, *, org_id="local"):
+    from .change_events import canonical_content_hash
+
+    await cur.execute("select 'project' as kind,count(*) as count,coalesce(sum(revision),0) as revision "
+                      "from cloud_project_master where org_id=%s union all "
+                      "select 'vendor',count(*),coalesce(sum(revision),0) from cloud_vendor_master where org_id=%s union all "
+                      "select 'code',count(*),coalesce(sum(revision),0) from cloud_cost_code_dict where org_id=%s order by kind",
+                      (org_id, org_id, org_id))
+    return canonical_content_hash([dict(row) for row in await cur.fetchall()])
+
+
+async def projection_scope(cur, job: Mapping):
+    from .flow_leaf_projection import source_record_scope
+
+    projects = tuple(str(p) for p in (job.get("project_ids") or ()) if p)
+    records = source_record_scope(dict(job))
+    global_write = projection_global_write(job)
+    if not global_write and job.get("job_type", "recalculate_project_rollups") == "recalculate_project_rollups":
+        # A manual retry may have no original mutation metadata. Persisted
+        # directory drift still requires the shared master publication fence.
+        identity = await candidate_directory_hash(cur)
+        await cur.execute("select exists(select 1 from business_project_analysis_heads head "
+                          "join cloud_project_master project using(org_id,project_id) "
+                          "where head.org_id='local' and coalesce(project.is_deleted,0)=0 "
+                          "and head.manifest->>'candidate_inputs_hash' is distinct from %s) as stale", (identity,))
+        global_write = bool((await cur.fetchone())["stale"])
+    # Master/global source repair may not yet know which projects it will create.
+    candidate_write = (job.get("job_type") in {"rebuild_split_rows", "rebuild_project_resolution", "rebuild_vendor_resolution"}
+                       and (job.get("request_scope") or {}).get("candidate_change", True))
+    return await _expand_scope(cur, projects=projects, records=records or (), global_write=global_write,
+                               candidate_write=candidate_write,
+                               expand_ledgers=bool((job.get("request_scope") or {}).get("candidate_change", candidate_write)),
+                               expand_project_candidates=(records is None and bool(
+                                   (job.get("request_scope") or {}).get("candidate_change", False))))
+
+
+async def lock_projection_scope(cur, job: Mapping):
+    existing = job.get("_dependency_guard")
+    if isinstance(existing, ScopeGuard):
+        await cur.execute("select txid_current() as transaction_id")
+        if id(cur.connection) == existing.connection and (await cur.fetchone())["transaction_id"] == existing.transaction_id:
+            return existing
+    scope = await projection_scope(cur, job)
+    guard = await acquire_scope(cur, scope)
+    if await projection_scope(cur, job) != scope:
+        raise _rejected(409, "project_scope_changed", "Project ownership changed; retry the projection")
+    if isinstance(job, dict):
+        job["_dependency_guard"] = guard
+        if not scope.global_write:
+            job["project_ids"] = list(scope.project_ids)
+    return guard
+
+
+async def lock_global_scope(cur, *, org_id="local"):
+    return await acquire_scope(cur, DependencyScope(org_id=org_id, global_write=True))
+
+
+async def mutation_scope(cur, bodies, user, *, extra_project_ids=()):
+    from .financial_ledger_accounting import accounting_mutation_projects
+    from .postgres_mutations import _cell_state_identity
+
+    bodies = tuple(bodies)
+    projects = set(extra_project_ids)
+    records = set()
+    ids, row_ids, numbers = set(), set(), set()
+    ramp = False
+    global_write = bool({b.entity_type for b in bodies} & _GLOBAL_MUTATIONS)
+    candidate_write = any(mutation_changes_candidates(body) for body in bodies)
+    comparison_write = candidate_write or any(body.entity_type in {
+        "off_process_cost", "off_process_payment"} for body in bodies)
+    for body in bodies:
+        projects.update(await accounting_mutation_projects(cur, body, user))
+        if body.entity_type == "cell_state":
+            ids.add(_cell_state_identity(body)[0])
+        elif body.entity_type == "vendor_resolution_override":
+            ids.add(int(body.entity_id))
+        elif body.entity_type in {"split_row", "contract_row_override"}:
+            row_ids.add(body.entity_id)
+            if body.payload.get("parent_row_id"):
+                row_ids.add(str(body.payload["parent_row_id"]))
+            if body.payload.get("record_id"):
+                ids.add(int(body.payload["record_id"]))
+        elif body.entity_type == "financial_ledger":
+            for line in body.payload.get("lines", ()):
+                if line.get("flow_no"):
+                    numbers.add(str(line["flow_no"]).strip())
+                ramp = ramp or "ramp" in str(line.get("ledger_type") or "").lower()
+    if ids or row_ids:
+        await cur.execute("""select source_key,record_key from business_flow_projection_leaf_rows where org_id=%s
+          and (record_id=any(%s::bigint[]) or row_id=any(%s::text[]))
+          union select source.source_key,split.record_key from split_rows split
+          join source_transactions source on source.org_id=split.org_id and source.record_key=split.record_key
+          where split.org_id=%s and (split.record_id=any(%s::bigint[]) or split.row_id=any(%s::text[]))""",
+          (user.org_id, sorted(ids), sorted(row_ids), user.org_id, sorted(ids), sorted(row_ids)))
+        records.update((r["source_key"], r["record_key"]) for r in await cur.fetchall())
+    return await _expand_scope(cur, org_id=user.org_id, projects=projects, records=records,
+                               numbers=numbers, ramp=ramp, global_write=global_write,
+                               candidate_write=candidate_write, expand_ledgers=candidate_write,
+                               comparison_write=comparison_write)
+
+
+def mutation_changes_candidates(body):
+    from .postgres_mutations import _descriptor_field_key
+
+    if body.entity_type in {"vendor_master", "vendor_resolution_override", "project_master", "project_mapping", "financial_ledger"}:
+        return True
+    if body.entity_type == "split_row":
+        return body.operation in {"insert", "delete", "restore"} or _descriptor_field_key(body) in {
+            "split_amount", "recognized_project_id", "recognized_project_name"}
+    if body.entity_type == "cell_state":
+        return _descriptor_field_key(body) in {"include_in_dynamic", "payee", "amount", "request_no"}
+    return False
+
+
+async def lock_mutation_scope(cur, bodies, user, *, extra_project_ids=(), expected_versions=None):
+    bodies = tuple(bodies)
+    scope = await mutation_scope(cur, bodies, user, extra_project_ids=extra_project_ids)
+    guard = await acquire_scope(cur, scope, expected_versions=expected_versions)
+    if await mutation_scope(cur, bodies, user, extra_project_ids=extra_project_ids) != scope:
+        raise _rejected(409, "project_scope_changed", "Project ownership changed; refresh and retry")
+    return guard

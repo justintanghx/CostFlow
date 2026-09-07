@@ -334,6 +334,7 @@ class ComputeJobSummary(BaseModel):
     ] = "queued"
     cache_scopes: list[str] = Field(default_factory=list)
     project_ids: list[str] = Field(default_factory=list)
+    invalidation: dict[str, Any] | None = None
     source_key: str = ""
     source_batch_id: str = ""
     source_detail: str = ""
@@ -443,6 +444,7 @@ class ChangeEventPage(BaseModel):
 
 
 class RuntimeProjectionManifest(BaseModel):
+    preferences: dict[str, Any] = Field(default_factory=dict)
     view_key: str
     revision: str
     content_hash: str
@@ -458,6 +460,7 @@ class RuntimeProjectionManifest(BaseModel):
 
 
 class RuntimeSnapshotManifest(BaseModel):
+    preferences: dict[str, Any] = Field(default_factory=dict)
     ok: Literal[True] = True
     scope_key: str
     revision: str

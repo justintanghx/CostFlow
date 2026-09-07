@@ -901,14 +901,6 @@ class MainWindow(
             self._v2_log_update_apply_shutdown(f"update_shutdown checkpoint_failed {type(e).__name__}: {e}")
         self._v2_log_update_apply_shutdown(f"update_shutdown done ({phase})")
 
-    def _v2_prepare_login_update(self) -> bool:
-        """A re-login update must finish the owner's work before replacing code."""
-        if not self._v2_close_independent_views():
-            return False
-        self._v2_stop_presence(wait_for_server=False)
-        self._v2_close_cloud_runtime_transport()
-        return self._v2_stop_running_qthreads_for_close(wait_ms=0)
-
     def _v2_stop_running_qthreads_for_close(self, *, wait_ms: int = 3000) -> bool:
         permission_workers_stopped = True
         try:

@@ -8,6 +8,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 import business_api.analysis_projections as analysis_projections
+import costflow.services.project_fact_views as project_fact_views
 from business_api import create_app
 from business_api.analysis_projections import (
     _build_empty_flow_cost_code_rows,
@@ -303,7 +304,7 @@ def test_cost_code_scope_alias_does_not_publish_a_duplicate_header(
     }
 
     monkeypatch.setattr(
-        analysis_projections,
+        project_fact_views,
         "_p1_presenter_rows",
         lambda _scope, *, view_key: (
             [
@@ -400,7 +401,7 @@ def test_cost_code_runtime_binds_description_suffix_to_existing_financial_fact(
         "split_amount": 1560.42,
     }
     monkeypatch.setattr(
-        analysis_projections,
+        project_fact_views,
         "_p1_presenter_rows",
         lambda _scope, *, view_key: ([group, detail], {"material-leaf": flow}),
     )
@@ -473,7 +474,7 @@ def test_cost_code_hierarchy_does_not_attach_same_level_code_prefix(
         for code in ("99-11-0000", "99-11-0108")
     }
     monkeypatch.setattr(
-        analysis_projections,
+        project_fact_views,
         "_p1_presenter_rows",
         lambda _scope, *, view_key: (
             [group("99-11-0000"), group("99-11-0108")],

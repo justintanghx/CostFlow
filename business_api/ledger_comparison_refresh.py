@@ -20,12 +20,6 @@ from .job_control import checkpoint_job
 from .ledger_projection import comparison_content_hash, store_comparisons
 from .read_models import ReadModelUnavailable
 
-_COMPARISON_INPUTS = frozenset({
-    "source_transactions", "split_rows", "cell_state", "cloud_project_master", "cloud_vendor_master",
-    "cloud_off_process_cost", "cloud_off_process_payments", "business_financial_ledgers",
-    "projections", "business_flow_projection_outputs",
-})
-
 
 def _annotations(results, lines, groups, costs, flags, project_id):
     line_map = {line.line_id: line for line in lines}
@@ -70,43 +64,50 @@ def _annotations(results, lines, groups, costs, flags, project_id):
     return list(output.values())
 
 
-async def refresh_ledger_comparisons(cur, job, *, input_generation, org_id="local"):
-    """Change annotations only; imported lines, user edits and costs stay inputs.
-
-    The enclosing project job serializes publishers and fences this generation
-    again before commit. One bounded Flow read serves every committed ledger;
-    unrelated profile/preferences edits do not repeat the comparison work.
-    """
+async def refresh_ledger_comparisons(cur, job, *, input_generation=None, org_id="local"):
+    """Refresh only ledger projects fenced by the caller's dependency scope."""
     from .analysis_projections import _ANALYSIS_INPUT_ROW_LIMIT
+    from .dependency_scopes import lock_projection_scope
     from .project_analysis_outputs import _build_with_transaction_reader
 
-    generation = canonical_content_hash({"rules": RULE_VERSION, "inputs": [
-        row for row in input_generation if row["input"] in _COMPARISON_INPUTS]})
-    await cur.execute("select input_hash from business_ledger_comparison_generation where org_id=%s", (org_id,))
-    marker = await cur.fetchone()
-    if marker and marker["input_hash"] == generation:
-        return set()
+    guard = await lock_projection_scope(cur, job)
+    scope = guard.scope
     await cur.execute(
         """select ledger.project_id from business_financial_ledgers ledger
         join cloud_project_master project on project.org_id=ledger.org_id and project.project_id=ledger.project_id
-        where ledger.org_id=%s and coalesce(project.is_deleted,0)=0 order by ledger.project_id limit %s""",
-        (org_id, _ANALYSIS_INPUT_ROW_LIMIT + 1),
+        where ledger.org_id=%s and coalesce(project.is_deleted,0)=0
+          and (%s or ledger.project_id=any(%s::text[])) order by ledger.project_id limit %s""",
+        (org_id, scope.global_write, list(scope.project_ids), _ANALYSIS_INPUT_ROW_LIMIT + 1),
     )
     projects = [row["project_id"] for row in await cur.fetchall()]
     if len(projects) > _ANALYSIS_INPUT_ROW_LIMIT:
         raise ReadModelUnavailable("saved ledger projects exceed the bounded analysis input")
+    await cur.execute("select scope_key,revision from business_dependency_revisions where org_id=%s "
+                      "and scope_key=any(%s::text[])", (org_id, [f"comparison:{project}" for project in projects]))
+    revisions = {row["scope_key"]: int(row["revision"]) for row in await cur.fetchall()}
+    global_revision = dict(guard.versions)["global"]
+    hashes = {project: canonical_content_hash({"rules": RULE_VERSION, "shared": global_revision,
+        "project": revisions.get(f"comparison:{project}", 0)}) for project in projects}
+    await cur.execute("select project_id,manifest->>'ledger_comparison_input_hash' as input_hash "
+                      "from business_project_analysis_heads where org_id=%s and project_id=any(%s::text[])",
+                      (org_id, projects))
+    published = {row["project_id"]: row["input_hash"] for row in await cur.fetchall()}
+    job["_ledger_comparison_input_hashes"] = hashes
+    projects = [project for project in projects if published.get(project) != hashes[project]]
     changed = set()
     if projects:
         await cur.execute(
             """select exists(select 1 from source_transactions source
-            where source.org_id=%s and coalesce(source.is_deleted,0)=0 and not exists(
+            where source.org_id=%s and coalesce(source.is_deleted,0)=0
+              and (%s or btrim(coalesce(source.request_no,''))=any(%s::text[])
+                or (%s and source.source_key='ramp')) and not exists(
               select 1 from business_flow_projection_leaf_rows leaf where leaf.org_id=source.org_id
                 and leaf.source_key=source.source_key and leaf.record_key=source.record_key and leaf.is_leaf)) as missing""",
-            (org_id,),
+            (org_id, scope.global_write, list(scope.flow_numbers), scope.ramp),
         )
         if (await cur.fetchone())["missing"]:
             raise ReadModelUnavailable("ledger comparison awaits complete Flow publication")
-        rows, groups, aliases = await load_flow_comparison_context(cur, org_id=org_id)
+        rows, groups, aliases = await load_flow_comparison_context(cur, org_id=org_id, scope=scope)
         del rows
         flow_hash = ledger_group_content_hash(groups)
         candidates_hash = ledger_group_content_hash(groups, include_dynamic=False)
@@ -176,8 +177,4 @@ async def refresh_ledger_comparisons(cur, job, *, input_generation, org_id="loca
         if comparison_content_hash(previous) != comparison_content_hash(annotations):
             await store_comparisons(cur, org_id=org_id, project_id=project_id, revision=ledger["revision"], rows=annotations)
             changed.add(project_id)
-    await cur.execute(
-        """insert into business_ledger_comparison_generation(org_id,input_hash) values(%s,%s)
-        on conflict(org_id) do update set input_hash=excluded.input_hash,updated_at=now()""", (org_id, generation),
-    )
     return changed

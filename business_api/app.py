@@ -772,7 +772,14 @@ async def _runtime_materialized_snapshot(
 
     clean_view = canonical_view_key(view_key)
     preference_reader = getattr(provider, "user_column_preferences", None)
-    if include_preferences and callable(preference_reader):
+    project_preferences = {}
+    if clean_view == "project_facts" and callable(preference_reader):
+        from .project_analysis_outputs import PROJECT_ANALYSIS_VIEWS
+
+        for view in sorted(PROJECT_ANALYSIS_VIEWS):
+            value = await run_in_threadpool(lambda view=view: preference_reader(user_id=user.user_id, view_key=view))
+            project_preferences[view] = normalize_runtime_preferences(view, value)
+    if include_preferences and callable(preference_reader) and clean_view != "project_facts":
         preferences = await run_in_threadpool(
             lambda: preference_reader(user_id=user.user_id, view_key=clean_view)
         )
@@ -784,44 +791,58 @@ async def _runtime_materialized_snapshot(
         else (user.role, tuple(sorted(user.project_ids)))
     )
     published_reader = getattr(provider, "project_runtime_snapshot", None)
-    if (callable(published_reader) and clean_view in {"cost_code", "supplier", "fee_category", "payment", "cost_summary_detail"}
+    if (callable(published_reader) and clean_view in {"project_facts", "cost_code", "supplier", "fee_category", "payment", "cost_summary_detail"}
             and scope_key != ORG_SCOPE_KEY and presentation_contract_version == PRESENTATION_CONTRACT_VERSION):
         if cursor or project_ids not in ((), (scope_key,)):
             raise ValueError("runtime project scope or cursor is invalid")
         # Always check the active project and pending generation, even when the
         # immutable payload is already in RAM. The query reads only small metadata.
-        published = await run_in_threadpool(lambda: published_reader(project_id=scope_key, view_key=clean_view))
-        if not include_preferences:
-            return published
-        key = ("published-project", user.org_id, permission_identity, clean_view, scope_key,
+        published = await run_in_threadpool(lambda: published_reader(project_id=scope_key, view_key="project_facts"))
+        if clean_view == "project_facts" and not include_preferences:
+            return {**published[0], "preferences": project_preferences}, *published[1:]
+        # Active users read the same non-hidden project facts. Edit scope is
+        # enforced at mutation time; personal preferences stay outside this key.
+        key = ("published-project", user.org_id, clean_view, scope_key,
                presentation_contract_version, published[1], published[2])
 
         async def load_published():
-            return await run_in_threadpool(lambda: published_reader(
-                project_id=scope_key, view_key=clean_view, metadata_only=False, expected_hash=published[1], encoded=True))
+            if clean_view == "project_facts":
+                return await run_in_threadpool(lambda: published_reader(
+                    project_id=scope_key, view_key="project_facts", metadata_only=False, expected_hash=published[1], encoded=True))
+            # Released clients still receive their old wire contract. They use
+            # the identical display assembler with bounded cache construction;
+            # no presentation rows or time-period matrices are persisted.
+            from costflow.services.project_fact_snapshot import materialize_project_view
 
-        payload, digest, revision, generated = await cache.get_or_load(key, load_published)
-        return ({**payload, "preferences": normalize_runtime_preferences(clean_view, preferences)},
-                digest, revision, generated)
-    query_reader = getattr(provider, "runtime_query_snapshot", None)
-    if callable(query_reader) and presentation_contract_version == PRESENTATION_CONTRACT_VERSION:
-        from .runtime_query_transfers import runtime_query
+            from .runtime_snapshot_transfer import PAYLOAD_GZIP_KEY, encode_published_payload
 
-        query_key, query = runtime_query(view_key=clean_view, scope_key=scope_key, user=user,
-                                        cursor=cursor, limit=limit, source_keys=source_keys,
-                                        project_ids=project_ids, event_scope_keys=event_scope_keys)
-        published = await run_in_threadpool(lambda: query_reader(query_key=query_key, query=query))
+            def materialize():
+                facts, digest, revision, generated = published_reader(
+                    project_id=scope_key, view_key="project_facts", metadata_only=False, expected_hash=published[1])
+                view = materialize_project_view(facts, clean_view, expected_hash=digest,
+                                                expected_org_id=user.org_id, expected_project_id=scope_key)
+                view.pop("source_authority", None)
+                digest = canonical_snapshot_content_hash(view)
+                metadata = RuntimeSnapshotCache._manifest((view, digest, revision, generated))[0]
+                return {**metadata, PAYLOAD_GZIP_KEY: encode_published_payload(view)}, digest, revision, generated
+
+            return await run_in_threadpool(materialize)
+
         if not include_preferences:
-            return published
-        key = ("published-runtime", user.org_id, query_key, published[1], published[2])
-
-        async def load_runtime_transfer():
-            return await run_in_threadpool(lambda: query_reader(
-                query_key=query_key, query=query, encoded=True, expected_hash=published[1]))
-
-        payload, digest, revision, generated = await cache.get_or_load(key, load_runtime_transfer)
+            return await cache.get_manifest_or_load(key, load_published)
+        payload, digest, revision, generated = await cache.get_or_load(key, load_published)
+        if clean_view == "project_facts":
+            return {**payload, "preferences": project_preferences}, digest, revision, generated
         return ({**payload, "preferences": normalize_runtime_preferences(clean_view, preferences)},
                 digest, revision, generated)
+    # Reading a bounded FLOW page or a small master/summary never joins the
+    # mutation worker queue. Check the published scope before reusing a cache.
+    project_barrier = getattr(provider, "require_runtime_project_inputs", None)
+    query = {"scope_key": scope_key, "project_ids": project_ids}
+    guarded_view = clean_view in {"flow", "cost_summary", "metrics", "cost_code", "supplier", "fee_category", "payment"}
+    generation = ()
+    if guarded_view and callable(project_barrier):
+        generation = await run_in_threadpool(lambda: project_barrier(query))
     cache_key = (
         user.org_id,
         permission_identity,
@@ -834,6 +855,7 @@ async def _runtime_materialized_snapshot(
         event_scope_keys,
         int(event_sequence),
         presentation_contract_version,
+        generation,
     )
     async def materialize():
         payload = await _runtime_complete_snapshot_payload(
@@ -849,8 +871,15 @@ async def _runtime_materialized_snapshot(
             event_sequence=event_sequence,
             presentation_contract_version=presentation_contract_version,
         )
-        payload = _compact_runtime_payload(clean_view, payload)
-        content_hash = canonical_snapshot_content_hash(payload)
+        def finalize():
+            compact = _compact_runtime_payload(clean_view, payload)
+            return compact, canonical_snapshot_content_hash(compact)
+
+        payload, content_hash = await run_in_threadpool(finalize)
+        if guarded_view and callable(project_barrier):
+            current_generation = await run_in_threadpool(lambda: project_barrier(query))
+            if current_generation != generation:
+                raise ReadModelUnavailable("project generation changed during runtime read")
         revision = (
             str(payload.get("projection_revision") if isinstance(payload, dict) else "").strip()
             or f"{view_key}:{event_sequence}:{content_hash[:16]}"
@@ -1593,6 +1622,7 @@ def create_app(
         )
         return RuntimeSnapshotManifest(
             scope_key=scope,
+            preferences=dict(payload.get("preferences") or {}) if view_key == "project_facts" else {},
             revision=projection_revision,
             content_hash=content_hash,
             event_sequence=event_sequence,
@@ -1612,6 +1642,7 @@ def create_app(
             projections=[
                 RuntimeProjectionManifest(
                     view_key=str(view_key),
+                    preferences=dict(payload.get("preferences") or {}) if view_key == "project_facts" else {},
                     revision=projection_revision,
                     content_hash=content_hash,
                     event_sequence=event_sequence,
@@ -1910,7 +1941,8 @@ def create_app(
         try:
             return await preview(body, user=user)
         except MutationRejected as exc:
-            raise HTTPException(exc.status_code, detail={"code": exc.code, "message": exc.message}) from exc
+            raise HTTPException(exc.status_code, detail={"code": exc.code, "message": exc.message},
+                                headers={"Retry-After": "1"} if exc.code == "ledger_accounting_busy" else None) from exc
         except (ValueError, TypeError) as exc:
             raise HTTPException(400, detail={"code": getattr(exc, "code", "invalid_ledger_request"), "message": str(exc)}) from exc
 
@@ -2069,6 +2101,7 @@ def create_app(
         except MutationRejected as exc:
             raise HTTPException(
                 status_code=exc.status_code,
+                headers={"Retry-After": "1"} if exc.code == "ledger_accounting_busy" else None,
                 detail={
                     "code": exc.code,
                     "message": exc.message,

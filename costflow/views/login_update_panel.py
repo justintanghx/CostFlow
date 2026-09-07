@@ -236,7 +236,7 @@ class LoginUpdatePanel(QWidget):
         # windows and workers before the verified updater is allowed to apply.
         QTimer.singleShot(1500, lambda: os._exit(0))
 
-    def _download_failed(self, _failure):
+    def _download_failed(self, failure):
         if self._closed:
             return
         self._downloading = False
@@ -245,7 +245,14 @@ class LoginUpdatePanel(QWidget):
         self.btn_retry.setEnabled(True)
         self.btn_installer.show()
         self.btn_installer.setEnabled(bool(self.installer_url()))
-        self.status.setText(t("login.update.download_failed"))
+        from costflow.services.update_apply import update_failure_message
+
+        values = dict(failure) if isinstance(failure, dict) else {}
+        diagnostic = str(values.get("diagnostics_id") or "")
+        safe_failure = {"reason_code": str(values.get("reason_code") or "unexpected")}
+        if re.fullmatch(r"[A-Za-z0-9_.:-]{1,128}", diagnostic):
+            safe_failure["diagnostics_id"] = diagnostic
+        self.status.setText(t("login.update.download_failed") + "\n" + update_failure_message(safe_failure))
         self._availability()
 
     def cancel(self):

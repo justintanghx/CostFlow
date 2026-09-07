@@ -16,6 +16,8 @@ from typing import Any
 from costflow.views.grid_columns import ViewMode
 
 from .cloud_runtime import (
+    SnapshotVerificationError,
+    _validate_project_view_source,
     canonical_content_hash,
     canonical_flow_content_hash,
     canonical_preferences_hash,
@@ -74,6 +76,7 @@ class ValidatedViewSnapshot:
     query_hash: str = ""
     full_content_hash: str = ""
     result_content_hash: str = ""
+    source_manifest: Any = None
 
 
 class CloudAuthorityState:
@@ -456,6 +459,10 @@ def validate_view_snapshot(
     if not content_hash or content_hash != actual_hash:
         raise SnapshotValidationError("cloud snapshot content hash mismatch")
     try:
+        _validate_project_view_source(envelope)
+    except SnapshotVerificationError as exc:
+        raise SnapshotValidationError(str(exc)) from exc
+    try:
         event_sequence = int(getattr(manifest, "event_sequence", -1))
     except (TypeError, ValueError) as exc:
         raise SnapshotValidationError("cloud snapshot event sequence is malformed") from exc
@@ -703,6 +710,7 @@ def validate_view_snapshot(
         query_hash=query_hash,
         full_content_hash=full_content_hash,
         result_content_hash=result_content_hash,
+        source_manifest=getattr(envelope, "source_manifest", None),
     )
 
 

@@ -512,6 +512,7 @@ def test_runtime_manifest_and_snapshot_hash_exact_payload_json() -> None:
     assert manifest.json()["projections"] == [
         {
             "view_key": "project_master",
+            "preferences": {},
             "revision": body["revision"],
                 "content_hash": expected,
                 "event_sequence": 41,

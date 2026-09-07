@@ -463,9 +463,24 @@ def test_cost_summary_rejects_projection_and_financial_contract_revision_drift()
         )
 
 
+def test_financial_identity_ignores_unrelated_project_catalog_revision() -> None:
+    row = _rollup("P-1", revision=17, budget=1000, dynamic=900, incurred=600,
+                  pending=300, overrun=0, surplus=100, unpaid=300)
+    before = build_financial_contract([row], scope_key="P-1")
+    row["values"]["financial_output_revision"] = 17
+    row["output_revision"] = 18
+    after = build_financial_contract([row], scope_key="P-1")
+    assert before == after
+    payload = {"rows": [], "projection_revision": "cost_summary:18",
+               "project_financial_revisions": {"P-1": 17}}
+    assert attach_financial_contract(payload, after, scope_key="P-1", project_ids=("P-1",))["financial_contract"] == before
+    payload["project_financial_revisions"]["P-1"] = 16
+    with pytest.raises(ValueError, match="revision mismatch"):
+        attach_financial_contract(payload, after, scope_key="P-1", project_ids=("P-1",))
+
+
 def test_cost_code_projection_publishes_revision_bound_postgres_contract_links() -> None:
     from business_api.project_analysis_outputs import (
-        PAYMENT_VARIANTS,
         SCHEMA_VERSION,
         read_contract_links,
     )
@@ -486,33 +501,28 @@ def test_cost_code_projection_publishes_revision_bound_postgres_contract_links()
     published_links = read_contract_links(source_runner, org_id="org-1", project_ids=("project-1",))
     assert len(calls) == 1
     assert calls[0][1] == ("org-1", ["project-1"], ["project-1"])
-    manifest = {
-        "views": {key: {"row_count": 0, "content_hash": canonical_content_hash([])}
-                  for key in ("cost_code", "supplier", "fee_category", "cost_summary_detail", *("payment:" + value for value in PAYMENT_VARIANTS))},
-        "component_revisions": {"project_rollup": 17},
-        "extras": {"contract_links": canonical_content_hash(published_links)},
-    }
-    manifest["content_hash"] = canonical_content_hash(manifest)
+    from costflow.services.project_facts import project_facts_content_hash
+    from tests.test_project_fact_views import _fixture
+
+    _, facts = _fixture()
+    facts["org_id"] = "org-1"
+    facts["contract_links"] = published_links
+    digest = project_facts_content_hash(facts)
     calls.clear()
 
     def published_runner(sql, params):
         calls.append((sql, params))
         assert "from cloud_contract_ledger" not in sql
-        if "from business_project_analysis_heads" in sql:
-            return [{"revision": 17, "schema_version": SCHEMA_VERSION,
-                     "manifest": manifest, "generated_at": "2026-09-06T00:00:00Z"}]
-        if "view_key='__extras__'" in sql:
-            assert params == ("org-1", "project-1", 17, "contract_links")
-            return [{"payload": published_links}]
-        assert "from business_project_analysis_rows" in sql and params[2] == 17
-        return []
+        assert "from business_project_analysis_heads" in sql
+        return [{"schema_version": SCHEMA_VERSION, "payload": facts,
+                 "pending": False, "content_hash": digest}]
 
-    payload = PostgresReadModelProvider(
-        "postgresql://example", org_id="org-1", query_runner=published_runner,
-    ).analysis_projection(view_key="cost_code", project_ids=("project-1",))
+    provider = PostgresReadModelProvider("postgresql://example", org_id="org-1")
+    provider._fetchall = published_runner  # JSON-native published facts, like psycopg JSONB.
+    payload = provider.analysis_projection(view_key="cost_code", project_ids=("project-1",))
     snapshot = normalize_runtime_snapshot("cost_code", payload)
     links = snapshot["presentation"]["metadata"]["contract_links"]
-    assert len(calls) == 3
+    assert len(calls) == 1, "links travel inside the same verified project fact generation"
     assert links["projection_revision"] == snapshot["projection_revision"]
     assert links["items"] == [expected]
     assert links["revision"] == published_links["revision"] and len(links["revision"]) == 24

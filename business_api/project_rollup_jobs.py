@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from collections import defaultdict
+from copy import deepcopy
 from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any
@@ -11,6 +12,7 @@ from typing import Any
 from .canonical_cost_facts import canonical_flow_cost_facts_cte
 from .change_events import canonical_content_hash
 from .currency import BASE_CURRENCY
+from .dependency_scopes import lock_projection_scope, validate_projection_scope
 from .financial_authority import (
     FinancialAuthorityError,
     P1ProjectFinancialFacts,
@@ -45,15 +47,18 @@ class ProjectRollupResult:
     row_count: int
 
 
-async def rebuild_project_rollup(cur: Any, job: dict[str, Any]) -> ProjectRollupResult:
-    """Persist one complete immutable cost-summary revision.
+@dataclass(frozen=True)
+class PreparedProjectRollup:
+    project_ids: tuple[str, ...]
+    values_by_project: dict[str, dict[str, Any]]
+    copy_forward: bool = False
+    replay: ProjectRollupResult | None = None
+    financial_changed: bool = True
 
-    Scoped jobs recompute only affected projects and copy forward every
-    unaffected row.  Only a legacy unscoped empty project scope is the explicit
-    low-frequency full rebuild path.  The global projection-revision row
-    serializes writers and fences stale workers before the current pointer
-    advances.
-    """
+
+async def prepare_project_rollup(cur: Any, job: dict[str, Any]) -> PreparedProjectRollup:
+    """Calculate project facts before taking the final publication counter lock."""
+    await lock_projection_scope(cur, job)
     job_id = str(job.get("job_id") or "").strip()
     project_ids = _project_ids(job)
     scoped_source_records = source_record_scope(job)
@@ -68,26 +73,27 @@ async def rebuild_project_rollup(cur: Any, job: dict[str, Any]) -> ProjectRollup
     )
     replay = await cur.fetchone()
     if replay is not None:
-        return ProjectRollupResult(
+        return PreparedProjectRollup(project_ids=(), values_by_project={}, replay=ProjectRollupResult(
             output_revision=int(replay.get("output_revision") or 0),
             row_count=int(replay.get("row_count") or 0),
-        )
+        ))
 
     if scoped_source_records is not None:
         operation_id = str(job.get("operation_id") or "").strip()
-        await cur.execute(
-            """select output_revision from business_compute_jobs
-            where operation_id=%s and job_type='recalculate_supplier_rollups'
-              and status='succeeded' and output_revision is not null
-            order by finished_at desc,job_id
-            limit 1""",
-            (operation_id,),
-        )
-        upstream = await cur.fetchone()
-        if upstream is None:
-            raise RuntimeError(
-                "project rollup requires this operation's persisted supplier rollup"
+        if (job.get("request_scope") or {}).get("requires_supplier_rollup") is not False:
+            await cur.execute(
+                """select output_revision from business_compute_jobs
+                where operation_id=%s and job_type='recalculate_supplier_rollups'
+                  and status='succeeded' and output_revision is not null
+                order by finished_at desc,job_id
+                limit 1""",
+                (operation_id,),
             )
+            upstream = await cur.fetchone()
+            if upstream is None:
+                raise RuntimeError(
+                    "project rollup requires this operation's persisted supplier rollup"
+                )
         await cur.execute(
             """select project_ids,request_scope from business_compute_jobs
             where job_id=%s and operation_id=%s""",
@@ -96,113 +102,16 @@ async def rebuild_project_rollup(cur: Any, job: dict[str, Any]) -> ProjectRollup
         persisted_job = await cur.fetchone()
         if persisted_job is None or source_record_scope(persisted_job) is None:
             raise RuntimeError("scoped project rollup lost its persisted record scope")
-        project_ids = _project_ids(persisted_job)
+        # The dependency guard includes projects whose saved ledgers reference
+        # these records. Persisted scope is deliberately updated only at finish.
+        project_ids = _project_ids(job)
         scoped_source_records = source_record_scope(persisted_job)
 
-    await cur.execute(
-        """
-        insert into business_projection_revisions(projection_key,revision,updated_at)
-        values(%s,0,now()) on conflict(projection_key) do nothing
-        """,
-        (PROJECT_ROLLUP_KEY,),
-    )
-    await cur.execute(
-        """
-        select revision from business_projection_revisions
-        where projection_key=%s for update
-        """,
-        (PROJECT_ROLLUP_KEY,),
-    )
-    current = await cur.fetchone()
-    current_revision = int((current or {}).get("revision") or 0)
-    output_revision = current_revision + 1
-
     if scoped_source_records is not None and not project_ids:
-        if current_revision <= 0:
-            raise RuntimeError(
-                "scoped project rollup without affected projects requires a prior output"
-            )
-        await cur.execute(
-            """select project_ids,row_count,content_hash
-            from business_project_rollup_outputs
-            where output_revision=%s""",
-            (current_revision,),
-        )
-        prior_output = await cur.fetchone()
-        if prior_output is None or not str(prior_output.get("content_hash") or "").strip():
-            raise RuntimeError(
-                "scoped project rollup without affected projects requires a verified prior output"
-            )
-        prior_project_ids = prior_output.get("project_ids")
-        if isinstance(prior_project_ids, str):
-            try:
-                prior_project_ids = json.loads(prior_project_ids)
-            except json.JSONDecodeError as exc:
-                raise RuntimeError(
-                    "scoped project rollup prior project identity is invalid"
-                ) from exc
-        if not isinstance(prior_project_ids, list) or any(
-            not isinstance(item, str) or not item.strip() for item in prior_project_ids
-        ):
-            raise RuntimeError("scoped project rollup prior project identity is invalid")
-        await cur.execute(
-            """insert into business_project_rollup_snapshot_rows(
-              output_revision,org_id,project_id,values,created_at
-            )
-            select %s,org_id,project_id,values,now()
-            from business_project_rollup_snapshot_rows
-            where output_revision=%s and org_id=%s""",
-            (output_revision, current_revision, ORG_ID),
-        )
-        copied_rows = int(getattr(cur, "rowcount", 0) or 0)
-        if copied_rows != int(prior_output.get("row_count") or 0):
-            raise RuntimeError("scoped project rollup copy-forward row count mismatch")
-        await cur.execute(
-            """select project_id,values
-            from business_project_rollup_snapshot_rows
-            where output_revision=%s and org_id=%s
-            order by project_id""",
-            (output_revision, ORG_ID),
-        )
-        copied_identity = [
-            {
-                "project_id": str(row.get("project_id") or ""),
-                "values": _json_object(row.get("values")),
-            }
-            for row in await cur.fetchall()
-        ]
-        prior_content_hash = str(prior_output.get("content_hash") or "")
-        if canonical_content_hash(copied_identity) != prior_content_hash:
-            raise RuntimeError("scoped project rollup copy-forward content hash mismatch")
-        await cur.execute(
-            """update business_project_rollup_rows
-            set output_revision=%s,updated_at=now()
-            where org_id=%s""",
-            (output_revision, ORG_ID),
-        )
-        if int(getattr(cur, "rowcount", 0) or 0) != copied_rows:
-            raise RuntimeError("scoped project rollup current row count mismatch")
-        await cur.execute(
-            """update business_projection_revisions set revision=%s,updated_at=now()
-            where projection_key=%s and revision=%s""",
-            (output_revision, PROJECT_ROLLUP_KEY, current_revision),
-        )
-        if int(getattr(cur, "rowcount", 0) or 0) != 1:
-            raise RuntimeError("stale project rollup cannot advance the current pointer")
-        await cur.execute(
-            """insert into business_project_rollup_outputs(
-              output_revision,job_id,job_type,project_ids,row_count,created_at,content_hash
-            ) values(%s,%s,%s,%s::jsonb,%s,now(),%s)""",
-            (
-                output_revision,
-                job_id,
-                PROJECT_ROLLUP_JOB_TYPE,
-                json.dumps(prior_project_ids, separators=(",", ":")),
-                copied_rows,
-                prior_content_hash,
-            ),
-        )
-        return ProjectRollupResult(output_revision=output_revision, row_count=copied_rows)
+        return PreparedProjectRollup(project_ids=(), values_by_project={}, copy_forward=True)
+
+    if (job.get("request_scope") or {}).get("financial_change") is False:
+        return await _prepare_project_note_refresh(cur, project_ids)
 
     await cur.execute(
         """
@@ -287,22 +196,7 @@ async def rebuild_project_rollup(cur: Any, job: dict[str, Any]) -> ProjectRollup
         active_project_ids,
     )
 
-    if project_ids:
-        await cur.execute(
-            """
-            insert into business_project_rollup_snapshot_rows(
-              output_revision,org_id,project_id,values,created_at
-            )
-            select %s,current_rows.org_id,current_rows.project_id,current_rows.values,now()
-            from business_project_rollup_rows current_rows
-            where current_rows.org_id=%s
-              and current_rows.project_id<>all(%s::text[])
-            on conflict(output_revision,org_id,project_id) do nothing
-            """,
-            (output_revision, ORG_ID, list(project_ids)),
-        )
-
-    persisted = 0
+    values_by_project: dict[str, dict[str, Any]] = {}
     total_rows = max(1, len(active_rows))
     for index, row in enumerate(active_rows, start=1):
         if index % 100 == 0 or index == len(active_rows):
@@ -360,6 +254,208 @@ async def rebuild_project_rollup(cur: Any, job: dict[str, Any]) -> ProjectRollup
             for code_row in facts.cost_codes
         ]
         values["currency"] = BASE_CURRENCY
+        values_by_project[project_id] = values
+    return PreparedProjectRollup(project_ids=project_ids, values_by_project=values_by_project)
+
+
+async def _prepare_project_note_refresh(cur: Any, project_ids: tuple[str, ...]) -> PreparedProjectRollup:
+    """Refresh typed note text and edit revisions on verified prior amounts."""
+    if not project_ids:
+        raise FinancialAuthorityError("note refresh requires scoped prior financial authority")
+    await cur.execute(
+        """select current.project_id,current.values,current.output_revision
+        from business_project_rollup_rows current
+        join cloud_project_master project on project.org_id=current.org_id
+          and project.project_id=current.project_id and coalesce(project.is_deleted,0)=0
+        join business_projection_revisions counter on counter.projection_key='project_rollup'
+          and counter.revision=current.output_revision
+        join business_project_rollup_snapshot_rows snapshot on snapshot.org_id=current.org_id
+          and snapshot.project_id=current.project_id and snapshot.output_revision=current.output_revision
+          and snapshot.values=current.values
+        where current.org_id=%s and current.project_id=any(%s::text[]) order by current.project_id""",
+        (ORG_ID, list(project_ids)),
+    )
+    rows = await cur.fetchall()
+    if {str(row["project_id"]) for row in rows} != set(project_ids):
+        raise FinancialAuthorityError("note refresh has no complete prior financial authority")
+    values_by_project = {}
+    for row in rows:
+        values = deepcopy(_json_object(row["values"]))
+        revision = int(values.get("financial_output_revision", row["output_revision"]) or 0)
+        if (revision <= 0 or values.get("financial_by_cost_code_schema_version")
+                != COST_CODE_FINANCIAL_FACT_SCHEMA_VERSION or not isinstance(values.get("financial_by_cost_code"), list)):
+            raise FinancialAuthorityError("note refresh has stale prior financial authority")
+        values["financial_output_revision"] = revision
+        values_by_project[str(row["project_id"])] = values
+    await cur.execute(
+        """select project_id,override_value from cloud_project_cost_overrides
+        where org_id=%s and project_id=any(%s::text[])
+          and field_key='override_pending_cost_note' and coalesce(is_deleted,0)=0""",
+        (ORG_ID, list(project_ids)),
+    )
+    project_notes = {str(row["project_id"]): str(row.get("override_value") or "") for row in await cur.fetchall()}
+    await cur.execute(
+        """select project_id,cost_code,field_key,override_value,revision from cloud_cost_code_overrides
+        where org_id=%s and project_id=any(%s::text[])
+          and field_key='unincurred_remark' and coalesce(is_deleted,0)=0 order by project_id,cost_code""",
+        (ORG_ID, list(project_ids)),
+    )
+    code_notes = _cost_code_overrides_by_project(project_ids, [dict(row) for row in await cur.fetchall()])
+    for project_id, values in values_by_project.items():
+        values["summary_pending_cost_note"] = project_notes.get(project_id, "")
+        for fact in values["financial_by_cost_code"]:
+            note = code_notes.get(project_id, {}).get(str(fact.get("cost_code") or ""), {}).get("unincurred_remark")
+            fact["pending_remark"] = "" if note is None else note["value"]
+            fact["pending_remark_override_value"] = None if note is None else note["value"]
+            fact["pending_remark_override_revision"] = 0 if note is None else note["revision"]
+    return PreparedProjectRollup(project_ids=project_ids, values_by_project=values_by_project, financial_changed=False)
+
+
+async def publish_prepared_project_rollup(cur: Any, job: dict[str, Any], prepared: PreparedProjectRollup) -> ProjectRollupResult:
+    """Merge the prepared scope into the latest complete snapshot atomically."""
+    await validate_projection_scope(cur, job["_dependency_guard"])
+    if prepared.replay is not None:
+        return prepared.replay
+    job_id = str(job.get("job_id") or "").strip()
+    project_ids = prepared.project_ids
+    await cur.execute(
+        """
+        insert into business_projection_revisions(projection_key,revision,updated_at)
+        values(%s,0,now()) on conflict(projection_key) do nothing
+        """,
+        (PROJECT_ROLLUP_KEY,),
+    )
+    await cur.execute(
+        """
+        select revision from business_projection_revisions
+        where projection_key=%s for update
+        """,
+        (PROJECT_ROLLUP_KEY,),
+    )
+    current = await cur.fetchone()
+    current_revision = int((current or {}).get("revision") or 0)
+    output_revision = current_revision + 1
+
+    if prepared.copy_forward:
+        if current_revision <= 0:
+            raise RuntimeError(
+                "scoped project rollup without affected projects requires a prior output"
+            )
+        await cur.execute(
+            """select project_ids,row_count,content_hash
+            from business_project_rollup_outputs
+            where output_revision=%s""",
+            (current_revision,),
+        )
+        prior_output = await cur.fetchone()
+        if prior_output is None or not str(prior_output.get("content_hash") or "").strip():
+            raise RuntimeError(
+                "scoped project rollup without affected projects requires a verified prior output"
+            )
+        prior_project_ids = prior_output.get("project_ids")
+        if isinstance(prior_project_ids, str):
+            try:
+                prior_project_ids = json.loads(prior_project_ids)
+            except json.JSONDecodeError as exc:
+                raise RuntimeError(
+                    "scoped project rollup prior project identity is invalid"
+                ) from exc
+        if not isinstance(prior_project_ids, list) or any(
+            not isinstance(item, str) or not item.strip() for item in prior_project_ids
+        ):
+            raise RuntimeError("scoped project rollup prior project identity is invalid")
+        await cur.execute(
+            """insert into business_project_rollup_snapshot_rows(
+              output_revision,org_id,project_id,values,created_at
+            )
+            select %s,org_id,project_id,values,now()
+            from business_project_rollup_snapshot_rows
+            where output_revision=%s and org_id=%s""",
+            (output_revision, current_revision, ORG_ID),
+        )
+        copied_rows = int(getattr(cur, "rowcount", 0) or 0)
+        if copied_rows != int(prior_output.get("row_count") or 0):
+            raise RuntimeError("scoped project rollup copy-forward row count mismatch")
+        await cur.execute(
+            """select project_id,values
+            from business_project_rollup_snapshot_rows
+            where output_revision=%s and org_id=%s
+            order by project_id""",
+            (output_revision, ORG_ID),
+        )
+        copied_identity = [
+            {
+                "project_id": str(row.get("project_id") or ""),
+                "values": _json_object(row.get("values")),
+            }
+            for row in await cur.fetchall()
+        ]
+        prior_content_hash = str(prior_output.get("content_hash") or "")
+        if canonical_content_hash(copied_identity) != prior_content_hash:
+            raise RuntimeError("scoped project rollup copy-forward content hash mismatch")
+        for item in copied_identity:
+            item["values"].setdefault("financial_output_revision", current_revision)
+        copied_content_hash = canonical_content_hash(copied_identity)
+        await cur.execute(
+            """update business_project_rollup_snapshot_rows
+            set values=values || jsonb_build_object('financial_output_revision',%s::bigint)
+            where output_revision=%s and org_id=%s
+              and not (values ? 'financial_output_revision')""",
+            (current_revision, output_revision, ORG_ID),
+        )
+        await cur.execute(
+            """update business_project_rollup_rows
+            set values=case when values ? 'financial_output_revision' then values
+              else values || jsonb_build_object('financial_output_revision',output_revision) end,
+              output_revision=%s,updated_at=now()
+            where org_id=%s""",
+            (output_revision, ORG_ID),
+        )
+        if int(getattr(cur, "rowcount", 0) or 0) != copied_rows:
+            raise RuntimeError("scoped project rollup current row count mismatch")
+        await cur.execute(
+            """update business_projection_revisions set revision=%s,updated_at=now()
+            where projection_key=%s and revision=%s""",
+            (output_revision, PROJECT_ROLLUP_KEY, current_revision),
+        )
+        if int(getattr(cur, "rowcount", 0) or 0) != 1:
+            raise RuntimeError("stale project rollup cannot advance the current pointer")
+        await cur.execute(
+            """insert into business_project_rollup_outputs(
+              output_revision,job_id,job_type,project_ids,row_count,created_at,content_hash
+            ) values(%s,%s,%s,%s::jsonb,%s,now(),%s)""",
+            (
+                output_revision,
+                job_id,
+                PROJECT_ROLLUP_JOB_TYPE,
+                json.dumps(prior_project_ids, separators=(",", ":")),
+                copied_rows,
+                copied_content_hash,
+            ),
+        )
+        return ProjectRollupResult(output_revision=output_revision, row_count=copied_rows)
+
+    if project_ids:
+        await cur.execute(
+            """
+            insert into business_project_rollup_snapshot_rows(
+              output_revision,org_id,project_id,values,created_at
+            )
+            select %s,current_rows.org_id,current_rows.project_id,
+              case when current_rows.values ? 'financial_output_revision' then current_rows.values
+              else current_rows.values || jsonb_build_object(
+                'financial_output_revision',current_rows.output_revision) end,now()
+            from business_project_rollup_rows current_rows
+            where current_rows.org_id=%s
+              and current_rows.project_id<>all(%s::text[])
+            on conflict(output_revision,org_id,project_id) do nothing
+            """,
+            (output_revision, ORG_ID, list(project_ids)),
+        )
+
+    for project_id, values in prepared.values_by_project.items():
+        if prepared.financial_changed:
+            values = {**values, "financial_output_revision": output_revision}
         await cur.execute(
             """
             insert into business_project_rollup_snapshot_rows(
@@ -373,7 +469,6 @@ async def rebuild_project_rollup(cur: Any, job: dict[str, Any]) -> ProjectRollup
                 json.dumps(values, ensure_ascii=False, sort_keys=True, separators=(",", ":")),
             ),
         )
-        persisted += 1
 
     await cur.execute(
         """
@@ -434,7 +529,9 @@ async def rebuild_project_rollup(cur: Any, job: dict[str, Any]) -> ProjectRollup
 
     await cur.execute(
         """update business_project_rollup_rows
-        set output_revision=%s,updated_at=now()
+        set values=case when values ? 'financial_output_revision' then values
+          else values || jsonb_build_object('financial_output_revision',output_revision) end,
+          output_revision=%s,updated_at=now()
         where org_id=%s""",
         (output_revision, ORG_ID),
     )
@@ -464,6 +561,13 @@ async def rebuild_project_rollup(cur: Any, job: dict[str, Any]) -> ProjectRollup
         ),
     )
     return ProjectRollupResult(output_revision=output_revision, row_count=len(snapshot_rows))
+
+
+async def rebuild_project_rollup(cur: Any, job: dict[str, Any]) -> ProjectRollupResult:
+    """Compatibility entry for callers using the complete projection handler."""
+    await lock_projection_scope(cur, job)
+    prepared = await prepare_project_rollup(cur, job)
+    return await publish_prepared_project_rollup(cur, job, prepared)
 
 
 async def _load_summary_source_project_tokens(

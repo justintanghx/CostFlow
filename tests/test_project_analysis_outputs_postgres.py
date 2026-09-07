@@ -22,7 +22,7 @@ def test_source_coverage_is_shared_only_within_one_publication(postgres_dsn, mon
     original_fetchall = PostgresReadModelProvider._fetchall
 
     def measured_fetchall(self, statement, parameters):
-        if "/* source_projection_coverage */" in statement:
+        if "/* project_input_coverage */" in statement:
             coverage_queries.append(self._org_id)
         return original_fetchall(self, statement, parameters)
 
@@ -44,7 +44,7 @@ def test_source_coverage_is_shared_only_within_one_publication(postgres_dsn, mon
                                           "where revision=(select max(revision) from business_project_analysis_heads) "
                                           "group by project_id order by project_id")
                         rows = await cur.fetchall()
-                        assert {row["project_id"]: row["views"] for row in rows} == {"coverage-peer": 5, "project-1": 5}
+                        assert {row["project_id"]: row["views"] for row in rows} == {"coverage-peer": 1, "project-1": 1}
                 assert len(coverage_queries) == generation, "each independent publication must verify sources once"
             async with repository._pool.connection() as conn:
                 heads_before = await (await conn.execute("select project_id,revision,manifest from business_project_analysis_heads "
@@ -116,6 +116,30 @@ async def _seed(repository):
             await cur.execute("update business_projection_revisions set revision=1 where projection_key='flow'")
             await cur.execute("insert into business_contract_rollup_outputs(output_revision,job_id,job_type,row_count) "
                               "values(1,'contract-output','recalculate_contract_rollups',0)")
+            await cur.execute("insert into business_projection_revisions(projection_key,revision) values('contract_rollup',1) "
+                              "on conflict(projection_key) do update set revision=excluded.revision")
+            await _seal_source_inputs(cur)
+
+
+async def _seal_source_inputs(cur):
+    """Give the fixture the same source hashes and vendor bindings as its worker."""
+    from business_api.authority_jobs import fingerprint_source_rows
+    from business_api.vendor_supplier_jobs import (
+        VENDOR_RECOGNITION_SCHEMA_VERSION,
+        _effective_vendor_match_key,
+    )
+
+    await fingerprint_source_rows(cur, {"job_id": uuid.uuid4().hex, "source_key": "ramp"})
+    await cur.execute("select resolution.source_key,resolution.record_key,resolution.recognized_vendor_name,"
+                      "source.payee,source.source_batch_id from business_vendor_resolution_rows resolution "
+                      "join source_transactions source using(source_key,record_key) where resolution.org_id='local'")
+    for row in await cur.fetchall():
+        await cur.execute(
+            "update business_vendor_resolution_rows set raw_payee=%s,effective_match_key=%s,"
+            "recognition_schema_version=%s,source_batch_id=%s where org_id='local' and source_key=%s and record_key=%s",
+            (row["payee"], _effective_vendor_match_key(row["recognized_vendor_name"], row["payee"]),
+             VENDOR_RECOGNITION_SCHEMA_VERSION, row["source_batch_id"], row["source_key"], row["record_key"]),
+        )
 
 
 def _read(dsn, **kwargs):
@@ -131,9 +155,22 @@ def _read(dsn, **kwargs):
             assert "business_project_analysis_" in sql
             return conn.execute(sql, params).fetchall()
 
-        result = PostgresReadModelProvider(dsn, query_runner=fetchall).analysis_projection(project_ids=("project-1",), max_limit=1000, **kwargs)
-    assert len(queries) == (3 if kwargs["view_key"] in ("cost_code", "payment") else 2)
+        provider = PostgresReadModelProvider(dsn)
+        provider._fetchall = fetchall  # Preserve the real psycopg JSONB bytes' scalar types.
+        result = provider.analysis_projection(project_ids=("project-1",), max_limit=1000, **kwargs)
+    assert len(queries) == 1, "one immutable project fact bundle supplies every legacy view"
     return result
+
+
+async def _stored_publication(repository):
+    """Inspect persisted data while the public reader correctly reports pending."""
+    async with repository._pool.connection() as conn:
+        async with conn.cursor() as cur:
+            await cur.execute("select head.revision,head.manifest,snapshot.payload->'scope'->'facts' as facts "
+                              "from business_project_analysis_heads head join business_project_runtime_snapshots snapshot "
+                              "using(org_id,project_id,revision) where head.project_id='project-1' "
+                              "and snapshot.view_key='project_facts'")
+            return dict(await cur.fetchone())
 
 
 def test_project_publishes_subject_supplier_fee_and_payment_once_with_atomic_failure(postgres_dsn):
@@ -199,14 +236,15 @@ async def _ledger_publication(dsn, *, terminal=None, monkeypatch=None, keep_open
         from business_api.compute_projection_jobs import run_compute_projection_jobs
 
         old_job_id = first.queued_jobs[0].job_id
+        old_lease = uuid.uuid4().hex
         async with repository._pool.connection() as conn:
             async with conn.cursor() as cur:
                 if terminal == "cancelled":
                     await cur.execute("update business_compute_jobs set status='cancelled',finished_at=now() where job_id=%s",
                                       (old_job_id,))
                 elif terminal == "cancelling":
-                    await cur.execute("update business_compute_jobs set status='running',lease_expires_at=now()+interval '1 minute' "
-                                      "where job_id=%s", (old_job_id,))
+                    await cur.execute("update business_compute_jobs set status='running',lease_token=%s,lease_expires_at=now()+interval '1 minute' "
+                                      "where job_id=%s", (old_lease, old_job_id))
                 else:
                     await cur.execute("update business_compute_jobs set max_attempts=1 where job_id=%s", (old_job_id,))
             if terminal == "dead":
@@ -221,16 +259,17 @@ async def _ledger_publication(dsn, *, terminal=None, monkeypatch=None, keep_open
             cancelled = await repository.cancel_compute_job(old_job_id, user=user)
             assert cancelled.status == "running"
         if terminal == "last_attempt":
-            from business_api import project_analysis_outputs as outputs
+            from business_api import project_facts_publication as facts
 
             captured, release = asyncio.Event(), asyncio.Event()
-            original = outputs._input_generation
+            original = facts.prepare_project_facts
 
-            async def pause_after_capture(cur):
-                value = await original(cur)
+            async def pause_after_capture(*args, **kwargs):
+                value = await original(*args, **kwargs)
                 if not captured.is_set():
                     captured.set()
                     await asyncio.wait_for(release.wait(), 5)
+                    raise RuntimeError("simulated last-attempt publication failure")
                 return value
 
             async def old_worker():
@@ -238,18 +277,27 @@ async def _ledger_publication(dsn, *, terminal=None, monkeypatch=None, keep_open
                     return await run_compute_projection_jobs(conn, target_job_id=old_job_id, max_jobs=1,
                                                               worker_id="last-attempt-test")
 
-            monkeypatch.setattr(outputs, "_input_generation", pause_after_capture)
+            monkeypatch.setattr(facts, "prepare_project_facts", pause_after_capture)
             task = asyncio.create_task(old_worker())
+            retry = None
             try:
                 await asyncio.wait_for(captured.wait(), 5)
-                first = await publish("-50", 3, prior=True)
+                retry = asyncio.create_task(publish("-50", 3, prior=True))
             finally:
                 release.set()
                 old = await asyncio.wait_for(task, 10)
-                monkeypatch.setattr(outputs, "_input_generation", original)
+                monkeypatch.setattr(facts, "prepare_project_facts", original)
             assert old.items[0].status == "dead"
+            first = await asyncio.wait_for(retry, 10)
         else:
             first = await publish("-50", 3, prior=True)
+            if terminal == "cancelling":
+                from business_api.job_control import PostgresJobRuntimeControl
+
+                # The replacement may queue before the old worker acknowledges
+                # cancellation, but it must wait for that real safe boundary.
+                await PostgresJobRuntimeControl(repository._pool).finalize_cancelled(
+                    {"job_id": old_job_id, "lease_token": old_lease})
         assert len(first.queued_jobs) == 1 and first.queued_jobs[0].job_id != old_job_id
     await run_publication(first)
     initial = await asyncio.to_thread(_read, dsn, view_key="cost_code")
@@ -257,6 +305,7 @@ async def _ledger_publication(dsn, *, terminal=None, monkeypatch=None, keep_open
                    if row["values"].get("record_key") == "published-1"]
     assert len(annotations) == 2 and all(item["status"] == MATCHED for item in annotations)
 
+    persisted_before = await _stored_publication(repository)
     second = await publish("-45", 40, prior=True)
     # A failed later publication cannot expose some newly calculated views.
     with pytest.raises(RuntimeError, match="abort publication"):
@@ -264,7 +313,9 @@ async def _ledger_publication(dsn, *, terminal=None, monkeypatch=None, keep_open
             async with conn.cursor() as cur:
                 await rebuild_project_analysis(cur, second.queued_jobs[0].model_dump())
                 raise RuntimeError("abort publication")
-    assert (await asyncio.to_thread(_read, dsn, view_key="cost_code"))["projection_revision"] == initial["projection_revision"]
+    assert await _stored_publication(repository) == persisted_before
+    with pytest.raises(ReadModelUnavailable, match="awaiting publication"):
+        await asyncio.to_thread(_read, dsn, view_key="cost_code")
     await run_publication(second)
     current = await asyncio.to_thread(_read, dsn, view_key="cost_code")
     annotations = [row["values"]["ledger_comparison"] for row in current["rows"]
@@ -300,6 +351,7 @@ def test_new_flow_generation_requires_reconfirmation_of_saved_ramp_decision(post
 
 async def _ledger_freshness(dsn, monkeypatch, *, ramp_decision=False):
     from business_api import ledger_comparison_refresh as refresh
+    from business_api.dependency_scopes import lock_global_scope
 
     repository, _user, _line = await _ledger_publication(dsn, keep_open=True, ramp_decision=ramp_decision)
 
@@ -315,6 +367,9 @@ async def _ledger_freshness(dsn, monkeypatch, *, ramp_decision=False):
     for revision, amount, status in ((2, 55, "amount_mismatch"), (3, 45, "matched")):
         async with repository._pool.connection() as conn:
             async with conn.cursor() as cur:
+                # Direct fixture source/vendor writes participate in the same
+                # generation protocol as production import/master writers.
+                await lock_global_scope(cur)
                 await cur.execute("update source_transactions set amount=%s,revision=revision+1 where record_key='published-1'", (str(amount),))
                 await cur.execute("update business_flow_projection_leaf_rows set split_amount=%s where record_key='published-1'", (amount / 2,))
                 await cur.execute("update business_flow_projection_leaf_rows set output_revision=%s", (revision,))
@@ -328,6 +383,7 @@ async def _ledger_freshness(dsn, monkeypatch, *, ramp_decision=False):
                     await cur.execute("update business_vendor_resolution_rows set recognized_vendor_id='A2' where record_key='published-1'")
                 await cur.execute("insert into business_flow_projection_outputs(output_revision,detail_rows,rollup_rows,leaf_rows) values(%s,2,2,3)", (revision,))
                 await cur.execute("update business_projection_revisions set revision=%s where projection_key='flow'", (revision,))
+                await _seal_source_inputs(cur)
                 await rebuild_project_analysis(cur, {"job_id": uuid.uuid4().hex, "project_ids": ["project-1"]})
         current = await asyncio.to_thread(_read, dsn, view_key="cost_code")
         annotations = [row["values"]["ledger_comparison"] for row in current["rows"]
@@ -364,7 +420,7 @@ async def _publication(dsn):
             await rebuild_project_analysis(cur, {"job_id": uuid.uuid4().hex, "project_ids": ["project-1"]})
             await cur.execute("select manifest from business_project_analysis_heads where project_id='project-1'")
             manifest = (await cur.fetchone())["manifest"]
-    assert set(manifest["views"]) == {"cost_code", "cost_summary_detail", "fee_category", "supplier", "payment:month", "payment:week", "payment:half_month", "payment:quarter"}
+            assert set(manifest["views"]) == {"cost_code", "cost_summary_detail", "fee_category", "supplier", "payment"}
     supplier = await asyncio.to_thread(_read, dsn, view_key="supplier", limit=1)
     first = supplier
     rows = []
@@ -399,19 +455,21 @@ async def _publication(dsn):
         await asyncio.to_thread(_read, dsn, view_key="supplier", cursor=first["next_cursor"])
     async with repository._pool.connection() as conn:
         async with conn.cursor() as cur:
-            await cur.execute("update business_project_analysis_rows set payload=jsonb_set(payload,'{values,split_amount}','999'::jsonb) "
-                              "where view_key='supplier' and ordinal=0")
-    with pytest.raises(ReadModelUnavailable, match="hash mismatch"):
+            await cur.execute("update business_project_runtime_snapshots set payload=jsonb_set(payload,'{leaves,0,split_amount}','999'::jsonb) "
+                              "where view_key='project_facts' and revision=(select revision from business_project_analysis_heads "
+                              "where project_id='project-1')")
+    with pytest.raises(ReadModelUnavailable, match="hash.*manifest"):
         await asyncio.to_thread(_read, dsn, view_key="supplier")
     async with repository._pool.connection() as conn:
         async with conn.cursor() as cur:
             await rebuild_project_analysis(cur, {"job_id": uuid.uuid4().hex, "project_ids": ["project-1"]})
-            await cur.execute("select count(distinct revision) as generations from business_project_analysis_rows")
+            await cur.execute("select count(distinct revision) as generations from business_project_runtime_snapshots")
             assert (await cur.fetchone())["generations"] == 2
     async with repository._pool.connection() as conn:
         async with conn.cursor() as cur:
-            await cur.execute("delete from business_project_analysis_rows where view_key='supplier' and ordinal=0")
-    with pytest.raises(ReadModelUnavailable, match="incomplete"):
+            await cur.execute("delete from business_project_runtime_snapshots where view_key='project_facts' "
+                              "and revision=(select revision from business_project_analysis_heads where project_id='project-1')")
+    with pytest.raises(ReadModelUnavailable, match="awaiting publication"):
         await asyncio.to_thread(_read, dsn, view_key="supplier")
     await repository._pool.close()
 
@@ -423,6 +481,7 @@ def test_foreign_flow_change_republishes_ledger_project_and_preserves_existing_c
 async def _foreign_ledger_change(dsn):
     from dataclasses import asdict
 
+    from business_api.dependency_scopes import lock_global_scope
     from business_api.impact import ImpactGraph
     from business_api.models import MutationDryRunRequest, UserContext
     from costflow.services.financial_ledger import RULE_VERSION, PaymentLine
@@ -440,6 +499,8 @@ async def _foreign_ledger_change(dsn):
         payload={**preview["request"], "preview_hash": preview["preview_hash"]})
     await repository.commit_mutation(body, user=user, impact=ImpactGraph().resolve("upsert", "financial_ledger"),
                                      operation_id=body.client_mutation_id, diagnostics_id="foreign-ledger")
+    publication = await repository.run_queued_compute_jobs(max_jobs=10)
+    assert publication.items and all(item.status == "succeeded" for item in publication.items), publication
     async with repository._pool.connection() as conn:
         async with conn.cursor() as cur:
             await cur.execute("insert into cloud_project_master(org_id,project_id,project_name) values('local','project-2','Foreign project')")
@@ -456,6 +517,7 @@ async def _foreign_ledger_change(dsn):
     ):
         async with repository._pool.connection() as conn:
             async with conn.cursor() as cur:
+                await lock_global_scope(cur)
                 await cur.execute("update source_transactions set request_no='999',revision=revision+1 where record_key='published-1'")
                 await cur.execute("update business_flow_projection_leaf_rows set recognized_project_id=%s,recognized_project_name=%s "
                                   "where record_key='published-1'", (project_id, project_name))
@@ -463,9 +525,12 @@ async def _foreign_ledger_change(dsn):
                 await cur.execute("update business_vendor_resolution_rows set output_revision=%s,flow_output_revision=%s", (revision, revision))
                 await cur.execute("insert into business_flow_projection_outputs(output_revision,detail_rows,rollup_rows,leaf_rows) values(%s,2,2,3)", (revision,))
                 await cur.execute("update business_projection_revisions set revision=%s where projection_key='flow'", (revision,))
+                await _seal_source_inputs(cur)
                 # Only project 2 is requested in the first change. Its new flow
                 # also changes the meaning of project 1's saved payment.
-                await rebuild_project_analysis(cur, {"job_id": uuid.uuid4().hex, "project_ids": [project_id]})
+                await rebuild_project_analysis(cur, {"job_id": uuid.uuid4().hex,
+                    "job_type": "recalculate_project_rollups", "project_ids": [project_id],
+                    "request_scope": {"candidate_change": True}})
                 await cur.execute("select to_jsonb(cost) as value from cloud_off_process_cost cost where id=%s", (cost_id,))
                 assert (await cur.fetchone())["value"] == cost_before
                 await cur.execute("select count(*) as count from cloud_off_process_cost")
@@ -612,12 +677,15 @@ def _api_read(dsn, expected):
 
 
 @pytest.mark.parametrize("change_kind", ["payment", "preferences"])
-def test_publication_retries_financial_changes_but_not_user_preferences(postgres_dsn, monkeypatch, change_kind):
+def test_publication_serializes_financial_changes_but_not_user_preferences(postgres_dsn, monkeypatch, change_kind):
     _run_async(_concurrent_payment(postgres_dsn, monkeypatch, change_kind))
 
 
 async def _concurrent_payment(dsn, monkeypatch, change_kind):
     import business_api.project_analysis_outputs as outputs
+    from business_api.impact import ImpactGraph
+    from business_api.models import MutationDryRunRequest, UserContext
+    from costflow.services.off_process_cost import payment_id_for
 
     repository = PostgresBusinessRepository(dsn)
     await _seed(repository)
@@ -627,6 +695,7 @@ async def _concurrent_payment(dsn, monkeypatch, change_kind):
                 return await outputs.rebuild_project_analysis(cur, {"job_id": uuid.uuid4().hex, "project_ids": ["project-1"]})
     await publish()
     old = await asyncio.to_thread(_read, dsn, view_key="payment")
+    old_facts = (await _stored_publication(repository))["facts"]
     written, release = asyncio.Event(), asyncio.Event()
     original = outputs.publish_project_analysis
     async def paused(*args, **kwargs):
@@ -636,16 +705,26 @@ async def _concurrent_payment(dsn, monkeypatch, change_kind):
         return result
     monkeypatch.setattr(outputs, "publish_project_analysis", paused)
     running = asyncio.create_task(publish())
+    payment = None
     try:
         await asyncio.wait_for(written.wait(), 10)
+        assert await asyncio.to_thread(_read, dsn, view_key="payment") == old
         if change_kind == "payment":
             async with repository._pool.connection() as conn:
                 async with conn.cursor() as cur:
-                    await cur.execute("update cloud_off_process_payments set amount=25,revision=revision+1 where idempotency_key='paid'")
+                    await cur.execute("select off_process_cost_id from cloud_off_process_cost where id='cost'")
+                    parent = str((await cur.fetchone())["off_process_cost_id"])
+            key = uuid.uuid4().hex
+            body = MutationDryRunRequest(operation="upsert", entity_type="off_process_payment",
+                entity_id=payment_id_for(parent, key), base_revision=0, client_mutation_id=key,
+                payload={"off_process_cost_id": parent, "amount": "5", "paid_at": "2026-09-01", "idempotency_key": key})
+            payment = asyncio.create_task(repository.commit_mutation(body,
+                user=UserContext(user_id="alice", role="super_admin"),
+                impact=ImpactGraph().resolve("upsert", "off_process_payment"),
+                operation_id=key, diagnostics_id="payment-during-publication"))
+            await asyncio.sleep(0.05)
+            assert not payment.done(), "same-project financial writer must await the publishing scope"
         else:
-            from business_api.impact import ImpactGraph
-            from business_api.models import MutationDryRunRequest, UserContext
-
             body = MutationDryRunRequest(operation="upsert", entity_type="user_column_pref", entity_id="cost_code",
                 base_revision=0, client_mutation_id=uuid.uuid4().hex,
                 payload={"view_key": "cost_code", "preferences": {"widths": {"flow_no": 222}}})
@@ -653,19 +732,22 @@ async def _concurrent_payment(dsn, monkeypatch, change_kind):
                 impact=ImpactGraph().resolve("upsert", "user_column_pref"), operation_id="preference-during-publication", diagnostics_id="publication-test")
             assert not result.queued_jobs
         release.set()
-        if change_kind == "payment":
-            with pytest.raises(ReadModelUnavailable, match="inputs changed"):
-                await running
-        else:
-            await running
+        await running
     finally:
         release.set()
         if not running.done():
             await running
         monkeypatch.setattr(outputs, "publish_project_analysis", original)
     if change_kind == "payment":
-        assert await asyncio.to_thread(_read, dsn, view_key="payment") == old
-        await publish()
+        result = await asyncio.wait_for(payment, 10)
+        assert result.queued_jobs
+        # The first publication remains a coherent pre-payment generation;
+        # the following one incorporates the committed payment exactly once.
+        assert (await _stored_publication(repository))["facts"] == old_facts
+        with pytest.raises(ReadModelUnavailable, match="awaiting publication"):
+            await asyncio.to_thread(_read, dsn, view_key="payment")
+        publication = await repository.run_queued_compute_jobs(max_jobs=10)
+        assert publication.items and all(item.status == "succeeded" for item in publication.items), publication
     latest = await asyncio.to_thread(_read, dsn, view_key="payment")
     assert sum(row["values"]["payment_amount"] for row in latest["rows"]) == (90 if change_kind == "payment" else 85)
     assert latest["projection_revision"] != old["projection_revision"]

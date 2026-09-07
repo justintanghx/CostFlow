@@ -622,7 +622,7 @@ async def _runtime_complete_snapshot_payload(
             page_cursor = next_cursor
         else:
             raise ReadModelUnavailable("runtime snapshot exceeded the maximum page count")
-        merged = merge_runtime_pages(view_key, pages)
+        merged = await run_in_threadpool(lambda: merge_runtime_pages(view_key, pages))
     if not isinstance(merged, dict):
         rows = list(merged or [])
         merged = {
@@ -643,6 +643,10 @@ async def _runtime_complete_snapshot_payload(
         "payment",
     }
     coverage_reader = getattr(provider, "source_projection_coverage", None)
+    scoped_coverage_reader = getattr(provider, "project_input_coverage", None)
+    if not implicit_org_scope and callable(scoped_coverage_reader):
+        def coverage_reader():
+            return scoped_coverage_reader(project_ids=project_ids)
     if clean_view in flow_derived_views and callable(coverage_reader):
         coverage = await run_in_threadpool(coverage_reader)
         if not isinstance(coverage, dict):
@@ -696,6 +700,8 @@ async def _runtime_complete_snapshot_payload(
         lambda: scope_status_reader(
             scope_key=scope_key,
             authorized_project_ids=project_ids,
+            **({"explicit_project_scope": True} if scope_key == ORG_SCOPE_KEY and not implicit_org_scope
+               and callable(getattr(provider, "require_runtime_project_inputs", None)) else {}),
             **(
                 {"expected_output_revision": expected_flow_output_revision}
                 if clean_view == "flow"
@@ -744,13 +750,9 @@ async def _runtime_complete_snapshot_payload(
             view_key=clean_view,
             project_ids=project_ids,
         )
-    return normalize_runtime_snapshot(
-        view_key,
-        merged,
-        preferences=preferences,
-        candidate_sources=candidate_sources,
-        presentation_contract_version=presentation_contract_version,
-    )
+    return await run_in_threadpool(lambda: normalize_runtime_snapshot(
+        view_key, merged, preferences=preferences, candidate_sources=candidate_sources,
+        presentation_contract_version=presentation_contract_version))
 
 def _compact_runtime_payload(view_key: str, payload: dict[str, Any]) -> dict[str, Any]:
     """Remove wire-only duplication after the full runtime contract is validated."""

@@ -14,6 +14,7 @@ from business_api.compute_projection_jobs import (
     run_compute_projection_jobs,
 )
 from business_api.models import ComputeJobResponse
+from tests.test_additional_compute_jobs import _unit_dependency_guard  # noqa: F401
 
 
 class _Cursor:
@@ -24,8 +25,12 @@ class _Cursor:
 
     async def execute(self, sql: str, params: tuple[Any, ...] = ()) -> None:
         self.calls.append((" ".join(sql.split()), tuple(params)))
+        self.claim_mutex_pending = "costflow:compute-job-claim" in sql
 
     async def fetchone(self) -> dict[str, Any] | None:
+        if getattr(self, "claim_mutex_pending", False):
+            self.claim_mutex_pending = False
+            return {"acquired": True}
         return self.fetches.pop(0) if self.fetches else None
 
 

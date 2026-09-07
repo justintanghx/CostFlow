@@ -60,6 +60,27 @@ from business_api.vendor_supplier_jobs import (
 )
 
 
+@pytest.fixture(autouse=True)
+def _unit_dependency_guard(monkeypatch):
+    """These SQL-script cursors test handlers; real guards have the PG lane."""
+    from business_api import (
+        dependency_scopes,
+        flow_projection_jobs,
+        project_rollup_jobs,
+        vendor_supplier_jobs,
+    )
+
+    async def lock_scope(_cur, job):
+        return job.setdefault("_dependency_guard", object())
+
+    async def validate_scope(_cur, guard):
+        assert guard is not None
+
+    for module in (dependency_scopes, flow_projection_jobs, project_rollup_jobs, vendor_supplier_jobs):
+        monkeypatch.setattr(module, "lock_projection_scope", lock_scope)
+        monkeypatch.setattr(module, "validate_projection_scope", validate_scope)
+
+
 class _Cursor:
     def __init__(
         self,
@@ -74,8 +95,12 @@ class _Cursor:
 
     async def execute(self, sql: str, params: tuple[Any, ...] = ()) -> None:
         self.calls.append((" ".join(sql.split()), tuple(params)))
+        self.claim_mutex_pending = "costflow:compute-job-claim" in sql
 
     async def fetchone(self) -> dict[str, Any] | None:
+        if getattr(self, "claim_mutex_pending", False):
+            self.claim_mutex_pending = False
+            return {"acquired": True}
         return self.fetchones.pop(0) if self.fetchones else None
 
     async def fetchall(self) -> list[dict[str, Any]]:
@@ -760,7 +785,8 @@ def test_shipping_claim_uses_shared_terminal_gate_and_exact_target() -> None:
         )
     )
 
-    sql, params = cursor.calls[0]
+    assert "costflow:compute-job-claim" in cursor.calls[0][0]
+    sql, params = cursor.calls[1]
     assert f"pg_try_advisory_xact_lock_shared({TERMINAL_JOB_RECEIPT_LOCK})" in sql
     assert "and candidate_job.job_id=%s" in sql
     assert params[0] == "target-job"
@@ -771,7 +797,7 @@ def test_shipping_claim_orders_projection_dependencies_before_uuid_ties() -> Non
 
     asyncio.run(claim_compute_job(cursor, worker_id="shipping-worker"))
 
-    sql, _params = cursor.calls[0]
+    sql, _params = cursor.calls[1]
     fingerprint = sql.index("when 'fingerprint_source_rows'")
     split = sql.index("when 'rebuild_split_rows'")
     vendor = sql.index("when 'rebuild_vendor_resolution'")
@@ -2354,7 +2380,9 @@ def test_scoped_project_rollup_copies_forward_unchanged_projects_into_one_revisi
         for call in no_project_cursor.calls
         if "insert into business_project_rollup_outputs" in call[0].lower()
     )
-    assert no_project_output[1][5] == copied_hash
+    assert no_project_output[1][5] == canonical_content_hash([
+        {"project_id": "project-1", "values": {**copied_values, "financial_output_revision": 4}},
+    ])
 
 
 def test_full_project_rollup_replaces_all_current_rows_and_preserves_snapshot_identity() -> None:

@@ -8,6 +8,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
 
+from .dependency_scopes import lock_projection_scope, validate_projection_scope
 from .flow_leaf_projection import rebuild_flow_leaf_projection, source_record_scope
 from .job_control import checkpoint_job
 from .models import ComputeJobRunItem, ComputeJobRunResponse
@@ -65,20 +66,13 @@ async def claim_flow_job(
 
 async def rebuild_flow_projection(cur: Any, job: dict[str, Any]) -> FlowProjectionResult:
     """Persist recognized flow detail and project rollups in one transaction."""
+    await lock_projection_scope(cur, job)
     source_key = str(job.get("source_key") or "").strip()
     source_records = source_record_scope(job)
     await checkpoint_job(job, stage="flow_projection_prepare", current=0, total=3)
-    await cur.execute(
-        """insert into business_projection_revisions(projection_key,revision,updated_at)
-        values('flow',0,now()) on conflict(projection_key) do nothing"""
-    )
-    await cur.execute(
-        """select revision from business_projection_revisions
-        where projection_key='flow' for update"""
-    )
-    current = await cur.fetchone()
-    current_revision = int((current or {}).get("revision") or 0)
     if source_records == ():
+        await cur.execute("select revision from business_projection_revisions where projection_key='flow'")
+        current_revision = int((await cur.fetchone() or {}).get("revision") or 0)
         await cur.execute(
             """select detail_rows,rollup_rows,leaf_rows
             from business_flow_projection_outputs
@@ -125,7 +119,7 @@ async def rebuild_flow_projection(cur: Any, job: dict[str, Any]) -> FlowProjecti
             for row in await cur.fetchall()
             if str(row.get("recognized_project_id") or "").strip()
         )
-    output_revision = current_revision + 1
+    output_revision = 0  # Uncommitted scoped rows; bind the final counter only when ready.
     source_keys: list[str] = []
     record_keys: list[str] = []
     if source_records is not None:
@@ -168,6 +162,31 @@ async def rebuild_flow_projection(cur: Any, job: dict[str, Any]) -> FlowProjecti
             ),
         )
     await checkpoint_job(job, stage="flow_projection_rollup", current=2, total=3)
+    await validate_projection_scope(cur, job["_dependency_guard"])
+    await cur.execute(
+        """insert into business_projection_revisions(projection_key,revision,updated_at)
+        values('flow',0,now()) on conflict(projection_key) do nothing"""
+    )
+    await cur.execute(
+        """select revision from business_projection_revisions
+        where projection_key='flow' for update"""
+    )
+    current = await cur.fetchone()
+    current_revision = int((current or {}).get("revision") or 0)
+    output_revision = current_revision + 1
+    if source_records is not None:
+        await cur.execute(
+            """with scoped(source_key,record_key) as (select * from unnest(%s::text[],%s::text[]))
+            update business_flow_projection_leaf_rows leaf set output_revision=%s
+            from scoped where leaf.source_key=scoped.source_key and leaf.record_key=scoped.record_key
+              and leaf.output_revision=0""", (source_keys, record_keys, output_revision),
+        )
+    else:
+        await cur.execute(
+            "update business_flow_projection_leaf_rows set output_revision=%s "
+            "where output_revision=0 and (%s='' or source_key=%s)",
+            (output_revision, source_key, source_key),
+        )
     await cur.execute(
         """
         select

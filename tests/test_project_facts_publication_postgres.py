@@ -1,0 +1,125 @@
+"""A project publishes facts once; every client view uses that same generation."""
+
+import uuid
+
+from business_api.postgres_repository import PostgresBusinessRepository
+from business_api.project_analysis_outputs import rebuild_project_analysis
+from tests.test_business_api_postgres_roundtrip import _run_async
+from tests.test_business_api_postgres_roundtrip import postgres_dsn as _postgres_dsn
+from tests.test_project_analysis_outputs_postgres import _seed
+
+postgres_dsn = _postgres_dsn
+
+
+def test_project_publication_stores_one_shared_fact_bundle(postgres_dsn):
+    async def scenario():
+        from costflow.services.project_fact_snapshot import materialize_project_view
+        from costflow.services.project_facts import project_facts_content_hash
+
+        repository = PostgresBusinessRepository(postgres_dsn)
+        try:
+            await _seed(repository)
+            async with repository._pool.connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute("insert into cloud_project_master(org_id,project_id,project_name) "
+                                      "values('local','peer-project','Unrelated project')")
+                    await rebuild_project_analysis(cur, {"job_id": uuid.uuid4().hex,
+                                                         "project_ids": ["project-1"]})
+                    await cur.execute("select view_key,payload,content_hash from business_project_runtime_snapshots "
+                                      "where project_id='project-1'")
+                    rows = await cur.fetchall()
+                    assert len(rows) == 1, "five presentations must not duplicate project facts in storage"
+                    row = rows[0]
+                    assert row["view_key"] == "project_facts"
+                    facts = row["payload"]
+                    assert facts["schema_version"] == "project_facts.v1"
+                    assert row["content_hash"] == project_facts_content_hash(facts)
+                    # Two real workflows (one split twice) plus one independent
+                    # off-process cost; the latter must remain in every view.
+                    assert len(facts["source_records"]) == 3
+                    assert len(facts["leaves"]) == 4
+                    for view in ("cost_code", "fee_category", "supplier", "payment", "cost_summary_detail"):
+                        payload = materialize_project_view(facts, view, expected_hash=row["content_hash"],
+                                                           expected_org_id="local", expected_project_id="project-1")
+                        assert payload["state"] in {"ready", "verified_empty"}, payload["missing_requirements"]
+                        assert payload["source_authority"]["content_hash"] == row["content_hash"]
+                    await cur.execute("select count(*) as count from business_project_analysis_rows")
+                    assert (await cur.fetchone())["count"] == 0, "presentation rows are client work"
+            # A different project's publication advances the catalog, without
+            # forcing this project's clients to redownload unchanged facts.
+            async with repository._pool.connection() as conn:
+                async with conn.cursor() as cur:
+                    await rebuild_project_analysis(cur, {"job_id": uuid.uuid4().hex, "project_ids": ["peer-project"]})
+                    await cur.execute("select content_hash from business_project_runtime_snapshots snapshot "
+                                      "join business_project_analysis_heads head using(org_id,project_id,revision) "
+                                      "where project_id='project-1' and view_key='project_facts'")
+                    assert (await cur.fetchone())["content_hash"] == row["content_hash"]
+            await __import__("asyncio").to_thread(_http_fact_reads, postgres_dsn)
+        finally:
+            await repository._pool.close()
+
+    _run_async(scenario())
+
+
+def _http_fact_reads(dsn):
+    from fastapi.testclient import TestClient
+
+    from business_api.app import create_app
+    from business_api.config import Settings
+    from business_api.postgres_read_models import PostgresReadModelProvider
+    from costflow.services.project_facts import project_facts_content_hash
+    from costflow.services.runtime_presentation import PRESENTATION_CONTRACT_VERSION
+    from tests.test_analysis_projection_read_model import _Auth, _headers
+
+    provider = PostgresReadModelProvider(dsn)
+    provider.user_column_preferences = lambda *, user_id, view_key: {
+        "revision": 1, "preferences": {"owner": user_id, "view": view_key}}
+    app = create_app(Settings(api_version="0.1.0", min_client_version="2.2.0", supabase_url="http://kong:8000",
+                              supabase_anon_key="anon"), auth_backend=_Auth(), read_model_provider=provider)
+    try:
+        with TestClient(app) as client:
+            headers = {**_headers("user-1"), "X-CostFlow-Presentation-Contract": PRESENTATION_CONTRACT_VERSION}
+            params = {"scope_key": "project-1", "view_key": "project_facts"}
+            manifest = client.get("/runtime/snapshots/manifest", headers=headers, params=params)
+            assert manifest.status_code == 200, manifest.text
+            snapshot = client.get("/runtime/snapshots", headers=headers, params=params)
+            assert snapshot.status_code == 200, snapshot.text
+            envelope = snapshot.json()
+            assert manifest.json()["content_hash"] == envelope["content_hash"]
+            assert project_facts_content_hash(envelope["payload"]) == envelope["content_hash"]
+            assert envelope["payload"]["preferences"]["cost_code"]["preferences"]["owner"] == "user-1"
+            assert envelope["payload"]["presentation_context"]["native"]["financial_contract"] == provider.financial_summary(
+                project_ids=("project-1",), scope_key="project-1")
+            for view in ("cost_code", "supplier", "fee_category", "payment", "cost_summary_detail"):
+                legacy = client.get("/runtime/snapshots", headers=headers,
+                                    params={**params, "view_key": view})
+                assert legacy.status_code == 200, legacy.text
+                assert legacy.json()["payload"]["schema_version"] == "cloud_ui_snapshot.v1"
+                assert "source_authority" not in legacy.json()["payload"]
+            for view in ("cost_summary", "project_info"):
+                direct = client.get("/runtime/snapshots", headers=headers, params={**params, "view_key": view})
+                assert direct.status_code == 200, direct.text
+            jobs = provider._fetchall("select count(*) as count from business_compute_jobs "
+                                     "where job_type='publish_runtime_transfer'", ())
+            assert jobs[0]["count"] == 0, "opening a view must not enqueue background computation"
+            queries = []
+            original = provider._fetchall
+
+            def measured(sql, params):
+                queries.append(sql)
+                return original(sql, params)
+
+            provider._fetchall = measured
+            try:
+                generations = provider.require_runtime_project_inputs({"scope_key": "__org__",
+                                                                       "project_ids": ("project-1", "peer-project")})
+                assert {value[0] for value in generations} == {"project-1", "peer-project"}
+                assert len(queries) == 1, "scope verification must batch projects into one metadata query"
+            finally:
+                provider._fetchall = original
+            hidden = client.get("/runtime/snapshots", headers=headers,
+                                params={**params, "scope_key": "missing-project"})
+            assert hidden.status_code in {400, 403, 404, 503}
+            assert "Published project" not in hidden.text
+    finally:
+        provider.close()

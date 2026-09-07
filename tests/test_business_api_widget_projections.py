@@ -987,7 +987,7 @@ def test_remaining_editable_snapshots_publish_authoritative_ui_values() -> None:
                     }
                 ]
             },
-            "expected": {"attributed_contract": ["contract-1"]},
+            "expected": {"attributed_contract": "归属合同信息暂不可用"},
         },
         "off_process_cost": {
             "native": {
@@ -1098,6 +1098,12 @@ def test_remaining_editable_snapshots_publish_authoritative_ui_values() -> None:
         row = normalize_runtime_snapshot(view_key, case["native"])["rows"][0]
         expected = case["expected"]
         assert {field: row["values"][field] for field in expected} == expected
+        if view_key == "flow":
+            assert row["values"]["contract_ids"] == ["contract-1"]
+            assignment = row["field_mutations"]["attributed_contract"]
+            assert assignment["entity_type"] == "contract_row_override"
+            assert assignment["payload"]["row_id"] == "flow-row-1"
+            assert assignment["payload"]["field_key"] == "contract_ids"
         for field in row["editable_fields"]:
             assert field in row["values"]
             assert field in row["field_revisions"]

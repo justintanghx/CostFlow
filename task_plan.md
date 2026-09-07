@@ -4,6 +4,8 @@ Baseline main/release ecee239e45fccb8d5aac7f53d0b3d313297501c3, tree f74c99ade83
 
 ## Scope and current authority
 
+Current user approval (after checkpoint 1b3749c4): implement the complete cloud-facts/client-display and project-isolation proposal, and finish every originally reported symptom. This is active implementation authority, not a proposal awaiting approval. Continue on the existing task branch. It does not authorize production database cleanup/deployment, signing or release changes. The original source code checkpoint is 76d13cc1; the latest clean starting commit is 1b3749c4ea61cba40e5f838b4d916adef2bfc362, tree704642d74d1ab8eb478c134678fe0fe76c7f9663.
+
 User requests concrete fixes for the following 13 symptoms. Implement and validate from the original user path. Current task is bug repair, not a new release. Production reads are permitted; production writes/restarts/version-floor changes need explicit current authority. Preserve main, all existing user files, release assets and evidence. Prior complete-gate waiver applied to the 2.3.0 release; focused checks during this repair, final candidate gate once unless subsequently waived. Do not run repeated full gates.
 
 Latest product requirement: after successful authenticated access, when cloud freshness/communication temporarily fails, show the last complete verified cache for the same user/org/authorized project/view as visibly stale and read-only. No cross-account reuse, no new edits/imports/download mutations from stale authority, no local business recalculation. Explicit permission/session revocation still blocks access. Raw flow fields retain source values and must never receive recognition warnings.
@@ -12,35 +14,51 @@ Latest product requirement: after successful authenticated access, when cloud fr
 
 | ID | User symptom / required terminal | Status |
 |---|---|---|
-| B01 | Cost summary detail uses numeric code + English description; total row includes area-based indicators calculated from totals | focused_verified; integration_pending |
-| B02 | Top Download opens the download controls directly; Tools has no duplicate download entry | focused_verified; integration_pending |
-| B03 | 16970 Cypress project COST_CODE budget shows actual quantity/unit-price detail, not amount only | focused_verified; integration_pending |
-| B04 | Raw process cost code stays source-faithful, recognition color/tooltip applies only to recognized code | focused_verified; integration_pending |
-| B05 | Contract attribution renders meaningful contract names, dropdown linked to current project's applicable contract subcode | focused_verified; integration_pending |
-| B06 | Unsupported older client can enter a real update path before authentication is blocked | focused_verified; integration_pending |
-| B07 | Login dialog displays installed application version | focused_verified; integration_pending |
-| B08 | Startup/project data load delay reproduced/measured and repaired | cache/proxy/sparse-path focused_verified; end-to-end performance_pending |
-| B09 | Closing a detached view closes that view only, no global session termination | focused_verified; integration_pending |
-| B10 | Source update completion, server computation/publication and client refresh delays/failures reproduced and repaired | redundant payment publication fixed; candidate/server validation_pending |
-| B11 | Previously authenticated and authorized complete cached view remains visible read-only during transient cloud failures | focused_verified; integration_pending |
-| B12 | Closing while loading cannot leave an invisible process blocking relaunch | focused_verified; integration_pending |
+| B01 | Cost summary detail uses numeric code + English description; total row includes area-based indicators calculated from totals | actual PG/HTTP/Qt/export verified |
+| B02 | Top Download opens the download controls directly; Tools has no duplicate download entry | actual Qt entry verified |
+| B03 | 16970 Cypress project COST_CODE budget shows actual quantity/unit-price detail, not amount only | protected S0043 replay and PG/HTTP/Qt verified |
+| B04 | Raw process cost code stays source-faithful, recognition color/tooltip applies only to recognized code | actual PG/HTTP/Qt verified |
+| B05 | Contract attribution renders meaningful contract names, dropdown linked to current project's applicable contract subcode | actual API/PG/worker/Qt and per-split undo verified |
+| B06 | Unsupported older client can enter a real update path before authentication is blocked | pre-auth/426/TLS paths verified; historical clients without this entry still need Full Setup |
+| B07 | Login dialog displays installed application version | actual Qt entry verified |
+| B08 | Startup/project data load delay reproduced/measured and repaired | local cache/facts/concurrency verified; production performance unmeasured |
+| B09 | Closing a detached view closes that view only, no global session termination | actual Qt lifecycle verified |
+| B10 | Source update completion, server computation/publication and client refresh delays/failures reproduced and repaired | actual PG/API/worker publication, failure and cancellation verified |
+| B11 | Previously authenticated and authorized complete cached view remains visible read-only during transient cloud failures | actual Qt cache, identity, edit fences and child-window paths verified |
+| B12 | Closing while loading cannot leave an invisible process blocking relaunch | isolated real process close/relaunch verified |
 
-| B13 | Explain and reduce the measured source-to-derived database amplification without changing financial data or deleting production data | flat payment amplification fixed; metadata sharing/physical compaction proposed separately |
+| B13 | Explain and reduce the measured source-to-derived database amplification without changing financial data or deleting production data | compact facts and shared metadata implemented; local migration rollback verified; no production compaction |
 
-## Execution phases
+All rows remain subject to the final integrated candidate gate and future deployment. Local validation is not a claim that the installed production application has changed.
+
+## Historical checkpoint phases (76d13cc1)
 
 1. Baseline / evidence / symptom-specific reproduction — complete for the bounded repairs; production end-to-end latency remains unverified.
 2. Narrow shared-root fixes and focused regressions — complete; final integration review in progress.
 3. Original user-entry verification — local actual Qt/API/PostgreSQL paths and protected S0043 source replay complete; installed production client and concurrent load acceptance remain outstanding.
 4. Integrate and commit/push the verified repair checkpoint — in_progress. The full gate remains deferred: newly confirmed cross-project locking, API CPU work and global generation retries mean the performance repair is not yet a final candidate. Execute the full gate once the remaining concurrency implementation scope and source are stable.
 
+## Approved implementation continuation
+
+5. Compact authoritative project facts and financial summaries; client five-view generation; one shared terminal-coverage record and current+rollback retention — implemented; real PG/HTTP/client Qt and storage migration rollback verified.
+6. Project/dependency-scoped mutation, computation and publication; bounded two-lane work, short global publication lock, project financial identity, scoped FLOW cursor and batched read barriers — implemented; pure-note no-financial-compute verified through actual API/worker/client and undo.
+7. Financial-ledger CPU off the API loop; separate read/compute/validated commit, protected positive/absent matches, Ramp closures, manual overrides, undo and scoped notifications — implemented; actual PG/API regressions verified.
+8. Original user-entry audit — B01–B05 reverified through new facts/Qt chain; B06/B07 login update+diagnostic verified; B09/B11/B12 retained lifecycle/cache checks. Final integrated gate pending; installed production application remains unchanged.
+9. Actual isolated PostgreSQL/API/worker five-account/five-project and three-batch workload, 409/403/cancel no-drift, 40k SplitEngine and 10003-leaf concurrent fact reads — verified within documented local measurement boundaries. No production performance claim.
+10. Standards review: two hard findings corrected, optional cancellation-helper refactor deferred. Spec review: pure-note correction and actual terminal evidence complete. Code frozen for generated docs, one retained final candidate gate, commit/push and exact completion report.
+
+Original user numbering had two issue4 entries; the actual twelve symptom groups map to B01–B12 above. B13 tracks the subsequently requested storage/performance explanation and repair, not an extra substitute for a user symptom.
+
+Ownership: ui_display_repairs owns compact payment/widget and proposed local facts assembler; audit_original18 owns compute/flow/project job orchestration; budget_contract_repairs owns ledger accounting CPU/concurrency. Root owns project-analysis publication/input dependency contract, runtime storage normalization and integration. Agree shared contracts before overlapping edits.
+
 ## Errors and limits
 
 - Initial root compatibility hunk referenced nonexistent GridRow.is_header; focused Qt tests caught it and it was corrected to source row_kind before proceeding.
 - Two diagnostic SQL probes used incorrect JSON type helpers (object instead of array); read-only transactions aborted, no data changed. Budget export probe initially compared integer flags with Boolean; corrected to integer flags, no data changed.
 - Main primary checkout has five protected untracked files; this branch uses the already-clean former release worktree.
+- Continuation discovery tried a nonexistent runtime_projection_store.py and a literal wildcard path; no files changed. Use rg --files before selecting runtime store modules.
 
-## Architecture discussion added during repair
+## Historical architecture findings before the approved continuation
 
 See docs/CLOUD_FACTS_CLIENT_VIEWS_PROPOSAL.md. The user asked whether server facts plus client display calculations can support desktop/Web and avoid waiting during imports. This is a design discussion alongside the active bug repairs. No complete architecture rewrite is claimed. Remaining current-code limits include dense payment_widget payloads, repeated terminal-job coverage metadata, and global publication/input-generation retry coupling. The proposed next-stage design must separate ordinary reads from jobs, use delta work and coherent project generations, and keep old complete data available read-only during updates.
 

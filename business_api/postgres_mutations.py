@@ -3094,7 +3094,7 @@ async def apply_budget_mutation(cur, body: MutationDryRunRequest, user: UserCont
         )
 
 
-async def _require_project(cur, project_id: str, user: UserContext, *, allow_deleted=False) -> None:
+async def _require_project(cur, project_id: str, user: UserContext, *, allow_deleted=False, lock=True) -> None:
     if not project_id:
         raise MutationRejected(400, "project_id_required", "project_id is required")
     allowed_projects = {
@@ -3110,7 +3110,7 @@ async def _require_project(cur, project_id: str, user: UserContext, *, allow_del
         )
     await cur.execute(
         "select 1 from cloud_project_master where org_id=%s and project_id=%s"
-        + ("" if allow_deleted else " and coalesce(is_deleted,0)=0") + " for update",
+        + ("" if allow_deleted else " and coalesce(is_deleted,0)=0") + (" for update" if lock else ""),
         (ORG_ID, project_id),
     )
     if await cur.fetchone() is None:

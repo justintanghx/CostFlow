@@ -56,13 +56,17 @@ async def coalesce_history_jobs(cur, responses):
     grouped = {}
     for response in responses:
         for job in response.queued_jobs:
-            extra_scope = {key: value for key, value in job.request_scope.items() if key != "source_records"}
+            extra_scope = {key: value for key, value in job.request_scope.items()
+                           if key not in {"source_records", "financial_change", "requires_supplier_rollup"}}
             key = (job.job_type, job.source_key, job.source_batch_id,
                    json.dumps(extra_scope, sort_keys=True, separators=(",", ":")))
             if key not in grouped:
                 grouped[key] = job.model_copy(deep=True)
                 continue
             retained = grouped[key]
+            for flag in ("financial_change", "requires_supplier_rollup"):
+                retained.request_scope[flag] = (retained.request_scope.get(flag) is not False
+                                                or job.request_scope.get(flag) is not False)
             retained.project_ids = (sorted(set(retained.project_ids) | set(job.project_ids))
                                     if retained.project_ids and job.project_ids else [])
             retained.cache_scopes = sorted(set(retained.cache_scopes) | set(job.cache_scopes))
@@ -121,10 +125,6 @@ async def move_history(repository, request, *, user, operation_id, diagnostics_i
                     409, "edit_history_feature_retired",
                     "This history contains retired worker edits. Original rows remain archived; use Suppliers for new edits.",
                 )
-            if any(command.entity_type == "vendor_master" for command in selected_commands):
-                from .supplier_master import lock_supplier_master
-
-                await lock_supplier_master(cur)
             master_projects = {command.entity_id for command in selected_commands if command.entity_type == "project_master"}
             projects = sorted({project for index in indices for project in history.actions[index]["project_ids"]})
             await lock_accounting_mutation_scopes(cur, selected_commands, user,

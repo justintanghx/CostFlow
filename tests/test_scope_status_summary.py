@@ -93,6 +93,8 @@ def test_postgres_scope_status_project_count_is_distinct_source_record_identity(
 
     def runner(sql: str, params: tuple[object, ...]):
         calls.append((" ".join(sql.casefold().split()), params))
+        if "business_project_analysis_heads" in sql:
+            return [{"project_id": "P-1", "revision": 41, "generated_at": "2026-09-07"}]
         return [{"output_revision": 41, "flow_count": 6}]
 
     identity = PostgresReadModelProvider(
@@ -110,7 +112,8 @@ def test_postgres_scope_status_project_count_is_distinct_source_record_identity(
         "flow_projection_revision": "41",
         "flow_count": 6,
     }
-    assert len(calls) == 1
+    assert len(calls) == 2
+    assert calls[1][1] == ("org-1", ["P-1"])
     sql, params = calls[0]
     assert "count(distinct (leaf.source_key, leaf.record_key))" in sql
     assert "leaf.recognized_project_id=any" in sql
@@ -148,7 +151,10 @@ def test_postgres_scope_status_rejects_a_newer_flow_output_than_the_snapshot() -
     provider = PostgresReadModelProvider(
         "postgresql://offline",
         org_id="org-1",
-        query_runner=lambda _sql, _params: [{"output_revision": 42, "flow_count": 9}],
+        query_runner=lambda sql, _params: (
+            [{"project_id": "P-1", "revision": 42, "generated_at": "2026-09-07"}]
+            if "business_project_analysis_heads" in sql else [{"output_revision": 42, "flow_count": 9}]
+        ),
     )
 
     with pytest.raises(ReadModelUnavailable, match="flow projection revision changed"):

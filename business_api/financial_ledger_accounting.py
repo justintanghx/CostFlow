@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import uuid
 from collections import Counter, defaultdict
+from contextlib import contextmanager
 from dataclasses import asdict, replace
 from decimal import Decimal
+from threading import BoundedSemaphore
 
 from costflow.cost_code import CostCodeEntry, CostCodeIndex
 from costflow.services.budget_recognition import recognize_split_cost_code
@@ -31,6 +34,40 @@ from costflow.services.financial_ledger_limits import check_ledger_fields, check
 from .financial_authority import p1_effective_in_dynamic_sql
 from .models import MutationDryRunRequest, UserContext
 from .repository import MutationRejected, _entity_key
+
+# Reuse the API's existing worker threads. Never queue multiple large ledger
+# contexts or release capacity while a cancelled pure calculation still runs.
+_ACCOUNTING_CPU_SLOT = BoundedSemaphore(1)
+
+
+@contextmanager
+def _accounting_capacity():
+    if not _ACCOUNTING_CPU_SLOT.acquire(blocking=False):
+        raise MutationRejected(
+            503, "ledger_accounting_busy",
+            "Another ledger calculation is running; retry this request with the same idempotency key",
+        )
+    try:
+        yield
+    finally:
+        _ACCOUNTING_CPU_SLOT.release()
+
+
+async def _accounting_cpu(function, *args):
+    task = asyncio.create_task(asyncio.to_thread(function, *args))
+    try:
+        return await asyncio.shield(task)
+    except asyncio.CancelledError:
+        while not task.done():
+            try:
+                await asyncio.shield(task)
+            except asyncio.CancelledError:
+                continue
+            except Exception:
+                break
+        if not task.cancelled():
+            task.exception()
+        raise
 
 
 def _json(value):
@@ -198,9 +235,17 @@ async def lock_accounting_mutation_scope(cur, body, user):
 
 async def lock_accounting_mutation_scopes(cur, bodies, user, *, extra_project_ids=(), allow_deleted_projects=()):
     """Acquire projects, columns/parents, sources and split records in order."""
+    from .dependency_scopes import lock_mutation_scope
     from .postgres_mutations import _cell_state_identity, _require_project
 
+    bodies = tuple(bodies)
+    await lock_mutation_scope(cur, bodies, user, extra_project_ids=extra_project_ids)
+
     kinds = {body.entity_type for body in bodies}
+    if "vendor_master" in kinds:
+        from .supplier_master import lock_supplier_master
+
+        await lock_supplier_master(cur)
     if kinds & {"cost_code_dict", "project_mapping", "project_master"}:
         from .cost_code_projection_jobs import lock_cost_code_dictionary
 
@@ -263,9 +308,13 @@ async def lock_accounting_mutation_scopes(cur, bodies, user, *, extra_project_id
         record_ids = sorted({int(row["record_id"]) for row in await cur.fetchall()})
         record_ids = sorted(set(record_ids) | set(source_record_ids) | {int(body.payload["record_id"]) for body in bodies
                             if body.entity_type == "split_row" and body.payload.get("record_id")})
-        for record_id in record_ids:
-            await cur.execute("select pg_advisory_xact_lock(hashtextextended(%s,0))",
-                              (f"costflow-split:{user.org_id}:{record_id}",))
+        # All writers enter here before child locks. Fixed buckets retain the
+        # same-record fence without one SQL round trip/PG lock per pasted row.
+        buckets = sorted({record_id % 256 for record_id in record_ids})
+        await cur.execute("select pg_advisory_xact_lock(hashtextextended(%s || bucket::text,0)) "
+                          "from (select unnest(%s::integer[]) bucket order by bucket offset 0) ordered",
+                          (f"costflow-split:{user.org_id}:", buckets))
+        await cur.fetchall()
         # Parentage can change while waiting for record serialization. Never
         # acquire a newly discovered project lock after taking the record lock.
         for body, scope in zip(bodies, scopes, strict=True):
@@ -275,6 +324,7 @@ async def lock_accounting_mutation_scopes(cur, bodies, user, *, extra_project_id
 
 
 async def _context(cur, request, user, *, committing):
+    from .dependency_scopes import acquire_scope, mutation_scope
     from .postgres_mutations import _require_project
 
     project_id = str(request.get("project_id") or "").strip()
@@ -285,20 +335,20 @@ async def _context(cur, request, user, *, committing):
         # absence checks. Readers remain unblocked; concurrent source writers
         # retry on the short lock deadline rather than racing phantom flows.
         await cur.execute("set local lock_timeout='2s'")
-    await _require_project(cur, project_id, user)
-    if committing:
-        await cur.execute(
-            "lock table business_flow_projection_leaf_rows,business_vendor_resolution_rows,"
-            "cell_state,cloud_cost_code_dict,source_transactions in share row exclusive mode"
-        )
+    body = MutationDryRunRequest(operation="upsert", entity_type="financial_ledger", entity_id=project_id,
+                                 client_mutation_id="ledger-input-read", payload=request)
+    scope = await mutation_scope(cur, (body,), user)
+    guard = await acquire_scope(cur, scope, write=committing)
+    await _require_project(cur, project_id, user, lock=committing)
     await cur.execute(
         """select exists(
           select 1 from source_transactions source
           where source.org_id=%s and coalesce(source.is_deleted,0)=0
+            and (btrim(coalesce(source.request_no,''))=any(%s::text[]) or (%s and source.source_key='ramp'))
             and not exists(select 1 from business_flow_projection_leaf_rows leaf
               where leaf.org_id=source.org_id and leaf.source_key=source.source_key
                 and leaf.record_key=source.record_key and leaf.is_leaf)
-        ) as missing""", (user.org_id,),
+        ) as missing""", (user.org_id, list(scope.flow_numbers), scope.ramp),
     )
     if (await cur.fetchone())["missing"]:
         raise MutationRejected(409, "ledger_flow_not_ready", "source projection is incomplete")
@@ -306,11 +356,18 @@ async def _context(cur, request, user, *, committing):
         """select 1 from business_compute_jobs where status in ('queued','leased','running')
         and job_type in ('fingerprint_source_rows','rebuild_split_rows','rebuild_project_resolution',
                          'rebuild_vendor_resolution')
-        limit 1"""
+        and (project_ids='[]'::jsonb or exists(select 1 from jsonb_array_elements_text(project_ids) project
+          where project=any(%s::text[])) or exists(
+          select 1 from jsonb_array_elements(coalesce(request_scope->'source_records','[]'::jsonb)) record
+          join source_transactions source on source.source_key=record->>'source_key'
+            and source.record_key=record->>'record_key'
+          where btrim(coalesce(source.request_no,''))=any(%s::text[]) or (%s and source.source_key='ramp')))
+        limit 1""", (list(scope.project_ids), list(scope.flow_numbers), scope.ramp)
     )
     if await cur.fetchone():
         raise MutationRejected(409, "ledger_projection_pending", "source projections are updating")
-    rows, groups, aliases = await load_flow_comparison_context(cur, org_id=user.org_id)
+    rows, vendors = await _load_flow_comparison_inputs(cur, org_id=user.org_id, scope=scope)
+    alias_rows = await _load_alias_rows(cur, org_id=user.org_id)
     ledger = await read_ledger(cur, project_id, org_id=user.org_id)
     await cur.execute(
         """select link.*,cost.revision as current_cost_revision,cost.is_deleted as cost_deleted,
@@ -342,16 +399,21 @@ async def _context(cur, request, user, *, committing):
         (user.org_id,),
     )
     dictionary = [dict(row) for row in await cur.fetchall()]
-    index = CostCodeIndex([CostCodeEntry(**{key: value for key, value in row.items() if key != "revision"})
-                           for row in dictionary])
-    return {"rows": rows, "groups": groups, "aliases": aliases, "ledger": ledger,
-            "links": links, "flags": flags, "index": index,
-            "flow_hash": ledger_group_content_hash(groups),
-            "authority_hash": _hash({"rows": rows, "aliases": aliases, "dictionary": dictionary})}
+    return {"rows": rows, "vendors": vendors, "dictionary": dictionary,
+            "ledger": ledger, "links": links, "flags": flags, "dependency_guard": guard,
+            "alias_rows": alias_rows}
 
 
-async def load_flow_comparison_context(cur, *, org_id):
+async def load_flow_comparison_context(cur, *, org_id, scope=None):
     """One bounded Flow generation shared by accounting and background checks."""
+    with _accounting_capacity():
+        rows, vendors = await _load_flow_comparison_inputs(cur, org_id=org_id, scope=scope)
+        alias_rows = await _load_alias_rows(cur, org_id=org_id)
+        return await _accounting_cpu(_flow_comparison_context, rows, vendors, alias_rows)
+
+
+async def _load_flow_comparison_inputs(cur, *, org_id, scope=None):
+    """Copy query results on the owning event loop; never pass a DB object out."""
     from .analysis_projections import _ANALYSIS_INPUT_ROW_LIMIT
     from .read_models import ReadModelUnavailable
 
@@ -373,26 +435,48 @@ async def load_flow_comparison_context(cur, *, org_id):
           and vendor.source_key=leaf.source_key and vendor.record_key=leaf.record_key
         left join cell_state cell on cell.org_id=leaf.org_id and cell.record_id=leaf.record_id
           and cell.column='include_in_dynamic' and coalesce(cell.is_deleted,0)=0
-        where leaf.org_id=%s and leaf.is_leaf
-        order by leaf.source_key,leaf.record_key,leaf.row_id limit %s""", (org_id, _ANALYSIS_INPUT_ROW_LIMIT + 1),
+        where leaf.org_id=%s and leaf.is_leaf and (%s or leaf.recognized_project_id=any(%s::text[])
+          or btrim(coalesce(source.request_no,''))=any(%s::text[]) or (%s and source.source_key='ramp'))
+        order by leaf.source_key,leaf.record_key,leaf.row_id limit %s""",
+        (org_id, scope is None or scope.global_write, list(scope.project_ids) if scope else [],
+         list(scope.flow_numbers) if scope else [], scope.ramp if scope else False, _ANALYSIS_INPUT_ROW_LIMIT + 1),
     )
     rows = [dict(row) for row in await cur.fetchall()]
     if len(rows) > _ANALYSIS_INPUT_ROW_LIMIT:
         raise ReadModelUnavailable("ledger Flow comparison exceeds the bounded analysis input")
-    groups = group_flow_leaves(rows)
-    alias_candidates = defaultdict(set)
-    for row in rows:
-        if row["recognized_vendor_id"]:
-            for name in (row["recognized_vendor_name"], row["payee"]):
-                if normalize_payee(name):
-                    alias_candidates[normalize_payee(name)].add(row["recognized_vendor_id"])
     await cur.execute(
         "select vendor_id,vendor_name from cloud_vendor_master where org_id=%s and coalesce(is_deleted,0)=0 limit %s",
         (org_id, _ANALYSIS_INPUT_ROW_LIMIT + 1),
     )
-    vendors = await cur.fetchall()
+    vendors = [dict(row) for row in await cur.fetchall()]
     if len(vendors) > _ANALYSIS_INPUT_ROW_LIMIT:
         raise ReadModelUnavailable("ledger recipients exceed the bounded analysis input")
+    return rows, vendors
+
+
+async def _load_alias_rows(cur, *, org_id):
+    # Alias uniqueness is organization-wide. Keep this small identity read
+    # independent from the much larger split/financial rows; alias writers use
+    # the exclusive master gate, so scoped accounting sees one alias generation.
+    await cur.execute("""select distinct source.payee,
+        coalesce(nullif(vendor.recognized_vendor_name,''),source.payee,'') as recognized_vendor_name,
+        coalesce(vendor.recognized_vendor_id,'') as recognized_vendor_id
+        from source_transactions source join business_vendor_resolution_rows vendor
+          on vendor.org_id=source.org_id and vendor.source_key=source.source_key and vendor.record_key=source.record_key
+        where source.org_id=%s and coalesce(source.is_deleted,0)=0 and exists(
+          select 1 from business_flow_projection_leaf_rows leaf where leaf.org_id=source.org_id
+            and leaf.source_key=source.source_key and leaf.record_key=source.record_key and leaf.is_leaf)""", (org_id,))
+    return [dict(row) for row in await cur.fetchall()]
+
+
+def _flow_comparison_context(rows, vendors, alias_rows=None):
+    groups = group_flow_leaves(rows)
+    alias_candidates = defaultdict(set)
+    for row in rows if alias_rows is None else alias_rows:
+        if row["recognized_vendor_id"]:
+            for name in (row["recognized_vendor_name"], row["payee"]):
+                if normalize_payee(name):
+                    alias_candidates[normalize_payee(name)].add(row["recognized_vendor_id"])
     for row in vendors:
         alias_candidates[normalize_payee(row["vendor_name"])].add(row["vendor_id"])
     aliases = {key: next(iter(values)) for key, values in alias_candidates.items() if len(values) == 1}
@@ -448,8 +532,39 @@ async def prepare_accounting(cur, request, user: UserContext, *, committing=Fals
         raise MutationRejected(400, "ledger_currency_required", "Confirm that every ledger amount is USD; other currencies are unsupported")
     if request.get("rule_version") != RULE_VERSION:
         raise MutationRejected(409, "ledger_rules_changed", "ledger comparison rules changed")
-    incoming = _lines(request.get("lines"))
-    context = await _context(cur, request, user, committing=committing)
+    with _accounting_capacity():
+        incoming = await _accounting_cpu(_lines, request.get("lines"))
+        context = await _context(cur, request, user, committing=committing)
+        return await _accounting_cpu(_prepare_accounting, request, context, incoming)
+
+
+async def prepare_repository_accounting(repository, request, user):
+    """Release the read transaction before the bounded pure calculation."""
+    from .currency import BASE_CURRENCY
+
+    if request.get("currency") != BASE_CURRENCY or request.get("currency_confirmed") is not True:
+        raise MutationRejected(400, "ledger_currency_required", "Confirm that every ledger amount is USD; other currencies are unsupported")
+    if request.get("rule_version") != RULE_VERSION:
+        raise MutationRejected(409, "ledger_rules_changed", "ledger comparison rules changed")
+    with _accounting_capacity():
+        incoming = await _accounting_cpu(_lines, request.get("lines"))
+        async with repository._pool.connection() as conn:
+            async with conn.cursor() as cur:
+                context = await _context(cur, request, user, committing=False)
+        return await _accounting_cpu(_prepare_accounting, request, context, incoming)
+
+
+def _prepare_accounting(request, context, incoming):
+    """Calculate solely from copied authoritative inputs, without a connection."""
+    from .currency import BASE_CURRENCY
+
+    rows, groups, aliases = _flow_comparison_context(context["rows"], context["vendors"], context.get("alias_rows"))
+    dictionary = context["dictionary"]
+    index = CostCodeIndex([CostCodeEntry(**{key: value for key, value in row.items() if key != "revision"})
+                           for row in dictionary])
+    context = {**context, "groups": groups, "aliases": aliases, "index": index,
+               "flow_hash": ledger_group_content_hash(groups),
+               "authority_hash": _hash({"rows": rows, "aliases": aliases, "dictionary": dictionary})}
     if any(line.vendor_id and context["aliases"].get(normalize_payee(line.payee)) != line.vendor_id
            for line in incoming):
         raise MutationRejected(400, "ledger_vendor_identity_invalid", "recipient identity is not authoritative")
@@ -779,12 +894,13 @@ async def _apply_flag(cur, parent, user, change, previous):
     await _sync_revision(cur, field_body, current, user)
 
 
-async def apply_financial_ledger_mutation(cur, body, user):
+async def apply_financial_ledger_mutation(cur, body, user, *, prepared=None):
     from psycopg.types.json import Jsonb
 
     if str(body.entity_id or "") != str(body.payload.get("project_id") or ""):
         raise MutationRejected(400, "ledger_project_mismatch", "ledger project identity mismatch")
-    public, context, merged, results = await prepare_accounting(cur, body.payload, user, committing=True)
+    public, context, merged, results = (prepared if prepared is not None
+        else await prepare_accounting(cur, body.payload, user, committing=True))
     if public["blocked"]:
         raise MutationRejected(409, "ledger_requires_review", "ledger has unresolved accounting decisions")
     if body.payload.get("preview_hash") != public["preview_hash"]:
