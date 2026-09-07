@@ -324,6 +324,26 @@ class PostgresReadModelProvider:
                    if candidate_states is not None else self._fetchall(
             f"""with records as (
               {records_sql}
+            ), jobs as materialized (
+              select job_id,operation_id,job_type,source_key,source_batch_id,status,cancel_requested_at,
+                created_at,project_ids,request_scope ? 'source_records' as record_scoped,
+                request_scope->'source_records' as source_records,
+                request_scope->>'_coalesced_into_job_id' as retained_job_id
+              from business_compute_jobs where job_type in ('fingerprint_source_rows','rebuild_split_rows',
+                'rebuild_project_resolution','rebuild_vendor_resolution')
+            ), expanded as materialized (
+              select distinct job.job_id,ref->>'source_key' as source_key,ref->>'record_key' as record_key
+              from jobs job cross join lateral jsonb_array_elements(
+                case when jsonb_typeof(job.source_records)='array' then job.source_records else '[]'::jsonb end) ref
+              where jsonb_typeof(ref->'source_key')='string' and jsonb_typeof(ref->'record_key')='string'
+            ), matches as (
+              select record.source_key,record.record_key,expanded.job_id
+              from records record join expanded using(source_key,record_key)
+              union
+              select record.source_key,record.record_key,job.job_id from records record join jobs job
+                on not job.record_scoped
+                  and (job.project_ids ? record.project_id or job.project_ids='[]'::jsonb)
+                  and (job.source_key='' or job.source_key=record.source_key)
             ), latest as (
               select distinct on (record.source_key,record.record_key,
                 case when job.job_type='rebuild_project_resolution' then 'rebuild_split_rows' else job.job_type end)
@@ -331,17 +351,9 @@ class PostgresReadModelProvider:
                 retained.operation_id=job.operation_id and retained.job_type=job.job_type
                   and retained.source_key is not distinct from job.source_key
                   and retained.source_batch_id is not distinct from job.source_batch_id as coalesced
-              from records record join business_compute_jobs job
-                on ((job.request_scope ? 'source_records' and
-                     job.request_scope->'source_records' @> jsonb_build_array(
-                       jsonb_build_object('source_key',record.source_key,'record_key',record.record_key)))
-                    or (not (job.request_scope ? 'source_records') and
-                        (job.project_ids ? record.project_id or job.project_ids='[]'::jsonb)
-                        and (job.source_key='' or job.source_key=record.source_key)))
+              from matches record join jobs job using(job_id)
               left join business_compute_jobs retained
-                on retained.job_id=job.request_scope->>'_coalesced_into_job_id'
-              where job.job_type in ('fingerprint_source_rows','rebuild_split_rows',
-                                    'rebuild_project_resolution','rebuild_vendor_resolution')
+                on retained.job_id=job.retained_job_id
               order by record.source_key,record.record_key,
                 case when job.job_type='rebuild_project_resolution' then 'rebuild_split_rows' else job.job_type end,
                 job.created_at desc,job.job_id desc

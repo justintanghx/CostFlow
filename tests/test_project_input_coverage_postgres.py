@@ -110,3 +110,52 @@ def test_dead_record_job_requires_that_record_to_be_repaired(postgres_dsn):
             await repository._pool.close()
 
     _run_async(scenario())
+
+
+def test_project_coverage_does_not_rescan_large_import_history_for_every_record(postgres_dsn):
+    """A bulk import's JSON record list must not make project publication quadratic."""
+    import uuid
+
+    from business_api.authority_jobs import fingerprint_source_rows
+    from business_api.vendor_supplier_jobs import VENDOR_RECOGNITION_SCHEMA_VERSION
+
+    async def scenario():
+        repository = PostgresBusinessRepository(postgres_dsn)
+        try:
+            await _seed(repository)
+            async with repository._pool.connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute("""insert into source_transactions(source_key,record_key,payee,amount)
+                        select 'speed_lark','bulk-'||i,'Recipient A','1' from generate_series(1,2000) i""")
+                    await cur.execute("""insert into business_flow_projection_leaf_rows(org_id,source_key,record_key,
+                        record_id,row_id,level,sort_order,is_leaf,recognized_project_id,split_amount,output_revision)
+                        select 'local','speed_lark','bulk-'||i,10000+i,'bulk-leaf-'||i,0,i,true,'project-1',1,1
+                        from generate_series(1,2000) i""")
+                    await cur.execute("""insert into business_vendor_resolution_rows(org_id,source_key,record_key,
+                        record_id,raw_payee,effective_match_key,recognition_schema_version,
+                        recognized_vendor_id,recognized_vendor_name,output_revision,flow_output_revision)
+                        select 'local','speed_lark','bulk-'||i,10000+i,'Recipient A','recipient a',%s,'A','Recipient A',1,1
+                        from generate_series(1,2000) i""", (VENDOR_RECOGNITION_SCHEMA_VERSION,))
+                    await fingerprint_source_rows(cur, {"job_id": uuid.uuid4().hex, "source_key": "speed_lark"})
+                    for index, job_type in enumerate(("fingerprint_source_rows", "rebuild_split_rows",
+                                                     "rebuild_project_resolution", "rebuild_vendor_resolution")):
+                        job_id = f"bulk-history-{index}"
+                        await _queue_job(conn, job_id, ["project-1"], status="succeeded", age=20-index)
+                        await cur.execute("""update business_compute_jobs set job_type=%s,request_scope=
+                            jsonb_build_object('source_records',(select jsonb_agg(jsonb_build_object(
+                              'source_key','speed_lark','record_key','bulk-'||i)) from generate_series(1,14000) i))
+                            where job_id=%s""", (job_type, job_id))
+                    await cur.execute("set local statement_timeout='8s'")
+                    assert (await _coverage(cur))["complete"]
+                    await _queue_job(conn, "bulk-latest-dead", ["foreign-project"], status="dead")
+                    await cur.execute("""update business_compute_jobs set job_type='rebuild_project_resolution',
+                        request_scope='{"source_records":[{"source_key":"speed_lark","record_key":"bulk-1"}]}'
+                        where job_id='bulk-latest-dead'""")
+                    assert (await _coverage(cur))["missing_counts"] == {"source.project_jobs_pending": 1}
+                    await cur.execute("""update business_compute_jobs set request_scope='{"source_records":[]}'
+                        where job_id='bulk-latest-dead'""")
+                    assert (await _coverage(cur))["complete"], "Explicit empty records cannot fall back to project scope"
+        finally:
+            await repository._pool.close()
+
+    _run_async(scenario())
