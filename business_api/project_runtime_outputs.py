@@ -15,7 +15,7 @@ MAX_PROJECT_RUNTIME_ROWS = 100_000
 
 
 async def publish_project_runtime(cur, *, org_id, project_id, revision, previous_revision, row_counts,
-                                  included_terminal_jobs=None):
+                                  included_terminal_jobs=None, source_coverage=None):
     from psycopg.types.json import Jsonb
 
     from .models import UserContext
@@ -53,10 +53,15 @@ async def publish_project_runtime(cur, *, org_id, project_id, revision, previous
     if len(failed_jobs) > 10000:
         raise ReadModelUnavailable("project publication has too many unresolved failed jobs")
 
+    if source_coverage is None:
+        source_coverage = await _build_with_transaction_reader(cur, lambda fetchall:
+            PostgresReadModelProvider("", org_id=org_id, query_runner=fetchall).source_projection_coverage())
+
     def build(fetchall, view):
         # The existing injected reader runs exclusively on the owning job
         # transaction. No new database connection or HTTP application is opened.
-        provider = PostgresReadModelProvider("", org_id=org_id, query_runner=fetchall)
+        provider = PostgresReadModelProvider("", org_id=org_id, query_runner=fetchall,
+                                            publication_source_coverage=source_coverage)
         payload = asyncio.run(_runtime_complete_snapshot_payload(
             provider, view_key=view, scope_key=project_id,
             user=UserContext(user_id="project-publication", org_id=org_id, role="super_admin"),

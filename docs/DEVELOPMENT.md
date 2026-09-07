@@ -2723,6 +2723,7 @@ Bilingual anchors for fields and UI labels. Canonical keys live in
 | `plan acceptance` | 计划验收 | Runtime checklist against redesign plan UI requirements |
 Supplier scope recognition keeps its input hash and cached suggestions in
 `business_supplier_scope_code_cache`, separate from the editable supplier master.
+
 A cache-only stamp does not advance an editor's revision; changed visible defaults
 advance the master and business revisions and produce a system audit entry.
 Supplier rename and alias retention are one versioned write. History restoration
@@ -2730,6 +2731,15 @@ retains the production rule that every physical mirror update increments its
 record version, while one user command advances its public business edit token
 once. The focused supplier and shared-history PostgreSQL contracts enable the
 same OCC trigger definition and table allowlist as production.
+
+Project publication verifies organization-wide source coverage once after its
+financial rollup, then reuses that small result across the same transaction's
+projects and desktop views. This result is available only to transaction-owned
+readers and is discarded when the publication ends. Independent publications
+verify coverage again; the existing input-generation and per-project revision
+checks still reject concurrent changes and roll back incomplete publications.
+The server image installs its unchanged requirements before applying source
+identity labels, so a new source commit does not invalidate dependency caching.
 
 ## 11. Maintenance contract (read this first)
 This project is maintained by changing code through AI assistants. To keep the

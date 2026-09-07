@@ -14,6 +14,59 @@ from tests.test_business_api_postgres_roundtrip import postgres_dsn as _postgres
 postgres_dsn = _postgres_dsn
 
 
+@pytest.mark.parametrize("postgres_dsn", ["production_occ"], indirect=True)
+def test_source_coverage_is_shared_only_within_one_publication(postgres_dsn, monkeypatch):
+    from business_api.postgres_read_models import PostgresReadModelProvider
+
+    coverage_queries = []
+    original_fetchall = PostgresReadModelProvider._fetchall
+
+    def measured_fetchall(self, statement, parameters):
+        if "/* source_projection_coverage */" in statement:
+            coverage_queries.append(self._org_id)
+        return original_fetchall(self, statement, parameters)
+
+    monkeypatch.setattr(PostgresReadModelProvider, "_fetchall", measured_fetchall)
+
+    async def scenario():
+        repository = PostgresBusinessRepository(postgres_dsn)
+        try:
+            await _seed(repository)
+            async with repository._pool.connection() as conn:
+                await conn.execute("insert into cloud_project_master(org_id,project_id,project_name) "
+                                   "values('local','coverage-peer','Coverage peer')")
+            for generation in (1, 2):
+                async with repository._pool.connection() as conn:
+                    async with conn.cursor() as cur:
+                        await rebuild_project_analysis(cur, {"job_id": uuid.uuid4().hex,
+                                                             "project_ids": ["project-1", "coverage-peer"]})
+                        await cur.execute("select project_id,count(*) as views from business_project_runtime_snapshots "
+                                          "where revision=(select max(revision) from business_project_analysis_heads) "
+                                          "group by project_id order by project_id")
+                        rows = await cur.fetchall()
+                        assert {row["project_id"]: row["views"] for row in rows} == {"coverage-peer": 5, "project-1": 5}
+                assert len(coverage_queries) == generation, "each independent publication must verify sources once"
+            async with repository._pool.connection() as conn:
+                heads_before = await (await conn.execute("select project_id,revision,manifest from business_project_analysis_heads "
+                                                        "order by project_id")).fetchall()
+                await conn.execute("insert into business_source_snapshot_manifests"
+                                   "(source_key,revision,content_hash,row_count,source_batch_id) "
+                                   "values('unprojected-source',1,%s,1,'unprojected-batch')", ("a" * 64,))
+            with pytest.raises(ReadModelUnavailable):
+                async with repository._pool.connection() as conn:
+                    async with conn.cursor() as cur:
+                        await rebuild_project_analysis(cur, {"job_id": uuid.uuid4().hex,
+                                                             "project_ids": ["project-1", "coverage-peer"]})
+            async with repository._pool.connection() as conn:
+                heads_after = await (await conn.execute("select project_id,revision,manifest from business_project_analysis_heads "
+                                                       "order by project_id")).fetchall()
+            assert heads_after == heads_before, "a new uncovered source must not reuse prior successful coverage"
+        finally:
+            await repository._pool.close()
+
+    _run_async(scenario())
+
+
 def test_supplier_amount_includes_off_process_cost_without_inventing_a_flow():
     from business_api.project_analysis_outputs import build_subject_supplier_rows
 

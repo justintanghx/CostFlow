@@ -164,6 +164,7 @@ def read_contract_links(fetchall, *, org_id, project_ids):
 async def rebuild_project_analysis(cur, job):
     """The production project job publishes its summary and sibling views together."""
     from .flow_leaf_projection import source_record_scope
+    from .postgres_read_models import PostgresReadModelProvider
     from .project_rollup_jobs import _project_ids, rebuild_project_rollup
     from .supplier_scope_codes import refresh_automatic_supplier_codes
 
@@ -190,9 +191,14 @@ async def rebuild_project_analysis(cur, job):
                       (not projects and not scoped_empty, projects))
     active = [str(row["project_id"]) for row in await cur.fetchall()]
     active = sorted(set(active) | ledger_projects)
+    # The rollup above has published the shared financial generation in this
+    # transaction. Check global source coverage once for all of its views and
+    # projects; the input-generation check below still rejects concurrent edits.
+    source_coverage = await _build_with_transaction_reader(cur, lambda fetchall:
+        PostgresReadModelProvider("", org_id="local", query_runner=fetchall).source_projection_coverage())
     for project_id in active:
         await publish_project_analysis(cur, org_id="local", project_id=project_id, revision=result.output_revision,
-                                       candidate_inputs_hash=candidate_inputs_hash)
+                                       candidate_inputs_hash=candidate_inputs_hash, source_coverage=source_coverage)
     # Project names are global dropdown inputs. Copy unaffected analysis rows
     # and financial facts; only their desktop candidate contract needs building.
     await cur.execute("select project.project_id from cloud_project_master project "
@@ -203,7 +209,7 @@ async def rebuild_project_analysis(cur, job):
     candidate_projects = [str(row["project_id"]) for row in await cur.fetchall()]
     for project_id in candidate_projects:
         await republish_project_candidates(cur, org_id="local", project_id=project_id, revision=result.output_revision,
-                                            candidate_inputs_hash=candidate_inputs_hash)
+                                            candidate_inputs_hash=candidate_inputs_hash, source_coverage=source_coverage)
     # Removed projects must not retain a readable current head.
     await cur.execute("delete from business_project_analysis_heads head where org_id='local' and not exists("
                       "select 1 from cloud_project_master project where project.org_id=head.org_id "
@@ -215,7 +221,8 @@ async def rebuild_project_analysis(cur, job):
     return result
 
 
-async def publish_project_analysis(cur, *, org_id: str, project_id: str, revision: int, candidate_inputs_hash="") -> dict:
+async def publish_project_analysis(cur, *, org_id: str, project_id: str, revision: int, candidate_inputs_hash="",
+                                   source_coverage=None) -> dict:
     """Write all sibling views and switch their small head atomically.
 
     The caller owns the project/job serialization and transaction. Any build,
@@ -299,10 +306,11 @@ async def publish_project_analysis(cur, *, org_id: str, project_id: str, revisio
     if metadata != after:
         raise ReadModelUnavailable("analysis inputs changed during publication")
     return await _publish_head(cur, org_id=org_id, project_id=project_id, revision=revision, manifest=manifest,
-                               previous_revision=int(previous["revision"]) if previous else revision)
+                               previous_revision=int(previous["revision"]) if previous else revision,
+                               source_coverage=source_coverage)
 
 
-async def republish_project_candidates(cur, *, org_id, project_id, revision, candidate_inputs_hash):
+async def republish_project_candidates(cur, *, org_id, project_id, revision, candidate_inputs_hash, source_coverage=None):
     """Advance dropdown dependencies without recalculating unaffected costs."""
     from copy import deepcopy
 
@@ -311,7 +319,7 @@ async def republish_project_candidates(cur, *, org_id, project_id, revision, can
     previous = await cur.fetchone()
     if previous is None or previous["schema_version"] != SCHEMA_VERSION:
         return await publish_project_analysis(cur, org_id=org_id, project_id=project_id, revision=revision,
-                                               candidate_inputs_hash=candidate_inputs_hash)
+                                               candidate_inputs_hash=candidate_inputs_hash, source_coverage=source_coverage)
     if int(previous["revision"]) >= revision:
         raise ReadModelUnavailable("candidate publication revision did not advance")
     manifest = deepcopy(_validated_manifest(previous["manifest"]))
@@ -332,10 +340,12 @@ async def republish_project_candidates(cur, *, org_id, project_id, revision, can
                       "where org_id=%s and project_id=%s and revision=%s",
                       (revision, org_id, project_id, int(previous["revision"])))
     return await _publish_head(cur, org_id=org_id, project_id=project_id, revision=revision, manifest=manifest,
-                               previous_revision=int(previous["revision"]), included_terminal_jobs=coverage["included_terminal_jobs"])
+                               previous_revision=int(previous["revision"]), included_terminal_jobs=coverage["included_terminal_jobs"],
+                               source_coverage=source_coverage)
 
 
-async def _publish_head(cur, *, org_id, project_id, revision, manifest, previous_revision, included_terminal_jobs=None):
+async def _publish_head(cur, *, org_id, project_id, revision, manifest, previous_revision, included_terminal_jobs=None,
+                        source_coverage=None):
     from psycopg.types.json import Jsonb
 
     manifest["content_hash"] = canonical_content_hash(manifest)
@@ -347,7 +357,8 @@ async def _publish_head(cur, *, org_id, project_id, revision, manifest, previous
 
     await publish_project_runtime(cur, org_id=org_id, project_id=project_id, revision=revision,
         previous_revision=previous_revision,
-        row_counts=[view["row_count"] for view in manifest["views"].values()], included_terminal_jobs=included_terminal_jobs)
+        row_counts=[view["row_count"] for view in manifest["views"].values()], included_terminal_jobs=included_terminal_jobs,
+        source_coverage=source_coverage)
     # Keep the immediately preceding published generation for in-flight pages;
     # older generations have no valid current manifest and are disposable rows.
     await cur.execute("delete from business_project_analysis_rows where org_id=%s and project_id=%s and revision<>all(%s::bigint[])",

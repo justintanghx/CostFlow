@@ -121,10 +121,14 @@ class PostgresReadModelProvider:
         pool_max_size: int = 8,
         pool_timeout_seconds: int = 5,
         connection_pool: Any | None = None,
+        publication_source_coverage: Mapping[str, Any] | None = None,
     ) -> None:
+        if publication_source_coverage is not None and query_runner is None:
+            raise ValueError("publication source coverage requires a transaction-owned reader")
         self._dsn = dsn
         self._org_id = org_id
         self._query_runner = query_runner
+        self._publication_source_coverage = deepcopy(publication_source_coverage)
         self._pool_min_size = max(1, int(pool_min_size))
         self._pool_max_size = max(self._pool_min_size, int(pool_max_size))
         self._pool_timeout_seconds = max(1, int(pool_timeout_seconds))
@@ -167,6 +171,9 @@ class PostgresReadModelProvider:
 
     def source_projection_coverage(self) -> dict[str, Any]:
         """Prove every authoritative source snapshot reached the shared job chain."""
+
+        if self._publication_source_coverage is not None:
+            return deepcopy(dict(self._publication_source_coverage))
 
         source_job_types = (
             "fingerprint_source_rows",
