@@ -88,7 +88,7 @@ async def _file_import_history(dsn, monkeypatch):
     import asyncio
     import io
 
-    from business_api import file_imports, financial_ledger_accounting
+    from business_api import dependency_scopes, file_imports, financial_ledger_accounting
     from business_api.impact import ImpactGraph
     from tests.test_file_import_goldens import _workbook_bytes
 
@@ -110,7 +110,7 @@ async def _file_import_history(dsn, monkeypatch):
     locked, started, release = asyncio.Event(), asyncio.Event(), asyncio.Event()
     pids = {}
     original_lock = financial_ledger_accounting.lock_accounting_mutation_scopes
-    original_resolve = file_imports._resolve_project_id
+    original_import_lock = dependency_scopes.lock_global_scope
 
     async def pause_history(cur, bodies, user, **kwargs):
         await cur.execute("select pg_backend_pid() as pid")
@@ -121,14 +121,14 @@ async def _file_import_history(dsn, monkeypatch):
             await release.wait()
         return result
 
-    async def observe_import(cur, value):
+    async def observe_import(cur, **kwargs):
         await cur.execute("select pg_backend_pid() as pid")
         pids["import"] = (await cur.fetchone())["pid"]
         started.set()
-        return await original_resolve(cur, value)
+        return await original_import_lock(cur, **kwargs)
 
     monkeypatch.setattr(financial_ledger_accounting, "lock_accounting_mutation_scopes", pause_history)
-    monkeypatch.setattr(file_imports, "_resolve_project_id", observe_import)
+    monkeypatch.setattr(dependency_scopes, "lock_global_scope", observe_import)
     undo = asyncio.create_task(_move(repository, alice, direction="undo", target=history["undo"][-1]["action_id"],
                                       revision=history["revision"]))
     importing = None

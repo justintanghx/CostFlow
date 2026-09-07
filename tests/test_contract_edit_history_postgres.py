@@ -190,7 +190,10 @@ async def _project_change(dsn):
             await cur.execute("select scope_key,authoritative_result from business_change_events where audit_id=%s order by scope_key", (result.audit_id,))
             events = await cur.fetchall()
             assert [event["scope_key"] for event in events] == ["project-1", "project-2"]
-            assert all(set(event["authoritative_result"]) == {"id", "revision", "is_deleted"} for event in events)
+            for event in events:
+                assert set(event["authoritative_result"]) == {"id", "revision", "is_deleted", "invalidation"}
+                assert event["authoritative_result"]["invalidation"] == {
+                    "global": False, "project_ids": [event["scope_key"]]}
     history = await repository.edit_history(user=user)
     assert history["undo"][0]["project_ids"] == ["project-1", "project-2"]
     await _move(repository, user, direction="undo", target=history["undo"][0]["action_id"], revision=history["revision"])

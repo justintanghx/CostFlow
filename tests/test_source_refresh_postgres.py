@@ -66,6 +66,7 @@ async def _refresh(dsn, source_key):
         original_leaves = await read("select * from business_flow_projection_leaf_rows order by record_key,row_id")
         manifest = await read("select * from business_source_snapshot_manifests")
         heads = await read("select * from business_project_analysis_heads")
+        dependencies = await read("select * from business_dependency_revisions order by scope_key")
         assert heads and len(original_leaves) == 3
         # New download paths and receipt times are not new source content.
         same = [{**row, "source_artifact_path": "second.xlsx", "imported_at": 2, "updated_at": 2} for row in reversed(rows)]
@@ -78,6 +79,7 @@ async def _refresh(dsn, source_key):
         assert await read("select * from business_source_snapshot_manifests") == manifest
         assert await read("select * from business_project_analysis_heads") == heads
         assert await read("select * from business_flow_projection_leaf_rows order by record_key,row_id") == original_leaves
+        assert await read("select * from business_dependency_revisions order by scope_key") == dependencies
         event = await read("select entity_type,authoritative_result from business_change_events where operation_id=%s", (request.client_import_id,))
         assert len(event) == 1 and event[0]["entity_type"] == "source_metadata"
         assert event[0]["authoritative_result"]["source_meta"]["updated_at"] == second.source_meta.updated_at
@@ -88,6 +90,7 @@ async def _refresh(dsn, source_key):
         # A partial refresh of one unchanged flow keeps absent rows active.
         partial, _ = await commit([same[0]], second.revision, mode="incremental")
         assert not partial.business_changed and not partial.queued_jobs
+        assert await read("select * from business_dependency_revisions order by scope_key") == dependencies
         # Change A, remove C, preserve B and its published leaf byte for byte.
         changed, _ = await commit([{**rows[0], "amount": "15", "flow_split_amount": "15"}, rows[1]], partial.revision)
         assert changed.business_changed and changed.revision == 2
@@ -112,8 +115,10 @@ async def _refresh(dsn, source_key):
             before = await read("select * from business_flow_projection_leaf_rows order by record_key,row_id")
             async with repository._pool.connection() as conn:
                 await conn.execute("update cloud_vendor_master set is_deleted=1,revision=revision+1 where vendor_id='vendor-1'")
+            generation = (await read("select revision from business_dependency_revisions where scope_key='global'"))[0]["revision"]
             supplemented, _ = await commit([rows[2]], restored.revision, mode="incremental")
             assert not supplemented.business_changed
+            assert (await read("select revision from business_dependency_revisions where scope_key='global'"))[0]["revision"] == generation + 1
             assert [job.job_type for job in supplemented.queued_jobs] == [
                 "rebuild_vendor_resolution", "recalculate_supplier_rollups", "recalculate_project_rollups"]
             finished = await repository.run_queued_compute_jobs(max_jobs=3)

@@ -17,6 +17,7 @@ from business_api.vendor_supplier_jobs import (
 )
 from costflow.project_map import VendorIndex, VendorResolver, make_vendor
 from costflow.schema import record_id_for_key
+from tests.dependency_cursor import DependencyCursor
 
 
 def test_source_import_vendor_resolution_job_uses_global_stale_repair_scope() -> None:
@@ -31,8 +32,9 @@ def test_source_import_vendor_resolution_job_uses_global_stale_repair_scope() ->
     assert _source_import_job_request_scope("recalculate_supplier_rollups", scoped) == scoped
 
 
-class _VendorCursor:
+class _VendorCursor(DependencyCursor):
     def __init__(self, *, stale_record_indexes: tuple[int, ...] = ()) -> None:
+        super().__init__()
         self.calls: list[tuple[str, tuple[Any, ...]]] = []
         self.rowcount = 1
         self._rows: list[dict[str, Any]] = []
@@ -53,6 +55,10 @@ class _VendorCursor:
     async def execute(self, sql: str, params: tuple[Any, ...] = ()) -> None:
         normalized = " ".join(sql.split()).lower()
         self.calls.append((normalized, tuple(params)))
+        dependency = self.dependency_rows(normalized, params)
+        if dependency is not None:
+            self._rows = dependency
+            return
         if "from business_vendor_resolution_outputs" in normalized:
             self._rows = []
         elif (
@@ -220,8 +226,10 @@ class _VendorCursor:
         return [dict(row) for row in self._rows]
 
 
-class _SupplierCursor:
+class _SupplierCursor(DependencyCursor):
     def __init__(self, *, persisted_project_ids: tuple[str, ...] = ("project-1",)) -> None:
+        super().__init__()
+        self.dependency_projects = persisted_project_ids
         self.calls: list[tuple[str, tuple[Any, ...]]] = []
         self.rowcount = 1
         self._rows: list[dict[str, Any]] = []
@@ -230,6 +238,10 @@ class _SupplierCursor:
     async def execute(self, sql: str, params: tuple[Any, ...] = ()) -> None:
         normalized = " ".join(sql.split()).lower()
         self.calls.append((normalized, tuple(params)))
+        dependency = self.dependency_rows(normalized, params)
+        if dependency is not None:
+            self._rows = dependency
+            return
         if (
             "from business_supplier_rollup_outputs" in normalized
             and "where output_revision" in normalized
@@ -358,20 +370,25 @@ class _SupplierCursor:
         return [dict(row) for row in self._rows]
 
 
-class _ReplayCursor:
+class _ReplayCursor(DependencyCursor):
     def __init__(self, row: dict[str, Any] | None) -> None:
+        super().__init__()
+        self._dependency_rows = None
         self.row = dict(row) if row is not None else None
         self.calls: list[tuple[str, tuple[Any, ...]]] = []
         self.rowcount = 1
 
     async def execute(self, sql: str, params: tuple[Any, ...] = ()) -> None:
         self.calls.append((" ".join(sql.split()).lower(), tuple(params)))
+        self._dependency_rows = self.dependency_rows(sql, params)
 
     async def fetchone(self) -> dict[str, Any] | None:
+        if self._dependency_rows is not None:
+            return self._dependency_rows[0] if self._dependency_rows else None
         return dict(self.row) if self.row is not None else None
 
     async def fetchall(self) -> list[dict[str, Any]]:
-        return []
+        return self._dependency_rows or []
 
 
 def _persisted_vendor_rows(cursor: _VendorCursor) -> list[dict[str, Any]]:
@@ -794,6 +811,7 @@ def test_upstream_dependency_gates_never_write_fake_outputs() -> None:
                 vendor_cursor,
                 {
                     "job_id": "vendor-blocked",
+                    "job_type": "rebuild_vendor_resolution",
                     "operation_id": "missing-operation",
                     "source_key": "speed",
                     "request_scope": {
@@ -808,6 +826,7 @@ def test_upstream_dependency_gates_never_write_fake_outputs() -> None:
                 supplier_cursor,
                 {
                     "job_id": "supplier-blocked",
+                    "job_type": "recalculate_supplier_rollups",
                     "operation_id": "missing-operation",
                 },
             )

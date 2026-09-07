@@ -132,6 +132,12 @@ forge these job flags. Mixed financial batches conservatively recalculate. See
 [`CLOUD_FACTS_CLIENT_VIEWS_PROPOSAL.md`](CLOUD_FACTS_CLIENT_VIEWS_PROPOSAL.md) for
 the approved division, local measurements and migration/recovery boundaries.
 
+Transaction-owned psycopg readers declare already-decoded JSONB so text inside
+the facts remains byte-faithful. Typed vendor/supplier replay and unchanged source
+imports do not advance business dependency versions. Mutation receipts and
+privacy-preserving SSE signals each bind their own exact payload hash; notification
+scope is verified independently of that hash.
+
 Future deployment must apply migrations057/058 and republish corrected project
 heads before claiming the changes live. All API/worker writers must use the same
 dependency protocol. Migration058 shares terminal-job coverage by content hash;

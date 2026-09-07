@@ -68,7 +68,13 @@ def _body(operation: str, entity_type: str, entity_id: str, payload: dict):
     )
 
 
-def test_grouped_pending_override_rebuilds_stale_project_financial_schema() -> None:
+def _scoped_admin_dsn(postgres_dsn: str) -> str:
+    from psycopg.conninfo import conninfo_to_dict, make_conninfo
+
+    return make_conninfo(POSTGRES_ADMIN_DSN, options=conninfo_to_dict(postgres_dsn)["options"])
+
+
+def test_grouped_pending_override_rebuilds_stale_project_financial_schema(postgres_dsn) -> None:
     from test_business_api_postgres_roundtrip import _run_async
 
     from business_api.analysis_projections import _financial_facts_by_code
@@ -78,9 +84,11 @@ def test_grouped_pending_override_rebuilds_stale_project_financial_schema() -> N
     )
     from business_api.read_models import ReadModelUnavailable
 
+    admin_dsn = _scoped_admin_dsn(postgres_dsn)
+
     async def scenario():
         project_id = f"pg-grouped-pending-{uuid.uuid4().hex}"
-        connection = await AsyncConnection.connect(POSTGRES_ADMIN_DSN, row_factory=dict_row)
+        connection = await AsyncConnection.connect(admin_dsn, row_factory=dict_row)
         try:
             async with connection.cursor() as cur:
                 await cur.execute(
@@ -260,7 +268,10 @@ def test_financial_contract_reads_one_revision_bound_definition_from_real_postgr
         conn.close()
 
 
-def test_flow_projection_normalizes_legacy_source_cost_codes_without_mutating_source() -> None:
+def test_flow_projection_normalizes_legacy_source_cost_codes_without_mutating_source(postgres_dsn) -> None:
+    from tests.test_business_api_postgres_roundtrip import _run_async
+
+    admin_dsn = _scoped_admin_dsn(postgres_dsn)
     token = uuid.uuid4().hex
     project_id = f"pg-flow-code-{token}"
     source_key = f"pg-speed-code-{token}"
@@ -279,9 +290,11 @@ def test_flow_projection_normalizes_legacy_source_cost_codes_without_mutating_so
     )
     record_keys = tuple(f"request_no:legacy-{index}-{token}" for index in range(5))
     record_ids = tuple(record_id_for_key(record_key) for record_key in record_keys)
-    conn = connect(POSTGRES_ADMIN_DSN, row_factory=dict_row)
+    conn = connect(admin_dsn, row_factory=dict_row)
     try:
         with conn.cursor() as cur:
+            cur.execute("insert into cloud_project_master(org_id,project_id,project_name) "
+                        "values('local',%s,%s)", (project_id, f"PG Flow Code {token}"))
             cur.execute(
                 "select coalesce(max(output_revision),0)+1 as revision "
                 "from business_flow_projection_outputs"
@@ -341,6 +354,28 @@ def test_flow_projection_normalizes_legacy_source_cost_codes_without_mutating_so
                 ) values(%s,%s,%s,5,1,5,now())""",
                 (output_revision, source_key, f"pg-code-batch-{token}"),
             )
+        conn.commit()
+
+        async def publish_fixture():
+            from business_api.authority_jobs import (
+                fingerprint_source_rows,
+                recalculate_contract_rollups,
+            )
+            from business_api.project_analysis_outputs import rebuild_project_analysis
+            from business_api.vendor_supplier_jobs import rebuild_vendor_resolution
+
+            async with await AsyncConnection.connect(postgres_dsn, row_factory=dict_row) as runtime_conn:
+                async with runtime_conn.cursor() as cur:
+                    await fingerprint_source_rows(cur, {"job_id": uuid.uuid4().hex, "source_key": source_key})
+                    await rebuild_vendor_resolution(cur, {"job_id": uuid.uuid4().hex, "source_key": source_key,
+                                                           "job_type": "rebuild_vendor_resolution"})
+                    await recalculate_contract_rollups(cur, {"job_id": uuid.uuid4().hex,
+                                                             "project_ids": [project_id],
+                                                             "job_type": "recalculate_contract_rollups"})
+                    await rebuild_project_analysis(cur, {"job_id": uuid.uuid4().hex, "project_ids": [project_id],
+                                                        "job_type": "recalculate_project_rollups"})
+
+        _run_async(publish_fixture())
 
         def query_runner(sql: str, params: tuple[object, ...]):
             with conn.cursor() as cur:
@@ -348,8 +383,9 @@ def test_flow_projection_normalizes_legacy_source_cost_codes_without_mutating_so
                 return [dict(row) for row in cur.fetchall()]
 
         provider = PostgresReadModelProvider(
-            POSTGRES_ADMIN_DSN,
+            admin_dsn,
             query_runner=query_runner,
+            query_runner_trust_jsonb=True,
         )
         page = provider.flow_projection(project_ids=(project_id,), limit=10)
         runtime = normalize_runtime_snapshot("flow", page)
@@ -409,6 +445,12 @@ def test_project_scoped_supplier_and_contract_ledger_use_authoritative_project_i
 
 
 async def _assert_project_scoped_supplier_and_contract_identity(dsn) -> None:
+    from business_api.authority_jobs import fingerprint_source_rows
+    from business_api.vendor_supplier_jobs import (
+        VENDOR_RECOGNITION_SCHEMA_VERSION,
+        _effective_vendor_match_key,
+    )
+
     token = uuid.uuid4().hex
     project_ids = (f"pg-scope-a-{token}", f"pg-scope-b-{token}")
     project_names = (f"PG Scope A {token}", f"PG Scope B {token}")
@@ -492,8 +534,9 @@ async def _assert_project_scoped_supplier_and_contract_identity(dsn) -> None:
                     """insert into business_vendor_resolution_rows(
                       org_id,source_key,record_key,record_id,raw_payee,
                       recognized_vendor_id,recognized_vendor_name,recognized_vendor_state,
-                      source_batch_id,flow_output_revision,output_revision
-                    ) values('local',%s,%s,%s,%s,%s,%s,'confirmed',%s,1,1)""",
+                      source_batch_id,flow_output_revision,output_revision,
+                      effective_match_key,recognition_schema_version
+                    ) values('local',%s,%s,%s,%s,%s,%s,'confirmed',%s,1,1,%s,%s)""",
                     (
                         source_key,
                         record_key,
@@ -502,8 +545,11 @@ async def _assert_project_scoped_supplier_and_contract_identity(dsn) -> None:
                         vendor_id,
                         f"PG Vendor {index} {token}",
                         f"pg-batch-{index}-{token}",
+                        _effective_vendor_match_key(f"PG Vendor {index} {token}", f"PG Vendor {index} {token}"),
+                        VENDOR_RECOGNITION_SCHEMA_VERSION,
                     ),
                 )
+                await fingerprint_source_rows(cur, {"job_id": uuid.uuid4().hex, "source_key": source_key})
             await cur.execute(
                 "select coalesce(max(output_revision),0)+1 as revision "
                 "from business_supplier_rollup_outputs"
@@ -532,7 +578,7 @@ async def _assert_project_scoped_supplier_and_contract_identity(dsn) -> None:
         )
 
         def read_published(fetchall):
-            provider = PostgresReadModelProvider(dsn, query_runner=fetchall)
+            provider = PostgresReadModelProvider(dsn, query_runner=fetchall, query_runner_trust_jsonb=True)
             return (
                 provider.analysis_projection(view_key="supplier", project_ids=(project_ids[0],), limit=250),
                 provider.contract_ledger(project_ids=(project_ids[0],), limit=250),
@@ -590,7 +636,7 @@ def test_cutover_before_image_schema_has_post_apply_hash_guard() -> None:
     asyncio.run(scenario())
 
 
-def test_business_role_session_acl_protects_real_postgres_mutations() -> None:
+def test_business_role_session_acl_protects_real_postgres_mutations(postgres_dsn) -> None:
     if os.name == "nt":
         asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
 
@@ -601,16 +647,25 @@ def test_business_role_session_acl_protects_real_postgres_mutations() -> None:
         project_id = f"pg-session-project-{token}"
         entity_key = f"project_profile:{project_id}"
         idempotency_key = f"pg-session-mutation-{token}"
-        admin = await AsyncConnection.connect(POSTGRES_ADMIN_DSN, row_factory=dict_row)
-        checker = PostgresSessionChecker(POSTGRES_DSN)
-        repository = PostgresBusinessRepository(POSTGRES_DSN)
+        admin = await AsyncConnection.connect(_scoped_admin_dsn(postgres_dsn), row_factory=dict_row)
+        checker = PostgresSessionChecker(postgres_dsn)
+        repository = PostgresBusinessRepository(postgres_dsn)
         audit_id = ""
         try:
             migration_sql = Path("business_api/sql/032_runtime_role_acl_closure.sql").read_text(
                 encoding="utf-8"
             )
             async with admin.cursor() as cur:
-                await cur.execute(migration_sql)
+                await cur.execute("select current_schema() as schema")
+                schema = (await cur.fetchone())["schema"]
+                assert schema != "public"
+                # These retained production session columns are intentionally
+                # outside the runtime role's grant; the general fixture is smaller.
+                await cur.execute("alter table cloud_sessions add column if not exists username text, "
+                                  "add column if not exists last_seen_at timestamptz")
+                # Reapply the shipping ACL after the common fixture's setup
+                # grants, to exercise its real column-level restrictions.
+                await cur.execute(migration_sql.replace("public.", f'"{schema}".'))
                 await cur.execute(
                     """select rolsuper,rolcreatedb,rolcreaterole,rolreplication,rolbypassrls
                     from pg_roles where rolname='costflow_business'"""
@@ -625,23 +680,23 @@ def test_business_role_session_acl_protects_real_postgres_mutations() -> None:
                 }
                 await cur.execute(
                     """select
-                      has_column_privilege('costflow_business','public.cloud_sessions','session_id','select')
+                      has_column_privilege('costflow_business','cloud_sessions','session_id','select')
                         as can_select_session_id,
-                      has_column_privilege('costflow_business','public.cloud_sessions','user_id','select')
+                      has_column_privilege('costflow_business','cloud_sessions','user_id','select')
                         as can_select_user_id,
-                      has_column_privilege('costflow_business','public.cloud_sessions','revoked_at','select')
+                      has_column_privilege('costflow_business','cloud_sessions','revoked_at','select')
                         as can_select_revoked_at,
-                      has_column_privilege('costflow_business','public.cloud_sessions','login_at','select')
+                      has_column_privilege('costflow_business','cloud_sessions','login_at','select')
                         as can_select_login_at,
-                      has_column_privilege('costflow_business','public.cloud_sessions','username','select')
+                      has_column_privilege('costflow_business','cloud_sessions','username','select')
                         as can_select_username,
-                      has_column_privilege('costflow_business','public.cloud_sessions','revoked_at','update')
+                      has_column_privilege('costflow_business','cloud_sessions','revoked_at','update')
                         as can_update_revoked_at,
-                      has_column_privilege('costflow_business','public.cloud_sessions','username','update')
+                      has_column_privilege('costflow_business','cloud_sessions','username','update')
                         as can_update_username,
-                      has_table_privilege('costflow_business','public.cloud_sessions','insert')
+                      has_table_privilege('costflow_business','cloud_sessions','insert')
                         as can_insert,
-                      has_table_privilege('costflow_business','public.cloud_sessions','delete')
+                      has_table_privilege('costflow_business','cloud_sessions','delete')
                         as can_delete"""
                 )
                 assert dict(await cur.fetchone()) == {
@@ -658,7 +713,7 @@ def test_business_role_session_acl_protects_real_postgres_mutations() -> None:
                 await cur.execute(
                     """select policyname,cmd,roles,qual,with_check
                     from pg_policies
-                    where schemaname='public' and tablename='cloud_sessions'
+                    where schemaname=current_schema() and tablename='cloud_sessions'
                       and policyname=any(%s)
                     order by policyname""",
                     (
@@ -683,21 +738,20 @@ def test_business_role_session_acl_protects_real_postgres_mutations() -> None:
                     "cloud_contract_row_overrides",
                     "cloud_cost_code_dict",
                     "cloud_off_process_cost",
-                    "cloud_worker_master",
                 ]
                 await cur.execute(
                     """select table_name,
                       has_table_privilege(
-                        'costflow_business',format('public.%%I',table_name),'SELECT'
+                        'costflow_business',format('%%I',table_name),'SELECT'
                       ) as can_select,
                       has_table_privilege(
-                        'costflow_business',format('public.%%I',table_name),'INSERT'
+                        'costflow_business',format('%%I',table_name),'INSERT'
                       ) as can_insert,
                       has_table_privilege(
-                        'costflow_business',format('public.%%I',table_name),'UPDATE'
+                        'costflow_business',format('%%I',table_name),'UPDATE'
                       ) as can_update,
                       has_table_privilege(
-                        'costflow_business',format('public.%%I',table_name),'DELETE'
+                        'costflow_business',format('%%I',table_name),'DELETE'
                       ) as can_delete
                     from unnest(%s::text[]) as target(table_name)
                     order by table_name""",
@@ -714,7 +768,7 @@ def test_business_role_session_acl_protects_real_postgres_mutations() -> None:
                 await cur.execute(
                     """select tablename,cmd,roles,qual,with_check
                     from pg_policies
-                    where schemaname='public'
+                    where schemaname=current_schema()
                       and tablename=any(%s::text[])
                       and policyname='costflow_business_runtime_write'
                     order by tablename""",
@@ -727,9 +781,20 @@ def test_business_role_session_acl_protects_real_postgres_mutations() -> None:
                 assert all(row["qual"] == "true" for row in write_policies)
                 assert all(row["with_check"] == "true" for row in write_policies)
                 await cur.execute(
+                    """select to_regclass('cloud_worker_master') is null as legacy_absent,
+                      has_table_privilege('costflow_business','business_retired_worker_master','SELECT') as can_select,
+                      has_table_privilege('costflow_business','business_retired_worker_master','INSERT') as can_insert,
+                      has_table_privilege('costflow_business','business_retired_worker_master','UPDATE') as can_update,
+                      has_table_privilege('costflow_business','business_retired_worker_master','DELETE') as can_delete"""
+                )
+                assert dict(await cur.fetchone()) == {
+                    "legacy_absent": True, "can_select": True,
+                    "can_insert": False, "can_update": False, "can_delete": False,
+                }
+                await cur.execute(
                     """select table_name,
                       has_table_privilege(
-                        'costflow_business',format('public.%%I',table_name),'DELETE'
+                        'costflow_business',format('%%I',table_name),'DELETE'
                       ) as can_delete
                     from unnest(%s::text[]) as target(table_name)
                     order by table_name""",
@@ -981,7 +1046,7 @@ def test_cloud_authority_targets_upsert_tombstone_restore_in_real_postgres() -> 
     asyncio.run(scenario())
 
 
-def test_existing_row_revision_bootstraps_real_postgres_occ_guard() -> None:
+def test_existing_row_revision_bootstraps_real_postgres_occ_guard(postgres_dsn) -> None:
     """A pre-cloud row must be editable before it has a business revision row."""
 
     if os.name == "nt":
@@ -992,8 +1057,8 @@ def test_existing_row_revision_bootstraps_real_postgres_occ_guard() -> None:
         project_id = f"pg-existing-profile-{token}"
         entity_key = f"project_profile:{project_id}"
         mutation_id = f"pg-existing-profile-mutation-{token}"
-        admin = await AsyncConnection.connect(POSTGRES_ADMIN_DSN, row_factory=dict_row)
-        repository = PostgresBusinessRepository(POSTGRES_DSN)
+        admin = await AsyncConnection.connect(_scoped_admin_dsn(postgres_dsn), row_factory=dict_row)
+        repository = PostgresBusinessRepository(postgres_dsn)
         try:
             async with admin.cursor() as cur:
                 await cur.execute(
@@ -1059,7 +1124,7 @@ def test_existing_row_revision_bootstraps_real_postgres_occ_guard() -> None:
     asyncio.run(scenario())
 
 
-def test_mutation_idempotency_serializes_concurrency_and_rejects_cross_path_reuse() -> None:
+def test_mutation_idempotency_serializes_concurrency_and_rejects_cross_path_reuse(postgres_dsn) -> None:
     if os.name == "nt":
         asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
 
@@ -1067,9 +1132,9 @@ def test_mutation_idempotency_serializes_concurrency_and_rejects_cross_path_reus
         token = uuid.uuid4().hex
         project_id = f"pg-idempotency-project-{token}"
         idempotency_key = f"pg-idempotency-shared-{token}"
-        pool = AsyncPostgresPool(POSTGRES_DSN, min_size=1, max_size=2)
-        repository = PostgresBusinessRepository(POSTGRES_DSN, connection_pool=pool)
-        admin = await AsyncConnection.connect(POSTGRES_ADMIN_DSN, row_factory=dict_row)
+        pool = AsyncPostgresPool(postgres_dsn, min_size=1, max_size=2)
+        repository = PostgresBusinessRepository(postgres_dsn, connection_pool=pool)
+        admin = await AsyncConnection.connect(_scoped_admin_dsn(postgres_dsn), row_factory=dict_row)
         try:
             async with admin.cursor() as cur:
                 await cur.execute(
@@ -1425,12 +1490,12 @@ def test_report_capture_job_persists_authoritative_snapshot_in_real_postgres() -
     asyncio.run(scenario())
 
 
-def test_source_import_incremental_keeps_missing_rows_and_explicit_snapshot_tombstones() -> None:
+def test_source_import_incremental_keeps_missing_rows_and_explicit_snapshot_tombstones(postgres_dsn) -> None:
     if os.name == "nt":
         asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
 
     async def scenario() -> None:
-        repository = PostgresBusinessRepository(POSTGRES_DSN)
+        repository = PostgresBusinessRepository(postgres_dsn)
         user = UserContext(user_id="pg-user", role="editor")
         run_id = uuid.uuid4().hex
         source_key = f"pg-source-{run_id}"
@@ -1481,7 +1546,7 @@ def test_source_import_incremental_keeps_missing_rows_and_explicit_snapshot_tomb
             operation_id="pg-source-op-2",
             diagnostics_id="pg-source-diag-2",
         )
-        conn = await AsyncConnection.connect(POSTGRES_DSN, row_factory=dict_row)
+        conn = await AsyncConnection.connect(postgres_dsn, row_factory=dict_row)
         try:
             async with conn.cursor() as cur:
                 await cur.execute(
@@ -1502,7 +1567,7 @@ def test_source_import_incremental_keeps_missing_rows_and_explicit_snapshot_tomb
             operation_id="pg-source-op-3",
             diagnostics_id="pg-source-diag-3",
         )
-        conn = await AsyncConnection.connect(POSTGRES_DSN, row_factory=dict_row)
+        conn = await AsyncConnection.connect(postgres_dsn, row_factory=dict_row)
         try:
             async with conn.cursor() as cur:
                 await cur.execute(

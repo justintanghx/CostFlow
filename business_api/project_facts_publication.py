@@ -98,6 +98,7 @@ async def prepare_project_facts(cur, *, org_id, project_id, financial_values, so
                             "from cloud_project_profile where org_id=%s and project_id=%s and coalesce(is_deleted,0)=0",
                             (org_id, project_id))
         provider = PostgresReadModelProvider("", org_id=org_id, query_runner=fetchall,
+                                            query_runner_trust_jsonb=True,
                                             publication_source_coverage=source_coverage)
         candidates = asyncio.run(_runtime_dropdown_candidate_sources(provider, view_key="cost_code", project_ids=(project_id,)))
         native = {**metadata, "project_id": project_id, "project_ids": [project_id], "projection_revision": "1",
@@ -145,7 +146,7 @@ async def prepare_project_candidates(cur, *, org_id, project_id):
         facts = deepcopy(previous["payload"])
         scope = unpack_project_facts(facts, expected_hash=previous["content_hash"], expected_org_id=org_id,
                                      expected_project_id=project_id)
-        provider = PostgresReadModelProvider("", org_id=org_id, query_runner=fetchall)
+        provider = PostgresReadModelProvider("", org_id=org_id, query_runner=fetchall, query_runner_trust_jsonb=True)
         candidates = asyncio.run(_runtime_dropdown_candidate_sources(provider, view_key="cost_code", project_ids=(project_id,)))
         native = facts["presentation_context"]["native"]
         scope["project_master_rows"] = list(fetchall(

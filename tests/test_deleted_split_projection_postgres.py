@@ -147,7 +147,10 @@ async def _deleted_tree(dsn, source_filter, *, moved_child=False, first_delete="
                 frame = await anext(stream)
                 event = json.loads(next(line[6:] for line in frame.splitlines() if line.startswith("data: ")))
             assert event["scope_key"] == "P2"
-            assert event["payload"] == {"row_id": parent["row_id"], "revision": 2, "is_deleted": True}
+            assert event["payload"] == {
+                "row_id": parent["row_id"], "revision": 2, "is_deleted": True,
+                "invalidation": {"global": False, "project_ids": ["P2"]},
+            }
             assert event["content_hash"] == canonical_content_hash(event["payload"])
         finally:
             await stream.aclose()

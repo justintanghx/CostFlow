@@ -272,6 +272,12 @@ async def lock_global_scope(cur, *, org_id="local"):
     return await acquire_scope(cur, DependencyScope(org_id=org_id, global_write=True))
 
 
+async def lock_source_import_inputs(cur, *, org_id="local"):
+    """Fence import planning; only a changed plan advances dependency versions."""
+    await cur.execute("select pg_advisory_xact_lock(hashtextextended(%s,0))",
+                      (f"costflow-dependency:{org_id}:gate",))
+
+
 async def mutation_scope(cur, bodies, user, *, extra_project_ids=()):
     from .financial_ledger_accounting import accounting_mutation_projects
     from .postgres_mutations import _cell_state_identity

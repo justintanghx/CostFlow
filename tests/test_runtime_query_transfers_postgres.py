@@ -18,6 +18,24 @@ from tests.test_business_api_postgres_roundtrip import postgres_dsn as _postgres
 postgres_dsn = _postgres_dsn
 
 
+@pytest.mark.parametrize("trusted", [False, True])
+def test_transaction_reader_preserves_published_jsonb_text_and_hash(trusted):
+    from datetime import date
+    from decimal import Decimal
+
+    document = {"flows": [{"contract_ids_json": "[]", "remark": "[1,2]"}]}
+    provider = PostgresReadModelProvider("", query_runner=lambda _sql, _params: [{
+        "payload": document, "amount": Decimal("10.5"), "date": date(2026, 9, 7),
+    }], query_runner_trust_jsonb=trusted)
+    row = provider._fetchall("select payload,amount,date", ())[0]
+    assert row["amount"] == 10.5 and row["date"] == "2026-09-07"
+    if trusted:
+        assert row["payload"] == document
+        assert canonical_snapshot_content_hash(row["payload"]) == canonical_snapshot_content_hash(document)
+    else:
+        assert row["payload"]["flows"][0] == {"contract_ids_json": [], "remark": [1, 2]}
+
+
 def test_runtime_query_shares_business_views_but_isolates_personal_permissions():
     alice = UserContext(user_id="alice", role="editor", project_ids=["p1"])
     bob = UserContext(user_id="bob", role="viewer", project_ids=[])

@@ -71,6 +71,7 @@ from .vendor_supplier_jobs import (
     VendorResolutionResult,
     rebuild_vendor_resolution,
     recalculate_supplier_rollups,
+    vendor_supplier_replay,
 )
 
 PROJECT_RESOLUTION_JOB_TYPE = "rebuild_project_resolution"
@@ -1387,7 +1388,9 @@ async def run_compute_projection_jobs(
                     )
                 )
             async with connection.cursor() as cur:
-                if job_type != RUNTIME_TRANSFER_JOB:
+                result = await vendor_supplier_replay(cur, job_id=job_id, job_type=job_type)
+                replayed_output = result is not None
+                if job_type != RUNTIME_TRANSFER_JOB and not replayed_output:
                     from .dependency_scopes import lock_projection_scope
 
                     await lock_projection_scope(cur, job)
@@ -1395,7 +1398,9 @@ async def run_compute_projection_jobs(
                 handler = active_handlers.get(job_type)
                 if handler is None:
                     raise RuntimeError(f"no persisted-output handler for compute job type {job_type!r}")
-                if control is None:
+                if replayed_output:
+                    pass  # The immutable output is checked again by complete_compute_job.
+                elif control is None:
                     result = await handler(cur, job)
                 else:
                     handler_task = asyncio.create_task(handler(cur, job))
@@ -1431,7 +1436,7 @@ async def run_compute_projection_jobs(
                     stop_requested=cancel_monitor_stop,
                 )
                 await checkpoint_job(job, stage="validating_output", current=3, total=4)
-                if job_type != RUNTIME_TRANSFER_JOB:
+                if job_type != RUNTIME_TRANSFER_JOB and not replayed_output:
                     from .dependency_scopes import validate_projection_scope
 
                     await validate_projection_scope(cur, job["_dependency_guard"])

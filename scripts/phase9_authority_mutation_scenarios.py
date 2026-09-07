@@ -243,7 +243,8 @@ class RealMutationPostgres:
                     nullif(mutation.authoritative_result,'{}'::jsonb),
                     event.authoritative_result
                 ) as authoritative_result,
-                event.content_hash,
+                event.authoritative_result as event_authoritative_result,
+                event.scope_key as event_scope_key,
                 event.event_sequence,
                 event.revision as event_revision,
                 event.content_hash as event_content_hash,
@@ -279,12 +280,51 @@ class RealMutationPostgres:
             "idempotency_key": idempotency_key,
             "event_sequence": receipt.get("event_sequence"),
             "event_revision": receipt.get("revision"),
-            "event_content_hash": receipt.get("content_hash"),
         }
         for field, value in expected.items():
             if str(captured.get(field) or "") != str(value or ""):
                 raise TerminalExecutionError(f"mutation_postgres_{field}_mismatch")
-        content_hash = str(captured.get("content_hash") or "").lower()
+        # An SSE event can intentionally omit bank details or a moved row's
+        # contents. Verify each actual payload against its own hash, and the
+        # permitted event projection, rather than equating two different hashes.
+        authoritative = captured.get("authoritative_result")
+        content_hash = _canonical_sha(authoritative)
+        if authoritative != receipt.get("authoritative") or content_hash != receipt.get("content_hash"):
+            raise TerminalExecutionError("mutation_postgres_content_hash_mismatch")
+        expected_event = dict(authoritative)
+        entity_type = fixture["entity_type"]
+        if entity_type == "financial_ledger":
+            expected_event = {key: authoritative.get(key) for key in
+                              ("project_id", "revision", "version_id", "financial_changed")}
+        elif entity_type in {"contract_ledger", "contract_ledger_line", "split_row"}:
+            expected_event = {
+                "row_id" if entity_type == "split_row" else "id": fixture["request"]["entity_id"],
+                "revision": receipt["revision"], "is_deleted": bool(authoritative.get("is_deleted")),
+            }
+        invalidation = authoritative.get("invalidation")
+        request = fixture["request"]
+        requested = request.get("payload") or {}
+        project = requested.get("project_id") or requested.get("project_uid") or (
+            request.get("entity_id") if entity_type.startswith("project_") else ""
+        )
+        scopes = set((invalidation or {}).get("project_ids") or ())
+        scopes.add(str(project or "__org__"))
+        if entity_type == "financial_ledger":
+            scopes = {str(request["entity_id"])}
+        if captured.get("event_scope_key") not in scopes:
+            raise TerminalExecutionError("mutation_postgres_event_scope_mismatch")
+        if invalidation:
+            scope = captured.get("event_scope_key")
+            expected_event["invalidation"] = (
+                {"global": bool(invalidation.get("global")), "project_ids": [scope]}
+                if scope and scope != "__org__" else invalidation
+            )
+        event_payload = captured.get("event_authoritative_result")
+        if event_payload != expected_event:
+            raise TerminalExecutionError("mutation_postgres_event_payload_mismatch")
+        if _canonical_sha(event_payload) != captured.get("event_content_hash"):
+            raise TerminalExecutionError("mutation_postgres_event_content_hash_mismatch")
+        captured["content_hash"] = content_hash
         if (
             len(content_hash) != 64
             or not set(content_hash) <= _HEX64

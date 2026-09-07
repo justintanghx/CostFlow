@@ -655,8 +655,9 @@ def test_cloud_client_builds_supabase_httpx_client_with_system_ca(tmp_path, monk
     seen = {}
 
     class _FakeHttpxClient:
-        def __init__(self, *, verify=None):
+        def __init__(self, *, verify=None, trust_env=True):
             seen["verify"] = verify
+            seen["trust_env"] = trust_env
 
     class _FakeOptions:
         def __init__(self, httpx_client=None):
@@ -687,6 +688,7 @@ def test_cloud_client_builds_supabase_httpx_client_with_system_ca(tmp_path, monk
     assert isinstance(seen["verify"], ssl.SSLContext)
     assert seen["verify"].check_hostname is True
     assert seen["verify"].verify_mode == ssl.CERT_REQUIRED
+    assert seen["trust_env"] is False
     db.close()
 
 

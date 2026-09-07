@@ -743,7 +743,7 @@ async def _append_change_event(
         visible_scope = scope_key if scope_key is not None else _event_scope_key(body)
         authoritative["invalidation"] = ({"global": bool(invalidation.get("global")), "project_ids": [visible_scope]}
                                          if visible_scope and visible_scope != "__org__" else invalidation)
-        content_hash = _authoritative_content_hash(authoritative)
+    content_hash = _authoritative_content_hash(authoritative)
     await cur.execute(
         """
         insert into business_change_events(
@@ -1213,11 +1213,11 @@ class PostgresBusinessRepository:
         )
         held_scope = getattr(cur.connection, "_costflow_dependency_scope", None)
         if held_scope:
-            from costflow.services.permission_contract import ROLE_SUPER_ADMIN, canonical_role
+            from .permissions import ADMIN_ROLES
 
             scope = held_scope[1]
             projects = list(scope.project_ids)
-            if canonical_role(user.role) != ROLE_SUPER_ADMIN:
+            if str(user.role or "").strip() not in ADMIN_ROLES:
                 projects = [project for project in projects if project in user.project_ids]
             authoritative["invalidation"] = {"global": scope.global_write, "project_ids": projects}
         content_hash = _authoritative_content_hash(authoritative)
@@ -1883,9 +1883,9 @@ class PostgresBusinessRepository:
                     return await self._source_import_response_from_row(
                         cur, existing_mutation
                     )
-                from .dependency_scopes import lock_global_scope
+                from .dependency_scopes import lock_global_scope, lock_source_import_inputs
 
-                await lock_global_scope(cur, org_id=user.org_id)
+                await lock_source_import_inputs(cur, org_id=user.org_id)
                 await cur.execute(
                     """insert into business_revisions(entity_key,revision)
                     values(%s,0) on conflict(entity_key) do nothing""",
@@ -1976,6 +1976,8 @@ class PostgresBusinessRepository:
                 plan["actions"] = actions
 
                 business_changed = bool(plan.get("business_changed"))
+                if business_changed:
+                    await lock_global_scope(cur, org_id=user.org_id)
                 receipt_status = (
                     RAMP_RECEIPT_APPLIED
                     if business_changed
@@ -2477,9 +2479,9 @@ class PostgresBusinessRepository:
                         ),
                     )
                     return await self._source_import_response_from_row(cur, existing)
-                from .dependency_scopes import lock_global_scope
+                from .dependency_scopes import lock_global_scope, lock_source_import_inputs
 
-                await lock_global_scope(cur, org_id=user.org_id)
+                await lock_source_import_inputs(cur, org_id=user.org_id)
                 await cur.execute(
                     """
                     insert into business_revisions(entity_key, revision)
@@ -2507,6 +2509,8 @@ class PostgresBusinessRepository:
                     )
                 changes = await plan_source_import_changes(cur, body)
                 business_changed = changes.business_changed
+                if business_changed:
+                    await lock_global_scope(cur, org_id=user.org_id)
                 next_revision = current_revision + int(business_changed)
                 receipt_status = RAMP_RECEIPT_APPLIED if business_changed else RAMP_RECEIPT_AUDIT_ONLY
                 payload.update(business_changed=business_changed, receipt_status=receipt_status)
@@ -2880,6 +2884,9 @@ class PostgresBusinessRepository:
                         "diagnostics_id": diagnostics_id,
                     }, source_key=source_key)
                     if supplemented:
+                        # The source stayed the same, but supplier restoration
+                        # changed shared matching inputs under the import gate.
+                        await lock_global_scope(cur, org_id=user.org_id)
                         refresh_jobs = ("rebuild_vendor_resolution", "recalculate_supplier_rollups", "recalculate_project_rollups")
                 for job_type in refresh_jobs:
                     job_request_scope = _source_import_job_request_scope(job_type, request_scope) if business_changed else {}
@@ -3817,10 +3824,10 @@ class PostgresBusinessRepository:
 
 def _visible_compute_job_summary(row, user) -> ComputeJobSummary:
     """A creator can finish observing its job without receiving foreign scope."""
-    from costflow.services.permission_contract import ROLE_SUPER_ADMIN, canonical_role
+    from .permissions import ADMIN_ROLES
 
     summary = _compute_job_summary(row)
-    if (canonical_role(user.role) != ROLE_SUPER_ADMIN
+    if (str(user.role or "").strip() not in ADMIN_ROLES
         and str(row.get("owner_user_id") or "") == str(user.user_id)):
         visible = set(user.project_ids)
         summary.project_ids = [project for project in summary.project_ids if project in visible]

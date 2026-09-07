@@ -117,6 +117,7 @@ class PostgresReadModelProvider:
         *,
         org_id: str = ORG_ID,
         query_runner: QueryRunner | None = None,
+        query_runner_trust_jsonb: bool = False,
         pool_min_size: int = 1,
         pool_max_size: int = 8,
         pool_timeout_seconds: int = 5,
@@ -128,6 +129,9 @@ class PostgresReadModelProvider:
         self._dsn = dsn
         self._org_id = org_id
         self._query_runner = query_runner
+        # Transaction-owned psycopg callbacks already decode JSONB. Preserve
+        # strings inside those documents, just as the regular pooled path does.
+        self._query_runner_trust_jsonb = query_runner_trust_jsonb
         self._publication_source_coverage = deepcopy(publication_source_coverage)
         self._pool_min_size = max(1, int(pool_min_size))
         self._pool_max_size = max(self._pool_min_size, int(pool_max_size))
@@ -3721,7 +3725,8 @@ class PostgresReadModelProvider:
             failed = False
             try:
                 return [
-                    _row_dict(row, trust_jsonb=False) for row in self._query_runner(query, params)
+                    _row_dict(row, trust_jsonb=self._query_runner_trust_jsonb)
+                    for row in self._query_runner(query, params)
                 ]
             except Exception:
                 failed = True

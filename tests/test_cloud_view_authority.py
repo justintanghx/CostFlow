@@ -5928,7 +5928,9 @@ def test_cloud_flow_local_presentation_hides_parents_then_groups_leaves(
         record_id=7,
         level=2,
         parent_row_key="parent",
+        cells={"sw_cost_code": "SOURCE 09-99 Raw description"},
         raw_cells={
+            "sw_cost_code": "SOURCE 09-99 Raw description",
             "recognized_cost_code_key": "01-00-0000",
             "_source_recognized_cost_code": "01-00-0000",
             "recognized_cost_code_description": "General",
@@ -5941,7 +5943,9 @@ def test_cloud_flow_local_presentation_hides_parents_then_groups_leaves(
         record_id=7,
         level=2,
         parent_row_key="parent",
+        cells={"sw_cost_code": "SOURCE 09-99 Raw description"},
         raw_cells={
+            "sw_cost_code": "SOURCE 09-99 Raw description",
             "recognized_cost_code_key": "01-00-0000",
             "_source_recognized_cost_code": "01-00-0000",
             "recognized_cost_code_description": "General",
@@ -5969,8 +5973,15 @@ def test_cloud_flow_local_presentation_hides_parents_then_groups_leaves(
     assert [row.row_id for row in canonical] == ["parent", "leaf-1", "leaf-2"]
     assert all("::local-cost-code::" in row.row_id for row in display[1:])
     assert display[0].is_group is True
-    assert display[0].cells["sw_cost_code"] == "01-00-0000 General"
+    assert "sw_cost_code" not in display[0].cells
+    assert "sw_cost_code" not in display[0].raw_cells
     assert display[0].cells["recognized_cost_code"] == "01-00-0000 General"
+    assert [row.cells["sw_cost_code"] for row in display[1:]] == [
+        "SOURCE 09-99 Raw description", "SOURCE 09-99 Raw description"
+    ]
+    assert [row.raw_cells["sw_cost_code"] for row in display[1:]] == [
+        first.raw_cells["sw_cost_code"], second.raw_cells["sw_cost_code"]
+    ]
     assert display[0].cells["flow_amount"] == "100.00"
     assert display[0].cells["split_amount"] == "100.00"
     assert all(row.parent_row_key == display[0].row_id for row in display[1:])

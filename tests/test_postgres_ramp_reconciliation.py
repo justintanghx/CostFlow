@@ -1818,6 +1818,11 @@ class _PreviewPool:
 class _ConfirmCursor(_PreviewCursor):
     def __init__(self) -> None:
         super().__init__()
+        from tests.dependency_cursor import DependencyCursor
+
+        self.dependency = DependencyCursor()
+        self.connection = self.dependency.connection
+        self._dependency_rows = None
         self.current_revision = 0
         self.authoritative_record_key = ""
         self.authoritative_content_hash = ""
@@ -1831,6 +1836,7 @@ class _ConfirmCursor(_PreviewCursor):
     async def execute(self, sql: str, params: tuple[Any, ...] = ()) -> None:
         assert sql.count("%s") == len(params), "SQL placeholder mismatch"
         await super().execute(sql, params)
+        self._dependency_rows = self.dependency.dependency_rows(sql, params)
         if "insert into source_transactions" in self.sql:
             self.authoritative_record_key = str(params[1])
             self.authoritative_content_hash = str(params[40])
@@ -1844,6 +1850,8 @@ class _ConfirmCursor(_PreviewCursor):
             self.current_revision = int(params[0])
 
     async def fetchone(self):
+        if self._dependency_rows is not None:
+            return self._dependency_rows[0] if self._dependency_rows else None
         if "insert into business_source_metadata" in self.sql:
             return {"source_key": "ramp", "updated_at": 1234.0, "status": "success",
                     "detail": "imported source rows", "excel_path": "", "revision": 1}
@@ -1856,6 +1864,8 @@ class _ConfirmCursor(_PreviewCursor):
         return None
 
     async def fetchall(self):
+        if self._dependency_rows is not None:
+            return self._dependency_rows
         if (
             "select source_key,record_key,source_form_key" in self.sql
             and "from source_transactions" in self.sql
@@ -1894,6 +1904,10 @@ class _ConfirmCursor(_PreviewCursor):
 class _ConfirmConnection(_PreviewConnection):
     def __init__(self) -> None:
         self.cursor_value = _ConfirmCursor()
+
+    async def __aenter__(self):
+        self.cursor_value.dependency.transaction_id += 1
+        return self
 
 
 class _ConfirmPool:

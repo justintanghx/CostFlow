@@ -171,34 +171,44 @@ class _SupplierRollupRow:
     leaf_output_revision: int = 0
 
 
+async def vendor_supplier_replay(cur: Any, *, job_id: str, job_type: str):
+    """Read an immutable typed output without advancing input dependency versions."""
+    if job_type == VENDOR_RESOLUTION_JOB_TYPE:
+        await cur.execute("""select output_revision,row_count,flow_output_revision
+            from business_vendor_resolution_outputs where job_id=%s""", (job_id,))
+        row = await cur.fetchone()
+        return None if row is None else VendorResolutionResult(
+            int(row.get("output_revision") or 0), int(row.get("row_count") or 0),
+            int(row.get("flow_output_revision") or 0))
+    if job_type == SUPPLIER_ROLLUP_JOB_TYPE:
+        await cur.execute("""select output_revision,row_count,vendor_resolution_revision,leaf_output_revision
+            from business_supplier_rollup_outputs where job_id=%s""", (job_id,))
+        row = await cur.fetchone()
+        return None if row is None else SupplierRollupResult(
+            int(row.get("output_revision") or 0), int(row.get("row_count") or 0),
+            int(row.get("vendor_resolution_revision") or 0), int(row.get("leaf_output_revision") or 0))
+    return None
+
+
 async def rebuild_vendor_resolution(
     cur: Any,
     job: dict[str, Any],
 ) -> VendorResolutionResult:
     """Resolve each current projected flow against the active vendor master."""
-    await lock_projection_scope(cur, job)
     job_id = _text(job.get("job_id"))
+    replay = await vendor_supplier_replay(cur, job_id=job_id, job_type=VENDOR_RESOLUTION_JOB_TYPE)
+    if replay is not None:
+        return replay
+    await lock_projection_scope(cur, job)
     operation_id = _text(job.get("operation_id"))
     source_key = _text(job.get("source_key"))
     source_batch_id = _text(job.get("source_batch_id"))
     source_records = source_record_scope(job)
     repairing_stale_scope = source_records == ()
     await checkpoint_job(job, stage="vendor_resolution", current=0, total=1)
-    await cur.execute(
-        """
-        select output_revision,row_count,flow_output_revision
-        from business_vendor_resolution_outputs
-        where job_id=%s
-        """,
-        (job_id,),
-    )
-    replay = await cur.fetchone()
+    replay = await vendor_supplier_replay(cur, job_id=job_id, job_type=VENDOR_RESOLUTION_JOB_TYPE)
     if replay is not None:
-        return VendorResolutionResult(
-            output_revision=int(replay.get("output_revision") or 0),
-            row_count=int(replay.get("row_count") or 0),
-            flow_output_revision=int(replay.get("flow_output_revision") or 0),
-        )
+        return replay
 
     from .supplier_master import lock_supplier_master
 
@@ -504,28 +514,18 @@ async def recalculate_supplier_rollups(
     job: dict[str, Any],
 ) -> SupplierRollupResult:
     """Persist project-scoped leaf totals plus one seed for every active vendor."""
-    await lock_projection_scope(cur, job)
     job_id = _text(job.get("job_id"))
+    replay = await vendor_supplier_replay(cur, job_id=job_id, job_type=SUPPLIER_ROLLUP_JOB_TYPE)
+    if replay is not None:
+        return replay
+    await lock_projection_scope(cur, job)
     operation_id = _text(job.get("operation_id"))
     project_ids = _project_ids(job)
     source_records = source_record_scope(job)
     await checkpoint_job(job, stage="supplier_rollups", current=0, total=1)
-    await cur.execute(
-        """
-        select output_revision,row_count,vendor_resolution_revision,leaf_output_revision
-        from business_supplier_rollup_outputs
-        where job_id=%s
-        """,
-        (job_id,),
-    )
-    replay = await cur.fetchone()
+    replay = await vendor_supplier_replay(cur, job_id=job_id, job_type=SUPPLIER_ROLLUP_JOB_TYPE)
     if replay is not None:
-        return SupplierRollupResult(
-            output_revision=int(replay.get("output_revision") or 0),
-            row_count=int(replay.get("row_count") or 0),
-            vendor_resolution_revision=int(replay.get("vendor_resolution_revision") or 0),
-            leaf_output_revision=int(replay.get("leaf_output_revision") or 0),
-        )
+        return replay
 
     await cur.execute(
         """

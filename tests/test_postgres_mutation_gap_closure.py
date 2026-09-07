@@ -1158,7 +1158,8 @@ def test_cost_code_job_scope_freezes_dictionary_revision_hash_and_rules_version(
             "attributed_contract",
             ["contract-2"],
             [{"exists": 1}],
-            [[{"current_project_id": "p1", "split_deleted": 0}], [{"id": "contract-2"}]],
+            [[{"current_project_id": "p1", "current_cost_code": "01-01-0010", "split_deleted": 0}],
+             [{"id": "contract-2", "project_id": "p1"}]],
             USER,
             "insert into cloud_contract_row_overrides",
         ),
@@ -2082,7 +2083,9 @@ def test_postgres_budget_rename_requires_target_revision_guard_before_connecting
 def test_contract_override_validates_contract_scope_and_persists_forced_empty() -> None:
     populated = _Cursor(
         fetchones=[{"exists": 1}],
-        fetchalls=[[{"current_project_id": "p1", "split_deleted": 0}], [{"id": "c1"}, {"id": "c2"}]],
+        fetchalls=[[{"current_project_id": "p1", "current_cost_code": "01-01-0010", "split_deleted": 0}],
+                   [{"id": "c1", "project_id": "p1"}, {"id": "c2", "project_id": "p2", "line_id": "line-2",
+                      "line_project_id": "p1", "scope_cost_code": "01-01-0000"}]],
     )
     body = _body(
         "upsert",

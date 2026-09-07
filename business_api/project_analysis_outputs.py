@@ -137,7 +137,7 @@ async def rebuild_project_analysis(cur, job):
         prepared[project_id] = compressed
 
     def provider_for(fetchall):
-        return PostgresReadModelProvider("", org_id="local", query_runner=fetchall)
+        return PostgresReadModelProvider("", org_id="local", query_runner=fetchall, query_runner_trust_jsonb=True)
     coverage = await _build_with_transaction_reader(cur, lambda fetchall:
         provider_for(fetchall).project_input_coverage(project_ids=tuple(active))) if active else None
     for project_id in active:
@@ -202,7 +202,8 @@ async def publish_project_analysis(cur, *, org_id: str, project_id: str, revisio
     if prepared is None:
         if source_coverage is None:
             source_coverage = await _build_with_transaction_reader(cur, lambda fetchall:
-                PostgresReadModelProvider("", org_id=org_id, query_runner=fetchall).source_projection_coverage())
+                PostgresReadModelProvider("", org_id=org_id, query_runner=fetchall,
+                                          query_runner_trust_jsonb=True).source_projection_coverage())
         await cur.execute("select values from business_project_rollup_rows where org_id=%s and project_id=%s",
                           (org_id, project_id))
         financial = await cur.fetchone()

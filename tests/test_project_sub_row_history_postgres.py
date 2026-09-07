@@ -80,6 +80,13 @@ async def _noops_and_conflict(dsn):
     await _flag(repository, user, False)
     history = await repository.edit_history(user=user)
     await _move(repository, user, direction="undo", target=history["undo"][0]["action_id"], revision=history["revision"])
+    async with repository._pool.connection() as conn:
+        async with conn.cursor() as cur:
+            await cur.execute("select project.revision as physical,guard.revision as guarded "
+                              "from cloud_project_master project join business_revisions guard "
+                              "on guard.entity_key='project_master:'||project.project_id where project.project_id='project-1'")
+            revisions = await cur.fetchone()
+            assert revisions["physical"] == revisions["guarded"] == 3
     history = await repository.edit_history(user=user)
     await _flag(repository, user, "子行")
     assert await repository.edit_history(user=user) == history

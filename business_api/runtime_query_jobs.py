@@ -39,7 +39,8 @@ async def publish_runtime_query(cur, job):
     if state["pending"]:
         raise ReadModelUnavailable("desktop input notifications are awaiting delivery")
     await _build_with_transaction_reader(cur, lambda fetchall:
-        PostgresReadModelProvider("", org_id=org_id, query_runner=fetchall).require_runtime_project_inputs(query))
+        PostgresReadModelProvider("", org_id=org_id, query_runner=fetchall,
+                                  query_runner_trust_jsonb=True).require_runtime_project_inputs(query))
     await cur.execute("select byte_count from business_runtime_query_transfers where org_id=%s and query_key=%s and generation=%s",
                       (org_id, query_key, generation))
     existing = await cur.fetchone()
@@ -52,7 +53,7 @@ async def publish_runtime_query(cur, job):
     user = UserContext(org_id=org_id, **query.get("user", {"user_id": "runtime-publication", "role": "super_admin"}))
 
     def build(fetchall):
-        provider = PostgresReadModelProvider("", org_id=org_id, query_runner=fetchall)
+        provider = PostgresReadModelProvider("", org_id=org_id, query_runner=fetchall, query_runner_trust_jsonb=True)
         arguments = {key: query[key] for key in ("view_key", "scope_key", "cursor", "limit",
                      "source_keys", "project_ids", "presentation_contract_version")}
         payload = asyncio.run(_runtime_complete_snapshot_payload(

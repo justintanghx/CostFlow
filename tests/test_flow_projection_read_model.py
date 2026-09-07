@@ -43,6 +43,10 @@ class _ProjectionRunner:
             "rollup_rows": 2,
             "created_at": "2026-07-11T10:00:00+00:00",
         }
+        self.project_heads = {
+            project: {"project_id": project, "revision": 7, "generated_at": "2026-07-11T10:00:00+00:00"}
+            for project in ("project-1", "project-2")
+        }
         self.details = [
             {
                 "recognized_project_id": "project-1",
@@ -111,6 +115,9 @@ class _ProjectionRunner:
             ]
         if "from business_flow_projection_outputs" in normalized:
             return [self.output] if self.output else []
+        if "from business_project_analysis_heads" in normalized:
+            assert params[0] == "local"
+            return [self.project_heads[project] for project in sorted(set(params[1])) if project in self.project_heads]
         project_ids = (
             set(params[1])
             if "from scoped_records scope" in normalized

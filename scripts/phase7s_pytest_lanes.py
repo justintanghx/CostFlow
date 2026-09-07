@@ -43,6 +43,10 @@ _POSTGRES_USERINFO_RE = re.compile(
     r"(?P<scheme>postgres(?:ql)?://)[^/@\s\"'<>]+(?::[^@\s\"'<>]*)?@",
     re.IGNORECASE,
 )
+_LIBPQ_PASSWORD_RE = re.compile(
+    r"(?P<key>\bpassword\s*=\s*)(?:'(?:\\.|[^'\\])*'|\"(?:\\.|[^\"\\])*\"|[^\s\"'<>]+)",
+    re.IGNORECASE,
+)
 
 
 class LaneConfigurationError(ValueError):
@@ -99,7 +103,8 @@ def _write_json(path: Path, payload: Any) -> None:
 def redact_postgres_userinfo(text: str) -> str:
     """Remove PostgreSQL credentials from captured Gate evidence."""
 
-    return _POSTGRES_USERINFO_RE.sub(r"\g<scheme>[redacted]@", text)
+    sanitized = _POSTGRES_USERINFO_RE.sub(r"\g<scheme>[redacted]@", text)
+    return _LIBPQ_PASSWORD_RE.sub(r"\g<key>[redacted]", sanitized)
 
 
 def _sanitize_evidence_file(path: Path) -> None:

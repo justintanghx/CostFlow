@@ -319,6 +319,13 @@ def _flow_record_payload() -> dict:
             "revision": "codes:6",
             "message": "",
         },
+        "contract_ledger": {
+            "state": "ready_empty",
+            "options": [],
+            "entries": [],
+            "revision": "contracts:7",
+            "message_key": "",
+        },
     }
     provisional = normalize_runtime_snapshot(
         "flow",

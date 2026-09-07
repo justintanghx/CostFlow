@@ -295,6 +295,21 @@ def test_quality_gate_evidence_redacts_postgres_userinfo() -> None:
     assert canary not in rendered
 
 
+@pytest.mark.parametrize("quote", ("", "'", '"'))
+def test_quality_gate_evidence_redacts_libpq_password(quote: str) -> None:
+    canary = _canary()
+    value = canary if not quote else canary + " with spaces"
+    rendered = redact_postgres_userinfo(
+        f"postgres_dsn = user=runtime password={quote}{value}{quote} "
+        "dbname=costflow_shadow options='-c search_path=isolated'"
+    )
+    assert rendered == (
+        "postgres_dsn = user=runtime password=[redacted] "
+        "dbname=costflow_shadow options='-c search_path=isolated'"
+    )
+    assert canary not in rendered
+
+
 @pytest.mark.parametrize(
     ("item_id", "message_kind"),
     (("early", "bearer"), ("middle", "postgres"), ("late", "cookie")),

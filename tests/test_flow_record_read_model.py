@@ -129,6 +129,13 @@ def _candidate_sources() -> dict[str, Any]:
             "revision": "codes:1",
             "message": "",
         },
+        "contract_ledger": {
+            "state": "ready_empty",
+            "options": [],
+            "entries": [],
+            "revision": "contracts:1",
+            "message_key": "",
+        },
     }
 
 
@@ -270,7 +277,23 @@ def test_authenticated_flow_record_endpoint_publishes_verified_leaf_snapshot() -
     assert payload["source"]["record_key"] == "record-1"
     assert payload["event_sequence"] == 91
     assert payload["snapshot"]["complete"] is True
-    assert payload["snapshot"]["candidate_sources"] == _candidate_sources()
+    candidates = payload["snapshot"]["candidate_sources"]
+    base_candidates = _candidate_sources()
+    assert {key: candidates[key] for key in base_candidates} == base_candidates
+    contract_scopes = {
+        row["field_mutations"]["attributed_contract"]["options_source"]
+        for row in payload["snapshot"]["rows"]
+    }
+    assert len(contract_scopes) == 2
+    assert set(candidates) == set(base_candidates) | contract_scopes
+    for key in contract_scopes:
+        assert key.startswith("contract_ledger:")
+        assert candidates[key] == {
+            "state": "ready_empty",
+            "revision": "contracts:1",
+            "message_key": "",
+            "options": [],
+        }
     assert [row["entity_id"] for row in payload["snapshot"]["rows"]] == [
         "leaf-a",
         "leaf-b",
