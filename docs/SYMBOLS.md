@@ -5273,7 +5273,7 @@ _Normalize local project displays without inventing server mutation authority.._
 | Kind | Name | Line | Summary |
 | --- | --- | --- | --- |
 | function | `_row_authority `(private)`` | 23 |  |
-| function | `materialize_project_view` | 55 | Produce existing UI rows while retaining the independently verified facts hash. |
+| function | `materialize_project_view` | 59 | Produce existing UI rows while retaining the independently verified facts hash. |
 
 ### `costflow/services/project_fact_views.py`
 
@@ -5289,21 +5289,21 @@ _Local views over published project facts; no database or source recognition.._
 | function | `_cost_code_source_values `(private)`` | 284 |  |
 | function | `_grid_row_presentation_values `(private)`` | 358 | Preserve the released presenter styling across the runtime wire seam. |
 | function | `_build_cost_code_rows `(private)`` | 374 |  |
-| function | `_build_empty_flow_cost_code_rows `(private)`` | 797 | Render authoritative budget facts when a project legitimately has no Flow rows. |
-| function | `_build_fee_category_rows `(private)`` | 944 |  |
-| function | `_build_empty_flow_fee_category_rows `(private)`` | 1081 | Aggregate the same project-rollup facts used by the empty-flow Cost Code view. |
-| function | `_scope_cost_code `(private)`` | 1229 |  |
-| function | `_cost_code_parent_key `(private)`` | 1279 | Bind a presenter detail to the same canonical dictionary header. |
-| function | `_cost_code_sort_key `(private)`` | 1299 |  |
-| function | `_fmt_amount `(private)`` | 1308 |  |
-| function | `_fmt_optional_amount `(private)`` | 1312 |  |
-| function | `_supplier_row `(private)`` | 1315 |  |
-| function | `_legacy_fee_leaf_note `(private)`` | 1341 |  |
-| function | `_text `(private)`` | 1344 |  |
-| function | `_display_text `(private)`` | 1347 |  |
-| function | `_int `(private)`` | 1350 |  |
-| function | `_to_float `(private)`` | 1356 |  |
-| function | `build_subject_supplier_rows` | 1363 | Group the exact subject details, including manual and ledger costs. |
+| function | `_build_empty_flow_cost_code_rows `(private)`` | 801 | Render authoritative budget facts when a project legitimately has no Flow rows. |
+| function | `_build_fee_category_rows `(private)`` | 948 |  |
+| function | `_build_empty_flow_fee_category_rows `(private)`` | 1085 | Aggregate the same project-rollup facts used by the empty-flow Cost Code view. |
+| function | `_scope_cost_code `(private)`` | 1233 |  |
+| function | `_cost_code_parent_key `(private)`` | 1283 | Bind a presenter detail to the same canonical dictionary header. |
+| function | `_cost_code_sort_key `(private)`` | 1303 |  |
+| function | `_fmt_amount `(private)`` | 1312 |  |
+| function | `_fmt_optional_amount `(private)`` | 1316 |  |
+| function | `_supplier_row `(private)`` | 1319 |  |
+| function | `_legacy_fee_leaf_note `(private)`` | 1345 |  |
+| function | `_text `(private)`` | 1348 |  |
+| function | `_display_text `(private)`` | 1351 |  |
+| function | `_int `(private)`` | 1354 |  |
+| function | `_to_float `(private)`` | 1360 |  |
+| function | `build_subject_supplier_rows` | 1367 | Group the exact subject details, including manual and ledger costs. |
 
 ### `costflow/services/project_facts.py`
 

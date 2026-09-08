@@ -728,10 +728,14 @@ def _build_cost_code_rows(scope: Mapping[str, Any]) -> list[dict[str, Any]]:
                 source_row_id,
             )
         )
+        authority_code = str(flow["scope_cost_code"])
+        if authority_code == "(unrecognized)":
+            authority_code = UNCATEGORIZED_COST_CODE_BUCKET_ID
         rows.append(
             {
                 "_sort_key": f"{index:08d}:{stable}",
                 "row_key": f"detail:{parent['scope_cost_code']}:{stable}",
+                "authority_row_key": f"detail:{authority_code}:{stable}",
                 "section": (
                     "unmatched_scope"
                     if parent["scope_cost_code"] == UNCATEGORIZED_COST_CODE_BUCKET_ID

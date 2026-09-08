@@ -146,3 +146,34 @@ def test_missing_server_edit_authority_fails_instead_of_inventing_mutations(qapp
     _, bundle = _fixture()
     with pytest.raises(ReadModelUnavailable, match="edit authority"):
         materialize_project_view(bundle, "cost_code", **_args(bundle))
+
+
+def test_display_code_alias_preserves_the_published_leaf_edit_authority(qapp):
+    from business_api.project_facts_publication import _authority
+
+    scope, bundle = _fixture()
+    flow = scope["flows"][0]
+    canonical = flow["scope_cost_code"]
+    alias = canonical + " Material"
+    flow["scope_cost_code"] = alias
+    flow["recognized_cost_code"] = alias
+    native = {**bundle["presentation_context"]["native"], "project_id": "project-1",
+              "project_ids": ["project-1"], "projection_revision": "9"}
+    authority = _authority(scope, native=native, masters=[], candidates={})
+    bundle = pack_project_facts(scope, org_id="local", project_id="project-1", revision=9,
+                                component_revisions=bundle["component_revisions"],
+                                authority=authority, presentation_context={"native": native})
+    stable = ":".join(str(flow[key]) for key in ("source_key", "record_key", "row_id"))
+    source_key = f"detail:{alias}:{stable}"
+    display_key = f"detail:{canonical}:{stable}"
+    assert source_key in authority["cost_code"] and display_key not in authority["cost_code"]
+    actual = materialize_project_view(bundle, "cost_code", **_args(bundle))
+    row = next(item for item in actual["rows"] if item["row_key"] == display_key)
+    assert row["field_mutations"] == authority["cost_code"][source_key]["field_mutations"]
+    assert row["field_revisions"] == authority["cost_code"][source_key]["field_revisions"]
+    assert row["entity_id"] == authority["cost_code"][source_key]["entity_id"]
+    assert actual["state"] == "ready"
+    # No descriptor for a different source record or split may be borrowed.
+    bundle["authority"]["cost_code"].pop(source_key)
+    with pytest.raises(ReadModelUnavailable, match="edit authority"):
+        materialize_project_view(bundle, "cost_code", **_args(bundle))

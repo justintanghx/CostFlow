@@ -28,6 +28,10 @@ def _row_authority(payload, view_key, row):
     if view_key == "cost_code":
         kind = str(values.get("row_kind") or "")
         if kind == "detail":
+            # Display grouping can canonicalize a historical code plus label.
+            # Keep the server descriptor bound to the original verified leaf.
+            if row.get("authority_row_key"):
+                candidates.append(("cost_code", str(row["authority_row_key"])))
             candidates.append(("flow", str(values.get("row_id") or "")))
             required = True
         elif kind == "header":
