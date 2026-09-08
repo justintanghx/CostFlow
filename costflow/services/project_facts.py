@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import math
 from collections.abc import Mapping
 from copy import deepcopy
 from datetime import UTC, datetime
@@ -112,14 +113,49 @@ def pack_project_facts(scope, *, org_id, project_id, revision, component_revisio
 
 def unpack_project_facts(payload, *, expected_hash, expected_org_id, expected_project_id):
     """Verify externally bound facts, then reconstruct display inputs losslessly."""
+    _validate_project_identity(payload, expected_org_id, expected_project_id)
+    if not expected_hash or not hmac.compare_digest(str(expected_hash), project_facts_content_hash(payload)):
+        raise ReadModelUnavailable("project facts content hash does not match its manifest")
+    return _unpack_project_scope(payload, expected_project_id)
+
+
+def decode_project_facts(raw_json, *, expected_hash, expected_org_id, expected_project_id):
+    """Verify stored bytes and all fact constraints; legacy spelling hashes by value.
+
+    This function owns both the decoded object and its byte proof. Callers
+    cannot apply a trusted digest or a 'verified' flag to a different object.
+    expected_hash must be independently trusted canonical semantic authority
+    from the publication manifest, never a caller's hash of arbitrary bytes.
+    """
+    if not isinstance(raw_json, bytes):
+        raise TypeError("stored project facts require JSON bytes")
+    def finite_number(value):
+        parsed = float(value)
+        if not math.isfinite(parsed):
+            raise ValueError("stored project facts contain a nonfinite number")
+        return parsed
+
+    payload = json.loads(raw_json.decode("utf-8"), parse_float=finite_number, parse_constant=finite_number)
+    _validate_project_identity(payload, expected_org_id, expected_project_id)
+    # The UTF-8 canonical producer never emits surrogate escapes. A literal
+    # backslash may also match these bytes; safely use the legacy full check.
+    canonical = bool(expected_hash and b"\\ud" not in raw_json and b"\\uD" not in raw_json
+                     and hmac.compare_digest(str(expected_hash), hashlib.sha256(raw_json).hexdigest()))
+    if not canonical and (not expected_hash or not hmac.compare_digest(str(expected_hash), project_facts_content_hash(payload))):
+        raise ReadModelUnavailable("project facts content hash does not match its manifest")
+    return payload, _unpack_project_scope(payload, expected_project_id), canonical
+
+
+def _validate_project_identity(payload, expected_org_id, expected_project_id):
     if not isinstance(payload, Mapping) or payload.get("schema_version") != SCHEMA_VERSION:
         raise ReadModelUnavailable("project facts schema is unsupported")
     if payload.get("assembler_version") != ASSEMBLER_VERSION:
         raise ReadModelUnavailable("project facts assembler is unsupported")
     if payload.get("org_id") != str(expected_org_id) or payload.get("project_id") != str(expected_project_id):
         raise ReadModelUnavailable("project facts authorization scope changed")
-    if not expected_hash or not hmac.compare_digest(str(expected_hash), project_facts_content_hash(payload)):
-        raise ReadModelUnavailable("project facts content hash does not match its manifest")
+
+
+def _unpack_project_scope(payload, expected_project_id):
     scope = deepcopy(dict(payload.get("scope") or {}))
     sources = list(payload.get("source_records") or ())
     flows, row_ids = [], set()

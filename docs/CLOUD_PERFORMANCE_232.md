@@ -54,10 +54,39 @@ The representative workload subsequently reproduced the unresolved problem:
 projection rows including split parents), 1,778 suppliers, 833 contracts,
 278 cost codes and 97 current budget versions. Each synthetic budget has only
 one effective row; this matches version counts, not all production budget detail.
-On Python 3.13.15 / PostgreSQL 15.8 / JIT off, the first repaired candidate
+On Python 3.13.15 / PostgreSQL 15.8 / JIT off, the original shipping source
+`7bd2a483` required **389.437 seconds** for initial full publication and
+**215.222 seconds** for 19 financial plus 419 directory-only publications.
+Financial preparation took 1.901 seconds during the full publication. The
+separate source fingerprint phase took 14.429 seconds. Complete publication
+and independent-reader checks passed, including all 419 unchanged business
+hashes; the 60-second performance criterion failed. This local reproduction
+uses matching runtime versions and representative directory counts, not a
+production data copy or a measurement of WAN or GUI latency.
+
+The first repaired candidate
 `0e2ec822` still required **372.955 seconds** for full publication and
 **184.889 seconds** for 19 financial plus 419 directory-only publications.
 This is a performance failure, despite complete fact/hash correctness.
+
+The same workload at `f87ec3c9` subsequently measured **198.448 seconds** for
+initial full publication and **131.636 seconds** for the 19 financial plus
+419 directory-only batch. These are separate measurements: 131.636 seconds is
+not the full-publication time. Relative to the first repaired candidate above,
+the improvements were 46.8% and 28.8%, respectively; both remain performance
+failures. Against the original shipping baseline, the reductions are 49.0%
+and 38.8%. The source fingerprint phase
+was separately 3.049 seconds. All 419 unchanged business hashes matched and
+independent readers verified the published facts.
+
+The later full-publication profile recorded contract-scope SQL at 2.573 seconds,
+process-cost scope SQL at 18.738 seconds, snapshot INSERTs at 31.144 seconds,
+packing at 18.119 seconds, and encoding at 47.560 seconds. Financial preparation
+took 1.413 seconds. For the directory batch, candidate preparation was 39.271
+seconds, binding was 47.342 seconds, and snapshot INSERTs were 33.335 seconds;
+the preparation and binding totals include their respective hash/encoding work.
+These results justify continued work on repeated packet processing and storage,
+rather than claiming that the remaining delay is financial arithmetic.
 
 The full-publication profile attributed 73.332 seconds to 438 contract-scope
 queries, 41.575 seconds to process-cost scope queries, 37.971 seconds to snapshot
@@ -207,15 +236,56 @@ from 138–144 ms to 104–115 ms, and a scope with a leaf-parent relationship f
 56 ms to 21–23 ms. Small scopes regressed by less than 1 ms because their old
 indexed parent lookup was already cheap. The all-project path is unchanged.
 
+## Avoiding unchanged master imports
+
+A real secure file-import reproduction found that re-importing the same supplier
+workbook with a new idempotency key changed no business fields, source records,
+dropdown options, or financial values, but advanced both supplier row revisions,
+changed the shared candidate-directory hash, and ran three downstream jobs. All
+three published project heads advanced. Replaying the same logical confirmation
+was already idempotent; this defect concerns a new logical import of equal data.
+The historical production directory change lacks before/after master rows, so
+this reproduction does not establish the cause of that particular event.
+
+The current repair compares the actual final fields written by each project,
+supplier, or cost-code UPSERT, including its existing default/ownership and
+restore rules. Only changed input rows advance their master revisions. An import
+with no changed rows retains its namespace and global dependency revisions,
+records a successful independent audit/history entry, and queues no calculation.
+The desktop reports the unchanged files and avoids reloading the current page
+when every confirmed file is unchanged. A mixed batch still refreshes after a
+real change. A project-master change also limits its source/financial scope to
+the changed resolved project identities and genuine shared-record dependencies.
+
+The existing ordered handling of repeated supplier/code identities is retained;
+this is not a new deduplication policy. Two conflicting rows in the same file
+can still perform real intermediate changes. `rows_changed` counts changed
+input rows; `rows_imported` retains the existing processed-row count. Final
+confirmation also rechecks the three master import namespace revisions under
+the existing organization lock, so an intervening file import produces the
+existing conflict response instead of overwriting from an old preview.
+
+The importer, existing ownership/default/cancel behavior and Qt checks passed
+120 focused cases. Separate Python 3.13 / PostgreSQL 15.8 runs verified all
+three namespaces through real HTTP imports, durable jobs and two readers.
+In the small equal-supplier-file reproduction, jobs fell from three to zero,
+no project head advanced, and entry through independent readback fell from
+0.8746 to 0.1925 seconds. This is not a full-import latency projection. The
+retained product gate remains pending.
+
 ## Editing and connection state
 
 The grid already displays an accepted input synchronously. A stored edit and a
 verified calculated result are separate later terminals. The reproduced defect
-was that ordinary `runtime_snapshot_unavailable` / `runtime_transfer_pending`
-responses during publication were labeled as a failed connection. During SSE
+was that unavailable-result responses during publication were labeled as a
+failed connection. During SSE
 gap reconciliation they could also emit a false disconnect or escape the
 listener's verification-recovery handler.
 
+The server now returns `runtime_snapshot_pending` only when durable active or
+retryable work explains every missing or stale project generation. A malformed
+packet, uncovered dead/cancelled job, or missing head without recoverable work
+remains `runtime_snapshot_unavailable`; it is not described as normal computing.
 The client now keeps normal publication waiting separate from transport failure,
 preserves the verified surface as read-only while freshness is unconfirmed, and
 displays "Saved. Confirming the latest cloud results" after the generic mutation
@@ -224,13 +294,52 @@ The original revision, cursor, hash, and optimistic-concurrency guards remain.
 Same-revision snapshot reloads must finish pending page revalidation before
 editing resumes. A valid publication event bypasses the existing retry timer.
 
-Focused HTTP/SSE/Qt checks covered 64 distinct cases (63 in the main run, plus
-10 boundary checks of which nine overlapped). No polling interval was shortened.
+Focused PostgreSQL/read-model/API/runtime checks passed 195 cases; separate Qt
+checks exercised input, acknowledgment, pending-result and recovery states, and
+37 SSE checks covered repeated failure/pending transitions. These focused runs
+overlap and must not be summed as a distinct-test total. No polling interval was shortened.
 The existing transfer preparation poll can add up to approximately one second;
 that scheduling fact is not proof of the user's particular delay. The available
 desktop error log predates the reported edit, so earlier TLS/timeouts cannot be
 attributed to that episode. Live WAN and GUI latency remain to be measured on
 the installed candidate.
+
+A separate real recognized-cost-code mutation traversed the actual source import,
+split-row identity, mutation endpoint and four downstream jobs. With 438 project
+directory entries, 1,778 suppliers, 833 contracts, 278 codes, and one published
+project containing 251 source records, acknowledgment took 0.287 seconds,
+acknowledgment to publication took 2.803 seconds, and submission through two
+independent providers' correct readback took 3.770 seconds. The source rows and
+unrelated leaves were unchanged; the old/new cost-code allocations differed by
+exactly the edited amount. This is a representative-directory single-project edit,
+not a 30,000-row import, a full 438-project publication, or a WAN/GUI measurement.
+
+A separate real PostgreSQL/HTTP diagnosis established another cause of save
+waiting: while a global publisher was deliberately paused inside its actual
+encoding worker, PostgreSQL identified that publisher as the ordinary editor's
+lock blocker. The edit had neither acknowledged nor persisted. Releasing the
+publisher allowed its commit and the independent HTTP edit to complete; the
+new field value was then read back. This proves the current organization-lock
+coupling, not the duration or cause of the user's particular incident. Moving
+the exclusive gate after existing comparison/head/counter writes creates a
+lock-order cycle with normal editors or other publishers. That proposed change
+was rejected; this long global lock is still unresolved.
+
+## Further publication work
+
+The current project-only encoder emits canonical JSON, hashes the same bytes it
+compresses, and validates canonical stored bytes without serializing the same
+fact tree a second time. Legacy spellings retain semantic-hash verification and
+all identity/source/leaf validation. Real Linux packet measurements reduced
+compact-plus-bind from 120.87 to 103.15 ms; legacy first-read processing is slower
+than the canonical path. One hundred focused cases and five PostgreSQL/HTTP/Qt
+cases passed, including bounded encoding, cancellation and independent readers.
+
+Batch publication also reads physical FLOW identities in one grouped query,
+retaining distinct source-record counting, inactive-dynamic records, deletion
+and empty-project behavior. Twenty-six grouped identity and publication checks
+passed. Neither these focused checks nor individual stage gains establish that
+the remaining whole-publication performance problem is solved.
 
 ## Verification record
 
@@ -251,8 +360,9 @@ that alignment.
 The initial 30,000-row fixture matches project and row counts, but has only three
 supplier directory entries, three cost codes, and no contracts. It therefore measures publication
 mechanics, not the full production directory payload. A later representative
-fixture must include split rows, 278 cost codes, and larger supplier/contract directories before
-claiming the production workload is covered.
+fixture includes split rows, 278 cost codes, and larger supplier/contract
+directories as reported above. It still does not reproduce every production
+budget detail, source text distribution, WAN condition, or competing user load.
 
 Four focused failures also reproduce in an independent archive of the untouched
 baseline commit. Two fixtures omitted the now-required authoritative

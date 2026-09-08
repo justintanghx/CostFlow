@@ -1405,6 +1405,35 @@ def test_project_master_recompute_scope_matches_source_records_by_name_only() ->
     assert source_params[-1] == ["560 madrone ave, sunnyvale, ca 94085"]
 
 
+def test_project_import_scopes_changed_ids_and_retains_same_record_siblings() -> None:
+    from business_api.file_imports import _project_master_import_job_scope
+
+    class Cursor:
+        def __init__(self):
+            self.calls = []
+
+        async def execute(self, statement, params=()):
+            self.calls.append((statement, params))
+
+        async def fetchall(self):
+            statement = self.calls[-1][0]
+            if "from cloud_project_master" in statement:
+                return [{"project_id": "changed", "project_name": "Changed project"},
+                        {"project_id": "unchanged", "project_name": "Unchanged project"}]
+            if "from source_transactions source" in statement:
+                return [{"source_key": "speed_lark", "record_key": "cross-project-source"}]
+            return [{"project_id": "changed"}, {"project_id": "same-record-sibling"}]
+
+    cursor = Cursor()
+    projects, scope = asyncio.run(_project_master_import_job_scope(cursor,
+        [{"project_name": "Changed project"}, {"project_name": "Unchanged project"}],
+        changed_project_ids=["changed"]))
+    assert projects == ["changed", "same-record-sibling"]
+    assert scope == {"source_records": [{"source_key": "speed_lark", "record_key": "cross-project-source"}]}
+    parameters = next(params for statement, params in cursor.calls if "from source_transactions source" in statement)
+    assert parameters == ("local", ["changed"], "local", ["changed project"])
+
+
 @pytest.mark.parametrize(
     ("value", "rows", "error"),
     [

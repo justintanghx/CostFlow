@@ -17,6 +17,86 @@ from business_api.runtime_snapshot_transfer import (
 from costflow.services.cloud_runtime import canonical_snapshot_content_hash
 
 
+def test_project_canonical_encoder_combines_exact_hash_and_gzip_without_changing_generic():
+    import hashlib
+
+    from business_api.runtime_snapshot_transfer import encode_project_facts, preencode_project_json
+    from costflow.services.project_facts import project_facts_content_hash
+
+    directory = [{"z": "中文😀\n\"\\", "a": [-0.0, 1e-7, 1e21, 2**80, None, True]}] * 300
+    payload = {"z": directory, "nested": {"preferences": {"owner": "business"}}, "a": {"z": 2, "a": 1},
+               "preferences": {"owner": "private"}}
+    business = {key: value for key, value in payload.items() if key != "preferences"}
+    expected = json.dumps(business, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
+    generic = encode_published_payload(payload)
+    shared = preencode_project_json([directory])
+    encoded, digest = encode_project_facts(payload, shared_subtrees=shared)
+    assert gzip.decompress(encoded) == expected
+    assert digest == hashlib.sha256(expected).hexdigest() == project_facts_content_hash(payload)
+    assert encode_project_facts(payload) == (encoded, digest)
+    assert encode_published_payload(payload) == generic
+    assert gzip.decompress(generic) != expected
+
+
+def test_project_canonical_cache_cannot_reuse_unproven_generic_parts():
+    from business_api.runtime_snapshot_transfer import encode_project_facts, preencode_shared_json
+
+    value = {"z": 2, "a": 1}
+    with pytest.raises(TypeError, match="canonical"):
+        encode_project_facts({"value": value}, shared_subtrees=preencode_shared_json([value]))
+
+
+@pytest.mark.parametrize("bad", [float("nan"), float("inf"), "\ud800", object()])
+def test_project_canonical_encoder_rejects_invalid_values(bad):
+    from business_api.runtime_snapshot_transfer import encode_project_facts
+
+    with pytest.raises((TypeError, ValueError, UnicodeEncodeError)):
+        encode_project_facts({"long": [0] * 500, "bad": bad})
+
+
+def test_project_canonical_encoder_keeps_byte_caps_and_string_key_boundary(monkeypatch):
+    from business_api import runtime_snapshot_transfer as transfer
+
+    writes = []
+    original = gzip.GzipFile.write
+    encode_json = transfer._canonical_json
+    encoded_parts = []
+
+    def measured(stream, value):
+        writes.append(len(value))
+        return original(stream, value)
+
+    def bounded_json(value):
+        part = encode_json(value)
+        encoded_parts.append(len(part))
+        assert len(part) <= min(transfer.CHUNK_BYTES, 64 * 1024)
+        return part
+
+    monkeypatch.setattr(gzip.GzipFile, "write", measured)
+    monkeypatch.setattr(transfer, "_canonical_json", bounded_json)
+    monkeypatch.setattr(transfer, "CHUNK_BYTES", 128)
+    directory = [{"z": "中文😀" * 40, "a": index} for index in range(300)]
+    shared = transfer.preencode_project_json([directory], max_bytes=1024)
+    assert sum(len(part) for _, parts in shared.values() for part in parts) <= 1024
+    transfer.encode_project_facts({"directory": directory}, shared_subtrees=shared)
+    assert max(writes) <= 128
+    assert encoded_parts
+    for mapping in ({2: "two", 10: "ten"}, {"a": 1, 2: "two"}):
+        with pytest.raises(TypeError, match="string"):
+            transfer.encode_project_facts({"value": mapping})
+    cycle = []
+    cycle.append(cycle)
+    with pytest.raises(ValueError, match="Circular"):
+        transfer.encode_project_facts({"value": cycle})
+    monkeypatch.setattr(transfer, "MAX_JSON_BYTES", 20)
+    with pytest.raises(ReadModelUnavailable, match="JSON"):
+        transfer.encode_project_facts({"directory": directory}, shared_subtrees=shared)
+    monkeypatch.setattr(transfer, "MAX_JSON_BYTES", 512 * 1024 * 1024)
+    monkeypatch.setattr(transfer, "MAX_ENCODED_BYTES", 10)
+    with pytest.raises(ReadModelUnavailable, match="transfer"):
+        transfer.encode_project_facts({"directory": directory}, shared_subtrees=shared)
+
+
 @pytest.mark.parametrize("encoding", ["gzip", "identity", "gzip;q=0", "br, gzip;q=0.8"])
 def test_published_transfer_keeps_exact_rows_hash_and_request_owner(encoding):
     original = {"rows": [{"values": {"supplier": "供应商 A", "amount": 12.35, "note": "\\\"\n"}}],

@@ -14,7 +14,11 @@ from business_api.project_facts_publication import (
     compact_prepared_facts,
     prepare_project_candidates,
 )
-from business_api.runtime_snapshot_transfer import encode_published_payload, preencode_shared_json
+from business_api.runtime_snapshot_transfer import (
+    encode_project_facts,
+    encode_published_payload,
+    preencode_project_json,
+)
 from costflow.services.project_facts import project_facts_content_hash
 from tests.test_project_fact_views import _fixture
 
@@ -51,7 +55,7 @@ def _published_candidate_input():
             "lines": []},
         "project_master_rows": projects,
         "directory": {"project_master_rows": projects, "candidate_sources": {}},
-        "shared_subtrees": preencode_shared_json([projects]),
+        "shared_subtrees": preencode_project_json([projects]),
         "directory_gzip": encode_published_payload({"project_master_rows": projects, "candidate_sources": {}}),
     }
     return facts, candidates, projects
@@ -72,6 +76,7 @@ def test_candidate_publication_reuses_row_authority_and_shared_project_directory
     monkeypatch.setattr(publication, "_authority", forbidden_authority)
     result = asyncio.run(prepare_project_candidates(cursor, org_id="local", project_id="project-1", candidate_inputs=candidates))
     assert isinstance(result, PreparedCandidateFacts)
+    assert result.canonical is False, "legacy gzip must use semantic verification and avoid raw-span hashing"
     assert compact_prepared_facts(result) is result
     assert result.facts_gzip == original_gzip
     assert result.directory_gzip is candidates["directory_gzip"]
@@ -121,15 +126,16 @@ def test_binding_reuses_unchanged_json_members_with_exact_hash_and_occ(monkeypat
     facts, candidates, projects = _published_candidate_input()
     original = deepcopy(facts)
     if candidate_only:
-        cursor = _CandidateCursor({"payload_gzip": encode_published_payload(facts),
+        cursor = _CandidateCursor({"payload_gzip": encode_project_facts(facts)[0],
             "content_hash": project_facts_content_hash(facts), "covered_jobs": ["prior-terminal"]}, projects)
         prepared = asyncio.run(prepare_project_candidates(cursor, org_id="local", project_id="project-1", candidate_inputs=candidates))
+        assert prepared.canonical is True
     else:
         prepared = compact_prepared_facts({"facts": facts, "flow_identity": {
             "scope_key": "project-1", "authorized_project_ids": ["project-1"],
             "flow_projection_revision": "9", "flow_count": 2}}, directory=candidates["directory"],
             shared_subtrees=candidates["shared_subtrees"])
-    encode = publication.encode_published_payload
+    encode = publication.encode_project_facts
 
     def checked_encode(payload, *, shared_subtrees=None):
         for key in ("source_records", "leaves", "profile", "supplier_masters", "payment_facts", "contract_links", "authority"):
@@ -141,7 +147,7 @@ def test_binding_reuses_unchanged_json_members_with_exact_hash_and_occ(monkeypat
         assert encoded == encode(payload), "span reuse must preserve exact final transfer bytes"
         return encoded
 
-    monkeypatch.setattr(publication, "encode_published_payload", checked_encode)
+    monkeypatch.setattr(publication, "encode_project_facts", checked_encode)
     updated, digest, _, encoded, _ = bind_project_facts(prepared, revision=10,
         directory=candidates["directory"], shared_subtrees=candidates["shared_subtrees"])
     assert updated["revision"] == "10"
@@ -204,10 +210,14 @@ def test_invalid_prepared_scalars_fail_before_cached_encoder(monkeypatch, invali
     if invalid == "overflow":
         text = text.replace('"bad": 1.0', '"bad": 1e999')
 
-    def forbidden_encoder(*args, **kwargs):
-        raise AssertionError("invalid decoded facts must fail their full hash before cached encoding")
+    original = publication.encode_project_facts
 
-    monkeypatch.setattr(publication, "encode_published_payload", forbidden_encoder)
+    def checked_encoder(payload, *, shared_subtrees=None):
+        # Noncanonical legacy bytes cannot lend unvalidated raw spans to SHA.
+        assert id(payload["profile"]) not in shared_subtrees
+        return original(payload, shared_subtrees=shared_subtrees)
+
+    monkeypatch.setattr(publication, "encode_project_facts", checked_encoder)
     with pytest.raises((ValueError, UnicodeEncodeError)):
         bind_project_facts(gzip.compress(text.encode()), revision=10)
 
@@ -225,3 +235,119 @@ def test_prepared_spans_share_total_capacity_and_release_fallback_subtrees():
     assert shared[id(directory)] is retained[id(directory)]
     assert retained.keys() == {id(directory)}, "a project must not mutate the transaction cache"
     assert json.loads(gzip.decompress(encode_published_payload(decoded, shared_subtrees=shared))) == original
+
+
+def test_canonical_project_publication_keeps_every_materialized_view_and_owned_input():
+    import hashlib
+
+    from business_api.project_facts_publication import CanonicalPreparedFacts
+    from costflow.services.project_fact_snapshot import materialize_project_view
+    from costflow.services.project_fact_views import build_project_view_native
+    from costflow.services.project_facts import VIEW_KEYS
+    from tests.test_project_facts_runtime import _bundle
+
+    facts = _bundle()
+    facts["payment_facts"] = {"schema_version": "project_payment_facts.v1", "project_ids": ["project-1"],
+        "events": [["project-1", "01-01-0010", "2026-09-08", 3.25],
+                   ["project-1", "01-01-0020", "2026-08-07", -1.5]], "context": {}}
+    facts["presentation_context"]["native"]["scope_status_summary"] = {
+        "flow_projection_revision": "9", "flow_count": len(facts["leaves"])}
+    prepared = {"facts": facts, "flow_identity": {"scope_key": "project-1", "authorized_project_ids": ["project-1"],
+        "flow_projection_revision": "9", "flow_count": len(facts["leaves"])}}
+    original = deepcopy(prepared)
+    packet = compact_prepared_facts(prepared)
+    assert isinstance(packet, CanonicalPreparedFacts)
+    updated, digest, manifest, encoded, _ = bind_project_facts(packet, revision=10)
+    raw = gzip.decompress(encoded)
+    decoded = json.loads(raw)
+    assert hashlib.sha256(raw).hexdigest() == project_facts_content_hash(decoded) == digest
+    assert prepared == original and updated == decoded
+    legacy = gzip.compress(json.dumps(original, ensure_ascii=True, indent=1).encode())
+    fallback = bind_project_facts(legacy, revision=10)
+    assert fallback[:3] == (updated, digest, manifest)
+    for view in VIEW_KEYS:
+        kwargs = {"expected_hash": digest, "expected_org_id": "local", "expected_project_id": "project-1"}
+        assert build_project_view_native(decoded, view, **kwargs) == build_project_view_native(fallback[0], view, **kwargs)
+        if view != "cost_summary":  # Its editable directory has a separate runtime authority contract.
+            assert materialize_project_view(decoded, view, **kwargs) == materialize_project_view(fallback[0], view, **kwargs)
+
+
+def test_canonical_encoder_cancellation_drains_before_publication_returns(monkeypatch):
+    import threading
+
+    import business_api.project_facts_publication as publication
+    from business_api.project_analysis_outputs import _build_with_transaction_reader
+
+    facts, _, _ = _published_candidate_input()
+    prepared = compact_prepared_facts({"facts": facts, "flow_identity": {
+        "scope_key": "project-1", "authorized_project_ids": ["project-1"],
+        "flow_projection_revision": "9", "flow_count": 2}})
+    entered, release, completed = threading.Event(), threading.Event(), threading.Event()
+    original = publication.encode_project_facts
+
+    def controlled(*args, **kwargs):
+        entered.set()
+        assert release.wait(10)
+        result = original(*args, **kwargs)
+        completed.set()
+        return result
+
+    monkeypatch.setattr(publication, "encode_project_facts", controlled)
+
+    async def scenario():
+        task = asyncio.create_task(_build_with_transaction_reader(None,
+            lambda _fetchall: bind_project_facts(prepared, revision=10)))
+        try:
+            for _ in range(1000):
+                if entered.is_set():
+                    break
+                await asyncio.sleep(.001)
+            assert entered.is_set()
+            task.cancel()
+            await asyncio.sleep(0)
+            task.cancel()
+            await asyncio.sleep(0)
+            assert not task.done() and not completed.is_set()
+        finally:
+            release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(task, 10)
+        assert completed.is_set()
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("change", [
+    {"scope_key": "project-2"}, {"authorized_project_ids": ["project-1", "project-2"]},
+    {"authorized_project_ids": ["project-1", "project-1"]}, {"flow_count": -1},
+    {"flow_count": True}, {"flow_count": 1.5}, {"flow_projection_revision": "0"},
+    {"flow_projection_revision": "01"}, {"flow_projection_revision": "1.0"},
+    {"flow_projection_revision": True},
+])
+def test_prepared_flow_identity_rejects_invalid_scope_and_values_before_reading(change):
+    from business_api.project_facts_publication import prepare_project_facts
+    from costflow.services.project_facts import ReadModelUnavailable
+
+    identity = {"scope_key": "project-1", "authorized_project_ids": ["project-1"],
+                "flow_projection_revision": "3", "flow_count": 1, **change}
+    with pytest.raises(ReadModelUnavailable, match="prepared flow identity"):
+        asyncio.run(prepare_project_facts(None, org_id="local", project_id="project-1", financial_values={},
+            source_coverage={"complete": True}, flow_identity=identity))
+
+
+def test_canonical_spans_and_directory_share_one_eight_mib_budget():
+    from business_api.project_facts_publication import _decode_prepared_facts
+
+    directory, other = ["a" * (3 * 1024 * 1024)], ["b" * (3 * 1024 * 1024)]
+    shared = preencode_project_json([directory, other])
+    before = set(shared)
+    payload = {"leaves": ["z" * (3 * 1024 * 1024)], "profile": {"small": 1}}
+    encoded, _digest = encode_project_facts(payload)
+    decoded, retained = _decode_prepared_facts(encoded, shared_subtrees=shared, canonical=True)
+    assert decoded == payload
+    assert id(decoded["leaves"]) not in retained
+    assert id(decoded["profile"]) in retained
+    assert set(shared) == before
+    assert sum(len(part) for _, parts in retained.values() for part in parts) <= 8 * 1024 * 1024
+    assert max(len(part) for _, parts in retained.values() for part in parts) <= 64 * 1024
+    assert encode_project_facts(decoded, shared_subtrees=retained) == encode_project_facts(payload)

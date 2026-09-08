@@ -1648,8 +1648,12 @@ EXTENDED_STRINGS: dict[str, dict[str, str]] = {
         "en": "A cloud file import preview is already in progress.",
     },
     "import.batch.summary": {
-        "zh": "导入完成：选择 {selected} 项，确认 {confirmed} 项，取消 {cancelled} 项，失败 {failed} 项；导入 {rows} 行，跳过 {skipped} 行。",
-        "en": "Import complete: {selected} selected, {confirmed} confirmed, {cancelled} canceled, {failed} failed; {rows} rows imported and {skipped} skipped.",
+        "zh": "导入完成：选择 {selected} 项，确认 {confirmed} 项，取消 {cancelled} 项，失败 {failed} 项；处理 {rows} 行，跳过 {skipped} 行。",
+        "en": "Import complete: {selected} selected, {confirmed} confirmed, {cancelled} canceled, {failed} failed; {rows} rows processed and {skipped} skipped.",
+    },
+    "import.batch.unchanged": {
+        "zh": "其中 {count} 项导入成功，数据未变化，无需重复计算。",
+        "en": "{count} imports succeeded with unchanged data; no recalculation was needed for them.",
     },
     "import.type.contract_ledger": {"zh": "导入合同台账", "en": "Import Contract Ledger"},
     "import.type.project_area": {"zh": "导入项目面积", "en": "Import Project Area"},

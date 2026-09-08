@@ -3265,6 +3265,8 @@ class AnalysisMixin(FinancialLedgerMixin, SupplierRecodeMixin, IndependentViewsM
         failed = 0
         imported = 0
         skipped = 0
+        unchanged = 0
+        refresh_needed = False
         close_cancelled = False
         self._v2_business_import_batch_active = True
         try:
@@ -3285,6 +3287,10 @@ class AnalysisMixin(FinancialLedgerMixin, SupplierRecodeMixin, IndependentViewsM
                         response.get("rows_imported") or response.get("records_imported") or 0
                     )
                     skipped += int(response.get("rows_skipped") or 0)
+                    if response.get("business_changed") is False:
+                        unchanged += 1
+                    else:
+                        refresh_needed = True
                 elif status == "cancelled":
                     cancelled += 1
                 else:
@@ -3302,23 +3308,18 @@ class AnalysisMixin(FinancialLedgerMixin, SupplierRecodeMixin, IndependentViewsM
 
         if close_cancelled:
             return
-        if confirmed:
+        if refresh_needed:
             try:
                 self._v2_refresh_after_business_import(import_type)
             except Exception as exc:  # noqa: BLE001
                 print(f"cloud import refresh warning: {exc}")
-        QMessageBox.information(
-            self,
-            title,
-            t("import.batch.summary").format(
-                selected=len(paths),
-                confirmed=confirmed,
-                cancelled=cancelled,
-                failed=failed,
-                rows=imported,
-                skipped=skipped,
-            ),
+        summary = t("import.batch.summary").format(
+            selected=len(paths), confirmed=confirmed, cancelled=cancelled,
+            failed=failed, rows=imported, skipped=skipped,
         )
+        if unchanged:
+            summary += "\n" + t("import.batch.unchanged").format(count=unchanged)
+        QMessageBox.information(self, title, summary)
 
     def _v2_run_business_import_file_lifecycle(
         self,

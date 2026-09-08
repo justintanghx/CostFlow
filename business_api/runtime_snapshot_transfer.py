@@ -1,6 +1,7 @@
 """Publish JSON once and stream desktop envelopes without expanding row objects."""
 
 import gzip
+import hashlib
 import io
 import json
 import zlib
@@ -13,6 +14,10 @@ PAYLOAD_GZIP_KEY = "_published_payload_gzip"
 CHUNK_BYTES = 256 * 1024
 MAX_ENCODED_BYTES = 64 * 1024 * 1024
 MAX_JSON_BYTES = 512 * 1024 * 1024
+
+
+class CanonicalJsonSubtrees(dict):
+    """Transaction-owned pieces produced with the project's canonical encoder."""
 
 
 def _flat_small_json_subtree(value, limit):
@@ -45,7 +50,7 @@ def _flat_small_json_subtree(value, limit):
     return size <= limit
 
 
-def _small_json_subtree(value, shared_subtrees=None):
+def _small_json_subtree(value, shared_subtrees=None, *, canonical=False):
     """Bound each C encoder call without traversing a large container twice."""
     pending = [value]
     nodes, size = 256, 0
@@ -70,6 +75,8 @@ def _small_json_subtree(value, shared_subtrees=None):
                 # Python stack entry/type-dispatch pass per individual key.
                 key_bytes = 2 * length + 6 * sum(map(str.__len__, item))
             except TypeError:
+                if canonical:
+                    raise TypeError("canonical project JSON requires string object keys") from None
                 # JSON also accepts numeric/bool/null keys. Keep their original
                 # scalar accounting, including rejection of unsupported keys.
                 for key, child in item.items():
@@ -86,6 +93,8 @@ def _small_json_subtree(value, shared_subtrees=None):
                 return False
             size += 2 + 2 * len(item)
             for key, child in item.items():
+                if canonical and not isinstance(key, str):
+                    raise TypeError("canonical project JSON requires string object keys")
                 pending.extend((key, child))
         elif isinstance(item, (list, tuple)):
             if shared_subtrees and id(item) in shared_subtrees:
@@ -121,19 +130,20 @@ def _json_key(key):
     raise TypeError("JSON object keys must be str, int, float, bool or None")
 
 
-def _bounded_json_parts(value, active, shared_subtrees=None):
+def _bounded_json_parts(value, active, shared_subtrees=None, *, canonical=False):
+    encode_json = _canonical_json if canonical else _json
     if shared_subtrees:
         entry = shared_subtrees.get(id(value))
         if entry is not None and entry[0] is value:
             yield from entry[1]
             return
-    if _small_json_subtree(value, shared_subtrees):
-        yield _json(value)
+    if _small_json_subtree(value, shared_subtrees, canonical=canonical):
+        yield encode_json(value)
     elif isinstance(value, str):
         yield b'"'
         characters = max(1, min(CHUNK_BYTES, 64 * 1024) // 6)
         for start in range(0, len(value), characters):
-            yield _json(value[start:start + characters])[1:-1]
+            yield encode_json(value[start:start + characters])[1:-1]
         yield b'"'
     elif isinstance(value, (dict, list, tuple)):
         identity = id(value)
@@ -143,19 +153,26 @@ def _bounded_json_parts(value, active, shared_subtrees=None):
         try:
             mapping = isinstance(value, dict)
             yield b"{" if mapping else b"["
-            for index, item in enumerate(value.items() if mapping else value):
+            items = value.items() if mapping else value
+            if mapping and canonical:
+                # Project facts are JSON-frozen before publication. Sorting
+                # numeric keys after coercion would not match json.dumps.
+                if any(not isinstance(key, str) for key in value):
+                    raise TypeError("canonical project JSON requires string object keys")
+                items = sorted(items)
+            for index, item in enumerate(items):
                 if index:
                     yield b","
                 if mapping:
                     key, item = item
-                    yield from _bounded_json_parts(_json_key(key), active, shared_subtrees)
+                    yield from _bounded_json_parts(_json_key(key), active, shared_subtrees, canonical=canonical)
                     yield b":"
-                yield from _bounded_json_parts(item, active, shared_subtrees)
+                yield from _bounded_json_parts(item, active, shared_subtrees, canonical=canonical)
             yield b"}" if mapping else b"]"
         finally:
             active.remove(identity)
     else:
-        yield _json(value)
+        yield encode_json(value)
 
 
 def preencode_shared_json(values, *, max_bytes=8 * 1024 * 1024):
@@ -165,9 +182,18 @@ def preencode_shared_json(values, *, max_bytes=8 * 1024 * 1024):
     mutate these shared inputs while publishing. Identity reuse never crosses
     a transaction. Objects that exceed the optimization budget stay uncached.
     """
+    return _preencode_json(values, max_bytes=max_bytes, canonical=False)
+
+
+def preencode_project_json(values, *, max_bytes=8 * 1024 * 1024):
+    """Replace the project directory cache with canonical pieces, at the same cap."""
+    return _preencode_json(values, max_bytes=max_bytes, canonical=True)
+
+
+def _preencode_json(values, *, max_bytes, canonical):
     capacity = min(8 * 1024 * 1024, max(0, int(max_bytes)))
     chunk_bytes = min(CHUNK_BYTES, 64 * 1024)
-    shared, retained = {}, 0
+    shared, retained = CanonicalJsonSubtrees() if canonical else {}, 0
     for value in values:
         if retained >= capacity:
             break
@@ -175,7 +201,7 @@ def preencode_shared_json(values, *, max_bytes=8 * 1024 * 1024):
         if identity in shared:
             continue
         parts, pending, size = [], bytearray(), 0
-        for part in _bounded_json_parts(value, set()):
+        for part in _bounded_json_parts(value, set(), canonical=canonical):
             size += len(part)
             if retained + size > capacity:
                 break
@@ -193,15 +219,29 @@ def preencode_shared_json(values, *, max_bytes=8 * 1024 * 1024):
 
 def encode_published_payload(payload, *, shared_subtrees=None):
     """C-encode bounded subtrees without retaining another full JSON string."""
+    return _encode_payload(payload, shared_subtrees=shared_subtrees, canonical=False)[0]
+
+
+def encode_project_facts(payload, *, shared_subtrees=None):
+    """Hash and compress precisely the same bounded canonical UTF-8 pieces."""
+    if shared_subtrees is not None and not isinstance(shared_subtrees, CanonicalJsonSubtrees):
+        raise TypeError("project publication requires a canonical subtree cache")
+    return _encode_payload(payload, shared_subtrees=shared_subtrees, canonical=True)
+
+
+def _encode_payload(payload, *, shared_subtrees, canonical):
     target = io.BytesIO()
     pending = bytearray()
     total = 0
+    digest = hashlib.sha256() if canonical else None
     with gzip.GzipFile(fileobj=target, mode="wb", compresslevel=1, mtime=0) as stream:
         for data in _bounded_json_parts({key: value for key, value in payload.items() if key != "preferences"},
-                                        set(), shared_subtrees):
+                                        set(), shared_subtrees, canonical=canonical):
             total += len(data)
             if total > MAX_JSON_BYTES:
                 raise ReadModelUnavailable("project desktop JSON exceeds its bounded byte capacity")
+            if digest is not None:
+                digest.update(data)
             offset = 0
             while offset < len(data):
                 count = min(CHUNK_BYTES - len(pending), len(data) - offset)
@@ -215,11 +255,16 @@ def encode_published_payload(payload, *, shared_subtrees=None):
         stream.write(pending)
     if target.tell() > MAX_ENCODED_BYTES:
         raise ReadModelUnavailable("project desktop transfer exceeds its bounded byte capacity")
-    return target.getvalue()
+    return target.getvalue(), digest.hexdigest() if digest is not None else None
 
 
 def _json(value):
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode("utf-8")
+
+
+def _canonical_json(value):
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":"), allow_nan=False,
+                      sort_keys=True).encode("utf-8")
 
 
 def _envelope_parts(envelope, encoded, preferences):

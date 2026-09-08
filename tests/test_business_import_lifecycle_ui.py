@@ -14,11 +14,13 @@ class _Lifecycle:
         skipped: int = 0,
         failure: Exception | None = None,
         failure_stage: str = "",
+        business_changed: bool | None = None,
     ) -> None:
         self.rows = rows
         self.skipped = skipped
         self.failure = failure
         self.failure_stage = failure_stage
+        self.business_changed = business_changed
         self.calls: list[tuple[str, int]] = []
 
     def preview(self, *, progress=None):
@@ -38,11 +40,17 @@ class _Lifecycle:
         self.calls.append(("confirm", threading.get_ident()))
         if self.failure_stage == "confirm" and self.failure is not None:
             raise self.failure
-        return {
+        response = {
             "ok": True,
             "rows_imported": self.rows,
             "rows_skipped": self.skipped,
         }
+        if self.business_changed is not None:
+            response.update(business_changed=self.business_changed,
+                            receipt_status="applied" if self.business_changed else "audit_only",
+                            rows_changed=self.rows if self.business_changed else 0,
+                            queued_jobs=[{"job_id": "changed-job"}] if self.business_changed else [])
+        return response
 
     def cancel_preview(self):
         self.calls.append(("cancel", threading.get_ident()))
@@ -63,6 +71,49 @@ def test_business_import_lifecycle_ignores_stale_worker_terminal_signal(loaded_w
 
     assert window._v2_business_import_terminal is False
     assert window._v2_business_import_result[1].args == ("pending",)
+
+
+def test_unchanged_and_mixed_master_imports_finish_with_truthful_batch_state(
+    loaded_window, qapp, tmp_path, monkeypatch
+):
+    from PyQt6.QtWidgets import QFileDialog, QMessageBox
+
+    from costflow.services import business_api_source_imports as imports
+    from costflow.services import i18n
+
+    window = loaded_window
+    paths = [str(tmp_path / f"projects-{index}.xlsx") for index in range(2)]
+    for path in paths:
+        Path(path).write_bytes(b"synthetic workbook")
+    lifecycles = {}
+    messages, refreshes = [], []
+
+    class Adapter:
+        def __init__(self, *_args, **_kwargs):
+            pass
+
+        def begin_import(self, *, file_path, **_kwargs):
+            return lifecycles[file_path]
+
+    monkeypatch.setattr(imports, "BusinessApiFileImportAdapter", Adapter)
+    monkeypatch.setattr(QFileDialog, "getOpenFileNames", lambda *_args, **_kwargs: (paths, ""))
+    monkeypatch.setattr(QMessageBox, "question", lambda *_args, **_kwargs: QMessageBox.StandardButton.Yes)
+    monkeypatch.setattr(QMessageBox, "information", lambda _window, _title, text: messages.append(text))
+    monkeypatch.setattr(window, "_v2_guard_import", lambda *_args: True)
+    monkeypatch.setattr(window, "_v2_refresh_after_business_import", refreshes.append)
+    for changed in ((False, False), (False, True), (True, False)):
+        lifecycles.update({path: _Lifecycle(rows=2, business_changed=flag) for path, flag in zip(paths, changed, strict=True)})
+        refreshes.clear()
+        window._v2_upload_import_file_to_cloud(import_type="project_master", title="Import projects", allow_multiple=True)
+        qapp.processEvents()
+        assert refreshes == (["project_master"] if any(changed) else [])
+        assert window._v2_business_import_batch_active is False
+        assert window._v2_business_import_terminal is True
+        assert window._v2_business_import_worker is None
+        assert window._v2_business_import_loop is None
+        assert window._v2_business_import_progress_dialog is None
+        assert all([name for name, _thread in life.calls] == ["preview", "confirm"] for life in lifecycles.values())
+        assert i18n.t("import.batch.unchanged").format(count=changed.count(False)) in messages[-1]
 
 
 def test_close_cancelled_business_import_signals_stop_without_dialogs(

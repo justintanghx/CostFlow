@@ -20,12 +20,21 @@ def test_bulk_publication_reads_shared_directories_once(postgres_dsn, monkeypatc
 
     calls = []
     reader = PostgresReadModelProvider.contract_ledger
+    identity_queries = []
+    fetchall = PostgresReadModelProvider._fetchall
 
     def counted(self, **kwargs):
         calls.append(kwargs.get("project_ids"))
         return reader(self, **kwargs)
 
     monkeypatch.setattr(PostgresReadModelProvider, "contract_ledger", counted)
+
+    def counted_identities(self, sql, params):
+        if "count(distinct (leaf.source_key, leaf.record_key))" in sql:
+            identity_queries.append(sql)
+        return fetchall(self, sql, params)
+
+    monkeypatch.setattr(PostgresReadModelProvider, "_fetchall", counted_identities)
 
     async def scenario():
         repository = PostgresBusinessRepository(postgres_dsn)
@@ -43,15 +52,21 @@ def test_bulk_publication_reads_shared_directories_once(postgres_dsn, monkeypatc
                     await cur.execute("select count(*) as count from business_project_analysis_heads "
                                       "where project_id in ('project-1','bulk-empty')")
                     assert (await cur.fetchone())["count"] == 2
-                    await cur.execute("select project_id,payload from business_project_runtime_snapshots")
+                    await cur.execute("select project_id,revision,payload from business_project_runtime_snapshots")
+                    snapshots = await cur.fetchall()
                     choices = {row["project_id"]: {entry["id"] for entry in row["payload"]["presentation_context"]
-                               ["candidate_sources"]["contract_ledger"]["entries"]} for row in await cur.fetchall()}
+                               ["candidate_sources"]["contract_ledger"]["entries"]} for row in snapshots}
                     assert choices == {"project-1": {"bulk-a"}, "bulk-empty": {"bulk-b"}}
+                    for row in snapshots:
+                        identity = row["payload"]["presentation_context"]["native"]["scope_status_summary"]
+                        assert identity["flow_count"] == (2 if row["project_id"] == "project-1" else 0)
+                        assert identity["flow_projection_revision"] == str(row["revision"])
         finally:
             await repository._pool.close()
 
     _run_async(scenario())
     assert len(calls) == 1, "one publication must not repeat its shared contract directory read per project"
+    assert len(identity_queries) == 1, "one publication must count its physical workflows in one query"
 
 
 @pytest.mark.parametrize("postgres_dsn", ["production_occ"], indirect=True)

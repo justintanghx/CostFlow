@@ -49,6 +49,88 @@ def _args(bundle):
     return dict(expected_hash=project_facts_content_hash(bundle), expected_org_id="local", expected_project_id="project-1")
 
 
+@pytest.mark.parametrize("canonical", [False, True])
+def test_project_fact_byte_decode_keeps_full_validation_and_legacy_hash_fallback(monkeypatch, canonical):
+    import hashlib
+
+    import costflow.services.project_facts as module
+
+    _, bundle = _fixture()
+    bundle["profile"] = {"note": "中文\n", "ratio": 1.0}
+    kwargs = _args(bundle)
+    text = json.dumps(bundle, ensure_ascii=not canonical, sort_keys=canonical,
+                      separators=(",", ":") if canonical else None)
+    if not canonical:
+        text = text.replace('"ratio": 1.0', '"ratio": 1e0, "ratio": 1.000')
+    raw = text.encode()
+    expected = unpack_project_facts(bundle, **kwargs)
+    original = module.project_facts_content_hash
+    calls = []
+
+    def counted(payload):
+        calls.append(True)
+        return original(payload)
+
+    monkeypatch.setattr(module, "project_facts_content_hash", counted)
+    facts, scope, proven = module.decode_project_facts(raw, **kwargs)
+    assert facts == bundle and scope == expected and proven is canonical
+    assert len(calls) == (0 if canonical else 1)
+    assert (hashlib.sha256(raw).hexdigest() == kwargs["expected_hash"]) is canonical
+
+
+@pytest.mark.parametrize("corruption", ["schema", "assembler", "org", "project", "leaf_project", "leaf_index",
+                                        "leaf_duplicate", "source_field", "override_duplicate", "dict_duplicate"])
+def test_canonical_byte_hash_never_bypasses_project_fact_structure_or_authority(corruption):
+    import hashlib
+
+    from costflow.services.project_facts import decode_project_facts
+
+    _, bundle = _fixture()
+    if corruption in {"schema", "assembler", "org", "project"}:
+        key = {"schema": "schema_version", "assembler": "assembler_version", "org": "org_id", "project": "project_id"}[corruption]
+        bundle[key] = "foreign"
+    elif corruption == "leaf_project":
+        bundle["leaves"][0].update(project_id="foreign", recognized_project_id="foreign")
+    elif corruption == "leaf_index":
+        bundle["leaves"][0]["source_index"] = True
+    elif corruption == "leaf_duplicate":
+        bundle["leaves"].append(dict(bundle["leaves"][0]))
+    elif corruption == "source_field":
+        bundle["leaves"][0]["flow_amount"] = 999
+    elif corruption == "override_duplicate":
+        bundle["scope"]["cost_code_override_revisions"] = [{"cost_code": "01", "field_key": "x", "revision": 1}] * 2
+    else:
+        bundle["scope"]["cost_code_rows"].append(dict(bundle["scope"]["cost_code_rows"][0]))
+    raw = json.dumps(bundle, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
+    with pytest.raises(ReadModelUnavailable):
+        decode_project_facts(raw, expected_hash=hashlib.sha256(raw).hexdigest(),
+                             expected_org_id="local", expected_project_id="project-1")
+
+
+def test_project_fact_decode_rejects_changed_content_even_with_valid_json():
+    from costflow.services.project_facts import decode_project_facts
+
+    _, bundle = _fixture()
+    kwargs = _args(bundle)
+    bundle["leaves"][0]["split_amount"] = 919
+    with pytest.raises(ReadModelUnavailable, match="content hash"):
+        decode_project_facts(json.dumps(bundle).encode(), **kwargs)
+
+
+@pytest.mark.parametrize("spelling", ["NaN", "Infinity", "1e999", '"\\ud800"'])
+def test_project_fact_byte_proof_still_rejects_invalid_json_scalars(spelling):
+    import hashlib
+
+    from costflow.services.project_facts import decode_project_facts
+
+    _, bundle = _fixture()
+    bundle["profile"] = {"bad": "replace-this-token"}
+    raw = json.dumps(bundle, sort_keys=True, separators=(",", ":")).replace('"replace-this-token"', spelling).encode()
+    with pytest.raises((ValueError, UnicodeEncodeError)):
+        decode_project_facts(raw, expected_hash=hashlib.sha256(raw).hexdigest(),
+                             expected_org_id="local", expected_project_id="project-1")
+
+
 def test_project_fact_pack_preserves_leaf_fields_and_occ_without_duplicate_sources():
     scope, bundle = _fixture()
     unpacked = unpack_project_facts(bundle, **_args(bundle))

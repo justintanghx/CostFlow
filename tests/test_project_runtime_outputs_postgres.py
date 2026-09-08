@@ -114,8 +114,9 @@ def test_directory_change_reuses_many_project_facts_and_publishes_matching_clien
     encoded_shared_directories = []
     prepared_shared_directories = []
     project_directory_reads = []
-    encode = publication.encode_published_payload
-    preencode = publication.preencode_shared_json
+    encode = publication.encode_project_facts
+    encode_directory = publication.encode_published_payload
+    preencode = publication.preencode_project_json
     execute = AsyncCursor.execute
 
     def measured_encode(payload, **kwargs):
@@ -131,9 +132,12 @@ def test_directory_change_reuses_many_project_facts_and_publishes_matching_clien
             if "leaves" in payload:
                 for key in ("authority", "leaves", "source_records", "payment_facts"):
                     assert shared[id(facts[key])][0] is facts[key], "every final project must reuse its unchanged JSON members"
+        return encode(payload, **kwargs)
+
+    def measured_directory(payload, **kwargs):
         if "project_master_rows" in payload:
             encoded_shared_directories.append(1)
-        return encode(payload, **kwargs)
+        return encode_directory(payload, **kwargs)
 
     def measured_preencode(values, **kwargs):
         prepared_shared_directories.append(1)
@@ -186,8 +190,9 @@ def test_directory_change_reuses_many_project_facts_and_publishes_matching_clien
                     await rebuild_project_analysis(cur, {"job_id": uuid.uuid4().hex, "project_ids": []})
                     await cur.execute("select project_id,payload from business_project_runtime_snapshots")
                     before = {row["project_id"]: row["payload"] for row in await cur.fetchall()}
-            monkeypatch.setattr(publication, "encode_published_payload", measured_encode)
-            monkeypatch.setattr(publication, "preencode_shared_json", measured_preencode)
+            monkeypatch.setattr(publication, "encode_project_facts", measured_encode)
+            monkeypatch.setattr(publication, "encode_published_payload", measured_directory)
+            monkeypatch.setattr(publication, "preencode_project_json", measured_preencode)
             monkeypatch.setattr(AsyncCursor, "execute", measured_execute)
             await _commit(repository, UserContext(user_id="editor", role="super_admin"), "project_master", "project-1",
                           revision=1, payload={"field_key": "project_info_project_name", "new_value": "Changed project"})

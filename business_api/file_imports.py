@@ -585,6 +585,9 @@ async def apply_business_file_import(
     from .postgres_pool import AsyncPostgresPool
 
     entity_key = f"file_import:{parsed.import_type}"
+    changed_master_rows: list[str] | None = (
+        [] if parsed.import_type in {"project_master", "vendor_master", "cost_code_dict"} else None
+    )
     audit_id = uuid.uuid4().hex
     pool = getattr(repository, "_pool", None)
     if pool is None:
@@ -593,9 +596,14 @@ async def apply_business_file_import(
     conn = await pool.acquire()
     async with conn:
         async with conn.cursor() as cur:
-            from .dependency_scopes import lock_global_scope
+            from .dependency_scopes import lock_global_scope, lock_source_import_inputs
 
-            await lock_global_scope(cur, org_id=user.org_id)
+            if changed_master_rows is None:
+                await lock_global_scope(cur, org_id=user.org_id)
+            else:
+                # Serialize comparison with all business writers without making
+                # an equal import invalidate otherwise-current publications.
+                await lock_source_import_inputs(cur, org_id=user.org_id)
             await cur.execute(
                 """
                 insert into business_revisions(entity_key, revision)
@@ -613,33 +621,55 @@ async def apply_business_file_import(
                 (entity_key,),
             )
             row = await cur.fetchone()
-            revision = int(row["revision"]) + 1 if row else 1
+            current_revision = int(row["revision"]) if row else 0
+            if changed_master_rows is not None and current_revision != base_revision:
+                from .secure_file_imports import ImportConflictError
+
+                raise ImportConflictError(
+                    f"base_revision {base_revision} is stale; current revision is {current_revision}"
+                )
             if parsed.import_type in {"cost_code_dict", "project_master"}:
                 from .cost_code_projection_jobs import lock_cost_code_dictionary
 
                 await lock_cost_code_dictionary(cur)
             project_ids: list[str] = []
             request_scope: dict[str, Any] = {}
-            rows_imported = await _apply_rows(cur, parsed, user=user)
-            if parsed.import_type == "project_master":
+            rows_imported = await _apply_rows(cur, parsed, user=user, changed_master_rows=changed_master_rows)
+            business_changed = changed_master_rows is None or bool(changed_master_rows)
+            if changed_master_rows is not None and business_changed:
+                await lock_global_scope(cur, org_id=user.org_id)
+            revision = current_revision + int(business_changed)
+            change_summary = (
+                {}
+                if changed_master_rows is None
+                else {
+                    "rows_changed": len(changed_master_rows),
+                    "business_changed": business_changed,
+                    "receipt_status": "applied" if business_changed else "audit_only",
+                }
+            )
+            if parsed.import_type == "project_master" and business_changed:
                 project_ids, request_scope = await _project_master_import_job_scope(
                     cur,
                     parsed.rows,
+                    changed_project_ids=changed_master_rows,
                 )
-            await cur.execute(
-                """
-                update business_revisions
-                set revision = %s, updated_at = now()
-                where entity_key = %s
-                """,
-                (revision, entity_key),
-            )
+            if business_changed:
+                await cur.execute(
+                    """
+                    update business_revisions
+                    set revision = %s, updated_at = now()
+                    where entity_key = %s
+                    """,
+                    (revision, entity_key),
+                )
             payload = {
                 "import_type": parsed.import_type,
                 "source_detail": parsed.source_detail,
                 "rows_imported": rows_imported,
                 "rows_skipped": parsed.rows_skipped,
                 "warnings": parsed.warnings,
+                **change_summary,
             }
             await cur.execute(
                 """
@@ -670,7 +700,7 @@ async def apply_business_file_import(
                     Jsonb(impact.model_dump()),
                 ),
             )
-            if parsed.import_type == "cost_code_dict":
+            if parsed.import_type == "cost_code_dict" and business_changed:
                 from .cost_code_projection_jobs import (
                     cost_code_dictionary_snapshot,
                     flow_projection_authority_snapshot,
@@ -680,17 +710,21 @@ async def apply_business_file_import(
                     "cost_code_dictionary": await cost_code_dictionary_snapshot(cur),
                     "flow_projection_authority": await flow_projection_authority_snapshot(cur),
                 }
-            queued_jobs = await _queue_jobs(
-                cur,
-                impact,
-                audit_id=audit_id,
-                operation_id=operation_id,
-                diagnostics_id=diagnostics_id,
-                source_detail=parsed.source_detail,
-                rows_imported=rows_imported,
-                rows_skipped=parsed.rows_skipped,
-                project_ids=project_ids,
-                request_scope=request_scope,
+            queued_jobs = (
+                await _queue_jobs(
+                    cur,
+                    impact,
+                    audit_id=audit_id,
+                    operation_id=operation_id,
+                    diagnostics_id=diagnostics_id,
+                    source_detail=parsed.source_detail,
+                    rows_imported=rows_imported,
+                    rows_skipped=parsed.rows_skipped,
+                    project_ids=project_ids,
+                    request_scope=request_scope,
+                )
+                if business_changed
+                else []
             )
     return {
         "ok": True,
@@ -705,6 +739,7 @@ async def apply_business_file_import(
         "impacted": impact.model_dump(),
         "queued_jobs": [job.model_dump() for job in queued_jobs],
         "warnings": parsed.warnings,
+        **change_summary,
     }
 
 
@@ -826,6 +861,8 @@ async def _queue_jobs(
 async def _project_master_import_job_scope(
     cur: Any,
     rows: list[dict[str, Any]],
+    *,
+    changed_project_ids: list[str] | None = None,
 ) -> tuple[list[str], dict[str, Any]]:
     """Freeze affected records after names have resolved to authoritative UIDs."""
 
@@ -856,6 +893,12 @@ async def _project_master_import_job_scope(
         by_name.setdefault(key, []).append(row)
     if any(len(matches) > 1 for matches in by_name.values()):
         raise ValueError("project_name_ambiguous")
+    if changed_project_ids is not None:
+        changed = set(changed_project_ids)
+        matched_rows = [row for row in matched_rows if _text(row.get("project_id")) in changed]
+        if {_text(row.get("project_id")) for row in matched_rows} != changed:
+            raise ValueError("project_import_changed_identity_missing")
+        names = {" ".join(_text(row.get("project_name")).casefold().split()) for row in matched_rows}
     project_ids = sorted(
         _text(row.get("project_id")) for row in matched_rows if _text(row.get("project_id"))
     )
@@ -920,13 +963,19 @@ async def _project_master_import_job_scope(
     }
 
 
-async def _apply_rows(cur: Any, parsed: ParsedImportFile, *, user: UserContext) -> int:
+async def _apply_rows(
+    cur: Any,
+    parsed: ParsedImportFile,
+    *,
+    user: UserContext,
+    changed_master_rows: list[str] | None = None,
+) -> int:
     if parsed.import_type == "project_master":
-        return await _apply_project_master(cur, parsed.rows)
+        return await _apply_project_master(cur, parsed.rows, changed_rows=changed_master_rows)
     if parsed.import_type == "vendor_master":
-        return await _apply_vendor_master(cur, parsed.rows)
+        return await _apply_vendor_master(cur, parsed.rows, changed_rows=changed_master_rows)
     if parsed.import_type == "cost_code_dict":
-        return await _apply_cost_code_dict(cur, parsed.rows)
+        return await _apply_cost_code_dict(cur, parsed.rows, changed_rows=changed_master_rows)
     if parsed.import_type == "project_area":
         return await _apply_project_area(cur, parsed.rows)
     if parsed.import_type == "off_process_cost":
@@ -985,7 +1034,9 @@ async def _resolve_vendor_id(cur: Any, value: Any) -> str:
     return str(row["vendor_id"] or "") if row else _normalized_id(raw)
 
 
-async def _apply_project_master(cur: Any, rows: list[dict[str, Any]]) -> int:
+async def _apply_project_master(
+    cur: Any, rows: list[dict[str, Any]], *, changed_rows: list[str] | None = None,
+) -> int:
     if any(not _text(row.get("project_name")) for row in rows):
         raise ValueError("project_name_required")
     normalized_names = [
@@ -1063,12 +1114,22 @@ async def _apply_project_master(cur: Any, rows: list[dict[str, Any]]) -> int:
                 revision = cloud_project_master.revision + 1,
                 is_deleted = 0,
                 deleted_at = null
+            where (cloud_project_master.project_number,cloud_project_master.project_name,
+                   cloud_project_master.raw_json,cloud_project_master.source,
+                   cloud_project_master.is_deleted,cloud_project_master.deleted_at)
+              is distinct from (excluded.project_number,excluded.project_name,
+                   excluded.raw_json,excluded.source,excluded.is_deleted,excluded.deleted_at)
             returning revision
             """,
             (ORG_ID, project_id, number, name, _json(raw), now, now),
         )
         revision_row = await cur.fetchone()
-        revision = int(revision_row["revision"]) if revision_row else 1
+        count += 1
+        if revision_row is None:
+            continue
+        if changed_rows is not None:
+            changed_rows.append(project_id)
+        revision = int(revision_row["revision"])
         await cur.execute(
             """
             insert into business_revisions(
@@ -1085,7 +1146,6 @@ async def _apply_project_master(cur: Any, rows: list[dict[str, Any]]) -> int:
             """,
             (f"project_master:{project_id}", revision, project_id),
         )
-        count += 1
         existing_by_name[name_key] = [
             {
                 "project_id": project_id,
@@ -1098,7 +1158,9 @@ async def _apply_project_master(cur: Any, rows: list[dict[str, Any]]) -> int:
     return count
 
 
-async def _apply_vendor_master(cur: Any, rows: list[dict[str, Any]]) -> int:
+async def _apply_vendor_master(
+    cur: Any, rows: list[dict[str, Any]], *, changed_rows: list[str] | None = None,
+) -> int:
     # Supplier numbers are identifiers, never display-name fallbacks.  Validate
     # the complete batch before the first write so a missing direct name cannot
     # partially import and later leak e.g. ``VEN-0681`` into recognition cells.
@@ -1142,6 +1204,18 @@ async def _apply_vendor_master(cur: Any, rows: list[dict[str, Any]]) -> int:
                 revision = cloud_vendor_master.revision + 1,
                 is_deleted = 0,
                 deleted_at = null
+            where (cloud_vendor_master.vendor_number,cloud_vendor_master.vendor_name,
+                   cloud_vendor_master.normalized_vendor_name,cloud_vendor_master.scope_of_work,
+                   cloud_vendor_master.scope_cost_codes,cloud_vendor_master.scope_codes_manual,
+                   cloud_vendor_master.is_supplemental,cloud_vendor_master.raw_json,
+                   cloud_vendor_master.source,cloud_vendor_master.is_deleted,cloud_vendor_master.deleted_at)
+              is distinct from (excluded.vendor_number,excluded.vendor_name,excluded.normalized_vendor_name,
+                   coalesce(nullif(excluded.scope_of_work,''),cloud_vendor_master.scope_of_work),
+                   case when excluded.scope_codes_manual then excluded.scope_cost_codes
+                     when cloud_vendor_master.scope_codes_manual or excluded.scope_of_work='' then cloud_vendor_master.scope_cost_codes
+                     else excluded.scope_cost_codes end,
+                   excluded.scope_codes_manual or cloud_vendor_master.scope_codes_manual,
+                   false,excluded.raw_json,excluded.source,excluded.is_deleted,excluded.deleted_at)
             returning revision
             """,
             (
@@ -1159,6 +1233,11 @@ async def _apply_vendor_master(cur: Any, rows: list[dict[str, Any]]) -> int:
             ),
         )
         revision_row = await cur.fetchone()
+        count += 1
+        if revision_row is None:
+            continue
+        if changed_rows is not None:
+            changed_rows.append(vendor_id)
         await cur.execute(
             """insert into business_revisions(entity_key,revision,entity_type,entity_id,revision_scope,updated_at)
             values(%s,%s,'vendor_master',%s,'row',now()) on conflict(entity_key) do update set
@@ -1166,11 +1245,12 @@ async def _apply_vendor_master(cur: Any, rows: list[dict[str, Any]]) -> int:
             revision_scope=excluded.revision_scope,updated_at=excluded.updated_at""",
             (f"vendor_master:{vendor_id}", int(revision_row["revision"]), vendor_id),
         )
-        count += 1
     return count
 
 
-async def _apply_cost_code_dict(cur: Any, rows: list[dict[str, Any]]) -> int:
+async def _apply_cost_code_dict(
+    cur: Any, rows: list[dict[str, Any]], *, changed_rows: list[str] | None = None,
+) -> int:
     count = 0
     now = _now()
     for row in rows:
@@ -1197,6 +1277,14 @@ async def _apply_cost_code_dict(cur: Any, rows: list[dict[str, Any]]) -> int:
                 is_deleted = 0,
                 deleted_at = null,
                 raw_json = excluded.raw_json
+            where (cloud_cost_code_dict.description,cloud_cost_code_dict.desc_zh,
+                   cloud_cost_code_dict.scope_en,cloud_cost_code_dict.scope_zh,cloud_cost_code_dict.level,
+                   cloud_cost_code_dict.sort_index,cloud_cost_code_dict.source,cloud_cost_code_dict.is_deleted,
+                   cloud_cost_code_dict.deleted_at,cloud_cost_code_dict.raw_json)
+              is distinct from (excluded.description,excluded.desc_zh,excluded.scope_en,excluded.scope_zh,
+                   excluded.level,excluded.sort_index,excluded.source,excluded.is_deleted,
+                   excluded.deleted_at,excluded.raw_json)
+            returning code
             """,
             (
                 ORG_ID,
@@ -1212,6 +1300,8 @@ async def _apply_cost_code_dict(cur: Any, rows: list[dict[str, Any]]) -> int:
                 _json(row),
             ),
         )
+        if await cur.fetchone() is not None and changed_rows is not None:
+            changed_rows.append(code)
         count += 1
     return count
 

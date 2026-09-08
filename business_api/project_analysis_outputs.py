@@ -161,6 +161,8 @@ async def rebuild_project_analysis(cur, job):
         return PostgresReadModelProvider("", org_id="local", query_runner=fetchall, query_runner_trust_jsonb=True)
     coverage = await _build_with_transaction_reader(cur, lambda fetchall:
         provider_for(fetchall).project_input_coverage(project_ids=tuple(active))) if active else None
+    flow_identities = await _build_with_transaction_reader(cur, lambda fetchall:
+        provider_for(fetchall).publication_flow_identities(project_ids=tuple(active))) if len(active) > 1 else None
     for project_id in active:
         financial_values = prepared_rollup.values_by_project.get(project_id)
         if financial_values is None:
@@ -173,7 +175,8 @@ async def rebuild_project_analysis(cur, job):
         await retain(project_id, await prepare_project_facts(cur, org_id="local", project_id=project_id,
                                                              financial_values=financial_values, source_coverage=coverage,
                                                              financial_changed=prepared_rollup.financial_changed,
-                                                             candidate_inputs=candidate_inputs))
+                                                             candidate_inputs=candidate_inputs,
+                                                             flow_identity=flow_identities[project_id] if flow_identities is not None else None))
     # Only a real shared-directory writer may advance other projects' dropdowns.
     # Copy their verified facts; never repeat their financial calculations.
     for project_id in candidate_projects:

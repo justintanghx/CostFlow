@@ -1701,6 +1701,65 @@ class PostgresReadModelProvider:
             "flow_count": flow_count,
         }
 
+    def publication_flow_identities(self, *, project_ids: tuple[str, ...]) -> dict[str, dict[str, Any]]:
+        """Read physical workflow identities once for a guarded publication.
+
+        The caller owns the transaction and its dependency scope. Missing heads
+        use the latest FLOW revision, as in the singleton preparation reader;
+        final publication replaces that temporary revision before exposure.
+        """
+        if self._query_runner is None:
+            raise ValueError("publication flow identities require a transaction-owned reader")
+        projects = tuple(sorted({_text(project) for project in project_ids if _text(project)}))
+        if not projects:
+            return {}
+        if "__org__" in projects:
+            raise ReadModelUnavailable("scope status flow identity is unavailable")
+        try:
+            rows = self._fetchall("""with latest as materialized (
+                select output_revision from business_flow_projection_outputs order by output_revision desc limit 1
+            ), counts as materialized (
+                select leaf.recognized_project_id as project_id,
+                       count(distinct (leaf.source_key, leaf.record_key))::bigint as flow_count
+                from business_flow_projection_leaf_rows leaf
+                join source_transactions source on source.source_key=leaf.source_key
+                  and source.record_key=leaf.record_key and coalesce(source.is_deleted,0)=0
+                where leaf.org_id=%s and leaf.is_leaf=true and leaf.recognized_project_id=any(%s::text[])
+                group by leaf.recognized_project_id
+            )
+            select selected.project_id,latest.output_revision,head.revision as project_revision,
+                   coalesce(counts.flow_count,0) as flow_count
+            from unnest(%s::text[]) selected(project_id) cross join latest
+            left join counts on counts.project_id=selected.project_id
+            left join business_project_analysis_heads head on head.org_id=%s and head.project_id=selected.project_id
+            order by selected.project_id""", (self._org_id, list(projects), list(projects), self._org_id))
+        except Exception as exc:
+            if _is_projection_schema_unavailable(exc):
+                raise ReadModelUnavailable("scope status flow projection is unavailable") from exc
+            raise
+        if len(rows) != len(projects) or {row.get("project_id") for row in rows} != set(projects):
+            raise ReadModelUnavailable("scope status flow identity is unavailable")
+        result = {}
+        for row in rows:
+            output_revision = _int(row.get("output_revision"))
+            raw_flow_count = row.get("flow_count")
+            if isinstance(raw_flow_count, bool) or raw_flow_count is None:
+                raise ReadModelUnavailable("scope status flow identity is unavailable")
+            try:
+                flow_count = int(raw_flow_count)
+            except (TypeError, ValueError) as exc:
+                raise ReadModelUnavailable("scope status flow identity is unavailable") from exc
+            if output_revision <= 0 or flow_count < 0 or str(raw_flow_count).strip() != str(flow_count):
+                raise ReadModelUnavailable("scope status flow identity is unavailable")
+            project = row["project_id"]
+            project_revision = _int(row.get("project_revision"))
+            result[project] = {
+                "scope_key": project, "authorized_project_ids": [project],
+                "flow_projection_revision": str(project_revision if project_revision > 0 else output_revision),
+                "flow_count": flow_count,
+            }
+        return {project: result[project] for project in projects}
+
     def _flow_scope_generation(self, project_ids, global_revision, generated_at, *, allow_unpublished=False):
         """Bind pages to their published projects, including projects now empty."""
         if not project_ids:

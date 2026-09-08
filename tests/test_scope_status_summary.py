@@ -185,3 +185,56 @@ def test_postgres_scope_status_fails_closed_on_missing_identity(row: dict) -> No
             scope_key="P-1",
             authorized_project_ids=("P-1",),
         )
+
+
+def test_publication_flow_identities_require_an_explicit_transaction_reader() -> None:
+    with pytest.raises(ValueError, match="transaction-owned"):
+        PostgresReadModelProvider("postgresql://offline").publication_flow_identities(project_ids=("P-1",))
+    calls = []
+    provider = PostgresReadModelProvider("", query_runner=lambda sql, params: calls.append((sql, params)))
+    assert provider.publication_flow_identities(project_ids=("", " ")) == {}
+    with pytest.raises(ReadModelUnavailable, match="identity is unavailable"):
+        provider.publication_flow_identities(project_ids=("__org__",))
+    assert calls == []
+
+
+@pytest.mark.parametrize("head_revision", [None, 0, -1, 7])
+def test_publication_flow_identities_match_singleton_revision_fallback(head_revision) -> None:
+    def runner(sql, params):
+        if "counts as materialized" in sql:
+            assert params == ("org-1", ["P-1"], ["P-1"], "org-1")
+            return [{"project_id": "P-1", "output_revision": 11, "project_revision": head_revision, "flow_count": 3}]
+        if "business_project_analysis_heads" in sql:
+            return ([] if head_revision is None else
+                    [{"project_id": "P-1", "revision": head_revision, "generated_at": "2026-09-08"}])
+        return [{"output_revision": 11, "flow_count": 3}]
+
+    provider = PostgresReadModelProvider("", org_id="org-1", query_runner=runner)
+    singleton = provider.scope_status_flow_identity(scope_key="P-1", authorized_project_ids=("P-1",))
+    assert provider.publication_flow_identities(project_ids=(" P-1 ", "P-1")) == {"P-1": singleton}
+
+
+@pytest.mark.parametrize("rows", [
+    [],
+    [{"project_id": "P-2", "output_revision": 11, "flow_count": 3}],
+    [{"project_id": "P-1", "output_revision": 0, "flow_count": 3}],
+    [{"project_id": "P-1", "output_revision": 11, "flow_count": True}],
+    [{"project_id": "P-1", "output_revision": 11, "flow_count": None}],
+    [{"project_id": "P-1", "output_revision": 11, "flow_count": -1}],
+    [{"project_id": "P-1", "output_revision": 11, "flow_count": 1.5}],
+    [{"project_id": "P-1", "output_revision": 11, "flow_count": "bad"}],
+])
+def test_publication_flow_identities_reject_incomplete_or_invalid_rows(rows) -> None:
+    provider = PostgresReadModelProvider("", query_runner=lambda _sql, _params: rows)
+    with pytest.raises(ReadModelUnavailable, match="identity is unavailable"):
+        provider.publication_flow_identities(project_ids=("P-1",))
+
+
+def test_publication_flow_identities_validate_membership_independently_of_database_collation() -> None:
+    first = {"project_id": "P-1", "output_revision": 11, "flow_count": 2}
+    second = {"project_id": "P-2", "output_revision": 11, "flow_count": 3}
+    provider = PostgresReadModelProvider("", query_runner=lambda _sql, _params: [second, first])
+    assert list(provider.publication_flow_identities(project_ids=("P-2", "P-1"))) == ["P-1", "P-2"]
+    provider = PostgresReadModelProvider("", query_runner=lambda _sql, _params: [first, first])
+    with pytest.raises(ReadModelUnavailable, match="identity is unavailable"):
+        provider.publication_flow_identities(project_ids=("P-1", "P-2"))
