@@ -1007,10 +1007,31 @@ def _load_cost_scope(
 
     project_scoped = len(project_ids) == 1
     canonical_parameters = (org_id, list(project_ids), org_id) if project_scoped else (org_id,)
+    parent_relation = "business_flow_projection_leaf_rows"
+    parent_candidates_cte = ""
+    if project_scoped:
+        # Every recursive edge keeps the original source/record identity. Read
+        # its nodes once; retain parents and leaves belonging to other projects.
+        parent_relation = "selected_parent_candidates"
+        parent_candidates_cte = """
+            selected_record_keys as materialized (
+              select distinct org_id,source_key,record_key
+              from canonical_flow_cost_facts_project_leaves
+            ), selected_parent_candidates as materialized (
+              select parent.org_id,parent.source_key,parent.record_key,
+                     parent.row_id,parent.parent_row_id
+              from business_flow_projection_leaf_rows parent
+              join selected_record_keys selected
+                on selected.org_id=parent.org_id
+               and selected.source_key=parent.source_key
+               and selected.record_key=parent.record_key
+            ),
+        """
     flow_rows = list(
         fetchall(
             f"""
             with recursive {canonical_flow_cost_facts_cte(project_scoped=project_scoped, materialized=project_scoped)},
+            {parent_candidates_cte}
             selected_scope_rows as (
               select scoped.org_id,scoped.source_key,scoped.record_key,
                      scoped.row_id,scoped.parent_row_id,
@@ -1026,7 +1047,7 @@ def _load_cost_scope(
                      parent.row_id,parent.parent_row_id,
                      selected.origin_row_id,selected.project_id,
                      selected.selected_split_amount
-              from business_flow_projection_leaf_rows parent
+              from {parent_relation} parent
               join selected_scope_rows selected
                 on selected.org_id=parent.org_id
                and selected.source_key=parent.source_key
@@ -1177,6 +1198,8 @@ def _load_cost_scope(
             "project rollup facts are incomplete for the analysis scope"
         )
 
+    # Keep nullable tombstones compatible while exposing column statistics;
+    # COALESCE here can misestimate both catalogs and choose a pairwise join.
     contract_rows = list(
         fetchall(
             """
@@ -1196,7 +1219,7 @@ def _load_cost_scope(
             from cloud_contract_ledger contract
             left join cloud_contract_ledger_lines line
               on line.org_id=contract.org_id and line.contract_id=contract.id
-             and coalesce(line.is_deleted,0)=0
+             and (line.is_deleted=0 or line.is_deleted is null)
             left join cloud_custom_cell_values vendor_override
               on vendor_override.org_id=contract.org_id
              and vendor_override.view_key='contract_ledger'
@@ -1215,7 +1238,7 @@ def _load_cost_scope(
               on project.org_id=contract.org_id
              and project.project_id=coalesce(nullif(line.project_id,''),contract.project_id)
              and coalesce(project.is_deleted,0)=0
-            where contract.org_id=%s and coalesce(contract.is_deleted,0)=0
+            where contract.org_id=%s and (contract.is_deleted=0 or contract.is_deleted is null)
               and coalesce(nullif(line.project_id,''),contract.project_id)=any(%s)
             order by contract.created_at,contract.id,line.created_at,line.id
             limit %s

@@ -73,6 +73,34 @@ def test_conflicting_source_text_is_rejected_instead_of_silently_deduplicated():
                            component_revisions=bundle["component_revisions"])
 
 
+def test_pack_freezes_database_values_and_keeps_nested_inputs_independent():
+    from datetime import UTC, datetime, timedelta, timezone
+    from decimal import Decimal
+
+    stamp = datetime(2026, 9, 8, 20, tzinfo=timezone(timedelta(hours=8)))
+    nested = {"amount": Decimal("1.2300"), "at": stamp, "notes": ["raw source"]}
+    financial = {"project_id": "project-1", "output_revision": 1,
+                 "values": {"nested": nested, "financial_by_cost_code": {"01": nested}}}
+    scope = {"project_ids": ("project-1",), "flows": [], "facts": {"01": nested},
+             "project_financial_rows": [financial], "cost_code_rows": [{"code": "01", "extra": nested}],
+             "project_master_rows": [{"project_id": "project-1", "raw_json": nested}]}
+    before = deepcopy(scope)
+    authority = {"cost_code": {"scope:01": {"field_mutations": {"incurred": {"expected_revision": "7"}}}}}
+    bundle = pack_project_facts(scope, org_id="local", project_id="project-1", revision=9,
+                               component_revisions={"project_rollup": 9}, authority=authority)
+    assert scope == before
+    frozen = {"amount": "1.2300", "at": stamp.astimezone(UTC).isoformat(), "notes": ["raw source"]}
+    assert bundle["scope"]["facts"]["01"] == frozen
+    assert bundle["scope"]["project_financial_rows"][0]["values"] == {"nested": frozen}
+    nested["notes"].append("later input edit")
+    authority["cost_code"]["scope:01"]["field_mutations"]["incurred"]["expected_revision"] = "8"
+    assert bundle["scope"]["facts"]["01"] == frozen
+    assert bundle["authority"]["cost_code"]["scope:01"]["field_mutations"]["incurred"]["expected_revision"] == "7"
+    bundle["scope"]["project_master_rows"][0]["raw_json"]["notes"].clear()
+    assert nested["notes"] == ["raw source", "later input edit"]
+    assert "financial_by_cost_code" in financial["values"]
+
+
 @pytest.mark.parametrize("changed", ["content", "project", "schema", "assembler", "reference"])
 def test_project_fact_identity_is_checked_before_render(changed):
     _, original = _fixture()

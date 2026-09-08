@@ -80,16 +80,18 @@ def pack_project_facts(scope, *, org_id, project_id, revision, component_revisio
         leaves.append({"source_index": source_indices[identity], **flow})
     financial_rows = []
     for raw in scope.get("project_financial_rows") or ():
-        row = deepcopy(dict(raw))
+        row = dict(raw)
         row["values"] = {key: value for key, value in dict(row.get("values") or {}).items()
                          if key != "financial_by_cost_code"}
         financial_rows.append(row)
-    compact_scope = {key: deepcopy(scope[key]) for key in _SCOPE_FIELDS if key in scope}
+    # The final JSON freeze below detaches the complete payload, including all
+    # nested scope values. Copy only the containers changed while assembling it.
+    compact_scope = {key: scope[key] for key in _SCOPE_FIELDS if key in scope}
     compact_scope.update(
-        cost_code_rows=deepcopy(list(scope.get("cost_code_rows") or ())),
+        cost_code_rows=list(scope.get("cost_code_rows") or ()),
         # Publisher supplies an authorized candidate directory. This function
         # does not broaden that permission boundary by querying any directory.
-        project_master_rows=deepcopy(list(scope.get("project_master_rows") or ())),
+        project_master_rows=list(scope.get("project_master_rows") or ()),
         project_financial_rows=financial_rows,
         cost_code_override_revisions=[{"cost_code": str(code), "field_key": str(field), "revision": int(value)}
                                       for (code, field), value in sorted(
