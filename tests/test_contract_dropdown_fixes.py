@@ -43,6 +43,18 @@ class SelectedFirstTest(unittest.TestCase):
 
 
 class FilterDropdownEditorTest(unittest.TestCase):
+    def test_contract_choice_with_pipe_keeps_its_whole_identity(self):
+        choice = GridChoice("Plumbing | Phase 2", "contract-1")
+        editor = FilterDropdownEditor([choice.label], choice.label)
+        self.addCleanup(editor.deleteLater)
+        editor._grid_choices = {choice.label: choice}
+        calls = []
+        model = SimpleNamespace(setData=lambda *args: calls.append(args))
+        delegate = GridDelegate(lambda _key, _row: [], None)
+        self.addCleanup(delegate.deleteLater)
+        delegate.setModelData(editor, model, None)
+        assert calls[0][1] == choice
+
     def test_search_focus_is_deferred_until_qt_installs_the_editor(self):
         with patch("costflow.views.grid.QTimer.singleShot") as defer_focus:
             ed = FilterDropdownEditor(["甲", "乙"], "甲")

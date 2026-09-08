@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the immutable 2.3.1 feed from a verified 2.3.0 public baseline."""
+"""Build the immutable 2.3.2 feed from a verified 2.3.1 public baseline."""
 
 from __future__ import annotations
 
@@ -11,8 +11,8 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-RELEASE_VERSION = "2.3.1"
-PREVIOUS_VERSION = "2.3.0"
+RELEASE_VERSION = "2.3.2"
+PREVIOUS_VERSION = "2.3.1"
 _HEX40 = re.compile(r"[0-9a-fA-F]{40}\Z")
 _HEX64 = re.compile(r"[0-9a-fA-F]{64}\Z")
 _SAFE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*\Z")

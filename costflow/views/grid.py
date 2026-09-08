@@ -1797,7 +1797,9 @@ class GridDelegate(QStyledItemDelegate):
         if isinstance(editor, (FilterDropdownEditor, MultiFilterDropdownEditor)):
             text = editor.currentText()
             choices = getattr(editor, "_grid_choices", {})
-            if choices and text:
+            if text in choices:
+                value = choices[text]
+            elif choices and text:
                 labels = [token.strip() for token in text.split("|") if token.strip()]
                 semantic_values = [
                     choices[label].semantic_value if label in choices else label for label in labels
