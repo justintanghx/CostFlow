@@ -393,7 +393,7 @@ async def prepare_project_candidates(cur, *, org_id, project_id, candidate_input
     return await _build_with_transaction_reader(cur, build)
 
 
-def bind_project_facts(prepared, *, revision, directory=None, shared_subtrees=None):
+def bind_project_facts(prepared, *, revision, directory=None, shared_subtrees=None, include_size=False):
     """Bind the committed financial counter; no source scans or business calculation."""
     from .runtime_snapshots import attach_financial_contract
 
@@ -436,9 +436,11 @@ def bind_project_facts(prepared, *, revision, directory=None, shared_subtrees=No
         scope_key=facts["project_id"], authorized_project_ids=(facts["project_id"],),
         flow_identity={**prepared["flow_identity"], "flow_projection_revision": str(revision)}, financial_contract=financial)
     facts["presentation_context"]["native"] = native
-    encoded, digest = encode_project_facts(facts, shared_subtrees=shared_subtrees)
+    encoded_result = encode_project_facts(facts, shared_subtrees=shared_subtrees, include_size=include_size)
+    encoded, digest = encoded_result[:2]
     manifest = {"projection_revision": str(revision), "generated_at": str(native["generated_at"]),
                 "schema_version": facts["schema_version"], "state": "ready", "missing_requirements": [],
                 "presentation_contract_version": PRESENTATION_CONTRACT_VERSION,
                 "total_count": len(facts["leaves"])}
-    return facts, digest, manifest, encoded, prepared.get("included_terminal_jobs")
+    result = facts, digest, manifest, encoded, prepared.get("included_terminal_jobs")
+    return (*result, encoded_result[2]) if include_size else result

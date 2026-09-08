@@ -324,7 +324,7 @@ async def _prepare_project_note_refresh(cur: Any, project_ids: tuple[str, ...]) 
 
 
 async def publish_prepared_project_rollup(cur: Any, job: dict[str, Any], prepared: PreparedProjectRollup,
-                                          *, input_proofs_by_project=None) -> ProjectRollupResult:
+                                          *, input_proofs_by_project=None, previous_values_by_project=None) -> ProjectRollupResult:
     """Merge the prepared scope into the latest complete snapshot atomically."""
     await validate_projection_scope(cur, job["_dependency_guard"])
     if prepared.replay is not None:
@@ -484,10 +484,20 @@ async def publish_prepared_project_rollup(cur: Any, job: dict[str, Any], prepare
 
     previous_values = {}
     if input_proofs_by_project is not None and prepared.values_by_project:
-        await cur.execute("select project_id,values from business_project_rollup_rows "
-                          "where org_id=%s and project_id=any(%s::text[])",
-                          (ORG_ID, list(prepared.values_by_project)))
-        previous_values = {str(row["project_id"]): _json_object(row["values"]) for row in await cur.fetchall()}
+        if previous_values_by_project is not None:
+            # The two-phase caller has compared these exact values under its
+            # fresh input guard, including a concurrent disjoint F advance.
+            previous_values = previous_values_by_project
+        else:
+            await cur.execute("select project_id,values from business_project_rollup_rows "
+                              "where org_id=%s and project_id=any(%s::text[])",
+                              (ORG_ID, list(prepared.values_by_project)))
+            previous_values = {str(row["project_id"]): _json_object(row["values"]) for row in await cur.fetchall()}
+    proof_values = ",%s::jsonb,%s" if input_proofs_by_project is not None else ""
+    insert_sql = f"""insert into business_project_rollup_snapshot_rows(
+        output_revision,org_id,project_id,values,created_at{proof_columns}
+      ) values(%s,%s,%s,%s::jsonb,now(){proof_values})"""
+    pending_rows = []
     for project_id, values in prepared.values_by_project.items():
         if prepared.financial_changed:
             previous = previous_values.get(project_id, {})
@@ -498,21 +508,19 @@ async def publish_prepared_project_rollup(cur: Any, job: dict[str, Any], prepare
                                   if same_values else output_revision)
             values = {**values, "financial_output_revision": financial_revision or output_revision}
         sealed = (input_proofs_by_project or {}).get(project_id)
-        proof_values = ",%s::jsonb,%s" if input_proofs_by_project is not None else ""
-        await cur.execute(
-            f"""
-            insert into business_project_rollup_snapshot_rows(
-              output_revision,org_id,project_id,values,created_at{proof_columns}
-            ) values(%s,%s,%s,%s::jsonb,now(){proof_values})
-            """,
-            (
-                output_revision,
-                ORG_ID,
-                project_id,
-                json.dumps(values, ensure_ascii=False, sort_keys=True, separators=(",", ":")),
-            ) + ((json.dumps(sealed["proof"], ensure_ascii=False, sort_keys=True, separators=(",", ":")), sealed["hash"])
-                 if sealed else ()),
-        )
+        parameters = (output_revision, ORG_ID, project_id,
+                      json.dumps(values, ensure_ascii=False, sort_keys=True, separators=(",", ":"))) + (
+                          (json.dumps(sealed["proof"], ensure_ascii=False, sort_keys=True,
+                                      separators=(",", ":")), sealed["hash"]) if sealed else ())
+        if input_proofs_by_project is None:
+            await cur.execute(insert_sql, parameters)
+        else:
+            pending_rows.append(parameters)
+            if len(pending_rows) == 100:
+                await cur.executemany(insert_sql, pending_rows)
+                pending_rows.clear()
+    if pending_rows:
+        await cur.executemany(insert_sql, pending_rows)
 
     await cur.execute(
         """

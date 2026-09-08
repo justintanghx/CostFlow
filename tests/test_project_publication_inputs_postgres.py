@@ -2,6 +2,7 @@
 
 import asyncio
 from copy import deepcopy
+from dataclasses import replace
 
 import pytest
 from psycopg import AsyncConnection
@@ -80,6 +81,40 @@ def test_batched_input_closure_matches_original_reader_and_retains_absence(postg
                 assert inputs._project_scope(graph, "local", "R").ramp
                 assert inputs._project_scope(graph, "local", "D").keys == ("comparison:D", "project:D")
             await connection.rollback()
+    _run_async(scenario())
+
+
+def test_retained_rr_closures_seal_the_actual_post_write_vector(postgres_dsn):
+    async def scenario():
+        async with await AsyncConnection.connect(postgres_dsn, row_factory=dict_row) as connection:
+            async with connection.cursor() as cur:
+                await _seed(cur)
+                await _seal_input_vectors(cur)
+                await connection.commit()
+                await cur.execute("set transaction isolation level repeatable read read only")
+                job = {"job_type": "recalculate_project_rollups", "project_ids": ["A"], "request_scope": {}}
+                snapshot = await inputs.capture_project_publication_snapshot(cur, job, write=True)
+                before = dict(snapshot.versions)
+                await connection.rollback()
+                guard = await inputs.lock_project_publication_snapshot(cur, job, snapshot)
+                projects = tuple(snapshot.project_scopes)
+                retained = await inputs.capture_project_input_proofs(cur, org_id="local", project_ids=projects,
+                                                                   guard=guard, snapshot=snapshot)
+                fresh = await inputs.capture_project_input_proofs(cur, org_id="local", project_ids=projects, guard=guard)
+                assert retained == fresh
+                actual = dict(guard.versions)
+                for project, result in retained.items():
+                    expected_keys = ("global", *snapshot.project_scopes[project].keys)
+                    assert result["proof"]["inputs"]["versions"] == {key: actual[key] for key in expected_keys}
+                    assert result["hash"] == canonical_content_hash(result["proof"])
+                assert actual["project:A"] == before["project:A"] + 1
+                assert actual["comparison:A"] == before["comparison:A"] + 1
+                assert actual["flow:ABSENT"] == before["flow:ABSENT"]
+                with pytest.raises(ReadModelUnavailable, match="do not match"):
+                    await inputs.capture_project_input_proofs(cur, org_id="local", project_ids=projects,
+                        guard=guard, snapshot=replace(snapshot, project_scopes={}))
+            await connection.rollback()
+
     _run_async(scenario())
 
 

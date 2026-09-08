@@ -2869,12 +2869,15 @@ class HttpxCloudRuntimeAdapter:
         return items
 
     def start_job(self, command: JobCommand) -> JobStatus:
+        scope = asdict(command.scope)
+        project_ids = scope.pop("project_ids")
         payload = self._request(
             "POST",
             "/jobs",
             json_body={
                 "job_type": command.job_type,
-                "scope": asdict(command.scope),
+                "scope": scope,
+                "project_ids": list(project_ids),
                 "payload": command.payload,
                 "idempotency_key": command.idempotency_key,
                 "client_job_id": command.client_job_id,

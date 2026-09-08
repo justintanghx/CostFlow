@@ -14,6 +14,11 @@ class DependencyCursor:
         sql = " ".join(str(sql).split()).lower()
         if sql == "select txid_current() as transaction_id":
             return [{"transaction_id": self.transaction_id}]
+        if sql.startswith("select txid_current() as transaction_id,not exists("):
+            keys, revisions, _org_id = params
+            return [{"transaction_id": self.transaction_id,
+                     "versions_match": all(self.dependency_versions.get(key, 0) == revision
+                                           for key, revision in zip(keys, revisions, strict=True))}]
         if sql.startswith("insert into business_dependency_revisions"):
             for key in params[1]:
                 self.dependency_versions[key] = self.dependency_versions.get(key, 0) + 1

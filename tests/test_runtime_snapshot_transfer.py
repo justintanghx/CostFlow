@@ -46,6 +46,27 @@ def test_project_canonical_cache_cannot_reuse_unproven_generic_parts():
         encode_project_facts({"value": value}, shared_subtrees=preencode_shared_json([value]))
 
 
+def test_project_encoder_reports_existing_exact_raw_size_without_a_second_pass(monkeypatch):
+    from business_api import runtime_snapshot_transfer as transfer
+
+    payload = {"long": "中文" * 10000, "preferences": {"private": "x" * 50000}}
+    expected = transfer.encode_project_facts(payload)
+    original = transfer._bounded_json_parts
+    passes = []
+
+    def observed(value, seen, *args, **kwargs):
+        if not seen:
+            passes.append(1)
+        yield from original(value, seen, *args, **kwargs)
+
+    monkeypatch.setattr(transfer, "_bounded_json_parts", observed)
+    encoded, digest, raw_bytes = transfer.encode_project_facts(payload, include_size=True)
+    assert (encoded, digest) == expected
+    assert raw_bytes == len(gzip.decompress(encoded))
+    assert raw_bytes > 10 * len(encoded)  # Capacity cannot use this compressed size.
+    assert passes == [1]
+
+
 @pytest.mark.parametrize("bad", [float("nan"), float("inf"), "\ud800", object()])
 def test_project_canonical_encoder_rejects_invalid_values(bad):
     from business_api.runtime_snapshot_transfer import encode_project_facts

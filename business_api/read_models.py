@@ -23,6 +23,12 @@ class ReadModelPending(ReadModelUnavailable):
     code = "runtime_snapshot_pending"
 
 
+class ProjectRuntimeRepairRequired(ReadModelUnavailable):
+    """A requested project's terminal materialization needs explicit repair."""
+
+    code = "runtime_project_repair_required"
+
+
 class ReadModelProvider(Protocol):
     def source_projection_coverage(self) -> dict[str, Any]:
         """Prove source snapshots reached every required derived projection."""

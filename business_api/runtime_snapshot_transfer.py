@@ -222,11 +222,12 @@ def encode_published_payload(payload, *, shared_subtrees=None):
     return _encode_payload(payload, shared_subtrees=shared_subtrees, canonical=False)[0]
 
 
-def encode_project_facts(payload, *, shared_subtrees=None):
+def encode_project_facts(payload, *, shared_subtrees=None, include_size=False):
     """Hash and compress precisely the same bounded canonical UTF-8 pieces."""
     if shared_subtrees is not None and not isinstance(shared_subtrees, CanonicalJsonSubtrees):
         raise TypeError("project publication requires a canonical subtree cache")
-    return _encode_payload(payload, shared_subtrees=shared_subtrees, canonical=True)
+    result = _encode_payload(payload, shared_subtrees=shared_subtrees, canonical=True)
+    return result if include_size else result[:2]
 
 
 def _encode_payload(payload, *, shared_subtrees, canonical):
@@ -255,7 +256,7 @@ def _encode_payload(payload, *, shared_subtrees, canonical):
         stream.write(pending)
     if target.tell() > MAX_ENCODED_BYTES:
         raise ReadModelUnavailable("project desktop transfer exceeds its bounded byte capacity")
-    return target.getvalue(), digest.hexdigest() if digest is not None else None
+    return target.getvalue(), digest.hexdigest() if digest is not None else None, total
 
 
 def _json(value):

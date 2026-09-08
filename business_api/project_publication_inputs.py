@@ -37,13 +37,25 @@ class ProjectPublicationInputSnapshot:
     financial_revision: int
     financial_baseline: dict
     write: bool
+    project_scopes: dict[str, DependencyScope]
+
+    def retained_inputs(self):
+        """Serialized-representation accounting; no copy of the financial tree."""
+        return {**vars(self), "scope": vars(self.scope),
+                "project_scopes": {project: vars(scope) for project, scope in self.project_scopes.items()}}
 
 
-async def _financial_baseline(cur, org_id, projects):
+async def _financial_baseline(cur, org_id, projects, *, snapshot=None):
+    if snapshot is not None and (snapshot.scope.org_id != org_id or snapshot.scope.project_ids != tuple(projects)):
+        raise ReadModelUnavailable("prepared financial baseline has a different project scope")
     await cur.execute("select output_revision from business_project_rollup_outputs "
                       "order by output_revision desc limit 1")
     latest = await cur.fetchone()
     revision = int(latest["output_revision"]) if latest else 0
+    if snapshot is not None and revision == snapshot.financial_revision:
+        # Rows of an already committed F are immutable. An unrelated F advance
+        # still takes the complete values/hash comparison below.
+        return revision, snapshot.financial_baseline
     await cur.execute("select project_id,values,input_hash from business_project_rollup_snapshot_rows "
                       "where org_id=%s and output_revision=%s and project_id=any(%s::text[]) order by project_id",
                       (org_id, revision, list(projects)))
@@ -51,16 +63,18 @@ async def _financial_baseline(cur, org_id, projects):
                       for row in await cur.fetchall()}
 
 
-async def _snapshot_scope(cur, job, *, org_id, selected, write, global_write):
+async def _snapshot_scope(cur, job, *, org_id, selected, write, global_write, captured_scopes=None):
     from .flow_leaf_projection import source_record_scope
 
     if not global_write:
         records = (source_record_scope(dict(job)) or ()) if write else ()
-        return await _requested_scope(cur, org_id, selected, records, write)
+        return await _requested_scope(cur, org_id, selected, records, write, captured_scopes=captured_scopes)
     await cur.execute("select project_id from cloud_project_master where org_id=%s "
                       "and coalesce(is_deleted,0)=0 order by project_id", (org_id,))
     projects = tuple(row["project_id"] for row in await cur.fetchall())
     scopes = _batch_scopes(await _scope_inputs(cur, org_id), org_id, projects, expand_projects=True)
+    if captured_scopes is not None:
+        captured_scopes.update(scopes)
     combined = _combined_scope(scopes.values(), org_id, comparison_write=True)
     # Global preparation also observes unassigned sources and missing matches.
     # Their exact record/number keys must participate in the before-write check.
@@ -90,14 +104,16 @@ async def capture_project_publication_snapshot(cur, job, *, write):
     if not write and len(selected) != 1:
         raise ReadModelUnavailable("project materialization requires one explicit project")
     global_write = write and (projection_global_write(job) or await _global_repair_required(cur, org_id))
-    scope = await _snapshot_scope(cur, job, org_id=org_id, selected=selected, write=write, global_write=global_write)
+    project_scopes = {}
+    scope = await _snapshot_scope(cur, job, org_id=org_id, selected=selected, write=write,
+                                  global_write=global_write, captured_scopes=project_scopes)
     keys = ("global", *scope.keys)
     await cur.execute("select scope_key,revision from business_dependency_revisions "
                       "where org_id=%s and scope_key=any(%s::text[])", (org_id, list(keys)))
     versions = _version_rows(await cur.fetchall(), set(keys))
     revision, baseline = await _financial_baseline(cur, org_id, scope.project_ids)
     return ProjectPublicationInputSnapshot(scope, tuple((key, versions[key]) for key in keys),
-                                            selected, revision, baseline, write)
+                                            selected, revision, baseline, write, project_scopes)
 
 
 async def lock_project_publication_snapshot(cur, job, snapshot):
@@ -118,7 +134,8 @@ async def lock_project_publication_snapshot(cur, job, snapshot):
                                    write=snapshot.write, global_write=snapshot.scope.global_write)
     if current != snapshot.scope:
         raise ProjectPublicationInputsChanged("project input scope changed after preparation")
-    _revision, baseline = await _financial_baseline(cur, snapshot.scope.org_id, snapshot.scope.project_ids)
+    _revision, baseline = await _financial_baseline(cur, snapshot.scope.org_id, snapshot.scope.project_ids,
+                                                   snapshot=snapshot)
     if baseline != snapshot.financial_baseline:
         raise ProjectPublicationInputsChanged("project financial baseline changed after preparation")
     # A disjoint project can advance the observed global F while the exact
@@ -253,13 +270,15 @@ def _batch_scopes(inputs, org_id, projects, *, expand_projects=False):
     return scopes
 
 
-async def _requested_scope(cur, org_id, selected, records, write):
+async def _requested_scope(cur, org_id, selected, records, write, *, captured_scopes=None):
     # Removed/unassigned source records may have no current project but still
     # own a number/Ramp domain referenced by a saved foreign ledger.
     record_scope = await _expand_scope(cur, org_id=org_id, projects=selected, records=records,
         expand_ledgers=True, expand_project_candidates=True) if records else None
     projects = tuple(sorted(set(selected) | (set(record_scope.project_ids) if record_scope else set())))
     scopes = _batch_scopes(await _scope_inputs(cur, org_id), org_id, projects, expand_projects=write)
+    if captured_scopes is not None:
+        captured_scopes.update(scopes)
     return _combined_scope((*scopes.values(), *((record_scope,) if record_scope else ())),
                            org_id, comparison_write=write)
 
@@ -307,7 +326,7 @@ def _scope_payload(scope):
             "flow_numbers": list(scope.flow_numbers), "ramp": scope.ramp}
 
 
-async def capture_project_input_proofs(cur, *, org_id, project_ids, guard):
+async def capture_project_input_proofs(cur, *, org_id, project_ids, guard, snapshot=None):
     """Seal all project input keys with one membership read and one version read."""
     from .repository import MutationRejected
 
@@ -317,13 +336,24 @@ async def capture_project_input_proofs(cur, *, org_id, project_ids, guard):
     await validate_projection_scope(cur, guard)
     if not selected:
         return {}
-    scopes = _batch_scopes(await _scope_inputs(cur, org_id), org_id, selected)
+    if snapshot is None:
+        scopes = _batch_scopes(await _scope_inputs(cur, org_id), org_id, selected)
+    else:
+        if (not isinstance(snapshot, ProjectPublicationInputSnapshot) or snapshot.scope != guard.scope
+                or not set(selected) <= snapshot.project_scopes.keys()):
+            raise ReadModelUnavailable("prepared project input scopes do not match the publication guard")
+        # The final lock acquisition compared all RR keys before incrementing,
+        # then re-derived this entire scope. Seal its actual post-write vector.
+        scopes = {project: snapshot.project_scopes[project] for project in selected}
     keys = {"global", *(key for scope in scopes.values() for key in scope.keys)}
-    if not guard.scope.global_write and not (keys - {"global"}) <= set(guard.scope.keys):
+    if (snapshot is not None or not guard.scope.global_write) and not (keys - {"global"}) <= set(guard.scope.keys):
         raise MutationRejected(409, "dependency_scope_expanded", "Publication input scope changed; retry the complete operation")
-    await cur.execute("select scope_key,revision from business_dependency_revisions "
-                      "where org_id=%s and scope_key=any(%s::text[])", (org_id, sorted(keys)))
-    versions = _version_rows(await cur.fetchall(), keys)
+    if snapshot is None:
+        await cur.execute("select scope_key,revision from business_dependency_revisions "
+                          "where org_id=%s and scope_key=any(%s::text[])", (org_id, sorted(keys)))
+        versions = _version_rows(await cur.fetchall(), keys)
+    else:
+        versions = dict(guard.versions)
     await validate_projection_scope(cur, guard)
     results = {}
     for project, scope in scopes.items():

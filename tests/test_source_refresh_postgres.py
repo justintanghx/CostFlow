@@ -419,13 +419,15 @@ def test_source_import_batches_vendor_writes_and_reaches_two_independent_fact_re
     from costflow.services.project_facts import project_facts_content_hash, unpack_project_facts
 
     count = 251
-    writes = {"vendor_resolution": [], "supplier_rollups": []}
-    checkpoints = {key: [] for key in writes}
+    writes = {"source_rows": [], "vendor_resolution": [], "supplier_rollups": []}
+    checkpoints = {key: [] for key in writes if key != "source_rows"}
     execute, executemany = AsyncCursor.execute, AsyncCursor.executemany
     checkpoint = vendor_supplier_jobs.checkpoint_job
 
     def kind(sql):
         text = " ".join(str(sql).lower().split())
+        if "insert into source_transactions(" in text:
+            return "source_rows"
         if "insert into business_vendor_resolution_rows(" in text:
             return "vendor_resolution"
         if "insert into business_supplier_rollup_rows(" in text:
@@ -506,12 +508,232 @@ def test_source_import_batches_vendor_writes_and_reaches_two_independent_fact_re
             await asyncio.to_thread(readback)
             for key, batches in writes.items():
                 total = sum(batches)
+                if key == "source_rows":
+                    assert total == count and batches == [100, 100, 51]
+                    continue
                 assert total >= count
                 assert checkpoints[key] == [(0, 1)] + [(current, total) for current in
                                                       [*range(100, total, 100), total]]
                 assert batches == [min(100, total - start) for start in range(0, total, 100)]
             print({"source_rows": count, "actual_job_types": 5, "independent_readers": 2,
                    "import_and_compute_seconds": round(elapsed, 3)})
+        finally:
+            await repository._pool.close()
+
+    _run_async(scenario())
+
+
+def test_source_import_batch_write_preserves_identity_replay_and_later_batch_rollback(postgres_dsn, monkeypatch):
+    from psycopg import AsyncCursor
+    from psycopg.errors import NotNullViolation
+
+    execute_many = AsyncCursor.executemany
+    batches, fail_second = [], False
+
+    async def observed_many(self, sql, params, **kwargs):
+        nonlocal fail_second
+        if "insert into source_transactions(" not in " ".join(str(sql).lower().split()):
+            return await execute_many(self, sql, params, **kwargs)
+        batch = list(params)
+        batches.append(len(batch))
+        if fail_second and len(batches) == 2:
+            # Storage fails only after the real first 100 UPSERTs succeeded in
+            # this transaction. Valid user input is unchanged by the test.
+            broken = list(batch[0])
+            broken[1] = None  # The stored source identity is NOT NULL.
+            batch[0] = tuple(broken)
+        return await execute_many(self, sql, batch, **kwargs)
+
+    monkeypatch.setattr(AsyncCursor, "executemany", observed_many)
+
+    async def scenario():
+        nonlocal fail_second
+        repository = PostgresBusinessRepository(postgres_dsn)
+        user = UserContext(user_id="source-batch-replay", role="super_admin")
+        tables = ("source_transactions", "business_revisions", "business_dependency_revisions",
+                  "business_mutations", "source_import_batches", "business_source_metadata",
+                  "cloud_source_import_versions", "business_source_snapshot_manifests",
+                  "business_compute_jobs", "business_change_events")
+
+        async def stored():
+            async with repository._pool.connection() as conn:
+                result = {}
+                for table in tables:
+                    row = await (await conn.execute(
+                        f"select coalesce(jsonb_agg(to_jsonb(t) order by to_jsonb(t)::text),'[]'::jsonb) as value from {table} t"
+                    )).fetchone()
+                    result[table] = row["value"]
+                return result
+
+        async def commit(body):
+            return await repository.import_source(body, user=user, impact=ImpactGraph().resolve("import", "source_rows"),
+                operation_id=body.client_import_id, diagnostics_id="source-batch-contract")
+
+        try:
+            rows = [{"record_key": f"speed_lark:request:batch-{index:03}", "request_no": f"20260910{index:04}",
+                     "amount": "1.50", "flow_split_amount": "1.50", "payee": "  Source Payee  ",
+                     "source_row": str(index), "source_sheet": "Raw Sheet", "imported_at": 11.5, "updated_at": 12.5,
+                     "raw_json": {"source_text": f"原始-{index}", "nested": [False, None, "1.50"]}}
+                    for index in range(251)]
+            # The last nonblank duplicate wins while the receipt counts both
+            # accepted input rows. Deduplication is before any batch boundary.
+            rows += [{**rows[0], "amount": "2.50", "flow_split_amount": "2.50"}, {"record_key": " "}]
+            body = SourceImportRequest(source_kind="source_rows", source_key="speed_lark", base_revision=0,
+                client_import_id=uuid.uuid4().hex, import_mode="snapshot", rows=rows)
+            first = await commit(body)
+            assert batches == [100, 100, 51]
+            assert first.rows_imported == 252 and first.revision == 1 and len(first.queued_jobs) == 5
+            baseline = await stored()
+            sources = sorted(baseline["source_transactions"], key=lambda row: row["record_key"])
+            assert len(sources) == 251
+            assert sources[0]["amount"] == sources[0]["flow_split_amount"] == "2.50"
+            for index, source in enumerate(sources):
+                assert source["source_key"] == "speed_lark" and source["source_row"] == index
+                assert source["payee"] == "Source Payee" and source["source_sheet"] == "Raw Sheet"
+                assert source["imported_at"] == 11.5 and source["updated_at"] == 12.5
+                assert source["raw_json"]["source_text"] == f"原始-{index}"
+                assert source["raw_json"]["nested"] == [False, None, "1.50"]
+            batches.clear()
+            assert await commit(body) == first
+            assert batches == [] and await stored() == baseline
+            update_rows = [{**row, "amount": "3.50", "flow_split_amount": "3.50"} for row in rows]
+            changed = SourceImportRequest(source_kind="source_rows", source_key="speed_lark", base_revision=1,
+                client_import_id=uuid.uuid4().hex, import_mode="snapshot", rows=update_rows)
+            fail_second = True
+            with pytest.raises(NotNullViolation):
+                await commit(changed)
+            assert batches == [100, 100]
+            assert await stored() == baseline, "A later batch error must roll back sources, revisions, audit, receipts and jobs"
+            fail_second = False
+            batches.clear()
+            retried = await commit(changed)
+            assert retried.revision == 2 and retried.rows_imported == 252 and len(retried.queued_jobs) == 5
+            assert batches == [100, 100, 51]
+            after = await stored()
+            current = sorted(after["source_transactions"], key=lambda row: row["record_key"])
+            assert [(row["source_key"], row["record_key"], row["source_record_id"]) for row in current] == [
+                (row["source_key"], row["record_key"], row["source_record_id"]) for row in sources]
+            assert all(row["amount"] == row["flow_split_amount"] == "3.50" for row in current)
+            assert [row["raw_json"] for row in current] == [row["raw_json"] for row in sources]
+        finally:
+            await repository._pool.close()
+
+    _run_async(scenario())
+
+
+def test_unchanged_supplier_refresh_repairs_matching_payees_across_sources_without_flow(postgres_dsn):
+    async def scenario():
+        repository = PostgresBusinessRepository(postgres_dsn)
+        user = UserContext(user_id="supplier-repair", role="super_admin")
+
+        async def read(sql, params=()):
+            async with repository._pool.connection() as conn:
+                return [dict(row) for row in await (await conn.execute(sql, params)).fetchall()]
+
+        async def commit(source_key, row, revision):
+            body = SourceImportRequest(source_kind="source_rows", source_key=source_key,
+                base_revision=revision, client_import_id=uuid.uuid4().hex, import_mode="incremental", rows=[row])
+            return await repository.import_source(body, user=user, impact=ImpactGraph().resolve("import", "source_rows"),
+                operation_id=body.client_import_id, diagnostics_id="supplier-repair")
+
+        try:
+            async with repository._pool.connection() as conn:
+                await conn.execute("update cloud_project_master set project_name='16970 Cypress Way' where project_id='project-1'")
+                await conn.execute("insert into cloud_cost_code_dict(org_id,code,description,level) values"
+                                   "('local','01-00-0000','General',1),('local','01-01-0000','Labor',2),('local','01-01-0010','Labor',3)")
+                await conn.execute("insert into business_contract_rollup_outputs(output_revision,job_id,job_type,row_count) "
+                                   "values(1,'repair-contracts','recalculate_contract_rollups',0)")
+            inputs = {}
+            for source_key in ("speed_lark", "payment_lark"):
+                row = {"record_key": f"{source_key}:request:repair", "request_no": "2026091101",
+                       "amount": "10", "flow_split_amount": "10", "payee": "Acme", "status": "Approved",
+                       "flow_type": "Speed Lark" if source_key == "speed_lark" else "Payment - Project Expense (Hard Cost)",
+                       "desc_project": "16970 Cypress Way", "desc_cost_code": "01-01-0010",
+                       "sw_project_addr": "16970 Cypress Way", "sw_cost_code": "01-01-0010"}
+                imported = await commit(source_key, row, 0)
+                finished = await repository.run_queued_compute_jobs(max_jobs=5)
+                assert finished.completed == 5 and not finished.failed, finished.model_dump()
+                inputs[source_key] = (row, imported.revision)
+            before_source = await read("select * from source_transactions order by source_key,record_key")
+            before_leaves = await read("select * from business_flow_projection_leaf_rows order by source_key,record_key,row_id")
+            before_flow = await read("select * from business_flow_projection_outputs order by output_revision")
+            async with repository._pool.connection() as conn:
+                await conn.execute("update cloud_vendor_master set is_deleted=1,revision=revision+1 where vendor_id='vendor-1'")
+            row, revision = inputs["payment_lark"]
+            repaired = await commit("payment_lark", row, revision)
+            assert not repaired.business_changed and repaired.revision == revision
+            assert [job.job_type for job in repaired.queued_jobs] == [
+                "rebuild_vendor_resolution", "recalculate_supplier_rollups", "recalculate_project_rollups"]
+            assert repaired.queued_jobs[0].request_scope == {"source_records": []}
+            assert all(not job.source_batch_id for job in repaired.queued_jobs)
+            invalidated = await read("select source_key,recognition_schema_version from business_vendor_resolution_rows order by source_key")
+            assert invalidated == [{"source_key": key, "recognition_schema_version": ""}
+                                   for key in ("payment_lark", "speed_lark")]
+            finished = await repository.run_queued_compute_jobs(max_jobs=3)
+            assert finished.completed == 3 and not finished.failed, finished.model_dump()
+            automatic = await read("select vendor_id from cloud_vendor_master where is_supplemental and is_deleted=0")
+            assert len(automatic) == 1
+            resolved = await read("select source_key,recognized_vendor_id from business_vendor_resolution_rows order by source_key")
+            assert resolved == [{"source_key": key, "recognized_vendor_id": automatic[0]["vendor_id"]}
+                                for key in ("payment_lark", "speed_lark")]
+            assert await read("select * from source_transactions order by source_key,record_key") == before_source
+            assert await read("select * from business_flow_projection_leaf_rows order by source_key,record_key,row_id") == before_leaves
+            assert await read("select * from business_flow_projection_outputs order by output_revision") == before_flow
+        finally:
+            await repository._pool.close()
+
+    _run_async(scenario())
+
+
+@pytest.mark.parametrize("invalid", ["stale", "missing", "extra", "empty-with-batch", "nonempty-without-batch", "failed-flow", "scoped-guard"])
+def test_vendor_repair_rejects_unconsumed_or_incomplete_flow_before_output_writes(postgres_dsn, monkeypatch, invalid):
+    from psycopg import AsyncCursor
+
+    from business_api.vendor_supplier_jobs import rebuild_vendor_resolution
+    from tests.test_project_analysis_outputs_postgres import _seed
+    from tests.test_projection_project_concurrency_postgres import _queue_job
+
+    async def scenario():
+        repository = PostgresBusinessRepository(postgres_dsn)
+        try:
+            await _seed(repository)
+            execute = AsyncCursor.execute
+            writes = []
+
+            async def observed(cur, query, *args, **kwargs):
+                sql = " ".join(str(query).lower().split())
+                if (sql.startswith(("insert into business_vendor_resolution", "update business_vendor_resolution",
+                                    "delete from business_vendor_resolution"))):
+                    writes.append(sql)
+                return await execute(cur, query, *args, **kwargs)
+
+            monkeypatch.setattr(AsyncCursor, "execute", observed)
+            job = {"job_id": uuid.uuid4().hex, "operation_id": uuid.uuid4().hex,
+                   "job_type": "rebuild_vendor_resolution", "project_ids": [], "request_scope": {"source_records": []}}
+            match = "current complete persisted flow coverage" if invalid in {"stale", "missing", "extra"} else "persisted flow projection"
+            if invalid == "scoped-guard":
+                match = "organization input guard"
+            with pytest.raises(RuntimeError, match=match):
+                async with repository._pool.connection() as conn:
+                    if invalid == "stale":
+                        # Only one sibling is stale: MAX/batch sampling cannot certify the record.
+                        await conn.execute("update business_flow_projection_leaf_rows set source_batch_id='unconsumed' "
+                                           "where row_id='published-1-0'")
+                    elif invalid == "missing":
+                        await conn.execute("delete from business_flow_projection_leaf_rows where record_key='published-1'")
+                    elif invalid == "extra":
+                        await conn.execute("update source_transactions set is_deleted=1 where record_key='published-1'")
+                    elif invalid == "empty-with-batch":
+                        job["source_batch_id"] = "a-real-import-requires-flow"
+                    elif invalid == "nonempty-without-batch":
+                        job["request_scope"]["source_records"] = [{"source_key": "ramp", "record_key": "published-1"}]
+                    elif invalid == "scoped-guard":
+                        job["project_ids"] = ["project-1"]
+                    else:
+                        await _queue_job(conn, job["operation_id"], [], status="dead", job_type="rebuild_split_rows")
+                    async with conn.cursor() as cur:
+                        await rebuild_vendor_resolution(cur, job)
+            assert writes == [], "A repair must reject incomplete FLOW before deleting or publishing any resolution"
         finally:
             await repository._pool.close()
 

@@ -36,6 +36,7 @@ class PreparedFinancialPublication:
     financial: object
     publication: dict
     candidate_inputs_hash: str
+    retained_bytes: int = 0
 
 
 @dataclass(frozen=True)
@@ -50,6 +51,14 @@ class PreparedProjectMaterialization:
     bound: tuple | None = None
     existing: dict | None = None
     superseded: bool = False
+    retained_bytes: int = 0
+
+
+def _serialized_preparation_bytes(value):
+    # Account retained serialized representations, including decoded facts;
+    # compressed size alone does not bound a highly compressible prepared tree.
+    return len(json.dumps(value, ensure_ascii=False, sort_keys=True,
+                          separators=(",", ":"), allow_nan=False).encode("utf-8"))
 
 
 async def prepare_deferred_publication(cur, job):
@@ -268,7 +277,11 @@ async def _prepare_financial_publication(cur, job, snapshot):
     effective = {**job, "project_ids": list(snapshot.scope.project_ids)}
     prepared = await prepare_project_rollup_inputs(cur, effective, full_scope=snapshot.scope.global_write)
     if prepared.replay is not None:
-        return PreparedFinancialPublication(snapshot, prepared, {}, "")
+        retained_bytes = await _build_with_transaction_reader(cur, lambda _fetchall:
+            _serialized_preparation_bytes(snapshot.retained_inputs()))
+        if retained_bytes > MAX_PREPARED_BYTES:
+            raise ReadModelUnavailable("financial preparation exceeds the bounded publication capacity")
+        return PreparedFinancialPublication(snapshot, prepared, {}, "", retained_bytes)
     projects = tuple(sorted(prepared.values_by_project))
     candidate_inputs_hash = await candidate_directory_hash(cur)
 
@@ -292,13 +305,13 @@ async def _prepare_financial_publication(cur, job, snapshot):
     publication = await _build_with_transaction_reader(cur, read_publication_inputs) if projects else {}
 
     def prepared_size(_fetchall):
-        return len(json.dumps({"values": prepared.values_by_project, "publication": publication,
-                               "versions": snapshot.versions, "baseline": snapshot.financial_baseline},
-                              ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8"))
+        return _serialized_preparation_bytes({"values": prepared.values_by_project, "publication": publication,
+                                              "snapshot": snapshot.retained_inputs()})
 
-    if await _build_with_transaction_reader(cur, prepared_size) > MAX_PREPARED_BYTES:
+    retained_bytes = await _build_with_transaction_reader(cur, prepared_size)
+    if retained_bytes > MAX_PREPARED_BYTES:
         raise ReadModelUnavailable("financial preparation exceeds the bounded publication capacity")
-    return PreparedFinancialPublication(snapshot, prepared, publication, candidate_inputs_hash)
+    return PreparedFinancialPublication(snapshot, prepared, publication, candidate_inputs_hash, retained_bytes)
 
 
 async def _publish_project_financial_inputs(cur, job, guard, plan):
@@ -335,15 +348,19 @@ async def _publish_project_financial_inputs(cur, job, guard, plan):
     for row in rows:
         comparisons[row["project_id"]].append({**row, **{
             key: str(row[key]) if row[key] is not None else None for key in ("ledger_amount", "flow_amount")}})
+    del rows
     publication = {project: {**plan.publication[project],
         "ledger_comparison_hash": comparison_content_hash(comparisons[project]),
         "ledger_comparison_input_hash": job.get("_ledger_comparison_input_hashes", {}).get(project, ""),
         "included_terminal_jobs": publication_terminal_coverage(terminal_jobs, project),
     } for project in projects}
-    proofs = await capture_project_input_proofs(cur, org_id="local", project_ids=projects, guard=guard)
+    proofs = await capture_project_input_proofs(cur, org_id="local", project_ids=projects, guard=guard,
+                                               snapshot=plan.snapshot)
     if set(proofs) != set(projects):
         raise ReadModelUnavailable("financial publication has incomplete project input proofs")
-    retained_bytes = 0
+    retained_bytes = plan.retained_bytes + _serialized_preparation_bytes(comparisons)
+    if retained_bytes > MAX_PREPARED_BYTES:
+        raise ReadModelUnavailable("financial input proofs exceed the bounded publication capacity")
     for project in projects:
         proof = {**proofs[project]["proof"], "publication": publication[project]}
         serialized = json.dumps(proof, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
@@ -352,7 +369,8 @@ async def _publish_project_financial_inputs(cur, job, guard, plan):
             raise ReadModelUnavailable("financial input proofs exceed the bounded publication capacity")
         proofs[project] = {"proof": proof, "hash": canonical_content_hash(proof)}
     await validate_projection_scope(cur, guard)
-    result = await publish_prepared_project_rollup(cur, job, prepared, input_proofs_by_project=proofs)
+    result = await publish_prepared_project_rollup(cur, job, prepared, input_proofs_by_project=proofs,
+        previous_values_by_project={project: entry["values"] for project, entry in plan.snapshot.financial_baseline.items()})
     await validate_projection_scope(cur, guard)
     return result
 
@@ -419,6 +437,11 @@ async def _prepare_project_materialization(cur, job, snapshot):
             or not isinstance(target, str) or len(target) != 64
             or not isinstance(input_hash, str) or len(input_hash) != 64):
         raise ReadModelUnavailable("project materialization request has no validated target")
+    snapshot_bytes = await _build_with_transaction_reader(cur, lambda _fetchall:
+        _serialized_preparation_bytes({"snapshot": snapshot.retained_inputs(), "org_id": org_id,
+                                      "project_id": project, "target_key": target, "input_hash": input_hash}))
+    if snapshot_bytes > MAX_PREPARED_BYTES:
+        raise ReadModelUnavailable("project preparation exceeds the bounded publication capacity")
     state = await _build_with_transaction_reader(cur, lambda fetchall:
         read_project_input_status(fetchall, org_id=org_id, project_id=project))
     revision = int(state.get("financial_revision") or request.get("financial_revision") or 0)
@@ -427,12 +450,14 @@ async def _prepare_project_materialization(cur, job, snapshot):
         input_hash=state["input_hash"], financial_output_revision=int(values.get("financial_output_revision") or 0))
         if state.get("state") == "ready" else None)
     if current_target != target or state.get("input_hash") != input_hash:
-        return PreparedProjectMaterialization(snapshot, org_id, project, revision, target, input_hash, superseded=True)
+        return PreparedProjectMaterialization(snapshot, org_id, project, revision, target, input_hash,
+                                               superseded=True, retained_bytes=snapshot_bytes)
     await checkpoint_job(job, stage="project_facts", current=1, total=3)
     existing = await _complete_project_fact_head(cur, org_id=org_id, project_id=project,
                                                 target_key=target, input_hash=input_hash)
     if existing is not None:
-        return PreparedProjectMaterialization(snapshot, org_id, project, existing["revision"], target, input_hash, existing=existing)
+        return PreparedProjectMaterialization(snapshot, org_id, project, existing["revision"], target, input_hash,
+                                               existing=existing, retained_bytes=snapshot_bytes)
     publication = state["input_proof"].get("publication")
     if (not isinstance(publication, dict)
             or not isinstance(publication.get("included_terminal_jobs"), list)
@@ -455,16 +480,19 @@ async def _prepare_project_materialization(cur, job, snapshot):
         raise ReadModelUnavailable("project ledger comparison differs from its sealed financial inputs")
     prepared["included_terminal_jobs"] = publication["included_terminal_jobs"]
     await checkpoint_job(job, stage="project_facts", current=2, total=3)
-    bound = await _build_with_transaction_reader(cur, lambda _fetchall:
+    sized_bound = await _build_with_transaction_reader(cur, lambda _fetchall:
         bind_project_facts(prepared, revision=revision, directory=candidates.get("directory"),
-                           shared_subtrees=candidates.get("shared_subtrees")))
+                           shared_subtrees=candidates.get("shared_subtrees"), include_size=True))
+    bound, raw_bytes = sized_bound[:-1], sized_bound[-1]
     # Match the existing prepared-packet capacity and retain only the one
     # already-bound packet after this function returns. Encoder JSON/gzip and
     # shared-fragment limits continue to apply independently.
-    if len(bound[3]) + len(json.dumps(snapshot.versions).encode("utf-8")) > MAX_PREPARED_BYTES:
+    retained_bytes = snapshot_bytes + raw_bytes + len(bound[3]) + _serialized_preparation_bytes({
+        "publication": publication, "manifest": bound[2], "covered_jobs": bound[4]})
+    if retained_bytes > MAX_PREPARED_BYTES:
         raise ReadModelUnavailable("project preparation exceeds the bounded publication capacity")
     return PreparedProjectMaterialization(snapshot, org_id, project, revision, target, input_hash,
-                                           publication=publication, bound=bound)
+                                           publication=publication, bound=bound, retained_bytes=retained_bytes)
 
 
 async def materialize_project_facts(cur, job):

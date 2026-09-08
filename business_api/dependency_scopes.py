@@ -122,11 +122,23 @@ async def acquire_scope(cur, scope, *, write=True, expected_versions=None):
 
 async def validate_projection_scope(cur, guard):
     # Locks fence all participating writers, while this check also catches an
-    # accidental nested write that changed the captured input scope.
-    await cur.execute("select txid_current() as transaction_id")
-    if (id(cur.connection) != guard.connection
-        or (await cur.fetchone())["transaction_id"] != guard.transaction_id
-        or await _versions(cur, guard.scope) != guard.versions):
+    # accidental nested write. Compare every exact key in PostgreSQL without
+    # transferring the full vector again at each publication boundary.
+    keys = ("global", *guard.scope.keys)
+    if (id(cur.connection) != guard.connection or type(guard.versions) is not tuple
+        or len(guard.versions) != len(keys)
+        or any(type(item) is not tuple or len(item) != 2 or item[0] != key
+               or type(item[1]) is not int or item[1] < 0
+               for key, item in zip(keys, guard.versions, strict=True))):
+        raise _rejected(409, "dependency_scope_changed", "Inputs changed; refresh and retry")
+    await cur.execute("""select txid_current() as transaction_id,not exists(
+        select 1 from unnest(%s::text[],%s::bigint[]) expected(scope_key,revision)
+        left join business_dependency_revisions actual
+          on actual.org_id=%s and actual.scope_key=expected.scope_key
+        where coalesce(actual.revision,0)<>expected.revision
+      ) as versions_match""", (list(keys), [item[1] for item in guard.versions], guard.scope.org_id))
+    current = await cur.fetchone()
+    if (current["transaction_id"] != guard.transaction_id or current["versions_match"] is not True):
         raise _rejected(409, "dependency_scope_changed", "Inputs changed; refresh and retry")
 
 

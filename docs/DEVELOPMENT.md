@@ -204,7 +204,14 @@ metric readiness use the financial seals. A cold project read, after existing
 authorization, admits at most one durable materialization per input target and
 returns typed pending. Failed, cancelled or exhausted work is visible and cannot
 be restarted indefinitely by GET; the existing project recalculation action
-provides an explicit repair route. No calculation-eligibility field is introduced.
+provides an explicit repair route. A terminal requested-project materialization
+returns `runtime_project_repair_required`; only that authenticated response can
+enable the matching project's one-use toolbar retry. The grid remains read-only,
+and a changed session, scope, generation or event epoch invalidates the retry.
+Upstream financial failures, corrupt snapshots and transport errors do not grant
+it. The job adapter sends the project list in the existing top-level `project_ids`
+field and keeps the four scalar scope fields as strings, matching the server's
+request model. No calculation-eligibility field is introduced.
 
 Deferred workers prepare in a read-only repeatable-read transaction without
 business advisory locks. A requested packet is also bound, hashed and compressed

@@ -9,7 +9,7 @@ import uuid
 from costflow.services.project_facts import ASSEMBLER_VERSION, SCHEMA_VERSION
 
 from .change_events import canonical_content_hash
-from .read_models import ReadModelPending, ReadModelUnavailable
+from .read_models import ProjectRuntimeRepairRequired, ReadModelPending, ReadModelUnavailable
 
 DEFERRED_PUBLICATION_MODE = "deferred_v1"
 MATERIALIZE_PROJECT_FACTS_JOB = "materialize_project_facts"
@@ -216,8 +216,8 @@ def queue_project_facts(conn, *, org_id, project_id):
                 return "pending"
             # A successful job without its head, or a dead/cancelled target,
             # needs explicit repair. Repeated GETs cannot hide failed work.
-            raise ReadModelUnavailable("project detail preparation failed; recalculate this project to retry "
-                                       f"(job {existing['job_id']})")
+            raise ProjectRuntimeRepairRequired("project detail preparation failed; recalculate this project to retry "
+                                               f"(job {existing['job_id']})")
         cur.execute("select count(*) as count from business_compute_jobs where job_type=%s "
                     "and request_scope->>'org_id'=%s and status in ('queued','leased','running','failed')",
                     (MATERIALIZE_PROJECT_FACTS_JOB, org_id))

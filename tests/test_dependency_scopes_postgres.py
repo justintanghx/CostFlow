@@ -3,7 +3,7 @@
 import asyncio
 import threading
 import uuid
-from dataclasses import asdict
+from dataclasses import asdict, replace
 
 import pytest
 
@@ -156,6 +156,56 @@ def test_guard_is_not_reused_after_transaction_or_on_another_connection(postgres
                 current = await lock_projection_scope(cur, job)
                 assert current.transaction_id != original.transaction_id
                 await validate_projection_scope(cur, current)
+
+    _run_async(scenario())
+
+
+def test_validation_checks_the_complete_vector_without_transferring_it(postgres_dsn):
+    class ValidationCursor:
+        def __init__(self, cursor):
+            self.cursor = cursor
+            self.connection = cursor.connection
+
+        async def execute(self, *args, **kwargs):
+            return await self.cursor.execute(*args, **kwargs)
+
+        async def fetchone(self):
+            return await self.cursor.fetchone()
+
+        async def fetchall(self):
+            raise AssertionError("scope validation must return one full-vector decision")
+
+    async def scenario():
+        repository = PostgresBusinessRepository(postgres_dsn)
+        try:
+            async with repository._pool.connection() as conn:
+                async with conn.cursor() as cur:
+                    scope = DependencyScope(project_ids=("project-1",),
+                        source_records=tuple(("speed_lark", f"absent-{index:04d}") for index in range(1000)),
+                        flow_numbers=("ABSENT",), ramp=True)
+                    guard = await acquire_scope(cur, scope, write=False)
+                    bounded = ValidationCursor(cur)
+                    await validate_projection_scope(bounded, guard)
+                    variants = (guard.versions[:-1], (*guard.versions, guard.versions[-1]),
+                                tuple(reversed(guard.versions)),
+                                (*guard.versions[:-1], (guard.versions[-1][0], 1)),
+                                (*guard.versions[:-1], (guard.versions[-1][0], False)))
+                    for versions in variants:
+                        with pytest.raises(MutationRejected, match="Inputs changed"):
+                            await validate_projection_scope(bounded, replace(guard, versions=versions))
+                    with pytest.raises(MutationRejected, match="Inputs changed"):
+                        await validate_projection_scope(bounded, replace(guard, connection=guard.connection + 1))
+                    # The last previously absent record changes within this TX:
+                    # every value must be compared, including missing-row zeros.
+                    await cur.execute("insert into business_dependency_revisions(org_id,scope_key,revision) "
+                                      "values('local',%s,1)", (guard.versions[-1][0],))
+                    with pytest.raises(MutationRejected, match="Inputs changed"):
+                        await validate_projection_scope(bounded, guard)
+                    await conn.rollback()
+                    with pytest.raises(MutationRejected, match="Inputs changed"):
+                        await validate_projection_scope(bounded, guard)
+        finally:
+            await repository._pool.close()
 
     _run_async(scenario())
 

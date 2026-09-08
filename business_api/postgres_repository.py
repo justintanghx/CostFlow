@@ -2582,17 +2582,8 @@ class PostgresBusinessRepository:
                         (next_revision, source_key, changes.removed_keys),
                     )
                 rows_imported = changes.accepted_count
-                for import_row in changes.changed_rows:
-                    record_key = str(import_row.get("record_key") or "").strip()
-                    if not record_key:
-                        continue
-                    normalized = {name: import_row.get(name) for name in FLOW_TRANSACTION_COLUMNS}
-                    normalized["record_key"] = record_key
-                    normalized["source_key"] = source_key
-                    normalized["updated_at"] = normalized.get("updated_at") or current_ts
-                    normalized["imported_at"] = normalized.get("imported_at") or current_ts
-                    raw_json = _flow_raw_json_payload(normalized.get("raw_json"), import_row)
-                    await cur.execute(
+                # Pipeline the same ordered UPSERTs without a round trip per row.
+                source_upsert_sql = (
                         """
                         insert into source_transactions(
                             source_key,
@@ -2672,7 +2663,20 @@ class PostgresBusinessRepository:
                             revision=excluded.revision,
                             is_deleted=0,
                             deleted_at=null
-                        """,
+                        """
+                )
+                source_rows_batch = []
+                for import_row in changes.changed_rows:
+                    record_key = str(import_row.get("record_key") or "").strip()
+                    if not record_key:
+                        continue
+                    normalized = {name: import_row.get(name) for name in FLOW_TRANSACTION_COLUMNS}
+                    normalized["record_key"] = record_key
+                    normalized["source_key"] = source_key
+                    normalized["updated_at"] = normalized.get("updated_at") or current_ts
+                    normalized["imported_at"] = normalized.get("imported_at") or current_ts
+                    raw_json = _flow_raw_json_payload(normalized.get("raw_json"), import_row)
+                    source_rows_batch.append(
                         (
                             source_key,
                             record_key,
@@ -2712,6 +2716,11 @@ class PostgresBusinessRepository:
                         ),
                     )
                     affected_record_keys.append(record_key)
+                    if len(source_rows_batch) == 100:
+                        await cur.executemany(source_upsert_sql, source_rows_batch)
+                        source_rows_batch.clear()
+                if source_rows_batch:
+                    await cur.executemany(source_upsert_sql, source_rows_batch)
                 await cur.execute(
                     """
                     insert into source_import_batches(

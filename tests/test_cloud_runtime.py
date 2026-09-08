@@ -3392,6 +3392,26 @@ def test_http_jobs_fail_closed_on_invalid_authority(method, response, expected_j
             )
 
 
+@pytest.mark.parametrize("project_ids", [(), ("p1",), ("p1", "p2")])
+def test_http_job_scope_matches_server_string_scope_and_project_list(project_ids):
+    from business_api.models import ComputeJobStartRequest
+    from costflow.services.cloud_runtime import HttpxCloudRuntimeAdapter, JobCommand, SessionReady
+
+    client = _HttpClient([_Response(200, {"job_id": "job-1", "status": "queued", "progress": 0})])
+    adapter = HttpxCloudRuntimeAdapter(base_url="https://api.costflowx.com/business-api",
+        token_provider=lambda: "token", session_id_provider=lambda: "s1",
+        session_registrar=lambda: SessionReady(user_id="u1", session_id="s1", active=True), client=client)
+    scope = _scope(project_id="p1" if len(project_ids) < 2 else "__org__", project_ids=project_ids)
+    adapter.start_job(JobCommand(job_type="recalculate_project_rollups", scope=scope,
+        idempotency_key="job-idem", client_job_id="client-job-1"))
+    wire = client.calls[0][2]["json"]
+    request = ComputeJobStartRequest.model_validate(wire)
+    assert request.scope == {"account_id": scope.account_id, "org_id": scope.org_id,
+                            "project_id": scope.project_id, "view_key": scope.view_key}
+    assert request.project_ids == list(project_ids)
+    assert request.client_job_id == "client-job-1" and request.idempotency_key == "job-idem"
+
+
 def test_http_job_normalizes_server_integer_output_revision() -> None:
     from costflow.services.cloud_runtime import (
         HttpxCloudRuntimeAdapter,

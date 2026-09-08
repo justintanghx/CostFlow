@@ -1258,6 +1258,22 @@ def _business_environment_block(block: str) -> str:
     return block
 
 
+def _publication_environment_block(block: str) -> str:
+    key = "BUSINESS_PROJECT_PUBLICATION_MODE"
+    expected = f'      {key}: "${{{key}:-eager}}"'
+    matches = list(re.finditer(rf"(?m)^      {key}:\s*.*$", block))
+    if len(matches) > 1:
+        raise RuntimeError(f"managed compose service has duplicate environment key: {key}")
+    if matches:
+        match = matches[0]
+        return block[:match.start()] + expected + block[match.end():]
+    marker = "    environment:\n"
+    if marker in block:
+        return block.replace(marker, marker + expected + "\n", 1)
+    header_end = block.find("\n") + 1
+    return block[:header_end] + marker + expected + "\n" + block[header_end:]
+
+
 def _compose_patched(text: str) -> str:
     snippet = COMPOSE_SNIPPET.read_text(encoding="utf-8").rstrip() + "\n"
     if _compose_service_span(text, "business_api") is None:
@@ -1273,12 +1289,16 @@ def _compose_patched(text: str) -> str:
             block = _prebuilt_service_block(block)
             if service == "business_api":
                 block = _business_environment_block(block)
+            if service in {"business_api", "projection_job_executor"}:
+                block = _publication_environment_block(block)
             patched = _inject_before_marker(patched, block, marker="\n  studio:")
             continue
         start, end = span
         block = _prebuilt_service_block(patched[start:end])
         if service == "business_api":
             block = _business_environment_block(block)
+        if service in {"business_api", "projection_job_executor"}:
+            block = _publication_environment_block(block)
         patched = patched[:start] + block + patched[end:]
     return patched
 
@@ -1351,7 +1371,21 @@ def _deploy_env_updates(values: dict[str, str], *, target: str) -> dict[str, str
     if image:
         updates["COSTFLOW_BUSINESS_IMAGE"] = image
     updates.update(BUSINESS_API_ENV_DEFAULTS)
+    updates["BUSINESS_PROJECT_PUBLICATION_MODE"] = _requested_publication_mode(values)
     return updates
+
+
+def _requested_publication_mode(values: Mapping[str, str]) -> str:
+    mode = values.get("BUSINESS_PROJECT_PUBLICATION_MODE", "eager")
+    if mode not in {"eager", "deferred_v1"}:
+        raise ValueError("BUSINESS_PROJECT_PUBLICATION_MODE must be eager or deferred_v1")
+    return mode
+
+
+def _validate_publication_mode_migrations(values: Mapping[str, str], release_version: str) -> None:
+    if (_requested_publication_mode(values) == "deferred_v1"
+            and "059" not in {item["version"] for item in _migration_contracts(release_version)}):
+        raise RuntimeError("deferred_v1 requires qualified migration 059; this deployment contract does not apply it")
 
 
 def _mask_sensitive_diff(diff: str, updates: dict[str, str]) -> str:
@@ -2187,8 +2221,11 @@ def _text_sha256(value: str) -> str:
 
 
 def _parse_deployed_services(
-    stdout: str, *, expected_image_id: str, require_log_rotation: bool = True
+    stdout: str, *, expected_image_id: str, require_log_rotation: bool = True,
+    expected_publication_mode: str | None = None,
 ) -> dict[str, dict[str, Any]]:
+    if expected_publication_mode is not None:
+        _requested_publication_mode({"BUSINESS_PROJECT_PUBLICATION_MODE": expected_publication_mode})
     expected = set(_MANAGED_PRODUCTION_SERVICES)
     approved_image = _clean_image_id(expected_image_id, field="expected business image")
     services: dict[str, dict[str, Any]] = {}
@@ -2232,6 +2269,12 @@ def _parse_deployed_services(
         ):
             raise RuntimeError(f"deployed service log rotation is not 10m x 3: {service}")
         trusted_proxy_verified = False
+        if expected_publication_mode is not None and service in {"business_api", "projection_job_executor"}:
+            environment = config.get("Env") if isinstance(config, dict) else None
+            modes = [row for row in (environment if isinstance(environment, list) else [])
+                     if isinstance(row, str) and row.startswith("BUSINESS_PROJECT_PUBLICATION_MODE=")]
+            if modes != [f"BUSINESS_PROJECT_PUBLICATION_MODE={expected_publication_mode}"]:
+                raise RuntimeError(f"{service} publication mode environment readback is not exact")
         if service == "business_api":
             env_rows = config.get("Env") if isinstance(config, dict) else None
             trusted_proxy_rows = [
@@ -2254,6 +2297,8 @@ def _parse_deployed_services(
                 "max-file": str(log_options.get("max-file") or "") if isinstance(log_options, dict) else "",
             },
             "trusted_proxy_verified": trusted_proxy_verified,
+            **({"publication_mode": expected_publication_mode}
+               if expected_publication_mode is not None and service in {"business_api", "projection_job_executor"} else {}),
             **(
                 {
                     "compose_config_files": str(labels.get("com.docker.compose.project.config_files") or ""),
@@ -3405,6 +3450,7 @@ def _deploy_restart_readback(
     release_version: str = "2.2.2",
     on_database_prepared: Callable[[], None] | None = None,
 ) -> tuple[list[StepResult], dict[str, Any]]:
+    _validate_publication_mode_migrations(values, release_version)
     server_dir = str(plan["server_dir"]).rstrip("/")
     command_receipts: list[dict[str, Any]] = []
 
@@ -3561,7 +3607,8 @@ def _deploy_restart_readback(
         timeout=120,
     )
     services = _parse_deployed_services(
-        inspect_stdout, expected_image_id=expected_business_image_id
+        inspect_stdout, expected_image_id=expected_business_image_id,
+        expected_publication_mode=_requested_publication_mode(values),
     )
     if successor_release:
         ready = run_remote("readback:database-ready", remote_prefix + _business_ready_command(
@@ -3683,6 +3730,9 @@ def apply_plan(
     expected_provider_firewall_snapshot_sha256: str = "",
     generated_at: datetime | None = None,
 ) -> tuple[list[StepResult], dict[str, Any], dict[str, Any]]:
+    # Keep the historical shipping migration contract unchanged. Rendering a
+    # requested mode is not authority to apply an unqualified schema upgrade.
+    _validate_publication_mode_migrations(values, release_version)
     results: list[StepResult] = []
     env_path = str(plan["env_path"])
     compose_path = str(plan["compose_path"])

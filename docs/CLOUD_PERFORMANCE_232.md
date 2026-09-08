@@ -567,6 +567,27 @@ attributing that delay to the production API. A later repeated-edit assertion
 stopped the run before its final materializer-lock measurement; the run is not an
 overall passing terminal.
 
+An independent-process follow-up, matching production's API/worker separation,
+passes the complete persistence/recovery/readback terminal. Saving takes 0.810
+seconds idle, 0.965 seconds during financial preparation and 1.065 seconds after
+the final materializer locks are acquired. The materializer holds the gate through
+commit for 0.458 seconds. The stale financial preparation rolls back instead of
+publishing over the edit. Its worker event loop pauses for up to 4.692 seconds,
+explaining why the earlier shared-event-loop harness delayed its own editor.
+These results isolate the remaining long financial commit lock; they do not
+replace the separate 5.402-second final-financial-lock observation.
+The independent process invokes the actual API repository service; these timings
+exclude HTTP transport, SSE delivery, WAN latency and Qt rendering. The real
+HTTP/SSE/Qt correctness scenario above supplies separate evidence for those paths.
+
+The earlier repeated-edit mismatch was isolated to the prepared fixture's
+fabricated `record_id`: it seeds the integer row index, while an actual FLOW
+rebuild derives the canonical ID from the record key. The ACK, authoritative
+value, persisted value and revision all agree. That historical fixture remains
+unchanged for its paired timing/financial comparison; real source identity and
+manual-edit preservation must be established through the genuine source-import
+path, not by treating the artificial IDs as production data.
+
 Real batch-history regression also exposed a readiness error: a duplicate
 financial job cancelled by the transaction's legitimate job coalescer was
 misclassified as failed work. The reader now follows the same retained-job
@@ -574,6 +595,58 @@ identity checks as the worker. Five real HTTP/PostgreSQL states pass: queued and
 running retained work remain typed pending and then publish successfully; an
 actual cancellation request, dead retained job or cross-operation forged link
 remains unavailable without repeated GETs creating work.
+
+Terminal requested-project preparation failures expose a dedicated typed repair state.
+The actual ordinary-editor HTTP/SSE/Qt toolbar path passes both failed and
+cancelled preparation cases: the grid stays read-only until explicit recalculation
+publishes the financial result and a new requested packet; another independent
+provider returns the same complete hash. Session/scope/generation/event changes
+invalidate the toolbar's one-use retry capability. Upstream failures and generic
+unavailable responses do not grant it. This real path also caught the adapter
+sending an array inside the server's string-only `scope` field, causing HTTP 422.
+The project list now uses the existing top-level request field. The two complete
+recovery scenarios passed in 20.53 seconds, with 42 focused Qt/job-response checks
+and three actual request-model checks; these test durations are not user latency.
+
+## Full source-import path
+
+A frozen `e3aed90f` run used the real `SourceImportRequest` service to create
+30,000 source rows and 40,000 natural leaves, then manually edited a recognized
+code and refreshed 1,000 other sources. All 438 projects remained in calculation;
+the existing display flag selected 108 actual Cost Summary rows. Both summary
+providers and both requested-project packet providers agreed. Raw source values,
+manual row identity, OCC and history survived the refresh exactly, and the total
+amount increased by exactly 1,000. This fixture produced 1,314 financial facts;
+it is distinct from the multi-code budget fixture above.
+
+The initial import observed 475.990 seconds to financial readiness, including
+406.189 seconds in vendor resolution. Another focused test overlapped part of
+that initial run, so those timings are not qualified as an exclusive benchmark.
+A live observation found a long-running source/leaf SELECT without a wait event,
+but did not retain enough SQL identity to attribute it to a specific helper.
+
+The subsequent refresh ran exclusively: service acknowledgment took 5.230
+seconds, financial readiness arrived at 38.332 seconds from entry, and both
+actual summary readers finished by 40.299 seconds. Its jobs took 0.333 seconds
+for fingerprinting, 0.933 for splitting, 2.614 for vendor resolution, 13.102
+for supplier rollups and 15.959 for financial publication. Requested-project
+persistence took another 1.871 seconds. These measurements exclude acquisition,
+upload, HTTP and desktop rendering. The remaining source-read, supplier and
+financial bottlenecks require further work; earlier financial-only measurements
+do not establish an acceptable complete import terminal.
+
+The source writer now pipelines its unchanged UPSERT in batches of at most 100
+rows, preserving all 34 parameter expressions and the original transaction,
+normalization, audit and manifest rules. Real 251-row tests verify three batches,
+duplicate-key ordering, replay, stable source identities and complete rollback
+when storage rejects the second batch. Representative latency is still pending.
+The broader source regression also caught an unchanged import that restores a
+supplier being incorrectly required to create a new FLOW output. That repair
+now reuses existing FLOW only under the organization guard, with no same-operation
+FLOW prerequisite and complete, batch-current source/leaf coverage. The real
+cross-source case retains all source and leaf fields while running only vendor,
+supplier and financial jobs. Missing, extra or stale leaves and genuine missing
+FLOW prerequisites still fail before publication.
 
 ## Project calculation eligibility under discussion
 

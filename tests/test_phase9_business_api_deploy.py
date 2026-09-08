@@ -1116,6 +1116,82 @@ def test_deploy_env_updates_pick_prod_dsn_and_defaults():
     assert updates["BUSINESS_API_TRUSTED_PROXY_IPS"] == "172.18.0.3"
     assert updates["DIAGNOSTICS_RETENTION_DAYS"] == "180"
     assert updates["AUDIT_RETENTION_DAYS"] == "3650"
+    assert updates["BUSINESS_PROJECT_PUBLICATION_MODE"] == "eager"
+
+
+@pytest.mark.parametrize("mode", ["eager", "deferred_v1"])
+def test_publication_mode_updates_both_existing_services_without_duplicate_keys(mode):
+    original = """services:
+  business_api:
+    environment:
+      BUSINESS_PROJECT_PUBLICATION_MODE: "old-mode"
+  projection_job_executor:
+    image: old-image
+  diagnostics_retention:
+    image: old-image
+"""
+    patched = _compose_patched(original)
+    expected = '      BUSINESS_PROJECT_PUBLICATION_MODE: "${BUSINESS_PROJECT_PUBLICATION_MODE:-eager}"'
+    assert patched.count(expected) == 2 and "old-mode" not in patched
+    for service in ("business_api", "projection_job_executor"):
+        start, end = deploy._compose_service_span(patched, service)
+        assert expected in patched[start:end]
+    assert _compose_patched(patched) == patched
+    assert _deploy_env_updates({"BUSINESS_PROJECT_PUBLICATION_MODE": mode}, target="prod")[
+        "BUSINESS_PROJECT_PUBLICATION_MODE"] == mode
+    duplicate = original.replace('      BUSINESS_PROJECT_PUBLICATION_MODE: "old-mode"', expected + "\n" + expected)
+    with pytest.raises(RuntimeError, match="duplicate environment key"):
+        _compose_patched(duplicate)
+
+
+@pytest.mark.parametrize("mode", ["", "deferred", "DEFERRED_V1", " deferred_v1", "eager "])
+def test_publication_mode_rejects_invalid_configuration(mode):
+    with pytest.raises(ValueError, match="BUSINESS_PROJECT_PUBLICATION_MODE"):
+        _deploy_env_updates({"BUSINESS_PROJECT_PUBLICATION_MODE": mode}, target="prod")
+
+
+@pytest.mark.parametrize("release_version", ["2.2.2", deploy.release_226_tail.RELEASE_VERSION])
+def test_deferred_apply_refuses_unqualified_migration_before_any_external_action(monkeypatch, tmp_path, release_version):
+    def forbidden(*_args, **_kwargs):
+        pytest.fail("An unqualified deferred deployment must fail before any external action")
+
+    monkeypatch.setattr(deploy, "_ssh", forbidden)
+    monkeypatch.setattr(deploy, "_validate_apply_rollback_inputs", forbidden)
+    mode = {"BUSINESS_PROJECT_PUBLICATION_MODE": "deferred_v1"}
+    with pytest.raises(RuntimeError, match="requires qualified migration 059"):
+        deploy.apply_plan(mode, {}, cutover_run_id="", operator_identity="",
+            production_backup_evidence=tmp_path / "not-read", production_deploy_gate=tmp_path / "not-read",
+            expected_production_deploy_gate_sha256="", expected_backup_target_sha256="",
+            expected_current_image_ids=set(), expected_rollback_image_ids=set(), expected_business_image_id="",
+            expected_business_rollback_image_id="", rollback_evidence_out=tmp_path / "not-created",
+            release_source_binding={}, release_version=release_version)
+    with pytest.raises(RuntimeError, match="requires qualified migration 059"):
+        deploy._deploy_restart_readback(mode, {}, release_source_binding={},
+            expected_business_image_id="", release_version=release_version)
+    assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize("drift", ["missing", "different", "duplicate"])
+@pytest.mark.parametrize("service", ["business_api", "projection_job_executor"])
+def test_publication_mode_readback_checks_both_actual_services_and_preserves_old_rollback(service, drift):
+    rows = [{"Id": "container-" + name, "Image": CURRENT_IMAGE, "State": {"Running": True},
+        "Config": {"Labels": {"com.docker.compose.service": name}, "Env": [
+            "BUSINESS_API_TRUSTED_PROXY_IPS=172.18.0.3", "BUSINESS_PROJECT_PUBLICATION_MODE=eager"]},
+        "HostConfig": {"LogConfig": {"Type": "json-file", "Config": {"max-size": "10m", "max-file": "3"}}}}
+        for name in deploy._MANAGED_PRODUCTION_SERVICES]
+    def payload():
+        return "\n".join(json.dumps(row) for row in rows)
+    verified = deploy._parse_deployed_services(payload(), expected_image_id=CURRENT_IMAGE, expected_publication_mode="eager")
+    assert all(verified[name]["publication_mode"] == "eager" for name in ("business_api", "projection_job_executor"))
+    row = next(row for row in rows if row["Config"]["Labels"]["com.docker.compose.service"] == service)
+    row["Config"]["Env"] = ["BUSINESS_API_TRUSTED_PROXY_IPS=172.18.0.3"] + {
+        "missing": [], "different": ["BUSINESS_PROJECT_PUBLICATION_MODE=deferred_v1"],
+        "duplicate": ["BUSINESS_PROJECT_PUBLICATION_MODE=eager"] * 2}[drift]
+    with pytest.raises(RuntimeError, match="publication mode environment readback is not exact"):
+        deploy._parse_deployed_services(payload(), expected_image_id=CURRENT_IMAGE, expected_publication_mode="eager")
+    # Existing current/rollback inspection has no new env requirement. It still
+    # validates immutable images, running state, rotation and trusted proxy.
+    assert set(deploy._parse_deployed_services(payload(), expected_image_id=CURRENT_IMAGE)) == set(deploy._MANAGED_PRODUCTION_SERVICES)
 
 
 def test_trusted_proxy_boundary_is_a_fail_closed_ingress_and_kong_subshell():
@@ -2336,7 +2412,7 @@ def test_deploy_prebuilt_restart_and_readback_are_all_required(
                                 "Labels": {
                                     "com.docker.compose.service": "business_api",
                                 },
-                                "Env": ["BUSINESS_API_TRUSTED_PROXY_IPS=172.18.0.3"],
+                                "Env": ["BUSINESS_API_TRUSTED_PROXY_IPS=172.18.0.3", "BUSINESS_PROJECT_PUBLICATION_MODE=eager"],
                             },
                             "State": {"Running": True},
                             "HostConfig": {
@@ -2354,7 +2430,8 @@ def test_deploy_prebuilt_restart_and_readback_are_all_required(
                             "Config": {
                                 "Labels": {
                                     "com.docker.compose.service": "projection_job_executor",
-                                }
+                                },
+                                "Env": ["BUSINESS_PROJECT_PUBLICATION_MODE=eager"],
                             },
                             "State": {"Running": True},
                             "HostConfig": {

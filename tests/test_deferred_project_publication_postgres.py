@@ -79,6 +79,166 @@ async def _initial_financial(repository):
     assert await _rows(repository, "select project_id from business_project_runtime_snapshots") == []
 
 
+def test_many_project_seal_reuses_validated_inputs_and_batches_atomic_writes(postgres_dsn, monkeypatch):
+    from psycopg import AsyncCursor
+
+    import business_api.project_publication_inputs as inputs
+    from business_api.change_events import canonical_content_hash
+
+    monkeypatch.setenv("BUSINESS_PROJECT_PUBLICATION_MODE", DEFERRED_PUBLICATION_MODE)
+    scope_reads, baseline_reads, batches = [], [], []
+    original_inputs = inputs._scope_inputs
+    original_execute, original_many = AsyncCursor.execute, AsyncCursor.executemany
+    fail_second_batch = [False]
+
+    async def observed_inputs(*args, **kwargs):
+        scope_reads.append(1)
+        return await original_inputs(*args, **kwargs)
+
+    async def observed_execute(cur, query, *args, **kwargs):
+        if "select project_id,values,input_hash from business_project_rollup_snapshot_rows" in str(query):
+            baseline_reads.append(1)
+        return await original_execute(cur, query, *args, **kwargs)
+
+    async def observed_many(cur, query, params, *args, **kwargs):
+        if "insert into business_project_rollup_snapshot_rows" in str(query):
+            params = list(params)
+            batches.append(len(params))
+            if fail_second_batch[0] and len(batches) == 2:
+                raise RuntimeError("test second financial batch write failure")
+        return await original_many(cur, query, params, *args, **kwargs)
+
+    monkeypatch.setattr(inputs, "_scope_inputs", observed_inputs)
+    monkeypatch.setattr(AsyncCursor, "execute", observed_execute)
+    monkeypatch.setattr(AsyncCursor, "executemany", observed_many)
+
+    async def scenario():
+        repository = PostgresBusinessRepository(postgres_dsn)
+        try:
+            await _seed(repository)
+            async with repository._pool.connection() as conn:
+                await conn.execute("insert into cloud_project_master(org_id,project_id,project_name) "
+                    "select 'local','batch-' || number,'Project ' || number from generate_series(1,202) number")
+                await _queue_job(conn, uuid.uuid4().hex, [], request_scope={"publication_mode": DEFERRED_PUBLICATION_MODE})
+            run = await repository.run_queued_compute_jobs(max_jobs=1)
+            assert run.completed == 1 and run.failed == 0, run.model_dump()
+            output = (await _rows(repository, "select output_revision,row_count,content_hash from "
+                                            "business_project_rollup_outputs order by output_revision desc limit 1"))[0]
+            rows = await _rows(repository, "select project_id,values,input_proof,input_hash from "
+                "business_project_rollup_snapshot_rows where output_revision=%s order by project_id",
+                (output["output_revision"],))
+            assert len(rows) == output["row_count"] == 203
+            assert canonical_content_hash([{"project_id": row["project_id"], "values": row["values"]}
+                                           for row in rows]) == output["content_hash"]
+            assert all(canonical_content_hash(row["input_proof"]) == row["input_hash"] for row in rows)
+            assert await _rows(repository, "select project_id from business_project_analysis_heads") == []
+            assert len(scope_reads) == 2, "reuse RR project closures after the required final scope recheck"
+            assert len(baseline_reads) == 1, "same immutable F must reuse its verified financial baseline"
+            assert batches == [100, 100, 3]
+
+            previous = await _rows(repository, "select scope_key,revision from business_dependency_revisions order by scope_key")
+            async with repository._pool.connection() as conn:
+                await _queue_job(conn, uuid.uuid4().hex, [], request_scope={"publication_mode": DEFERRED_PUBLICATION_MODE})
+            batches.clear()
+            fail_second_batch[0] = True
+            failed = await repository.run_queued_compute_jobs(max_jobs=1)
+            assert failed.failed == 1 and failed.completed == 0, failed.model_dump()
+            assert batches == [100, 100]
+            assert await _rows(repository, "select scope_key,revision from business_dependency_revisions order by scope_key") == previous
+            assert await _rows(repository, "select project_id,values,input_proof,input_hash from "
+                "business_project_rollup_snapshot_rows order by project_id") == rows
+            assert await _rows(repository, "select output_revision,row_count,content_hash from business_project_rollup_outputs") == [output]
+            assert await _rows(repository, "select project_id from business_project_analysis_heads") == []
+        finally:
+            await repository._pool.close()
+
+    _run_async(scenario())
+
+
+def test_financial_capacity_includes_retained_plan_and_final_proofs(postgres_dsn, monkeypatch):
+    import business_api.project_analysis_outputs as outputs
+    import business_api.project_facts_publication as publication
+
+    monkeypatch.setenv("BUSINESS_PROJECT_PUBLICATION_MODE", DEFERRED_PUBLICATION_MODE)
+    original = outputs._prepare_financial_publication
+    limited_job = [None]
+    checked = []
+
+    async def measured(cur, job, snapshot):
+        plan = await original(cur, job, snapshot)
+        if job["job_id"] == limited_job[0]:
+            assert plan.retained_bytes > 0
+            monkeypatch.setattr(publication, "MAX_PREPARED_BYTES", plan.retained_bytes + 1)
+            checked.append(plan.retained_bytes)
+        return plan
+
+    monkeypatch.setattr(outputs, "_prepare_financial_publication", measured)
+
+    async def scenario():
+        repository = PostgresBusinessRepository(postgres_dsn)
+        try:
+            await _initial_financial(repository)
+            previous = await _rows(repository, "select to_jsonb(row) value from business_project_rollup_snapshot_rows row "
+                                               "order by output_revision,project_id")
+            versions = await _rows(repository, "select scope_key,revision from business_dependency_revisions order by scope_key")
+            limited_job[0] = uuid.uuid4().hex
+            async with repository._pool.connection() as conn:
+                await _queue_job(conn, limited_job[0], [], request_scope={"publication_mode": DEFERRED_PUBLICATION_MODE})
+            result = await repository.run_queued_compute_jobs(max_jobs=1)
+            assert result.failed == 1 and result.completed == 0, result.model_dump()
+            assert checked
+            assert "bounded publication capacity" in str((await _rows(repository,
+                "select last_error from business_compute_jobs where job_id=%s", (limited_job[0],)))[0])
+            assert await _rows(repository, "select to_jsonb(row) value from business_project_rollup_snapshot_rows row "
+                                          "order by output_revision,project_id") == previous
+            assert await _rows(repository, "select scope_key,revision from business_dependency_revisions order by scope_key") == versions
+        finally:
+            await repository._pool.close()
+
+    _run_async(scenario())
+
+
+def test_project_capacity_counts_compressible_raw_facts_before_persisting(postgres_dsn, monkeypatch):
+    import json
+
+    import business_api.project_facts_publication as publication
+
+    monkeypatch.setenv("BUSINESS_PROJECT_PUBLICATION_MODE", DEFERRED_PUBLICATION_MODE)
+
+    async def scenario():
+        repository = PostgresBusinessRepository(postgres_dsn)
+        try:
+            await _seed(repository)
+            async with repository._pool.connection() as conn:
+                await conn.execute("update cloud_project_master set revision=revision+1, "
+                                   "raw_json=jsonb_build_object('fixture_note',repeat('x',200000)) "
+                                   "where project_id='project-1'")
+                await _queue_job(conn, uuid.uuid4().hex, [], request_scope={"publication_mode": DEFERRED_PUBLICATION_MODE})
+            assert (await repository.run_queued_compute_jobs(max_jobs=1)).completed == 1
+            assert await asyncio.to_thread(_admit, postgres_dsn) == "pending"
+            assert (await repository.run_queued_compute_jobs(max_jobs=1)).completed == 1
+            facts = (await asyncio.to_thread(_read_clients, postgres_dsn))[0]
+            raw_bytes = len(json.dumps(facts, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode())
+            previous = await _rows(repository, "select revision,manifest from business_project_analysis_heads")
+            gzip_bytes = (await _rows(repository, "select octet_length(payload_gzip) size from business_project_runtime_snapshots"))[0]["size"]
+            assert raw_bytes > 200000 and gzip_bytes < raw_bytes // 10
+            async with repository._pool.connection() as conn:
+                await _queue_job(conn, uuid.uuid4().hex, ["project-1"], request_scope={"publication_mode": DEFERRED_PUBLICATION_MODE})
+            assert (await repository.run_queued_compute_jobs(max_jobs=1)).completed == 1
+            assert await asyncio.to_thread(_admit, postgres_dsn) == "pending"
+            monkeypatch.setattr(publication, "MAX_PREPARED_BYTES", raw_bytes // 2)
+            result = await repository.run_queued_compute_jobs(max_jobs=1)
+            assert result.failed == 1 and result.completed == 0, result.model_dump()
+            assert await _rows(repository, "select revision,manifest from business_project_analysis_heads") == previous
+            errors = await _rows(repository, "select last_error from business_compute_jobs where job_type=%s and status='failed'",
+                                 (MATERIALIZE_PROJECT_FACTS_JOB,))
+            assert len(errors) == 1 and "bounded publication capacity" in str(errors[0])
+        finally:
+            await repository._pool.close()
+
+    _run_async(scenario())
+
+
 def test_financial_seal_precedes_demand_and_unrelated_project_keeps_packet(postgres_dsn, monkeypatch):
     """A complete two-project F requires zero packets; opening P builds only P."""
     import business_api.project_facts_publication as publication

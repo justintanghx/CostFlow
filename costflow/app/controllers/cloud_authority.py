@@ -473,6 +473,7 @@ class CloudAuthorityMixin:
         self._v2_cloud_leaf_edit_binding = None
         self._v2_cloud_leaf_edit_pending_generation = None
         self._v2_cloud_leaf_edit_epoch = 0
+        self._v2_cloud_project_repair_token = None
         self._v2_pending_cloud_preference_patches = {}
         self._v2_preserve_verified_surface_for_preference_view = ""
         self._v2_cloud_last_mutation_error = ""
@@ -597,6 +598,15 @@ class CloudAuthorityMixin:
                 tuple(self.__dict__.get("_v2_cloud_selected_project_ids") or ()),
                 getattr(self, "_v2_view_mode", None),
                 _cloud_scope_identity(getattr(snapshot, "scope", None)))
+
+    def _v2_project_repair_binding(self, scope):
+        """A terminal read permits one explicit job, never stale row authority."""
+        state = self.__dict__.get("_v2_cloud_authority_state")
+        return (id(self.__dict__.get("_v2_cloud_runtime")),
+                id(state), state.current_generation(scope) if state is not None else None,
+                self.__dict__.get("_v2_cloud_transport_epoch"),
+                self.__dict__.get("_v2_cloud_leaf_edit_epoch"),
+                _cloud_scope_identity(scope))
 
     def _v2_leaf_edit_contract(self, row, field_key):
         """Only the two existing leaf commands carry no other mutable field."""
@@ -1478,6 +1488,7 @@ class CloudAuthorityMixin:
     def _v2_discard_authoritative_candidate(self, mode: ViewMode | str) -> bool:
         """Invalidate one rejected or explicitly refreshed scope at both cache layers."""
 
+        self._v2_cloud_project_repair_token = None
         runtime = self._v2_cloud_runtime_instance()
         if runtime is None:
             return False
@@ -2981,6 +2992,7 @@ class CloudAuthorityMixin:
         ) != _cloud_scope_identity(scope):
             self._v2_cancel_cloud_change_listener()
         generation = state.begin(scope)
+        self._v2_cloud_project_repair_token = None
         cached_snapshot = state.current(scope)
         if (self.__dict__.get("_v2_cloud_leaf_edit_binding") != self._v2_leaf_edit_binding()
                 or _cloud_scope_identity(scope) != self._v2_leaf_edit_binding()[-1]):
@@ -3231,6 +3243,7 @@ class CloudAuthorityMixin:
     def _v2_retire_authoritative_view_request(self) -> None:
         """Cancel one superseded view request without starting another read."""
 
+        self._v2_cloud_project_repair_token = None
         worker = self.__dict__.get("_v2_cloud_snapshot_worker")
         if worker is not None:
             cancel = getattr(worker, "cancel", None)
@@ -3297,6 +3310,7 @@ class CloudAuthorityMixin:
             # a queued Qt signal after navigation.  Never let that stale result
             # clear the new worker reference or repaint rows from another scope.
             return
+        self._v2_cloud_project_repair_token = None
         pending = self.__dict__.get("_v2_cloud_prepared_grid")
         if (pending is not None and pending[0] == generation
                 and pending[1].snapshot_identity == snapshot_presentation_identity(snapshot)):
@@ -5475,6 +5489,14 @@ class CloudAuthorityMixin:
         target_scope = self._v2_cloud_scope_for_mode(mode)
         if _cloud_scope_identity(scope) != _cloud_scope_identity(target_scope):
             return
+        self._v2_cloud_project_repair_token = None
+        signature = _cloud_scope_identity(scope)
+        repairable = (isinstance(error, CloudRuntimeError) and not isinstance(error, SnapshotVerificationError)
+                and getattr(error, "status_code", 0) == 503
+                and getattr(error, "code", "") == "runtime_project_repair_required"
+                and not _is_cloud_transport_failure(error)
+                and all(signature[:4]) and signature[2] != "__org__"
+                and signature[4] in {(), (signature[2],)})
         if mode == ViewMode.FLOW:
             # A value-enumerating UI action is meaningful only for the exact
             # successful cache fill that queued it.  Never replay a stale menu
@@ -5504,6 +5526,8 @@ class CloudAuthorityMixin:
             if not _is_cloud_transport_failure(error) and getattr(error, "status_code", 0) >= 500:
                 pending = getattr(error, "code", "") in {"runtime_snapshot_pending", "runtime_transfer_pending"}
                 message_key = "status.cloud.results_pending" if pending else "status.cloud.results_unavailable"
+            if repairable:
+                message_key = "status.cloud.project_repair_required"
             message = _ui_error_message(
                 message_key,
                 error,
@@ -5514,6 +5538,8 @@ class CloudAuthorityMixin:
             )
             self._v2_set_data_state_banner(message, tone="error")
             self._v2_update_transient_read_only_state()
+            if repairable:
+                self._v2_cloud_project_repair_token = self._v2_project_repair_binding(scope)
             self._v2_schedule_cloud_read_recovery(scope, generation)
             return
         if (
@@ -5562,7 +5588,7 @@ class CloudAuthorityMixin:
         state.invalidate(scope)
         self._v2_cloud_loading_scope = None
         error_state = {
-            "message_key": "status.cloud.data_unavailable",
+            "message_key": "status.cloud.project_repair_required" if repairable else "status.cloud.data_unavailable",
             "diagnostics_id": record_error_diagnostic(
                 error,
                 context="cloud_authority._v2_on_authoritative_view_failed",
@@ -5573,6 +5599,8 @@ class CloudAuthorityMixin:
             _localized_cloud_state(error_state),
             error_state=error_state,
         )
+        if repairable:
+            self._v2_cloud_project_repair_token = self._v2_project_repair_binding(scope)
 
     def _v2_schedule_cloud_read_recovery(self, scope, generation: int) -> None:
         """Revalidate a cached page after an outage, without requiring a click."""
@@ -8089,16 +8117,24 @@ class CloudAuthorityMixin:
         runtime = self._v2_cloud_runtime_instance()
         if runtime is None:
             return False
-        if self.__dict__.get("_v2_cloud_loading_scope") is not None or str(
-            self.__dict__.get("_v2_cloud_publication_error") or ""
-        ):
+        scope = getattr(command, "scope", None)
+        signature = _cloud_scope_identity(scope)
+        repair = (self.__dict__.get("_v2_cloud_project_repair_token") is not None
+                  and getattr(command, "job_type", "") == "recalculate_project_rollups"
+                  and self.__dict__.get("_v2_cloud_project_repair_token") == self._v2_project_repair_binding(scope)
+                  and signature == _cloud_scope_identity(self._v2_cloud_scope_for_mode(
+                      getattr(self, "_v2_view_mode", ViewMode.FLOW)))
+                  and not any(self.__dict__.get(key) for key in (
+                      "_v2_cloud_session_loss_applied", "_v2_cloud_fail_closed_reason",
+                      "_v2_cloud_sse_unavailable_reason", "_v2_presence_unavailable_reason",
+                      "_v2_cloud_active_mutation", "_v2_cloud_mutation_queue")))
+        if (self.__dict__.get("_v2_cloud_loading_scope") is not None
+                or bool(self.__dict__.get("_v2_cloud_publication_error")) and not repair):
             hint = getattr(self, "lbl_table_hint", None)
             if hint is not None:
                 hint.setText(t("status.cloud.job_rejected_incomplete"))
                 hint.setStyleSheet("color: #b3261e; font-weight: bold;")
             return False
-        scope = getattr(command, "scope", None)
-        signature = _cloud_scope_identity(scope)
         if not all(signature[:4]):
             raise ValueError("cloud job scope is incomplete")
         workers = self.__dict__.setdefault("_v2_cloud_job_workers_by_scope", {})
@@ -8110,6 +8146,8 @@ class CloudAuthorityMixin:
                 hint.setStyleSheet("color: #b06000; font-weight: bold;")
             return False
         workers.pop(signature, None)
+        if repair:
+            self._v2_cloud_project_repair_token = None
         generation = int(self.__dict__.get("_v2_cloud_job_generation") or 0) + 1
         self._v2_cloud_job_generation = generation
         worker = CloudJobWorker(

@@ -1783,6 +1783,10 @@ EXTENDED_STRINGS: dict[str, dict[str, str]] = {
         "zh": "云端结果暂不可用，正在重试确认；当前数据保持只读。",
         "en": "Cloud results are unavailable. Retrying confirmation; current data remains read-only.",
     },
+    "status.cloud.project_repair_required": {
+        "zh": "项目结果准备失败，可用工具栏“重算”重试；当前数据保持只读。",
+        "en": "Project results could not be prepared. Use Recalculate on the toolbar to retry; current data remains read-only.",
+    },
     "status.cloud.edit_no_change": {
         "zh": "内容没有变化，无需保存。",
         "en": "Nothing changed; no save was needed.",

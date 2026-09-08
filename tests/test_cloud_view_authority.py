@@ -9744,6 +9744,173 @@ def test_recalculate_and_resplit_user_entries_start_exact_server_jobs_without_lo
     assert all(job.idempotency_key for job in runtime.jobs)
 
 
+@pytest.mark.parametrize("cached", [False, True])
+def test_terminal_project_failure_toolbar_recalculates_without_unlocking_stale_rows(
+    loaded_window, qapp, monkeypatch, cached,
+) -> None:
+    from costflow.services.cloud_runtime import HttpxCloudRuntimeAdapter
+
+    window = loaded_window
+    window._v2_flow_group_by_cost_code = False
+    scope = _Scope("acct", "org", "project", "flow")
+
+    class Runtime(_BlockingJobRuntime):
+        failure = None
+
+        def load_authoritative_snapshot(self, requested):
+            if self.failure is not None:
+                raise self.failure
+            return super().load_authoritative_snapshot(requested)
+
+    runtime = Runtime({"flow": _envelope(scope, marker="verified-before")})
+    window._v2_configure_cloud_runtime(runtime, account_id="acct", org_id="org", project_id="project",
+        authorized_project_ids=("project",), scope_factory=_Scope, job_factory=SimpleNamespace)
+    window._v2_view_mode = ViewMode.FLOW
+    monkeypatch.setattr(window, "_v2_schedule_cloud_read_recovery", lambda *_args: None)
+    monkeypatch.setattr("PyQt6.QtWidgets.QMessageBox.exec", lambda _box: 0)
+    monkeypatch.setattr("PyQt6.QtWidgets.QMessageBox.clickedButton", lambda box: box.buttons()[0])
+    if cached:
+        assert window._v2_request_authoritative_view()
+        assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None)
+    original = window.__dict__.get("_v2_cloud_snapshot")
+    original_payload = copy.deepcopy(original.payload) if original is not None else None
+    runtime.failure = HttpxCloudRuntimeAdapter._error_from_response(503, {
+        "code": "runtime_project_repair_required", "message": "project preparation ended; explicit repair required"})
+    assert window._v2_request_authoritative_view()
+    assert _wait_until(qapp, lambda: bool(window._v2_cloud_publication_error)
+                       and window._v2_cloud_loading_scope is None)
+    model = window._v2_dyn_grid.grid_model()
+    assert model._business_read_only
+    assert t("status.cloud.project_repair_required") in window.lbl_table_hint.text()
+    assert not runtime.jobs  # Reading the terminal error never starts repair.
+    assert not window._v2_start_authoritative_job_type("rebuild_split_rows")
+    window._v2_force_recalc()  # Actual toolbar dialog -> command -> QThread.
+    try:
+        assert _wait_until(qapp, runtime.first_job_started.is_set, timeout=1.0)
+        assert len(runtime.jobs) == 1
+        assert runtime.jobs[0].scope == scope
+        assert runtime.jobs[0].job_type == "recalculate_project_rollups"
+        assert runtime.jobs[0].idempotency_key == runtime.jobs[0].client_job_id
+        assert model._business_read_only
+        if original is not None:
+            assert window._v2_cloud_snapshot is original
+            assert original.payload == original_payload
+        window._v2_force_recalc()
+        assert len(runtime.jobs) == 1
+        runtime.failure = None
+        runtime.envelopes["flow"] = _envelope(scope, marker="verified-repaired")
+    finally:
+        runtime.release_first_job.set()
+    assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None
+                       and window._v2_cloud_snapshot.content_hash == runtime.envelopes["flow"].manifest.content_hash)
+    assert model.rows()[0].raw_cells["marker"] == "verified-repaired"
+    assert not model._business_read_only
+    assert not window._v2_cloud_publication_error
+
+
+@pytest.mark.parametrize("failure", ["unavailable", "pending", "transport", "authentication",
+                                       "forbidden", "wrong_status", "verification", "text_only"])
+def test_project_repair_toolbar_does_not_accept_generic_or_unverified_errors(
+    loaded_window, qapp, monkeypatch, failure,
+) -> None:
+    from costflow.services.cloud_runtime import HttpxCloudRuntimeAdapter, SnapshotVerificationError
+
+    code, status = {
+        "unavailable": ("runtime_snapshot_unavailable", 503),
+        "pending": ("runtime_snapshot_pending", 503),
+        "transport": ("transport_unavailable", 0),
+        "authentication": ("session_revoked", 401),
+        "forbidden": ("forbidden", 403),
+        "wrong_status": ("runtime_project_repair_required", 400),
+        "verification": ("runtime_project_repair_required", 503),
+        "text_only": ("http_error", 503),
+    }[failure]
+    error = HttpxCloudRuntimeAdapter._error_from_response(status, {
+        "code": code, "message": "runtime_project_repair_required: recalculate to retry"})
+    if failure == "verification":
+        error = SnapshotVerificationError(str(error))
+        error.code, error.status_code = code, status
+    window = loaded_window
+
+    class Runtime(_Runtime):
+        def load_authoritative_snapshot(self, requested):
+            raise error
+
+    runtime = Runtime({})
+    window._v2_configure_cloud_runtime(runtime, account_id="acct", org_id="org", project_id="project",
+        authorized_project_ids=("project",), scope_factory=_Scope, job_factory=SimpleNamespace)
+    window._v2_view_mode = ViewMode.FLOW
+    monkeypatch.setattr(window, "_v2_schedule_cloud_read_recovery", lambda *_args: None)
+    monkeypatch.setattr("PyQt6.QtWidgets.QMessageBox.exec", lambda _box: 0)
+    monkeypatch.setattr("PyQt6.QtWidgets.QMessageBox.clickedButton", lambda box: box.buttons()[0])
+    assert window._v2_request_authoritative_view()
+    assert _wait_until(qapp, lambda: window._v2_cloud_loading_scope is None)
+    assert window.__dict__.get("_v2_cloud_project_repair_token") is None
+    assert t("status.cloud.project_repair_required") not in window.lbl_table_hint.text()
+    window._v2_force_recalc()
+    assert runtime.jobs == []
+    assert not window._v2_cloud_job_scope_by_generation
+    assert window._v2_dyn_grid.grid_model()._business_read_only
+
+
+@pytest.mark.parametrize("boundary", ["project", "account", "transport_epoch", "authority_state",
+                                        "sse_gap", "snapshot_unavailable", "stream_disconnected",
+                                        "busy", "loading", "retired_generation"])
+def test_project_repair_toolbar_is_bound_to_current_session_scope_and_failure(
+    loaded_window, qapp, monkeypatch, boundary,
+) -> None:
+    from costflow.services.cloud_runtime import HttpxCloudRuntimeAdapter
+
+    window = loaded_window
+    scope = _Scope("acct", "org", "project", "flow")
+    runtime = _Runtime({"flow": _envelope(scope)})
+    window._v2_configure_cloud_runtime(runtime, account_id="acct", org_id="org", project_id="project",
+        authorized_project_ids=("project",), scope_factory=_Scope, job_factory=SimpleNamespace)
+    window._v2_view_mode = ViewMode.FLOW
+    monkeypatch.setattr(window, "_v2_schedule_cloud_read_recovery", lambda *_args: None)
+    monkeypatch.setattr("PyQt6.QtWidgets.QMessageBox.exec", lambda _box: 0)
+    monkeypatch.setattr("PyQt6.QtWidgets.QMessageBox.clickedButton", lambda box: box.buttons()[0])
+    assert window._v2_request_authoritative_view()
+    assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None)
+    state = window._v2_cloud_authority_state
+    generation = state.begin(scope)
+    if boundary == "retired_generation":
+        state.begin(scope)
+        window._v2_cloud_publication_error = "new generation is unverified"
+    window._v2_on_authoritative_view_failed(generation, scope,
+        HttpxCloudRuntimeAdapter._error_from_response(503, {"code": "runtime_project_repair_required"}))
+    if boundary == "project":
+        window._v2_cloud_project_id = "another-project"
+    elif boundary == "account":
+        window._v2_cloud_account_id = "another-account"
+    elif boundary == "transport_epoch":
+        window._v2_cloud_transport_epoch += 1
+    elif boundary == "authority_state":
+        window._v2_cloud_authority_state = CloudAuthorityState()
+    elif boundary == "sse_gap":
+        window._v2_cloud_sse_unavailable_reason = "unverified stream"
+    elif boundary in {"snapshot_unavailable", "stream_disconnected"}:
+        window._v2_cloud_change_scope = scope
+        event = SimpleNamespace(scope=scope, event_type=boundary,
+            publication_pending_code="runtime_project_repair_required", payload={})
+        window._v2_on_cloud_scope_changed(window._v2_cloud_change_generation, scope, event)
+        # Clearing a banner cannot revive an old token across an unverified
+        # event/transport epoch. Only a new authenticated read may grant one.
+        window._v2_cloud_page_unavailable_reason = None
+        window._v2_cloud_sse_unavailable_reason = None
+    elif boundary == "busy":
+        window._v2_cloud_active_mutation = {"pending": True}
+    elif boundary == "loading":
+        window._v2_cloud_loading_scope = scope
+    try:
+        window._v2_force_recalc()
+        assert runtime.jobs == []
+        assert not window._v2_cloud_job_scope_by_generation
+    finally:
+        window._v2_cloud_active_mutation = None
+        window._v2_cloud_loading_scope = None
+
+
 def test_revision_conflict_override_resubmits_only_against_server_revision(
     loaded_window, qapp
 ) -> None:

@@ -36,6 +36,187 @@ postgres_dsn = _postgres_dsn
 pytestmark = pytest.mark.parametrize("postgres_dsn", ["production_occ"], indirect=True)
 
 
+@pytest.mark.parametrize("terminal", ["dead", "cancelled"])
+def test_terminal_materializer_recovery_uses_real_http_sse_and_toolbar(
+        postgres_dsn, monkeypatch, loaded_window, qapp, tmp_path, terminal):
+    """A failed cold project can explicitly recover without granting row edits."""
+    import business_api.app as api
+    import business_api.project_facts_publication as publication
+    from business_api.read_models import ReadModelUnavailable
+    from costflow.services.cloud_runtime import HttpCloudRuntime, VerifiedSnapshotStore
+    from costflow.services.i18n import t
+    from costflow.views.grid_columns import ViewMode
+    from tests.test_cloud_runtime import _Protector
+    from tests.test_cloud_view_authority import _wait_until
+
+    monkeypatch.setenv("BUSINESS_PROJECT_PUBLICATION_MODE", DEFERRED_PUBLICATION_MODE)
+    user = UserContext(user_id="project-repair-editor", role="editor", project_ids=["project-1"])
+
+    async def seed():
+        repository = PostgresBusinessRepository(postgres_dsn)
+        try:
+            await _initial_financial(repository)
+        finally:
+            await repository._pool.close()
+
+    def rows(sql, params=()):
+        with Connection.connect(postgres_dsn, row_factory=dict_row) as conn:
+            return conn.execute(sql, params).fetchall()
+
+    _run_async(seed())
+    original_sources = rows("select * from source_transactions order by source_key,record_key")
+    original_leaves = rows("select * from business_flow_projection_leaf_rows order by org_id,source_key,record_key,row_id")
+    actual_stream = api.sse_event_stream
+
+    async def one_frame(*args, **kwargs):
+        stream = actual_stream(*args, **kwargs)
+        try:
+            yield await anext(stream)
+        finally:
+            await stream.aclose()
+
+    monkeypatch.setattr(api, "sse_event_stream", one_frame)
+
+    class Auth(_Auth):
+        async def user_from_bearer(self, token):
+            return UserContext(user_id="project-repair-admin", role="super_admin") if token == "admin" else user
+
+    class Adapter(HttpxCloudRuntimeAdapter):
+        jobs = None
+        errors = None
+
+        def start_job(self, command):
+            try:
+                result = super().start_job(command)
+            except Exception as exc:
+                self.errors.append((type(exc).__name__, str(exc)))
+                raise
+            self.jobs.append(result)
+            return result
+
+    repository = PostgresBusinessRepository(postgres_dsn)
+    provider = PostgresReadModelProvider(postgres_dsn)
+    events = PostgresChangeEventStore(postgres_dsn)
+    settings = Settings(api_version="0.1.0", min_client_version="2.2.0", supabase_url="http://kong:8000",
+                        supabase_anon_key="anon")
+    app = create_app(settings, auth_backend=Auth(), repository=repository,
+                     read_model_provider=provider, change_event_store=events)
+    app.router.add_event_handler("shutdown", events._pool.close)
+    headers = {"Authorization": "Bearer valid", "X-CostFlow-Actor-Session-Id": "repair-session",
+               "X-CostFlow-Client-Version": "2.3.2", "X-CostFlow-Presentation-Contract": "costflow.view_presentation.v4"}
+    query = {"scope_key": "project-1", "view_key": "cost_code"}
+    scope = CloudScope(user.user_id, "local", "project-1", "cost_code")
+    window, runtime = loaded_window, None
+    try:
+        with TestClient(app, backend_options={"loop_factory": lambda: asyncio.SelectorEventLoop(selectors.SelectSelector())}) as client:
+            pending = client.get("/runtime/snapshots/manifest", params=query, headers=headers)
+            assert pending.status_code == 503 and pending.json()["code"] == "runtime_transfer_pending"
+            job_id = rows("select job_id from business_compute_jobs where job_type=%s", (MATERIALIZE_PROJECT_FACTS_JOB,))[0]["job_id"]
+
+            async def drain():
+                return await repository.run_queued_compute_jobs(max_jobs=1)
+
+            if terminal == "dead":
+                prepare = publication.prepare_project_facts
+
+                async def failing_prepare(*args, **kwargs):
+                    raise ReadModelUnavailable("injected cold project preparation failure")
+
+                monkeypatch.setattr(publication, "prepare_project_facts", failing_prepare)
+                rows("update business_compute_jobs set max_attempts=1 where job_id=%s returning job_id", (job_id,))
+                failed = client.portal.call(drain)
+                assert failed.failed == 1 and failed.completed == 0, failed.model_dump()
+                monkeypatch.setattr(publication, "prepare_project_facts", prepare)
+            else:
+                denied = client.post(f"/jobs/{job_id}/cancel", json={}, headers=headers)
+                assert denied.status_code == 404  # Demand work is system-owned.
+                assert rows("select status from business_compute_jobs where job_id=%s", (job_id,)) == [{"status": "queued"}]
+                cancelled = client.post(f"/jobs/{job_id}/cancel", json={},
+                                        headers={**headers, "Authorization": "Bearer admin"})
+                assert cancelled.status_code == 200, cancelled.text
+                client.portal.call(drain)
+            assert rows("select status from business_compute_jobs where job_id=%s", (job_id,)) == [{"status": terminal}]
+            assert rows("select project_id from business_project_analysis_heads") == []
+            original_jobs = rows("select job_id from business_compute_jobs order by job_id")
+            for _ in range(2):
+                unavailable = client.get("/runtime/snapshots/manifest", params=query, headers=headers)
+                assert unavailable.status_code == 503 and unavailable.json()["code"] == "runtime_project_repair_required", unavailable.text
+            # FLOW's financial seal remains readable; the production SSE FLOW
+            # enricher must not depend on the failed project packet.
+            flow = client.get("/runtime/snapshots/manifest", params={**query, "view_key": "flow"}, headers=headers)
+            assert flow.status_code == 200, flow.text
+            adapter = Adapter(base_url="http://testserver", token_provider=lambda: "valid",
+                session_id_provider=lambda: "repair-session",
+                session_registrar=lambda: SessionReady(user.user_id, "repair-session", True), client=client)
+            adapter.jobs = []
+            adapter.errors = []
+            runtime = HttpCloudRuntime(adapter, cache=VerifiedSnapshotStore(tmp_path / "repair.sqlite", protector=_Protector()))
+            monkeypatch.setattr(window, "_v2_ensure_cloud_change_listener", lambda *_args: None)
+            monkeypatch.setattr(window, "_v2_schedule_cloud_read_recovery", lambda *_args: None)
+            monkeypatch.setattr("PyQt6.QtWidgets.QMessageBox.exec", lambda _box: 0)
+            monkeypatch.setattr("PyQt6.QtWidgets.QMessageBox.clickedButton", lambda box: box.buttons()[0])
+            window._v2_configure_cloud_runtime(runtime, account_id=user.user_id, org_id="local", project_id="project-1",
+                authorized_project_ids=("project-1",), scope_factory=CloudScope)
+            window._v2_view_mode = ViewMode.COST_CODE
+            assert window._v2_request_authoritative_view()
+            assert _wait_until(qapp, lambda: window._v2_cloud_loading_scope is None)
+            assert window._v2_cloud_project_repair_token
+            assert t("status.cloud.project_repair_required") in window.lbl_table_hint.text()
+            assert window._v2_dyn_grid.grid_model()._business_read_only
+            window._v2_cloud_change_scope = scope
+            stream = runtime.subscribe_scope_changes(scope, last_event_id=0)
+            try:
+                event = next(stream)
+            finally:
+                stream.close()
+            assert event.event_type not in {"stream_disconnected", "snapshot_unavailable", "snapshot_pending"}
+            window._v2_on_cloud_scope_changed(window._v2_cloud_change_generation, scope, event)
+            assert _wait_until(qapp, lambda: window._v2_cloud_loading_scope is None)
+            assert window._v2_cloud_project_repair_token
+            assert rows("select job_id from business_compute_jobs order by job_id") == original_jobs
+            window._v2_force_recalc()
+            assert _wait_until(qapp, lambda: bool(adapter.jobs)), (window.lbl_table_hint.text(), adapter.errors)
+            assert len(adapter.jobs) == 1 and adapter.jobs[0].status == "queued"
+            assert window._v2_dyn_grid.grid_model()._business_read_only
+            repaired_financial = client.portal.call(drain)
+            assert repaired_financial.completed == 1 and not repaired_financial.failed, repaired_financial.model_dump()
+            # Completion triggers the normal desktop reread, which admits only
+            # this project's new target. No test bypasses the pending response.
+            assert _wait_until(qapp, lambda: len(rows("select job_id from business_compute_jobs where job_type=%s and status='queued'",
+                                                    (MATERIALIZE_PROJECT_FACTS_JOB,))) == 1)
+            repaired_packet = client.portal.call(drain)
+            assert repaired_packet.completed == 1 and not repaired_packet.failed, repaired_packet.model_dump()
+            assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None
+                               and window._v2_cloud_loading_scope is None, timeout=10.0)
+            snapshot = window._v2_cloud_snapshot
+            assert snapshot.rows and not window._v2_dyn_grid.grid_model()._business_read_only
+            assert not window._v2_cloud_publication_error and not window._v2_cloud_project_repair_token
+            assert rows("select project_id from business_project_analysis_heads") == [{"project_id": "project-1"}]
+            assert rows("select status from business_compute_jobs where job_id=%s", (job_id,)) == [{"status": terminal}]
+            assert rows("select * from source_transactions order by source_key,record_key") == original_sources
+            assert rows("select * from business_flow_projection_leaf_rows order by org_id,source_key,record_key,row_id") == original_leaves
+            other_provider = PostgresReadModelProvider(postgres_dsn)
+            other_app = create_app(settings, auth_backend=Auth(), read_model_provider=other_provider, change_event_store=events)
+            try:
+                with TestClient(other_app, backend_options={"loop_factory": lambda: asyncio.SelectorEventLoop(selectors.SelectSelector())}) as other_client:
+                    other_adapter = HttpxCloudRuntimeAdapter(base_url="http://testserver", token_provider=lambda: "valid",
+                        session_id_provider=lambda: "independent-repair-reader",
+                        session_registrar=lambda: SessionReady(user.user_id, "independent-repair-reader", True), client=other_client)
+                    other_runtime = HttpCloudRuntime(other_adapter, cache=VerifiedSnapshotStore(tmp_path / "other-repair.sqlite", protector=_Protector()))
+                    try:
+                        other = other_runtime.load_authoritative_snapshot(scope)
+                        assert other.manifest.content_hash == snapshot.content_hash == canonical_snapshot_content_hash(other.payload)
+                        assert other.manifest.event_sequence == snapshot.event_sequence
+                    finally:
+                        other_runtime.close()
+            finally:
+                other_provider.close()
+    finally:
+        if runtime is not None:
+            runtime.close()
+        provider.close()
+
+
 def test_deferred_http_auth_summary_cold_project_and_cached_packet_cross_financial_revision(postgres_dsn, monkeypatch):
     monkeypatch.setenv("BUSINESS_PROJECT_PUBLICATION_MODE", DEFERRED_PUBLICATION_MODE)
 

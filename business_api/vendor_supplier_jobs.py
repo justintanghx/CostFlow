@@ -203,6 +203,40 @@ async def vendor_supplier_replay(cur: Any, *, job_id: str, job_type: str):
     return None
 
 
+async def _require_current_vendor_repair_flow(cur: Any, job: dict[str, Any]) -> None:
+    """Reuse FLOW only for a fenced master repair with no FLOW prerequisite."""
+    if not job["_dependency_guard"].scope.global_write:
+        raise RuntimeError("vendor repair requires the organization input guard")
+    await cur.execute(
+        """with active_source as (
+          select source_key,record_key,source_batch_id from source_transactions
+          where org_id=%s and coalesce(is_deleted,0)=0
+        ), leaf_rows as (
+          select source_key,record_key,source_batch_id from business_flow_projection_leaf_rows
+          where org_id=%s and is_leaf=true
+        )
+        select count(*) filter(where leaf.record_key is null) as missing_leaf_count,
+          count(*) filter(where source.record_key is null) as extra_leaf_count,
+          count(*) filter(where source.record_key is not null and leaf.record_key is not null
+            and leaf.source_batch_id is distinct from source.source_batch_id) as stale_leaf_count,
+          exists(select 1 from business_compute_jobs where operation_id=%s
+            and job_type in ('rebuild_split_rows','rebuild_project_resolution')) as requires_operation_flow
+        from active_source source full join leaf_rows leaf using(source_key,record_key)""",
+        (ORG_ID, ORG_ID, _text(job.get("operation_id"))),
+    )
+    coverage = dict(await cur.fetchone() or {})
+    if coverage.get("requires_operation_flow") is not False:
+        raise RuntimeError("vendor resolution requires this operation's persisted flow projection")
+    counts = {key: int(coverage.get(key, -1)) for key in
+              ("missing_leaf_count", "extra_leaf_count", "stale_leaf_count")}
+    if any(count != 0 for count in counts.values()):
+        raise RuntimeError(
+            "vendor repair requires current complete persisted flow coverage "
+            f"(missing={counts['missing_leaf_count']}, extra={counts['extra_leaf_count']}, "
+            f"stale={counts['stale_leaf_count']})"
+        )
+
+
 async def rebuild_vendor_resolution(
     cur: Any,
     job: dict[str, Any],
@@ -258,10 +292,16 @@ async def rebuild_vendor_resolution(
         )
         flow_output = await cur.fetchone()
         if flow_output is None:
-            raise RuntimeError(
-                "vendor resolution requires this operation's persisted flow projection"
-            )
-        required_flow_revision = int(flow_output.get("output_revision") or 0)
+            if source_records or source_batch_id:
+                raise RuntimeError(
+                    "vendor resolution requires this operation's persisted flow projection"
+                )
+            # An unchanged refresh can restore shared vendor inputs without a
+            # source/FLOW job. Keep the global stale-record repair, but never
+            # combine newly imported source values with unconsumed old leaves.
+            await _require_current_vendor_repair_flow(cur, job)
+        else:
+            required_flow_revision = int(flow_output.get("output_revision") or 0)
     elif source_batch_id:
         await cur.execute(
             """
