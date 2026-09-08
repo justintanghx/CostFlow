@@ -64,6 +64,24 @@ hashes; the 60-second performance criterion failed. This local reproduction
 uses matching runtime versions and representative directory counts, not a
 production data copy or a measurement of WAN or GUI latency.
 
+The same fixed workload at `97405d89` subsequently measured **116.055 seconds**
+for full publication and **67.382 seconds** for the directory batch, reductions
+of 70.2% and 68.7% against shipping. Both still fail the 60-second criterion.
+The source fingerprint phase was separately 1.539 seconds. All 419 unchanged
+business hashes and independent fact readbacks passed. These are measured local
+runs, not a production latency promise; the financial preparation was 1.038
+seconds in this run. The representative typed project-area edit took 0.555
+seconds to commit and 2.289 seconds through two independent readers.
+
+The remaining full-publication stages included 43.204 seconds of fact
+preparation, 24.674 seconds of temporary compaction, 17.845 seconds of final
+binding and 19.635 seconds of snapshot INSERTs. Preparation includes packing
+and SQL; the nested timings must not all be added. The directory batch still
+prepared 419 candidate packages for 18.704 seconds, bound 438 packages for
+19.490 seconds and inserted their snapshots for 20.621 seconds. This justifies
+evaluating less eager publication in addition to the completed local fixes;
+see [client assembly and publication boundaries](CLOUD_PUBLICATION_CLIENT_BOUNDARY.md).
+
 The first repaired candidate
 `0e2ec822` still required **372.955 seconds** for full publication and
 **184.889 seconds** for 19 financial plus 419 directory-only publications.
