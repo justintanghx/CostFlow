@@ -87,6 +87,7 @@ from .postgres_pool import AsyncPostgresPool
 from .postgres_read_models import PostgresReadModelProvider
 from .read_models import (
     InvalidReadModelCursor,
+    ReadModelPending,
     ReadModelProvider,
     ReadModelUnavailable,
     UnavailableReadModelProvider,
@@ -102,6 +103,7 @@ from .repository import (
     UnknownImpact,
     _job_project_ids,
 )
+from .runtime_query_transfers import RuntimeTransferPending
 from .runtime_snapshot_builder import (
     _candidate_rows_payload as _candidate_rows_payload,
 )
@@ -838,7 +840,7 @@ async def _runtime_materialized_snapshot(
     # Reading a bounded FLOW page or a small master/summary never joins the
     # mutation worker queue. Check the published scope before reusing a cache.
     project_barrier = getattr(provider, "require_runtime_project_inputs", None)
-    query = {"scope_key": scope_key, "project_ids": project_ids}
+    query = {"view_key": clean_view, "scope_key": scope_key, "project_ids": project_ids}
     guarded_view = clean_view in {"flow", "cost_summary", "metrics", "cost_code", "supplier", "fee_category", "payment"}
     generation = ()
     if guarded_view and callable(project_barrier):
@@ -982,6 +984,9 @@ def create_app(
     import_lifecycle_store: PostgresImportLifecycleStore | None = None,
     secure_import_apply: Callable[[Any, Any, str], Awaitable[dict[str, Any]]] | None = None,
 ) -> FastAPI:
+    from .deferred_project_publication import deferred_publication_enabled
+
+    deferred_publication_enabled()  # Reject misspelled policy before accepting requests.
     settings = settings or Settings.from_env()
     _validate_production_settings(settings)
     graph = impact_graph or ImpactGraph()
@@ -1803,16 +1808,22 @@ def create_app(
                 await await_flow_projection_warm(view_key)
             if not callable(getattr(provider, "complete_flow_projection_at_event", None)):
                 raise ReadModelUnavailable("incremental FLOW reader is unavailable")
-            native = await _runtime_complete_snapshot_payload(
-                provider,
-                view_key="flow",
-                scope_key=scope,
-                user=user,
-                limit=200,
-                project_ids=tuple(project_ids),
-                event_sequence=int(item.event_sequence),
-                presentation_contract_version=presentation_contract_version,
-            )
+            try:
+                native = await _runtime_complete_snapshot_payload(
+                    provider,
+                    view_key="flow",
+                    scope_key=scope,
+                    user=user,
+                    limit=200,
+                    project_ids=tuple(project_ids),
+                    event_sequence=int(item.event_sequence),
+                    presentation_contract_version=presentation_contract_version,
+                )
+            except (ReadModelPending, RuntimeTransferPending):
+                # The durable change remains deliverable while its derived
+                # snapshot is being published. Clients use the existing
+                # manifest fallback; never attach an older financial snapshot.
+                return {}
             return {
                 "_snapshot_manifest": {
                     "view_key": "flow",

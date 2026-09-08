@@ -56,11 +56,23 @@ class PreparedProjectRollup:
     financial_changed: bool = True
 
 
-async def prepare_project_rollup(cur: Any, job: dict[str, Any]) -> PreparedProjectRollup:
+async def prepare_project_rollup(cur: Any, job: dict[str, Any], *, full_scope: bool = False) -> PreparedProjectRollup:
     """Calculate project facts before taking the final publication counter lock."""
-    await lock_projection_scope(cur, job)
+    guard = await lock_projection_scope(cur, job)
+    if full_scope and not guard.scope.global_write:
+        raise RuntimeError("complete project preparation requires the organization input guard")
+    return await prepare_project_rollup_inputs(cur, job, full_scope=full_scope)
+
+
+async def prepare_project_rollup_inputs(cur: Any, job: dict[str, Any], *, full_scope: bool = False) -> PreparedProjectRollup:
+    """Read financial inputs in the worker's read-only preparation transaction.
+
+    The deferred worker validates the complete captured input vector in a new
+    transaction before publishing this result. This function takes no business
+    locks and writes no domain state; the eager entry retains its input guard.
+    """
     job_id = str(job.get("job_id") or "").strip()
-    project_ids = _project_ids(job)
+    project_ids = () if full_scope else _project_ids(job)
     scoped_source_records = source_record_scope(job)
     await checkpoint_job(job, stage="project_rollups", current=0, total=1)
     await cur.execute(
@@ -104,13 +116,13 @@ async def prepare_project_rollup(cur: Any, job: dict[str, Any]) -> PreparedProje
             raise RuntimeError("scoped project rollup lost its persisted record scope")
         # The dependency guard includes projects whose saved ledgers reference
         # these records. Persisted scope is deliberately updated only at finish.
-        project_ids = _project_ids(job)
+        project_ids = () if full_scope else _project_ids(job)
         scoped_source_records = source_record_scope(persisted_job)
 
-    if scoped_source_records is not None and not project_ids:
+    if scoped_source_records is not None and not project_ids and not full_scope:
         return PreparedProjectRollup(project_ids=(), values_by_project={}, copy_forward=True)
 
-    if (job.get("request_scope") or {}).get("financial_change") is False:
+    if not full_scope and (job.get("request_scope") or {}).get("financial_change") is False:
         return await _prepare_project_note_refresh(cur, project_ids)
 
     await cur.execute(
@@ -311,13 +323,24 @@ async def _prepare_project_note_refresh(cur: Any, project_ids: tuple[str, ...]) 
     return PreparedProjectRollup(project_ids=project_ids, values_by_project=values_by_project, financial_changed=False)
 
 
-async def publish_prepared_project_rollup(cur: Any, job: dict[str, Any], prepared: PreparedProjectRollup) -> ProjectRollupResult:
+async def publish_prepared_project_rollup(cur: Any, job: dict[str, Any], prepared: PreparedProjectRollup,
+                                          *, input_proofs_by_project=None) -> ProjectRollupResult:
     """Merge the prepared scope into the latest complete snapshot atomically."""
     await validate_projection_scope(cur, job["_dependency_guard"])
     if prepared.replay is not None:
         return prepared.replay
     job_id = str(job.get("job_id") or "").strip()
     project_ids = prepared.project_ids
+    proof_columns = ",input_proof,input_hash" if input_proofs_by_project is not None else ""
+    if input_proofs_by_project is not None:
+        if set(input_proofs_by_project) != set(prepared.values_by_project):
+            raise RuntimeError("sealed project inputs do not match the calculated scope")
+        for project_id, sealed in input_proofs_by_project.items():
+            proof = sealed.get("proof") if isinstance(sealed, dict) else None
+            if (not isinstance(proof, dict) or proof.get("project_id") != project_id
+                    or proof.get("org_id") != ORG_ID or proof.get("schema_version") != 1
+                    or canonical_content_hash(proof) != sealed.get("hash")):
+                raise RuntimeError("sealed project inputs have an invalid identity")
     await cur.execute(
         """
         insert into business_projection_revisions(projection_key,revision,updated_at)
@@ -365,10 +388,10 @@ async def publish_prepared_project_rollup(cur: Any, job: dict[str, Any], prepare
         ):
             raise RuntimeError("scoped project rollup prior project identity is invalid")
         await cur.execute(
-            """insert into business_project_rollup_snapshot_rows(
-              output_revision,org_id,project_id,values,created_at
+            f"""insert into business_project_rollup_snapshot_rows(
+              output_revision,org_id,project_id,values,created_at{proof_columns}
             )
-            select %s,org_id,project_id,values,now()
+            select %s,org_id,project_id,values,now(){proof_columns}
             from business_project_rollup_snapshot_rows
             where output_revision=%s and org_id=%s""",
             (output_revision, current_revision, ORG_ID),
@@ -436,16 +459,22 @@ async def publish_prepared_project_rollup(cur: Any, job: dict[str, Any], prepare
         return ProjectRollupResult(output_revision=output_revision, row_count=copied_rows)
 
     if project_ids:
+        proof_values = ",prior.input_proof,prior.input_hash" if input_proofs_by_project is not None else ""
+        proof_join = ("left join business_project_rollup_snapshot_rows prior "
+                      "on prior.output_revision=current_rows.output_revision "
+                      "and prior.org_id=current_rows.org_id and prior.project_id=current_rows.project_id"
+                      if input_proofs_by_project is not None else "")
         await cur.execute(
-            """
+            f"""
             insert into business_project_rollup_snapshot_rows(
-              output_revision,org_id,project_id,values,created_at
+              output_revision,org_id,project_id,values,created_at{proof_columns}
             )
             select %s,current_rows.org_id,current_rows.project_id,
               case when current_rows.values ? 'financial_output_revision' then current_rows.values
               else current_rows.values || jsonb_build_object(
-                'financial_output_revision',current_rows.output_revision) end,now()
+                'financial_output_revision',current_rows.output_revision) end,now(){proof_values}
             from business_project_rollup_rows current_rows
+            {proof_join}
             where current_rows.org_id=%s
               and current_rows.project_id<>all(%s::text[])
             on conflict(output_revision,org_id,project_id) do nothing
@@ -453,21 +482,36 @@ async def publish_prepared_project_rollup(cur: Any, job: dict[str, Any], prepare
             (output_revision, ORG_ID, list(project_ids)),
         )
 
+    previous_values = {}
+    if input_proofs_by_project is not None and prepared.values_by_project:
+        await cur.execute("select project_id,values from business_project_rollup_rows "
+                          "where org_id=%s and project_id=any(%s::text[])",
+                          (ORG_ID, list(prepared.values_by_project)))
+        previous_values = {str(row["project_id"]): _json_object(row["values"]) for row in await cur.fetchall()}
     for project_id, values in prepared.values_by_project.items():
         if prepared.financial_changed:
-            values = {**values, "financial_output_revision": output_revision}
+            previous = previous_values.get(project_id, {})
+            same_values = (bool(previous) and
+                {key: value for key, value in previous.items() if key != "financial_output_revision"} ==
+                {key: value for key, value in values.items() if key != "financial_output_revision"})
+            financial_revision = (int(previous.get("financial_output_revision") or 0)
+                                  if same_values else output_revision)
+            values = {**values, "financial_output_revision": financial_revision or output_revision}
+        sealed = (input_proofs_by_project or {}).get(project_id)
+        proof_values = ",%s::jsonb,%s" if input_proofs_by_project is not None else ""
         await cur.execute(
-            """
+            f"""
             insert into business_project_rollup_snapshot_rows(
-              output_revision,org_id,project_id,values,created_at
-            ) values(%s,%s,%s,%s::jsonb,now())
+              output_revision,org_id,project_id,values,created_at{proof_columns}
+            ) values(%s,%s,%s,%s::jsonb,now(){proof_values})
             """,
             (
                 output_revision,
                 ORG_ID,
                 project_id,
                 json.dumps(values, ensure_ascii=False, sort_keys=True, separators=(",", ":")),
-            ),
+            ) + ((json.dumps(sealed["proof"], ensure_ascii=False, sort_keys=True, separators=(",", ":")), sealed["hash"])
+                 if sealed else ()),
         )
 
     await cur.execute(

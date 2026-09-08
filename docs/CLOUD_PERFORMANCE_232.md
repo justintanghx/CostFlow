@@ -343,6 +343,31 @@ the exclusive gate after existing comparison/head/counter writes creates a
 lock-order cycle with normal editors or other publishers. That proposed change
 was rejected; this long global lock is still unresolved.
 
+Real source-import/edit regression testing also found a stale-input hazard:
+after a source amount changed from 100 to 200, an automatic leaf could still
+carry 100 and the old row revision. Its first cost-code edit then acknowledged
+success while copying 100 into a manual split. Both first materialization and
+restored automatic-input paths now compare every consumed leaf's source batch
+with the active source before writing. A stale leaf returns
+`409 split_projection_pending`; rejected edits leave source, split, revision,
+audit, event and job state unchanged. Once the real projection catches up,
+the edit preserves 200 and two independent providers agree on the final facts.
+
+Overlapping edits exposed a separate scheduling error. Publication ordering
+previously considered prerequisites within the same operation, allowing an older
+project publication to run before a later operation's queued input jobs in that
+project. Complete-source validation correctly rejected that partial state, but
+the runner consumed a failure attempt. Publication admission now waits for
+intersecting input stages across operations. A waiting global publication also
+allows those newer prerequisites to run. The worker rechecks after acquiring
+its actual input scope, covering an edit committed between claim and scope lock.
+Only that verified wait returns to the queue without spending an attempt; the
+update requires the same unexpired lease, attempt and uncancelled running state.
+Expired or reclaimed ownership cannot change the job. Actual computation errors,
+terminal input failures and cancellation retain their existing failure behavior.
+Focused PostgreSQL tests cover the interleaved edit through two independent
+readers, scope separation, the claim/lock race and ownership/cancellation races.
+
 ## Further publication work
 
 The current project-only encoder emits canonical JSON, hashes the same bytes it
@@ -382,6 +407,27 @@ fixture includes split rows, 278 cost codes, and larger supplier/contract
 directories as reported above. It still does not reproduce every production
 budget detail, source text distribution, WAN condition, or competing user load.
 
+Production-shape calibration on September 9 found 97 current budget versions
+with 20,254 recognition entries, of which 20,247 contain a cost code. Their
+snapshot payloads total 19,242,238 bytes. The timing fixture's 97 one-row budgets
+therefore substantially underrepresent budget preparation. Its financial stage
+timings must not be described as production computation times. The production
+counts also found no saved ledger records, 833 active contract headers, and 761
+active lines under active headers; the fixture has 833 synthetic contract lines.
+
+A bounded production read-only measurement of shipping `_load_p1_project_financial_facts`
+then completed in 5.820 seconds (3.014 seconds of process CPU), with 438 projects,
+97 current budgets and 10,762 resulting cost-code fact rows. Budget allocation
+took 0.987 seconds, per-project financial formulas 1.083 seconds, and canonical
+FLOW SQL execution 2.713 seconds. The entire probe including result hashing and
+rollback took 6.468 seconds. Eleven shipping source files were verified against
+Git after allowing only their confirmed CRLF line endings. A read-only repeatable
+read transaction, five-second statement timeout and eight-second process deadline
+bounded the probe. This is one instrumented production core measurement, excluding
+outer preparation, completeness checks, ledger refresh, publishing and delivery.
+It does not replace the representative before/after pair or prove a 5.820-second
+user-visible result.
+
 Four focused failures also reproduce in an independent archive of the untouched
 baseline commit. Two fixtures omitted the now-required authoritative
 `scope_cost_code`; one asserted obsolete non-editability for an off-process
@@ -402,6 +448,132 @@ benchmark.
 Final before/after workloads, correctness checks, retained gate identity,
 independent review, and production application/rollback instructions will be
 recorded here after the source is stable.
+
+The first retained gate at `32c8edab` (source unchanged from `97405d89`) completed
+with a failed terminal: lane A had 11 failures, 5,623 passes and one skip; isolated
+lane B passed all 736 tests; PostgreSQL lane C had 15 failures and 277 passes.
+Compile, gating Ruff checks and generated-document consistency passed. Two lane A
+failures and one lane C failure are branch-related test-interface mismatches.
+Other failures include stale shipping-version fixtures, certificate diagnostic
+formatting, and an uninitialized public acceptance schema in the new local test
+database. These are being repaired and rechecked without weakening the retained
+assertions. Focused results do not replace this failed gate or establish that the
+remaining publication and editing latency is resolved.
+
+## Financial-first qualification
+
+The opt-in `deferred_v1` publication path now separates financial input seals
+from requested project packets. Migration 059 preserves old financial rows with
+nullable proof columns. Default eager operation and queued-job mode identities
+remain available. Detailed boundaries are documented in
+[CLOUD_PUBLICATION_CLIENT_BOUNDARY.md](CLOUD_PUBLICATION_CLIENT_BOUNDARY.md).
+
+Two initial real PostgreSQL scenarios pass: complete financial publication with
+zero packets followed by exactly one requested packet and two matching readers;
+and a queued packet target superseded by a real directory edit without a false
+head. An unrelated project's typed edit advances the overall financial output
+while preserving the requested project's proof, financial-value revision and
+entire packet. The retained candidate gate is pending.
+
+The first deferred representative run uses the same 438 projects, 30,002 source
+records, 40,003 process leaves, 1,778 vendors, 833 contracts, 278 cost codes and
+97 single-row budgets as the earlier Linux/PostgreSQL 15.8 benchmark. Its real
+financial worker completed in 7.825 seconds with zero project packets. The first
+requested project's worker took 2.112 seconds; admission through two independent
+readers and all five local view assemblers took 2.970 seconds and produced exactly
+one packet. The 11.911-second validation terminal includes additional full-value
+hash checks and is not a measured GUI or HTTP response time. The unchanged
+synthetic display criteria select zero Cost Summary rows, so this run establishes
+financial publication and requested-project timing, not a populated summary's
+user-visible latency. The separate real API test exercises a populated summary.
+
+The new terminal deliberately omits the other 437 unrequested packets. It must
+not be described as a faster completion of the old benchmark's entire 438-packet
+output. Production-shaped budget entries, concurrent recognized-code saving,
+old/new complete financial value comparison and source-import upstream stages
+remain separate qualification requirements. The observed global lock acquisition
+through worker return is 7.770 seconds; this upper bound is not yet a measured
+concurrent edit wait.
+
+A subsequent count-calibrated run uses 20,254 synthetic budget entries, of which
+20,247 carry the same cost code. It does not reproduce production's distribution
+of project/cost-code facts. Its natural concurrent test submitted a real typed
+recognized-code edit immediately after the global financial lock was acquired,
+without pausing the worker. Saving waited 8.910 seconds while the financial worker
+took 8.595 seconds; the edit's four queued computation stages then took another
+7.509 seconds. All persisted input and OCC checks passed, but editing latency
+remains unacceptable. Read/compute preparation must be separated from the final
+locked publication, with current input-version and prerequisite revalidation
+before committing. This further lock repair is not yet qualified.
+
+In the same fixture, the input-coverage SQL was independently compared in one
+read-only snapshot. Replacing a lateral aggregate per source record with one
+grouped aggregate preserved every returned row and full hash, including leaves
+belonging to other projects in the same record. Three interleaved runs reduced
+the full-scope median from 3.429 to 2.588 seconds; the single-project case was
+unchanged at approximately 0.010 seconds. The grouped query is now implemented.
+This improvement is not sufficient to resolve the measured global edit wait.
+
+The separate edit-response repair permits serial recognized-code and remark
+edits only from verified authority or the same client's valid acknowledgment.
+An in-flight request, unknown automatic sibling revision, session/event gap or
+conflict keeps the appropriate cells fenced. Failed input remains until the
+user retries/corrects that cell or explicitly selects its verified cloud value.
+Focused real Qt model tests and separate real PostgreSQL source-staleness tests
+pass; this is not yet a direct Qt-to-HTTP end-to-end acceptance result. That real
+chain exposed another defect: a typed publication wait inside the FLOW event
+enricher terminated an already-open SSE stream. The server now preserves the
+original durable event without an embedded manifest for these two explicit
+pending types. Corruption, authorization and other unavailable errors still
+fail. Client acknowledgment/event identity and unverified observation cursors are
+validated separately against the real restricted event payload. A subsequent
+real Grid-to-HTTP-to-PostgreSQL/SSE scenario passes two consecutive recognized-code
+edits, drains all eight actual edit jobs, preserves every raw source field, and
+verifies both displayed and normalized codes plus OCC in a fresh snapshot. A
+second independent provider returns the same final HTTP hash and sequence. This
+scenario exposed and fixed fresh acknowledgment cleanup replacing a pure code
+with its descriptive display text. The final three real/fresh-ACK checks passed
+in 16.28 seconds; that test-run duration is not an edit latency measurement.
+
+The original materializer also held its project guard while preparing the packet.
+A natural same-project edit in the 438-project fixture waited 1.643 seconds while
+materialization took 1.720 seconds. The revised worker prepares in an unlocked
+read-only snapshot and only then begins guarded validation/publication. Initial
+real PostgreSQL tests verify F/M publication, stale preparation rollback with
+attempt refund, unchanged raw records, independent readers and lease/cancellation
+fences. Representative measurements must still cover edits both during preparation
+and immediately after the final locks are acquired. Measuring only the unlocked
+phase would not establish responsive editing throughout publication.
+
+The next representative run calibrates the 20,254 budget entries across multiple
+codes, producing 10,978 financial cost-code facts (production's read-only count
+was 10,762; distributions are not identical). The shipping image's complete
+financial values, including each financial-value revision, exactly match the new
+publisher on the same fixture. The old-image reference runs its real financial
+prepare/publish transaction and rolls it back; it does not build all 438 packets.
+The new financial worker takes 16.146 seconds and produces zero packets; the
+requested project takes 1.669 seconds. These are different output terminals from
+the earlier full 438-packet benchmark.
+
+Performance is still RED. A recognized-code edit submitted immediately after
+the final financial dependency locks were acquired waited 5.402 seconds. Initial
+uncontended lock acquisition through worker return was 5.182 seconds. The
+financial publisher alone took 2.112 seconds, including 438 snapshot inserts;
+final version checks, scope/proof work and writes remain optimization targets.
+The same-process preparation-time edit took 5.203 seconds despite no final guard
+being acquired; that harness shares a Python event loop for API and worker, unlike
+production's separate processes. An independent-process probe is required before
+attributing that delay to the production API. A later repeated-edit assertion
+stopped the run before its final materializer-lock measurement; the run is not an
+overall passing terminal.
+
+Real batch-history regression also exposed a readiness error: a duplicate
+financial job cancelled by the transaction's legitimate job coalescer was
+misclassified as failed work. The reader now follows the same retained-job
+identity checks as the worker. Five real HTTP/PostgreSQL states pass: queued and
+running retained work remain typed pending and then publish successfully; an
+actual cancellation request, dead retained job or cross-operation forged link
+remains unavailable without repeated GETs creating work.
 
 ## Project calculation eligibility under discussion
 

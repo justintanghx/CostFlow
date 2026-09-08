@@ -988,7 +988,9 @@ def _source_import_job_request_scope(
     """Keep global vendor coverage repairable across concurrent source scopes."""
     if str(job_type or "").strip() == "rebuild_vendor_resolution":
         return {"source_records": []}
-    return dict(request_scope or {})
+    from .deferred_project_publication import publication_request_scope
+
+    return publication_request_scope(job_type, request_scope)
 
 
 class PostgresBusinessRepository:
@@ -1401,11 +1403,12 @@ class PostgresBusinessRepository:
                 cur, org_id=user.org_id, project_id=body.entity_id, content_hash=comparison.get("comparison_hash"))
             compute_jobs = [] if ready else ["recalculate_project_rollups"]
         for job_type in compute_jobs:
+            from .deferred_project_publication import publication_request_scope
             from .dependency_scopes import projection_global_write
 
-            job_request_scope = {**request_scope, "dependency_global": projection_global_write({
+            job_request_scope = publication_request_scope(job_type, {**request_scope, "dependency_global": projection_global_write({
                 "job_type": job_type, "project_ids": project_ids, "source_batch_id": source_batch_id,
-                "request_scope": request_scope})}
+                "request_scope": request_scope})})
             job = QueuedJob(
                 job_id=uuid.uuid4().hex,
                 job_type=job_type,
@@ -2889,7 +2892,7 @@ class PostgresBusinessRepository:
                         await lock_global_scope(cur, org_id=user.org_id)
                         refresh_jobs = ("rebuild_vendor_resolution", "recalculate_supplier_rollups", "recalculate_project_rollups")
                 for job_type in refresh_jobs:
-                    job_request_scope = _source_import_job_request_scope(job_type, request_scope) if business_changed else {}
+                    job_request_scope = _source_import_job_request_scope(job_type, request_scope if business_changed else {})
                     job = QueuedJob(
                         job_id=uuid.uuid4().hex,
                         job_type=job_type,
@@ -3191,6 +3194,8 @@ class PostgresBusinessRepository:
     ) -> ComputeJobResponse:
         from psycopg.types.json import Jsonb
 
+        from .deferred_project_publication import publication_request_scope
+
         clean_job_type = str(body.job_type or "").strip()
         if clean_job_type not in KNOWN_JOB_TYPES:
             raise MutationRejected(400, "unknown_job_type", "compute job type is not registered")
@@ -3300,7 +3305,7 @@ class PostgresBusinessRepository:
                         source_key,
                         source_batch_id,
                         idempotency_key,
-                        Jsonb(body.scope),
+                        Jsonb(publication_request_scope(clean_job_type, body.scope)),
                         Jsonb(body.payload),
                         str(body.client_job_id or "").strip(),
                     ),

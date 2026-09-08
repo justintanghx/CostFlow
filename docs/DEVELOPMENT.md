@@ -153,8 +153,22 @@ Confirmed active computation uses a distinct pending response; unresolved failed
 jobs and malformed results remain unavailable errors. The desktop separates
 those states from transport failure, retains the verified read-only surface,
 and shows a saved acknowledgment while authoritative results are being confirmed.
-An incremental event advances the subscription cursor only after its verification
-or normal delivery succeeds.
+An incremental event advances the verified subscription cursor only after its
+content is verified. While publication is explicitly pending, the listener may
+observe ordered notifications without advancing the reconnect cursor or replacing
+verified facts. Reconnection starts from that verified cursor. The server retains
+the original durable event when either recognized publication-pending type prevents
+an embedded snapshot; other failures are still surfaced.
+
+Recognized-code and remark edits retain their local input until acknowledged.
+After a valid own acknowledgment, another serial edit may use its own verified
+entity and field revision while derived publication remains pending. A busy
+request, unknown automatic sibling revision, foreign event, gap or conflict keeps
+the applicable input fenced. A full mutation receipt and its restricted SSE signal
+are validated against their respective payload hashes, then matched by the actual
+operation, client mutation, entity, field and revision. Fresh rows retire covered
+acknowledgments without overwriting normalized semantic values with display text.
+Failed input remains available for an explicit retry, correction or discard.
 
 Publication JSON uses bounded C-encoded subtrees instead of a Python loop over
 millions of tiny tokens; transfer byte limits and exact decoded content remain.
@@ -168,19 +182,41 @@ encoded publication bytes rather than serializing the fact tree again on the
 event loop. See [the 2.3.2 cloud performance investigation](CLOUD_PERFORMANCE_232.md)
 for measured workloads and the production application boundary.
 
-Mutations and workers share project/actual-candidate dependency guards. Heavy
-preparation precedes the short global publication lock. A multi-project
-publication shares dropdown directory reads and terminal-job capture only
-within that protected transaction, with contract choices filtered per project.
+Mutations and workers share project/actual-candidate dependency guards. The
+default eager publisher shares dropdown directory reads and terminal-job capture
+within its protected transaction, with contract choices filtered per project.
 No shared capture survives into another publication. Unrelated project
-financial identities and FLOW cursors stay stable. Runtime metadata barriers
-batch project heads, ordinary viewing does not enqueue computation, and pure
-formatting/hashing runs off the API event loop. Pure note changes reuse prior
+financial identities and FLOW cursors stay stable. Its runtime metadata barriers
+batch project heads, and ordinary eager-mode reads do not enqueue computation.
+Pure formatting/hashing runs off the API event loop. Pure note changes reuse prior
 financial values while refreshing note content, OCC and notifications. The server
 classifies exact note fields and actual supplier-job dependencies; clients cannot
 forge these job flags. Mixed financial batches conservatively recalculate. See
 [`CLOUD_FACTS_CLIENT_VIEWS_PROPOSAL.md`](CLOUD_FACTS_CLIENT_VIEWS_PROPOSAL.md) for
 the approved division, local measurements and migration/recovery boundaries.
+
+The opt-in `BUSINESS_PROJECT_PUBLICATION_MODE=deferred_v1` path publishes complete
+financial values and input seals before generating requested project packets.
+The mode is bound to each newly queued financial job; changing the environment
+does not reinterpret existing queued jobs. Migration 059 adds nullable proof/hash
+columns while preserving old financial values and eager readers. Summary and
+metric readiness use the financial seals. A cold project read, after existing
+authorization, admits at most one durable materialization per input target and
+returns typed pending. Failed, cancelled or exhausted work is visible and cannot
+be restarted indefinitely by GET; the existing project recalculation action
+provides an explicit repair route. No calculation-eligibility field is introduced.
+
+Deferred workers prepare in a read-only repeatable-read transaction without
+business advisory locks. A requested packet is also bound, hashed and compressed
+there. After ending that transaction, the worker obtains the existing dependency
+guards and revalidates the complete original input versions before its own version
+increments, actual scope, financial baseline and unfinished prerequisites. Only
+then can it atomically publish. Changed inputs refund only the current live,
+uncancelled attempt; cancellation and reclaimed leases cannot publish or refund
+another worker's job. This design is under qualification, including the time
+spent in final locked validation and writes. See
+[`CLOUD_PUBLICATION_CLIENT_BOUNDARY.md`](CLOUD_PUBLICATION_CLIENT_BOUNDARY.md)
+for the compatibility, consistency and deployment boundaries.
 
 The project publication barrier checks historical terminal jobs once per shared
 coverage identity. Active or failed jobs and uncovered dead/cancelled jobs still
@@ -224,11 +260,11 @@ splits, contract attribution or financial projections locally.
   PostgreSQL for shared business data. SQLite may contain only allowlisted
   device-private state and is never a shared-business fallback.
 - Entry point: `python CostFlow.py` (thin launcher) or `python -m costflow`.
-The active 2.3.1 candidate release authority is the exact-H retained Gate, the
+The active 2.3.2 candidate release authority is the exact-H retained Gate, the
 certificate-store-only signed local Build manifest, and the independently
 authorized receipts validated by `scripts/release_226_tail.py`. The public
 v2.3.0 tag, versioned assets and captured feed/release evidence are immutable
-release history and cannot be overwritten or relabelled as 2.3.1 evidence. The
+release history and cannot be overwritten or relabelled as 2.3.2 evidence. The
 live feed may advance only after the new versioned assets pass remote readback.
 The formal successor deployment validates the installed migration ledger and
 applies only missing migrations045–058 in one transaction with every database

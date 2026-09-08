@@ -2176,6 +2176,9 @@ async def _materialize_automatic_projection_tree(
             "flow projection tree is incomplete",
         )
 
+    from .split_edit_inputs import require_current_automatic_source
+
+    await require_current_automatic_source(cur, tree, org_id=ORG_ID)
     await cur.execute(
         """insert into split_rows(
           row_id,record_id,record_key,parent_row_id,level,sort_order,

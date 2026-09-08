@@ -92,4 +92,6 @@ def test_signing_ca_preflight_checks_the_real_chain(tmp_path: Path, case: str) -
     else:
         assert completed.returncode == 2
         assert not completed.stdout.strip()
-        assert "certificate chain" in completed.stderr
+        # PowerShell's host formatting can wrap in the middle of a word when
+        # the absolute script path consumes most of the diagnostic line.
+        assert "certificatechain" in "".join(completed.stderr.split())

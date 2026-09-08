@@ -197,7 +197,7 @@ async def _seal_source_inputs(cur):
         )
 
 
-def _read(dsn, **kwargs):
+def _read(dsn, *, missing_publication=False, **kwargs):
     from psycopg import Connection
     from psycopg.rows import dict_row
 
@@ -207,13 +207,22 @@ def _read(dsn, **kwargs):
     with Connection.connect(dsn, row_factory=dict_row) as conn:
         def fetchall(sql, params):
             queries.append(sql)
-            assert "business_project_analysis_" in sql
+            if len(queries) == 1:
+                assert "business_project_analysis_" in sql
+            else:
+                assert missing_publication and len(queries) == 2
+                assert "business_compute_jobs" in sql and "cloud_project_master" in sql
+                assert params == ("local", ["project-1"])
             return conn.execute(sql, params).fetchall()
 
         provider = PostgresReadModelProvider(dsn)
         provider._fetchall = fetchall  # Preserve the real psycopg JSONB bytes' scalar types.
-        result = provider.analysis_projection(project_ids=("project-1",), max_limit=1000, **kwargs)
-    assert len(queries) == 1, "one immutable project fact bundle supplies every legacy view"
+        try:
+            result = provider.analysis_projection(project_ids=("project-1",), max_limit=1000, **kwargs)
+        finally:
+            assert len(queries) == (2 if missing_publication else 1), (
+                "one immutable bundle supplies every view; only a missing bundle reads pending work"
+            )
     return result
 
 
@@ -525,7 +534,7 @@ async def _publication(dsn):
             await cur.execute("delete from business_project_runtime_snapshots where view_key='project_facts' "
                               "and revision=(select revision from business_project_analysis_heads where project_id='project-1')")
     with pytest.raises(ReadModelUnavailable, match="awaiting publication"):
-        await asyncio.to_thread(_read, dsn, view_key="supplier")
+        await asyncio.to_thread(_read, dsn, view_key="supplier", missing_publication=True)
     await repository._pool.close()
 
 

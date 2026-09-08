@@ -189,11 +189,17 @@ def _authority(scope, *, native, masters, candidates):
     return authority
 
 
-async def prepare_publication_candidates(cur, *, org_id, project_ids):
+async def prepare_publication_candidates(cur, *, org_id, project_ids, master_only=False):
     """Read protected shared directories once for this publication transaction."""
-    from costflow.services.cloud_dropdown_candidates import CONTRACT_SOURCE, source_keys_for_view
+    from costflow.services.cloud_dropdown_candidates import (
+        CONTRACT_SOURCE,
+        PROJECT_SOURCE,
+        build_candidate_source_payload,
+        source_keys_for_view,
+    )
 
-    from .postgres_read_models import PostgresReadModelProvider
+    from .change_events import canonical_content_hash
+    from .postgres_read_models import PostgresReadModelProvider, _project_is_sub_row
     from .project_analysis_outputs import _build_with_transaction_reader
     from .runtime_snapshot_builder import (
         _runtime_contract_candidate_payload,
@@ -206,7 +212,20 @@ async def prepare_publication_candidates(cur, *, org_id, project_ids):
         async def load():
             sources = {}
             for key in source_keys_for_view("cost_code"):
-                if key != CONTRACT_SOURCE:
+                if master_only and key == PROJECT_SOURCE:
+                    # A project picker depends on the shared master, not every
+                    # other project's independently editable profile/cells.
+                    rows = fetchall("select p.project_id,p.project_number,p.project_name,"
+                                    "p.raw_json as project_raw_json,coalesce(version.revision,p.revision,0) as revision "
+                                    "from cloud_project_master p left join business_revisions version "
+                                    "on version.entity_key='project_master:' || p.project_id "
+                                    "where p.org_id=%s and coalesce(p.is_deleted,0)=0 "
+                                    "order by coalesce(nullif(p.project_number,''),p.project_id),p.project_name", (org_id,))
+                    sources[key] = build_candidate_source_payload(key,
+                        [{**row, "project_number": row.get("project_number") or row["project_id"],
+                          "is_sub_row": _project_is_sub_row(row)} for row in rows],
+                        source_complete=True, empty_authority_verified=True, revision=canonical_content_hash(rows))
+                elif key != CONTRACT_SOURCE:
                     sources[key] = await _runtime_dropdown_candidate_source(provider, key, project_ids=project_ids)
             try:
                 contracts = await _runtime_contract_candidate_payload(provider, project_ids=project_ids)
@@ -251,7 +270,7 @@ def _refresh_contract_candidate_scopes(scope, candidates):
 
 
 async def prepare_project_facts(cur, *, org_id, project_id, financial_values, source_coverage, financial_changed=True,
-                                candidate_inputs=None, flow_identity=None):
+                                candidate_inputs=None, flow_identity=None, prepared_metadata=None):
     """Read one protected scope and prepare its bytes without a global counter lock."""
     from .analysis_projections import _load_cost_scope, _metadata
     from .postgres_read_models import PostgresReadModelProvider
@@ -274,8 +293,13 @@ async def prepare_project_facts(cur, *, org_id, project_id, financial_values, so
     financial_rows = [{"project_id": project_id, "values": financial_values, "output_revision": 1}]
 
     def build(fetchall):
-        metadata = _metadata(fetchall, org_id=org_id, view_key="cost_code", project_ids=(project_id,),
-                             prepared_project_revision=1)
+        metadata = (deepcopy(prepared_metadata) if prepared_metadata is not None else
+                    _metadata(fetchall, org_id=org_id, view_key="cost_code", project_ids=(project_id,),
+                              prepared_project_revision=1))
+        if (not isinstance(metadata, dict) or not metadata.get("generated_at")
+                or not isinstance(metadata.get("component_revisions"), dict)
+                or metadata["component_revisions"].get("project_rollup") != 1):
+            raise ReadModelUnavailable("prepared project metadata has no sealed input identity")
         scope = _load_cost_scope(fetchall, org_id=org_id, project_ids=(project_id,), metadata=metadata,
                                  prepared_financial_rows=financial_rows)
         masters = list(fetchall(

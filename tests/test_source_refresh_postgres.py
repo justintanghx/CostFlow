@@ -15,6 +15,173 @@ from tests.test_business_api_postgres_roundtrip import postgres_dsn as _postgres
 postgres_dsn = _postgres_dsn
 
 
+@pytest.mark.parametrize(("source_batch", "leaf_batches", "rejected"), [
+    (None, [None, None], False), ("", ["", ""], False), ("new", ["new", "new"], False),
+    ("new", ["new", "old"], True), (None, [""], True), ("", [None], True),
+])
+def test_automatic_source_batch_guard_preserves_null_identity_and_checks_every_leaf(source_batch, leaf_batches, rejected):
+    from business_api.repository import MutationRejected
+    from business_api.split_edit_inputs import require_current_automatic_source
+
+    class Cursor:
+        async def execute(self, sql, params):
+            assert "from source_transactions" in sql and "coalesce(is_deleted,0)=0" in sql
+            assert params == ("local", "speed_lark", "guard-record")
+
+        async def fetchone(self):
+            return {"source_batch_id": source_batch}
+
+    rows = [{"org_id": "local", "source_key": "speed_lark", "record_key": "guard-record",
+             "source_batch_id": batch} for batch in leaf_batches]
+    if rejected:
+        with pytest.raises(MutationRejected) as error:
+            _run_async(require_current_automatic_source(Cursor(), rows, org_id="local"))
+        assert error.value.status_code == 409 and error.value.code == "split_projection_pending"
+    else:
+        _run_async(require_current_automatic_source(Cursor(), rows, org_id="local"))
+
+
+@pytest.mark.parametrize(("dormant", "interleaved"), [(False, False), (True, False), (False, True)],
+                         ids=["first-edit", "dormant-input", "interleaved-independent-edit"])
+def test_source_refresh_rejects_stale_automatic_edit_before_materializing_amount(postgres_dsn, dormant, interleaved):
+    from business_api.models import MutationDryRunRequest
+    from business_api.postgres_mutations import _materialize_automatic_projection_tree
+    from business_api.repository import MutationRejected
+
+    async def scenario():
+        repository = PostgresBusinessRepository(postgres_dsn)
+        user = UserContext(user_id="source-edit-race", role="super_admin")
+        impact = ImpactGraph()
+
+        async def read(sql, params=()):
+            async with repository._pool.connection() as conn:
+                return [dict(row) for row in await (await conn.execute(sql, params)).fetchall()]
+
+        async def import_rows(rows, revision):
+            request = SourceImportRequest(source_kind="source_rows", source_key="speed_lark",
+                base_revision=revision, client_import_id=uuid.uuid4().hex, import_mode="snapshot", rows=rows)
+            return await repository.import_source(request, user=user, impact=impact.resolve("import", "source_rows"),
+                operation_id=request.client_import_id, diagnostics_id="stale-auto-import")
+
+        def command(row, value="01-01-0020"):
+            return MutationDryRunRequest(operation="update", entity_type="split_row", entity_id=row["row_id"],
+                field_key="recognized_cost_code", expected_revision=row.get("revision", row["output_revision"]),
+                revision_scope="row", client_mutation_id=uuid.uuid4().hex,
+                payload={"row_id": row["row_id"], "project_id": "project-1",
+                         "field_key": "recognized_cost_code", "new_value": value})
+
+        async def edit(row):
+            body = command(row)
+            return await repository.commit_mutation(body, user=user, impact=impact.resolve("update", "split_row"),
+                operation_id=body.client_mutation_id, diagnostics_id="stale-auto-edit")
+
+        async def state():
+            return {table: await read("select to_jsonb(value) as row from " + table +
+                " value order by to_jsonb(value)::text") for table in (
+                    "source_transactions", "split_rows", "business_revisions", "business_mutations",
+                    "business_compute_jobs", "business_change_events", "business_audit_history")}
+
+        async def rejects_without_writes(row):
+            before = await state()
+            rejected = None
+            try:
+                await edit(row)
+            except MutationRejected as exc:
+                rejected = exc
+            materialized = await read("select split_amount,is_user_modified from split_rows where row_id=%s",
+                                      (row["row_id"],))
+            assert rejected is not None, {"unexpected_successful_edit": materialized,
+                "source_amount": "200", "old_leaf_amount": "100"}
+            assert rejected.status_code == 409 and rejected.code == "split_projection_pending"
+            assert await state() == before
+
+        try:
+            async with repository._pool.connection() as conn:
+                await conn.execute("update cloud_project_master set project_name='16970 Cypress Way' "
+                                   "where project_id='project-1'")
+                await conn.execute("insert into cloud_cost_code_dict(org_id,code,description,level) values "
+                                   "('local','01-00-0000','General',1),('local','01-01-0000','Labor',2),"
+                                   "('local','01-01-0010','Original',3),('local','01-01-0020','Changed',3)")
+                await conn.execute("insert into business_contract_rollup_outputs(output_revision,job_id,job_type,row_count) "
+                                   "values(1,'stale-auto-contracts','recalculate_contract_rollups',0)")
+            rows = [{"record_key": f"speed_lark:request:stale-{key}", "request_no": f"20260909{index:04}",
+                     "amount": "100", "flow_split_amount": "100", "payee": "Acme", "status": "Approved",
+                     "flow_type": "Speed Lark", "desc_project": "16970 Cypress Way",
+                     "desc_cost_code": "01-01-0010", "sw_project_addr": "16970 Cypress Way",
+                     "sw_cost_code": "01-01-0010"} for index, key in enumerate(("b", "c"), 1)]
+            imported = await import_rows(rows, 0)
+            completed = await repository.run_queued_compute_jobs(max_jobs=5)
+            assert completed.attempted == completed.completed == 5
+            leaves = await read("select * from business_flow_projection_leaf_rows where is_leaf order by record_key")
+            assert len(leaves) == 2 and all(row["split_amount"] == 100 for row in leaves)
+            target, unchanged = leaves
+            if dormant:
+                # Use the real materializer and genuine published input; do not
+                # manufacture a split amount or a source/projection identity.
+                async with repository._pool.connection() as conn:
+                    async with conn.cursor() as cur:
+                        from business_api.financial_ledger_accounting import (
+                            lock_accounting_mutation_scope,
+                        )
+
+                        body = command(target)
+                        await lock_accounting_mutation_scope(cur, body, user)
+                        await _materialize_automatic_projection_tree(cur, body, row_id=target["row_id"])
+                assert (await read("select is_user_modified from split_rows where row_id=%s", (target["row_id"],))) == [
+                    {"is_user_modified": 0}]
+            await import_rows([{**rows[0], "amount": "200", "flow_split_amount": "200"}, rows[1]], imported.revision)
+            await rejects_without_writes(target)
+            fingerprint = await repository.run_queued_compute_jobs(max_jobs=1)
+            assert fingerprint.completed == 1 and fingerprint.items[0].job_type == "fingerprint_source_rows"
+            await rejects_without_writes(target)
+            # Another source record retains its own batch/OCC, even though the
+            # same project's changed source is still waiting for its flow job.
+            if interleaved:
+                await edit(unchanged)
+            completed = await repository.run_queued_compute_jobs(max_jobs=20)
+            assert completed.failed == 0, [(item.job_type, item.detail) for item in completed.items if item.status == "failed"]
+            fresh = (await read("select * from business_flow_projection_leaf_rows where row_id=%s", (target["row_id"],)))[0]
+            assert fresh["split_amount"] == 200
+            if dormant:
+                fresh["revision"] = (await read("select revision from split_rows where row_id=%s", (target["row_id"],)))[0]["revision"]
+            sources = await read("select * from source_transactions order by record_key")
+            await edit(fresh)
+            assert await read("select split_amount,is_user_modified,recognized_cost_code from split_rows where row_id=%s",
+                              (target["row_id"],)) == [{"split_amount": 200, "is_user_modified": 1,
+                                                       "recognized_cost_code": "01-01-0020"}]
+            assert await read("select * from source_transactions order by record_key") == sources
+            completed = await repository.run_queued_compute_jobs(max_jobs=10)
+            assert completed.failed == 0 and completed.completed > 0
+            def readers():
+                from business_api.postgres_read_models import PostgresReadModelProvider
+                from costflow.services.project_facts import (
+                    project_facts_content_hash,
+                    unpack_project_facts,
+                )
+
+                versions = []
+                for _ in range(2):
+                    provider = PostgresReadModelProvider(postgres_dsn)
+                    try:
+                        assert provider.source_projection_coverage()["complete"]
+                        payload, digest, revision, _ = provider.project_runtime_snapshot(
+                            project_id="project-1", view_key="project_facts", metadata_only=False)
+                        assert project_facts_content_hash(payload) == digest
+                        scope = unpack_project_facts(payload, expected_hash=digest,
+                            expected_org_id="local", expected_project_id="project-1")
+                        flow = next(row for row in scope["flows"] if row["row_id"] == target["row_id"])
+                        assert flow["recognized_cost_code"] == "01-01-0020" and float(flow["split_amount"]) == 200
+                        versions.append((digest, revision))
+                    finally:
+                        provider.close()
+                assert versions[0] == versions[1]
+            await asyncio.to_thread(readers)
+        finally:
+            await repository._pool.close()
+
+    _run_async(scenario())
+
+
 def test_fingerprint_batches_keep_hash_scope_replay_and_cancel_rollback(postgres_dsn):
     from business_api.authority_jobs import _hash, fingerprint_source_rows
     from business_api.job_control import (

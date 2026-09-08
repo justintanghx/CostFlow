@@ -1819,6 +1819,10 @@ EXTENDED_STRINGS: dict[str, dict[str, str]] = {
         "zh": '云端编辑失败；已恢复最新值：{error}',
         "en": 'Cloud edit failed; current value restored: {error}',
     },
+    "status.cloud.edit_failed_retained": {
+        "zh": "本次输入尚未确认保存，已保留在单元格中；刷新后可重新提交：{error}",
+        "en": "This input is not confirmed saved and remains in the cell; refresh before submitting it again: {error}",
+    },
     "status.cloud.job_already_running": {
         "zh": "当前范围已有云端任务运行；未启动重复任务。",
         "en": "A cloud job is already running for this scope; the second request was not started.",

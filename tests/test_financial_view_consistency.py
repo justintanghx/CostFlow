@@ -514,9 +514,10 @@ def test_cost_code_projection_publishes_revision_bound_postgres_contract_links()
         calls.append((sql, params))
         assert "from cloud_contract_ledger" not in sql
         assert "from business_project_analysis_heads" in sql
-        return [{"schema_version": SCHEMA_VERSION, "payload": facts,
-                 "pending": False, "content_hash": digest}]
+        return [{"project_id": "project-1", "schema_version": SCHEMA_VERSION, "payload": facts,
+                 "pending": False, "terminal_blocked": terminal_blocked, "content_hash": digest}]
 
+    terminal_blocked = False
     provider = PostgresReadModelProvider("postgresql://example", org_id="org-1")
     provider._fetchall = published_runner  # JSON-native published facts, like psycopg JSONB.
     payload = provider.analysis_projection(view_key="cost_code", project_ids=("project-1",))
@@ -527,6 +528,11 @@ def test_cost_code_projection_publishes_revision_bound_postgres_contract_links()
     assert links["items"] == [expected]
     assert links["revision"] == published_links["revision"] and len(links["revision"]) == 24
     assert len(payload["canonical_hash"]) == 64
+
+    terminal_blocked = True
+    with pytest.raises(ReadModelUnavailable, match="failed or cancelled"):
+        provider.analysis_projection(view_key="cost_code", project_ids=("project-1",))
+    assert len(calls) == 2, "terminal failure must be checked even after a successful read"
 
 
 def test_cost_code_pagination_rejects_contract_link_revision_drift() -> None:

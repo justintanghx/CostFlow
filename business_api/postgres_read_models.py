@@ -203,23 +203,23 @@ class PostgresReadModelProvider:
         ).split()
         rows = self._fetchall(
             f"""/* project_input_coverage */
-            with scoped as (
+            with scoped as materialized (
               {scope_sql}
+            ), grouped_leaves as (
+              select leaf.source_key,leaf.record_key,max(leaf.output_revision) as revision,
+                     bool_and(leaf.source_batch_id is not distinct from source.source_batch_id) as current_batch
+              from scoped join business_flow_projection_leaf_rows leaf
+                on leaf.source_key=scoped.source_key and leaf.record_key=scoped.record_key
+              left join source_transactions source on source.org_id=leaf.org_id
+                and source.source_key=leaf.source_key and source.record_key=leaf.record_key
+              where leaf.org_id=%s and leaf.is_leaf
+              group by leaf.source_key,leaf.record_key
             )
             select to_jsonb(source) as source_row, leaves.current_batch,leaves.revision as leaf_revision,
                    fingerprint.row_fingerprint,
                    resolution.source_batch_id as vendor_batch, resolution.flow_output_revision as vendor_leaf_revision,
                    resolution.effective_match_key, resolution.recognition_schema_version
-            from scoped left join lateral (
-              select leaf.source_key,leaf.record_key,max(leaf.output_revision) as revision,
-                     bool_and(leaf.source_batch_id is not distinct from source.source_batch_id) as current_batch
-              from business_flow_projection_leaf_rows leaf
-              left join source_transactions source on source.org_id=leaf.org_id
-                and source.source_key=leaf.source_key and source.record_key=leaf.record_key
-              where leaf.org_id=%s and leaf.is_leaf
-                and leaf.source_key=scoped.source_key and leaf.record_key=scoped.record_key
-              group by leaf.source_key,leaf.record_key
-            ) leaves on true
+            from scoped left join grouped_leaves leaves using(source_key,record_key)
             left join source_transactions source on source.org_id=%s
               and source.source_key=scoped.source_key and source.record_key=scoped.record_key
             left join business_source_fingerprint_rows fingerprint on fingerprint.org_id=%s
@@ -935,8 +935,16 @@ class PostgresReadModelProvider:
         include_unconfirmed: bool = True,
         cached_only: bool = False,
     ) -> dict[str, Any]:
+        from .deferred_project_publication import deferred_publication_enabled
+
+        if deferred_publication_enabled() and self._needs_read_snapshot():
+            return self._read_consistently(lambda include_unconfirmed=include_unconfirmed: self.cost_summary(
+                user=user, project_ids=project_ids, project_types=project_types, cost_owners=cost_owners,
+                include_unconfirmed=include_unconfirmed, cached_only=cached_only))
         del include_unconfirmed
         requested_project_ids = tuple(sorted({_text(item) for item in project_ids if _text(item)}))
+        if deferred_publication_enabled() and self._query_runner is None:
+            self.require_runtime_project_inputs({"scope_key": "__org__", "project_ids": requested_project_ids})
         snapshot = self._project_rollup_snapshot()
         output_revision = _int(snapshot.get("output_revision"))
         active_custom_columns = self._custom_columns("cost_summary")
@@ -1037,7 +1045,13 @@ class PostgresReadModelProvider:
         scope_key: str,
     ) -> dict[str, Any]:
         """Return the one persisted financial definition shared by every view."""
+        from .deferred_project_publication import deferred_publication_enabled
+
+        if deferred_publication_enabled() and self._needs_read_snapshot():
+            return self._read_consistently(lambda: self.financial_summary(project_ids=project_ids, scope_key=scope_key))
         clean_project_ids = {_text(item) for item in project_ids if _text(item)}
+        if deferred_publication_enabled() and self._query_runner is None:
+            self.require_runtime_project_inputs({"scope_key": scope_key, "project_ids": tuple(clean_project_ids)})
         snapshot = self._project_rollup_snapshot()
         rows = [
             {
@@ -1762,6 +1776,13 @@ class PostgresReadModelProvider:
 
     def _flow_scope_generation(self, project_ids, global_revision, generated_at, *, allow_unpublished=False):
         """Bind pages to their published projects, including projects now empty."""
+        from .deferred_project_publication import deferred_publication_enabled
+
+        if deferred_publication_enabled():
+            # FLOW pages are bound to the actual physical FLOW publication.
+            # Financial readiness is guarded separately; demand for a fact
+            # packet must not invent or delay a physical FLOW revision.
+            return global_revision, generated_at
         if not project_ids:
             return global_revision, generated_at
         heads = self._fetchall(
@@ -3166,15 +3187,36 @@ class PostgresReadModelProvider:
         cursor: str = "", granularity: str = "month", record_keys: tuple[str, ...] = (),
         max_limit: int = 250, _include_payment_widget: bool = True,
     ) -> dict[str, Any]:
+        from .deferred_project_publication import deferred_publication_enabled
+
         clean_projects = tuple(sorted({_text(item) for item in project_ids if _text(item)}))
         if view_key == "cost_summary_detail" and len(clean_projects) != 1:
             raise ReadModelUnavailable("cost summary detail requires one project")
         if len(clean_projects) == 1 and view_key in PROJECT_ANALYSIS_VIEWS and (view_key != "payment" or not record_keys):
+            input_target = None
+            if deferred_publication_enabled():
+                from .deferred_project_publication import (
+                    read_project_input_status,
+                    target_for_status,
+                )
+
+                # Admission commits independently before the read transaction.
+                # Recheck inside that transaction so an intervening financial
+                # publication cannot make this legacy page certify old facts.
+                if self._needs_read_snapshot():
+                    self.project_runtime_snapshot(project_id=clean_projects[0], view_key="project_facts")
+                    return self._read_consistently(lambda: self.analysis_projection(
+                        view_key=view_key, project_ids=clean_projects, limit=limit, cursor=cursor,
+                        granularity=granularity, record_keys=record_keys, max_limit=max_limit,
+                        _include_payment_widget=_include_payment_widget))
+                self.project_runtime_snapshot(project_id=clean_projects[0], view_key="project_facts")
+                status = read_project_input_status(self._fetchall, org_id=self._org_id, project_id=clean_projects[0])
+                input_target = target_for_status(org_id=self._org_id, project_id=clean_projects[0], status=status)
             try:
                 return read_project_analysis_page(
                     self._fetchall, org_id=self._org_id, project_id=clean_projects[0], view_key=view_key,
                     limit=max(1, min(int(limit or 100), int(max_limit))), cursor=cursor,
-                    granularity=granularity, include_payment_widget=_include_payment_widget,
+                    granularity=granularity, include_payment_widget=_include_payment_widget, input_target=input_target,
                 )
             except Exception as exc:
                 if _is_projection_schema_unavailable(exc):
@@ -3194,8 +3236,23 @@ class PostgresReadModelProvider:
 
     def require_runtime_project_inputs(self, query):
         """Reuse publication-head and terminal-job guards before certifying a view."""
+        from .deferred_project_publication import (
+            deferred_publication_enabled,
+            read_project_input_statuses,
+            require_ready_project_inputs,
+        )
         from .project_runtime_outputs import read_project_generations
 
+        if deferred_publication_enabled():
+            def read():
+                selected = tuple(query["project_ids"]) or ((query["scope_key"],)
+                    if query["scope_key"] != "__org__" else self.active_project_ids())
+                statuses = read_project_input_statuses(self._fetchall, org_id=self._org_id, project_ids=selected)
+                require_ready_project_inputs(statuses)
+                return tuple((project, status["input_hash"], str(status["financial_revision"]))
+                             for project, status in sorted(statuses.items()))
+
+            return self._read_consistently(read)
         selected = tuple(query["project_ids"]) or ((query["scope_key"],) if query["scope_key"] != "__org__" else self.active_project_ids())
         return read_project_generations(self._fetchall, org_id=self._org_id, project_ids=selected)
 
@@ -3232,8 +3289,47 @@ class PostgresReadModelProvider:
         raise RuntimeTransferPending("desktop transfer publication " + state + "; retry after preparation")
 
     def project_runtime_snapshot(self, *, project_id, view_key, metadata_only=True, expected_hash="", encoded=False):
+        from .deferred_project_publication import (
+            deferred_publication_enabled,
+            queue_project_facts,
+            read_project_input_status,
+            target_for_status,
+        )
         from .project_runtime_outputs import read_project_runtime
 
+        if deferred_publication_enabled():
+            from .project_analysis_outputs import _validated_manifest
+            from .runtime_query_transfers import RuntimeTransferPending
+
+            def read():
+                status = read_project_input_status(self._fetchall, org_id=self._org_id, project_id=project_id)
+                target = target_for_status(org_id=self._org_id, project_id=project_id, status=status)
+                rows = self._fetchall("select manifest from business_project_analysis_heads "
+                                     "where org_id=%s and project_id=%s", (self._org_id, project_id))
+                if not rows:
+                    return None
+                manifest = _validated_manifest(rows[0]["manifest"])
+                if manifest.get("target_key") != target:
+                    return None
+                if manifest.get("input_hash") != status["input_hash"]:
+                    raise ReadModelUnavailable("project fact target disagrees with its financial input seal")
+                return read_project_runtime(self._fetchall, org_id=self._org_id, project_id=project_id,
+                    view_key=view_key, metadata_only=metadata_only, expected_hash=expected_hash, encoded=encoded,
+                    input_target=target)
+
+            result = self._read_consistently(read)
+            if result is not None:
+                return result
+            if self._query_runner is not None or not self._needs_read_snapshot():
+                raise ReadModelUnavailable("project fact materialization requires a durable admission connection")
+            with self._connection_pool().connection(timeout=self._pool_timeout_seconds) as conn:
+                state = queue_project_facts(conn, org_id=self._org_id, project_id=project_id)
+            if state == "ready":
+                result = self._read_consistently(read)
+                if result is not None:
+                    return result
+                raise ReadModelUnavailable("project fact target changed during admission; retry")
+            raise RuntimeTransferPending("project facts are being prepared; retry after publication")
         return read_project_runtime(self._fetchall, org_id=self._org_id, project_id=project_id,
                                     view_key=view_key, metadata_only=metadata_only, expected_hash=expected_hash, encoded=encoded)
 
@@ -3249,6 +3345,14 @@ class PostgresReadModelProvider:
         max_limit: int = 250,
         _include_payment_widget: bool = True,
     ) -> dict[str, Any]:
+        from .deferred_project_publication import deferred_publication_enabled
+
+        if deferred_publication_enabled() and self._needs_read_snapshot():
+            return self._read_consistently(lambda: self._scoped_analysis_projection(
+                view_key=view_key, project_ids=project_ids, limit=limit, cursor=cursor, granularity=granularity,
+                record_keys=record_keys, max_limit=max_limit, _include_payment_widget=_include_payment_widget))
+        if deferred_publication_enabled() and self._query_runner is None:
+            self.require_runtime_project_inputs({"scope_key": "__org__", "project_ids": project_ids})
         try:
             payload = read_analysis_projection(
                 self._fetchall,
@@ -3782,6 +3886,26 @@ class PostgresReadModelProvider:
         }
         payload["canonical_hash"] = _a8_canonical_hash(payload)
         return payload
+
+    def _needs_read_snapshot(self):
+        return self._query_runner is None and getattr(self._read_context, "connection", None) is None
+
+    def _read_consistently(self, read):
+        """Keep financial values, custom cells and their OCC in one snapshot."""
+        if not self._needs_read_snapshot():
+            return read()
+        started = time.perf_counter()
+        with self._connection_pool().connection(timeout=self._pool_timeout_seconds) as conn:
+            wait = time.perf_counter() - started
+            with conn.transaction():
+                conn.execute("set transaction isolation level repeatable read read only")
+                self._read_context.connection = conn
+                self._read_context.pool_wait_seconds = wait
+                try:
+                    return read()
+                finally:
+                    self._read_context.connection = None
+                    self._read_context.pool_wait_seconds = 0.0
 
     def _fetchall(self, query: str, params: tuple[Any, ...]) -> list[dict[str, Any]]:
         if self._query_runner is not None:

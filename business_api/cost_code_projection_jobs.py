@@ -454,9 +454,12 @@ async def _publish_changed_records(
         }
     )
     if project_ids:
+        from .deferred_project_publication import publication_request_scope
+
         child_job_id = f"{str(job.get('job_id') or '').strip()}:project-rollups"
         request_scope = json.dumps(
-            {"trigger_job_id": str(job.get("job_id") or "").strip()},
+            publication_request_scope(PROJECT_ROLLUP_JOB_TYPE,
+                                      {"trigger_job_id": str(job.get("job_id") or "").strip()}),
             separators=(",", ":"),
         )
         await cur.execute(

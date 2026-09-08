@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from typing import Any
 
 import pytest
@@ -126,6 +127,9 @@ class _AutomaticFlowLeafCursor:
                 "output_revision": 41,
             },
         ]
+        self.source_batch_id = "source-batch-41"
+        for row in self.projection_rows:
+            row["source_batch_id"] = self.source_batch_id
         self.split_rows: dict[str, dict[str, Any]] = {}
         self.calls: list[tuple[str, tuple[Any, ...]]] = []
         self._result: list[dict[str, Any]] = []
@@ -135,6 +139,10 @@ class _AutomaticFlowLeafCursor:
         normalized = " ".join(sql.lower().split())
         self.calls.append((" ".join(sql.split()), tuple(params)))
         self._result = []
+        if normalized.startswith("select source_batch_id from source_transactions"):
+            assert params == ("local", "speed_lark", "record-auto-1")
+            self._result = [{"source_batch_id": self.source_batch_id}]
+            return
         if "from split_rows" in normalized and "row_id=any" in normalized:
             requested = {str(value) for value in params[-1]}
             self._result = [
@@ -2081,20 +2089,35 @@ def test_postgres_budget_rename_requires_target_revision_guard_before_connecting
 
 
 def test_contract_override_validates_contract_scope_and_persists_forced_empty() -> None:
-    populated = _Cursor(
-        fetchones=[{"exists": 1}],
-        fetchalls=[[{"current_project_id": "p1", "current_cost_code": "01-01-0010", "split_deleted": 0}],
-                   [{"id": "c1", "project_id": "p1"}, {"id": "c2", "project_id": "p2", "line_id": "line-2",
-                      "line_project_id": "p1", "scope_cost_code": "01-01-0000"}]],
-    )
+    leaf = {"current_project_id": "p1", "current_cost_code": "01-01-0010", "split_deleted": 0}
+    project_contract = {"id": "c1", "project_id": "p1"}
+    scoped_line = {"id": "c2", "project_id": "p2", "line_id": "line-2",
+                   "line_project_id": "p1", "scope_cost_code": "01-01-0000"}
     body = _body(
         "upsert",
         "contract_row_override",
         "row-1",
-        {"row_id": "row-1", "project_id": "p1", "contract_ids": ["c1", "c2"]},
+        {"row_id": "row-1", "project_id": "p1", "contract_ids": ["c1"]},
     )
-    asyncio.run(apply_typed_mutation(populated, body, USER))
-    assert "insert into cloud_contract_row_overrides" in populated.calls[-1][0].lower()
+    for contract in (project_contract, scoped_line):
+        populated = _Cursor(fetchones=[{"exists": 1}], fetchalls=[[leaf], [contract]])
+        selected = body.model_copy(update={"payload": {**body.payload, "contract_ids": [contract["id"]]}})
+        asyncio.run(apply_typed_mutation(populated, selected, USER))
+        assert "insert into cloud_contract_row_overrides" in populated.calls[-1][0].lower()
+        assert json.loads(populated.calls[-1][1][2]) == [contract["id"]]
+
+    multiple = _Cursor(fetchones=[{"exists": 1}], fetchalls=[[leaf]])
+    with pytest.raises(MutationRejected, match="select one contract"):
+        asyncio.run(apply_typed_mutation(multiple,
+            body.model_copy(update={"payload": {**body.payload, "contract_ids": ["c1", "c2"]}}), USER))
+    assert not any("insert into cloud_contract_row_overrides" in sql for sql, _ in multiple.calls)
+
+    wrong_code = _Cursor(fetchones=[{"exists": 1}],
+                         fetchalls=[[leaf], [{**scoped_line, "scope_cost_code": "02-00-0000"}]])
+    with pytest.raises(MutationRejected, match="project and cost-code scope"):
+        asyncio.run(apply_typed_mutation(wrong_code,
+            body.model_copy(update={"payload": {**body.payload, "contract_ids": ["c2"]}}), USER))
+    assert not any("insert into cloud_contract_row_overrides" in sql for sql, _ in wrong_code.calls)
 
     forced_empty = _Cursor(fetchones=[{"exists": 1}], fetchalls=[[{"current_project_id": "p1", "split_deleted": 0}]])
     asyncio.run(

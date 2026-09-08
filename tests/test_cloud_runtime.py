@@ -1670,6 +1670,78 @@ def test_sse_disconnect_reconnects_from_last_event_id(tmp_path):
     assert adapter.subscribe_after == [1, 1]
 
 
+@pytest.mark.parametrize("following", ["metadata", "unapplied"])
+def test_pending_observation_never_becomes_reconnect_last_event_id(tmp_path, monkeypatch, following):
+    from costflow.services.cloud_runtime import (
+        CloudRuntimeError,
+        HttpCloudRuntime,
+        HttpxCloudRuntimeAdapter,
+        SessionReady,
+        VerifiedSnapshotStore,
+        _scope_key,
+        canonical_content_hash,
+        canonical_flow_content_hash,
+    )
+
+    scope = _scope()
+    payload = _ui_payload([{"id": "1"}])
+    payload["complete"] = True
+    rows_hash = canonical_flow_content_hash(payload["rows"])
+    payload["paging"] = {"cursor": "", "next_cursor": "", "page_count": 1, "total_count": 1, "has_more": False,
+                         "full_content_hash": rows_hash, "logical_hash": rows_hash, "result_content_hash": rows_hash}
+    manifest = _manifest("r7", payload, 7)
+    pending = CloudRuntimeError("publication in progress")
+    pending.status_code, pending.code = 503, "runtime_snapshot_pending"
+    initial = {"sequence": 8, "revision": "8", "content_hash": canonical_content_hash({"revision": 8}),
+               "entity_type": "split_row", "entity_id": "1", "field_key": "recognized_cost_code",
+               "payload": {"revision": 8}}
+    later = {**initial, "sequence": 9, "entity_type": "edit_history" if following == "metadata" else "split_row"}
+
+    def frame(event):
+        return ["id: " + str(event["sequence"]), "event: business-change", "data: " + json.dumps(event), ""]
+
+    client = _SequencedStreamingHttpClient([
+        _StreamResponse(frame(initial) + frame(later)),
+        _StreamResponse(frame({**later, "sequence": 8, "entity_type": "edit_history"})),
+    ])
+    adapter = HttpxCloudRuntimeAdapter(base_url="http://testserver", token_provider=lambda: "valid",
+        session_id_provider=lambda: "s1", session_registrar=lambda: SessionReady("u1", "s1", True), client=client)
+    runtime = HttpCloudRuntime(adapter, cache=VerifiedSnapshotStore(tmp_path / "cursor.sqlite", protector=_Protector()),
+                               reconnect_delay_seconds=0)
+    runtime._memory_snapshots[_scope_key(scope)] = _envelope(manifest, payload)
+    runtime._known_hashes[_scope_key(scope)] = manifest.content_hash
+    responses = [pending, manifest]
+
+    def fetch_manifest(_scope):
+        result = responses.pop(0)
+        if isinstance(result, Exception):
+            raise result
+        return result
+
+    monkeypatch.setattr(adapter, "fetch_snapshot_manifest", fetch_manifest)
+    monkeypatch.setattr(adapter, "fetch_snapshot", lambda _manifest: _envelope(manifest, payload))
+    actual_apply = runtime._try_apply_complete_flow_event
+
+    def apply_event(current_scope, event, **kwargs):
+        return None if event.sequence == 9 else actual_apply(current_scope, event, **kwargs)
+
+    monkeypatch.setattr(runtime, "_try_apply_complete_flow_event", apply_event)
+    stream = runtime.subscribe_scope_changes(scope, last_event_id=7)
+    try:
+        assert next(stream).publication_pending_code == "runtime_snapshot_pending"
+        assert next(stream).sequence == 9
+        disconnected = next(stream)
+        assert disconnected.event_type == "stream_disconnected" and disconnected.sequence == 7
+        assert runtime._known_hashes[_scope_key(scope)] == manifest.content_hash
+        reloaded = next(stream)
+        assert reloaded.event_type == "snapshot_reloaded" and reloaded.sequence == 7
+        assert next(stream).sequence == 8
+        assert [call[2]["headers"]["Last-Event-ID"] for call in client.stream_calls] == ["7", "7"]
+    finally:
+        stream.close()
+        runtime.close()
+
+
 def test_sse_clean_eof_is_a_visible_disconnect_before_revalidation(tmp_path):
     from costflow.services.cloud_runtime import (
         ChangeEvent,

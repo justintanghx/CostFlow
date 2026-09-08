@@ -1,0 +1,311 @@
+"""Real input identity, candidate absence and scope revalidation for fact demand."""
+
+import asyncio
+from copy import deepcopy
+
+import pytest
+from psycopg import AsyncConnection
+from psycopg.rows import dict_row
+from psycopg.types.json import Jsonb
+
+from business_api import project_publication_inputs as inputs
+from business_api.change_events import canonical_content_hash
+from business_api.dependency_scopes import DependencyScope, _expand_scope, acquire_scope
+from business_api.read_models import ReadModelUnavailable
+from business_api.repository import MutationRejected
+from tests.test_business_api_postgres_roundtrip import _run_async
+from tests.test_business_api_postgres_roundtrip import postgres_dsn as _postgres_dsn
+
+postgres_dsn = _postgres_dsn
+
+
+async def _seed(cur):
+    for project in ("A", "B", "C", "D", "L1", "L2", "R"):
+        await cur.execute("insert into cloud_project_master(org_id,project_id,project_name) values('local',%s,%s)",
+                          (project, project))
+    for index, (source, record, number, project) in enumerate((
+        ("speed", "same-record", "NUMBER-A", "A"),
+        ("speed", "other-record", "NUMBER-B", "C"),
+        ("ramp", "ramp-record", "", "R"),
+    ), 1):
+        await cur.execute("insert into source_transactions(source_key,record_key,request_no,amount) values(%s,%s,%s,10)",
+                          (source, record, number))
+        await cur.execute("""insert into business_flow_projection_leaf_rows(org_id,source_key,record_key,
+            record_id,row_id,level,sort_order,is_leaf,recognized_project_id,split_amount,output_revision)
+            values('local',%s,%s,%s,%s,0,0,true,%s,10,1)""", (source, record, index, record, project))
+    # A tombstoned manual sibling is still old ownership used by the original
+    # lock resolver; excluding it would make the new proof narrower.
+    await cur.execute("""insert into split_rows(org_id,row_id,record_id,record_key,level,sort_order,
+        recognized_project_id,is_deleted) values('local','manual-old-owner',1,'same-record',3,1,'B',1)""")
+    for project, lines in (("L1", [{"flow_no": "NUMBER-A"}, {"flow_no": "ABSENT"}]),
+                           ("L2", [{"flow_no": "ABSENT"}, {"flow_no": "NUMBER-B"}]),
+                           ("R", [{"ledger_type": "Ramp"}])):
+        await cur.execute("""insert into business_financial_ledgers(org_id,project_id,version_id,rule_version,
+            ledger_lines,flow_content_hash,updated_by) values('local',%s,'v','rules',%s,'hash','test')""",
+                          (project, Jsonb(lines)))
+
+
+async def _seal_input_vectors(cur):
+    """Persist real captured vectors; numerical financial behavior is tested separately."""
+    guard = await acquire_scope(cur, DependencyScope(global_write=True))
+    projects = [row["project_id"] for row in await (await cur.execute(
+        "select project_id from cloud_project_master where org_id='local' order by project_id")).fetchall()]
+    captured = await inputs.capture_project_input_proofs(cur, org_id="local", project_ids=projects, guard=guard)
+    rows = [{"project_id": project, "values": {}} for project in projects]
+    await cur.execute("""insert into business_project_rollup_outputs(output_revision,job_id,job_type,
+        project_ids,row_count,content_hash) values(1,'input-test-seal','recalculate_project_rollups',%s,%s,%s)""",
+        (Jsonb(projects), len(projects), canonical_content_hash(rows)))
+    for project in projects:
+        proof = {**captured[project]["proof"], "publication": {"included_terminal_jobs": []}}
+        await cur.execute("""insert into business_project_rollup_snapshot_rows(
+            output_revision,org_id,project_id,values,input_proof,input_hash)
+            values(1,'local',%s,'{}',%s,%s)""", (project, Jsonb(proof), canonical_content_hash(proof)))
+
+
+def test_batched_input_closure_matches_original_reader_and_retains_absence(postgres_dsn):
+    async def scenario():
+        async with await AsyncConnection.connect(postgres_dsn, row_factory=dict_row) as connection:
+            async with connection.cursor() as cur:
+                await _seed(cur)
+                graph = await inputs._scope_inputs(cur, "local")
+                for project in ("A", "B", "C", "D", "L1", "R"):
+                    actual = inputs._project_scope(graph, "local", project)
+                    original = await _expand_scope(cur, org_id="local", projects=(project,),
+                        records=tuple(graph[0][project]), expand_ledgers=True, expand_project_candidates=True)
+                    assert actual == original
+                scope = inputs._project_scope(graph, "local", "A")
+                assert scope.project_ids == ("A", "B", "L1", "L2")
+                assert scope.source_records == (("speed", "same-record"),)
+                assert scope.flow_numbers == ("ABSENT", "NUMBER-A", "NUMBER-B")
+                assert inputs._project_scope(graph, "local", "R").ramp
+                assert inputs._project_scope(graph, "local", "D").keys == ("comparison:D", "project:D")
+            await connection.rollback()
+    _run_async(scenario())
+
+
+def test_proofs_batch_check_only_inputs_and_reject_foreign_or_incomplete_guard(postgres_dsn):
+    async def scenario():
+        async with await AsyncConnection.connect(postgres_dsn, row_factory=dict_row) as connection:
+            async with connection.cursor() as cur:
+                await _seed(cur)
+                await _seal_input_vectors(cur)
+                await connection.commit()
+                job = {"job_type": "recalculate_project_rollups", "project_ids": ["A"],
+                       "request_scope": {"candidate_change": False}}
+                guard = await inputs.lock_project_publication_inputs(cur, job, write=True)
+                assert set(job["project_ids"]) == {"A", "B", "L1", "L2"}
+                proofs = await inputs.capture_project_input_proofs(cur, org_id="local", project_ids=job["project_ids"], guard=guard)
+                assert set(proofs) == set(job["project_ids"])
+                assert guard.scope.comparison_write
+                versions = (await cur.execute("select scope_key,revision from business_dependency_revisions where org_id='local'"))
+                rows = await versions.fetchall()
+                queries = []
+
+                def fetchall(sql, params):
+                    queries.append((sql, params))
+                    wanted = set(params[1])
+                    return [row for row in rows if row["scope_key"] in wanted]
+
+                # Recorded publication metadata and terminal jobs are checked
+                # by the status owner, never turned into a moving input key.
+                by_project = {project: {**item["proof"], "publication": {"included_terminal_jobs": ["old-job"]}}
+                              for project, item in proofs.items()}
+                assert inputs.project_input_proofs_are_current(fetchall, org_id="local", proofs_by_project=by_project) == dict.fromkeys(by_project, True)
+                assert len(queries) == 1 and "business_dependency_revisions" in queries[0][0]
+                rows.append({"scope_key": "project:D", "revision": 77})
+                assert inputs.project_input_proof_is_current(fetchall, org_id="local", project_id="A", proof=by_project["A"])
+                rows.append({"scope_key": "flow:ABSENT", "revision": 1})
+                assert not inputs.project_input_proof_is_current(fetchall, org_id="local", project_id="A", proof=by_project["A"])
+                malformed = deepcopy(by_project["A"])
+                del malformed["inputs"]["versions"]["flow:ABSENT"]
+                with pytest.raises(ReadModelUnavailable, match="malformed"):
+                    inputs.project_input_proof_is_current(fetchall, org_id="local", project_id="A", proof=malformed)
+                with pytest.raises(ReadModelUnavailable, match="malformed"):
+                    inputs.project_input_proof_is_current(fetchall, org_id="another", project_id="A", proof=by_project["A"])
+            await connection.rollback()
+        async with await AsyncConnection.connect(postgres_dsn, row_factory=dict_row) as connection:
+            async with connection.cursor() as cur:
+                narrow = await acquire_scope(cur, DependencyScope(project_ids=("A",)))
+                with pytest.raises(MutationRejected, match="scope changed"):
+                    await inputs.capture_project_input_proofs(cur, org_id="local", project_ids=("A",), guard=narrow)
+            await connection.rollback()
+    _run_async(scenario())
+
+
+def test_materialization_read_guard_blocks_missing_candidate_until_release(postgres_dsn):
+    async def scenario():
+        async with await AsyncConnection.connect(postgres_dsn, row_factory=dict_row) as setup:
+            async with setup.cursor() as cur:
+                await _seed(cur)
+        ready, release, attempted, written = (asyncio.Event() for _ in range(4))
+
+        async def reader():
+            async with await AsyncConnection.connect(postgres_dsn, row_factory=dict_row) as connection:
+                async with connection.cursor() as cur:
+                    job = {"job_type": "materialize_project_facts", "project_ids": ["A"],
+                           "request_scope": {"org_id": "local"}}
+                    guard = await inputs.lock_project_publication_inputs(cur, job)
+                    assert job["project_ids"] == ["A"]
+                    assert "flow:ABSENT" in guard.scope.keys
+                    ready.set()
+                    await release.wait()
+
+        async def writer():
+            await ready.wait()
+            async with await AsyncConnection.connect(postgres_dsn, row_factory=dict_row) as connection:
+                async with connection.cursor() as cur:
+                    attempted.set()
+                    await acquire_scope(cur, DependencyScope(project_ids=("D",), flow_numbers=("ABSENT",), candidate_write=True))
+                    written.set()
+
+        tasks = [asyncio.create_task(reader()), asyncio.create_task(writer())]
+        try:
+            await asyncio.wait_for(attempted.wait(), 3)
+            with pytest.raises(TimeoutError):
+                await asyncio.wait_for(written.wait(), 0.1)
+        finally:
+            release.set()
+            await asyncio.wait_for(asyncio.gather(*tasks), 5)
+        assert written.is_set()
+    _run_async(scenario())
+
+
+def test_scope_change_while_waiting_requires_a_new_complete_attempt(postgres_dsn, monkeypatch):
+    async def scenario():
+        async with await AsyncConnection.connect(postgres_dsn, row_factory=dict_row) as setup:
+            async with setup.cursor() as cur:
+                await _seed(cur)
+        observed = asyncio.Event()
+        original = inputs._scope_inputs
+
+        async def observed_inputs(cur, org_id):
+            result = await original(cur, org_id)
+            observed.set()
+            return result
+
+        monkeypatch.setattr(inputs, "_scope_inputs", observed_inputs)
+
+        async def reader():
+            async with await AsyncConnection.connect(postgres_dsn, row_factory=dict_row) as connection:
+                async with connection.cursor() as cur:
+                    with pytest.raises(MutationRejected, match="Project inputs changed"):
+                        await inputs.lock_project_publication_inputs(cur, {
+                            "job_type": "materialize_project_facts", "project_ids": ["A"]})
+
+        writer = await AsyncConnection.connect(postgres_dsn, row_factory=dict_row)
+        task = None
+        try:
+            async with writer.cursor() as cur:
+                await acquire_scope(cur, DependencyScope(global_write=True))
+                await cur.execute("update split_rows set recognized_project_id='D' where row_id='manual-old-owner'")
+            task = asyncio.create_task(reader())
+            await asyncio.wait_for(observed.wait(), 3)
+        finally:
+            await writer.commit()
+            await writer.close()
+            if task is not None:
+                await asyncio.wait_for(task, 5)
+    _run_async(scenario())
+
+
+def test_materializer_rejects_disagreeing_organization_before_query():
+    async def scenario():
+        with pytest.raises(ReadModelUnavailable, match="organization is inconsistent"):
+            await inputs.lock_project_publication_inputs(None, {
+                "org_id": "local", "project_ids": ["A"], "request_scope": {"org_id": "another"}})
+    _run_async(scenario())
+
+
+@pytest.mark.parametrize("number,expected_projects", [("UNREFERENCED", ()), ("NUMBER-A", ("L1", "L2"))])
+def test_zero_project_record_keeps_exact_copy_forward_or_foreign_ledger_scope(postgres_dsn, number, expected_projects):
+    async def scenario():
+        async with await AsyncConnection.connect(postgres_dsn, row_factory=dict_row) as connection:
+            async with connection.cursor() as cur:
+                await _seed(cur)
+                await cur.execute("insert into source_transactions(source_key,record_key,request_no,amount) "
+                                  "values('speed','unassigned',%s,1)", (number,))
+                await _seal_input_vectors(cur)
+                await connection.commit()
+                job = {"job_type": "recalculate_project_rollups", "project_ids": [],
+                       "request_scope": {"source_records": [{"source_key": "speed", "record_key": "unassigned"}]}}
+                guard = await inputs.lock_project_publication_inputs(cur, job, write=True)
+                assert not guard.scope.global_write
+                assert guard.project_ids == expected_projects
+                assert ("speed", "unassigned") in guard.scope.source_records
+                assert number in guard.scope.flow_numbers
+                assert job["project_ids"] == list(expected_projects)
+                captured = await inputs.capture_project_input_proofs(cur, org_id="local", project_ids=expected_projects, guard=guard)
+                assert set(captured) == set(expected_projects)
+            await connection.rollback()
+    _run_async(scenario())
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+def test_global_or_legacy_input_drift_repairs_all_projects_before_scoped_lock(postgres_dsn, legacy):
+    async def scenario():
+        async with await AsyncConnection.connect(postgres_dsn, row_factory=dict_row) as connection:
+            async with connection.cursor() as cur:
+                await _seed(cur)
+                if legacy:
+                    await cur.execute("""insert into business_project_rollup_outputs(output_revision,job_id,job_type)
+                        values(1,'legacy','recalculate_project_rollups')""")
+                else:
+                    await _seal_input_vectors(cur)
+                await connection.commit()
+                if not legacy:
+                    # A preceding global input worker advanced G; its F tail
+                    # still declares one project and must reseal the others.
+                    await acquire_scope(cur, DependencyScope(global_write=True))
+                    await connection.commit()
+                assert await inputs._global_repair_required(cur, "local")
+                job = {"job_type": "recalculate_project_rollups", "project_ids": ["A"],
+                       "request_scope": {"source_records": [{"source_key": "speed", "record_key": "same-record"}]}}
+                guard = await inputs.lock_project_publication_inputs(cur, job, write=True)
+                assert guard.scope.global_write
+            await connection.rollback()
+    _run_async(scenario())
+
+
+def test_global_generation_change_while_waiting_retries_without_lock_upgrade(postgres_dsn, monkeypatch):
+    async def scenario():
+        async with await AsyncConnection.connect(postgres_dsn, row_factory=dict_row) as setup:
+            async with setup.cursor() as cur:
+                await _seed(cur)
+                await _seal_input_vectors(cur)
+        observed = asyncio.Event()
+        original = inputs._scope_inputs
+        lock_modes = []
+
+        async def observed_inputs(cur, org_id):
+            result = await original(cur, org_id)
+            observed.set()
+            return result
+
+        async def recorded_lock(cur, scope, **kwargs):
+            lock_modes.append(scope.global_write)
+            return await acquire_scope(cur, scope, **kwargs)
+
+        monkeypatch.setattr(inputs, "_scope_inputs", observed_inputs)
+        monkeypatch.setattr(inputs, "acquire_scope", recorded_lock)
+
+        async def reader():
+            async with await AsyncConnection.connect(postgres_dsn, row_factory=dict_row) as connection:
+                async with connection.cursor() as cur:
+                    with pytest.raises(MutationRejected, match="Project inputs changed"):
+                        await inputs.lock_project_publication_inputs(cur, {
+                            "job_type": "recalculate_project_rollups", "project_ids": ["A"]}, write=True)
+
+        writer = await AsyncConnection.connect(postgres_dsn, row_factory=dict_row)
+        task = None
+        try:
+            async with writer.cursor() as cur:
+                await acquire_scope(cur, DependencyScope(global_write=True))
+            task = asyncio.create_task(reader())
+            await asyncio.wait_for(observed.wait(), 3)
+        finally:
+            await writer.commit()
+            await writer.close()
+            if task is not None:
+                await asyncio.wait_for(task, 5)
+        assert lock_modes == [False]
+    _run_async(scenario())

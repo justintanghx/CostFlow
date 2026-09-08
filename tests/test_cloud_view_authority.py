@@ -553,7 +553,7 @@ def _editable_flow_envelope(scope: _Scope) -> _Envelope:
     return _Envelope(_Manifest(scope, "flow:r1", _hash(payload), 7), payload)
 
 
-def _editable_recognized_project_envelope(scope: _Scope) -> _Envelope:
+def _editable_recognized_project_envelope(scope: _Scope, *, details=None, revision="r1", sequence=7) -> _Envelope:
     from business_api.runtime_snapshots import normalize_runtime_snapshot
     from costflow.services.cloud_runtime import (
         canonical_content_hash,
@@ -563,7 +563,7 @@ def _editable_recognized_project_envelope(scope: _Scope) -> _Envelope:
     runtime = normalize_runtime_snapshot(
         "flow",
         {
-            "details": [
+            "details": details if details is not None else [
                 {
                     "row_id": "flow-1",
                     "record_id": 7,
@@ -576,22 +576,22 @@ def _editable_recognized_project_envelope(scope: _Scope) -> _Envelope:
             ]
         },
     )
-    payload = _payload(scope, rows=[runtime["rows"][0]])
+    payload = _payload(scope, rows=runtime["rows"])
     full_hash = canonical_flow_content_hash(payload["rows"])
     logical_hash = canonical_content_hash(
         {
             "schema_version": "flow_projection.logical.v1",
-            "output_revision": "r1",
+            "output_revision": revision,
             "scope_hash": "test-flow-scope",
-            "total_count": 1,
+            "total_count": len(payload["rows"]),
         }
     )
     footer_identity = {
         "schema_version": "flow_footer.v1",
-        "projection_revision": "flow:r1",
+        "projection_revision": "flow:" + revision,
         "scope_hash": "test-flow-scope",
         "query_hash": "",
-        "total_count": 1,
+        "total_count": len(payload["rows"]),
         "result_content_hash": full_hash,
         "values": {"flow_amount": 0.0, "split_amount": 0.0},
     }
@@ -599,10 +599,10 @@ def _editable_recognized_project_envelope(scope: _Scope) -> _Envelope:
         "cursor": "",
         "next_cursor": "",
         "has_more": False,
-        "page_count": 1,
-        "total_count": 1,
+        "page_count": len(payload["rows"]),
+        "total_count": len(payload["rows"]),
         "logical_hash": logical_hash,
-        "base_total_count": 1,
+        "base_total_count": len(payload["rows"]),
         "base_logical_hash": logical_hash,
         "query_hash": "",
         "full_content_hash": full_hash,
@@ -612,7 +612,7 @@ def _editable_recognized_project_envelope(scope: _Scope) -> _Envelope:
         **footer_identity,
         "content_hash": canonical_content_hash(footer_identity),
     }
-    return _Envelope(_Manifest(scope, "flow:r1", _hash(payload), 7), payload)
+    return _Envelope(_Manifest(scope, "flow:" + revision, _hash(payload), sequence), payload)
 
 
 def _editable_cost_code_split_envelope(scope: _Scope) -> _Envelope:
@@ -10755,6 +10755,496 @@ def test_recognized_code_grid_input_ack_and_publication_have_separate_states(loa
     assert window._v2_cloud_snapshot.revision == "flow:r2"
     assert window.lbl_table_hint.text() != t("status.cloud.saved_awaiting_results")
     assert not model._business_read_only
+
+
+def _pending_leaf_edit_window(window, qapp):
+    from costflow.services.cloud_runtime import CloudRuntimeError, canonical_content_hash
+
+    scope = _Scope("acct", "org", "project", "flow")
+    details = [{"row_id": row_id, "record_id": record_id, "source_key": "speed_lark", "row_kind": "detail", "level": 3,
+                "record_key": f"record-{record_id}", "recognized_project_id": "project",
+                "project_ids": ["project"], "recognized_project_name": "Project",
+                "recognized_cost_code": "01-00-0000", "row_revision": 1, "remark_state_revision": 0,
+                "is_user_modified": False, "remark": ""}
+               for row_id, record_id in (("leaf-a", 7), ("leaf-a-sibling", 7), ("leaf-b", 8))]
+
+    class Runtime(_Runtime):
+        def __init__(self):
+            super().__init__({"flow": _editable_recognized_project_envelope(scope, details=details)})
+            self.release = threading.Event()
+            self.release.set()
+            self.bad_hash = False
+            self.failure = None
+            self.fresh = None
+            self.details = details
+
+        def load_authoritative_snapshot(self, requested_scope):
+            if self.fresh is not None:
+                return self.fresh
+            if self.mutations:
+                error = CloudRuntimeError("Results are being published")
+                error.status_code, error.code = 503, "runtime_snapshot_pending"
+                raise error
+            return super().load_authoritative_snapshot(requested_scope)
+
+        def submit_mutation(self, command):
+            self.mutations.append(command)
+            assert self.release.wait(5)
+            if self.failure is not None:
+                raise self.failure
+            revision = int(command.expected_revision) + 1
+            payload = {"org_id": "org", "revision": revision, "is_deleted": 0,
+                       "invalidation": {"global": False, "project_ids": ["project"]}}
+            if command.entity_type == "split_row":
+                row = next(item for item in details if item["row_id"] == command.entity_id)
+                payload.update(row_id=row["row_id"], record_id=row["record_id"], record_key=row["record_key"], is_user_modified=1)
+                payload[command.field_key] = command.payload["new_value"]
+            else:
+                payload.update(record_id=command.payload["record_id"], column="remark", value=command.payload["new_value"])
+            return SimpleNamespace(revision=str(revision), payload=payload,
+                content_hash="invalid" if self.bad_hash else canonical_content_hash(payload),
+                event_sequence=7 + len(self.mutations))
+
+    runtime = Runtime()
+    window._v2_flow_group_by_cost_code = False
+    window._v2_schedule_cloud_read_recovery = lambda *_args: None
+    window._v2_configure_cloud_runtime(runtime, account_id="acct", org_id="org", project_id="project",
+        authorized_project_ids=("project",), scope_factory=_Scope, mutation_factory=MutationCommand)
+    window._v2_view_mode = ViewMode.FLOW
+    assert window._v2_request_authoritative_view()
+    assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None)
+    model = window._v2_dyn_grid.grid_model()
+
+    def cell(row_id, column):
+        return model.index(model.row_for_id(row_id), next(i for i, item in enumerate(model.columns()) if item.key == column))
+
+    def wait_pending():
+        assert _wait_until(qapp, lambda: window._v2_cloud_active_mutation is None
+                           and window._v2_cloud_loading_scope is None
+                           and bool(window._v2_cloud_page_unavailable_reason))
+
+    return runtime, scope, model, cell, wait_pending
+
+
+def test_pending_leaf_edits_keep_independent_occ_and_busy_fence_without_changing_verified_snapshot(loaded_window, qapp):
+    window = loaded_window
+    runtime, _scope, model, cell, wait_pending = _pending_leaf_edit_window(window, qapp)
+    original = window._v2_cloud_snapshot
+    original_payload, metadata = copy.deepcopy(original.payload), copy.deepcopy(window._v2_cloud_row_metadata)
+    try:
+        assert model.setData(cell("leaf-a", "recognized_cost_code"), "02-00-0000")
+        wait_pending()
+        assert model.flags(cell("leaf-a", "recognized_cost_code")) & Qt.ItemFlag.ItemIsEditable
+        assert not model.flags(cell("leaf-a-sibling", "recognized_cost_code")) & Qt.ItemFlag.ItemIsEditable
+        assert model.flags(cell("leaf-b", "recognized_cost_code")) & Qt.ItemFlag.ItemIsEditable
+        assert model.flags(cell("leaf-b", "remark")) & Qt.ItemFlag.ItemIsEditable
+        assert not model.flags(cell("leaf-a", "split_amount")) & Qt.ItemFlag.ItemIsEditable
+        runtime.release.clear()
+        assert model.setData(cell("leaf-b", "recognized_cost_code"), "03-00-0000")
+        assert _wait_until(qapp, lambda: len(runtime.mutations) == 2)
+        assert runtime.mutations[-1].expected_revision == "1", "A's ACK is not B's OCC"
+        assert not model.setData(cell("leaf-a", "recognized_cost_code"), "04-00-0000")
+        assert not window._v2_cloud_mutation_queue
+        runtime.release.set()
+        wait_pending()
+        assert model.setData(cell("leaf-a", "recognized_cost_code"), "04-00-0000")
+        wait_pending()
+        assert runtime.mutations[-1].expected_revision == "2", "Later-created commands need the own ACK revision"
+        assert model.setData(cell("leaf-a-sibling", "remark"), "shared note")
+        wait_pending()
+        assert runtime.mutations[-1].entity_id == "7:remark" and runtime.mutations[-1].expected_revision == "0"
+        assert model.data(cell("leaf-a", "remark")) == "shared note"
+        assert model.setData(cell("leaf-a", "remark"), "second note")
+        wait_pending()
+        assert runtime.mutations[-1].expected_revision == "1"
+        assert window._v2_cloud_snapshot is original and original.payload == original_payload
+        assert window._v2_cloud_row_metadata == metadata
+        assert original.event_sequence == 7
+    finally:
+        runtime.release.set()
+
+
+@pytest.mark.parametrize("failure", ["bad_ack", "conflict", "transport", "permission", "sse_gap", "scope"])
+def test_pending_leaf_edit_failure_retains_input_and_never_opens_stale_authority(loaded_window, qapp, failure):
+    from costflow.services.cloud_runtime import CloudRuntimeError
+
+    window = loaded_window
+    runtime, scope, model, cell, wait_pending = _pending_leaf_edit_window(window, qapp)
+    assert model.setData(cell("leaf-a", "recognized_cost_code"), "02-00-0000")
+    wait_pending()
+    if failure == "sse_gap":
+        window._v2_cloud_change_scope = scope
+        event = SimpleNamespace(scope=scope, event_type="snapshot_pending", payload={"code": "runtime_snapshot_pending"},
+                                sequence=7, revision="", content_hash="")
+        window._v2_on_cloud_scope_changed(window._v2_cloud_change_generation, scope, event)
+    elif failure == "scope":
+        window._v2_cloud_project_id = "other-project"
+        window._v2_update_cloud_grid_editability()
+    elif failure in {"transport", "permission"}:
+        key = "_v2_cloud_sse_unavailable_reason" if failure == "transport" else "_v2_cloud_fail_closed_reason"
+        window.__dict__[key] = "unavailable"
+        window._v2_update_cloud_grid_editability()
+    else:
+        if failure == "bad_ack":
+            runtime.bad_hash = True
+        else:
+            runtime.failure = CloudRuntimeError("Concurrent edit; refresh before retry")
+            runtime.failure.code, runtime.failure.status_code = "revision_conflict", 409
+        assert model.setData(cell("leaf-b", "recognized_cost_code"), "03-00-0000")
+        assert _wait_until(qapp, lambda: window._v2_cloud_active_mutation is None and bool(window._v2_cloud_last_mutation_error))
+        assert model.data(cell("leaf-b", "recognized_cost_code")) == "03-00-0000"
+        assert not window._v2_cloud_mutation_queue
+    assert not model.setData(cell("leaf-a", "recognized_cost_code"), "04-00-0000")
+    assert not model.setData(cell("leaf-b", "remark"), "must stay read-only")
+
+
+def test_pending_leaf_edit_refresh_preserves_inflight_input_and_failed_retry(loaded_window, qapp):
+    from costflow.services.cloud_runtime import CloudRuntimeError
+
+    window = loaded_window
+    runtime, scope, model, cell, wait_pending = _pending_leaf_edit_window(window, qapp)
+    try:
+        assert model.setData(cell("leaf-a", "recognized_cost_code"), "02-00-0000")
+        wait_pending()
+        runtime.release.clear()
+        assert model.setData(cell("leaf-b", "recognized_cost_code"), "03-00-0000")
+        assert _wait_until(qapp, lambda: len(runtime.mutations) == 2)
+        fresh_details = copy.deepcopy(runtime.details)
+        fresh_details[0].update(row_revision=2, recognized_cost_code="02-00-0000", is_user_modified=True)
+        runtime.fresh = _editable_recognized_project_envelope(scope, details=fresh_details, revision="r2", sequence=8)
+        assert window._v2_request_authoritative_view(preserve_verified_surface=True)
+        assert _wait_until(qapp, lambda: window._v2_cloud_loading_scope is None)
+        assert model.data(cell("leaf-b", "recognized_cost_code")) == "03-00-0000"
+        assert window._v2_cloud_snapshot.rows[2]["values"]["recognized_cost_code"] == "01-00-0000"
+        assert not model.setData(cell("leaf-a", "remark"), "still busy")
+        runtime.failure = CloudRuntimeError("Changed by another editor")
+        runtime.failure.status_code, runtime.failure.code = 409, "revision_conflict"
+        runtime.release.set()
+        assert _wait_until(qapp, lambda: window._v2_cloud_active_mutation is None and bool(window._v2_cloud_last_mutation_error))
+        assert model.data(cell("leaf-b", "recognized_cost_code")) == "03-00-0000"
+        assert t("status.cloud.edit_failed_retained").split("{error}")[0] in window.lbl_table_hint.text()
+        fresh_details[2].update(row_revision=4, recognized_cost_code="05-00-0000", is_user_modified=True)
+        runtime.fresh = _editable_recognized_project_envelope(scope, details=fresh_details, revision="r3", sequence=9)
+        assert window._v2_request_authoritative_view(preserve_verified_surface=True)
+        assert _wait_until(qapp, lambda: window._v2_cloud_loading_scope is None)
+        assert model.data(cell("leaf-b", "recognized_cost_code")) == "03-00-0000", "A refresh cannot discard the failed proposed value"
+        assert window._v2_cloud_row_metadata["leaf-b"]["row_revision"] == "4"
+        runtime.failure = None
+        runtime.fresh = None
+        assert model.setData(cell("leaf-b", "recognized_cost_code"), "03-00-0000"), "Re-entering the retained input is a new explicit retry"
+        wait_pending()
+        assert runtime.mutations[-1].expected_revision == "4"
+        assert len(runtime.mutations) == 3
+    finally:
+        runtime.release.set()
+
+
+def test_pending_leaf_edit_late_ack_after_stream_gap_cannot_reopen_editing(loaded_window, qapp):
+    window = loaded_window
+    runtime, scope, model, cell, _wait_pending = _pending_leaf_edit_window(window, qapp)
+    runtime.release.clear()
+    try:
+        assert model.setData(cell("leaf-a", "recognized_cost_code"), "02-00-0000")
+        assert _wait_until(qapp, lambda: len(runtime.mutations) == 1)
+        window._v2_cloud_change_scope = scope
+        window._v2_on_cloud_scope_changed(window._v2_cloud_change_generation, scope,
+            SimpleNamespace(scope=scope, event_type="snapshot_pending", sequence=7))
+        runtime.release.set()
+        assert _wait_until(qapp, lambda: window._v2_cloud_active_mutation is None)
+        assert not window._v2_cloud_leaf_edit_acks
+        assert not window._v2_cloud_last_mutation_error, "A retired ACK does not mean the commit failed"
+        assert not model.setData(cell("leaf-b", "recognized_cost_code"), "03-00-0000")
+    finally:
+        runtime.release.set()
+
+
+@pytest.mark.parametrize("following", ["own_job", "foreign", "same_user_other_session", "gap", "disconnect", "metadata_disconnect"])
+def test_own_contiguous_sse_publication_wait_preserves_ack_leaf_edit_permission(loaded_window, qapp, tmp_path, following):
+    """Exercise real SSE parsing/reconciliation before the same GridModel input."""
+    import json
+
+    from costflow.services.cloud_runtime import (
+        CloudScope,
+        HttpCloudRuntime,
+        HttpxCloudRuntimeAdapter,
+        SessionReady,
+        VerifiedSnapshotStore,
+        _scope_key,
+        canonical_content_hash,
+    )
+    from tests.test_cloud_runtime import (
+        _Protector,
+        _RequestAndStreamHttpClient,
+        _Response,
+        _StreamResponse,
+    )
+
+    window = loaded_window
+    editing, ui_scope, model, cell, wait_pending = _pending_leaf_edit_window(window, qapp)
+    assert model.setData(cell("leaf-a", "recognized_cost_code"), "02-00-0000")
+    wait_pending()
+    assert model.flags(cell("leaf-b", "recognized_cost_code")) & Qt.ItemFlag.ItemIsEditable
+    original = window._v2_cloud_snapshot
+    original_payload = copy.deepcopy(original.payload)
+    command = editing.mutations[-1]
+    authoritative = {"row_id": "leaf-a", "revision": 2, "is_deleted": False,
+                     "invalidation": {"global": False, "project_ids": ["project"]}}
+    event_data = {"sequence": 8, "revision": "2", "content_hash": canonical_content_hash(authoritative),
+                  "event_type": "business-change", "actor_id": "acct", "audit_id": "own-audit",
+                  "operation_id": "own-operation", "client_mutation_id": command.client_mutation_id,
+                  "entity_type": "split_row", "entity_id": "leaf-a", "field_key": "recognized_cost_code",
+                  "previous_content_hash": "", "payload": authoritative}
+    later = {**event_data, "sequence": 10 if following == "gap" else 9, "client_mutation_id": "foreign-command",
+             "operation_id": "foreign-operation", "actor_id": "acct" if following == "same_user_other_session" else "other-user"}
+    if following == "own_job":
+        later.update(actor_id="acct", operation_id="own-operation", client_mutation_id="", entity_type="compute_job",
+                     entity_id="own-job", field_key="rebuild_split_rows", payload={"event_kind": "projection_job_completed",
+                     "status": "succeeded", "job_id": "own-job", "job_type": "rebuild_split_rows"})
+    elif following == "metadata_disconnect":
+        later.update(entity_type="edit_history")
+    later["content_hash"] = canonical_content_hash(later["payload"])
+    lines = ["id: 8", "event: business-change", "data: " + json.dumps(event_data), ""]
+    if following != "disconnect":
+        lines += ["id: " + str(later["sequence"]), "event: business-change", "data: " + json.dumps(later), ""]
+    client = _RequestAndStreamHttpClient(
+        [_Response(503, {"code": "runtime_snapshot_pending", "message": "financial publication active"}) for _ in range(2)],
+        _StreamResponse(lines))
+    adapter = HttpxCloudRuntimeAdapter(base_url="http://testserver", token_provider=lambda: "valid",
+        session_id_provider=lambda: "own-session", session_registrar=lambda: SessionReady("acct", "own-session", True),
+        client=client)
+    streaming = HttpCloudRuntime(adapter, cache=VerifiedSnapshotStore(tmp_path / "own-sse.sqlite", protector=_Protector()))
+    scope = CloudScope("acct", "org", "project", "flow")
+    # A completed FLOW snapshot is the production incremental fast path. This
+    # copy is for the event reader; never mutate the UI's verified snapshot.
+    complete_payload = copy.deepcopy(original.payload)
+    complete_payload["complete"] = True
+    streaming._memory_snapshots[_scope_key(scope)] = SimpleNamespace(payload=complete_payload)
+    streaming._known_hashes[_scope_key(scope)] = original.content_hash
+    changes = streaming.subscribe_scope_changes(scope, last_event_id=7)
+    try:
+        waiting = next(changes)
+        assert waiting.event_type == "snapshot_pending" and waiting.sequence == 8
+        assert waiting.publication_pending_code == "runtime_snapshot_pending"
+        assert len(client.calls) == 1 and client.calls[0][1].endswith("/runtime/snapshots/manifest")
+        assert client.stream_calls[0][2]["headers"]["Last-Event-ID"] == "7"
+        window._v2_cloud_change_scope = ui_scope
+        window._v2_on_cloud_scope_changed(window._v2_cloud_change_generation, ui_scope, waiting)
+        assert window._v2_cloud_snapshot is original and original.payload == original_payload
+        assert model.flags(cell("leaf-b", "recognized_cost_code")) & Qt.ItemFlag.ItemIsEditable
+        subsequent = next(changes)
+        window._v2_on_cloud_scope_changed(window._v2_cloud_change_generation, ui_scope, subsequent)
+        if following == "metadata_disconnect":
+            assert subsequent.sequence == 9 and subsequent.entity_type == "edit_history"
+            subsequent = next(changes)
+            assert subsequent.event_type == "stream_disconnected" and subsequent.sequence == 7
+            window._v2_on_cloud_scope_changed(window._v2_cloud_change_generation, ui_scope, subsequent)
+        assert len(client.stream_calls) == 1, "Pending must keep observing the same live stream"
+        assert window._v2_cloud_snapshot is original and original.event_sequence == 7
+        assert original.payload == original_payload
+        assert streaming._known_hashes[_scope_key(scope)] == original.content_hash
+        if following == "own_job":
+            assert subsequent.publication_pending_code == "runtime_snapshot_pending" and subsequent.sequence == 9
+            assert model.setData(cell("leaf-b", "recognized_cost_code"), "03-00-0000")
+            wait_pending()
+            assert editing.mutations[-1].expected_revision == "1", "The other entity keeps its own verified OCC"
+        else:
+            assert not model.setData(cell("leaf-b", "recognized_cost_code"), "03-00-0000")
+            assert not model.setData(cell("leaf-a", "remark"), "must remain protected")
+            if following in {"gap", "disconnect", "metadata_disconnect"}:
+                assert not subsequent.publication_pending_code and subsequent.sequence == 7
+    finally:
+        changes.close()
+        streaming.close()
+
+
+@pytest.mark.parametrize("tamper", ["hash", "row", "sequence", "actor", "client", "deleted", "scope"])
+@pytest.mark.parametrize("event_type", ["snapshot_pending", "business-change"])
+def test_pending_leaf_signal_requires_its_own_hash_and_exact_ack_identity(loaded_window, qapp, tamper, event_type):
+    from costflow.services.cloud_runtime import ChangeEvent, canonical_content_hash
+
+    window = loaded_window
+    editing, scope, model, cell, wait_pending = _pending_leaf_edit_window(window, qapp)
+    assert model.setData(cell("leaf-a", "recognized_cost_code"), "02-00-0000")
+    wait_pending()
+    signal = {"row_id": "other-row" if tamper == "row" else "leaf-a", "revision": 2,
+              "is_deleted": tamper == "deleted", "invalidation": {"global": False,
+              "project_ids": ["foreign-project" if tamper == "scope" else "project"]}}
+    event = ChangeEvent(sequence=9 if tamper == "sequence" else 8, scope=scope, revision="2",
+        content_hash="invalid" if tamper == "hash" else canonical_content_hash(signal), event_type=event_type,
+        publication_pending_code="runtime_snapshot_pending" if event_type == "snapshot_pending" else "", payload=signal,
+        actor_id="other-user" if tamper == "actor" else "acct", operation_id="own-operation",
+        client_mutation_id="other-client" if tamper == "client" else editing.mutations[-1].client_mutation_id,
+        entity_type="split_row", entity_id="leaf-a", field_key="recognized_cost_code")
+    window._v2_cloud_change_scope = scope
+    window._v2_on_cloud_scope_changed(window._v2_cloud_change_generation, scope, event)
+    assert not window._v2_cloud_leaf_edit_acks
+    assert not model.setData(cell("leaf-b", "recognized_cost_code"), "03-00-0000")
+
+
+@pytest.mark.parametrize("matching_ack", [True, False])
+def test_pending_leaf_event_before_ack_stays_busy_until_the_same_signal_is_confirmed(loaded_window, qapp, matching_ack):
+    from costflow.services.cloud_runtime import ChangeEvent, canonical_content_hash
+
+    window = loaded_window
+    editing, scope, model, cell, wait_pending = _pending_leaf_edit_window(window, qapp)
+    editing.release.clear()
+    try:
+        assert model.setData(cell("leaf-a", "recognized_cost_code"), "02-00-0000")
+        assert _wait_until(qapp, lambda: len(editing.mutations) == 1)
+        window._v2_cloud_change_scope = scope
+        history = {"revision": 1}
+        window._v2_on_cloud_scope_changed(window._v2_cloud_change_generation, scope,
+            ChangeEvent(sequence=7, scope=scope, revision="1", content_hash=canonical_content_hash(history),
+                event_type="business-change", payload=history, actor_id="acct", operation_id="own-operation",
+                entity_type="edit_history", entity_id="acct", field_key=""))
+        assert not model.setData(cell("leaf-b", "recognized_cost_code"), "03-00-0000")
+        signal = {"row_id": "leaf-a", "revision": 2, "is_deleted": False,
+                  "invalidation": {"global": False, "project_ids": ["project"]}}
+        event = ChangeEvent(sequence=8 if matching_ack else 9, scope=scope, revision="2",
+            content_hash=canonical_content_hash(signal), event_type="snapshot_pending",
+            publication_pending_code="runtime_snapshot_pending", payload=signal, actor_id="acct",
+            operation_id="own-operation", client_mutation_id=editing.mutations[-1].client_mutation_id,
+            entity_type="split_row", entity_id="leaf-a", field_key="recognized_cost_code")
+        window._v2_cloud_change_scope = scope
+        window._v2_on_cloud_scope_changed(window._v2_cloud_change_generation, scope, event)
+        assert not window._v2_cloud_leaf_edit_acks
+        assert not model.setData(cell("leaf-b", "recognized_cost_code"), "03-00-0000")
+        editing.release.set()
+        if matching_ack:
+            wait_pending()
+            assert next(iter(window._v2_cloud_leaf_edit_acks.values()))["observed_operations"] == ("own-operation",)
+            assert model.flags(cell("leaf-b", "recognized_cost_code")) & Qt.ItemFlag.ItemIsEditable
+        else:
+            assert _wait_until(qapp, lambda: window._v2_cloud_active_mutation is None and bool(window._v2_cloud_last_mutation_error))
+            assert not window._v2_cloud_leaf_edit_acks
+            assert not model.setData(cell("leaf-b", "recognized_cost_code"), "03-00-0000")
+    finally:
+        editing.release.set()
+
+
+@pytest.mark.parametrize("following", ["own", "foreign", "disconnect", "fresh", "bad_history"])
+def test_history_before_own_signal_fences_input_without_losing_ack_proof(loaded_window, qapp, following, monkeypatch):
+    from costflow.services.cloud_runtime import ChangeEvent, canonical_content_hash
+
+    window = loaded_window
+    editing, scope, model, cell, wait_pending = _pending_leaf_edit_window(window, qapp)
+    assert model.setData(cell("leaf-a", "recognized_cost_code"), "02-00-0000")
+    wait_pending()
+    original = window._v2_cloud_snapshot
+    original_payload = copy.deepcopy(original.payload)
+    recovery = []
+    monkeypatch.setattr(window, "_v2_schedule_cloud_read_recovery", lambda *args: recovery.append(args))
+    window._v2_cloud_change_scope = scope
+    history = {"revision": 1}
+    event = ChangeEvent(sequence=7, scope=scope, revision="1",
+        content_hash="invalid" if following == "bad_history" else canonical_content_hash(history),
+        event_type="business-change", payload=history, actor_id="acct", operation_id="own-operation",
+        entity_type="edit_history", entity_id="acct", field_key="")
+    window._v2_on_cloud_scope_changed(window._v2_cloud_change_generation, scope, event)
+    assert not model.setData(cell("leaf-b", "recognized_cost_code"), "03-00-0000")
+    if following == "bad_history":
+        assert not window._v2_cloud_leaf_edit_acks and not recovery
+        return
+    assert window._v2_cloud_leaf_edit_acks and recovery
+    assert all(ack["unconfirmed_operation"] == "own-operation" for ack in window._v2_cloud_leaf_edit_acks.values())
+    if following == "fresh":
+        details = copy.deepcopy(editing.details)
+        details[0].update(row_revision=2, recognized_cost_code="02-00-0000", is_user_modified=True)
+        editing.fresh = _editable_recognized_project_envelope(scope, details=details, revision="r2", sequence=8)
+        assert window._v2_request_authoritative_view(preserve_verified_surface=True)
+        assert _wait_until(qapp, lambda: window._v2_cloud_loading_scope is None)
+        assert not window._v2_cloud_leaf_edit_acks
+        editing.fresh = None
+        assert model.setData(cell("leaf-b", "recognized_cost_code"), "03-00-0000")
+        wait_pending()
+        return
+    if following == "disconnect":
+        event = ChangeEvent(sequence=7, scope=scope, revision="", content_hash="", event_type="stream_disconnected")
+    else:
+        signal = {"row_id": "leaf-a", "revision": 2, "is_deleted": False,
+                  "invalidation": {"global": False, "project_ids": ["project"]}}
+        event = ChangeEvent(sequence=8, scope=scope, revision="2", content_hash=canonical_content_hash(signal),
+            event_type="snapshot_pending", publication_pending_code="runtime_snapshot_pending", payload=signal,
+            actor_id="acct", operation_id="own-operation" if following == "own" else "foreign-operation",
+            client_mutation_id=editing.mutations[-1].client_mutation_id if following == "own" else "other-session",
+            entity_type="split_row", entity_id="leaf-a", field_key="recognized_cost_code")
+    window._v2_on_cloud_scope_changed(window._v2_cloud_change_generation, scope, event)
+    assert window._v2_cloud_snapshot is original and original.payload == original_payload
+    if following == "own":
+        assert all(not ack.get("unconfirmed_operation") for ack in window._v2_cloud_leaf_edit_acks.values())
+        assert model.setData(cell("leaf-b", "recognized_cost_code"), "03-00-0000")
+        wait_pending()
+        assert editing.mutations[-1].expected_revision == "1"
+    else:
+        assert not window._v2_cloud_leaf_edit_acks
+        assert not model.setData(cell("leaf-b", "recognized_cost_code"), "03-00-0000")
+
+
+def test_pending_leaf_edit_published_newer_value_supersedes_late_ack(loaded_window, qapp):
+    window = loaded_window
+    runtime, scope, model, cell, _wait_pending = _pending_leaf_edit_window(window, qapp)
+    runtime.release.clear()
+    try:
+        assert model.setData(cell("leaf-a", "recognized_cost_code"), "02-00-0000")
+        assert _wait_until(qapp, lambda: len(runtime.mutations) == 1)
+        fresh_details = copy.deepcopy(runtime.details)
+        fresh_details[0].update(row_revision=3, recognized_cost_code="04-00-0000", is_user_modified=True)
+        runtime.fresh = _editable_recognized_project_envelope(scope, details=fresh_details, revision="r3", sequence=9)
+        assert window._v2_request_authoritative_view(preserve_verified_surface=True)
+        assert _wait_until(qapp, lambda: window._v2_cloud_loading_scope is None)
+        runtime.release.set()
+        assert _wait_until(qapp, lambda: window._v2_cloud_active_mutation is None and window._v2_cloud_loading_scope is None)
+        assert model.data(cell("leaf-a", "recognized_cost_code")) == "04-00-0000"
+        assert window._v2_cloud_row_metadata["leaf-a"]["row_revision"] == "3"
+        assert not window._v2_cloud_leaf_edit_acks
+        assert not window._v2_cloud_last_mutation_error
+    finally:
+        runtime.release.set()
+
+
+def test_pending_leaf_edit_busy_other_field_cannot_accept_an_unsent_input(loaded_window, qapp):
+    window = loaded_window
+    runtime, _scope, model, cell, _wait_pending = _pending_leaf_edit_window(window, qapp)
+    runtime.release.clear()
+    try:
+        assert model.setData(cell("leaf-a", "recognized_project_name"), "Another project")
+        assert _wait_until(qapp, lambda: len(runtime.mutations) == 1)
+        assert not model.setData(cell("leaf-b", "recognized_cost_code"), "03-00-0000")
+        assert not model.setData(cell("leaf-b", "remark"), "not sent")
+        assert model.data(cell("leaf-b", "recognized_cost_code")) == "01-00-0000"
+        assert not window._v2_cloud_mutation_queue
+    finally:
+        runtime.release.set()
+
+
+def test_pending_leaf_edit_unresolved_failure_cannot_be_replaced_by_another_cell(loaded_window, qapp):
+    from costflow.services.cloud_runtime import CloudRuntimeError
+
+    window = loaded_window
+    runtime, scope, model, cell, wait_pending = _pending_leaf_edit_window(window, qapp)
+    assert model.setData(cell("leaf-a", "recognized_cost_code"), "02-00-0000")
+    wait_pending()
+    runtime.failure = CloudRuntimeError("Concurrent change")
+    runtime.failure.code, runtime.failure.status_code = "revision_conflict", 409
+    assert model.setData(cell("leaf-b", "recognized_cost_code"), "03-00-0000")
+    assert _wait_until(qapp, lambda: window._v2_cloud_active_mutation is None and bool(window._v2_cloud_last_mutation_error))
+    fresh_details = copy.deepcopy(runtime.details)
+    fresh_details[0].update(row_revision=2, recognized_cost_code="02-00-0000", is_user_modified=True)
+    fresh_details[2].update(row_revision=4, recognized_cost_code="05-00-0000", is_user_modified=True)
+    runtime.fresh = _editable_recognized_project_envelope(scope, details=fresh_details, revision="r4", sequence=9)
+    assert window._v2_request_authoritative_view(preserve_verified_surface=True)
+    assert _wait_until(qapp, lambda: window._v2_cloud_loading_scope is None)
+    assert model.data(cell("leaf-b", "recognized_cost_code")) == "03-00-0000"
+    assert not model.setData(cell("leaf-a", "recognized_cost_code"), "04-00-0000")
+    assert not model.setData(cell("leaf-a", "remark"), "must resolve failed input first")
+    assert not model.setData(cell("leaf-a", "split_amount"), "20")
+    assert len(runtime.mutations) == 2
+    assert model.setData(cell("leaf-b", "recognized_cost_code"), "05-00-0000"), "Explicitly choosing the verified cloud value discards the failed input"
+    assert len(runtime.mutations) == 2, "Discard is not a new server write"
+    assert model.data(cell("leaf-b", "recognized_cost_code")) == "05-00-0000"
+    assert not window._v2_cloud_mutation_context.get("retain_leaf_input")
+    assert not window._v2_cloud_last_mutation_error
+    assert model.flags(cell("leaf-a", "remark")) & Qt.ItemFlag.ItemIsEditable
 
 
 def test_rapid_cloud_edits_do_not_rebase_a_different_field_revision(

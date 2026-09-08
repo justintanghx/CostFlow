@@ -819,6 +819,8 @@ async def _queue_jobs(
 ) -> list[QueuedJob]:
     from psycopg.types.json import Jsonb
 
+    from .deferred_project_publication import publication_request_scope
+
     queued: list[QueuedJob] = []
     for job_type in impact.compute_jobs:
         job = QueuedJob(
@@ -826,7 +828,7 @@ async def _queue_jobs(
             job_type=job_type,
             cache_scopes=list(impact.cache_scopes),
             project_ids=list(project_ids or ()),
-            request_scope=dict(request_scope or {}),
+            request_scope=publication_request_scope(job_type, request_scope),
         )
         queued.append(job)
         await cur.execute(

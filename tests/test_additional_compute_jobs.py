@@ -96,11 +96,15 @@ class _Cursor:
     async def execute(self, sql: str, params: tuple[Any, ...] = ()) -> None:
         self.calls.append((" ".join(sql.split()), tuple(params)))
         self.claim_mutex_pending = "costflow:compute-job-claim" in sql
+        self.publication_inputs_pending = " as publication_inputs_ready " in sql
 
     async def fetchone(self) -> dict[str, Any] | None:
         if getattr(self, "claim_mutex_pending", False):
             self.claim_mutex_pending = False
             return {"acquired": True}
+        if getattr(self, "publication_inputs_pending", False):
+            self.publication_inputs_pending = False
+            return {"publication_inputs_ready": True}
         return self.fetchones.pop(0) if self.fetchones else None
 
     async def fetchall(self) -> list[dict[str, Any]]:
@@ -586,6 +590,9 @@ def _project_rollup_fetchalls(
 
 
 def test_registry_contains_only_truthful_persisted_output_handlers() -> None:
+    from business_api.deferred_project_publication import MATERIALIZE_PROJECT_FACTS_JOB
+    from business_api.project_analysis_outputs import materialize_project_facts
+
     assert set(PERSISTED_OUTPUT_HANDLERS) == {
         "publish_runtime_transfer",
         "fingerprint_source_rows",
@@ -598,6 +605,7 @@ def test_registry_contains_only_truthful_persisted_output_handlers() -> None:
         "capture_cost_report_snapshot",
         "apply_ai_cost_analysis",
         COST_CODE_SCAN_JOB_TYPE,
+        MATERIALIZE_PROJECT_FACTS_JOB,
     }
     assert PERSISTED_OUTPUT_HANDLERS["rebuild_split_rows"] is rebuild_flow_projection
     assert PERSISTED_OUTPUT_HANDLERS["rebuild_project_resolution"] is rebuild_flow_projection
@@ -608,6 +616,7 @@ def test_registry_contains_only_truthful_persisted_output_handlers() -> None:
     assert PERSISTED_OUTPUT_HANDLERS["capture_cost_report_snapshot"] is capture_cost_report_snapshot
     assert PERSISTED_OUTPUT_HANDLERS[APPLY_AI_COST_ANALYSIS_JOB_TYPE] is apply_ai_cost_analysis
     assert PERSISTED_OUTPUT_HANDLERS[COST_CODE_SCAN_JOB_TYPE] is scan_cost_code_projection_changes
+    assert PERSISTED_OUTPUT_HANDLERS[MATERIALIZE_PROJECT_FACTS_JOB] is materialize_project_facts
     for unsupported in ("manual_review_required",):
         assert unsupported not in PERSISTED_OUTPUT_HANDLERS
 

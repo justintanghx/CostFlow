@@ -14,14 +14,18 @@ from .runtime_snapshot_transfer import PAYLOAD_GZIP_KEY, encode_published_payloa
 MAX_PROJECT_RUNTIME_ROWS = 100_000
 
 
-async def load_publication_terminal_jobs(cur):
+async def load_publication_terminal_jobs(cur, *, deferred=False):
     """Capture failure coverage once; never share it across publication transactions."""
-    await cur.execute("select job.job_id,job.project_ids,coalesce(job.audit_id in ("
+    extra = ",job.job_type,job.source_batch_id,job.request_scope" if deferred else ""
+    await cur.execute("select job.job_id,job.project_ids" + extra + ",coalesce(job.audit_id in ("
                       "select mutation.audit_id from business_mutations mutation where mutation.entity_type "
                       "in ('project_master','vendor_master','cost_code_dict')),false) as directory_change "
                       "from business_compute_jobs job where job_type='recalculate_project_rollups' "
                       "and status in ('dead','cancelled') order by job_id")
-    return [(str(row["job_id"]), frozenset(row["project_ids"]), bool(row["directory_change"]))
+    from .dependency_scopes import projection_global_write
+
+    return [(str(row["job_id"]), frozenset(row["project_ids"]),
+             bool(row["directory_change"]) or (deferred and projection_global_write(row)))
             for row in await cur.fetchall()]
 
 
@@ -68,10 +72,27 @@ async def persist_project_facts(cur, *, org_id, project_id, revision, previous_r
                       "and revision<>all(%s::bigint[])", (org_id, project_id, [revision, previous_revision]))
 
 
-def _published_rows(fetchall, *, org_id, project_ids, full=False, encoded=False):
+def _published_rows(fetchall, *, org_id, project_ids, full=False, encoded=False, input_target=None):
     column = "snapshot.payload" if full else "snapshot.manifest"
     transfer = ",snapshot.payload_gzip" if encoded else ""
     selected_transfer = ",selected.payload_gzip" if encoded else ""
+    if input_target is not None:
+        if not isinstance(input_target, str) or len(input_target) != 64 or len(project_ids) != 1:
+            raise ReadModelUnavailable("project input target is malformed")
+        # The caller already verified the complete financial input seal in
+        # this transaction. Bind the exact target here instead of reapplying
+        # eager jobs' empty-projects-means-global presentation barrier.
+        return fetchall(
+            f"select head.project_id,{column} as payload{transfer},snapshot.content_hash,head.schema_version,"
+            "false as pending,false as terminal_blocked from business_project_analysis_heads head "
+            "join cloud_project_master project on project.org_id=head.org_id and project.project_id=head.project_id "
+            "and coalesce(project.is_deleted,0)=0 "
+            "join business_project_runtime_snapshots snapshot on snapshot.org_id=head.org_id "
+            "and snapshot.project_id=head.project_id and snapshot.revision=head.revision "
+            "where head.org_id=%s and head.project_id=any(%s::text[]) and snapshot.view_key=%s "
+            "and snapshot.contract_version=%s and head.manifest->>'target_key'=%s order by head.project_id",
+            (org_id, list(project_ids), "project_facts", PRESENTATION_CONTRACT_VERSION, input_target),
+        )
     return fetchall(
         # Hundreds of projects share one terminal-job coverage array. Check
         # that array once per coverage identity, not once per project/job pair.
@@ -164,7 +185,8 @@ def _raise_unpublished_scope(fetchall, *, org_id, project_ids, rows):
     raise ReadModelPending("project desktop snapshot is awaiting publication")
 
 
-def read_project_runtime(fetchall, *, org_id, project_id, view_key, metadata_only=True, expected_hash="", encoded=False):
+def read_project_runtime(fetchall, *, org_id, project_id, view_key, metadata_only=True, expected_hash="", encoded=False,
+                         input_target=None):
     from costflow.services.project_fact_snapshot import materialize_project_view
 
     from .project_analysis_outputs import PROJECT_ANALYSIS_VIEWS, SCHEMA_VERSION
@@ -174,7 +196,7 @@ def read_project_runtime(fetchall, *, org_id, project_id, view_key, metadata_onl
     legacy_view = view_key != "project_facts"
     rows = _published_rows(fetchall, org_id=org_id, project_ids=(project_id,),
                            full=legacy_view or (not metadata_only and not encoded),
-                           encoded=encoded and not metadata_only and not legacy_view)
+                           encoded=encoded and not metadata_only and not legacy_view, input_target=input_target)
     if any(row["terminal_blocked"] for row in rows):
         raise ReadModelUnavailable("project changes are awaiting publication; failed or cancelled jobs are unresolved")
     if len(rows) != 1 or rows[0]["schema_version"] != SCHEMA_VERSION:

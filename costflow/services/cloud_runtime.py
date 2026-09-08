@@ -279,6 +279,8 @@ class ChangeEvent:
     created_at: str = ""
     source_status_refresh: bool = False
     previous_visible_sequence: int | None = None
+    # Local listener state only. The wire decoder never accepts this marker.
+    publication_pending_code: str = ""
 
 
 class CloudRuntime(Protocol):
@@ -2409,6 +2411,8 @@ class HttpCloudRuntime:
             authorized_project_ids=self._authorized_project_ids,
         )
         last_sequence = max(0, int(last_event_id or 0))
+        observed_sequence = last_sequence
+        publication_observation_pending = False
         reconnect_attempts = 0
         revalidate_after_reconnect = False
         failure_announced = ""
@@ -2419,6 +2423,8 @@ class HttpCloudRuntime:
                     known_hash = self._known_hashes.get(_scope_key(scope), "")
                     snapshot = self.load_authoritative_snapshot(scope)
                     last_sequence = snapshot.manifest.event_sequence
+                    observed_sequence = last_sequence
+                    publication_observation_pending = False
                     reconnect_attempts = 0
                     revalidate_after_reconnect = False
                     failure_announced = ""
@@ -2436,6 +2442,7 @@ class HttpCloudRuntime:
                     continue
                 if admission_event is not None:
                     admission_event.clear()
+                observed_sequence = last_sequence
                 stream_kwargs = {
                     "last_event_id": last_sequence,
                     "stop_event": stop_event,
@@ -2447,11 +2454,11 @@ class HttpCloudRuntime:
                     _validate_change_event(event)
                     if event.scope != scope:
                         raise SnapshotVerificationError("change event scope mismatch")
-                    if event.sequence <= last_sequence:
+                    if event.sequence <= observed_sequence:
                         continue
                     known_hash = self._known_hashes.get(_scope_key(scope), "")
-                    gap = (event.sequence != last_sequence + 1
-                           and event.previous_visible_sequence != last_sequence)
+                    gap = (event.sequence != observed_sequence + 1
+                           and event.previous_visible_sequence != observed_sequence)
                     if event.entity_type in {"source_metadata", "edit_history"}:
                         # Metadata notifications are not business-view hashes. A
                         # missing sequence still requires normal reconciliation.
@@ -2459,6 +2466,8 @@ class HttpCloudRuntime:
                             self._mark_all_scopes_invalidated()
                             snapshot = self.load_authoritative_snapshot(scope)
                             last_sequence = snapshot.manifest.event_sequence
+                            observed_sequence = last_sequence
+                            publication_observation_pending = False
                             yield ChangeEvent(
                                 sequence=last_sequence,
                                 scope=scope,
@@ -2470,7 +2479,9 @@ class HttpCloudRuntime:
                                 previous_content_hash=known_hash,
                             )
                         else:
-                            last_sequence = event.sequence
+                            observed_sequence = event.sequence
+                            if not publication_observation_pending:
+                                last_sequence = observed_sequence
                         yield event
                         continue
                     hash_mismatch = bool(
@@ -2482,6 +2493,8 @@ class HttpCloudRuntime:
                         self._mark_all_scopes_invalidated()
                         snapshot = self.load_authoritative_snapshot(scope)
                         last_sequence = snapshot.manifest.event_sequence
+                        observed_sequence = last_sequence
+                        publication_observation_pending = False
                         yield ChangeEvent(
                             sequence=last_sequence,
                             scope=scope,
@@ -2495,13 +2508,27 @@ class HttpCloudRuntime:
                         continue
                     self._invalidate_authoritative_dependencies(event.payload)
                     invalidation_version, _ = self._scope_versions(scope)
-                    incremental = self._try_apply_complete_flow_event(
-                        scope,
-                        event,
-                        invalidation_version=invalidation_version,
-                    )
+                    try:
+                        incremental = self._try_apply_complete_flow_event(
+                            scope,
+                            event,
+                            invalidation_version=invalidation_version,
+                        )
+                    except CloudRuntimeError as error:
+                        if (getattr(error, "status_code", 0) != 503
+                                or getattr(error, "code", "") not in {"runtime_snapshot_pending", "runtime_transfer_pending"}):
+                            raise
+                        # Keep consuming this live stream so a foreign event or
+                        # gap can revoke an own-ACK edit allowance. This cursor
+                        # is observation only: no cache/hash/snapshot is updated.
+                        observed_sequence = event.sequence
+                        publication_observation_pending = True
+                        yield replace(event, event_type="snapshot_pending", publication_pending_code=error.code)
+                        continue
                     if incremental is not None:
                         last_sequence = incremental.manifest.event_sequence
+                        observed_sequence = last_sequence
+                        publication_observation_pending = False
                         delta_payload = {
                             "incremental_verified": True,
                             "incremental_rows": list(
@@ -2529,8 +2556,10 @@ class HttpCloudRuntime:
                             previous_content_hash=known_hash,
                         )
                         continue
-                    last_sequence = event.sequence
-                    self._known_hashes[_scope_key(scope)] = event.content_hash
+                    observed_sequence = event.sequence
+                    if not publication_observation_pending:
+                        last_sequence = observed_sequence
+                        self._known_hashes[_scope_key(scope)] = event.content_hash
                     yield event
                 if stop_event is not None and stop_event.is_set():
                     return

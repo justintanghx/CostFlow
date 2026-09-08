@@ -28,6 +28,29 @@ def automatic_materialization(row):
     return not row.get("is_user_modified") and not row.get("is_deleted") and projection_materialization(row)
 
 
+async def require_current_automatic_source(cur, rows, *, org_id):
+    """Check automatic input while the mutation holds its source/record guards."""
+    identities = {(row.get("source_key"), row.get("record_key")) for row in rows}
+    if len(identities) != 1 or any(row.get("org_id") != org_id for row in rows):
+        raise MutationRejected(409, "split_automatic_input_unavailable",
+                               "the automatic split changed; refresh and retry")
+    source_key, record_key = next(iter(identities))
+    await cur.execute(
+        """select source_batch_id from source_transactions
+        where org_id=%s and source_key=%s and record_key=%s
+          and coalesce(is_deleted,0)=0""", (org_id, source_key, record_key),
+    )
+    source = await cur.fetchone()
+    if source is None:
+        raise MutationRejected(404, "entity_not_found", "flow record is unavailable")
+    # A source import commits before its flow job. Row OCC can still match the
+    # old leaf, so never freeze that leaf's old amount into a manual input.
+    # Match the existing NULL-safe coverage rule; no global job barrier is needed.
+    if any(row.get("source_batch_id") != source["source_batch_id"] for row in rows):
+        raise MutationRejected(409, "split_projection_pending",
+                               "source projections are updating; refresh and retry")
+
+
 async def automatic_input(cur, body, user):
     await cur.execute(
         """select * from business_flow_projection_leaf_rows
@@ -41,6 +64,7 @@ async def automatic_input(cur, body, user):
     if row.get("is_user_modified"):
         raise MutationRejected(409, "split_projection_pending",
                                "the restored automatic split is still being published; retry after refresh")
+    await require_current_automatic_source(cur, rows, org_id=user.org_id)
     return {**{key: row.get(key) for key in SPLIT_INPUT_FIELDS},
             "is_user_modified": 0, "is_deleted": 0}
 

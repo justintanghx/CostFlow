@@ -39,6 +39,12 @@ from .cost_code_projection_jobs import (
     CostCodeProjectionScanResult,
     scan_cost_code_projection_changes,
 )
+from .deferred_project_publication import (
+    DEFERRED_PUBLICATION_MODE,
+    MATERIALIZE_PROJECT_FACTS_JOB,
+    deferred_publication_enabled,
+    publication_request_scope,
+)
 from .flow_projection_jobs import (
     FLOW_JOB_TYPE,
     FlowProjectionResult,
@@ -55,7 +61,12 @@ from .job_control import (
 )
 from .models import ComputeJobRunItem, ComputeJobRunResponse
 from .project_analysis_outputs import SCHEMA_VERSION as PROJECT_ANALYSIS_SCHEMA_VERSION
-from .project_analysis_outputs import rebuild_project_analysis
+from .project_analysis_outputs import (
+    MaterializedProjectFactsResult,
+    materialize_project_facts,
+    rebuild_project_analysis,
+)
+from .project_publication_inputs import ProjectPublicationInputsChanged
 from .project_rollup_jobs import (
     COST_CODE_FINANCIAL_FACT_SCHEMA_VERSION,
     PROJECT_ROLLUP_JOB_TYPE,
@@ -86,6 +97,7 @@ ProjectionResult = (
     | ApplyAiCostAnalysisResult
     | CostCodeProjectionScanResult
     | RuntimeTransferResult
+    | MaterializedProjectFactsResult
 )
 ProjectionHandler = Callable[[Any, dict[str, Any]], Awaitable[ProjectionResult]]
 
@@ -104,6 +116,7 @@ _COMPUTE_JOB_DEPENDENCY_ORDER = (
     CONTRACT_ROLLUP_JOB_TYPE,
     COST_CODE_SCAN_JOB_TYPE,
     PROJECT_ROLLUP_JOB_TYPE,
+    MATERIALIZE_PROJECT_FACTS_JOB,
     REPORT_SNAPSHOT_JOB_TYPE,
     APPLY_AI_COST_ANALYSIS_JOB_TYPE,
     RUNTIME_TRANSFER_JOB,
@@ -121,20 +134,20 @@ def _compute_job_dependency_order_sql(column: str) -> str:
     )
 
 
-def _coalesced_dependency_sql(*, require_success: bool) -> str:
+def _coalesced_dependency_sql(*, require_success: bool, dependency_alias: str = "dependency") -> str:
     """Only transaction-coalesced duplicates may follow their retained job."""
     terminal = "and retained.status in ('succeeded','done')" if require_success else ""
     return f"""(
-      dependency.status='cancelled'
-      and dependency.cancel_requested_at is null
+      {dependency_alias}.status='cancelled'
+      and {dependency_alias}.cancel_requested_at is null
       and exists (
         select 1 from business_compute_jobs retained
-        where retained.job_id=dependency.request_scope->>'_coalesced_into_job_id'
-          and retained.job_id<>dependency.job_id
-          and retained.operation_id=dependency.operation_id
-          and retained.job_type=dependency.job_type
-          and retained.source_key is not distinct from dependency.source_key
-          and retained.source_batch_id is not distinct from dependency.source_batch_id
+        where retained.job_id={dependency_alias}.request_scope->>'_coalesced_into_job_id'
+          and retained.job_id<>{dependency_alias}.job_id
+          and retained.operation_id={dependency_alias}.operation_id
+          and retained.job_type={dependency_alias}.job_type
+          and retained.source_key is not distinct from {dependency_alias}.source_key
+          and retained.source_batch_id is not distinct from {dependency_alias}.source_batch_id
           {terminal}
       )
     )"""
@@ -155,6 +168,77 @@ def _compute_job_scopes_overlap_sql(left: str, right: str) -> str:
                 from jsonb_array_elements(coalesce({left}.request_scope->'source_records','[]'::jsonb)) record
                 where coalesce({right}.request_scope->'source_records','[]'::jsonb) @> jsonb_build_array(record))
     )"""
+
+
+def _project_publication_inputs_ready_sql(publisher: str) -> str:
+    """Whole-project facts need later operations' inputs in the same scope too."""
+    return f"""({publisher}.job_type not in ('recalculate_project_rollups','materialize_project_facts') or not exists (
+      select 1 from business_compute_jobs publication_input
+      where publication_input.job_type in ('fingerprint_source_rows','rebuild_split_rows',
+        'rebuild_project_resolution','rebuild_vendor_resolution','recalculate_supplier_rollups',
+        'recalculate_contract_rollups','scan_cost_code_projection_changes','recalculate_project_rollups')
+        and (publication_input.job_type<>'recalculate_project_rollups'
+          or {publisher}.job_type='materialize_project_facts')
+        and publication_input.cancel_requested_at is null
+        and (publication_input.status in ('leased','running') or
+          (publication_input.status in ('queued','failed')
+           and publication_input.attempts<publication_input.max_attempts))
+        and {_compute_job_scopes_overlap_sql("publication_input", publisher)}
+    ))"""
+
+
+async def _project_publication_inputs_ready(cur: Any, job: Mapping[str, Any]) -> bool:
+    from psycopg.types.json import Jsonb
+
+    from .dependency_scopes import ScopeGuard
+
+    # The acquired dependency guard may have expanded the persisted project
+    # scope through shared records/ledgers. Recheck that actual scope, not only
+    # the row that was visible to the earlier admission transaction.
+    guard = job.get("_dependency_guard")
+    projects = ([] if guard.scope.global_write else list(guard.scope.project_ids)) if isinstance(guard, ScopeGuard) else (job.get("project_ids") or [])
+    await cur.execute(
+        f"select {_project_publication_inputs_ready_sql('publisher')} as publication_inputs_ready "
+        "from (select %s::text as job_type,%s::jsonb as project_ids,%s::jsonb as request_scope) publisher",
+        (job["job_type"], Jsonb(projects), Jsonb(job.get("request_scope") or {})),
+    )
+    return bool((await cur.fetchone())["publication_inputs_ready"])
+
+
+async def _defer_project_publication(cur: Any, job: Mapping[str, Any]) -> bool:
+    """Return only this owned, uncancelled input wait to its existing queue."""
+    await cur.execute(
+        "update business_compute_jobs set status='queued',attempts=attempts-1,"
+        "started_at=case when attempts=1 then null else started_at end,finished_at=null,"
+        "lease_owner=null,lease_token=null,lease_expires_at=null,last_error=null,"
+        "heartbeat_at=clock_timestamp(),progress_stage='queued',progress_current=0,"
+        "progress_total=4,progress_updated_at=clock_timestamp() "
+        "where job_id=%s and job_type in ('recalculate_project_rollups','materialize_project_facts') and status='running' "
+        "and lease_token=%s and attempts=%s and attempts>0 and cancel_requested_at is null "
+        "and lease_expires_at>clock_timestamp()",
+        (str(job["job_id"]), str(job.get("lease_token") or ""), int(job.get("attempts") or 0)),
+    )
+    return cur.rowcount == 1
+
+
+async def _run_deferred_publication_handler(cur, job, handler):
+    """Keep costly RR preparation outside all domain locks, then seal freshly."""
+    from .project_analysis_outputs import prepare_deferred_publication
+    from .project_publication_inputs import lock_project_publication_snapshot
+
+    # Only the optional replay SELECT precedes this branch. Running/lease
+    # state is already committed and cancellation uses another connection.
+    await cur.connection.rollback()
+    job.pop("_dependency_guard", None)
+    await cur.execute("set transaction isolation level repeatable read read only")
+    prepared = await prepare_deferred_publication(cur, job)
+    await cur.connection.rollback()
+    job["_deferred_prepared"] = prepared
+    await lock_project_publication_snapshot(cur, job, snapshot=prepared.snapshot)
+    if not await _project_publication_inputs_ready(cur, job):
+        raise ProjectPublicationInputsChanged("project publication awaits newly queued inputs")
+    await lock_running_flow_job(cur, job)
+    return await handler(cur, job)
 
 
 def _projection_change_event_scopes(job: Mapping[str, Any]) -> tuple[str, ...]:
@@ -228,6 +312,7 @@ async def _append_projection_change_events(
     if (
         job_type in {APPLY_AI_COST_ANALYSIS_JOB_TYPE, RUNTIME_TRANSFER_JOB}
         or result.output_revision <= 0
+        or (isinstance(result, MaterializedProjectFactsResult) and result.superseded)
         or (
             isinstance(result, CostCodeProjectionScanResult)
             and result.changed_records == 0
@@ -395,6 +480,7 @@ async def _stop_cancellation_monitor(
             raise
 
 PERSISTED_OUTPUT_HANDLERS: dict[str, ProjectionHandler] = {
+    MATERIALIZE_PROJECT_FACTS_JOB: materialize_project_facts,
     RUNTIME_TRANSFER_JOB: publish_runtime_query,
     SOURCE_FINGERPRINT_JOB_TYPE: fingerprint_source_rows,
     FLOW_JOB_TYPE: rebuild_flow_projection,
@@ -435,14 +521,13 @@ async def ensure_required_projection_bootstrap_jobs(cur: Any) -> tuple[str, ...]
     from costflow.services.runtime_presentation import PRESENTATION_CONTRACT_VERSION
 
     from .project_analysis_outputs import PROJECT_ANALYSIS_VIEWS
+    from .supplier_retirement import ensure_supplier_retirement
 
+    await ensure_supplier_retirement(cur)
     await cur.execute(
         "select pg_advisory_xact_lock(%s)",
         (REQUIRED_PROJECTION_BOOTSTRAP_LOCK,),
     )
-    from .supplier_retirement import ensure_supplier_retirement
-
-    await ensure_supplier_retirement(cur)
     await cur.execute(
         """
         with source_state as (
@@ -541,6 +626,16 @@ async def ensure_required_projection_bootstrap_jobs(cur: Any) -> tuple[str, ...]
         CONTRACT_ROLLUP_JOB_TYPE,
         PROJECT_ROLLUP_JOB_TYPE,
     )
+    deferred = deferred_publication_enabled()
+    unsealed_inputs_sql = ("""(select count(*) from cloud_project_master project
+      left join business_project_rollup_snapshot_rows snapshot on snapshot.org_id=project.org_id
+        and snapshot.project_id=project.project_id and snapshot.output_revision=revisions.project_revision
+      where project.org_id='local' and coalesce(project.is_deleted,0)=0 and
+        (snapshot.input_proof is null or snapshot.input_hash is null
+         or snapshot.input_hash !~ '^[0-9a-f]{64}$'
+         or snapshot.input_proof->>'schema_version' is distinct from '1'
+         or snapshot.input_proof->>'org_id' is distinct from project.org_id
+         or snapshot.input_proof->>'project_id' is distinct from project.project_id))""" if deferred else "0")
     await cur.execute(
         """
         with revisions as (
@@ -620,6 +715,7 @@ async def ensure_required_projection_bootstrap_jobs(cur: Any) -> tuple[str, ...]
              where org_id='local'
                and coalesce(values->>'financial_by_cost_code_schema_version','')<>%s)
               as project_financial_schema_mismatch_count,
+            __PROJECT_INPUTS_UNSEALED__ as project_inputs_unsealed_count,
             (select count(*) from cloud_project_master project
              left join business_project_analysis_heads head
                on head.org_id=project.org_id and head.project_id=project.project_id
@@ -683,11 +779,12 @@ async def ensure_required_projection_bootstrap_jobs(cur: Any) -> tuple[str, ...]
           project_revision is distinct from project_output_revision
             or project_row_count is distinct from project_output_rows
             or project_financial_schema_mismatch_count<>0
-            or project_analysis_missing_count<>0 as project_rollup_missing,
+            or (case when %s then project_inputs_unsealed_count else project_analysis_missing_count end)<>0
+              as project_rollup_missing,
           contract_output_rows is null
             or contract_row_count is distinct from contract_output_rows as contract_rollup_missing
         from coverage
-        """,
+        """.replace("__PROJECT_INPUTS_UNSEALED__", unsealed_inputs_sql),
         (
             VENDOR_RECOGNITION_SCHEMA_VERSION,
             COST_CODE_FINANCIAL_FACT_SCHEMA_VERSION,
@@ -696,6 +793,7 @@ async def ensure_required_projection_bootstrap_jobs(cur: Any) -> tuple[str, ...]
             PRESENTATION_CONTRACT_VERSION,
             PROJECT_FACTS_SCHEMA_VERSION,
             list(foundational_types),
+            deferred,
         ),
     )
     state = dict(await cur.fetchone() or {})
@@ -798,7 +896,7 @@ async def ensure_required_projection_bootstrap_jobs(cur: Any) -> tuple[str, ...]
                     "missing or inconsistent source projection coverage",
                     row_count,
                     f"{operation_id}:{source_key}:{source_batch_id}:{job_type}",
-                    Jsonb({"source_key": source_key}),
+                    Jsonb(publication_request_scope(job_type, {"source_key": source_key})),
                     Jsonb({"reason": "missing_required_source_projection"}),
                 ),
             )
@@ -823,7 +921,7 @@ async def ensure_required_projection_bootstrap_jobs(cur: Any) -> tuple[str, ...]
                 Jsonb(["global"]),
                 Jsonb([] if job_type == CONTRACT_ROLLUP_JOB_TYPE else project_ids),
                 f"{operation_id}:{job_type}",
-                Jsonb({"bootstrap": True, "required_output": job_type}),
+                Jsonb(publication_request_scope(job_type, {"bootstrap": True, "required_output": job_type})),
                 Jsonb({"reason": "missing_required_projection_output"}),
             ),
         )
@@ -887,6 +985,7 @@ async def claim_compute_job(
               select 1 from business_compute_jobs global_job
               where global_job.project_ids='[]'::jsonb
                 and global_job.job_type<>'publish_runtime_transfer'
+                and {_project_publication_inputs_ready_sql("global_job")}
                 and global_job.status in ('queued','failed')
                 and global_job.attempts<global_job.max_attempts
                 and global_job.cancel_requested_at is null and global_job.not_before<=now()
@@ -901,6 +1000,7 @@ async def claim_compute_job(
                     and not {_coalesced_dependency_sql(require_success=True)}
                 )
             )
+            and {_project_publication_inputs_ready_sql("candidate_job")}
             and (candidate_job.job_type<>'publish_runtime_transfer' or not exists (
               select 1 from business_compute_jobs inputs
               where inputs.job_type in ('fingerprint_source_rows','rebuild_split_rows','rebuild_project_resolution',
@@ -1054,7 +1154,43 @@ async def complete_compute_job(
     if result.output_revision <= 0 and not isinstance(result, CostCodeProjectionScanResult):
         raise RuntimeError("compute job cannot succeed without an output revision")
 
-    if job_type == RUNTIME_TRANSFER_JOB:
+    if job_type == MATERIALIZE_PROJECT_FACTS_JOB:
+        from .deferred_project_publication import read_project_input_status, target_for_status
+        from .project_analysis_outputs import _build_with_transaction_reader, _validated_manifest
+
+        scope = job.get("request_scope") or {}
+        project = str(scope.get("project_id") or "")
+        org_id = str(scope.get("org_id") or "local")
+        if (not isinstance(result, MaterializedProjectFactsResult)
+                or result.target_key != scope.get("target_key") or result.input_hash != scope.get("input_hash")):
+            raise RuntimeError("project materialization output does not match the admitted target")
+        if result.superseded:
+            status = await _build_with_transaction_reader(cur, lambda fetchall:
+                read_project_input_status(fetchall, org_id=org_id, project_id=project))
+            if (status["state"] == "ready" and
+                    target_for_status(org_id=org_id, project_id=project, status=status) == result.target_key):
+                raise RuntimeError("current project fact target cannot complete as superseded")
+        else:
+            await cur.execute("select head.revision,head.manifest,snapshot.content_hash,snapshot.manifest as snapshot_manifest,"
+                              "octet_length(snapshot.payload_gzip) as byte_count "
+                              "from business_project_analysis_heads head join business_project_runtime_snapshots snapshot "
+                              "on snapshot.org_id=head.org_id and snapshot.project_id=head.project_id "
+                              "and snapshot.revision=head.revision and snapshot.view_key='project_facts' "
+                              "where head.org_id=%s and head.project_id=%s", (org_id, project))
+            row = await cur.fetchone()
+            if row is None:
+                raise RuntimeError("project materialization cannot succeed without its complete fact transfer")
+            manifest = _validated_manifest(row["manifest"])
+            if (int(row["revision"]) != result.output_revision or manifest.get("target_key") != result.target_key
+                    or manifest.get("input_hash") != result.input_hash
+                    or manifest["facts"]["content_hash"] != row["content_hash"]
+                    or manifest["facts"]["row_count"] != result.row_count or not row["byte_count"]
+                    or row["snapshot_manifest"].get("total_count") != result.row_count
+                    or row["snapshot_manifest"].get("projection_revision") != str(result.output_revision)):
+                raise RuntimeError("project materialization cannot succeed with a partial fact transfer")
+        output_detail_sql = "jsonb_build_object('row_count',%s,'target_key',%s::text,'input_hash',%s::text,'superseded',%s::boolean)"
+        output_params = (result.row_count, result.target_key, result.input_hash, result.superseded)
+    elif job_type == RUNTIME_TRANSFER_JOB:
         await cur.execute("select generation,byte_count from business_runtime_query_transfers where job_id=%s", (job_id,))
         manifest = await cur.fetchone()
         if (not isinstance(result, RuntimeTransferResult) or manifest is None
@@ -1375,6 +1511,7 @@ async def run_compute_projection_jobs(
         job_type = str(job.get("job_type") or "").strip()
         attempt_started = time.perf_counter()
         completed_before_attempt = len(items)
+        deferred = False
         control_token = bind_job_runtime_control(control)
         cancel_observed = asyncio.Event()
         cancel_monitor_stop = asyncio.Event()
@@ -1410,20 +1547,31 @@ async def run_compute_projection_jobs(
             async with connection.cursor() as cur:
                 result = await vendor_supplier_replay(cur, job_id=job_id, job_type=job_type)
                 replayed_output = result is not None
-                if job_type != RUNTIME_TRANSFER_JOB and not replayed_output:
+                deferred_publication = (job_type == MATERIALIZE_PROJECT_FACTS_JOB or
+                    (job_type == PROJECT_ROLLUP_JOB_TYPE and
+                     (job.get("request_scope") or {}).get("publication_mode") == DEFERRED_PUBLICATION_MODE))
+                if job_type != RUNTIME_TRANSFER_JOB and not replayed_output and not deferred_publication:
                     from .dependency_scopes import lock_projection_scope
 
                     await lock_projection_scope(cur, job)
-                await lock_running_flow_job(cur, job)
+                    if job_type in {PROJECT_ROLLUP_JOB_TYPE, MATERIALIZE_PROJECT_FACTS_JOB} and not await _project_publication_inputs_ready(cur, job):
+                        raise ProjectPublicationInputsChanged("project publication awaits queued inputs")
+                if not deferred_publication:
+                    await lock_running_flow_job(cur, job)
                 handler = active_handlers.get(job_type)
                 if handler is None:
                     raise RuntimeError(f"no persisted-output handler for compute job type {job_type!r}")
+                async def execute_handler(cur=cur, job=job, handler=handler, deferred_publication=deferred_publication):
+                    if deferred_publication:
+                        return await _run_deferred_publication_handler(cur, job, handler)
+                    return await handler(cur, job)
+
                 if replayed_output:
                     pass  # The immutable output is checked again by complete_compute_job.
                 elif control is None:
-                    result = await handler(cur, job)
+                    result = await execute_handler()
                 else:
-                    handler_task = asyncio.create_task(handler(cur, job))
+                    handler_task = asyncio.create_task(execute_handler())
                     cancel_wait_task = asyncio.create_task(cancel_observed.wait())
                     await asyncio.wait(
                         {handler_task, cancel_wait_task},
@@ -1471,6 +1619,32 @@ async def run_compute_projection_jobs(
                     output_revision=result.output_revision,
                 )
             )
+        except ProjectPublicationInputsChanged as input_change:
+            # Both a new prerequisite and a changed RR vector are input waits.
+            # Drain first, roll back every domain/token write, then refund only
+            # the still-live owner's exact attempt through the existing fence.
+            await connection.rollback()
+            monitor_to_stop = cancel_monitor
+            cancel_monitor = None
+            await _stop_cancellation_monitor(monitor_to_stop, stop_requested=cancel_monitor_stop)
+            async with connection.cursor() as defer_cur:
+                deferred = await _defer_project_publication(defer_cur, job)
+            if deferred:
+                await connection.commit()
+                continue
+            await connection.rollback()
+            async with connection.cursor() as defer_cur:
+                await defer_cur.execute("select cancel_requested_at from business_compute_jobs "
+                    "where job_id=%s and status='running' and lease_token=%s and lease_expires_at>clock_timestamp()",
+                    (job_id, str(job.get("lease_token") or "")))
+                current = await defer_cur.fetchone()
+            await connection.rollback()
+            if current and current["cancel_requested_at"] is not None and control is not None:
+                await control.finalize_cancelled(job)
+                items.append(ComputeJobRunItem(job_id=job_id, job_type=job_type, status="cancelled",
+                                              detail="cancelled at a safe server boundary"))
+                continue
+            raise RuntimeError("project publication lease was lost before input deferral") from input_change
         except ComputeJobCancelled as exc:
             await connection.rollback()
             if control is None:
@@ -1534,10 +1708,11 @@ async def run_compute_projection_jobs(
                     suppress_errors=True,
                 )
             finally:
+                job.pop("_deferred_prepared", None)
                 reset_job_runtime_control(control_token)
                 # Transaction-start timestamps hide time spent inside a handler.
                 # Measure each attempt without logging business data or identifiers.
-                outcome = items[-1].status if len(items) > completed_before_attempt else "interrupted"
+                outcome = items[-1].status if len(items) > completed_before_attempt else ("deferred" if deferred else "interrupted")
                 print(json.dumps({
                     "event": "compute_job_finished",
                     "job_type": job_type if job_type in PERSISTED_OUTPUT_HANDLERS else "unregistered",

@@ -24,6 +24,7 @@ def _apply_retirement_schema(dsn, schema):
     admin_dsn = make_conninfo(os.environ[_ADMIN_DSN_ENV], options=conninfo_to_dict(dsn)["options"])
     with psycopg.connect(admin_dsn) as connection:
         connection.execute(_schema_scoped_sql("business_api/sql/056_retire_worker_roster.sql", schema))
+        connection.execute(_schema_scoped_sql("business_api/sql/057_dependency_scopes.sql", schema))
 
 
 @pytest.mark.parametrize("postgres_dsn", ["055"], indirect=True)
@@ -108,10 +109,14 @@ async def _retire(dsn):
             async with conn.cursor() as cur:
                 await cur.execute("select count(*) as count from business_supplier_retirement")
                 assert (await cur.fetchone())["count"] == 0
+                await cur.execute("select revision from business_dependency_revisions where org_id='local' and scope_key='global'")
+                assert await cur.fetchone() is None
                 await cur.execute("select count(*) as count from business_retained_flow_recognition")
                 assert (await cur.fetchone())["count"] == 0
                 assert await ensure_supplier_retirement(cur)
                 assert not await ensure_supplier_retirement(cur)
+                await cur.execute("select revision from business_dependency_revisions where org_id='local' and scope_key='global'")
+                assert (await cur.fetchone())["revision"] == 1
                 await cur.execute("select row_id,recognized_cost_code,split_amount from business_flow_projection_leaf_rows order by row_id")
                 assert await cur.fetchall() == before
                 for privilege in ("INSERT", "UPDATE", "DELETE", "TRUNCATE"):

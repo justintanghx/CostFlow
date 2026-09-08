@@ -17,6 +17,16 @@ async def ensure_supplier_retirement(cur):
     await cur.execute("select summary from business_supplier_retirement where org_id='local'")
     if await cur.fetchone() is not None:
         return False
+    from .dependency_scopes import lock_global_scope, lock_source_import_inputs
+
+    # Retirement changes the shared supplier directory and recognition inputs.
+    # Take the organization gate before the supplier/bootstrap locks, and only
+    # advance G if this transaction will actually perform the one-time change.
+    await lock_source_import_inputs(cur)
+    await cur.execute("select summary from business_supplier_retirement where org_id='local'")
+    if await cur.fetchone() is not None:
+        return False
+    await lock_global_scope(cur)
     await lock_supplier_master(cur)
     await cur.execute("select summary from business_supplier_retirement where org_id='local'")
     if await cur.fetchone() is not None:

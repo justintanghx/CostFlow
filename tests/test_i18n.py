@@ -178,8 +178,21 @@ class StringRegistryTest(unittest.TestCase):
             self.assertTrue(registry.has(payload["title_key"]), view_key)
             self.assertEqual(
                 set(payload["column_title_keys"]),
-                set(contract.display_fields),
+                set(payload["display_fields"]),
             )
+            local_fields = set(contract.display_fields)
+            wire_fields = set(payload["display_fields"])
+            # Existing wire versions omit this already visible local column.
+            # Verify both complete translation sets and the exact compatibility gap.
+            self.assertEqual(wire_fields - local_fields, set(), view_key)
+            self.assertEqual(
+                local_fields - wire_fields,
+                {"op_attributed_contract"} if view_key == "off_process_cost" else set(),
+                view_key,
+            )
+            for field in contract.display_fields:
+                key = f"column.{field}"
+                self.assertTrue(registry.has(key), key)
             for key in payload["column_title_keys"].values():
                 self.assertTrue(registry.has(key), key)
 

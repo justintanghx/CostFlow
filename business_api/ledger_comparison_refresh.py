@@ -93,12 +93,54 @@ async def refresh_ledger_comparisons(cur, job, *, input_generation=None, org_id=
     global_revision = dict(guard.versions)["global"]
     hashes = {project: canonical_content_hash({"rules": RULE_VERSION, "shared": global_revision,
         "project": revisions.get(f"comparison:{project}", 0)}) for project in projects}
-    await cur.execute("select project_id,manifest->>'ledger_comparison_input_hash' as input_hash "
-                      "from business_project_analysis_heads where org_id=%s and project_id=any(%s::text[])",
-                      (org_id, projects))
-    published = {row["project_id"]: row["input_hash"] for row in await cur.fetchall()}
     job["_ledger_comparison_input_hashes"] = hashes
-    projects = [project for project in projects if published.get(project) != hashes[project]]
+    plan = job.get("_deferred_prepared")
+    if plan is None:
+        await cur.execute("select project_id,manifest->>'ledger_comparison_input_hash' as input_hash "
+                          "from business_project_analysis_heads where org_id=%s and project_id=any(%s::text[])",
+                          (org_id, projects))
+        published = {row["project_id"]: row["input_hash"] for row in await cur.fetchall()}
+        projects = [project for project in projects if published.get(project) != hashes[project]]
+    else:
+        # Deferred financial authority exists before any desktop head. Its
+        # sealed comparison identity is the cache anchor. The worker already
+        # checked every RR input token before the guard's own version bump.
+        from .project_analysis_outputs import PreparedFinancialPublication
+
+        if not isinstance(plan, PreparedFinancialPublication):
+            raise ReadModelUnavailable("ledger publication has no prepared financial inputs")
+        original_versions = dict(plan.snapshot.versions)
+        await cur.execute("select project_id,input_proof,input_hash from business_project_rollup_snapshot_rows "
+                          "where org_id=%s and project_id=any(%s::text[]) and output_revision="
+                          "(select max(output_revision) from business_project_rollup_outputs)", (org_id, projects))
+        cached = {}
+        for row in await cur.fetchall():
+            proof = row["input_proof"]
+            if proof is None and row["input_hash"] is None:
+                continue  # A legacy publication cannot certify a deferred cache.
+            if (not isinstance(proof, dict) or canonical_content_hash(proof) != row["input_hash"]
+                    or proof.get("org_id") != org_id or proof.get("project_id") != row["project_id"]
+                    or not isinstance(proof.get("publication"), dict)):
+                raise ReadModelUnavailable("ledger financial input seal is malformed")
+            original_hash = canonical_content_hash({"rules": RULE_VERSION, "shared": original_versions["global"],
+                "project": original_versions.get(f"comparison:{row['project_id']}", 0)})
+            publication = proof["publication"]
+            if publication.get("ledger_comparison_input_hash") == original_hash:
+                cached[row["project_id"]] = publication.get("ledger_comparison_hash")
+        if cached:
+            await cur.execute("select project_id,row_kind,row_id,status,ledger_amount,flow_amount,line_refs,project_names,reason "
+                              "from business_financial_ledger_comparisons where org_id=%s "
+                              "and project_id=any(%s::text[]) and is_deleted=0 limit %s",
+                              (org_id, sorted(cached), _ANALYSIS_INPUT_ROW_LIMIT + 1))
+            stored = await cur.fetchall()
+            if len(stored) > _ANALYSIS_INPUT_ROW_LIMIT:
+                raise ReadModelUnavailable("cached ledger comparisons exceed the bounded analysis input")
+            grouped = {project: [] for project in cached}
+            for row in stored:
+                grouped[row["project_id"]].append(row)
+            cached = {project: digest for project, digest in cached.items()
+                      if comparison_content_hash(grouped[project]) == digest}
+        projects = [project for project in projects if project not in cached]
     changed = set()
     if projects:
         if not (await ledger_flow_input_coverage(cur, scope, ledger_project_ids=projects))["complete"]:

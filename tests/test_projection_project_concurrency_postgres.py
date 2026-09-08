@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 
+import pytest
 from psycopg import AsyncConnection
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
@@ -84,7 +85,8 @@ def test_different_projects_compute_before_global_flow_publication(postgres_dsn,
     _run_async(scenario())
 
 
-async def _queue_job(connection, job_id, projects, *, status="queued", age=0):
+async def _queue_job(connection, job_id, projects, *, status="queued", age=0,
+                     job_type="recalculate_project_rollups", request_scope=None):
     await connection.execute(
         "insert into business_mutations(audit_id,operation_id,diagnostics_id,user_id,"
         "entity_key,operation,entity_type,base_revision,revision) "
@@ -93,11 +95,265 @@ async def _queue_job(connection, job_id, projects, *, status="queued", age=0):
     )
     await connection.execute(
         "insert into business_compute_jobs(job_id,audit_id,operation_id,diagnostics_id,"
-        "job_type,project_ids,status,created_at,not_before,lease_expires_at) "
-        "values(%s,%s,%s,%s,'recalculate_project_rollups',%s,%s,"
-        "now()-(%s*interval '1 second'),now()-interval '1 minute',now()+interval '1 minute')",
-        (job_id, job_id, job_id, job_id, Jsonb(projects), status, age),
+        "job_type,project_ids,status,created_at,not_before,lease_expires_at,request_scope) "
+        "values(%s,%s,%s,%s,%s,%s,%s,"
+        "now()-(%s*interval '1 second'),now()-interval '1 minute',now()+interval '1 minute',%s)",
+        (job_id, job_id, job_id, job_id, job_type, Jsonb(projects), status, age, Jsonb(request_scope or {})),
     )
+
+
+@pytest.mark.parametrize("projects", [["project-1"], []], ids=["scoped", "older-global"])
+def test_publication_waits_for_later_operations_without_consuming_attempts(postgres_dsn, projects):  # noqa: F811
+    """Global fairness must not keep a waiting publisher ahead of its inputs."""
+    input_types = (
+        "fingerprint_source_rows", "rebuild_split_rows", "rebuild_project_resolution",
+        "rebuild_vendor_resolution", "recalculate_supplier_rollups",
+        "recalculate_contract_rollups", "scan_cost_code_projection_changes",
+    )
+
+    async def scenario():
+        async with await AsyncConnection.connect(postgres_dsn, row_factory=dict_row) as connection:
+            await _queue_job(connection, "older-publication", projects, age=20)
+            for index, job_type in enumerate(input_types):
+                await _queue_job(connection, f"later-input-{index}", ["project-1"], age=1, job_type=job_type)
+            await connection.commit()
+            result = await run_compute_projection_jobs(connection, max_jobs=1, target_job_id="older-publication")
+            assert result.attempted == 0 and not result.items
+            waiting = await (await connection.execute(
+                "select status,attempts,started_at from business_compute_jobs where job_id='older-publication'"
+            )).fetchone()
+            assert waiting == {"status": "queued", "attempts": 0, "started_at": None}
+            await connection.commit()
+
+            await connection.execute("update business_compute_jobs set status='failed',attempts=1,"
+                                     "not_before=not_before+interval '1 day' where job_id='later-input-0'")
+            await connection.commit()
+            async with connection.cursor() as cur:
+                assert await claim_compute_job(cur, worker_id="waiting-worker", target_job_id="older-publication") is None
+            await connection.execute("update business_compute_jobs set status='queued',attempts=0,"
+                                     "not_before=not_before-interval '1 day' where job_id='later-input-0'")
+            await connection.commit()
+
+            for index in range(len(input_types)):
+                async with connection.cursor() as cur:
+                    selected = await claim_compute_job(cur, worker_id="input-worker")
+                assert selected and selected["job_id"] == f"later-input-{index}"
+                # This test exercises real durable admission. Domain completion
+                # is covered by the source-import/edit interleaving regression.
+                await connection.execute("update business_compute_jobs set status='succeeded' where job_id=%s",
+                                         (selected["job_id"],))
+                await connection.commit()
+            async with connection.cursor() as cur:
+                selected = await claim_compute_job(cur, worker_id="publication-worker")
+            assert selected and selected["job_id"] == "older-publication" and selected["attempts"] == 1
+
+    _run_async(scenario())
+
+
+@pytest.mark.parametrize("shared_record", [False, True], ids=["disjoint-project", "shared-physical-record"])
+def test_publication_input_wait_uses_project_and_record_scope(postgres_dsn, shared_record):  # noqa: F811
+    async def scenario():
+        async with await AsyncConnection.connect(postgres_dsn, row_factory=dict_row) as connection:
+            scope = {"source_records": [{"source_key": "ramp", "record_key": "shared"}]} if shared_record else {}
+            await _queue_job(connection, "publication-b", ["project-b"], age=2, request_scope=scope)
+            await _queue_job(connection, "input-a", ["project-a"], age=1,
+                             job_type="rebuild_split_rows", request_scope=scope)
+            await connection.commit()
+            async with connection.cursor() as cur:
+                selected = await claim_compute_job(cur, worker_id="worker", target_job_id="publication-b")
+            if shared_record:
+                assert selected is None
+                waiting = await (await connection.execute(
+                    "select status,attempts from business_compute_jobs where job_id='publication-b'"
+                )).fetchone()
+                assert waiting == {"status": "queued", "attempts": 0}
+            else:
+                assert selected and selected["job_id"] == "publication-b"
+
+    _run_async(scenario())
+
+
+@pytest.mark.parametrize("deferral_race", ["wait", "cancel", "expired", "reclaimed"])
+@pytest.mark.parametrize("publication_job_type", ["recalculate_project_rollups", "materialize_project_facts"])
+def test_publication_rechecks_later_inputs_after_claim_before_input_gate(postgres_dsn, monkeypatch, deferral_race, publication_job_type):  # noqa: F811
+    from business_api import compute_projection_jobs, dependency_scopes, project_publication_inputs
+    from business_api.job_control import PostgresJobRuntimeControl
+    from business_api.postgres_repository import PostgresBusinessRepository
+    from tests.test_project_analysis_outputs_postgres import _seed
+
+    demand = publication_job_type == "materialize_project_facts"
+    lock_module = project_publication_inputs if demand else dependency_scopes
+    lock_name = "lock_project_publication_snapshot" if demand else "lock_projection_scope"
+    original_lock = getattr(lock_module, lock_name)
+    original_defer = compute_projection_jobs._defer_project_publication
+    injected = []
+    fenced_state = []
+
+    async def insert_after_claim(cur, job, **kwargs):
+        if job["job_id"] == "claimed-publication" and not injected:
+            async with await AsyncConnection.connect(postgres_dsn, row_factory=dict_row) as writer:
+                claimed = await (await writer.execute(
+                    "select status,attempts from business_compute_jobs where job_id='claimed-publication'"
+                )).fetchone()
+                assert claimed == {"status": "running", "attempts": 1}
+                await _queue_job(writer, "arrived-after-claim", ["project-1"],
+                                 job_type="recalculate_project_rollups" if demand else "rebuild_split_rows",
+                                 request_scope={"source_records": [{"source_key": "ramp", "record_key": "published-1"}]})
+            injected.append(True)
+        return await original_lock(cur, job, **kwargs)
+
+    monkeypatch.setattr(lock_module, lock_name, insert_after_claim)
+
+    async def race_before_refund(cur, job):
+        changes = {"cancel": "cancel_requested_at=clock_timestamp()",
+                   "expired": "lease_expires_at=clock_timestamp()-interval '1 second'",
+                   "reclaimed": "lease_token='replacement-token',lease_owner='replacement-owner',attempts=attempts+1"}
+        if deferral_race in changes:
+            async with await AsyncConnection.connect(postgres_dsn, row_factory=dict_row) as writer:
+                await writer.execute("update business_compute_jobs set " + changes[deferral_race] + " "
+                                     "where job_id=%s and lease_token=%s", (job["job_id"], job["lease_token"]))
+                fenced_state.append(await (await writer.execute(
+                    "select to_jsonb(job) as value from business_compute_jobs job where job_id=%s", (job["job_id"],)
+                )).fetchone())
+        return await original_defer(cur, job)
+
+    monkeypatch.setattr(compute_projection_jobs, "_defer_project_publication", race_before_refund)
+
+    async def scenario():
+        repository = PostgresBusinessRepository(postgres_dsn)
+        try:
+            scope = {}
+            if demand:
+                from business_api.deferred_project_publication import (
+                    DEFERRED_PUBLICATION_MODE,
+                    target_for_status,
+                )
+                from tests.test_deferred_project_publication_postgres import (
+                    _initial_financial,
+                    _status,
+                )
+
+                monkeypatch.setenv("BUSINESS_PROJECT_PUBLICATION_MODE", DEFERRED_PUBLICATION_MODE)
+                await _initial_financial(repository)
+                state = await asyncio.to_thread(_status, postgres_dsn)
+                scope = {"org_id": "local", "project_id": "project-1",
+                    "publication_mode": DEFERRED_PUBLICATION_MODE, "input_hash": state["input_hash"],
+                    "financial_revision": state["financial_revision"],
+                    "target_key": target_for_status(org_id="local", project_id="project-1", status=state)}
+            else:
+                await _seed(repository)
+            async with repository._pool.connection() as connection:
+                await _queue_job(connection, "claimed-publication", ["project-1"], age=2,
+                                 job_type=publication_job_type, request_scope=scope)
+                await connection.commit()
+                versions = await (await connection.execute(
+                    "select scope_key,revision from business_dependency_revisions order by scope_key"
+                )).fetchall()
+                await connection.commit()
+                if deferral_race in {"expired", "reclaimed"}:
+                    with pytest.raises(RuntimeError, match="lease was lost before input deferral"):
+                        await run_compute_projection_jobs(connection, max_jobs=1, target_job_id="claimed-publication",
+                                                          control=PostgresJobRuntimeControl(repository._pool))
+                    assert await (await connection.execute(
+                        "select to_jsonb(job) as value from business_compute_jobs job where job_id='claimed-publication'"
+                    )).fetchone() == fenced_state[0], "Lost ownership must not renew, fail or refund the job"
+                else:
+                    result = await run_compute_projection_jobs(connection, max_jobs=1, target_job_id="claimed-publication",
+                                                               control=PostgresJobRuntimeControl(repository._pool))
+                    assert result.failed == result.completed == 0
+                assert injected
+                waiting = await (await connection.execute(
+                    "select status,attempts,started_at,lease_owner,lease_token,last_error,progress_stage "
+                    "from business_compute_jobs where job_id='claimed-publication'"
+                )).fetchone()
+                if deferral_race == "cancel":
+                    assert result.attempted == 1 and result.items[0].status == "cancelled"
+                    assert waiting == {"status": "cancelled", "attempts": 1, "started_at": waiting["started_at"],
+                                       "lease_owner": None, "lease_token": None, "last_error": None,
+                                       "progress_stage": "cancelled"}
+                    assert waiting["started_at"] is not None
+                    cancelled = await (await connection.execute(
+                        "select cancel_requested_at,cancelled_at from business_compute_jobs where job_id='claimed-publication'"
+                    )).fetchone()
+                    assert cancelled["cancel_requested_at"] is not None and cancelled["cancelled_at"] is not None
+                elif deferral_race == "wait":
+                    assert result.attempted == 0 and not result.items
+                    assert waiting == {"status": "queued", "attempts": 0, "started_at": None,
+                                       "lease_owner": None, "lease_token": None, "last_error": None,
+                                       "progress_stage": "queued"}
+                assert await (await connection.execute(
+                    "select scope_key,revision from business_dependency_revisions order by scope_key"
+                )).fetchall() == versions, "Deferral must roll back its input-version write fence"
+                assert (await (await connection.execute(
+                    "select count(*) as count from business_project_analysis_heads"
+                )).fetchone())["count"] == 0
+        finally:
+            await repository._pool.close()
+
+    _run_async(scenario())
+
+
+def test_input_deferral_refunds_only_the_owned_uncancelled_attempt(postgres_dsn):  # noqa: F811
+    from business_api.compute_projection_jobs import _defer_project_publication
+
+    async def scenario():
+        async with await AsyncConnection.connect(postgres_dsn, row_factory=dict_row) as connection:
+            await _queue_job(connection, "owned-publication", ["project-1"], status="running")
+            await connection.execute("update business_compute_jobs set attempts=2,lease_owner='owner',"
+                                     "lease_token='owned-token',started_at=now()-interval '1 minute' "
+                                     "where job_id='owned-publication'")
+            owned = {"job_id": "owned-publication", "lease_token": "owned-token", "attempts": 2}
+            async with connection.cursor() as cur:
+                for change in ("lease_token='new-owner'", "lease_expires_at=now()-interval '1 second'",
+                               "lease_expires_at=null", "cancel_requested_at=now()", "attempts=3",
+                               "status='cancelled'", "job_type='rebuild_split_rows'"):
+                    await cur.execute("savepoint fence_case")
+                    await cur.execute("update business_compute_jobs set " + change + " where job_id='owned-publication'")
+                    await cur.execute("select to_jsonb(job) as value from business_compute_jobs job where job_id='owned-publication'")
+                    before = await cur.fetchone()
+                    assert not await _defer_project_publication(cur, owned)
+                    await cur.execute("select to_jsonb(job) as value from business_compute_jobs job where job_id='owned-publication'")
+                    assert await cur.fetchone() == before
+                    await cur.execute("rollback to savepoint fence_case")
+                await cur.execute("select started_at from business_compute_jobs where job_id='owned-publication'")
+                first_started = (await cur.fetchone())["started_at"]
+                assert await _defer_project_publication(cur, owned)
+                await cur.execute("select status,attempts,started_at,lease_owner,lease_token from business_compute_jobs "
+                                  "where job_id='owned-publication'")
+                assert await cur.fetchone() == {"status": "queued", "attempts": 1, "started_at": first_started,
+                                                "lease_owner": None, "lease_token": None}
+
+    _run_async(scenario())
+
+
+@pytest.mark.parametrize("status", ["dead", "cancelled", "failed"])
+def test_terminal_input_failure_remains_visible_instead_of_waiting_forever(postgres_dsn, status):  # noqa: F811
+    from business_api.postgres_repository import PostgresBusinessRepository
+    from tests.test_project_analysis_outputs_postgres import _seed
+
+    async def scenario():
+        repository = PostgresBusinessRepository(postgres_dsn)
+        try:
+            await _seed(repository)
+            async with repository._pool.connection() as connection:
+                await _queue_job(connection, "publication", ["project-1"], age=2)
+                await _queue_job(connection, "terminal-input", ["project-1"], status=status,
+                                 job_type="rebuild_split_rows", request_scope={"source_records": [
+                                     {"source_key": "ramp", "record_key": "published-1"}]})
+                if status == "failed":
+                    await connection.execute("update business_compute_jobs set attempts=max_attempts "
+                                             "where job_id='terminal-input'")
+                await connection.commit()
+                result = await run_compute_projection_jobs(connection, max_jobs=1, target_job_id="publication")
+                assert result.attempted == result.failed == 1 and result.completed == 0
+                assert "source.project_jobs_pending=1" in result.items[0].detail
+                assert (await (await connection.execute(
+                    "select count(*) as count from business_project_analysis_heads"
+                )).fetchone())["count"] == 0
+        finally:
+            await repository._pool.close()
+
+    _run_async(scenario())
 
 
 def test_job_claim_time_excludes_work_before_the_claim(postgres_dsn):  # noqa: F811

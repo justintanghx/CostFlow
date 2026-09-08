@@ -1,0 +1,797 @@
+"""Financial seals and one requested fact packet through real worker transactions."""
+
+import asyncio
+import uuid
+
+import pytest
+from psycopg import Connection
+from psycopg.rows import dict_row
+
+from business_api.deferred_project_publication import (
+    DEFERRED_PUBLICATION_MODE,
+    MATERIALIZE_PROJECT_FACTS_JOB,
+    queue_project_facts,
+    read_project_input_status,
+    target_for_status,
+)
+from business_api.models import UserContext
+from business_api.postgres_read_models import PostgresReadModelProvider
+from business_api.postgres_repository import PostgresBusinessRepository
+from tests.test_business_api_postgres_roundtrip import _run_async
+from tests.test_business_api_postgres_roundtrip import postgres_dsn as _postgres_dsn
+from tests.test_master_edit_history_postgres import _commit
+from tests.test_project_analysis_outputs_postgres import _seed
+from tests.test_projection_project_concurrency_postgres import _queue_job
+
+postgres_dsn = _postgres_dsn
+pytestmark = pytest.mark.parametrize("postgres_dsn", ["production_occ"], indirect=True)
+
+
+def _status(dsn, project="project-1"):
+    with Connection.connect(dsn, row_factory=dict_row) as conn:
+        conn.execute("set transaction isolation level repeatable read read only")
+        return read_project_input_status(lambda sql, args: conn.execute(sql, args).fetchall(),
+                                         org_id="local", project_id=project)
+
+
+def _admit(dsn, project="project-1"):
+    with Connection.connect(dsn, row_factory=dict_row) as conn:
+        return queue_project_facts(conn, org_id="local", project_id=project)
+
+
+def _read_clients(dsn, *, expected_cost=120, expected_leaves=4):
+    from costflow.services.project_fact_views import build_project_view_native
+    from costflow.services.project_facts import project_facts_content_hash
+
+    clients = []
+    for _ in range(2):
+        provider = PostgresReadModelProvider(dsn)
+        try:
+            facts, digest, revision, _generated = provider.project_runtime_snapshot(
+                project_id="project-1", view_key="project_facts", metadata_only=False)
+            assert project_facts_content_hash(facts) == digest
+            views = {view: build_project_view_native(facts, view, expected_hash=digest,
+                expected_org_id="local", expected_project_id="project-1")
+                for view in ("cost_code", "fee_category", "supplier", "payment", "cost_summary_detail")}
+            assert views["cost_summary_detail"]["rows"][0]["values"]["csd_cost"] == expected_cost
+            assert len(facts["leaves"]) == expected_leaves
+            clients.append((facts, digest, revision, views))
+        finally:
+            provider.close()
+    assert clients[0] == clients[1]
+    return clients[0]
+
+
+async def _rows(repository, sql, params=()):
+    async with repository._pool.connection() as conn:
+        return [dict(row) for row in await (await conn.execute(sql, params)).fetchall()]
+
+
+async def _initial_financial(repository):
+    await _seed(repository)
+    async with repository._pool.connection() as conn:
+        await conn.execute("insert into cloud_project_master(org_id,project_id,project_name) "
+                           "values('local','deferred-peer','Independent project')")
+        await _queue_job(conn, uuid.uuid4().hex, [], request_scope={"publication_mode": DEFERRED_PUBLICATION_MODE})
+    run = await repository.run_queued_compute_jobs(max_jobs=1)
+    assert len(run.items) == 1 and run.items[0].status == "succeeded", run.model_dump()
+    assert await _rows(repository, "select project_id from business_project_analysis_heads") == []
+    assert await _rows(repository, "select project_id from business_project_runtime_snapshots") == []
+
+
+def test_financial_seal_precedes_demand_and_unrelated_project_keeps_packet(postgres_dsn, monkeypatch):
+    """A complete two-project F requires zero packets; opening P builds only P."""
+    import business_api.project_facts_publication as publication
+
+    monkeypatch.setenv("BUSINESS_PROJECT_PUBLICATION_MODE", DEFERRED_PUBLICATION_MODE)
+    prepared = []
+    original = publication.prepare_project_facts
+
+    async def observed(*args, **kwargs):
+        prepared.append(kwargs["project_id"])
+        return await original(*args, **kwargs)
+
+    monkeypatch.setattr(publication, "prepare_project_facts", observed)
+
+    async def scenario():
+        repository = PostgresBusinessRepository(postgres_dsn)
+        try:
+            await _initial_financial(repository)
+            assert prepared == []
+            before = await asyncio.to_thread(_status, postgres_dsn)
+            peer = await asyncio.to_thread(_status, postgres_dsn, "deferred-peer")
+            assert before["state"] == peer["state"] == "ready"
+            assert before["financial_revision"] == peer["financial_revision"]
+            target = target_for_status(org_id="local", project_id="project-1", status=before)
+            assert await asyncio.to_thread(_admit, postgres_dsn) == "pending"
+            assert await asyncio.to_thread(_admit, postgres_dsn) == "pending"
+            run = await repository.run_queued_compute_jobs(max_jobs=2)
+            assert len(run.items) == 1 and run.items[0].job_type == MATERIALIZE_PROJECT_FACTS_JOB
+            assert run.items[0].status == "succeeded", run.model_dump()
+            assert prepared == ["project-1"]
+            original_readback = await asyncio.to_thread(_read_clients, postgres_dsn)
+            assert await _rows(repository, "select project_id from business_project_analysis_heads") == [{"project_id": "project-1"}]
+            assert await asyncio.to_thread(_admit, postgres_dsn) == "ready"
+
+            changed = await _commit(repository, UserContext(user_id="peer-editor", role="super_admin"),
+                "project_profile", "deferred-peer", payload={"field_key": "main_living_area", "new_value": 100})
+            assert changed.queued_jobs
+            run = await repository.run_queued_compute_jobs(max_jobs=10)
+            assert run.items and all(item.status == "succeeded" for item in run.items), run.model_dump()
+            after = await asyncio.to_thread(_status, postgres_dsn)
+            assert after["state"] == "ready" and after["financial_revision"] > before["financial_revision"]
+            assert after["input_proof"] == before["input_proof"]
+            assert after["financial_values"] == before["financial_values"]
+            assert target_for_status(org_id="local", project_id="project-1", status=after) == target
+            assert await asyncio.to_thread(_admit, postgres_dsn) == "ready"
+            assert await asyncio.to_thread(_read_clients, postgres_dsn) == original_readback
+            assert prepared == ["project-1"]
+        finally:
+            await repository._pool.close()
+
+    _run_async(scenario())
+
+
+@pytest.mark.parametrize("publication_kind", ["global-financial", "project-facts"])
+def test_unlocked_preparation_allows_code_ack_and_refunds_stale_publication(postgres_dsn, monkeypatch, publication_kind):
+    """A real edit commits while expensive RR work is paused, before any gate."""
+    import business_api.project_analysis_outputs as publication
+    from business_api.impact import ImpactGraph
+    from business_api.models import MutationDryRunRequest, SourceImportRequest
+
+    monkeypatch.setenv("BUSINESS_PROJECT_PUBLICATION_MODE", DEFERRED_PUBLICATION_MODE)
+
+    async def scenario():
+        repository = PostgresBusinessRepository(postgres_dsn)
+        entered, release = asyncio.Event(), asyncio.Event()
+        worker = None
+        user = UserContext(user_id="concurrent-code-editor", role="super_admin")
+        impact = ImpactGraph()
+        try:
+            await _initial_financial(repository)
+            async with repository._pool.connection() as conn:
+                await conn.execute("insert into cloud_cost_code_dict(org_id,code,description,level) "
+                                   "values('local','01-01-0020','Second code',3)")
+            record = "speed_lark:request:two-phase-edit"
+            request = SourceImportRequest(source_kind="source_rows", source_key="speed_lark", base_revision=0,
+                client_import_id=uuid.uuid4().hex, import_mode="snapshot", rows=[{
+                    "record_key": record, "request_no": "202609090099", "amount": "100", "flow_split_amount": "100",
+                    "payee": "Recipient A", "status": "Approved", "flow_type": "Speed Lark",
+                    "desc_project": "Published project", "sw_project_addr": "Published project",
+                    "desc_cost_code": "01-01-0010", "sw_cost_code": "01-01-0010"}])
+            await repository.import_source(request, user=user, impact=impact.resolve("import", "source_rows"),
+                operation_id=request.client_import_id, diagnostics_id="two-phase-edit-source")
+            seeded = await repository.run_queued_compute_jobs(max_jobs=10)
+            assert seeded.completed == 5 and seeded.failed == 0, seeded.model_dump()
+            outputs = await _rows(repository, "select to_jsonb(output) value from business_project_rollup_outputs output "
+                                             "order by output_revision")
+            snapshots = await _rows(repository, "select to_jsonb(snapshot) value from business_project_rollup_snapshot_rows "
+                                               "snapshot order by output_revision,project_id")
+            source = await _rows(repository, "select to_jsonb(source) value from source_transactions source "
+                                            "where record_key=%s", (record,))
+            if publication_kind == "project-facts":
+                assert await asyncio.to_thread(_admit, postgres_dsn) == "pending"
+                job_id = (await _rows(repository, "select job_id from business_compute_jobs where job_type=%s",
+                                     (MATERIALIZE_PROJECT_FACTS_JOB,)))[0]["job_id"]
+            else:
+                job_id = uuid.uuid4().hex
+                async with repository._pool.connection() as conn:
+                    await _queue_job(conn, job_id, [], request_scope={"publication_mode": DEFERRED_PUBLICATION_MODE})
+
+            original = publication.prepare_deferred_publication
+
+            async def paused(cur, job):
+                plan = await original(cur, job)
+                if job["job_id"] == job_id:
+                    await cur.execute("select current_setting('transaction_isolation') isolation,"
+                                      "current_setting('transaction_read_only') read_only")
+                    assert await cur.fetchone() == {"isolation": "repeatable read", "read_only": "on"}
+                    assert "_dependency_guard" not in job
+                    entered.set()
+                    await asyncio.wait_for(release.wait(), 10)
+                return plan
+
+            monkeypatch.setattr(publication, "prepare_deferred_publication", paused)
+            worker = asyncio.create_task(repository.run_queued_compute_jobs(max_jobs=1, target_job_ids=(job_id,)))
+            await asyncio.wait_for(entered.wait(), 10)
+            leaf = (await _rows(repository, "select row_id,output_revision from business_flow_projection_leaf_rows "
+                                            "where record_key=%s and is_leaf", (record,)))[0]
+            command = MutationDryRunRequest(operation="update", entity_type="split_row", entity_id=leaf["row_id"],
+                field_key="recognized_cost_code", expected_revision=leaf["output_revision"], revision_scope="row",
+                client_mutation_id=uuid.uuid4().hex,
+                payload={"row_id": leaf["row_id"], "field_key": "recognized_cost_code", "new_value": "01-01-0020"})
+            # The old implementation cannot finish this ACK until release is
+            # set: it holds G for F, or the same project's read guard for M.
+            changed = await asyncio.wait_for(repository.commit_mutation(command, user=user,
+                impact=impact.resolve("update", "split_row"), operation_id=command.client_mutation_id,
+                diagnostics_id="two-phase-code-ack"), 2)
+            assert changed.queued_jobs and not worker.done()
+            assert await _rows(repository, "select recognized_cost_code from split_rows where row_id=%s",
+                               (leaf["row_id"],)) == [{"recognized_cost_code": "01-01-0020"}]
+            versions = await _rows(repository, "select scope_key,revision from business_dependency_revisions order by scope_key")
+            release.set()
+            result = await asyncio.wait_for(worker, 10)
+            assert result.attempted == result.failed == result.completed == 0 and not result.items, result.model_dump()
+            assert await _rows(repository, "select status,attempts,lease_token,last_error from business_compute_jobs "
+                                           "where job_id=%s", (job_id,)) == [
+                {"status": "queued", "attempts": 0, "lease_token": None, "last_error": None}]
+            assert await _rows(repository, "select scope_key,revision from business_dependency_revisions order by scope_key") == versions
+            assert await _rows(repository, "select to_jsonb(output) value from business_project_rollup_outputs output "
+                                          "order by output_revision") == outputs
+            assert await _rows(repository, "select to_jsonb(snapshot) value from business_project_rollup_snapshot_rows "
+                                          "snapshot order by output_revision,project_id") == snapshots
+            assert await _rows(repository, "select project_id from business_project_analysis_heads") == []
+            assert await _rows(repository, "select project_id from business_project_runtime_snapshots") == []
+            assert await _rows(repository, "select to_jsonb(source) value from source_transactions source "
+                                          "where record_key=%s", (record,)) == source
+            completed = await repository.run_queued_compute_jobs(max_jobs=20)
+            assert completed.items and completed.failed == 0, completed.model_dump()
+            if publication_kind == "project-facts":
+                old = (await _rows(repository, "select output_detail from business_compute_jobs where job_id=%s", (job_id,)))[0]
+                assert old["output_detail"]["superseded"] is True
+            assert await asyncio.to_thread(_admit, postgres_dsn) == "pending"
+            assert (await repository.run_queued_compute_jobs(max_jobs=1)).completed == 1
+            facts, _digest, _revision, _views = await asyncio.to_thread(
+                _read_clients, postgres_dsn, expected_cost=220, expected_leaves=5)
+            current = next(row for row in facts["leaves"] if row["row_id"] == leaf["row_id"])
+            assert current["recognized_cost_code"] == "01-01-0020"
+        finally:
+            release.set()
+            if worker is not None and not worker.done():
+                await asyncio.wait_for(worker, 10)
+            await repository._pool.close()
+
+    _run_async(scenario())
+
+
+@pytest.mark.parametrize("publication_kind", ["scoped-financial", "project-facts"])
+def test_prepared_project_merges_disjoint_financial_commit(postgres_dsn, monkeypatch, publication_kind):
+    import business_api.project_analysis_outputs as publication
+
+    monkeypatch.setenv("BUSINESS_PROJECT_PUBLICATION_MODE", DEFERRED_PUBLICATION_MODE)
+
+    async def scenario():
+        repository = PostgresBusinessRepository(postgres_dsn)
+        entered, release = asyncio.Event(), asyncio.Event()
+        worker = None
+        try:
+            await _initial_financial(repository)
+            before = await asyncio.to_thread(_status, postgres_dsn)
+            if publication_kind == "project-facts":
+                assert await asyncio.to_thread(_admit, postgres_dsn) == "pending"
+                job_id = (await _rows(repository, "select job_id from business_compute_jobs where job_type=%s",
+                                     (MATERIALIZE_PROJECT_FACTS_JOB,)))[0]["job_id"]
+            else:
+                job_id = uuid.uuid4().hex
+                async with repository._pool.connection() as conn:
+                    await _queue_job(conn, job_id, ["project-1"], request_scope={"publication_mode": DEFERRED_PUBLICATION_MODE})
+            prepare = publication.prepare_deferred_publication
+
+            async def paused(cur, job):
+                result = await prepare(cur, job)
+                if job["job_id"] == job_id:
+                    assert not result.snapshot.scope.global_write
+                    entered.set()
+                    await asyncio.wait_for(release.wait(), 10)
+                return result
+
+            monkeypatch.setattr(publication, "prepare_deferred_publication", paused)
+            worker = asyncio.create_task(repository.run_queued_compute_jobs(max_jobs=1, target_job_ids=(job_id,)))
+            await asyncio.wait_for(entered.wait(), 10)
+            changed = await _commit(repository, UserContext(user_id="peer-editor", role="super_admin"),
+                "project_profile", "deferred-peer", payload={"field_key": "main_living_area", "new_value": 100})
+            peer_result = await repository.run_queued_compute_jobs(max_jobs=10,
+                target_job_ids=tuple(job.job_id for job in changed.queued_jobs))
+            assert peer_result.completed == len(changed.queued_jobs) and peer_result.failed == 0, peer_result.model_dump()
+            peer = await asyncio.to_thread(_status, postgres_dsn, "deferred-peer")
+            assert peer["state"] == "ready" and peer["financial_revision"] > before["financial_revision"]
+            release.set()
+            result = await asyncio.wait_for(worker, 10)
+            assert result.completed == 1 and result.failed == 0, result.model_dump()
+            after_peer = await asyncio.to_thread(_status, postgres_dsn, "deferred-peer")
+            assert after_peer["state"] == "ready"
+            assert after_peer["financial_values"] == peer["financial_values"]
+            assert after_peer["input_proof"] == peer["input_proof"]
+            if publication_kind == "project-facts":
+                packet = await asyncio.to_thread(_read_clients, postgres_dsn)
+                assert int(packet[2]) == before["financial_revision"] < peer["financial_revision"]
+                assert await asyncio.to_thread(_admit, postgres_dsn) == "ready"
+            else:
+                assert await _rows(repository, "select project_id from business_project_analysis_heads") == []
+                after = await asyncio.to_thread(_status, postgres_dsn)
+                assert after["state"] == "ready" and after["financial_values"] == before["financial_values"]
+        finally:
+            release.set()
+            if worker is not None and not worker.done():
+                await asyncio.wait_for(worker, 10)
+            await repository._pool.close()
+
+    _run_async(scenario())
+
+
+def test_scoped_preparation_defers_when_legacy_commit_requires_global_repair(postgres_dsn, monkeypatch):
+    import business_api.project_analysis_outputs as publication
+
+    monkeypatch.setenv("BUSINESS_PROJECT_PUBLICATION_MODE", DEFERRED_PUBLICATION_MODE)
+
+    async def scenario():
+        repository = PostgresBusinessRepository(postgres_dsn)
+        entered, release = asyncio.Event(), asyncio.Event()
+        worker = None
+        try:
+            await _initial_financial(repository)
+            job_id = uuid.uuid4().hex
+            async with repository._pool.connection() as conn:
+                await _queue_job(conn, job_id, ["project-1"], request_scope={"publication_mode": DEFERRED_PUBLICATION_MODE})
+            prepare = publication.prepare_deferred_publication
+            captured = []
+
+            async def paused(cur, job):
+                result = await prepare(cur, job)
+                if job["job_id"] == job_id:
+                    captured.append(result.snapshot.scope.global_write)
+                    if len(captured) == 1:
+                        entered.set()
+                        await asyncio.wait_for(release.wait(), 10)
+                return result
+
+            monkeypatch.setattr(publication, "prepare_deferred_publication", paused)
+            worker = asyncio.create_task(repository.run_queued_compute_jobs(max_jobs=1, target_job_ids=(job_id,)))
+            await asyncio.wait_for(entered.wait(), 10)
+            legacy_id = uuid.uuid4().hex
+            async with repository._pool.connection() as conn:
+                await _queue_job(conn, legacy_id, ["deferred-peer"], request_scope={})
+            legacy = await repository.run_queued_compute_jobs(max_jobs=1, target_job_ids=(legacy_id,))
+            assert legacy.completed == 1 and legacy.failed == 0, legacy.model_dump()
+            before = await _rows(repository, "select output_revision from business_project_rollup_outputs order by output_revision")
+            release.set()
+            result = await asyncio.wait_for(worker, 10)
+            assert result.attempted == 0 and not result.items, result.model_dump()
+            assert await _rows(repository, "select output_revision from business_project_rollup_outputs order by output_revision") == before
+            assert await _rows(repository, "select status,attempts from business_compute_jobs where job_id=%s", (job_id,)) == [
+                {"status": "queued", "attempts": 0}]
+            repair = await repository.run_queued_compute_jobs(max_jobs=1, target_job_ids=(job_id,))
+            assert repair.completed == 1 and repair.failed == 0, repair.model_dump()
+            assert captured == [False, True], "A new global requirement restarts RR; it must not upgrade the held P guard"
+            for project in ("project-1", "deferred-peer"):
+                assert (await asyncio.to_thread(_status, postgres_dsn, project))["state"] == "ready"
+        finally:
+            release.set()
+            if worker is not None and not worker.done():
+                await asyncio.wait_for(worker, 10)
+            await repository._pool.close()
+
+    _run_async(scenario())
+
+
+def test_source_refresh_supersedes_old_target_and_publishes_only_current_amount(postgres_dsn, monkeypatch):
+    from business_api.impact import ImpactGraph
+    from business_api.models import SourceImportRequest
+
+    monkeypatch.setenv("BUSINESS_PROJECT_PUBLICATION_MODE", DEFERRED_PUBLICATION_MODE)
+
+    async def scenario():
+        repository = PostgresBusinessRepository(postgres_dsn)
+        try:
+            await _initial_financial(repository)
+            old = await asyncio.to_thread(_status, postgres_dsn)
+            assert await asyncio.to_thread(_admit, postgres_dsn) == "pending"
+            queued = await _rows(repository, "select job_id from business_compute_jobs where job_type=%s",
+                                 (MATERIALIZE_PROJECT_FACTS_JOB,))
+            request = SourceImportRequest(source_kind="source_rows", source_key="speed_lark", base_revision=0,
+                client_import_id=uuid.uuid4().hex, import_mode="snapshot", rows=[{
+                    "record_key": "speed_lark:request:deferred-source", "request_no": "202609090001",
+                    "amount": "200", "flow_split_amount": "200", "payee": "Recipient A", "status": "Approved",
+                    "flow_type": "Speed Lark", "desc_project": "Published project", "desc_cost_code": "01-01-0010",
+                    "sw_project_addr": "Published project", "sw_cost_code": "01-01-0010"}])
+            imported = await repository.import_source(request, user=UserContext(user_id="source-editor", role="super_admin"),
+                impact=ImpactGraph().resolve("import", "source_rows"), operation_id=request.client_import_id,
+                diagnostics_id="deferred-source-refresh")
+            assert imported.queued_jobs
+            assert (await asyncio.to_thread(_status, postgres_dsn))["state"] == "pending"
+            assert (await asyncio.to_thread(_status, postgres_dsn, "deferred-peer"))["state"] == "pending"
+            run = await repository.run_queued_compute_jobs(max_jobs=20)
+            assert run.items and all(item.status == "succeeded" for item in run.items), run.model_dump()
+            output = await _rows(repository, "select output_detail from business_compute_jobs where job_id=%s",
+                                 (queued[0]["job_id"],))
+            assert output[0]["output_detail"]["superseded"] is True
+            assert await _rows(repository, "select project_id from business_project_analysis_heads") == []
+            current = await asyncio.to_thread(_status, postgres_dsn)
+            assert current["state"] == "ready" and current["input_hash"] != old["input_hash"]
+            assert await asyncio.to_thread(_admit, postgres_dsn) == "pending"
+            run = await repository.run_queued_compute_jobs(max_jobs=2)
+            assert len(run.items) == 1 and run.items[0].status == "succeeded", run.model_dump()
+            await asyncio.to_thread(_read_clients, postgres_dsn, expected_cost=320, expected_leaves=5)
+        finally:
+            await repository._pool.close()
+
+    _run_async(scenario())
+
+
+def test_unassigned_record_financial_tail_preserves_unrelated_ready_packet(postgres_dsn, monkeypatch):
+    from business_api.impact import ImpactGraph
+    from business_api.models import MutationDryRunRequest, SourceImportRequest
+
+    monkeypatch.setenv("BUSINESS_PROJECT_PUBLICATION_MODE", DEFERRED_PUBLICATION_MODE)
+
+    async def scenario():
+        repository = PostgresBusinessRepository(postgres_dsn)
+        user = UserContext(user_id="unassigned-editor", role="super_admin")
+        impact = ImpactGraph()
+        try:
+            await _initial_financial(repository)
+            record = "speed_lark:request:unassigned-publication"
+            request = SourceImportRequest(source_kind="source_rows", source_key="speed_lark", base_revision=0,
+                client_import_id=uuid.uuid4().hex, import_mode="snapshot", rows=[{
+                    "record_key": record, "request_no": "202609090003", "amount": "10", "flow_split_amount": "10",
+                    "payee": "Recipient A", "status": "Approved", "flow_type": "Speed Lark",
+                    "desc_project": "Unassigned address", "sw_project_addr": "Unassigned address",
+                    "desc_cost_code": "01-01-9999", "sw_cost_code": "01-01-9999"}, {
+                    # The first genuine import also establishes the existing
+                    # supplier output later copied by the unassigned record.
+                    "record_key": "speed_lark:request:known-publication", "request_no": "202609090004",
+                    "amount": "10", "flow_split_amount": "10", "payee": "Recipient A", "status": "Approved",
+                    "flow_type": "Speed Lark", "desc_project": "Published project", "sw_project_addr": "Published project",
+                    "desc_cost_code": "01-01-0010", "sw_cost_code": "01-01-0010"}])
+            await repository.import_source(request, user=user, impact=impact.resolve("import", "source_rows"),
+                operation_id=request.client_import_id, diagnostics_id="unassigned-publication")
+            run = await repository.run_queued_compute_jobs(max_jobs=10)
+            assert run.completed == 5 and run.failed == 0, run.model_dump()
+            assert await asyncio.to_thread(_admit, postgres_dsn) == "pending"
+            assert (await repository.run_queued_compute_jobs(max_jobs=1)).completed == 1
+            before = await asyncio.to_thread(_status, postgres_dsn)
+            packet = await asyncio.to_thread(_read_clients, postgres_dsn, expected_cost=130, expected_leaves=5)
+            source_before = await _rows(repository, "select to_jsonb(source) as value from source_transactions source "
+                "where source_key='speed_lark' and record_key=%s", (record,))
+            leaf = (await _rows(repository, "select * from business_flow_projection_leaf_rows "
+                "where source_key='speed_lark' and record_key=%s and is_leaf", (record,)))[0]
+            assert not leaf["recognized_project_id"]
+            command = MutationDryRunRequest(operation="update", entity_type="split_row", entity_id=leaf["row_id"],
+                field_key="recognized_cost_code", expected_revision=leaf["output_revision"], revision_scope="row",
+                client_mutation_id=uuid.uuid4().hex,
+                payload={"row_id": leaf["row_id"], "field_key": "recognized_cost_code", "new_value": "01-01-0010"})
+            changed = await repository.commit_mutation(command, user=user, impact=impact.resolve("update", "split_row"),
+                operation_id=command.client_mutation_id, diagnostics_id="unassigned-code-edit")
+            financial = next(job for job in changed.queued_jobs if job.job_type == "recalculate_project_rollups")
+            run = await repository.run_queued_compute_jobs(max_jobs=3)
+            assert run.completed == 3 and run.failed == 0, run.model_dump()
+            pending = (await _rows(repository, "select status,project_ids,source_batch_id,request_scope "
+                "from business_compute_jobs where job_id=%s", (financial.job_id,)))[0]
+            assert pending["status"] == "queued" and pending["project_ids"] == [] and not pending["source_batch_id"]
+            assert pending["request_scope"]["source_records"] == [{"source_key": "speed_lark", "record_key": record}]
+            assert await asyncio.to_thread(_status, postgres_dsn) == before
+            assert await asyncio.to_thread(_admit, postgres_dsn) == "ready"
+            assert await asyncio.to_thread(_read_clients, postgres_dsn, expected_cost=130, expected_leaves=5) == packet
+            run = await repository.run_queued_compute_jobs(max_jobs=1)
+            assert run.completed == 1 and run.failed == 0, run.model_dump()
+            after = await asyncio.to_thread(_status, postgres_dsn)
+            assert after["state"] == "ready" and after["financial_revision"] > before["financial_revision"]
+            assert after["input_proof"] == before["input_proof"] and after["financial_values"] == before["financial_values"]
+            assert await asyncio.to_thread(_admit, postgres_dsn) == "ready"
+            assert await asyncio.to_thread(_read_clients, postgres_dsn, expected_cost=130, expected_leaves=5) == packet
+            assert await _rows(repository, "select to_jsonb(source) as value from source_transactions source "
+                "where source_key='speed_lark' and record_key=%s", (record,)) == source_before
+            assert await _rows(repository, "select recognized_cost_code from split_rows where row_id=%s", (leaf["row_id"],)) == [
+                {"recognized_cost_code": "01-01-0010"}]
+        finally:
+            await repository._pool.close()
+
+    _run_async(scenario())
+
+
+@pytest.mark.parametrize("interruption", ["cancel", "reclaimed", "failure"])
+def test_materialization_interruption_keeps_financial_seal_without_partial_head(postgres_dsn, monkeypatch, interruption):
+    import business_api.project_facts_publication as publication
+    from business_api.models import ComputeJobStartRequest
+    from business_api.read_models import ReadModelUnavailable
+
+    monkeypatch.setenv("BUSINESS_PROJECT_PUBLICATION_MODE", DEFERRED_PUBLICATION_MODE)
+    entered, release = None, None
+    prepare = publication.prepare_project_facts
+
+    async def paused(*args, **kwargs):
+        packet = await prepare(*args, **kwargs)
+        entered.set()
+        await release.wait()
+        if interruption == "failure":
+            raise ReadModelUnavailable("injected materialization failure")
+        return packet
+
+    monkeypatch.setattr(publication, "prepare_project_facts", paused)
+
+    async def scenario():
+        nonlocal entered, release
+        entered, release = asyncio.Event(), asyncio.Event()
+        repository = PostgresBusinessRepository(postgres_dsn)
+        running = None
+        try:
+            await _initial_financial(repository)
+            sealed = await asyncio.to_thread(_status, postgres_dsn)
+            assert await asyncio.to_thread(_admit, postgres_dsn) == "pending"
+            jobs = await _rows(repository, "select job_id from business_compute_jobs where job_type=%s",
+                               (MATERIALIZE_PROJECT_FACTS_JOB,))
+            job_id = jobs[0]["job_id"]
+            if interruption == "failure":
+                async with repository._pool.connection() as conn:
+                    await conn.execute("update business_compute_jobs set max_attempts=1 where job_id=%s", (job_id,))
+            running = asyncio.create_task(repository.run_queued_compute_jobs(max_jobs=1))
+            await asyncio.wait_for(entered.wait(), 10)
+            if interruption == "cancel":
+                result = await repository.cancel_compute_job(job_id,
+                    user=UserContext(user_id="cancel-reader", role="super_admin"))
+                assert result.cancel_requested_at
+            elif interruption == "reclaimed":
+                async with repository._pool.connection() as conn:
+                    await conn.execute("update business_compute_jobs set lease_token='replacement-token',"
+                                       "lease_owner='replacement-owner',attempts=attempts+1 where job_id=%s", (job_id,))
+                retained = await _rows(repository, "select to_jsonb(job) as value from business_compute_jobs job where job_id=%s", (job_id,))
+            release.set()
+            if interruption == "cancel":
+                run = await asyncio.wait_for(running, 10)
+                assert len(run.items) == 1 and run.items[0].status == "cancelled", run.model_dump()
+                with pytest.raises(ReadModelUnavailable):
+                    await asyncio.to_thread(_admit, postgres_dsn)
+            elif interruption == "reclaimed":
+                with pytest.raises(RuntimeError, match="lease was lost"):
+                    await asyncio.wait_for(running, 10)
+                assert await _rows(repository, "select to_jsonb(job) as value from business_compute_jobs job where job_id=%s", (job_id,)) == retained
+            else:
+                run = await asyncio.wait_for(running, 10)
+                assert run.failed == 1 and run.completed == 0, run.model_dump()
+                with pytest.raises(ReadModelUnavailable):
+                    await asyncio.to_thread(_admit, postgres_dsn)
+            assert await _rows(repository, "select project_id from business_project_analysis_heads") == []
+            assert await _rows(repository, "select project_id from business_project_runtime_snapshots") == []
+            assert await asyncio.to_thread(_status, postgres_dsn) == sealed
+            if interruption != "reclaimed":
+                # The existing explicit single-project compute command is the
+                # recovery action; GET never creates an unbounded retry loop.
+                monkeypatch.setattr(publication, "prepare_project_facts", prepare)
+                command = ComputeJobStartRequest(job_type="recalculate_project_rollups",
+                    project_ids=["project-1"], idempotency_key=uuid.uuid4().hex)
+                await repository.queue_compute_job(command, user=UserContext(user_id="repair-reader", role="super_admin"),
+                    operation_id=command.idempotency_key, diagnostics_id="repair-project-materialization")
+                run = await repository.run_queued_compute_jobs(max_jobs=1)
+                assert run.completed == 1 and run.failed == 0, run.model_dump()
+                repaired = await asyncio.to_thread(_status, postgres_dsn)
+                assert repaired["state"] == "ready" and repaired["input_hash"] != sealed["input_hash"]
+                assert repaired["financial_values"] == sealed["financial_values"]
+                assert await asyncio.to_thread(_admit, postgres_dsn) == "pending"
+                run = await repository.run_queued_compute_jobs(max_jobs=1)
+                assert run.completed == 1 and run.failed == 0, run.model_dump()
+                await asyncio.to_thread(_read_clients, postgres_dsn)
+                assert (await _rows(repository, "select status from business_compute_jobs where job_id=%s", (job_id,))) == [
+                    {"status": "cancelled" if interruption == "cancel" else "dead"}]
+        finally:
+            release.set()
+            if running is not None and not running.done():
+                await running
+            await repository._pool.close()
+
+    _run_async(scenario())
+
+
+def test_queued_old_directory_target_finishes_superseded_without_false_head(postgres_dsn, monkeypatch):
+    monkeypatch.setenv("BUSINESS_PROJECT_PUBLICATION_MODE", DEFERRED_PUBLICATION_MODE)
+
+    async def scenario():
+        repository = PostgresBusinessRepository(postgres_dsn)
+        try:
+            await _initial_financial(repository)
+            old = await asyncio.to_thread(_status, postgres_dsn)
+            assert await asyncio.to_thread(_admit, postgres_dsn) == "pending"
+            jobs = await _rows(repository, "select job_id from business_compute_jobs where job_type=%s",
+                               (MATERIALIZE_PROJECT_FACTS_JOB,))
+            assert len(jobs) == 1
+            changed = await _commit(repository, UserContext(user_id="directory-editor", role="super_admin"),
+                "vendor_master", "A", payload={"field_key": "supplier_name", "new_value": "Updated recipient"})
+            assert changed.queued_jobs
+            run = await repository.run_queued_compute_jobs(max_jobs=20)
+            assert run.items and all(item.status == "succeeded" for item in run.items), run.model_dump()
+            terminal = await _rows(repository, "select status,output_detail,attempts from business_compute_jobs where job_id=%s",
+                                   (jobs[0]["job_id"],))
+            assert terminal[0]["status"] == "succeeded" and terminal[0]["output_detail"]["superseded"] is True
+            assert terminal[0]["attempts"] == 1
+            assert await _rows(repository, "select project_id from business_project_analysis_heads") == []
+            current = await asyncio.to_thread(_status, postgres_dsn)
+            assert current["state"] == "ready" and current["input_hash"] != old["input_hash"]
+            assert await asyncio.to_thread(_admit, postgres_dsn) == "pending"
+            run = await repository.run_queued_compute_jobs(max_jobs=2)
+            assert len(run.items) == 1 and run.items[0].status == "succeeded", run.model_dump()
+            facts, _digest, _revision, _views = await asyncio.to_thread(_read_clients, postgres_dsn)
+            assert "Updated recipient" in {row["label"] for row in facts["presentation_context"]
+                                           ["candidate_sources"]["vendor_master"]["options"]}
+        finally:
+            await repository._pool.close()
+
+    _run_async(scenario())
+
+
+def test_deferred_bootstrap_repairs_unsealed_inputs_without_requiring_fact_heads(postgres_dsn, monkeypatch):
+    from business_api.compute_projection_jobs import ensure_required_projection_bootstrap_jobs
+
+    monkeypatch.setenv("BUSINESS_PROJECT_PUBLICATION_MODE", DEFERRED_PUBLICATION_MODE)
+
+    async def scenario():
+        repository = PostgresBusinessRepository(postgres_dsn)
+        try:
+            await _seed(repository)
+            async with repository._pool.connection() as conn:
+                async with conn.cursor() as cur:
+                    queued = await ensure_required_projection_bootstrap_jobs(cur)
+                    assert "recalculate_project_rollups" in queued
+            run = await repository.run_queued_compute_jobs(max_jobs=20)
+            assert run.items and all(item.status == "succeeded" for item in run.items), run.model_dump()
+            assert await _rows(repository, "select project_id from business_project_analysis_heads") == []
+            async with repository._pool.connection() as conn:
+                async with conn.cursor() as cur:
+                    assert await ensure_required_projection_bootstrap_jobs(cur) == ()
+                    await cur.execute("savepoint unsealed_project")
+                    await cur.execute("update business_project_rollup_snapshot_rows set input_proof=null,input_hash=null "
+                                      "where output_revision=(select max(output_revision) from business_project_rollup_outputs)")
+                    assert await ensure_required_projection_bootstrap_jobs(cur) == ("recalculate_project_rollups",)
+                    await cur.execute("rollback to savepoint unsealed_project")
+                    assert await ensure_required_projection_bootstrap_jobs(cur) == ()
+        finally:
+            await repository._pool.close()
+
+    _run_async(scenario())
+
+
+def test_batched_sealed_metadata_matches_each_original_project_reader(postgres_dsn):
+    from business_api.analysis_projections import _metadata
+    from business_api.project_analysis_outputs import (
+        _build_with_transaction_reader,
+        _financial_publication_metadata,
+    )
+
+    async def scenario():
+        repository = PostgresBusinessRepository(postgres_dsn)
+        try:
+            await _seed(repository)
+            async with repository._pool.connection() as conn:
+                await conn.execute("insert into cloud_project_master(org_id,project_id,project_name,revision) "
+                                   "values('local','metadata-peer','Metadata peer',7)")
+                await conn.execute("insert into cloud_contract_ledger(id,org_id,project_id,contract_name,revision) values "
+                                   "('metadata-a','local','project-1','A',11),('metadata-b','local','metadata-peer','B',13),"
+                                   "('metadata-empty','local','metadata-peer','Empty',17)")
+                await conn.execute("insert into cloud_contract_ledger_lines(id,org_id,contract_id,project_id,revision,is_deleted) values "
+                                   "('metadata-own','local','metadata-a','project-1',2,0),"
+                                   "('metadata-other','local','metadata-a','metadata-peer',3,0),"
+                                   "('metadata-null','local','metadata-b',null,5,0),"
+                                   "('metadata-empty','local','metadata-b','',7,0),"
+                                   "('metadata-deleted','local','metadata-b','project-1',99,1)")
+                async with conn.cursor() as cur:
+                    def compare(fetchall):
+                        projects = ("metadata-peer", "project-1")
+                        queries = []
+                        def counted(sql, params):
+                            queries.append(sql)
+                            return fetchall(sql, params)
+                        grouped = _financial_publication_metadata(counted, org_id="local", project_ids=projects)
+                        assert len(queries) == 2, "metadata must not repeat global revision aggregates per project"
+                        assert grouped == {project: _metadata(fetchall, org_id="local", view_key="cost_code",
+                            project_ids=(project,), prepared_project_revision=1) for project in projects}
+                    await _build_with_transaction_reader(cur, compare)
+        finally:
+            await repository._pool.close()
+
+    _run_async(scenario())
+
+
+def test_financial_seal_reuses_verified_ledger_comparison_without_a_fact_head(postgres_dsn, monkeypatch):
+    from dataclasses import asdict
+
+    from psycopg.types.json import Jsonb
+
+    import business_api.ledger_comparison_refresh as ledger
+    from business_api.ledger_projection import comparison_content_hash
+    from costflow.services.financial_ledger import RULE_VERSION, PaymentLine
+
+    monkeypatch.setenv("BUSINESS_PROJECT_PUBLICATION_MODE", DEFERRED_PUBLICATION_MODE)
+    compared = []
+    original = ledger.compare_ledger
+
+    def counted(*args, **kwargs):
+        compared.append(kwargs["project_id"])
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(ledger, "compare_ledger", counted)
+
+    async def scenario():
+        repository = PostgresBusinessRepository(postgres_dsn)
+        try:
+            await _seed(repository)
+            line = PaymentLine(str(uuid.uuid4()), "Payments", 1, "-50", payee="Recipient A", ledger_type="Ramp")
+            async with repository._pool.connection() as conn:
+                await conn.execute("insert into business_financial_ledgers(org_id,project_id,version_id,rule_version,"
+                    "ledger_lines,flow_content_hash,updated_by) values('local','project-1','v1',%s,%s,'initial','test')",
+                    (RULE_VERSION, Jsonb([asdict(line)])))
+
+            async def publish():
+                async with repository._pool.connection() as conn:
+                    await _queue_job(conn, uuid.uuid4().hex, [], request_scope={"publication_mode": DEFERRED_PUBLICATION_MODE})
+                result = await repository.run_queued_compute_jobs(max_jobs=1)
+                assert result.completed == 1 and result.failed == 0, result.model_dump()
+                assert await _rows(repository, "select project_id from business_project_analysis_heads") == []
+                rows = await _rows(repository, "select * from business_financial_ledger_comparisons "
+                    "where project_id='project-1' and is_deleted=0 order by row_kind,row_id")
+                assert rows
+                state = await asyncio.to_thread(_status, postgres_dsn)
+                assert state["state"] == "ready"
+                assert state["input_proof"]["publication"]["ledger_comparison_hash"] == comparison_content_hash(rows)
+                return rows
+
+            first = await publish()
+            assert compared == ["project-1"]
+            assert await publish() == first
+            assert compared == ["project-1"], "A valid F seal must certify comparison reuse before any desktop head exists"
+            async with repository._pool.connection() as conn:
+                # A valid input identity alone must not bless damaged cached
+                # annotations. The stored full content still gets verified.
+                await conn.execute("update business_financial_ledger_comparisons set reason='damaged-cache' "
+                                   "where project_id='project-1' and is_deleted=0")
+            restored = await publish()
+            assert len(compared) == 2
+            assert comparison_content_hash(restored) == comparison_content_hash(first)
+            await _commit(repository, UserContext(user_id="directory-editor", role="super_admin"),
+                "vendor_master", "A", payload={"field_key": "supplier_name", "new_value": "Recipient A renamed"})
+            result = await repository.run_queued_compute_jobs(max_jobs=10)
+            assert result.items and result.failed == 0, result.model_dump()
+            assert len(compared) > 2, "A real protected directory change must invalidate the comparison input identity"
+        finally:
+            await repository._pool.close()
+
+    _run_async(scenario())
+
+
+def test_successful_global_repair_covers_prior_failed_source_financial_scope(postgres_dsn, monkeypatch):
+    import business_api.project_analysis_outputs as outputs
+    from business_api.impact import ImpactGraph
+    from business_api.models import SourceImportRequest
+    from business_api.read_models import ReadModelUnavailable
+
+    monkeypatch.setenv("BUSINESS_PROJECT_PUBLICATION_MODE", DEFERRED_PUBLICATION_MODE)
+    metadata = outputs._financial_publication_metadata
+
+    def unavailable(*_args, **_kwargs):
+        raise ReadModelUnavailable("injected financial publication failure")
+
+    async def scenario():
+        repository = PostgresBusinessRepository(postgres_dsn)
+        try:
+            await _initial_financial(repository)
+            request = SourceImportRequest(source_kind="source_rows", source_key="speed_lark", base_revision=0,
+                client_import_id=uuid.uuid4().hex, import_mode="snapshot", rows=[{
+                    "record_key": "speed_lark:request:failed-publication", "request_no": "202609090002",
+                    "amount": "200", "flow_split_amount": "200", "payee": "Recipient A", "status": "Approved",
+                    "flow_type": "Speed Lark", "desc_project": "Published project", "desc_cost_code": "01-01-0010",
+                    "sw_project_addr": "Published project", "sw_cost_code": "01-01-0010"}])
+            imported = await repository.import_source(request, user=UserContext(user_id="repair-source", role="super_admin"),
+                impact=ImpactGraph().resolve("import", "source_rows"), operation_id=request.client_import_id,
+                diagnostics_id="failed-source-publication")
+            failed_id = next(job.job_id for job in imported.queued_jobs if job.job_type == "recalculate_project_rollups")
+            async with repository._pool.connection() as conn:
+                await conn.execute("update business_compute_jobs set max_attempts=1 where job_id=%s", (failed_id,))
+            monkeypatch.setattr(outputs, "_financial_publication_metadata", unavailable)
+            run = await repository.run_queued_compute_jobs(max_jobs=5)
+            assert run.completed == 4 and run.failed == 1, run.model_dump()
+            failed = await _rows(repository, "select status,source_batch_id,project_ids from business_compute_jobs where job_id=%s", (failed_id,))
+            assert failed[0]["status"] == "dead" and failed[0]["source_batch_id"]
+            assert failed[0]["project_ids"] == ["project-1"], "the persisted source scope must exclude the peer"
+            assert (await asyncio.to_thread(_status, postgres_dsn, "deferred-peer"))["state"] == "failed"
+            monkeypatch.setattr(outputs, "_financial_publication_metadata", metadata)
+            async with repository._pool.connection() as conn:
+                await _queue_job(conn, uuid.uuid4().hex, [], request_scope={"publication_mode": DEFERRED_PUBLICATION_MODE})
+            run = await repository.run_queued_compute_jobs(max_jobs=1)
+            assert run.completed == 1 and run.failed == 0, run.model_dump()
+            for project in ("project-1", "deferred-peer"):
+                status = await asyncio.to_thread(_status, postgres_dsn, project)
+                assert status["state"] == "ready"
+                assert failed_id in status["input_proof"]["publication"]["included_terminal_jobs"]
+            assert (await _rows(repository, "select status from business_compute_jobs where job_id=%s", (failed_id,))) == [{"status": "dead"}]
+            assert await _rows(repository, "select project_id from business_project_analysis_heads") == []
+        finally:
+            await repository._pool.close()
+
+    _run_async(scenario())

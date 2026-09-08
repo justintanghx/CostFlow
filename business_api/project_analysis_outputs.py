@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from collections.abc import Callable
+from dataclasses import dataclass
 from threading import Event
 
 from costflow.services.project_fact_views import (
@@ -17,6 +19,56 @@ from .read_models import InvalidReadModelCursor, ReadModelUnavailable
 SCHEMA_VERSION = "project_analysis.v9"
 PROJECT_ANALYSIS_VIEWS = frozenset({"cost_code", "fee_category", "supplier", "payment", "cost_summary_detail"})
 PAYMENT_VARIANTS = ("month", "week", "half_month", "quarter")
+
+
+@dataclass(frozen=True)
+class MaterializedProjectFactsResult:
+    output_revision: int
+    row_count: int
+    target_key: str
+    input_hash: str
+    superseded: bool = False
+
+
+@dataclass(frozen=True)
+class PreparedFinancialPublication:
+    snapshot: object
+    financial: object
+    publication: dict
+    candidate_inputs_hash: str
+
+
+@dataclass(frozen=True)
+class PreparedProjectMaterialization:
+    snapshot: object
+    org_id: str
+    project_id: str
+    revision: int
+    target_key: str
+    input_hash: str
+    publication: dict | None = None
+    bound: tuple | None = None
+    existing: dict | None = None
+    superseded: bool = False
+
+
+async def prepare_deferred_publication(cur, job):
+    """Prepare one deferred job inside the runner's unlocked RR transaction."""
+    from .compute_projection_jobs import _project_publication_inputs_ready
+    from .deferred_project_publication import MATERIALIZE_PROJECT_FACTS_JOB
+    from .project_publication_inputs import (
+        ProjectPublicationInputsChanged,
+        capture_project_publication_snapshot,
+    )
+
+    demand = job.get("job_type") == MATERIALIZE_PROJECT_FACTS_JOB
+    snapshot = await capture_project_publication_snapshot(cur, job, write=not demand)
+    effective = {**job, "project_ids": [] if snapshot.scope.global_write else list(snapshot.scope.project_ids)}
+    if not await _project_publication_inputs_ready(cur, effective):
+        raise ProjectPublicationInputsChanged("project publication awaits queued inputs")
+    if demand:
+        return await _prepare_project_materialization(cur, job, snapshot)
+    return await _prepare_financial_publication(cur, job, snapshot)
 
 
 def _validated_manifest(value):
@@ -101,6 +153,7 @@ def read_contract_links(fetchall, *, org_id, project_ids):
 
 async def rebuild_project_analysis(cur, job):
     """Prepare protected project facts, then atomically publish their small heads."""
+    from .deferred_project_publication import DEFERRED_PUBLICATION_MODE
     from .dependency_scopes import (
         candidate_directory_hash,
         lock_projection_scope,
@@ -119,6 +172,11 @@ async def rebuild_project_analysis(cur, job):
     from .project_rollup_jobs import prepare_project_rollup, publish_prepared_project_rollup
     from .project_runtime_outputs import load_publication_terminal_jobs
 
+    if (job.get("request_scope") or {}).get("publication_mode") == DEFERRED_PUBLICATION_MODE:
+        prepared = job.get("_deferred_prepared")
+        if not isinstance(prepared, PreparedFinancialPublication):
+            raise ReadModelUnavailable("financial publication requires a prepared input snapshot")
+        return await _publish_project_financial_inputs(cur, job, job["_dependency_guard"], prepared)
     guard = await lock_projection_scope(cur, job)
     prepared_rollup = await prepare_project_rollup(cur, job)
     if prepared_rollup.replay is not None:
@@ -200,9 +258,303 @@ async def rebuild_project_analysis(cur, job):
     return result
 
 
+async def _prepare_financial_publication(cur, job, snapshot):
+    """Perform the costly financial/coverage reads without holding a writer gate."""
+    from .dependency_scopes import candidate_directory_hash
+    from .postgres_read_models import PostgresReadModelProvider
+    from .project_facts_publication import MAX_PREPARED_BYTES
+    from .project_rollup_jobs import prepare_project_rollup_inputs
+
+    effective = {**job, "project_ids": list(snapshot.scope.project_ids)}
+    prepared = await prepare_project_rollup_inputs(cur, effective, full_scope=snapshot.scope.global_write)
+    if prepared.replay is not None:
+        return PreparedFinancialPublication(snapshot, prepared, {}, "")
+    projects = tuple(sorted(prepared.values_by_project))
+    candidate_inputs_hash = await candidate_directory_hash(cur)
+
+    def read_publication_inputs(fetchall):
+        provider = PostgresReadModelProvider("", org_id="local", query_runner=fetchall,
+                                            query_runner_trust_jsonb=True)
+        coverage = provider.project_input_coverage(project_ids=projects)
+        if coverage.get("complete") is not True:
+            counts = coverage.get("missing_counts") or {}
+            detail = ", ".join(f"{key}={int(value)}" for key, value in sorted(counts.items()))
+            raise ReadModelUnavailable("project financial inputs require complete source coverage: " + detail)
+        identities = provider.publication_flow_identities(project_ids=projects)
+        metadata = _financial_publication_metadata(fetchall, org_id="local", project_ids=projects)
+        return {project: {
+            "source_coverage": coverage,
+            "flow_identity": identities[project],
+            "metadata": metadata[project],
+            "candidate_inputs_hash": candidate_inputs_hash,
+        } for project in projects}
+
+    publication = await _build_with_transaction_reader(cur, read_publication_inputs) if projects else {}
+
+    def prepared_size(_fetchall):
+        return len(json.dumps({"values": prepared.values_by_project, "publication": publication,
+                               "versions": snapshot.versions, "baseline": snapshot.financial_baseline},
+                              ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8"))
+
+    if await _build_with_transaction_reader(cur, prepared_size) > MAX_PREPARED_BYTES:
+        raise ReadModelUnavailable("financial preparation exceeds the bounded publication capacity")
+    return PreparedFinancialPublication(snapshot, prepared, publication, candidate_inputs_hash)
+
+
+async def _publish_project_financial_inputs(cur, job, guard, plan):
+    """Write comparisons, seals and financial output after the fresh input check."""
+    from .analysis_projections import _ANALYSIS_INPUT_ROW_LIMIT
+    from .dependency_scopes import validate_projection_scope
+    from .ledger_comparison_refresh import refresh_ledger_comparisons
+    from .ledger_projection import comparison_content_hash
+    from .project_facts_publication import MAX_PREPARED_BYTES
+    from .project_publication_inputs import capture_project_input_proofs
+    from .project_rollup_jobs import publish_prepared_project_rollup
+    from .project_runtime_outputs import (
+        load_publication_terminal_jobs,
+        publication_terminal_coverage,
+    )
+
+    prepared = plan.financial
+    if prepared.replay is not None:
+        return prepared.replay
+    ledger_projects = await refresh_ledger_comparisons(cur, job)
+    projects = tuple(sorted(prepared.values_by_project))
+    if not set(ledger_projects) <= set(projects):
+        raise ReadModelUnavailable("financial preparation omits affected ledger inputs")
+    terminal_jobs = await load_publication_terminal_jobs(cur, deferred=True)
+    await cur.execute("select project_id,row_kind,row_id,status,ledger_amount,flow_amount,"
+                      "line_refs,project_names,reason from business_financial_ledger_comparisons "
+                      "where org_id=%s and project_id=any(%s::text[]) and is_deleted=0 "
+                      "order by project_id,row_kind,row_id limit %s",
+                      ("local", list(projects), _ANALYSIS_INPUT_ROW_LIMIT + 1))
+    rows = await cur.fetchall()
+    if len(rows) > _ANALYSIS_INPUT_ROW_LIMIT:
+        raise ReadModelUnavailable("ledger comparison inputs exceed the bounded publication capacity")
+    comparisons = {project: [] for project in projects}
+    for row in rows:
+        comparisons[row["project_id"]].append({**row, **{
+            key: str(row[key]) if row[key] is not None else None for key in ("ledger_amount", "flow_amount")}})
+    publication = {project: {**plan.publication[project],
+        "ledger_comparison_hash": comparison_content_hash(comparisons[project]),
+        "ledger_comparison_input_hash": job.get("_ledger_comparison_input_hashes", {}).get(project, ""),
+        "included_terminal_jobs": publication_terminal_coverage(terminal_jobs, project),
+    } for project in projects}
+    proofs = await capture_project_input_proofs(cur, org_id="local", project_ids=projects, guard=guard)
+    if set(proofs) != set(projects):
+        raise ReadModelUnavailable("financial publication has incomplete project input proofs")
+    retained_bytes = 0
+    for project in projects:
+        proof = {**proofs[project]["proof"], "publication": publication[project]}
+        serialized = json.dumps(proof, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
+        retained_bytes += len(serialized.encode("utf-8"))
+        if retained_bytes > MAX_PREPARED_BYTES:
+            raise ReadModelUnavailable("financial input proofs exceed the bounded publication capacity")
+        proofs[project] = {"proof": proof, "hash": canonical_content_hash(proof)}
+    await validate_projection_scope(cur, guard)
+    result = await publish_prepared_project_rollup(cur, job, prepared, input_proofs_by_project=proofs)
+    await validate_projection_scope(cur, guard)
+    return result
+
+
+def _financial_publication_metadata(fetchall, *, org_id, project_ids):
+    """Read shared revision metadata once, then its project bindings as a batch."""
+    from .analysis_projections import _metadata
+
+    common = _metadata(fetchall, org_id=org_id, view_key="cost_code", project_ids=project_ids,
+                       prepared_project_revision=1)
+    rows = fetchall("""with requested as materialized (select unnest(%s::text[]) as project_id),
+      contract_bindings as (
+        select matched.project_id,contract.id,coalesce(contract.revision,0)
+          + coalesce(sum(coalesce(line.revision,0)),0) as revision_binding
+        from cloud_contract_ledger contract
+        left join cloud_contract_ledger_lines line on line.org_id=contract.org_id
+          and line.contract_id=contract.id and coalesce(line.is_deleted,0)=0
+        cross join lateral (select distinct unnest(array[contract.project_id,
+          coalesce(line.project_id,contract.project_id)]) as project_id) matched
+        where contract.org_id=%s and coalesce(contract.is_deleted,0)=0
+          and matched.project_id in (select project_id from requested)
+        group by matched.project_id,contract.id,contract.revision
+      ), contracts as (select project_id,sum(revision_binding) as revision from contract_bindings group by project_id),
+      ledgers as (select project_id,sum(revision) as revision from business_financial_ledgers
+        where org_id=%s and project_id=any(%s::text[]) group by project_id),
+      costs as (select project_id,sum(revision) as revision from cloud_off_process_cost
+        where org_id=%s and project_id=any(%s::text[]) group by project_id)
+      select requested.project_id,case when project.project_id is null then 0 else 1 end as project_count,
+        coalesce(project.revision,0) as project_revision_sum,coalesce(contracts.revision,0) as contract_revision_sum,
+        coalesce(ledgers.revision,0) as financial_ledger,coalesce(costs.revision,0) as off_process
+      from requested left join cloud_project_master project on project.org_id=%s
+        and project.project_id=requested.project_id and coalesce(project.is_deleted,0)=0
+      left join contracts on contracts.project_id=requested.project_id
+      left join ledgers on ledgers.project_id=requested.project_id
+      left join costs on costs.project_id=requested.project_id order by requested.project_id""",
+      (list(project_ids), org_id, org_id, list(project_ids), org_id, list(project_ids), org_id))
+    if {row["project_id"] for row in rows} != set(project_ids):
+        raise ReadModelUnavailable("financial publication metadata omits an input project")
+    return {row["project_id"]: {**common, "component_revisions": {**common["component_revisions"],
+        **{key: int(value) for key, value in row.items() if key != "project_id"}}} for row in rows}
+
+
+async def _prepare_project_materialization(cur, job, snapshot):
+    """Read, assemble, hash and encode one target before taking its input locks."""
+    from .deferred_project_publication import (
+        DEFERRED_PUBLICATION_MODE,
+        project_facts_target_key,
+        read_project_input_status,
+    )
+    from .job_control import checkpoint_job
+    from .project_facts_publication import (
+        MAX_PREPARED_BYTES,
+        bind_project_facts,
+        prepare_project_facts,
+        prepare_publication_candidates,
+    )
+
+    request = job.get("request_scope") or {}
+    project = str(request.get("project_id") or "").strip()
+    org_id = str(request.get("org_id") or "local")
+    target = request.get("target_key")
+    input_hash = request.get("input_hash")
+    if (request.get("publication_mode") != DEFERRED_PUBLICATION_MODE or not project
+            or not isinstance(target, str) or len(target) != 64
+            or not isinstance(input_hash, str) or len(input_hash) != 64):
+        raise ReadModelUnavailable("project materialization request has no validated target")
+    state = await _build_with_transaction_reader(cur, lambda fetchall:
+        read_project_input_status(fetchall, org_id=org_id, project_id=project))
+    revision = int(state.get("financial_revision") or request.get("financial_revision") or 0)
+    values = state.get("financial_values") or {}
+    current_target = (project_facts_target_key(org_id=org_id, project_id=project,
+        input_hash=state["input_hash"], financial_output_revision=int(values.get("financial_output_revision") or 0))
+        if state.get("state") == "ready" else None)
+    if current_target != target or state.get("input_hash") != input_hash:
+        return PreparedProjectMaterialization(snapshot, org_id, project, revision, target, input_hash, superseded=True)
+    await checkpoint_job(job, stage="project_facts", current=1, total=3)
+    existing = await _complete_project_fact_head(cur, org_id=org_id, project_id=project,
+                                                target_key=target, input_hash=input_hash)
+    if existing is not None:
+        return PreparedProjectMaterialization(snapshot, org_id, project, existing["revision"], target, input_hash, existing=existing)
+    publication = state["input_proof"].get("publication")
+    if (not isinstance(publication, dict)
+            or not isinstance(publication.get("included_terminal_jobs"), list)
+            or len(publication["included_terminal_jobs"]) > 10000
+            or any(not isinstance(item, str) or not item for item in publication["included_terminal_jobs"])
+            or not isinstance(publication.get("metadata"), dict)
+            or not isinstance(publication.get("flow_identity"), dict)
+            or not isinstance(publication.get("source_coverage"), dict)
+            or publication["source_coverage"].get("complete") is not True
+            or not isinstance(publication.get("ledger_comparison_hash"), str)
+            or len(publication["ledger_comparison_hash"]) != 64
+            or not isinstance(publication.get("candidate_inputs_hash"), str)
+            or len(publication["candidate_inputs_hash"]) != 64):
+        raise ReadModelUnavailable("project financial inputs have no sealed publication coverage")
+    candidates = await prepare_publication_candidates(cur, org_id=org_id, project_ids=(project,), master_only=True)
+    prepared = await prepare_project_facts(cur, org_id=org_id, project_id=project, financial_values=values,
+        source_coverage=publication.get("source_coverage"), flow_identity=publication.get("flow_identity"),
+        prepared_metadata=publication.get("metadata"), financial_changed=False, candidate_inputs=candidates)
+    if prepared["facts"]["scope"]["ledger_comparison_hash"] != publication.get("ledger_comparison_hash"):
+        raise ReadModelUnavailable("project ledger comparison differs from its sealed financial inputs")
+    prepared["included_terminal_jobs"] = publication["included_terminal_jobs"]
+    await checkpoint_job(job, stage="project_facts", current=2, total=3)
+    bound = await _build_with_transaction_reader(cur, lambda _fetchall:
+        bind_project_facts(prepared, revision=revision, directory=candidates.get("directory"),
+                           shared_subtrees=candidates.get("shared_subtrees")))
+    # Match the existing prepared-packet capacity and retain only the one
+    # already-bound packet after this function returns. Encoder JSON/gzip and
+    # shared-fragment limits continue to apply independently.
+    if len(bound[3]) + len(json.dumps(snapshot.versions).encode("utf-8")) > MAX_PREPARED_BYTES:
+        raise ReadModelUnavailable("project preparation exceeds the bounded publication capacity")
+    return PreparedProjectMaterialization(snapshot, org_id, project, revision, target, input_hash,
+                                           publication=publication, bound=bound)
+
+
+async def materialize_project_facts(cur, job):
+    """Atomically publish an already-encoded target after its fresh input check."""
+    from .deferred_project_publication import read_project_input_status, target_for_status
+    from .dependency_scopes import validate_projection_scope
+    from .project_publication_inputs import ProjectPublicationInputsChanged
+
+    plan = job.get("_deferred_prepared")
+    if not isinstance(plan, PreparedProjectMaterialization):
+        raise ReadModelUnavailable("project materialization requires a prepared input snapshot")
+    state = await _build_with_transaction_reader(cur, lambda fetchall:
+        read_project_input_status(fetchall, org_id=plan.org_id, project_id=plan.project_id))
+    current_target = (target_for_status(org_id=plan.org_id, project_id=plan.project_id, status=state)
+                      if state["state"] == "ready" else None)
+    if current_target != plan.target_key:
+        return MaterializedProjectFactsResult(plan.revision, 0, plan.target_key, plan.input_hash, superseded=True)
+    if plan.superseded:
+        raise ProjectPublicationInputsChanged("requested project target became available after preparation")
+    existing = await _complete_project_fact_head(cur, org_id=plan.org_id, project_id=plan.project_id,
+                                                target_key=plan.target_key, input_hash=plan.input_hash)
+    if existing is not None:
+        return MaterializedProjectFactsResult(existing["revision"], existing["row_count"], plan.target_key, plan.input_hash)
+    if plan.bound is None or plan.publication is None:
+        raise ReadModelUnavailable("prepared project transfer is no longer available")
+    guard = job["_dependency_guard"]
+    await validate_projection_scope(cur, guard)
+    # R remains the verified F observed by preparation. An unrelated F may
+    # advance while K stays the same; re-encoding under this lock is unnecessary.
+    manifest = await publish_project_analysis(cur, org_id=plan.org_id, project_id=plan.project_id, revision=plan.revision,
+        candidate_inputs_hash=plan.publication.get("candidate_inputs_hash", ""), bound=plan.bound,
+        ledger_comparison_input_hash=plan.publication.get("ledger_comparison_input_hash", ""),
+        terminal_jobs=[], input_hash=plan.input_hash, target_key=plan.target_key)
+    if manifest.get("target_key") != plan.target_key or manifest.get("input_hash") != plan.input_hash:
+        raise ReadModelUnavailable("project materialization did not publish its requested input identity")
+    await validate_projection_scope(cur, guard)
+    return MaterializedProjectFactsResult(plan.revision, manifest["facts"]["row_count"], plan.target_key, plan.input_hash)
+
+
+async def _complete_project_fact_head(cur, *, org_id, project_id, target_key, input_hash):
+    """Reuse an immutable head only after its complete stored facts validate."""
+    import gzip
+    import io
+
+    from costflow.services.project_facts import decode_project_facts
+    from costflow.services.runtime_presentation import PRESENTATION_CONTRACT_VERSION
+
+    from .deferred_project_publication import project_facts_target_key
+    from .runtime_snapshot_transfer import MAX_ENCODED_BYTES, MAX_JSON_BYTES
+
+    await cur.execute("select head.revision,head.schema_version,head.manifest,snapshot.content_hash,"
+                      "snapshot.payload_gzip,snapshot.contract_version from business_project_analysis_heads head "
+                      "left join business_project_runtime_snapshots snapshot on snapshot.org_id=head.org_id "
+                      "and snapshot.project_id=head.project_id and snapshot.revision=head.revision "
+                      "and snapshot.view_key='project_facts' where head.org_id=%s and head.project_id=%s",
+                      (org_id, project_id))
+    row = await cur.fetchone()
+    if row is None or (row.get("manifest") or {}).get("target_key") != target_key:
+        return None
+    manifest = _validated_manifest(row["manifest"])
+    if (row["schema_version"] != SCHEMA_VERSION or manifest.get("input_hash") != input_hash
+            or row["contract_version"] != PRESENTATION_CONTRACT_VERSION
+            or row["content_hash"] != manifest["facts"]["content_hash"]):
+        raise ReadModelUnavailable("requested project head is incomplete")
+
+    def verify(_fetchall):
+        encoded = bytes(row["payload_gzip"] or b"")
+        if not encoded or len(encoded) > MAX_ENCODED_BYTES:
+            raise ReadModelUnavailable("requested project transfer exceeds its bounded capacity")
+        with gzip.GzipFile(fileobj=io.BytesIO(encoded)) as stream:
+            raw = stream.read(MAX_JSON_BYTES + 1)
+        if len(raw) > MAX_JSON_BYTES:
+            raise ReadModelUnavailable("requested project JSON exceeds its bounded capacity")
+        facts, _scope, _canonical = decode_project_facts(raw, expected_hash=row["content_hash"],
+            expected_org_id=org_id, expected_project_id=project_id)
+        if str(row["revision"]) != facts["revision"] or len(facts["leaves"]) != manifest["facts"]["row_count"]:
+            raise ReadModelUnavailable("requested project head does not describe its complete facts")
+        financial_rows = facts["scope"]["project_financial_rows"]
+        if (len(financial_rows) != 1 or financial_rows[0]["project_id"] != project_id
+                or project_facts_target_key(org_id=org_id, project_id=project_id, input_hash=input_hash,
+                    financial_output_revision=financial_rows[0]["values"].get("financial_output_revision")) != target_key):
+            raise ReadModelUnavailable("requested project head has a different financial identity")
+        return {"revision": int(row["revision"]), "row_count": len(facts["leaves"])}
+
+    return await _build_with_transaction_reader(cur, verify)
+
+
 async def publish_project_analysis(cur, *, org_id: str, project_id: str, revision: int, candidate_inputs_hash="",
                                    source_coverage=None, prepared=None, ledger_comparison_input_hash=None, terminal_jobs=None,
-                                   candidate_inputs=None) -> dict:
+                                   candidate_inputs=None, input_hash=None, target_key=None, bound=None) -> dict:
     """Store one compact project generation and switch its head atomically."""
     from psycopg.types.json import Jsonb
 
@@ -220,7 +572,7 @@ async def publish_project_analysis(cur, *, org_id: str, project_id: str, revisio
                               (org_id, project_id))
             return _validated_manifest((await cur.fetchone())["manifest"])
         raise ReadModelUnavailable("analysis publication revision did not advance")
-    if prepared is None:
+    if prepared is None and bound is None:
         if source_coverage is None:
             source_coverage = await _build_with_transaction_reader(cur, lambda fetchall:
                 PostgresReadModelProvider("", org_id=org_id, query_runner=fetchall,
@@ -232,15 +584,21 @@ async def publish_project_analysis(cur, *, org_id: str, project_id: str, revisio
             raise ReadModelUnavailable("project financial facts are unavailable")
         prepared = await prepare_project_facts(cur, org_id=org_id, project_id=project_id,
                                                financial_values=financial["values"], source_coverage=source_coverage)
-    facts, digest, metadata, encoded, covered_jobs = await _build_with_transaction_reader(
-        cur, lambda _fetchall: bind_project_facts(prepared, revision=revision,
-            directory=(candidate_inputs or {}).get("directory"), shared_subtrees=(candidate_inputs or {}).get("shared_subtrees")))
+    if bound is None:
+        bound = await _build_with_transaction_reader(
+            cur, lambda _fetchall: bind_project_facts(prepared, revision=revision,
+                directory=(candidate_inputs or {}).get("directory"), shared_subtrees=(candidate_inputs or {}).get("shared_subtrees")))
+    facts, digest, metadata, encoded, covered_jobs = bound
     manifest = {"component_revisions": facts["component_revisions"], "views": sorted(PROJECT_ANALYSIS_VIEWS),
                 "facts": {"content_hash": digest, "row_count": len(facts["leaves"])},
                 "ledger_comparison_hash": facts["scope"]["ledger_comparison_hash"],
                 "ledger_comparison_input_hash": (ledger_comparison_input_hash if ledger_comparison_input_hash is not None
                                                  else (previous or {}).get("manifest", {}).get("ledger_comparison_input_hash", "")),
                 "candidate_inputs_hash": candidate_inputs_hash}
+    if input_hash is not None or target_key is not None:
+        if not isinstance(input_hash, str) or len(input_hash) != 64 or not isinstance(target_key, str) or len(target_key) != 64:
+            raise ReadModelUnavailable("project fact publication has an invalid input identity")
+        manifest.update(input_hash=input_hash, target_key=target_key)
     manifest["content_hash"] = canonical_content_hash(manifest)
     await cur.execute("insert into business_project_analysis_heads(org_id,project_id,revision,schema_version,manifest) "
                       "values(%s,%s,%s,%s,%s) on conflict(org_id,project_id) do update set revision=excluded.revision,"
@@ -264,7 +622,8 @@ async def republish_project_candidates(cur, *, org_id, project_id, revision, can
                                          prepared=prepared)
 
 
-def read_project_analysis_page(fetchall, *, org_id, project_id, view_key, limit=100, cursor="", granularity="month", include_payment_widget=True):
+def read_project_analysis_page(fetchall, *, org_id, project_id, view_key, limit=100, cursor="", granularity="month",
+                               include_payment_widget=True, input_target=None):
     """Legacy paged API over the same facts; no second set of persisted rows."""
     from costflow.services.project_fact_views import build_project_view_native
 
@@ -279,7 +638,8 @@ def read_project_analysis_page(fetchall, *, org_id, project_id, view_key, limit=
     if view_key not in PROJECT_ANALYSIS_VIEWS or granularity not in PAYMENT_VARIANTS:
         raise ValueError("unsupported project analysis view or granularity")
     facts, digest, revision, generated_at = read_project_runtime(
-        fetchall, org_id=org_id, project_id=project_id, view_key="project_facts", metadata_only=False)
+        fetchall, org_id=org_id, project_id=project_id, view_key="project_facts", metadata_only=False,
+        input_target=input_target)
     native = build_project_view_native(facts, view_key, expected_hash=digest,
                                       expected_org_id=org_id, expected_project_id=project_id)
     rows = native["rows"]

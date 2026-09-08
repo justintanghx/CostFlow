@@ -651,6 +651,9 @@ class GridModel(QAbstractTableModel):
         # （record_id>=0、非分组行）上也可编辑。计算/派生/合成列不在白名单内，保持只读。
         self._admin_edit_all: bool = False
         self._business_read_only: bool = False
+        self._pending_editable_cells: set[tuple[str, str]] = set()
+        self._pending_leaf_edit_busy = False
+        self._pending_retry_cells: set[tuple[str, str]] = set()
         # 大改造III B1b: Excel 式行折叠(按科目层级)。_levels/_groups 由 _recompute_outline 据
         # 各行 cost_code_level 维护; OutlineHeader 经 getattr 读 _groups/_collapsed/_summary_row。
         # 无任何层级行时 _groups 为空 → 不折叠, 纵向表头退化为纯行号(对旧视图零影响)。
@@ -691,8 +694,23 @@ class GridModel(QAbstractTableModel):
         if self._rows and self._cols:
             self.dataChanged.emit(self.index(0, 0), self.index(len(self._rows) - 1, len(self._cols) - 1), [])
 
+    def set_pending_editable_cells(self, cells, *, leaf_busy=False, retry_cells=()) -> None:
+        """Apply the controller's exact ACK-bound exceptions to the busy fence."""
+        cells = set(cells)
+        retry_cells = set(retry_cells)
+        if (cells == self._pending_editable_cells and bool(leaf_busy) == self._pending_leaf_edit_busy
+                and retry_cells == self._pending_retry_cells):
+            return
+        self._pending_editable_cells = cells
+        self._pending_leaf_edit_busy = bool(leaf_busy)
+        self._pending_retry_cells = retry_cells
+        if self._rows and self._cols:
+            self.dataChanged.emit(self.index(0, 0), self.index(len(self._rows) - 1, len(self._cols) - 1), [])
+
     def _cell_editable(self, col: GridColumn, row: GridRow) -> bool:
-        if self._business_read_only:
+        if self._pending_leaf_edit_busy and col.key in {"recognized_cost_code", "remark"}:
+            return False
+        if self._business_read_only and (row.row_id, col.key) not in self._pending_editable_cells:
             return False
         # 条7: 内嵌固定合计行(row_id="__totals__")整行只读, 即便所在视图某列可编辑也不让改。
         if str(getattr(row, "row_id", "")) == "__totals__":
@@ -1171,7 +1189,7 @@ class GridModel(QAbstractTableModel):
             old = str(r.semantic_edit_values.get(c.key, old_display) or "")
             new = str(value if value is not None else "")
             new_display = new
-        if old == new:
+        if old == new and not ((r.row_id, c.key) in self._pending_retry_cells and old_display != new_display):
             return True
         r.cells[c.key] = new_display
         r.semantic_edit_values[c.key] = new

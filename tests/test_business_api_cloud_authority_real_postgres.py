@@ -920,6 +920,21 @@ def test_cutover_policy_targets_have_complete_real_postgres_schema_matrix() -> N
             async with conn.cursor() as cur:
                 issues: list[str] = []
                 for target, actions in sorted(target_actions.items()):
+                    if target == "cloud_worker_master":
+                        # The v1 cutover policy is historical evidence. Formal
+                        # migration 056 preserves these rows under a read-only
+                        # name; it must not recreate a writable cutover target.
+                        await cur.execute("select to_regclass('public.cloud_worker_master') as old_table,"
+                                          "to_regclass('public.business_retired_worker_master') as retired_table")
+                        retirement = await cur.fetchone()
+                        if retirement["retired_table"] is not None:
+                            assert retirement["old_table"] is None
+                            target = "business_retired_worker_master"
+                            await cur.execute("select has_table_privilege('costflow_business',%s,'SELECT') as readable,"
+                                              "has_table_privilege('costflow_business',%s,'INSERT,UPDATE,DELETE,TRUNCATE') as writable",
+                                              ("public." + target, "public." + target))
+                            privilege = await cur.fetchone()
+                            assert privilege["readable"] and not privilege["writable"]
                     await cur.execute(
                         """select column_name,is_nullable,column_default,is_identity,is_generated
                         from information_schema.columns

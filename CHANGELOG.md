@@ -1,5 +1,23 @@
 # CostFlow_X 版本演进
 
+## 2.3.2
+
+- Share protected dropdown directories and terminal-job coverage within a
+  multi-project publication, preserving each project's contract candidates.
+- Retry safe cloud reads once after a transport failure; writes remain
+  single-attempt when the server may already have committed them.
+- Calculate signed-contract commitments within their registered project and
+  Cost Code scopes using linked process and off-process costs, while retaining
+  unassigned and unrecognized costs.
+
+Development follow-up (not released): the subsequent cloud performance work is
+tracked separately in [CLOUD_PERFORMANCE_232.md](docs/CLOUD_PERFORMANCE_232.md).
+It adds an opt-in financial-first publisher with demand-driven project packets,
+separates expensive preparation from final guarded writes, and repairs serial
+recognized-code/remark acknowledgments and publication-pending SSE delivery.
+Qualification and production rollout remain pending; the shipping version and
+default publication mode are unchanged.
+
 ## 2.3.1
 
 - Store compact authoritative project facts and shared job coverage, and assemble
