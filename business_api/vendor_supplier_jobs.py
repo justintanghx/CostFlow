@@ -14,6 +14,7 @@ from .canonical_cost_facts import canonical_flow_cost_facts_cte
 from .dependency_scopes import lock_projection_scope, validate_projection_scope
 from .flow_leaf_projection import source_record_scope
 from .job_control import checkpoint_job
+from .postgres_bulk import execute_values
 
 ORG_ID = "local"
 VENDOR_RESOLUTION_JOB_TYPE = "rebuild_vendor_resolution"
@@ -1133,7 +1134,8 @@ async def _insert_vendor_resolution_rows(
     *,
     output_revision: int,
 ) -> None:
-    await cur.executemany(
+    await execute_values(
+        cur,
         """
         insert into business_vendor_resolution_rows(
           org_id,source_key,record_key,record_id,raw_payee,
@@ -1141,7 +1143,7 @@ async def _insert_vendor_resolution_rows(
           recognized_vendor_state,recognized_vendor_method,recognized_vendor_score,
           is_user_override,source_batch_id,flow_output_revision,output_revision,
           effective_match_key,recognition_schema_version,created_at,updated_at
-        ) values(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,now(),now())
+        ) values {values}
         """,
         [
             (
@@ -1165,6 +1167,7 @@ async def _insert_vendor_resolution_rows(
             )
             for row in rows
         ],
+        template="(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,now(),now())",
     )
 
 
@@ -1175,14 +1178,15 @@ async def _insert_supplier_rollup_rows(
     output_revision: int,
     vendor_resolution_revision: int,
 ) -> None:
-    await cur.executemany(
+    await execute_values(
+        cur,
         """
         insert into business_supplier_rollup_rows(
           org_id,project_id,group_key,section,vendor_id,vendor_number,vendor_name,
           vendor_scope_of_work,is_master,is_unmatched,flow_count,split_amount,
           vendor_resolution_revision,leaf_output_revision,output_revision,
           created_at,updated_at
-        ) values(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,now(),now())
+        ) values {values}
         """,
         [
             (
@@ -1204,6 +1208,7 @@ async def _insert_supplier_rollup_rows(
             )
             for row in rows
         ],
+        template="(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,now(),now())",
     )
 
 

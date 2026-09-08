@@ -24,6 +24,105 @@ from tests.test_business_api_postgres_roundtrip import postgres_dsn as _postgres
 postgres_dsn = _postgres_dsn
 
 
+@pytest.mark.parametrize("candidate_write,comparison_write", [(False, False), (False, True), (True, False)])
+def test_scope_caches_exact_keys_after_freezing_caller_containers(candidate_write, comparison_write):
+    projects = ["B", "A", "A"]
+    records = [["speed", "二"], ["speed", "one"], ["speed", "one"]]
+    numbers = [" MISSING ", "001", "001"]
+    scope = DependencyScope(project_ids=projects, source_records=records, flow_numbers=numbers,
+        ramp=True, candidate_write=candidate_write, comparison_write=comparison_write)
+    expected = DependencyScope(project_ids=("B", "A", "A"),
+        source_records=(("speed", "二"), ("speed", "one"), ("speed", "one")),
+        flow_numbers=(" MISSING ", "001", "001"), ramp=True,
+        candidate_write=candidate_write, comparison_write=comparison_write)
+    keys = ("comparison:A", "comparison:B", "flow: MISSING ", "flow:001", "project:A", "project:B",
+            "ramp", "record:speed:one", "record:speed:二")
+    writes = keys if candidate_write else (
+        ("comparison:A", "comparison:B", "project:A", "project:B") if comparison_write else ("project:A", "project:B"))
+    prior_hash = hash(scope)
+    projects.append("foreign")
+    records[0][1] = "changed"
+    numbers.clear()
+    assert scope == expected and hash(scope) == prior_hash == hash(expected)
+    assert scope.keys == keys and scope.write_keys == writes
+    assert scope.keys is scope.keys and scope.write_keys is scope.write_keys
+    assert "_keys" not in repr(scope) and "_write_keys" not in repr(scope)
+
+
+@pytest.mark.parametrize("global_first", [True, False])
+def test_exclusive_gate_fences_scoped_work_without_redundant_physical_locks(postgres_dsn, global_first):
+    class GateCursor:
+        def __init__(self, cursor):
+            self.cursor = cursor
+            self.connection = cursor.connection
+
+        async def execute(self, query, *args, **kwargs):
+            assert "select case when key=any" not in str(query), "global gate already fences physical locks"
+            return await self.cursor.execute(query, *args, **kwargs)
+
+        async def fetchone(self):
+            return await self.cursor.fetchone()
+
+        async def fetchall(self):
+            return await self.cursor.fetchall()
+
+    async def scenario():
+        repository = PostgresBusinessRepository(postgres_dsn)
+        global_scope = DependencyScope(global_write=True, project_ids=("project-1",),
+            source_records=(("speed_lark", "missing"),), flow_numbers=("ABSENT",), ramp=True)
+        scoped = DependencyScope(project_ids=("unrelated-project",), candidate_write=True)
+        entered, release, attempted, acquired = (asyncio.Event() for _ in range(4))
+
+        async def holder():
+            async with repository._pool.connection() as conn:
+                async with conn.cursor() as cur:
+                    scope = global_scope if global_first else scoped
+                    await acquire_scope(GateCursor(cur) if scope.global_write else cur, scope)
+                    entered.set()
+                    await release.wait()
+
+        async def waiter():
+            await entered.wait()
+            async with repository._pool.connection() as conn:
+                async with conn.cursor() as cur:
+                    scope = scoped if global_first else global_scope
+                    attempted.set()
+                    guard = await acquire_scope(GateCursor(cur) if scope.global_write else cur, scope)
+                    assert tuple(key for key, _ in guard.versions) == ("global", *scope.keys)
+                    await validate_projection_scope(cur, guard)
+                    acquired.set()
+
+        tasks = [asyncio.create_task(holder()), asyncio.create_task(waiter())]
+        try:
+            await asyncio.wait_for(attempted.wait(), 3)
+            with pytest.raises(TimeoutError):
+                await asyncio.wait_for(acquired.wait(), 0.1)
+        finally:
+            release.set()
+            await asyncio.wait_for(asyncio.gather(*tasks), 5)
+        try:
+            async with repository._pool.connection() as conn:
+                async with conn.cursor() as cur:
+                    guard = await acquire_scope(GateCursor(cur), global_scope, write=False)
+                    captured = guard.versions
+            async with repository._pool.connection() as conn:
+                await conn.execute("insert into business_dependency_revisions(org_id,scope_key,revision) "
+                                   "values('local','record:speed_lark:missing',1)")
+            async with repository._pool.connection() as conn:
+                async with conn.cursor() as cur:
+                    with pytest.raises(MutationRejected, match="Accounting inputs changed"):
+                        await acquire_scope(GateCursor(cur), global_scope, expected_versions=captured)
+                    await conn.rollback()
+                    guard = await acquire_scope(GateCursor(cur), global_scope)
+                    assert dict(guard.versions)["record:speed_lark:missing"] == 1
+                    assert dict(guard.versions)["global"] == dict(captured)["global"] + 1
+                    await validate_projection_scope(cur, guard)
+        finally:
+            await repository._pool.close()
+
+    _run_async(scenario())
+
+
 def test_five_project_rollups_with_ramp_inputs_do_not_serialize(postgres_dsn):
     async def scenario():
         from psycopg.types.json import Jsonb

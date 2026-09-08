@@ -249,3 +249,124 @@ async def _duplicate_number(dsn):
                                                {"vendor_number": "S001", "vendor_name": "New B"}])
             await cur.execute("select count(*) as n from cloud_vendor_master where vendor_number='S001'")
             assert (await cur.fetchone())["n"] == 0
+
+
+def test_refresh_payee_selection_preserves_leaf_manual_scope_and_supplier_audit(postgres_dsn, monkeypatch):
+    """The bounded leaf input retains the old existential/manual semantics."""
+    from psycopg import AsyncCursor
+
+    from business_api.change_events import canonical_content_hash
+    from business_api.supplier_master import supplement_refresh_suppliers
+
+    # Retain the prior selection as a business differential, including manual
+    # checks on each physical leaf before DISTINCT reduces the returned names.
+    original_sql = """select distinct btrim(source.payee) as name from source_transactions source
+        join business_flow_projection_leaf_rows leaf on leaf.source_key=source.source_key
+          and leaf.record_key=source.record_key and leaf.is_leaf=true
+        where leaf.org_id=%s and coalesce(source.is_deleted,0)=0 and nullif(btrim(source.payee),'') is not null
+          and (%s='' or source.source_key=%s)
+          and not exists(select 1 from cell_state manual where manual.org_id=leaf.org_id
+            and manual.record_id=leaf.record_id and manual."column" in ('recognized_vendor_id','recognized_vendor_name')
+            and coalesce(manual.is_user_modified,0)=1 and coalesce(manual.is_deleted,0)=0)
+        order by name"""
+    expected_by_source = {
+        "speed_lark": ["Acme", "Fern Electric", "Nimbus Painting", "Quartz Paving", "Zebra Roofing"],
+        "payment_lark": ["Cobalt Glass", "Orion Masonry"],
+        "absent": [],
+    }
+    expected_by_source[""] = sorted(expected_by_source["speed_lark"] + expected_by_source["payment_lark"])
+    comparisons = []
+    execute = AsyncCursor.execute
+
+    async def compared_execute(self, query, params=None, **kwargs):
+        if "select distinct btrim(source.payee) as name" in str(query):
+            await execute(self, original_sql, params)
+            before = await self.fetchall()
+            await execute(self, query, params, **kwargs)
+            after = await self.fetchall()
+            expected = [{"name": name} for name in expected_by_source[params[1]]]
+            assert before == after == expected
+            assert canonical_content_hash(before) == canonical_content_hash(after)
+            comparisons.append(params[1])
+        # Let the real helper consume its own actual cursor result normally.
+        return await execute(self, query, params, **kwargs)
+
+    monkeypatch.setattr(AsyncCursor, "execute", compared_execute)
+
+    async def scenario():
+        repository = PostgresBusinessRepository(postgres_dsn)
+        try:
+            async with repository._pool.connection() as conn:
+                async with conn.cursor() as cur:
+                    sources = [
+                        ("speed_lark", "shared", "  Zebra Roofing  ", 0),
+                        ("payment_lark", "shared", "Orion Masonry", 0),
+                        ("speed_lark", "all-manual", "Blocked Fixture Company", 0),
+                        ("speed_lark", "deleted-manual", "Fern Electric", 0),
+                        ("speed_lark", "not-manual", "Quartz Paving", 0),
+                        ("speed_lark", "other-column", "Nimbus Painting", 0),
+                        ("speed_lark", "parent-only", "Parent Hidden", 0),
+                        ("speed_lark", "deleted-source", "Deleted Hidden", 1),
+                        ("speed_lark", "blank", "   ", 0),
+                        ("speed_lark", "empty", "", 0),
+                        ("speed_lark", "duplicate-payee", "Zebra Roofing", 0),
+                        ("speed_lark", "existing-master", "Acme", 0),
+                        ("payment_lark", "other-payment", "Cobalt Glass", 0),
+                    ]
+                    await cur.executemany("insert into source_transactions(source_key,record_key,payee,is_deleted) "
+                                          "values(%s,%s,%s,%s)", sources)
+                    leaves = []
+                    for index, (source_key, record_key, _payee, _deleted) in enumerate(sources, 100):
+                        leaves.append((source_key, record_key, index, f"leaf-{index}", record_key != "parent-only"))
+                    # Same source identity with a second, differently identified
+                    # physical leaf: one manual leaf must not exclude the other.
+                    leaves.append(("speed_lark", "shared", 200, "mixed-eligible", True))
+                    leaves.append(("speed_lark", "all-manual", 201, "manual-second", True))
+                    leaves.append(("speed_lark", "duplicate-payee", 110, "duplicate-second", True))
+                    await cur.executemany("insert into business_flow_projection_leaf_rows"
+                        "(org_id,source_key,record_key,record_id,row_id,is_leaf,level,sort_order,output_revision) "
+                        "values('local',%s,%s,%s,%s,%s,0,0,1)", leaves)
+                    await cur.executemany('insert into cell_state(record_id,"column",value,is_user_modified,is_deleted,updated_at) '
+                        'values(%s,%s,%s,%s,%s,0)', [
+                            (100, "recognized_vendor_id", "", 1, 0),
+                            (102, "recognized_vendor_name", None, 1, 0),
+                            (201, "recognized_vendor_id", "manual", 1, 0),
+                            (103, "recognized_vendor_name", "deleted manual", 1, 1),
+                            (104, "recognized_vendor_id", "automatic", 0, 0),
+                            (105, "recognized_cost_code", "other field", 1, 0),
+                        ])
+
+                    async def raw_inputs():
+                        result = []
+                        for table, order in (("source_transactions", "source_key,record_key"),
+                                             ("business_flow_projection_leaf_rows", "source_key,record_key,row_id"),
+                                             ("cell_state", 'record_id,"column"')):
+                            await cur.execute(f"select * from {table} order by {order}")
+                            result.append(await cur.fetchall())
+                        return result
+
+                    before_inputs = await raw_inputs()
+                    first = await supplement_refresh_suppliers(cur, {"job_id": "scope-speed"}, source_key="speed_lark")
+                    assert len(first) == 4  # Acme is already an active master.
+                    assert await supplement_refresh_suppliers(cur, {"job_id": "scope-speed-repeat"}, source_key="speed_lark") == []
+                    second = await supplement_refresh_suppliers(cur, {"job_id": "scope-payment"}, source_key="payment_lark")
+                    assert len(second) == 2 and not set(first) & set(second)
+                    assert await supplement_refresh_suppliers(cur, {"job_id": "scope-global"}) == []
+                    assert await supplement_refresh_suppliers(cur, {"job_id": "scope-absent"}, source_key="absent") == []
+                    await cur.execute("select vendor_id from cloud_vendor_master where vendor_name='Zebra Roofing'")
+                    identity = (await cur.fetchone())["vendor_id"]
+                    await cur.execute("update cloud_vendor_master set is_deleted=1,revision=revision+1 where vendor_id=%s", (identity,))
+                    assert await supplement_refresh_suppliers(cur, {"job_id": "scope-restore"}, source_key="speed_lark") == [identity]
+                    await cur.execute("select revision,is_deleted from cloud_vendor_master where vendor_id=%s", (identity,))
+                    assert await cur.fetchone() == {"revision": 3, "is_deleted": 0}
+                    await cur.execute("select revision from business_revisions where entity_key=%s", (f"vendor_master:{identity}",))
+                    assert (await cur.fetchone())["revision"] == 3
+                    await cur.execute("select payload->>'action' as action,count(*) as n from business_mutations "
+                                      "where user_id='system:supplier-refresh' group by payload->>'action' order by action")
+                    assert await cur.fetchall() == [{"action": "created", "n": 6}, {"action": "restored", "n": 1}]
+                    assert await raw_inputs() == before_inputs
+                    assert comparisons == ["speed_lark", "speed_lark", "payment_lark", "", "absent", "speed_lark"]
+        finally:
+            await repository._pool.close()
+
+    _run_async(scenario())

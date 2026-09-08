@@ -80,16 +80,20 @@ async def _initial_financial(repository):
 
 
 def test_many_project_seal_reuses_validated_inputs_and_batches_atomic_writes(postgres_dsn, monkeypatch):
+    import json
+
     from psycopg import AsyncCursor
 
     import business_api.project_publication_inputs as inputs
     from business_api.change_events import canonical_content_hash
 
     monkeypatch.setenv("BUSINESS_PROJECT_PUBLICATION_MODE", DEFERRED_PUBLICATION_MODE)
-    scope_reads, baseline_reads, batches = [], [], []
+    scope_reads, baseline_reads, batches, validations = [], [], [], []
+    proof_encodings, base_encodings = [], []
     original_inputs = inputs._scope_inputs
-    original_execute, original_many = AsyncCursor.execute, AsyncCursor.executemany
+    original_execute, original_dumps = AsyncCursor.execute, json.dumps
     fail_second_batch = [False]
+    measure_encodings = [True]
 
     async def observed_inputs(*args, **kwargs):
         scope_reads.append(1)
@@ -98,19 +102,25 @@ def test_many_project_seal_reuses_validated_inputs_and_batches_atomic_writes(pos
     async def observed_execute(cur, query, *args, **kwargs):
         if "select project_id,values,input_hash from business_project_rollup_snapshot_rows" in str(query):
             baseline_reads.append(1)
-        return await original_execute(cur, query, *args, **kwargs)
-
-    async def observed_many(cur, query, params, *args, **kwargs):
-        if "insert into business_project_rollup_snapshot_rows" in str(query):
-            params = list(params)
-            batches.append(len(params))
+        if "select txid_current() as transaction_id,not exists(" in str(query):
+            validations.append(1)
+        if "insert into business_project_rollup_snapshot_rows" in str(query) and "values(" in str(query):
+            params = args[0]
+            assert len(params) % 6 == 0
+            batches.append(len(params) // 6)
             if fail_second_batch[0] and len(batches) == 2:
                 raise RuntimeError("test second financial batch write failure")
-        return await original_many(cur, query, params, *args, **kwargs)
+        return await original_execute(cur, query, *args, **kwargs)
+
+    def observed_dumps(value, *args, **kwargs):
+        if (measure_encodings[0] and isinstance(value, dict) and value.get("schema_version") == 1
+                and "inputs" in value and "project_id" in value):
+            (proof_encodings if "publication" in value else base_encodings).append(value["project_id"])
+        return original_dumps(value, *args, **kwargs)
 
     monkeypatch.setattr(inputs, "_scope_inputs", observed_inputs)
     monkeypatch.setattr(AsyncCursor, "execute", observed_execute)
-    monkeypatch.setattr(AsyncCursor, "executemany", observed_many)
+    monkeypatch.setattr(json, "dumps", observed_dumps)
 
     async def scenario():
         repository = PostgresBusinessRepository(postgres_dsn)
@@ -121,6 +131,7 @@ def test_many_project_seal_reuses_validated_inputs_and_batches_atomic_writes(pos
                     "select 'local','batch-' || number,'Project ' || number from generate_series(1,202) number")
                 await _queue_job(conn, uuid.uuid4().hex, [], request_scope={"publication_mode": DEFERRED_PUBLICATION_MODE})
             run = await repository.run_queued_compute_jobs(max_jobs=1)
+            measure_encodings[0] = False
             assert run.completed == 1 and run.failed == 0, run.model_dump()
             output = (await _rows(repository, "select output_revision,row_count,content_hash from "
                                             "business_project_rollup_outputs order by output_revision desc limit 1"))[0]
@@ -135,6 +146,10 @@ def test_many_project_seal_reuses_validated_inputs_and_batches_atomic_writes(pos
             assert len(scope_reads) == 2, "reuse RR project closures after the required final scope recheck"
             assert len(baseline_reads) == 1, "same immutable F must reuse its verified financial baseline"
             assert batches == [100, 100, 3]
+            assert len(validations) == 4, "retain entry, publisher, post-publish and worker full-vector checks"
+            assert not base_encodings, "the incomplete proof hash is immediately invalidated by publication metadata"
+            assert set(proof_encodings) == {row["project_id"] for row in rows}
+            assert len(proof_encodings) <= 3 * len(rows), "capacity and final SHA must share one encoding"
 
             previous = await _rows(repository, "select scope_key,revision from business_dependency_revisions order by scope_key")
             async with repository._pool.connection() as conn:
@@ -148,6 +163,74 @@ def test_many_project_seal_reuses_validated_inputs_and_batches_atomic_writes(pos
             assert await _rows(repository, "select project_id,values,input_proof,input_hash from "
                 "business_project_rollup_snapshot_rows order by project_id") == rows
             assert await _rows(repository, "select output_revision,row_count,content_hash from business_project_rollup_outputs") == [output]
+            assert await _rows(repository, "select project_id from business_project_analysis_heads") == []
+        finally:
+            await repository._pool.close()
+
+    _run_async(scenario())
+
+
+@pytest.mark.parametrize("fault", ["before-publisher", "after-publisher", "after-handler", "proof-tamper"])
+def test_financial_publish_retains_independent_proof_and_post_write_fences(postgres_dsn, monkeypatch, fault):
+    import business_api.project_analysis_outputs as outputs
+    import business_api.project_rollup_jobs as rollups
+
+    monkeypatch.setenv("BUSINESS_PROJECT_PUBLICATION_MODE", DEFERRED_PUBLICATION_MODE)
+    injected = []
+    original_publish = rollups.publish_prepared_project_rollup
+    original_handler = outputs._publish_project_financial_inputs
+
+    async def change_vector(cur, job):
+        # An accidental nested writer in this same transaction must invalidate
+        # the publication even though all other sessions remain locked out.
+        key = job["_dependency_guard"].versions[-1][0]
+        await cur.execute("insert into business_dependency_revisions(org_id,scope_key,revision) "
+            "values('local',%s,1) on conflict(org_id,scope_key) do update "
+            "set revision=business_dependency_revisions.revision+1", (key,))
+        injected.append(key)
+
+    async def wrapped_publish(cur, job, prepared, **kwargs):
+        if fault == "before-publisher":
+            await change_vector(cur, job)
+        elif fault == "proof-tamper":
+            proof = next(iter(kwargs["input_proofs_by_project"].values()))["proof"]
+            proof["publication"]["included_terminal_jobs"].append("unverified-terminal")
+            injected.append("proof")
+        result = await original_publish(cur, job, prepared, **kwargs)
+        if fault == "after-publisher":
+            await change_vector(cur, job)
+        return result
+
+    async def wrapped_handler(cur, job, guard, plan):
+        result = await original_handler(cur, job, guard, plan)
+        if fault == "after-handler":
+            await change_vector(cur, job)
+        return result
+
+    async def scenario():
+        repository = PostgresBusinessRepository(postgres_dsn)
+        try:
+            await _initial_financial(repository)
+            previous_rows = await _rows(repository, "select to_jsonb(row) value from business_project_rollup_snapshot_rows row "
+                                                   "order by output_revision,project_id")
+            previous_outputs = await _rows(repository, "select to_jsonb(row) value from business_project_rollup_outputs row "
+                                                      "order by output_revision")
+            previous_versions = await _rows(repository, "select scope_key,revision from business_dependency_revisions order by scope_key")
+            monkeypatch.setattr(rollups, "publish_prepared_project_rollup", wrapped_publish)
+            monkeypatch.setattr(outputs, "_publish_project_financial_inputs", wrapped_handler)
+            job_id = uuid.uuid4().hex
+            async with repository._pool.connection() as conn:
+                await _queue_job(conn, job_id, [], request_scope={"publication_mode": DEFERRED_PUBLICATION_MODE})
+            result = await repository.run_queued_compute_jobs(max_jobs=1)
+            assert result.failed == 1 and result.completed == 0, result.model_dump()
+            assert len(injected) == 1
+            error = str((await _rows(repository, "select last_error from business_compute_jobs where job_id=%s", (job_id,)))[0])
+            assert ("invalid identity" if fault == "proof-tamper" else "Inputs changed") in error
+            assert await _rows(repository, "select to_jsonb(row) value from business_project_rollup_snapshot_rows row "
+                                          "order by output_revision,project_id") == previous_rows
+            assert await _rows(repository, "select to_jsonb(row) value from business_project_rollup_outputs row "
+                                          "order by output_revision") == previous_outputs
+            assert await _rows(repository, "select scope_key,revision from business_dependency_revisions order by scope_key") == previous_versions
             assert await _rows(repository, "select project_id from business_project_analysis_heads") == []
         finally:
             await repository._pool.close()

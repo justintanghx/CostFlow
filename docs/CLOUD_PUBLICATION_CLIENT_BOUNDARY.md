@@ -5,16 +5,19 @@ path is opt-in and has real PostgreSQL and initial representative timing evidenc
 A concurrent edit in the initial implementation waited 8.910 seconds for its
 global publication lock and 1.643 seconds during one project's materialization.
 Two-phase preparation now passes real PostgreSQL/API/Qt consistency and race
-checks, but a more representative budget fixture still shows 5.402 seconds of
-edit delay during final financial publication. Further lock optimization,
+checks, but a representative budget fixture at `a1702e9f` still shows 4.644 seconds
+of independent API-service edit delay during final financial publication.
+An exclusive real source-import run also found a single supplier-supplement
+SELECT taking 395.038 seconds while its job held the organization gate.
+Further query, bulk-write and lock optimization,
 the final product gate and production rollout are incomplete. Broader catalog
 separation and browser assembly below remain design proposals. Measured repairs
 are recorded in [CLOUD_PERFORMANCE_232.md](CLOUD_PERFORMANCE_232.md).
 
 ## Finding
 
-The measured 1.4–1.9 seconds is financial-rollup preparation in the representative
-workload, not the complete source-import computation. Recognition, persistence,
+The measured 1.4–1.9 seconds is financial-rollup preparation in an initial light
+budget fixture, not the complete source-import computation. Recognition, persistence,
 input verification, publication and delivery are additional work. The shipping
 representative publication took 389.437 seconds, largely in repeated per-project
 queries, object processing, hashing/compression and JSONB persistence.

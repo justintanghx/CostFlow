@@ -635,11 +635,11 @@ upload, HTTP and desktop rendering. The remaining source-read, supplier and
 financial bottlenecks require further work; earlier financial-only measurements
 do not establish an acceptable complete import terminal.
 
-The source writer now pipelines its unchanged UPSERT in batches of at most 100
+The `a1702e9f` source writer pipelines its unchanged UPSERT in batches of at most 100
 rows, preserving all 34 parameter expressions and the original transaction,
 normalization, audit and manifest rules. Real 251-row tests verify three batches,
 duplicate-key ordering, replay, stable source identities and complete rollback
-when storage rejects the second batch. Representative latency is still pending.
+when storage rejects the second batch.
 The broader source regression also caught an unchanged import that restores a
 supplier being incorrectly required to create a new FLOW output. That repair
 now reuses existing FLOW only under the organization guard, with no same-operation
@@ -647,6 +647,47 @@ FLOW prerequisite and complete, batch-current source/leaf coverage. The real
 cross-source case retains all source and leaf fields while running only vendor,
 supplier and financial jobs. Missing, extra or stale leaves and genuine missing
 FLOW prerequisites still fail before publication.
+
+An exclusive, instrumented run at `a1702e9f` subsequently completed this same
+real source path. Initial import reached financial readiness in **469.346 seconds**
+and two actual 108-row summaries in **471.474 seconds**. The 1,000-row refresh
+reached those terminals in **39.545** and **41.584 seconds**. All source counts,
+amounts, manual identities/OCC/history, financial readiness and two independent
+requested-packet readers passed; the performance result remains unacceptable.
+Unlike the earlier initial run, this run had no overlapping tests or benchmarks.
+
+The observed initial bottlenecks were:
+
+| Actual stage | Measured work | Consequence |
+| --- | --- | --- |
+| Source acknowledgment, 11.515 s | 30,000 UPSERTs in 300 `executemany` calls: 6.956 s; two audit writes: 1.710 s | The organization gate remained held for 11.410 s |
+| Vendor resolution, 410.879 s | `supplement_refresh_suppliers`' exact source/leaf/manual-exclusion payee SELECT: **395.038 s**; projected-source read: 0.559 s | Its organization gate remained held for 410.859 s |
+| Supplier rollup, 13.295 s | Canonical read: 1.285 s; Python grouping: 0.217 s; 41,779 rows inserted in 418 batches: **9.010 s** | Grouping is a small part of this stage; the gate remained held for 13.170 s |
+
+Stage and nested query timings are not additive. Source, vendor and supplier
+insert observations showed substantial client-process CPU inside `executemany`.
+The loaded driver was psycopg 3.2.3 with the binary implementation and libpq 17;
+this was not a missing binary-driver fallback. The observer recorded SQL shapes,
+counts and actual transaction completion without inserting diagnostic SQL into
+the measured path. It did not separately capture the import's authoritative
+source-hash CPU time. A previous isolated query probe ran the payee SELECT quickly
+after other reads and automatic statistics maintenance, so it does not establish
+the execution plan of this slow initial statement.
+
+The next candidate selects eligible leaves before joining payee sources and uses
+one parameterized multi-row INSERT per bounded batch for the measured write
+paths. All values remain bound parameters; conflict resolution, transaction
+ownership, audit, source identity and cancellation checkpoints remain with their
+existing callers. These changes require focused correctness checks and a new
+exclusive full-source run before their benefit can be claimed.
+
+The candidate passed 68 focused checks (37 real PostgreSQL, 31 pure), including
+the complete 251-row source/job/two-reader path, unchanged-refresh supplier
+restoration, exact old/new payee selection, source and financial later-batch
+rollback, complete dependency-version fences, independent proof validation and
+bounded prepared capacity. Compilation and focused lint checks passed. The
+new full-source and concurrent-edit timings, final product gate and deployment
+remain pending; passing correctness checks alone does not establish low latency.
 
 ## Project calculation eligibility under discussion
 

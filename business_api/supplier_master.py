@@ -76,15 +76,19 @@ async def supplement_refresh_suppliers(cur, job, *, source_key=""):
     masters = [dict(row) for row in await cur.fetchall()]
     resolver = supplier_resolver(masters)
     exact_names = {str(row["vendor_name"]).strip().casefold() for row in masters}
+    # Evaluate manual eligibility once per leaf before joining source records.
     await cur.execute(
-        """select distinct btrim(source.payee) as name from source_transactions source
-        join business_flow_projection_leaf_rows leaf on leaf.source_key=source.source_key
-          and leaf.record_key=source.record_key and leaf.is_leaf=true
-        where leaf.org_id=%s and coalesce(source.is_deleted,0)=0 and nullif(btrim(source.payee),'') is not null
+        """with eligible_leaves as materialized (
+          select leaf.source_key,leaf.record_key from business_flow_projection_leaf_rows leaf
+          where leaf.org_id=%s and leaf.is_leaf=true
+            and not exists(select 1 from cell_state manual where manual.org_id=leaf.org_id
+              and manual.record_id=leaf.record_id and manual."column" in ('recognized_vendor_id','recognized_vendor_name')
+              and coalesce(manual.is_user_modified,0)=1 and coalesce(manual.is_deleted,0)=0)
+        )
+        select distinct btrim(source.payee) as name from source_transactions source
+        join eligible_leaves leaf on leaf.source_key=source.source_key and leaf.record_key=source.record_key
+        where coalesce(source.is_deleted,0)=0 and nullif(btrim(source.payee),'') is not null
           and (%s='' or source.source_key=%s)
-          and not exists(select 1 from cell_state manual where manual.org_id=leaf.org_id
-            and manual.record_id=leaf.record_id and manual."column" in ('recognized_vendor_id','recognized_vendor_name')
-            and coalesce(manual.is_user_modified,0)=1 and coalesce(manual.is_deleted,0)=0)
         order by name""", ("local", source_key, source_key),
     )
     groups = defaultdict(list)

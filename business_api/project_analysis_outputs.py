@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -355,7 +356,7 @@ async def _publish_project_financial_inputs(cur, job, guard, plan):
         "included_terminal_jobs": publication_terminal_coverage(terminal_jobs, project),
     } for project in projects}
     proofs = await capture_project_input_proofs(cur, org_id="local", project_ids=projects, guard=guard,
-                                               snapshot=plan.snapshot)
+                                               snapshot=plan.snapshot, include_hash=False)
     if set(proofs) != set(projects):
         raise ReadModelUnavailable("financial publication has incomplete project input proofs")
     retained_bytes = plan.retained_bytes + _serialized_preparation_bytes(comparisons)
@@ -363,12 +364,14 @@ async def _publish_project_financial_inputs(cur, job, guard, plan):
         raise ReadModelUnavailable("financial input proofs exceed the bounded publication capacity")
     for project in projects:
         proof = {**proofs[project]["proof"], "publication": publication[project]}
-        serialized = json.dumps(proof, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
-        retained_bytes += len(serialized.encode("utf-8"))
+        encoded = json.dumps(proof, ensure_ascii=False, sort_keys=True,
+                             separators=(",", ":"), allow_nan=False).encode("utf-8")
+        retained_bytes += len(encoded)
         if retained_bytes > MAX_PREPARED_BYTES:
             raise ReadModelUnavailable("financial input proofs exceed the bounded publication capacity")
-        proofs[project] = {"proof": proof, "hash": canonical_content_hash(proof)}
-    await validate_projection_scope(cur, guard)
+        proofs[project] = {"proof": proof, "hash": hashlib.sha256(encoded).hexdigest()}
+    # The publisher validates the full vector before its first database work
+    # and independently checks each final proof/hash. Keep the post-write check.
     result = await publish_prepared_project_rollup(cur, job, prepared, input_proofs_by_project=proofs,
         previous_values_by_project={project: entry["values"] for project, entry in plan.snapshot.financial_baseline.items()})
     await validate_projection_scope(cur, guard)

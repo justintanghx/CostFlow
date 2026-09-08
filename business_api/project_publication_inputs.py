@@ -326,8 +326,8 @@ def _scope_payload(scope):
             "flow_numbers": list(scope.flow_numbers), "ramp": scope.ramp}
 
 
-async def capture_project_input_proofs(cur, *, org_id, project_ids, guard, snapshot=None):
-    """Seal all project input keys with one membership read and one version read."""
+async def capture_project_input_proofs(cur, *, org_id, project_ids, guard, snapshot=None, include_hash=True):
+    """Seal input keys; a caller adding publication metadata can defer hashing."""
     from .repository import MutationRejected
 
     selected = _projects(project_ids)
@@ -352,15 +352,19 @@ async def capture_project_input_proofs(cur, *, org_id, project_ids, guard, snaps
         await cur.execute("select scope_key,revision from business_dependency_revisions "
                           "where org_id=%s and scope_key=any(%s::text[])", (org_id, sorted(keys)))
         versions = _version_rows(await cur.fetchall(), keys)
+        await validate_projection_scope(cur, guard)
     else:
+        # No database access or await follows the entry validation on this
+        # branch. The publisher still independently checks the full vector.
         versions = dict(guard.versions)
-    await validate_projection_scope(cur, guard)
     results = {}
     for project, scope in scopes.items():
         proof = {"schema_version": 1, "org_id": org_id, "project_id": project,
                  "inputs": {"rules": _SCOPE_RULES, "scope": _scope_payload(scope),
                             "versions": {key: versions[key] for key in ("global", *scope.keys)}}}
-        results[project] = {"proof": proof, "hash": canonical_content_hash(proof)}
+        results[project] = {"proof": proof}
+        if include_hash:
+            results[project]["hash"] = canonical_content_hash(proof)
     return results
 
 

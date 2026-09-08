@@ -54,6 +54,7 @@ from .models import (
     UserContext,
 )
 from .permissions import PermissionRule
+from .postgres_bulk import execute_values
 from .postgres_mutations import apply_typed_mutation, read_authoritative_mutation
 from .postgres_pool import AsyncPostgresPool
 from .ramp_reconciliation import (
@@ -2582,7 +2583,8 @@ class PostgresBusinessRepository:
                         (next_revision, source_key, changes.removed_keys),
                     )
                 rows_imported = changes.accepted_count
-                # Pipeline the same ordered UPSERTs without a round trip per row.
+                # Each bounded batch is one UPSERT statement. Import planning
+                # has already retained the last row for each source identity.
                 source_upsert_sql = (
                         """
                         insert into source_transactions(
@@ -2623,11 +2625,7 @@ class PostgresBusinessRepository:
                             is_deleted,
                             deleted_at
                         )
-                        values (
-                            %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
-                            %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
-                            %s, %s, %s, %s, 0, null
-                        )
+                        values {values}
                         on conflict(source_key,record_key) do update set
                             flow_type=excluded.flow_type,
                             request_no=excluded.request_no,
@@ -2665,6 +2663,7 @@ class PostgresBusinessRepository:
                             deleted_at=null
                         """
                 )
+                source_value_template = "(" + ",".join(["%s"] * 34) + ",0,null)"
                 source_rows_batch = []
                 for import_row in changes.changed_rows:
                     record_key = str(import_row.get("record_key") or "").strip()
@@ -2717,10 +2716,10 @@ class PostgresBusinessRepository:
                     )
                     affected_record_keys.append(record_key)
                     if len(source_rows_batch) == 100:
-                        await cur.executemany(source_upsert_sql, source_rows_batch)
+                        await execute_values(cur, source_upsert_sql, source_rows_batch, template=source_value_template)
                         source_rows_batch.clear()
                 if source_rows_batch:
-                    await cur.executemany(source_upsert_sql, source_rows_batch)
+                    await execute_values(cur, source_upsert_sql, source_rows_batch, template=source_value_template)
                 await cur.execute(
                     """
                     insert into source_import_batches(

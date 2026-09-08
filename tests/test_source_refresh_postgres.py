@@ -437,13 +437,15 @@ def test_source_import_batches_vendor_writes_and_reaches_two_independent_fact_re
     async def counted_execute(self, sql, params=None, **kwargs):
         key = kind(sql)
         if key:
-            writes[key].append(1)
+            width = {"source_rows": 34, "vendor_resolution": 17, "supplier_rollups": 15}[key]
+            assert len(params) % width == 0 and str(sql).count("%s") == len(params)
+            writes[key].append(len(params) // width)
         return await execute(self, sql, params, **kwargs)
 
     async def counted_many(self, sql, params, **kwargs):
         key = kind(sql)
         if key:
-            writes[key].append(len(params))
+            pytest.fail("Source and vendor/supplier batches must each execute one multi-row statement")
         return await executemany(self, sql, params, **kwargs)
 
     async def counted_checkpoint(job, *, stage, current, total):
@@ -527,24 +529,23 @@ def test_source_import_batch_write_preserves_identity_replay_and_later_batch_rol
     from psycopg import AsyncCursor
     from psycopg.errors import NotNullViolation
 
-    execute_many = AsyncCursor.executemany
+    execute = AsyncCursor.execute
     batches, fail_second = [], False
 
-    async def observed_many(self, sql, params, **kwargs):
+    async def observed_execute(self, sql, params=None, **kwargs):
         nonlocal fail_second
         if "insert into source_transactions(" not in " ".join(str(sql).lower().split()):
-            return await execute_many(self, sql, params, **kwargs)
-        batch = list(params)
-        batches.append(len(batch))
+            return await execute(self, sql, params, **kwargs)
+        bound = list(params)
+        assert len(bound) % 34 == 0 and str(sql).count("%s") == len(bound)
+        batches.append(len(bound) // 34)
         if fail_second and len(batches) == 2:
             # Storage fails only after the real first 100 UPSERTs succeeded in
             # this transaction. Valid user input is unchanged by the test.
-            broken = list(batch[0])
-            broken[1] = None  # The stored source identity is NOT NULL.
-            batch[0] = tuple(broken)
-        return await execute_many(self, sql, batch, **kwargs)
+            bound[1] = None  # The stored source identity is NOT NULL.
+        return await execute(self, sql, tuple(bound), **kwargs)
 
-    monkeypatch.setattr(AsyncCursor, "executemany", observed_many)
+    monkeypatch.setattr(AsyncCursor, "execute", observed_execute)
 
     async def scenario():
         nonlocal fail_second

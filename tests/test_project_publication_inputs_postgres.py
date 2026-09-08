@@ -84,7 +84,18 @@ def test_batched_input_closure_matches_original_reader_and_retains_absence(postg
     _run_async(scenario())
 
 
-def test_retained_rr_closures_seal_the_actual_post_write_vector(postgres_dsn):
+def test_retained_rr_closures_seal_the_actual_post_write_vector(postgres_dsn, monkeypatch):
+    from business_api.project_analysis_outputs import _serialized_preparation_bytes
+
+    validations = []
+    original_validate = inputs.validate_projection_scope
+
+    async def observed_validate(*args, **kwargs):
+        validations.append(1)
+        return await original_validate(*args, **kwargs)
+
+    monkeypatch.setattr(inputs, "validate_projection_scope", observed_validate)
+
     async def scenario():
         async with await AsyncConnection.connect(postgres_dsn, row_factory=dict_row) as connection:
             async with connection.cursor() as cur:
@@ -94,14 +105,37 @@ def test_retained_rr_closures_seal_the_actual_post_write_vector(postgres_dsn):
                 await cur.execute("set transaction isolation level repeatable read read only")
                 job = {"job_type": "recalculate_project_rollups", "project_ids": ["A"], "request_scope": {}}
                 snapshot = await inputs.capture_project_publication_snapshot(cur, job, write=True)
+                retained_inputs = snapshot.retained_inputs()
+                assert retained_inputs["scope"]["_keys"] == snapshot.scope.keys
+                for project, scope in snapshot.project_scopes.items():
+                    assert retained_inputs["project_scopes"][project]["_keys"] == scope.keys
+                    assert retained_inputs["project_scopes"][project]["_write_keys"] == scope.write_keys
+                without_cache = {**retained_inputs,
+                    "scope": {key: value for key, value in retained_inputs["scope"].items() if not key.startswith("_")},
+                    "project_scopes": {project: {key: value for key, value in scope.items() if not key.startswith("_")}
+                        for project, scope in retained_inputs["project_scopes"].items()}}
+                assert _serialized_preparation_bytes(retained_inputs) > _serialized_preparation_bytes(without_cache)
                 before = dict(snapshot.versions)
                 await connection.rollback()
                 guard = await inputs.lock_project_publication_snapshot(cur, job, snapshot)
                 projects = tuple(snapshot.project_scopes)
+                validations.clear()
                 retained = await inputs.capture_project_input_proofs(cur, org_id="local", project_ids=projects,
                                                                    guard=guard, snapshot=snapshot)
+                assert len(validations) == 1
+                validations.clear()
                 fresh = await inputs.capture_project_input_proofs(cur, org_id="local", project_ids=projects, guard=guard)
+                assert len(validations) == 2, "fresh membership/version reads retain both full-vector boundaries"
                 assert retained == fresh
+
+                def unexpected_base_hash(_proof):
+                    raise AssertionError("publication metadata will change this base proof immediately")
+
+                with monkeypatch.context() as patch:
+                    patch.setattr(inputs, "canonical_content_hash", unexpected_base_hash)
+                    unhashed = await inputs.capture_project_input_proofs(cur, org_id="local", project_ids=projects,
+                        guard=guard, snapshot=snapshot, include_hash=False)
+                assert unhashed == {project: {"proof": result["proof"]} for project, result in retained.items()}
                 actual = dict(guard.versions)
                 for project, result in retained.items():
                     expected_keys = ("global", *snapshot.project_scopes[project].keys)

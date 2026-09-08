@@ -395,11 +395,17 @@ class _ReplayCursor(DependencyCursor):
         return self._dependency_rows or []
 
 
+def _inserted_values(cursor, table, width):
+    for sql, params in cursor.calls:
+        if f"insert into {table}" in sql:
+            assert len(params) % width == 0
+            assert sql.count("%s") == len(params)
+            yield from (params[offset:offset + width] for offset in range(0, len(params), width))
+
+
 def _persisted_vendor_rows(cursor: _VendorCursor) -> list[dict[str, Any]]:
     rows = []
-    for sql, params in cursor.calls:
-        if "insert into business_vendor_resolution_rows" not in sql:
-            continue
+    for params in _inserted_values(cursor, "business_vendor_resolution_rows", 17):
         rows.append(
             {
                 "record_key": params[2],
@@ -420,9 +426,7 @@ def _persisted_vendor_rows(cursor: _VendorCursor) -> list[dict[str, Any]]:
 
 def _persisted_supplier_rows(cursor: _SupplierCursor) -> list[dict[str, Any]]:
     rows = []
-    for sql, params in cursor.calls:
-        if "insert into business_supplier_rollup_rows" not in sql:
-            continue
+    for params in _inserted_values(cursor, "business_supplier_rollup_rows", 15):
         rows.append(
             {
                 "project_id": params[1],
@@ -622,8 +626,7 @@ def test_vendor_resolution_preserves_user_override_and_recomputes_all_automatic_
     ]
     assert [
         params[13]
-        for sql, params in stale_cursor.calls
-        if "insert into business_vendor_resolution_rows" in sql
+        for params in _inserted_values(stale_cursor, "business_vendor_resolution_rows", 17)
     ] == [10, 11]
     assert any(
         sql.startswith("delete from business_vendor_resolution_rows resolution")

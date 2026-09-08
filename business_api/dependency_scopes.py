@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import hashlib
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 _GLOBAL_MUTATIONS = frozenset({
     "cost_code_dict", "project_mapping", "project_master", "vendor_master",
@@ -44,20 +44,32 @@ class DependencyScope:
     ramp: bool = False
     candidate_write: bool = False
     comparison_write: bool = False
+    _keys: tuple[str, ...] = field(init=False, repr=False, compare=False, hash=False)
+    _write_keys: tuple[str, ...] = field(init=False, repr=False, compare=False, hash=False)
 
-    @property
-    def keys(self):
-        return tuple(sorted({*(f"project:{p}" for p in self.project_ids),
+    def __post_init__(self):
+        # Freeze caller-owned containers before caching their exact keys. Keep
+        # the original values and sorted/deduplicated key semantics unchanged.
+        object.__setattr__(self, "project_ids", tuple(self.project_ids))
+        object.__setattr__(self, "source_records", tuple(tuple(record) for record in self.source_records))
+        object.__setattr__(self, "flow_numbers", tuple(self.flow_numbers))
+        keys = tuple(sorted({*(f"project:{p}" for p in self.project_ids),
                              *(f"comparison:{p}" for p in self.project_ids),
                              *(f"record:{s}:{r}" for s, r in self.source_records),
                              *(f"flow:{n}" for n in self.flow_numbers),
                              *(("ramp",) if self.ramp else ())}))
+        object.__setattr__(self, "_keys", keys)
+        object.__setattr__(self, "_write_keys", keys if self.candidate_write else tuple(sorted({
+            *(f"project:{p}" for p in self.project_ids),
+            *(f"comparison:{p}" for p in self.project_ids if self.comparison_write)})))
+
+    @property
+    def keys(self):
+        return self._keys
 
     @property
     def write_keys(self):
-        return self.keys if self.candidate_write else tuple(sorted({
-            *(f"project:{p}" for p in self.project_ids),
-            *(f"comparison:{p}" for p in self.project_ids if self.comparison_write)}))
+        return self._write_keys
 
 
 @dataclass(frozen=True)
@@ -98,15 +110,19 @@ async def acquire_scope(cur, scope, *, write=True, expected_versions=None):
         raise _rejected(409, "dependency_scope_expanded", "Input scope changed; retry the complete operation")
     gate = "pg_advisory_xact_lock" if scope.global_write else "pg_advisory_xact_lock_shared"
     await cur.execute(f"select {gate}(hashtextextended(%s,0))", (f"costflow-dependency:{scope.org_id}:gate",))
-    write_keys = scope.write_keys if write else ()
-    physical_keys = sorted({_physical_lock(key) for key in scope.keys})
-    physical_writes = sorted({_physical_lock(key) for key in write_keys})
-    await cur.execute("""select case when key=any(%s::text[])
-        then pg_advisory_xact_lock(hashtextextended(%s || key,0))
-        else pg_advisory_xact_lock_shared(hashtextextended(%s || key,0)) end
-        from (select unnest(%s::text[]) key order by key offset 0) ordered""",
-        (physical_writes, f"costflow-dependency:{scope.org_id}:", f"costflow-dependency:{scope.org_id}:", physical_keys))
-    await cur.fetchall()
+    write_keys = scope.write_keys if write and not scope.global_write else ()
+    if not scope.global_write:
+        # Every participant takes the organization gate first. Its exclusive
+        # form already fences these physical locks; retain all logical keys
+        # below for the complete expected and post-write version vectors.
+        physical_keys = sorted({_physical_lock(key) for key in scope.keys})
+        physical_writes = sorted({_physical_lock(key) for key in write_keys})
+        await cur.execute("""select case when key=any(%s::text[])
+            then pg_advisory_xact_lock(hashtextextended(%s || key,0))
+            else pg_advisory_xact_lock_shared(hashtextextended(%s || key,0)) end
+            from (select unnest(%s::text[]) key order by key offset 0) ordered""",
+            (physical_writes, f"costflow-dependency:{scope.org_id}:", f"costflow-dependency:{scope.org_id}:", physical_keys))
+        await cur.fetchall()
     if expected_versions is not None and await _versions(cur, scope) != expected_versions:
         raise _rejected(409, "ledger_preview_stale", "Accounting inputs changed; review again")
     if write:

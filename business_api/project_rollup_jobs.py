@@ -326,6 +326,8 @@ async def _prepare_project_note_refresh(cur: Any, project_ids: tuple[str, ...]) 
 async def publish_prepared_project_rollup(cur: Any, job: dict[str, Any], prepared: PreparedProjectRollup,
                                           *, input_proofs_by_project=None, previous_values_by_project=None) -> ProjectRollupResult:
     """Merge the prepared scope into the latest complete snapshot atomically."""
+    from .postgres_bulk import execute_values
+
     await validate_projection_scope(cur, job["_dependency_guard"])
     if prepared.replay is not None:
         return prepared.replay
@@ -496,7 +498,8 @@ async def publish_prepared_project_rollup(cur: Any, job: dict[str, Any], prepare
     proof_values = ",%s::jsonb,%s" if input_proofs_by_project is not None else ""
     insert_sql = f"""insert into business_project_rollup_snapshot_rows(
         output_revision,org_id,project_id,values,created_at{proof_columns}
-      ) values(%s,%s,%s,%s::jsonb,now(){proof_values})"""
+      ) values{{values}}"""
+    row_template = f"(%s,%s,%s,%s::jsonb,now(){proof_values})"
     pending_rows = []
     for project_id, values in prepared.values_by_project.items():
         if prepared.financial_changed:
@@ -513,14 +516,14 @@ async def publish_prepared_project_rollup(cur: Any, job: dict[str, Any], prepare
                           (json.dumps(sealed["proof"], ensure_ascii=False, sort_keys=True,
                                       separators=(",", ":")), sealed["hash"]) if sealed else ())
         if input_proofs_by_project is None:
-            await cur.execute(insert_sql, parameters)
+            await cur.execute(insert_sql.replace("{values}", row_template), parameters)
         else:
             pending_rows.append(parameters)
             if len(pending_rows) == 100:
-                await cur.executemany(insert_sql, pending_rows)
+                await execute_values(cur, insert_sql, pending_rows, template=row_template)
                 pending_rows.clear()
     if pending_rows:
-        await cur.executemany(insert_sql, pending_rows)
+        await execute_values(cur, insert_sql, pending_rows, template=row_template)
 
     await cur.execute(
         """
