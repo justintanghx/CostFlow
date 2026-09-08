@@ -446,6 +446,9 @@ async def _monitor_compute_job_cancellation(
         next_observation += 0.05
         remaining = next_observation - loop.time()
         if remaining <= 0:
+            # One fresh observation is enough after a delayed query or CPU
+            # stall; missed heartbeat ticks carry no additional cancellation.
+            next_observation = loop.time()
             continue
         try:
             await asyncio.wait_for(stop_requested.wait(), timeout=remaining)

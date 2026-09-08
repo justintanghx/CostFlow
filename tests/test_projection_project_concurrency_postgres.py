@@ -21,6 +21,133 @@ from business_api.project_rollup_jobs import (
 from tests.test_business_api_postgres_roundtrip import _run_async, postgres_dsn  # noqa: F401
 
 
+async def _seed_global_flow_copy(cur):
+    from business_api.models import MutationDryRunRequest
+    from business_api.postgres_mutations import _materialize_automatic_projection_tree
+    from tests.test_leaf_flow_projection_jobs import _cost_code_rows, _project_rows, _source_row
+
+    for project in _project_rows():
+        await cur.execute("insert into cloud_project_master(org_id,project_id,project_number,project_name) "
+                          "values('local',%s,%s,%s)",
+                          (project["project_id"], project["project_number"], project["project_name"]))
+    for code in _cost_code_rows():
+        await cur.execute("insert into cloud_cost_code_dict(org_id,code,description,level) values('local',%s,%s,%s)",
+                          (code["code"], code["description"], code["level"]))
+    for suffix in ("manual", "automatic"):
+        source = {**_source_row(), "record_key": f"flow-copy:{suffix}"}
+        await cur.execute("insert into source_transactions(source_key,record_key,source_batch_id,amount,flow_split_amount,"
+            "sw_project_addr,sw_cost_code,desc_project,desc_details) values(%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+            tuple(source[key] for key in ("source_key", "record_key", "source_batch_id", "amount",
+                "flow_split_amount", "sw_project_addr", "sw_cost_code", "desc_project", "desc_details")))
+    result = await flow_projection_jobs.rebuild_flow_projection(cur, {
+        "job_id": "seed-copy", "job_type": "rebuild_split_rows", "source_key": "speed_lark"})
+    assert result.leaf_rows == 6
+    await cur.execute("select row_id from business_flow_projection_leaf_rows "
+                      "where record_key='flow-copy:manual' and is_leaf order by sort_order limit 1")
+    row_id = (await cur.fetchone())["row_id"]
+    await _materialize_automatic_projection_tree(cur, MutationDryRunRequest(operation="update", entity_type="split_row",
+        entity_id=row_id, expected_revision=result.output_revision, field_key="split_amount", client_mutation_id="copy-fixture"),
+        row_id=row_id)
+    await cur.execute("update split_rows set is_user_modified=1,split_amount=73 where row_id=%s", (row_id,))
+    return result, row_id
+
+
+@pytest.mark.parametrize("outcome", ["commit", "cancel", "error"])
+def test_global_flow_copy_revision_is_atomic_without_rewriting_the_leaf_set(postgres_dsn, monkeypatch, outcome):  # noqa: F811
+    from psycopg import AsyncCursor
+    from psycopg.errors import LockNotAvailable
+
+    from business_api.job_control import ComputeJobCancelled
+    from business_api.postgres_repository import PostgresBusinessRepository
+
+    async def scenario():
+        repository = PostgresBusinessRepository(postgres_dsn)
+        copy_calls = []
+        statements = []
+        original_copy = AsyncCursor.copy
+        original_execute = AsyncCursor.execute
+        original_rebuild = flow_projection_jobs.rebuild_flow_leaf_projection
+        job_id = f"global-copy-{outcome}"
+
+        async def state():
+            async with await AsyncConnection.connect(postgres_dsn, row_factory=dict_row) as observer:
+                result = {}
+                for table in ("business_flow_projection_leaf_rows", "business_flow_projection_outputs",
+                              "business_dependency_revisions", "source_transactions", "split_rows"):
+                    result[table] = await (await observer.execute(
+                        f"select to_jsonb(value) as row from {table} value order by to_jsonb(value)::text")).fetchall()
+                result["counter"] = await (await observer.execute(
+                    "select revision from business_projection_revisions where projection_key='flow'")).fetchall()
+                return result
+
+        def copy(self, statement, *args, **kwargs):
+            copy_calls.append(str(statement))
+            return original_copy(self, statement, *args, **kwargs)
+
+        async def execute(self, statement, params=None, **kwargs):
+            statements.append(" ".join(str(statement).lower().split()))
+            return await original_execute(self, statement, params, **kwargs)
+
+        async def rebuilt(cur, *, source_key, output_revision, job):
+            assert output_revision == initial.output_revision + 1
+            assert job["_dependency_guard"].scope.global_write is True
+            count = await original_rebuild(cur, source_key=source_key, output_revision=output_revision, job=job)
+            assert count == 6
+            await cur.execute("select row_id,output_revision,split_amount,is_user_modified "
+                              "from business_flow_projection_leaf_rows")
+            rows = await cur.fetchall()
+            assert len(rows) == 6 and {row["output_revision"] for row in rows} == {output_revision}
+            manual = next(row for row in rows if row["row_id"] == manual_id)
+            assert manual["split_amount"] == 73 and manual["is_user_modified"] is True
+            # The reservation and COPY are uncommitted: another real connection
+            # still sees the old complete authority and counter.
+            assert await state() == before
+            with pytest.raises(LockNotAvailable):
+                async with await AsyncConnection.connect(postgres_dsn) as contender:
+                    await contender.execute("select revision from business_projection_revisions "
+                                            "where projection_key='flow' for update nowait")
+            if outcome == "cancel":
+                async with await AsyncConnection.connect(postgres_dsn) as observer:
+                    await observer.execute("update business_compute_jobs set cancel_requested_at=clock_timestamp() "
+                                           "where job_id=%s", (job_id,))
+                raise ComputeJobCancelled("cancel after real global COPY")
+            if outcome == "error":
+                raise RuntimeError("failure after real global COPY")
+            return count
+
+        try:
+            async with await AsyncConnection.connect(postgres_dsn, row_factory=dict_row) as setup:
+                async with setup.cursor() as cur:
+                    initial, manual_id = await _seed_global_flow_copy(cur)
+                await _queue_job(setup, job_id, [], job_type="rebuild_split_rows")
+            before = await state()
+            monkeypatch.setattr(AsyncCursor, "copy", copy)
+            monkeypatch.setattr(AsyncCursor, "execute", execute)
+            monkeypatch.setattr(flow_projection_jobs, "rebuild_flow_leaf_projection", rebuilt)
+            completed = await repository.run_queued_compute_jobs(max_jobs=1, target_job_ids=(job_id,))
+            assert completed.attempted == 1
+            expected = {"commit": "succeeded", "cancel": "cancelled", "error": "failed"}[outcome]
+            assert completed.items[0].status == expected, completed.items[0].detail
+            assert len(copy_calls) == 1 and "business_flow_projection_leaf_rows" in copy_calls[0]
+            assert not any("update business_flow_projection_leaf_rows" in sql for sql in statements)
+            after = await state()
+            if outcome == "commit":
+                assert after["counter"] == [{"revision": initial.output_revision + 1}]
+                assert len(after["business_flow_projection_outputs"]) == 2
+                assert {item["row"]["output_revision"] for item in after["business_flow_projection_leaf_rows"]} == {
+                    initial.output_revision + 1}
+                assert after["source_transactions"] == before["source_transactions"]
+                assert after["split_rows"] == before["split_rows"]
+            else:
+                assert after == before
+                if outcome == "error":
+                    assert "failure after real global COPY" in completed.items[0].detail
+        finally:
+            await repository._pool.close()
+
+    _run_async(scenario())
+
+
 def test_different_projects_compute_before_global_flow_publication(postgres_dsn, monkeypatch):  # noqa: F811
     """The second project's expensive recognition must not wait on the first."""
 
@@ -29,6 +156,7 @@ def test_different_projects_compute_before_global_flow_publication(postgres_dsn,
         release = asyncio.Event()
 
         async def recognition_boundary(cur, *, source_key, output_revision, job):
+            assert output_revision == 0
             entered[job["project_ids"][0]].set()
             await release.wait()
             return 0

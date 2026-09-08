@@ -12,8 +12,13 @@ SELECT taking 254.652 seconds while its job held the organization gate. A
 controlled diagnosis traced this to a source/leaf join that repeatedly scans
 the leaf set when source statistics are absent. A lookup using the existing
 unique record identity completed in about 0.3 seconds in all three tested
-statistics states with identical results; complete-import validation is pending.
-Further query and lock optimization,
+statistics states with identical results. The subsequent normal import at
+`5a5689ca`, without diagnostic planner or statistics settings, reduced that
+SELECT to 0.382 seconds and initial financial readiness from 316.645 to 66.024
+seconds. Updating 1,000 source records reached financial readiness in 33.429
+seconds. Complete financial hashes, manual edits and two readers agree with
+the earlier implementation; all 438 projects still calculate. Initial readiness
+still exceeds the 60-second criterion. Further query and lock optimization,
 the final product gate and production rollout are incomplete. Broader catalog
 separation and browser assembly below remain design proposals. Measured repairs
 are recorded in [CLOUD_PERFORMANCE_232.md](CLOUD_PERFORMANCE_232.md).

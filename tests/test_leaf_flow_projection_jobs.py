@@ -2289,6 +2289,7 @@ def test_parallel_manual_worker_merges_persisted_rows_before_compact_copy(
     copied = b"".join(batch.chunks).decode("utf-8").splitlines()
     assert batch.row_count == len(copied)
     assert persisted.row_id in {line.split("\t")[4] for line in copied}
+    assert {line.split("\t")[-1] for line in copied} == {"9"}
     manual_line = next(line for line in copied if line.split("\t")[4] == persisted.row_id)
     assert manual_line.split("\t")[11] == "manual-project"
     assert manual_line.split("\t")[15] == "user"

@@ -4,6 +4,14 @@ Status: implementation and verification in progress. The production image has
 not been changed by this investigation. Measurements below distinguish the
 running production system from isolated local reproductions.
 
+Latest complete source-import checkpoint: `5a5689ca` reached financial readiness
+in **66.024 seconds** and two complete 108-project summaries in **68.088 seconds**.
+The earlier same-path result was 316.645 seconds. The minute-scale supplier query
+now takes 0.382 seconds in the normal import path. All 438 projects still
+calculate; calculation eligibility has not been added. Initial readiness still
+fails the 60-second criterion, and final-publication edit latency, the retained
+product gate and production rollout remain unresolved.
+
 ## User path and acceptance
 
 The affected path is a source refresh, business edit, or import, followed by
@@ -751,6 +759,72 @@ validation calls, including encoding, from 1.088 to 0.835 seconds (sparse) and
 with two independent boolean checks was slower. All key/change/zero/missing,
 large-integer and malformed-guard cases agreed. These warm temporary-table
 results do not establish a final-lock improvement; acquisition remains unchanged.
+
+## Normal source-import verification after the cold-query repair
+
+The exclusive `5a5689ca` run used the normal `SourceImportRequest` pipeline on
+Python 3.13.15 / PostgreSQL 15.8 / JIT off: 438 projects, 30,000 source records,
+40,000 eligible leaves (50,000 physical projection rows), 1,778 suppliers,
+833 contracts and 278 cost codes. It used no diagnostic EXPLAIN, ANALYZE or
+table statistics controls. The source and loaded-module hashes are bound in
+`5a5689ca-observed-real-source-438-30000-40000.binding.json`; the observations,
+upstream profile and terminal receipt share that prefix in the task's external
+evidence directory. This fixture has 1,314 financial facts and is distinct from
+the separate 20,254-budget-entry publication/concurrent-edit fixture.
+
+| Real user-service path | Initial 30,000-row import | Update of 1,000 records |
+| --- | ---: | ---: |
+| Source acknowledgment | 13.846 s | 6.210 s |
+| Entry to financial readiness | 66.024 s | 33.429 s |
+| Entry to two complete 108-project summaries | 68.088 s | 35.753 s |
+| Requested-project packet persistence | 2.052 s | 1.908 s |
+| Complete audited terminal | 73.908 s | 41.560 s |
+
+The supplier-recognition job fell from 265.156 to 9.167 seconds. Its payee
+SELECT fell from 254.652 to 0.382 seconds; the whole supplement helper took
+0.411 seconds. Source acknowledgment regressed from the prior run's 11.087
+seconds to 13.846 seconds, and update readiness from 30.435 to 33.429 seconds;
+the query repair does not justify hiding that variation. Initial and updated
+complete financial and summary hashes match the earlier run. A real manual
+cost-code edit, original source fields, optimistic revisions, history and two
+independent readers remain correct. The updated amount is 31,000, exactly 1,000
+above the initial total; the project and source/leaf counts remain unchanged.
+
+The upstream profile identifies further measured work. Initial source writes
+use 300 real multi-row INSERTs for 30,000 rows, taking 7.626 seconds. Two audit
+writes take 2.128 seconds in total; full source SELECT/fetch takes 1.077 seconds,
+and content hashing takes 0.934 seconds. Fingerprinting already uses UNNEST:
+its 300 data INSERTs take 0.707 seconds within a 5.289-second job. Split
+projection already uses COPY, but its final update of every newly written
+row's output revision takes 4.244 seconds within a 13.401-second job. The
+observer does not separately time COPY itself. Nested intervals are not
+additive, and asynchronous CPU intervals can include other running tasks.
+
+These measurements prioritize source persistence and the redundant leaf
+revision update. The 66.024-second initial result still fails the 60-second
+criterion; a separate final-financial-publication edit remains measured at
+3.695 seconds. None of these local results establish production, WAN or GUI
+latency, and the production service remains unchanged.
+
+The next FLOW change reserves its existing transactional revision before COPY
+only when a validated local global guard already excludes other publishers.
+COPY then writes the final revision directly. Project-scoped work still prepares
+with revision zero and acquires the shared publication counter at the end, so
+unrelated projects can prepare concurrently. Empty scopes, the final complete
+input validation and atomic output publication remain unchanged. Eight real
+PostgreSQL checks pass, including real COPY commit, cancellation and error
+rollback, independent readers seeing the old complete generation before commit,
+and scoped/global lock ordering. Another 32 focused pure checks pass. Its
+whole-import performance effect has not yet been measured.
+
+The cancellation monitor also stops replaying every missed 50-ms observation
+after a delayed query or event-loop stall. Its normal polling interval, durable
+lease SQL and failure propagation are unchanged. A delayed-observation
+regression fails on the old scheduling with five immediate observations and
+passes with at most two; all nine existing monitor/progress tests pass,
+including the real-asyncio cancellation timing budget. That budget test uses
+fake database controls and is not a PostgreSQL latency measurement. No overall
+performance improvement is attributed to this scheduling change yet.
 
 ## Project calculation eligibility under discussion
 

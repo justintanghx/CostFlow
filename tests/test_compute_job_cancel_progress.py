@@ -9,6 +9,7 @@ import pytest
 
 from business_api.compute_projection_jobs import (
     ComputeJobCancelled,
+    _monitor_compute_job_cancellation,
     _stop_cancellation_monitor,
     complete_compute_job,
     run_compute_projection_jobs,
@@ -351,3 +352,26 @@ def test_cancellation_monitor_failure_wins_over_normal_handler_result() -> None:
 
 def test_cancelled_exception_is_not_a_retryable_failure() -> None:
     assert not issubclass(ComputeJobCancelled, RuntimeError)
+
+
+def test_cancel_monitor_does_not_replay_missed_observations() -> None:
+    async def scenario():
+        observed, stop_requested = asyncio.Event(), asyncio.Event()
+        calls = []
+
+        class DelayedControl:
+            async def observe_cancellation(self, job):
+                calls.append(job["job_id"])
+                if len(calls) == 1:
+                    await asyncio.sleep(0.2)
+                    # A completed or cancelled handler must get its scheduled
+                    # stop callback before the monitor replays expired ticks.
+                    asyncio.get_running_loop().call_soon(stop_requested.set)
+                return False
+
+        await _monitor_compute_job_cancellation(
+            DelayedControl(), {"job_id": "delayed-observation"}, observed, stop_requested)
+        assert stop_requested.is_set() and not observed.is_set()
+        assert 1 <= len(calls) <= 2
+
+    asyncio.run(scenario())

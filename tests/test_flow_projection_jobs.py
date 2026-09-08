@@ -163,6 +163,67 @@ def test_explicit_empty_record_scope_is_a_noop_not_a_full_rebuild() -> None:
     assert "insert into business_flow_projection_outputs" not in sql
 
 
+@pytest.mark.parametrize("scope_kind", ["global-local", "global-other", "scoped", "untyped"])
+def test_only_a_validated_local_global_guard_reserves_before_recognition(monkeypatch, scope_kind):
+    from business_api import flow_projection_jobs
+    from business_api.dependency_scopes import DependencyScope, ScopeGuard
+
+    scope = DependencyScope(org_id="other" if scope_kind == "global-other" else "local",
+                            global_write=scope_kind.startswith("global"))
+    guard = ScopeGuard(scope, (("global", 0),), 1, 0) if scope_kind != "untyped" else object()
+    validated = []
+    projected = []
+
+    async def lock(cur, job):
+        job["_dependency_guard"] = guard
+        return guard
+
+    async def validate(cur, actual):
+        assert actual is guard
+        validated.append(len(cur.calls))
+
+    async def project(cur, *, source_key, output_revision, job):
+        counter_locked = any("projection_key='flow' for update" in sql for sql, _ in cur.calls)
+        projected.append((output_revision, counter_locked, len(validated)))
+        return 0
+
+    monkeypatch.setattr(flow_projection_jobs, "lock_projection_scope", lock)
+    monkeypatch.setattr(flow_projection_jobs, "validate_projection_scope", validate)
+    monkeypatch.setattr(flow_projection_jobs, "rebuild_flow_leaf_projection", project)
+    cursor = _Cursor([{"revision": 4}, {"detail_rows": 0, "rollup_rows": 0}])
+    result = asyncio.run(rebuild_flow_projection(cursor, _job()))
+    assert result.output_revision == 5
+    if scope_kind == "global-local":
+        assert projected == [(5, True, 1)]
+        assert not any("update business_flow_projection_leaf_rows" in sql for sql, _ in cursor.calls)
+    else:
+        assert projected == [(0, False, 0)]
+        assert any("update business_flow_projection_leaf_rows" in sql for sql, _ in cursor.calls)
+
+
+def test_global_flow_guard_failure_precedes_counter_reservation(monkeypatch):
+    from business_api import flow_projection_jobs
+    from business_api.dependency_scopes import DependencyScope, ScopeGuard
+
+    guard = ScopeGuard(DependencyScope(global_write=True), (("global", 0),), 1, 0)
+
+    async def lock(cur, job):
+        job["_dependency_guard"] = guard
+        return guard
+
+    async def validate(cur, actual):
+        assert actual is guard
+        raise RuntimeError("invalid global guard")
+
+    monkeypatch.setattr(flow_projection_jobs, "lock_projection_scope", lock)
+    monkeypatch.setattr(flow_projection_jobs, "validate_projection_scope", validate)
+    cursor = _Cursor()
+    with pytest.raises(RuntimeError, match="invalid global guard"):
+        asyncio.run(rebuild_flow_projection(cursor, _job()))
+    assert not any("business_projection_revisions" in sql or "business_flow_projection_leaf_rows" in sql
+                   for sql, _ in cursor.calls)
+
+
 def test_success_requires_persisted_output_revision() -> None:
     cursor = _Cursor([None])
 
