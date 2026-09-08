@@ -471,6 +471,27 @@ async def _runtime_cost_code_candidate_source(
         return unavailable_source_payload(COST_CODE_SOURCE)
     return _candidate_rows_payload(COST_CODE_SOURCE, merged)
 
+async def _runtime_contract_candidate_payload(provider, *, project_ids):
+    """Read a complete contract directory before deriving project-scoped choices."""
+    if project_ids == ():
+        return {"source_complete": True, "projection_revision": "0"}
+    pages, cursor, seen = [], "", {""}
+    for _ in range(10_000):
+        page = await run_in_threadpool(
+            lambda cursor=cursor: provider.contract_ledger(project_ids=project_ids or (), limit=1000, cursor=cursor)
+        )
+        if not isinstance(page, dict):
+            return {}
+        pages.append(page)
+        if not page.get("has_more"):
+            return merge_runtime_pages("contract_ledger", pages)
+        cursor = str(page.get("next_cursor") or "")
+        if not cursor or cursor in seen:
+            return {}
+        seen.add(cursor)
+    return {}
+
+
 async def _runtime_dropdown_candidate_source(
     provider: ReadModelProvider,
     source_key: str,
@@ -508,25 +529,8 @@ async def _runtime_dropdown_candidate_source(
         if source_key == CONTRACT_SOURCE:
             from .contract_candidates import contract_candidate_catalog
 
-            if project_ids == ():
-                return contract_candidate_catalog({"source_complete": True, "projection_revision": "0"})
-            pages = []
-            cursor = ""
-            seen = {cursor}
-            for _ in range(10_000):
-                page = await run_in_threadpool(
-                    lambda cursor=cursor: provider.contract_ledger(project_ids=project_ids or (), limit=1000, cursor=cursor)
-                )
-                if not isinstance(page, dict):
-                    return unavailable_source_payload(source_key)
-                pages.append(page)
-                if not page.get("has_more"):
-                    return contract_candidate_catalog(merge_runtime_pages("contract_ledger", pages), project_ids=project_ids)
-                cursor = str(page.get("next_cursor") or "")
-                if not cursor or cursor in seen:
-                    return unavailable_source_payload(source_key)
-                seen.add(cursor)
-            return unavailable_source_payload(source_key)
+            payload = await _runtime_contract_candidate_payload(provider, project_ids=project_ids)
+            return contract_candidate_catalog(payload, project_ids=project_ids)
     except Exception:
         # Candidate failure must not replace a valid read-only grid snapshot.
         # The fail-closed state is carried to the editor as visible feedback.

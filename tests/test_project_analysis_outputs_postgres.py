@@ -15,6 +15,46 @@ postgres_dsn = _postgres_dsn
 
 
 @pytest.mark.parametrize("postgres_dsn", ["production_occ"], indirect=True)
+def test_bulk_publication_reads_shared_directories_once(postgres_dsn, monkeypatch):
+    from business_api.postgres_read_models import PostgresReadModelProvider
+
+    calls = []
+    reader = PostgresReadModelProvider.contract_ledger
+
+    def counted(self, **kwargs):
+        calls.append(kwargs.get("project_ids"))
+        return reader(self, **kwargs)
+
+    monkeypatch.setattr(PostgresReadModelProvider, "contract_ledger", counted)
+
+    async def scenario():
+        repository = PostgresBusinessRepository(postgres_dsn)
+        try:
+            await _seed(repository)
+            async with repository._pool.connection() as conn:
+                await conn.execute("insert into cloud_project_master(org_id,project_id,project_name) "
+                                   "values('local','bulk-empty','Empty')")
+                await conn.execute("insert into cloud_contract_ledger(id,org_id,project_id,contract_name,contract_amount) "
+                                   "values('bulk-a','local','project-1','First',100),"
+                                   "('bulk-b','local','bulk-empty','Second',50)")
+                async with conn.cursor() as cur:
+                    await rebuild_project_analysis(cur, {"job_id": uuid.uuid4().hex,
+                                                         "project_ids": ["project-1", "bulk-empty"]})
+                    await cur.execute("select count(*) as count from business_project_analysis_heads "
+                                      "where project_id in ('project-1','bulk-empty')")
+                    assert (await cur.fetchone())["count"] == 2
+                    await cur.execute("select project_id,payload from business_project_runtime_snapshots")
+                    choices = {row["project_id"]: {entry["id"] for entry in row["payload"]["presentation_context"]
+                               ["candidate_sources"]["contract_ledger"]["entries"]} for row in await cur.fetchall()}
+                    assert choices == {"project-1": {"bulk-a"}, "bulk-empty": {"bulk-b"}}
+        finally:
+            await repository._pool.close()
+
+    _run_async(scenario())
+    assert len(calls) == 1, "one publication must not repeat its shared contract directory read per project"
+
+
+@pytest.mark.parametrize("postgres_dsn", ["production_occ"], indirect=True)
 def test_source_coverage_is_shared_only_within_one_publication(postgres_dsn, monkeypatch):
     from business_api.postgres_read_models import PostgresReadModelProvider
 

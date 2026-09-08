@@ -73,7 +73,46 @@ def _authority(scope, *, native, masters, candidates):
     return authority
 
 
-async def prepare_project_facts(cur, *, org_id, project_id, financial_values, source_coverage, financial_changed=True):
+async def prepare_publication_candidates(cur, *, org_id, project_ids):
+    """Read protected shared directories once for this publication transaction."""
+    from costflow.services.cloud_dropdown_candidates import CONTRACT_SOURCE, source_keys_for_view
+
+    from .postgres_read_models import PostgresReadModelProvider
+    from .project_analysis_outputs import _build_with_transaction_reader
+    from .runtime_snapshot_builder import (
+        _runtime_contract_candidate_payload,
+        _runtime_dropdown_candidate_source,
+    )
+
+    def build(fetchall):
+        provider = PostgresReadModelProvider("", org_id=org_id, query_runner=fetchall, query_runner_trust_jsonb=True)
+
+        async def load():
+            sources = {}
+            for key in source_keys_for_view("cost_code"):
+                if key != CONTRACT_SOURCE:
+                    sources[key] = await _runtime_dropdown_candidate_source(provider, key, project_ids=project_ids)
+            try:
+                contracts = await _runtime_contract_candidate_payload(provider, project_ids=project_ids)
+            except Exception:
+                contracts = {}  # Same visible unavailable contract picker as the single-project reader.
+            return {"sources": sources, "contracts": contracts}
+
+        return asyncio.run(load())
+
+    return await _build_with_transaction_reader(cur, build)
+
+
+def publication_project_candidates(inputs, project_id):
+    from costflow.services.cloud_dropdown_candidates import CONTRACT_SOURCE
+
+    from .contract_candidates import contract_candidate_catalog
+
+    return {**inputs["sources"], CONTRACT_SOURCE: contract_candidate_catalog(inputs["contracts"], project_ids=(project_id,))}
+
+
+async def prepare_project_facts(cur, *, org_id, project_id, financial_values, source_coverage, financial_changed=True,
+                                candidate_inputs=None):
     """Read one protected scope and prepare its bytes without a global counter lock."""
     from .analysis_projections import _load_cost_scope, _metadata
     from .postgres_read_models import PostgresReadModelProvider
@@ -100,7 +139,8 @@ async def prepare_project_facts(cur, *, org_id, project_id, financial_values, so
         provider = PostgresReadModelProvider("", org_id=org_id, query_runner=fetchall,
                                             query_runner_trust_jsonb=True,
                                             publication_source_coverage=source_coverage)
-        candidates = asyncio.run(_runtime_dropdown_candidate_sources(provider, view_key="cost_code", project_ids=(project_id,)))
+        candidates = (publication_project_candidates(candidate_inputs, project_id) if candidate_inputs is not None else
+                      asyncio.run(_runtime_dropdown_candidate_sources(provider, view_key="cost_code", project_ids=(project_id,))))
         native = {**metadata, "project_id": project_id, "project_ids": [project_id], "projection_revision": "1",
                   "source_projection_coverage": source_coverage, "source_complete": True, "complete": True}
         links = read_contract_links(fetchall, org_id=org_id, project_ids=(project_id,))
@@ -122,7 +162,7 @@ async def prepare_project_facts(cur, *, org_id, project_id, financial_values, so
     return await _build_with_transaction_reader(cur, build)
 
 
-async def prepare_project_candidates(cur, *, org_id, project_id):
+async def prepare_project_candidates(cur, *, org_id, project_id, candidate_inputs=None):
     """Refresh shared dropdowns without reading or recalculating project costs."""
     from costflow.services.project_facts import unpack_project_facts
 
@@ -147,7 +187,8 @@ async def prepare_project_candidates(cur, *, org_id, project_id):
         scope = unpack_project_facts(facts, expected_hash=previous["content_hash"], expected_org_id=org_id,
                                      expected_project_id=project_id)
         provider = PostgresReadModelProvider("", org_id=org_id, query_runner=fetchall, query_runner_trust_jsonb=True)
-        candidates = asyncio.run(_runtime_dropdown_candidate_sources(provider, view_key="cost_code", project_ids=(project_id,)))
+        candidates = (publication_project_candidates(candidate_inputs, project_id) if candidate_inputs is not None else
+                      asyncio.run(_runtime_dropdown_candidate_sources(provider, view_key="cost_code", project_ids=(project_id,))))
         native = facts["presentation_context"]["native"]
         scope["project_master_rows"] = list(fetchall(
             "select project_id,project_number,project_name,raw_json from cloud_project_master "

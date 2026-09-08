@@ -12,29 +12,41 @@ from .runtime_snapshot_transfer import PAYLOAD_GZIP_KEY, encode_published_payloa
 MAX_PROJECT_RUNTIME_ROWS = 100_000
 
 
+async def load_publication_terminal_jobs(cur):
+    """Capture failure coverage once; never share it across publication transactions."""
+    await cur.execute("select job.job_id,job.project_ids,coalesce(job.audit_id in ("
+                      "select mutation.audit_id from business_mutations mutation where mutation.entity_type "
+                      "in ('project_master','vendor_master','cost_code_dict')),false) as directory_change "
+                      "from business_compute_jobs job where job_type='recalculate_project_rollups' "
+                      "and status in ('dead','cancelled') order by job_id")
+    return [(str(row["job_id"]), frozenset(row["project_ids"]), bool(row["directory_change"]))
+            for row in await cur.fetchall()]
+
+
+def publication_terminal_coverage(terminal_jobs, project_id, included_terminal_jobs=None):
+    if included_terminal_jobs is not None:
+        # Only the foreign directory dependency was refreshed. Keep prior
+        # financial coverage; never acknowledge this project's failed costs.
+        failed_jobs = sorted(set(included_terminal_jobs) | {
+            job_id for job_id, projects, directory in terminal_jobs if projects and project_id not in projects and directory
+        })
+    else:
+        failed_jobs = [job_id for job_id, projects, directory in terminal_jobs
+                       if not projects or project_id in projects or directory]
+    if len(failed_jobs) > 10000:
+        raise ReadModelUnavailable("project publication has too many unresolved failed jobs")
+    return failed_jobs
+
+
 async def persist_project_facts(cur, *, org_id, project_id, revision, previous_revision,
-                                 facts, digest, metadata, encoded, included_terminal_jobs=None):
+                                 facts, digest, metadata, encoded, included_terminal_jobs=None, terminal_jobs=None):
     from psycopg.types.json import Jsonb
 
     if len(facts["leaves"]) > MAX_PROJECT_RUNTIME_ROWS:
         raise ReadModelUnavailable("project facts exceed their bounded leaf capacity")
-    await cur.execute("select job_id from business_compute_jobs job where job_type='recalculate_project_rollups' "
-                      "and status in ('dead','cancelled') and (project_ids='[]'::jsonb or project_ids ? %s "
-                      "or exists(select 1 from business_mutations mutation where mutation.audit_id=job.audit_id "
-                      "and mutation.entity_type in ('project_master','vendor_master','cost_code_dict'))) "
-                      "order by job_id limit 10001", (project_id,))
-    failed_jobs = [str(row["job_id"]) for row in await cur.fetchall()]
-    if included_terminal_jobs is not None:
-        # Only the foreign directory dependency was refreshed. Keep prior
-        # financial coverage; never acknowledge this project's failed costs.
-        await cur.execute("select job_id from business_compute_jobs job where job_type='recalculate_project_rollups' "
-                          "and status in ('dead','cancelled') and project_ids<>'[]'::jsonb and not (project_ids ? %s) "
-                          "and exists(select 1 from business_mutations mutation where mutation.audit_id=job.audit_id "
-                          "and mutation.entity_type in ('project_master','vendor_master','cost_code_dict')) "
-                          "order by job_id limit 10001", (project_id,))
-        failed_jobs = sorted(set(included_terminal_jobs) | {str(row["job_id"]) for row in await cur.fetchall()})
-    if len(failed_jobs) > 10000:
-        raise ReadModelUnavailable("project publication has too many unresolved failed jobs")
+    if terminal_jobs is None:
+        terminal_jobs = await load_publication_terminal_jobs(cur)
+    failed_jobs = publication_terminal_coverage(terminal_jobs, project_id, included_terminal_jobs)
     await cur.execute("insert into business_project_terminal_coverage(org_id,content_hash,job_ids) "
                       "values(%s,encode(sha256(convert_to(%s::jsonb::text,'UTF8')),'hex'),%s) "
                       "on conflict(org_id,content_hash) do nothing",

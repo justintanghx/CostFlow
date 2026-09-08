@@ -4,11 +4,28 @@ import psycopg
 from psycopg.rows import dict_row
 
 from business_api.project_analysis_outputs import SCHEMA_VERSION
-from business_api.project_runtime_outputs import _published_rows, read_project_generations
+from business_api.project_runtime_outputs import (
+    _published_rows,
+    publication_terminal_coverage,
+    read_project_generations,
+)
 from costflow.services.runtime_presentation import PRESENTATION_CONTRACT_VERSION
 from tests.test_business_api_postgres_roundtrip import postgres_dsn as _postgres_dsn
 
 postgres_dsn = _postgres_dsn
+
+
+def test_publication_coverage_distinguishes_cost_rebuild_from_foreign_directory_copy():
+    jobs = [
+        ("global", frozenset(), False),
+        ("own-cost", frozenset({"A"}), False),
+        ("other-cost", frozenset({"B"}), False),
+        ("own-directory", frozenset({"A"}), True),
+        ("other-directory", frozenset({"B"}), True),
+    ]
+    assert publication_terminal_coverage(jobs, "A") == ["global", "own-cost", "own-directory", "other-directory"]
+    assert publication_terminal_coverage(jobs, "A", ["prior"]) == ["other-directory", "prior"]
+    assert publication_terminal_coverage(jobs, "B", []) == ["own-directory"]
 
 
 def test_org_guard_shares_terminal_coverage_and_preserves_pending_scope(postgres_dsn):

@@ -113,8 +113,10 @@ async def rebuild_project_analysis(cur, job):
         compact_prepared_facts,
         prepare_project_candidates,
         prepare_project_facts,
+        prepare_publication_candidates,
     )
     from .project_rollup_jobs import prepare_project_rollup, publish_prepared_project_rollup
+    from .project_runtime_outputs import load_publication_terminal_jobs
 
     guard = await lock_projection_scope(cur, job)
     prepared_rollup = await prepare_project_rollup(cur, job)
@@ -125,6 +127,18 @@ async def rebuild_project_analysis(cur, job):
     candidate_inputs_hash = await candidate_directory_hash(cur)
     ledger_projects = await refresh_ledger_comparisons(cur, job)
     active = sorted(set(prepared_rollup.values_by_project) | ledger_projects)
+    candidate_projects = []
+    if guard.scope.global_write:
+        await cur.execute("select head.project_id from business_project_analysis_heads head "
+                          "join cloud_project_master project on project.org_id=head.org_id and project.project_id=head.project_id "
+                          "where head.org_id='local' and coalesce(project.is_deleted,0)=0 "
+                          "and head.manifest->>'candidate_inputs_hash' is distinct from %s order by head.project_id",
+                          (candidate_inputs_hash,))
+        candidate_projects = [str(row["project_id"]) for row in await cur.fetchall()
+                              if str(row["project_id"]) not in active]
+    candidate_scopes = tuple(sorted(set(active) | set(candidate_projects)))
+    candidate_inputs = (await prepare_publication_candidates(cur, org_id="local", project_ids=candidate_scopes)
+                        if len(candidate_scopes) > 1 else None)
     prepared = {}
     prepared_bytes = 0
 
@@ -151,25 +165,21 @@ async def rebuild_project_analysis(cur, job):
             financial_values = previous["values"]
         await retain(project_id, await prepare_project_facts(cur, org_id="local", project_id=project_id,
                                                              financial_values=financial_values, source_coverage=coverage,
-                                                             financial_changed=prepared_rollup.financial_changed))
+                                                             financial_changed=prepared_rollup.financial_changed,
+                                                             candidate_inputs=candidate_inputs))
     # Only a real shared-directory writer may advance other projects' dropdowns.
     # Copy their verified facts; never repeat their financial calculations.
-    if guard.scope.global_write:
-        await cur.execute("select head.project_id from business_project_analysis_heads head "
-                          "join cloud_project_master project on project.org_id=head.org_id and project.project_id=head.project_id "
-                          "where head.org_id='local' and coalesce(project.is_deleted,0)=0 "
-                          "and head.manifest->>'candidate_inputs_hash' is distinct from %s order by head.project_id",
-                          (candidate_inputs_hash,))
-        for row in await cur.fetchall():
-            project_id = str(row["project_id"])
-            if project_id not in prepared:
-                await retain(project_id, await prepare_project_candidates(cur, org_id="local", project_id=project_id))
+    for project_id in candidate_projects:
+        await retain(project_id, await prepare_project_candidates(cur, org_id="local", project_id=project_id,
+                                                                  candidate_inputs=candidate_inputs))
     await validate_projection_scope(cur, guard)
     result = await publish_prepared_project_rollup(cur, job, prepared_rollup)
+    terminal_jobs = await load_publication_terminal_jobs(cur)
     for project_id, packet in prepared.items():
         await publish_project_analysis(cur, org_id="local", project_id=project_id, revision=result.output_revision,
                                        candidate_inputs_hash=candidate_inputs_hash, prepared=packet,
-                                       ledger_comparison_input_hash=job.get("_ledger_comparison_input_hashes", {}).get(project_id))
+                                       ledger_comparison_input_hash=job.get("_ledger_comparison_input_hashes", {}).get(project_id),
+                                       terminal_jobs=terminal_jobs)
     if guard.scope.global_write:
         await cur.execute("delete from business_project_analysis_heads head where org_id='local' and not exists("
                           "select 1 from cloud_project_master project where project.org_id=head.org_id "
@@ -181,7 +191,7 @@ async def rebuild_project_analysis(cur, job):
 
 
 async def publish_project_analysis(cur, *, org_id: str, project_id: str, revision: int, candidate_inputs_hash="",
-                                   source_coverage=None, prepared=None, ledger_comparison_input_hash=None) -> dict:
+                                   source_coverage=None, prepared=None, ledger_comparison_input_hash=None, terminal_jobs=None) -> dict:
     """Store one compact project generation and switch its head atomically."""
     from psycopg.types.json import Jsonb
 
@@ -227,7 +237,7 @@ async def publish_project_analysis(cur, *, org_id: str, project_id: str, revisio
     await persist_project_facts(cur, org_id=org_id, project_id=project_id, revision=revision,
                                 previous_revision=previous_revision, facts=facts, digest=digest,
                                 metadata=metadata, encoded=encoded,
-                                included_terminal_jobs=covered_jobs)
+                                included_terminal_jobs=covered_jobs, terminal_jobs=terminal_jobs)
     await cur.execute("delete from business_project_analysis_rows where org_id=%s and project_id=%s and revision<>%s",
                       (org_id, project_id, previous_revision))
     return manifest

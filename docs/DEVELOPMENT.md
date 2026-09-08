@@ -154,7 +154,10 @@ Publication JSON uses bounded C-encoded subtrees instead of a Python loop over
 millions of tiny tokens; transfer byte limits and exact decoded content remain.
 
 Mutations and workers share project/actual-candidate dependency guards. Heavy
-preparation precedes the short global publication lock; unrelated project
+preparation precedes the short global publication lock. A multi-project
+publication shares dropdown directory reads and terminal-job capture only
+within that protected transaction, with contract choices filtered per project.
+No shared capture survives into another publication. Unrelated project
 financial identities and FLOW cursors stay stable. Runtime metadata barriers
 batch project heads, ordinary viewing does not enqueue computation, and pure
 formatting/hashing runs off the API event loop. Pure note changes reuse prior
