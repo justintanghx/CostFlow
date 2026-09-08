@@ -62,6 +62,14 @@ async def _scenario(dsn):
             assert [dict(row) for row in await cur.fetchall()] == [
                 {"row_id": "contract-child-a", "contract_ids_json": '["contract-1"]'}
             ]
+            multiple = MutationDryRunRequest(
+                operation="upsert", entity_type="contract_row_override", entity_id="contract-child-a",
+                client_mutation_id="contract-child-multiple",
+                payload={"project_id": "project-1", "field_key": "contract_ids",
+                         "new_value": ["contract-1", "contract-2"]},
+            )
+            with pytest.raises(MutationRejected, match="one contract"):
+                await apply_contract_row_override_mutation(cur, multiple, user)
             body = MutationDryRunRequest(
                 operation="upsert",
                 entity_type="contract_row_override",

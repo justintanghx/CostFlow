@@ -144,6 +144,12 @@ The GUI installs them once; a matching cached-to-fresh confirmation restores
 authority without rebuilding the installed grid. A changed context, closed
 window or cancelled generation cannot install a late preparation result.
 
+A transient transport failure retries a safe GET once; writes are never replayed
+by that transport retry. A last-known read-only page schedules revalidation with
+1–30 second backoff while the same window, runtime, scope and authority generation
+remain active. Leaving the scope, changing session or closing the window fences
+the callback. Only a validated fresh response restores editing.
+
 Publication JSON uses bounded C-encoded subtrees instead of a Python loop over
 millions of tiny tokens; transfer byte limits and exact decoded content remain.
 
@@ -157,6 +163,12 @@ classifies exact note fields and actual supplier-job dependencies; clients canno
 forge these job flags. Mixed financial batches conservatively recalculate. See
 [`CLOUD_FACTS_CLIENT_VIEWS_PROPOSAL.md`](CLOUD_FACTS_CLIENT_VIEWS_PROPOSAL.md) for
 the approved division, local measurements and migration/recovery boundaries.
+
+The project publication barrier checks historical terminal jobs once per shared
+coverage identity. Active or failed jobs and uncovered dead/cancelled jobs still
+block their applicable project or global dependency scope; legacy inline coverage
+remains valid. This avoids repeating the same large coverage lookup for every
+project without bypassing publication readiness.
 
 Transaction-owned psycopg readers declare already-decoded JSONB so text inside
 the facts remains byte-faithful. Typed vendor/supplier replay and unchanged source
@@ -760,6 +772,20 @@ costs. Deleting an off-process source removes its derived subject cost. The
 comparison column participates in export. Limits are 20,000 retained payments,
 200,000 scanned source rows, 64 ranges and 16 MiB accounting requests.
 
+Off-process costs expose an editable, exportable Attributed Contract column
+immediately after Project Name. Each cost selects zero or one applicable contract
+from its project and registered child-code scope. The existing source JSON retains
+the identity through full-row saves, reimports and personal undo/redo. Read models
+publish the business edit revision so an undo followed by a fresh edit uses the
+same concurrency guard. Ledger accounting fills the project, recognized subject,
+signed cost, item/description, payee, payment date and payment child; original
+flow number, bank card, signed source amount, worksheet and row stay in the ledger
+source record. It does not invent missing fields or a contract assignment.
+
+The navigation rail and its visible project/type panels share one hover area,
+including the small gaps between panels. Leaving that area retracts hover-opened
+panels together; deliberate pinned expansion retains its existing behavior.
+
 Content translation models, workers, provisioning, gateway and packaging have
 been removed; static Chinese/English UI and cloud AI cost analysis remain.
 Desktop Save/Backup and workbook autosave are removed, while private preferences,
@@ -1070,8 +1096,15 @@ The mature 2.2.0 P1 financial contract is evaluated per project and Cost Code:
   recognized cost-code rows remains a project-level authority: its P1 pending,
   dynamic, remaining-payment, overrun and surplus facts use that total without
   inventing a cost-code allocation;
-- incurred is `max(contract commitment, attributed eligible payments)` for a
-  contracted Cost Code and eligible payments for an uncontracted Cost Code;
+- incurred compares each signed contract's registered project/Cost Code
+  allocation separately: `max(commitment, linked eligible flow splits + linked
+  off-process costs)`, plus all unassigned eligible flow splits and off-process
+  costs. Actual costs remain on their own subject once; only the uncovered
+  commitment is added at the contract's registered scope. A child subject uses
+  its most specific applicable contract scope, and other contracts or
+  unassigned costs cannot absorb that commitment. Blank or unrecognized signed
+  scopes retain their amount in the visible unmatched-cost bucket without
+  rewriting the ledger's source text or inventing a recognized code;
 - pending is `max(budget - incurred, 0)` per Cost Code before aggregation;
 - L1/L2/L3 pending values may each be a Cost Code-scoped manual lock. A child
   delta propagates upward only through unlocked ancestors; a locked ancestor
@@ -1082,7 +1115,9 @@ The mature 2.2.0 P1 financial contract is evaluated per project and Cost Code:
   retired project-level pending override is audit history only. Persisted
   pending amounts accept correctly grouped thousands separators from legacy
   desktop edits (for example, `4,691.63`) without rewriting their stored text
-  or revision. Malformed grouping and non-finite values still fail closed;
+  or revision. Explicit negative manual values remain valid on the edited
+  subject; unlocked ancestors retain their existing nonnegative scope rule.
+  Malformed grouping and non-finite values still fail closed;
 - dynamic cost is `incurred + pending`;
 - remaining unpaid is `max(dynamic cost - paid, 0)`;
 - overrun/surplus are derived at the same Cost Code level before aggregation;
@@ -1694,7 +1729,7 @@ _Auto-generated by `scripts/gen_docs.py`. Do not edit this block by hand; re-run
 | Modules (`.py` files) | 303 |
 | Classes | 570 |
 | Module-level functions | 1825 |
-| Methods (functions inside classes) | 3829 |
+| Methods (functions inside classes) | 3831 |
 
 ### Cluster: `costflow (root)`
 
@@ -1750,7 +1785,7 @@ _MainWindow controller mixins (one responsibility each)._
 | `costflow/app/controllers/__init__.py` | 0 | 0 | 0 | Application controllers extracted from the CostFlow main window. |
 | `costflow/app/controllers/analysis.py` | 1 | 0 | 165 | Summary views, data imports, AI analysis and UI language for the main window. |
 | `costflow/app/controllers/authority_access.py` | 1 | 0 | 32 | Qt-thread-safe orchestration for online permissions and scoped authority reads. |
-| `costflow/app/controllers/cloud_authority.py` | 5 | 47 | 158 | Main-window orchestration for fail-closed cloud business authority. |
+| `costflow/app/controllers/cloud_authority.py` | 5 | 47 | 159 | Main-window orchestration for fail-closed cloud business authority. |
 | `costflow/app/controllers/download_controller.py` | 1 | 3 | 56 | Download workflow and row bridge for the main window. |
 | `costflow/app/controllers/edit_history.py` | 1 | 0 | 28 | One personal cloud history across projects and views, with a local draft stack. |
 | `costflow/app/controllers/edit_history_location.py` | 1 | 1 | 5 | Explicit history navigation without changing filters or replaying an edit. |
@@ -2024,7 +2059,7 @@ _Reusable PyQt widgets, dialogs and the data grid._
 | `costflow/views/shell/login_window.py` | 1 | 1 | 6 | 整屏左右分栏登录窗（大改造 Part1 Phase2）。 |
 | `costflow/views/shell/metric_cards.py` | 2 | 0 | 3 | 成本汇总 顶部「指标卡条」（大改造 Part1 Phase6，参考 owner 给的 FreshCart 顶部卡片）。 |
 | `costflow/views/shell/narrow_view_menu.py` | 1 | 1 | 8 | 视角窄菜单（大改造 Part1 Phase4）——动态成本级联的最后一级。 |
-| `costflow/views/shell/primary_sidebar.py` | 2 | 1 | 26 | 左侧主导航侧边栏（大改造 Part1 Phase3 / Phase3c 高级感重做 + 项目信息可展开）。 |
+| `costflow/views/shell/primary_sidebar.py` | 2 | 1 | 27 | 左侧主导航侧边栏（大改造 Part1 Phase3 / Phase3c 高级感重做 + 项目信息可展开）。 |
 | `costflow/views/shell/secondary_sidebar.py` | 1 | 1 | 11 | 第二侧边栏（大改造 Part1 Phase4）——动态成本级联的中间一级。 |
 | `costflow/views/shell/sidebar_icons.py` | 0 | 27 | 0 | 侧边栏线性图标（大改造 Part1 Phase3）。 |
 | `costflow/views/shell/sim_dashboard_panel.py` | 1 | 1 | 14 | 登录窗右侧「仿真数据看板 + 轻动效」装饰面板（大改造 Part1 Phase2 / Phase6 提速+轮播）。 |

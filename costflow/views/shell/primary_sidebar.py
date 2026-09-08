@@ -16,7 +16,17 @@
 
 from __future__ import annotations
 
-from PyQt6.QtCore import QEasingCurve, QSize, Qt, QTimer, QVariantAnimation, pyqtSignal
+from PyQt6.QtCore import (
+    QEasingCurve,
+    QPoint,
+    QRect,
+    QSize,
+    Qt,
+    QTimer,
+    QVariantAnimation,
+    pyqtSignal,
+)
+from PyQt6.QtGui import QCursor
 from PyQt6.QtWidgets import (
     QFrame,
     QHBoxLayout,
@@ -139,6 +149,7 @@ class PrimarySidebar(QWidget):
         # #13(owner 2026-06-18): 收起态悬停自动展开, 离开自动收起。区分「悬停临时展开」与「用户点切换
         # 按钮钉住展开」——钉住态不被悬停离开收起。_pinned = 用户显式展开(点切换按钮)的意图。
         self._hover_expanded = False
+        self._hover_companions: list[QWidget] = []
         self._pinned = not collapsed
         self._collapse_timer = QTimer(self)
         self._collapse_timer.setSingleShot(True)
@@ -334,9 +345,14 @@ class PrimarySidebar(QWidget):
         self._hover_expanded = False
 
     # ---- #13 悬停自动展开 -------------------------------------------------
+    def add_hover_companion(self, widget: QWidget) -> None:
+        """Keep a visible project menu in the same temporary hover region."""
+        if widget not in self._hover_companions:
+            self._hover_companions.append(widget)
+
     def enterEvent(self, event):  # noqa: N802 — Qt 事件名
+        self._collapse_timer.stop()
         if self._collapsed and not self._pinned:
-            self._collapse_timer.stop()
             self._hover_expanded = True
             self.set_collapsed(False)
         super().enterEvent(event)
@@ -347,10 +363,21 @@ class PrimarySidebar(QWidget):
         super().leaveEvent(event)
 
     def _hover_collapse_check(self) -> None:
-        # 悬停展开(非钉住)且鼠标确已离开 → 收起。钉住态/鼠标仍在上面 → 不动。
-        if self._hover_expanded and not self._pinned and not self.underMouse():
-            self._hover_expanded = False
-            self.set_collapsed(True)
+        if not self._hover_expanded or self._pinned:
+            return
+        # The project menus are sibling overlays. Include their small gaps so
+        # moving from the primary menu to a project view does not close it.
+        region = QRect()
+        for widget in (self, *self._hover_companions):
+            if widget.isVisible():
+                region = region.united(QRect(widget.mapToGlobal(QPoint()), widget.size()))
+        if region.contains(QCursor.pos()):
+            # Sibling leave events do not reach this widget. Keep the same
+            # debounce alive until the pointer leaves the whole cascade.
+            self._collapse_timer.start()
+            return
+        self._hover_expanded = False
+        self.set_collapsed(True)
 
     def set_collapsed(self, collapsed: bool) -> None:
         if collapsed == self._collapsed:

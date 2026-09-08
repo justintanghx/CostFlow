@@ -80,7 +80,9 @@ def load_ledger_details(fetchall, *, org_id, project_ids, limit):
         (org_id, list(project_ids), limit + 1),
     )
     costs = fetchall(
-        """select cost.* from cloud_off_process_cost cost
+        """select cost.*,coalesce((select business.revision from business_revisions business
+          where business.entity_key='off_process_cost:' || cost.id),cost.revision) as authority_revision
+        from cloud_off_process_cost cost
         where cost.org_id=%s and cost.project_id=any(%s) and coalesce(cost.is_deleted,0)=0
         order by cost.project_id,cost.id limit %s""",
         (org_id, list(project_ids), limit + 1),
@@ -101,6 +103,8 @@ def load_ledger_details(fetchall, *, org_id, project_ids, limit):
         record = by_record[split.record_id]
         cost_id = record.derived["off_process_id"]
         cost = by_id[cost_id]
+        raw = cost.get("raw_json") or {}
+        raw = json.loads(raw) if isinstance(raw, str) else raw
         details.append({
             "source_key": "off_process_cost", "record_key": record.record_key,
             "record_id": record.record_id, "row_id": split.row_id,
@@ -117,8 +121,8 @@ def load_ledger_details(fetchall, *, org_id, project_ids, limit):
             "vendor_id": cost.get("vendor_id", ""), "vendor_name": cost.get("payee", ""),
             "payee": cost.get("payee", ""), "request_no": cost.get("pay_date", ""),
             "flow_details": record.effective.get("desc_details", ""),
-            "row_revision": cost["revision"], "output_revision": cost["revision"],
-            "contract_ids_json": "[]",
+            "row_revision": cost.get("authority_revision", cost["revision"]), "output_revision": cost["revision"],
+            "contract_ids_json": json.dumps(raw.get("contract_ids") or []),
             "ledger_comparison": annotations.get(("off_process", cost_id), {}),
         })
     return details, annotations

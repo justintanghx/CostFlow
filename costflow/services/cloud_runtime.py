@@ -2955,6 +2955,7 @@ class HttpxCloudRuntimeAdapter:
         idempotency_key: str = "",
         expected_user_id: str = "",
         _session_retry: bool = True,
+        _transport_retry: bool = True,
     ) -> dict[str, Any]:
         headers = self._headers()
         if expected_user_id:
@@ -2970,6 +2971,22 @@ class HttpxCloudRuntimeAdapter:
                 json=json_body,
             )
         except Exception as exc:
+            import httpx
+
+            # Only repeat safe reads, once. A failed socket is discarded by
+            # httpx; writes remain single-attempt because their result may be
+            # committed even when the response was lost.
+            if (
+                method.upper() == "GET"
+                and _transport_retry
+                and isinstance(exc, httpx.TransportError)
+                and not self._publication_stop.wait(0.2)
+            ):
+                return self._request(
+                    method, path, params=params, json_body=json_body,
+                    idempotency_key=idempotency_key, expected_user_id=expected_user_id,
+                    _session_retry=_session_retry, _transport_retry=False,
+                )
             error = CloudRuntimeError(f"cloud runtime unavailable: {exc}")
             error.code = "transport_unavailable"
             error.status_code = 0
@@ -2998,6 +3015,7 @@ class HttpxCloudRuntimeAdapter:
                 idempotency_key=idempotency_key,
                 expected_user_id=expected_user_id,
                 _session_retry=False,
+                _transport_retry=_transport_retry,
             )
         raise self._error_from_response(status, payload)
 

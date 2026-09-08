@@ -2633,6 +2633,12 @@ class EditingMixin:
                 idx = getattr(self, "_costflow_cost_codes", None)
                 ent = idx.get(val) if (idx is not None and val) else None
                 fields["cost_code"] = ent.code if ent is not None else val
+            elif col_key == "op_attributed_contract":
+                options = self._v2_contract_options_for_project(fields["project_id"], fields["cost_code"])
+                matches = [cid for label, cid in options if val in {label, cid}]
+                if val and len(matches) != 1:
+                    raise ValueError("select an active contract for this project and cost-code scope")
+                fields["contract_ids"] = matches if val else []
             elif col_key == "op_payee":
                 fields["payee"] = val
                 vres = self._v2_vendor_resolver()
@@ -2690,7 +2696,7 @@ class EditingMixin:
         # 改动影响成本事实 → 重算刷新所有视角；费用类别只跟随预算/已发生。
         self._v2_recalc_and_refresh()
 
-    def _v2_contract_options_for_project(self, project_id):
+    def _v2_contract_options_for_project(self, project_id, cost_code=None):
         """归属合同下拉(bug5): 当前项目台账合同 → ``[(label, contract_id)]``。
 
         ``label`` = 「拆分项目名称 ｜ 合同范围 ｜ 供应商 ｜ 合同金额」, 便于挑选。仅含**本项目**的
@@ -2739,6 +2745,16 @@ class EditingMixin:
                             break
                 if not hit:
                     continue
+                if cost_code is not None:
+                    from costflow.services.cloud_dropdown_candidates import applicable_contract
+
+                    entry = {"project_id": _to_id(c["project_id"]), "lines": [
+                        {"project_id": _to_id(line["project_id"] or c["project_id"]),
+                         "scope_cost_code": line["scope_cost_code"]}
+                        for line in dao.lines_for(str(c["id"]))
+                    ]}
+                    if not applicable_contract(entry, pid, cost_code):
+                        continue
                 scope = str(c["contract_name"] or "").strip()
                 vendor = str(c["vendor_name"] or "").strip()
                 amt = c["contract_amount"]

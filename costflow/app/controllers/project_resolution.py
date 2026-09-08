@@ -204,7 +204,7 @@ class ProjectResolutionMixin:
                 # 归属合同下拉(bug5 改造): 只列**当前项目**台账的合同, 每条显示
                 # 「拆分项目名称 ｜ 合同范围 ｜ 供应商 ｜ 合同金额」便于挑选(不再混所有项目)。
                 rc = getattr(row, "raw_cells", None) or {}
-                pid = str(rc.get("recognized_project_id") or "").strip()
+                pid = str(rc.get("recognized_project_id") or rc.get("project_id") or "").strip()
                 if not pid:
                     # 回退: 用本行项目名解析成项目编码(识别项目为空时)。
                     pname = str(rc.get("project_name") or "").strip()
@@ -215,6 +215,8 @@ class ProjectResolutionMixin:
                         except Exception:
                             pid = ""
                 if pid and hasattr(self, "_v2_contract_options_for_project"):
+                    if rc.get("view_key") == "off_process_cost":
+                        return [label for label, _cid in self._v2_contract_options_for_project(pid, rc.get("cost_code", ""))]
                     return [label for label, _cid in self._v2_contract_options_for_project(pid)]
                 return []
             if key == "contract_kind":

@@ -2994,6 +2994,10 @@ class CloudAuthorityMixin:
                 return
         was_last_known = bool(self.__dict__.get("_v2_cloud_showing_last_known"))
         if not local_repaint:
+            recovery = self.__dict__.get("_v2_cloud_read_recovery_timer")
+            if recovery is not None:
+                recovery.stop()
+            self._v2_cloud_read_recovery_attempts = 0
             self._v2_cloud_showing_last_known = False
             self._v2_cloud_snapshot_worker = None
         pending_cursor = str(
@@ -5145,6 +5149,7 @@ class CloudAuthorityMixin:
             )
             self._v2_set_data_state_banner(message, tone="error")
             self._v2_update_transient_read_only_state()
+            self._v2_schedule_cloud_read_recovery(scope, generation)
             return
         if (
             mode == ViewMode.FLOW
@@ -5202,6 +5207,40 @@ class CloudAuthorityMixin:
             _localized_cloud_state(error_state),
             error_state=error_state,
         )
+
+    def _v2_schedule_cloud_read_recovery(self, scope, generation: int) -> None:
+        """Revalidate a cached page after an outage, without requiring a click."""
+        from PyQt6.QtCore import QTimer
+
+        prior = self.__dict__.get("_v2_cloud_read_recovery_timer")
+        if prior is not None:
+            prior.stop()
+            prior.deleteLater()
+        state = self.__dict__.get("_v2_cloud_authority_state")
+        runtime = self._v2_cloud_runtime_instance()
+        mode = ViewMode(str(scope.view_key))
+        attempt = min(int(self.__dict__.get("_v2_cloud_read_recovery_attempts") or 0), 5)
+        self._v2_cloud_read_recovery_attempts = attempt + 1
+        timer = QTimer(self)
+        timer.setSingleShot(True)
+
+        def resume() -> None:
+            if (
+                self.__dict__.get("_v2_close_confirmation_granted")
+                or self._v2_cloud_runtime_instance() is not runtime
+                or self.__dict__.get("_v2_cloud_authority_state") is not state
+                or state is None or not state.is_current(scope, generation)
+                or self.__dict__.get("_v2_cloud_loading_scope") is not None
+                or not self.__dict__.get("_v2_cloud_showing_last_known")
+                or mode != getattr(self, "_v2_view_mode", None)
+                or _cloud_scope_identity(self._v2_cloud_scope_for_mode(mode)) != _cloud_scope_identity(scope)
+            ):
+                return
+            self._v2_request_authoritative_view(mode, preserve_verified_surface=True)
+
+        timer.timeout.connect(resume)
+        self._v2_cloud_read_recovery_timer = timer
+        timer.start(min(30_000, 1_000 * 2**attempt))
 
     def _v2_publish_cloud_candidate_error(
         self,
@@ -5983,7 +6022,7 @@ class CloudAuthorityMixin:
         if not isinstance(candidate_sources, dict) or not candidate_sources:
             candidate_sources = context.candidate_sources
         source_rows = snapshot.rows
-        if mode in {ViewMode.FLOW, ViewMode.COST_CODE} and "contract_ledger" in candidate_sources:
+        if mode in {ViewMode.FLOW, ViewMode.COST_CODE, ViewMode.OFF_PROCESS_COST} and "contract_ledger" in candidate_sources:
             from costflow.services.cloud_dropdown_candidates import bind_contract_candidates
 
             # Page one carries the scope-bound catalog once. New page/code
@@ -6077,6 +6116,8 @@ class CloudAuthorityMixin:
             contract_ids = source_values.get("contract_ids")
             if isinstance(contract_ids, list):
                 semantic_edit_values["attributed_contract"] = " | ".join(str(value) for value in contract_ids)
+                if mode == ViewMode.OFF_PROCESS_COST:
+                    semantic_edit_values["op_attributed_contract"] = " | ".join(str(value) for value in contract_ids)
             footer_own = dict(item.get("footer_own") or {})
             raw_cells = {
                 **{str(key): value for key, value in source_values.items()},
@@ -7933,7 +7974,7 @@ def _display_value(
         from costflow.services.financial_ledger import persisted_comparison_display
 
         return persisted_comparison_display(source.get("ledger_comparison"), language=language)[0]
-    if field_key == "attributed_contract" and "contract_ids" in source:
+    if field_key in {"attributed_contract", "op_attributed_contract"} and "contract_ids" in source:
         from costflow.services.contract_display import attributed_contract_text
 
         return attributed_contract_text(source, language=language)

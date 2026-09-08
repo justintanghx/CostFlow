@@ -57,6 +57,41 @@ def test_presenter_keeps_parent_once_and_attaches_authoritative_child_payments()
     ]
 
 
+def test_off_process_contract_column_renders_scoped_choices_and_exports(loaded_window):
+    from business_api.runtime_snapshots import normalize_runtime_snapshot
+    from costflow.views.grid import _cloud_dropdown_contract
+    from costflow.views.grid_columns import ViewMode, visible_columns
+
+    source = {**_source_row(), "project_id": "project-1", "revision": 4,
+              "contract_ids": ["contract-1"], "cost_code": "01-11-0010"}
+    catalog = {"state": "ready", "revision": "7", "entries": [
+        {"id": "contract-1", "label": "Alpha | Plumbing | Vendor | 5000", "name": "Plumbing",
+         "vendor": "Vendor", "total_amount": 5000, "resolved": True,
+         "project_id": "project-2", "lines": [{"project_id": "project-1", "scope_cost_code": "01-11-0000"}]},
+        {"id": "other", "label": "Other project", "project_id": "project-2", "lines": []},
+        {"id": "wrong-code", "label": "Wrong specialty", "project_id": "project-1",
+         "lines": [{"project_id": "project-1", "scope_cost_code": "26-01-0000"}]},
+    ]}
+    payload = normalize_runtime_snapshot("off_process_cost", {"rows": [source], "source_complete": True},
+                                         candidate_sources={"contract_ledger": catalog})
+    snapshot = SimpleNamespace(rows=payload["rows"], payload=payload, presentation=payload["presentation"])
+    rows, flat, metadata = loaded_window._v2_cloud_grid_rows_with_metadata(snapshot, ViewMode.OFF_PROCESS_COST)
+    columns = visible_columns(ViewMode.OFF_PROCESS_COST)
+    assert [column.key for column in columns][:3] == ["op_project", "op_attributed_contract", "op_cost_code"]
+    assert "Plumbing" in rows[0].cells["op_attributed_contract"]
+    assert rows[0].semantic_edit_values["op_attributed_contract"] == "contract-1"
+    options, state, _message = _cloud_dropdown_contract(rows[0], "op_attributed_contract")
+    assert state == "ready"
+    assert [option.semantic_value for option in options] == ["contract-1"]
+    assert metadata[rows[0].row_id]["field_mutations"]["op_attributed_contract"]["entity_id"] == "legacy-1"
+    grid = loaded_window._v2_dyn_grid
+    grid.apply_authoritative_rows(rows=rows, mode=ViewMode.OFF_PROCESS_COST, hidden_keys=set(), flat_layout=flat,
+                                  footer=None, frozen_count=0, collapsed_groups=set())
+    exported = grid.export_snapshot("Off-process costs", language="en")
+    index = next(index for index, column in enumerate(exported.columns) if column.key == "op_attributed_contract")
+    assert "Plumbing" in exported.rows[0][index].value
+
+
 def test_payment_dialog_waits_for_atomic_save_ack_and_preserves_failed_input(qapp):
     saved = []
     dialog = OffProcessPaymentDialog(

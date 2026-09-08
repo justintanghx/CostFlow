@@ -1779,6 +1779,15 @@ COLUMNS: List[GridColumn] = [
         visible_modes={ViewMode.OFF_PROCESS_COST},
     ),
     GridColumn(
+        "op_attributed_contract",
+        "归属合同",
+        G_OFF_PROCESS,
+        editable=True,
+        width=240,
+        dropdown="contracts",
+        visible_modes={ViewMode.OFF_PROCESS_COST},
+    ),
+    GridColumn(
         "op_cost_code",
         "费用所属Cost Code",
         G_OFF_PROCESS,

@@ -51,25 +51,46 @@ async def persist_project_facts(cur, *, org_id, project_id, revision, previous_r
 def _published_rows(fetchall, *, org_id, project_ids, full=False, encoded=False):
     column = "snapshot.payload" if full else "snapshot.manifest"
     transfer = ",snapshot.payload_gzip" if encoded else ""
+    selected_transfer = ",selected.payload_gzip" if encoded else ""
     return fetchall(
-        f"""select head.project_id,{column} as payload{transfer},snapshot.content_hash,head.schema_version,
-        exists(select 1 from business_compute_jobs job
-          where job.job_type='recalculate_project_rollups'
+        # Hundreds of projects share one terminal-job coverage array. Check
+        # that array once per coverage identity, not once per project/job pair.
+        # Active jobs and uncovered terminal jobs still block their exact scope.
+        f"""with selected as materialized (
+          select head.org_id,head.project_id,{column} as payload{transfer},
+            snapshot.content_hash,head.schema_version,
+            snapshot.terminal_coverage_hash,snapshot.included_terminal_jobs
+          from business_project_analysis_heads head
+          join cloud_project_master project on project.org_id=head.org_id and project.project_id=head.project_id
+            and coalesce(project.is_deleted,0)=0
+          join business_project_runtime_snapshots snapshot on snapshot.org_id=head.org_id
+            and snapshot.project_id=head.project_id and snapshot.revision=head.revision
+          where head.org_id=%s and head.project_id=any(%s::text[])
+            and snapshot.view_key=%s and snapshot.contract_version=%s
+        ), jobs as materialized (
+          select job.job_id,job.project_ids,job.status,
+            job.audit_id in (select mutation.audit_id from business_mutations mutation
+              where mutation.entity_type in ('project_master','vendor_master','cost_code_dict')) as global_dependency
+          from business_compute_jobs job where job.job_type='recalculate_project_rollups'
             and job.status in ('queued','leased','running','failed','dead','cancelled')
-            and (job.status in ('queued','leased','running','failed')
-              or (job.status in ('dead','cancelled') and not (coalesce(coverage.job_ids,snapshot.included_terminal_jobs) ? job.job_id)))
-            and (job.project_ids='[]'::jsonb or job.project_ids ? head.project_id
-              or exists(select 1 from business_mutations mutation where mutation.audit_id=job.audit_id
-                and mutation.entity_type in ('project_master','vendor_master','cost_code_dict')))) as pending
-        from business_project_analysis_heads head
-        join cloud_project_master project on project.org_id=head.org_id and project.project_id=head.project_id
-          and coalesce(project.is_deleted,0)=0
-        join business_project_runtime_snapshots snapshot on snapshot.org_id=head.org_id
-          and snapshot.project_id=head.project_id and snapshot.revision=head.revision
-        left join business_project_terminal_coverage coverage on coverage.org_id=snapshot.org_id
-          and coverage.content_hash=snapshot.terminal_coverage_hash
-        where head.org_id=%s and head.project_id=any(%s::text[]) and snapshot.view_key=%s and snapshot.contract_version=%s
-        order by head.project_id""",
+        ), coverage_sets as materialized (
+          select distinct org_id,terminal_coverage_hash,included_terminal_jobs from selected
+        ), uncovered_terminal as materialized (
+          select sets.org_id,sets.terminal_coverage_hash,sets.included_terminal_jobs,
+            job.project_ids,job.global_dependency
+          from coverage_sets sets
+          left join business_project_terminal_coverage coverage on coverage.org_id=sets.org_id
+            and coverage.content_hash=sets.terminal_coverage_hash
+          cross join jobs job where job.status in ('dead','cancelled')
+            and not (coalesce(coverage.job_ids,sets.included_terminal_jobs) ? job.job_id)
+        ) select selected.project_id,selected.payload{selected_transfer},selected.content_hash,selected.schema_version,
+          (exists(select 1 from jobs job where job.status in ('queued','leased','running','failed')
+            and (job.project_ids='[]'::jsonb or job.project_ids ? selected.project_id or job.global_dependency))
+           or exists(select 1 from uncovered_terminal job where job.org_id=selected.org_id
+             and job.terminal_coverage_hash is not distinct from selected.terminal_coverage_hash
+             and job.included_terminal_jobs is not distinct from selected.included_terminal_jobs
+             and (job.project_ids='[]'::jsonb or job.project_ids ? selected.project_id or job.global_dependency))) as pending
+        from selected order by selected.project_id""",
         (org_id, list(project_ids), "project_facts", PRESENTATION_CONTRACT_VERSION),
     )
 

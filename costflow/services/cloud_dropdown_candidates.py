@@ -29,6 +29,7 @@ SOURCE_STATES = frozenset({READY, READY_EMPTY, UNAVAILABLE})
 
 FIELD_SOURCE_KEYS = {
     "attributed_contract": CONTRACT_SOURCE,
+    "op_attributed_contract": CONTRACT_SOURCE,
     "recognized_project_name": PROJECT_SOURCE,
     "recognized_vendor_name": VENDOR_SOURCE,
     "recognized_cost_code": COST_CODE_SOURCE,
@@ -47,7 +48,7 @@ VIEW_SOURCE_KEYS = {
     "flow_projection": (PROJECT_SOURCE, VENDOR_SOURCE, COST_CODE_SOURCE, CONTRACT_SOURCE),
     "cost_code": (PROJECT_SOURCE, VENDOR_SOURCE, COST_CODE_SOURCE, CONTRACT_SOURCE),
     "contract_ledger": (PROJECT_SOURCE, VENDOR_SOURCE, COST_CODE_SOURCE),
-    "off_process_cost": (PROJECT_SOURCE, VENDOR_SOURCE, COST_CODE_SOURCE),
+    "off_process_cost": (PROJECT_SOURCE, VENDOR_SOURCE, COST_CODE_SOURCE, CONTRACT_SOURCE),
 }
 
 _UNAVAILABLE_MESSAGE_KEYS = {
@@ -350,6 +351,7 @@ def bind_contract_candidates(rows, sources):
             or values.get("_source_recognized_cost_code")
             or values.get("recognized_cost_code")
             or values.get("scope_cost_code")
+            or values.get("cost_code")
         )
         key = "contract_ledger:" + sha256(json.dumps([project_id, code]).encode()).hexdigest()[:20]
         if CONTRACT_SOURCE in sources and key not in sources:

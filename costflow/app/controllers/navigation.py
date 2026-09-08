@@ -356,6 +356,9 @@ class NavigationMixin:
             sec.projectSelected.connect(self._nav_secondary_project)
             sec.collapseRequested.connect(self._nav_collapse_secondary)
             self._v2_second_sidebar = sec
+            sidebar = getattr(self, "_v2_sidebar", None)
+            if sidebar is not None:
+                sidebar.add_hover_companion(sec)
         return sec
 
     def _nav_collapse_secondary(self) -> None:
@@ -411,6 +414,9 @@ class NavigationMixin:
             nm.viewChosen.connect(self._nav_narrow_view_chosen)
             nm.collapseRequested.connect(self._nav_collapse_narrow)
             self._v2_narrow_menu = nm
+            sidebar = getattr(self, "_v2_sidebar", None)
+            if sidebar is not None:
+                sidebar.add_hover_companion(nm)
         return nm
 
     def _nav_narrow_view_chosen(self, view_mode: str, sub_mode: str) -> None:
@@ -730,7 +736,9 @@ class NavigationMixin:
         体验感#1: 展开第一侧边栏且记着「当前末端级联」时, 直接回到该窄菜单(快速切同层级视角)。
         """
         self._nav_nudge_grid_reconcile()
-        if not collapsed and getattr(self, "_nav_active_cascade", None):
+        if collapsed:
+            self._nav_close_overlays()
+        elif getattr(self, "_nav_active_cascade", None):
             self._nav_restore_cascade()
 
     # ---- 唯一入口 --------------------------------------------------------

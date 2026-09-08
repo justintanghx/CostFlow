@@ -394,6 +394,7 @@ def build_cost_code_dict_rows(db) -> List[GridRow]:
 
 _OFF_PROCESS_GRID_KEYS = (
     "op_project",
+    "op_attributed_contract",
     "op_cost_code",
     "op_amount",
     "op_cost_item",
@@ -436,6 +437,9 @@ def build_off_process_rows_from_source(
             background="#FFFFFF",
         )
         row.cells["op_project"] = str(r["project_name"] or "")
+        from costflow.services.contract_display import attributed_contract_text
+
+        row.cells["op_attributed_contract"] = attributed_contract_text(r)
         code = str(r["cost_code"] or "").strip()
         entry = cost_codes.get(code) if cost_codes is not None else None
         code_display, code_matched = _cost_code_display(
@@ -463,6 +467,9 @@ def build_off_process_rows_from_source(
                 "off_process_cost_id": str(r.get("off_process_cost_id") or ""),
                 "off_process_payments": list(r.get("payments") or []),
                 "cost_code": code,
+                "project_id": str(r.get("project_id") or ""),
+                "project_name": str(r.get("project_name") or ""),
+                "contract_ids": list(r.get("contract_ids") or []),
                 "view_key": "off_process_cost",
             }
         )

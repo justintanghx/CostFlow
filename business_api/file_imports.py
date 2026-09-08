@@ -1304,7 +1304,8 @@ async def _apply_off_process_cost(cur: Any, rows: list[dict[str, Any]]) -> int:
                 revision = cloud_off_process_cost.revision + 1,
                 is_deleted = 0,
                 deleted_at = null,
-                raw_json = excluded.raw_json
+                raw_json = (coalesce(nullif(cloud_off_process_cost.raw_json,''),'{}')::jsonb
+                            || excluded.raw_json::jsonb)::text
             """,
             (
                 row_id,

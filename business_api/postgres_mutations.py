@@ -1779,6 +1779,8 @@ async def apply_contract_row_override_mutation(
     contract_ids = list(
         dict.fromkeys(str(item or "").strip() for item in raw_contract_ids if str(item or "").strip())
     )
+    if len(contract_ids) > 1:
+        raise MutationRejected(400, "invalid_contract_scope", "select one contract for each flow split row")
     if contract_ids:
         await cur.execute(
             """select contract.id,contract.project_id,line.id as line_id,
@@ -1829,6 +1831,38 @@ async def apply_contract_row_override_mutation(
     )
 
 
+async def _validated_off_process_contracts(cur, value, project_id, cost_code):
+    """Use the same project/child-code contract scope as flow assignments."""
+    from .contract_candidates import applicable_contract
+
+    if value is None:
+        value = []
+    if isinstance(value, str):
+        value = [value] if value.strip() else []
+    if not isinstance(value, list) or len(value) > 1:
+        raise MutationRejected(400, "invalid_contract_scope", "select one contract or clear the assignment")
+    ids = [str(item).strip() for item in value if str(item or "").strip()]
+    if not ids:
+        return []
+    await cur.execute(
+        """select contract.project_id,line.id as line_id,
+          coalesce(nullif(line.project_id,''),contract.project_id) as line_project_id,
+          line.scope_cost_code from cloud_contract_ledger contract
+          left join cloud_contract_ledger_lines line on line.org_id=contract.org_id
+            and line.contract_id=contract.id and coalesce(line.is_deleted,0)=0
+          where contract.org_id=%s and contract.id=%s and coalesce(contract.is_deleted,0)=0""",
+        (ORG_ID, ids[0]),
+    )
+    rows = await cur.fetchall()
+    entry = {"project_id": rows[0]["project_id"], "lines": [
+        {"project_id": row["line_project_id"], "scope_cost_code": row["scope_cost_code"]}
+        for row in rows if row.get("line_id")
+    ]} if rows else {}
+    if not entry or not applicable_contract(entry, project_id, cost_code):
+        raise MutationRejected(400, "invalid_contract_scope", "contract must belong to this project and cost-code scope")
+    return ids
+
+
 async def apply_off_process_cost_mutation(
     cur: Any,
     body: MutationDryRunRequest,
@@ -1840,7 +1874,7 @@ async def apply_off_process_cost_mutation(
     if not row_id or str(body.payload.get("row_id") or row_id).strip() != row_id:
         raise MutationRejected(400, "invalid_entity_id", "row_id must match entity_id")
     await cur.execute(
-        "select project_id from cloud_off_process_cost where org_id=%s and id=%s for update",
+        "select project_id,cost_code,raw_json from cloud_off_process_cost where org_id=%s and id=%s for update",
         (ORG_ID, row_id),
     )
     existing = await cur.fetchone()
@@ -1850,6 +1884,12 @@ async def apply_off_process_cost_mutation(
         or ""
     ).strip()
     await _require_project(cur, project_id, user)
+    if existing and existing["project_id"] != project_id:
+        await _require_project(cur, existing["project_id"], user)
+    stored_raw = (existing or {}).get("raw_json") or {}
+    if isinstance(stored_raw, str):
+        stored_raw = json.loads(stored_raw)
+    stored_raw = dict(stored_raw)
     if body.operation == "delete" or bool(body.payload.get("is_deleted")):
         if existing is None:
             raise MutationRejected(404, "entity_not_found", "off-process cost row no longer exists")
@@ -1872,6 +1912,16 @@ async def apply_off_process_cost_mutation(
     if field_key and "new_value" in body.payload:
         if existing is None:
             raise MutationRejected(404, "entity_not_found", "off-process cost row no longer exists")
+        if field_key == "contract_ids":
+            stored_raw["contract_ids"] = await _validated_off_process_contracts(
+                cur, body.payload["new_value"], project_id, existing["cost_code"],
+            )
+            await cur.execute(
+                """update cloud_off_process_cost set raw_json=%s,updated_at=now(),
+                revision=revision+1 where org_id=%s and id=%s""",
+                (_json_payload(stored_raw), ORG_ID, row_id),
+            )
+            return
         field_columns = {
             "project_id": "project_id",
             "project_name": "project_name",
@@ -1902,6 +1952,11 @@ async def apply_off_process_cost_mutation(
                 raise MutationRejected(400, "invalid_amount", "amount must be a finite number") from exc
         else:
             value = _stringify(value)
+        if field_key in {"project_id", "cost_code"} and stored_raw.get("contract_ids"):
+            await _validated_off_process_contracts(
+                cur, stored_raw["contract_ids"], value if field_key == "project_id" else project_id,
+                value if field_key == "cost_code" else existing["cost_code"],
+            )
         await cur.execute(
             f"""update cloud_off_process_cost set {column}=%s,updated_at=now(),
             revision=revision+1 where org_id=%s and id=%s""",
@@ -1923,6 +1978,11 @@ async def apply_off_process_cost_mutation(
         "source_window": str(body.payload.get("source_window") or "off_process_cost").strip()
         or "off_process_cost",
     }
+    contract_ids = body.payload.get("contract_ids", stored_raw.get("contract_ids", []))
+    payload["contract_ids"] = await _validated_off_process_contracts(
+        cur, contract_ids, project_id, payload["cost_code"],
+    )
+    stored_raw.update(payload)
     await cur.execute(
         """insert into cloud_off_process_cost(
             id,org_id,project_name,cost_code,amount,cost_item,cost_desc,vendor_id,
@@ -1949,7 +2009,7 @@ async def apply_off_process_cost_mutation(
             payload["pay_date"],
             payload["include_in_dynamic"],
             project_id,
-            _json_payload(payload),
+            _json_payload(stored_raw),
         ),
     )
 

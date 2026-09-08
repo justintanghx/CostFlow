@@ -74,6 +74,7 @@ COST_CODE_DICT_FIELDS = {
 
 OFF_PROCESS_COST_FIELDS = {
     "op_project": "project_id",
+    "op_attributed_contract": "contract_ids",
     "op_cost_code": "cost_code",
     "op_payee": "payee",
     "op_amount": "amount",
@@ -365,7 +366,7 @@ def normalize_runtime_snapshot(
         native["widget_payload"] = cost_report_widget_payload(native)
     source_rows = _source_rows(clean_view, native)
     candidate_sources = {str(key): dict(value) for key, value in (candidate_sources or {}).items()}
-    if clean_view in {"flow", "cost_code"}:
+    if clean_view in {"flow", "cost_code", "off_process_cost"}:
         from .contract_candidates import bind_contract_candidates
 
         source_rows = bind_contract_candidates(source_rows, candidate_sources)
@@ -641,7 +642,7 @@ def runtime_row_authority(view_key, row, values, native, *, row_key):
     for field_key, descriptor in mutations.items():
         normalized_descriptor = {**descriptor, "field_key": field_key}
         source_key = source_key_for_field(field_key)
-        if field_key == "attributed_contract":
+        if field_key in {"attributed_contract", "op_attributed_contract"}:
             source_key = str(values.get("_contract_options_source") or source_key)
         if source_key:
             normalized_descriptor["options_source"] = source_key

@@ -384,10 +384,21 @@ async def describe_edit(cur, body, before, after, user, *, effects=None):
     value_field = before[value_index]["target"]["value_field"]
     automatic_value = ""
     contract_labels = {}
-    if body.entity_type == "contract_row_override":
+    contract_assignment = body.entity_type == "contract_row_override" or (
+        body.entity_type == "off_process_cost" and field == "contract_ids"
+    )
+
+    def assigned_ids(state):
+        if body.entity_type == "contract_row_override":
+            return json.loads((state or {}).get("contract_ids_json") or "[]")
+        raw = (state or {}).get("raw_json") or {}
+        raw = json.loads(raw) if isinstance(raw, str) else raw
+        return raw.get("contract_ids") or []
+
+    if contract_assignment:
         labels = ("归属合同", "Assigned contract")
         ids = {identity for item in (before[0], after[0]) for identity in
-               json.loads((item["state"] or {}).get("contract_ids_json") or "[]")}
+               assigned_ids(item["state"])}
         if ids:
             await cur.execute("select id,contract_no,contract_name from cloud_contract_ledger where org_id=%s and id=any(%s::text[])",
                               (user.org_id, sorted(ids)))
@@ -412,9 +423,9 @@ async def describe_edit(cur, body, before, after, user, *, effects=None):
             if automatic_value:
                 return f"{automatic_value}（自动）" if language == "zh" else f"{automatic_value} (automatic)"
             return "自动/未设置" if language == "zh" else "Automatic / unset"
-        if body.entity_type == "contract_row_override":
+        if contract_assignment:
             return " / ".join(contract_labels.get(identity) or ("合同已不可用" if language == "zh" else "Unavailable contract")
-                              for identity in json.loads(state.get("contract_ids_json") or "[]")) or ("未归属" if language == "zh" else "Unassigned")
+                              for identity in assigned_ids(state)) or ("未归属" if language == "zh" else "Unassigned")
         if field == "project_info_is_sub_row":
             return (("是" if state[value_field] else "否") if language == "zh"
                     else ("Yes" if state[value_field] else "No"))

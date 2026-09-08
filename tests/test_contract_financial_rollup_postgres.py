@@ -1,0 +1,80 @@
+"""Contract-aware source facts survive real PostgreSQL and typed row edits."""
+
+import json
+from decimal import Decimal
+
+from business_api.models import UserContext
+from business_api.postgres_repository import PostgresBusinessRepository
+from business_api.project_rollup_jobs import _load_p1_project_financial_facts
+from tests.test_business_api_postgres_roundtrip import _run_async
+from tests.test_business_api_postgres_roundtrip import postgres_dsn as _postgres_dsn
+from tests.test_master_edit_history_postgres import _commit
+from tests.test_project_analysis_outputs_postgres import _seed
+
+postgres_dsn = _postgres_dsn
+
+
+def test_contract_max_reads_persisted_flow_and_off_process_relations(postgres_dsn):
+    _run_async(_scenario(postgres_dsn))
+
+
+async def _scenario(dsn):
+    repository = PostgresBusinessRepository(dsn)
+    user = UserContext(user_id="contract-accounting", role="super_admin", project_ids=["project-1"])
+    try:
+        await _seed(repository)
+        async with repository._pool.connection() as conn:
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    "insert into cloud_project_budget_versions(org_id,project_id,version_id,budget_amount,"
+                    "snapshot_json,column_label_map_json,recognized_json) "
+                    "values('local','project-1','contract-budget',2000,%s,%s,%s)",
+                    (json.dumps({"values": [["01-01-0010", 2000]]}),
+                     json.dumps({"0": "cost_code", "1": "budget"}),
+                     json.dumps({"0": {"cost_code": "01-01-0010"}})))
+                await cur.execute(
+                    "insert into cloud_contract_ledger(id,org_id,project_id,contract_name,contract_amount,award_status) "
+                    "values('scoped-contract','local','project-1','Signed scope',1000,'已中标')")
+                await cur.execute(
+                    "insert into cloud_contract_ledger_lines(id,org_id,contract_id,project_id,scope_cost_code,split_amount) "
+                    "values('scoped-line','local','scoped-contract','project-1','01-01-0000',1000)")
+                for row_id in ("published-1-0", "published-1-1"):
+                    await cur.execute(
+                        "insert into business_contract_attribution_rows(org_id,row_id,project_id,contract_ids_json,output_revision) "
+                        "values('local',%s,'project-1','[\"scoped-contract\"]',1)", (row_id,))
+
+        fields = {"project_id": "project-1", "project_name": "Published project",
+                  "cost_code": "01-01-0010", "amount": "900", "include_in_dynamic": "yes",
+                  "payee": "Recipient A", "cost_desc": "Imported payment detail"}
+        await _commit(repository, user, "off_process_cost", "linked-expense", payload=fields)
+        await _commit(repository, user, "off_process_cost", "linked-expense", revision=1,
+                      payload={"project_id": "project-1", "field_key": "contract_ids", "new_value": "scoped-contract"})
+        await _commit(repository, user, "off_process_cost", "unassigned-expense", payload={**fields, "amount": "300"})
+
+        async def assert_facts(incurred):
+            async with repository._pool.connection() as conn:
+                async with conn.cursor() as cur:
+                    facts, _, _, _ = await _load_p1_project_financial_facts(cur, ("project-1",))
+            result = facts["project-1"]
+            assert result.incurred == Decimal(incurred)
+            assert result.pending == Decimal("2000") - Decimal(incurred)
+            assert result.dynamic == Decimal("2000")
+            assert result.paid == Decimal("85")
+            assert sum(Decimal(str(row["own_incurred_amount"])) for row in result.cost_codes) == Decimal(incurred)
+
+        # max(1000, linked flows 50 + linked cost 900) + unassigned flow 20
+        # + user cost 300 + retained fixture cost 50 (its net payments are 15).
+        await assert_facts("1370")
+        await _commit(repository, user, "off_process_cost", "linked-expense", revision=2,
+                      payload={**fields, "amount": "1100"})
+        await assert_facts("1520")
+        await _commit(repository, user, "off_process_cost", "linked-expense", operation="delete", revision=3,
+                      payload={"project_id": "project-1"})
+        await assert_facts("1370")
+        # An explicit unassignment wins over the persisted automatic matcher.
+        for row_id in ("published-1-0", "published-1-1"):
+            await _commit(repository, user, "contract_row_override", row_id,
+                          payload={"project_id": "project-1", "field_key": "contract_ids", "new_value": []})
+        await assert_facts("1420")
+    finally:
+        await repository._pool.close()

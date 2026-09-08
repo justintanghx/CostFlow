@@ -1733,6 +1733,7 @@ def test_project_rollup_uses_one_p1_fact_set_for_contract_flow_and_off_process()
                 {
                     "project_id": "project-1",
                     "cost_code": "01-10-0010 Contract work",
+                    "contract_ids_json": '["contract-1"]',
                     "paid_amount": 120,
                     "row_count": 3,
                 }

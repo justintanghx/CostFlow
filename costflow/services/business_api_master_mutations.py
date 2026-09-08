@@ -978,6 +978,8 @@ class BusinessApiOffProcessCostMutationAdapter:
         )
         if not clean_row_id:
             clean_row_id = uuid.uuid4().hex
+        if "contract_ids" in fields:
+            clean_fields["contract_ids"] = list(fields["contract_ids"] or [])
         return {
             "row_id": clean_row_id,
             **clean_fields,

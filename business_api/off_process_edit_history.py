@@ -1,5 +1,6 @@
 """Explicit personal-history inputs for a cost and its payment children."""
 
+import json
 from copy import deepcopy
 
 COST_FIELDS = (
@@ -32,6 +33,9 @@ def off_process_target(body):
                 "jsonb_fields": ["raw_json"]}
     if body.operation in {"delete", "restore"}:
         fields = ["is_deleted"]
+    elif field == "contract_ids" and "new_value" in body.payload:
+        return {"table": "cloud_off_process_cost", "keys": {"id": body.entity_id},
+                "fields": ["raw_json", "is_deleted"], "value_field": "raw_json"}
     elif field in COST_FIELDS and "new_value" in body.payload:
         fields = [field, "is_deleted"]
     elif not field:
@@ -57,10 +61,18 @@ def off_process_inverse(body, effects, *, side):
     else:
         operation = "upsert"
         field = _descriptor_field_key(body)
-        if field:
+        if field == "contract_ids":
+            raw = desired.get("raw_json") or {}
+            raw = json.loads(raw) if isinstance(raw, str) else raw
+            payload["new_value"] = raw.get("contract_ids", [])
+        elif field:
             payload["new_value"] = desired[field]
         else:
             payload.update({key: value for key, value in desired.items() if key not in {"raw_json", "is_deleted"}})
+            if body.entity_type == "off_process_cost":
+                raw = desired.get("raw_json") or {}
+                raw = json.loads(raw) if isinstance(raw, str) else raw
+                payload["contract_ids"] = raw.get("contract_ids", [])
     identity = body.entity_id
     if body.entity_type == "off_process_payment":
         identity = effects[0]["target"]["keys"]["payment_id"]

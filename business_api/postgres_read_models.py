@@ -1137,7 +1137,8 @@ class PostgresReadModelProvider:
                 cost.project_id,
                 cost.created_at,
                 cost.updated_at,
-                cost.revision,
+                coalesce((select business.revision from business_revisions business
+                          where business.entity_key='off_process_cost:' || cost.id), cost.revision) as revision,
                 cost.is_deleted,
                 cost.deleted_at,
                 cost.raw_json
@@ -1174,6 +1175,8 @@ class PostgresReadModelProvider:
                 normalized.get("include_in_dynamic"),
                 default=YES_VALUE,
             )
+            raw = _json_value(normalized.get("raw_json"))
+            normalized["contract_ids"] = list(raw.get("contract_ids") or []) if isinstance(raw, dict) else []
             child_payments = by_parent.get(_text(normalized.get("off_process_cost_id")), [])
             normalized["payments"] = child_payments
             normalized["op_paid_amount"] = round(
@@ -1181,6 +1184,17 @@ class PostgresReadModelProvider:
                 2,
             )
             payload_rows.append(normalized)
+        assigned_ids = sorted({cid for row in payload_rows for cid in row["contract_ids"]})
+        if assigned_ids:
+            contracts = {row["id"]: _row_dict(row) for row in self._fetchall(
+                """select id,contract_name as name,vendor_name as vendor,
+                contract_amount as total_amount,contracting_method as contract_method,true as resolved
+                from cloud_contract_ledger where org_id=%s and id=any(%s)
+                and coalesce(is_deleted,0)=0""", (self._org_id, assigned_ids),
+            )}
+            for row in payload_rows:
+                row["attributed_contract_entries"] = [contracts.get(cid, {"id": cid, "resolved": False})
+                                                       for cid in row["contract_ids"]]
         return {
             "rows": payload_rows,
             "source_complete": True,

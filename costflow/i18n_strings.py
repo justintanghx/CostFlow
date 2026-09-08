@@ -168,6 +168,7 @@ GRID_COLUMN_STRINGS: dict[str, dict[str, str]] = {
 'adjustment_log': {'en': 'Adjustment Log', 'zh': '调整记录'},
  'attachment': {'en': 'Flow Attachments & Count', 'zh': '流程附件及数量'},
  'attributed_contract': {'en': 'Attributed Contract', 'zh': '归属合同'},
+ 'op_attributed_contract': {'en': 'Attributed Contract', 'zh': '归属合同'},
  'bg_amount': {'en': 'Budget Amount', 'zh': '预算金额'},
  'bg_desc': {'en': 'Item Note', 'zh': '清单说明'},
  'bg_item': {'en': 'Budget Line Item', 'zh': '预算清单项'},

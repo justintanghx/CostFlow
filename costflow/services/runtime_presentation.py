@@ -1093,6 +1093,7 @@ def normalize_runtime_presentation_row(
         code = _text(normalized_values.get("cost_code"))
         description = _text(normalized_values.get("cost_code_description"))
         normalized_values["op_cost_code"] = _cost_code_with_english(code, description)
+        normalized_values["op_attributed_contract"] = _contract_attribution_alias(normalized_values)
     if (
         _presentation_contract_version(presentation_contract_version)
         == LEGACY_PRESENTATION_CONTRACT_VERSION

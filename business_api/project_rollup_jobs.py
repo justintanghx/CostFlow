@@ -34,7 +34,7 @@ ORG_ID = "local"
 PROJECT_ROLLUP_JOB_TYPE = "recalculate_project_rollups"
 PROJECT_ROLLUP_KEY = "project_rollup"
 COST_CODE_FINANCIAL_FACT_SCHEMA_VERSION = (
-    "costflow.project_cost_code_financial_fact.v10"
+    "costflow.project_cost_code_financial_fact.v11"
 )
 _COST_CODE_OVERRIDE_FIELDS = frozenset(
     {"incurred", "unincurred", "unincurred_remark"}
@@ -654,11 +654,20 @@ async def _load_p1_project_financial_facts(
         f"""
         with {canonical_flow_cost_facts_cte()}
         select fact.project_id,fact.cost_code,
+               coalesce(override.contract_ids_json,
+                        attribution.contract_ids_json,'[]') as contract_ids_json,
                sum(fact.split_amount) as paid_amount,count(*) as row_count
         from canonical_flow_cost_facts fact
+        left join cloud_contract_row_overrides override
+          on override.org_id=fact.org_id and override.row_id=fact.row_id
+         and coalesce(override.is_deleted,0)=0
+        left join business_contract_attribution_rows attribution
+          on attribution.org_id=fact.org_id and attribution.row_id=fact.row_id
+         and attribution.project_id=fact.project_id
         where fact.project_id=any(%s::text[])
           and fact.include_in_dynamic='yes'
-        group by fact.project_id,fact.cost_code
+        group by fact.project_id,fact.cost_code,
+                 coalesce(override.contract_ids_json,attribution.contract_ids_json,'[]')
         order by project_id,cost_code
         """,
         (ORG_ID, list(project_ids)),
@@ -669,6 +678,8 @@ async def _load_p1_project_financial_facts(
         """
         select parent.project_id,
                coalesce(nullif(parent.cost_code,''),'(unrecognized)') as cost_code,
+               coalesce(nullif(parent.raw_json,'')::jsonb->'contract_ids','[]'::jsonb)
+                 as contract_ids_json,
                sum(coalesce(nullif(parent.amount,''),'0')::numeric) as incurred_amount,
                sum(coalesce(payments.paid_amount,0)) as paid_amount,
                count(*) as row_count
@@ -684,7 +695,8 @@ async def _load_p1_project_financial_facts(
           and lower(btrim(coalesce(parent.include_in_dynamic,'')))
               not in ('no','false','0','否')
         group by parent.project_id,
-                 coalesce(nullif(parent.cost_code,''),'(unrecognized)')
+                 coalesce(nullif(parent.cost_code,''),'(unrecognized)'),
+                 coalesce(nullif(parent.raw_json,'')::jsonb->'contract_ids','[]'::jsonb)
         order by parent.project_id,cost_code
         """,
         (ORG_ID, ORG_ID, list(project_ids)),
@@ -784,15 +796,22 @@ async def _load_p1_project_financial_facts(
     budget_rows, budget_allocations = _budget_rows_by_project(
         current_budgets.values(), cost_code_index
     )
-    commitments = _commitments_by_project(
+    contract_scopes, contract_aliases = _contract_commitments_by_scope(
         contract_rows,
         cost_code_index=cost_code_index,
         project_ids=project_ids,
     )
+    commitments: dict[str, dict[str, Decimal]] = defaultdict(lambda: defaultdict(Decimal))
+    for (project_id, _contract_id, code), amount in contract_scopes.items():
+        commitments[project_id][code] += amount
+    unclassified_contracts = {
+        (pid, cid) for pid, cid, code in contract_scopes if code == "(unrecognized)"
+    } - {(pid, cid) for pid, cid, code in contract_scopes if code != "(unrecognized)"}
 
     flow_paid: dict[tuple[str, str], Decimal] = {}
     off_process_incurred: dict[tuple[str, str], Decimal] = {}
     off_process_paid: dict[tuple[str, str], Decimal] = {}
+    linked_costs: dict[tuple[str, str, str], Decimal] = defaultdict(Decimal)
     row_counts: dict[tuple[str, str], int] = defaultdict(int)
     parent_codes = _cost_code_parent_codes(cost_code_rows)
     for row in flow_rows:
@@ -805,6 +824,10 @@ async def _load_p1_project_financial_facts(
         )
         flow_paid[key] = flow_paid.get(key, Decimal("0")) + _decimal(
             row.get("paid_amount")
+        )
+        _add_linked_contract_cost(
+            linked_costs, contract_scopes, contract_aliases, unclassified_contracts, key,
+            row.get("contract_ids_json"), _decimal(row.get("paid_amount")),
         )
         row_counts[key] += int(row.get("row_count") or 0)
     for row in off_process_rows:
@@ -821,7 +844,22 @@ async def _load_p1_project_financial_facts(
         off_process_paid[key] = off_process_paid.get(
             key, Decimal("0")
         ) + _decimal(row.get("paid_amount"))
+        _add_linked_contract_cost(
+            linked_costs, contract_scopes, contract_aliases, unclassified_contracts, key,
+            row.get("contract_ids_json"), _decimal(row.get("incurred_amount")),
+        )
         row_counts[key] += int(row.get("row_count") or 0)
+
+    # Actual costs stay on their source subject once. Only the uncovered part
+    # of each signed contract's registered scope is added at that scope. This
+    # is algebraically max(commitment, linked flow + linked off-process), while
+    # unassigned costs and other contracts cannot consume its commitment.
+    uncovered_commitments: dict[tuple[str, str], Decimal] = defaultdict(Decimal)
+    for scope, amount in contract_scopes.items():
+        project_id, _contract_id, code = scope
+        uncovered_commitments[(project_id, code)] += max(
+            amount - linked_costs.get(scope, Decimal("0")), Decimal("0")
+        )
 
     facts_by_project: dict[str, P1ProjectFinancialFacts] = {}
     version_ids: dict[str, str] = {}
@@ -882,9 +920,8 @@ async def _load_p1_project_financial_facts(
         paid_by_code: dict[str, Decimal] = {}
         for code in codes:
             flow_amount = flow_paid.get((project_id, code), Decimal("0"))
-            commitment = commitment_by_code.get(code, Decimal("0"))
             incurred_by_code[code] = (
-                max(commitment, flow_amount) if commitment > 0 else flow_amount
+                flow_amount + uncovered_commitments.get((project_id, code), Decimal("0"))
             ) + off_process_incurred.get((project_id, code), Decimal("0"))
             paid_by_code[code] = flow_amount + off_process_paid.get(
                 (project_id, code),
@@ -1307,17 +1344,18 @@ def _legacy_budget_rows_by_project(
     return {project_id: dict(by_code) for project_id, by_code in grouped.items()}
 
 
-def _commitments_by_project(
+def _contract_commitments_by_scope(
     rows: list[dict[str, Any]],
     *,
     cost_code_index: Any,
     project_ids: tuple[str, ...],
-) -> dict[str, dict[str, Decimal]]:
+) -> tuple[dict[tuple[str, str, str], Decimal], dict[tuple[str, str], str]]:
+    from costflow.services.budget_recognition import recognize_contract_leaf_code
     from costflow.services.contract_index import (
-        ContractIndex,
         _dedup_ledger_contracts,
+        _is_signed,
     )
-    from costflow.services.contract_matching import LedgerContract
+    from costflow.services.contract_matching import LedgerContract, _norm
 
     grouped: dict[tuple[str, str], dict[str, Any]] = {}
     for row in rows:
@@ -1351,17 +1389,70 @@ def _commitments_by_project(
                     float(_decimal(row.get("split_amount"))),
                 )
             )
-    contracts = _dedup_ledger_contracts(
-        [LedgerContract(**contract) for contract in grouped.values()]
-    )
-    index = ContractIndex.build(contracts, cost_code_index, None)
-    return {
-        project_id: {
-            code: _decimal(amount)
-            for code, amount in index.commitment_for_project(project_id).items()
-        }
-        for project_id in project_ids
-    }
+    all_contracts = [LedgerContract(**contract) for contract in grouped.values()]
+    contracts = _dedup_ledger_contracts(all_contracts)
+
+    def identity(contract):
+        return (_norm(contract.project), _norm(contract.name), _norm(contract.vendor),
+                round(contract.amount, 2))
+
+    # Preserve the existing duplicate-import identity rule, including links
+    # that still name the duplicate which the commitment index consolidates.
+    retained = {identity(contract): contract.contract_id for contract in contracts}
+    aliases = {(contract.project, contract.contract_id): retained[identity(contract)]
+               for contract in all_contracts}
+    scopes: dict[tuple[str, str, str], Decimal] = defaultdict(Decimal)
+    for contract in contracts:
+        if not _is_signed(contract.award_status) or contract.project not in project_ids:
+            continue
+        for raw_code, amount in contract.lines or [("", contract.amount)]:
+            code, _description = recognize_contract_leaf_code(
+                raw_code, contract.contract_method, contract.name, cost_code_index
+            )
+            # An unresolved scope is a classification warning, never permission
+            # to remove a signed liability. Keep it in the same visible unmatched
+            # bucket as other cost sources, without rewriting the ledger text.
+            scopes[(contract.project, contract.contract_id, code or "(unrecognized)")] += _decimal(amount)
+    return dict(scopes), aliases
+
+
+def _add_linked_contract_cost(
+    linked_costs: dict[tuple[str, str, str], Decimal],
+    scopes: dict[tuple[str, str, str], Decimal],
+    aliases: dict[tuple[str, str], str],
+    unclassified_contracts: set[tuple[str, str]],
+    source_key: tuple[str, str],
+    raw_contract_ids: Any,
+    amount: Decimal,
+) -> None:
+    """Consume one persisted attribution against its most specific scope."""
+    from costflow.cost_rollup import code_ancestors
+
+    try:
+        ids = json.loads(raw_contract_ids) if isinstance(raw_contract_ids, str) else raw_contract_ids
+    except (TypeError, json.JSONDecodeError) as exc:
+        raise FinancialAuthorityError("contract attribution JSON is invalid") from exc
+    if ids is None:
+        ids = []
+    if not isinstance(ids, list) or any(not isinstance(value, str) or not value.strip() for value in ids):
+        raise FinancialAuthorityError("contract attribution must contain contract identities")
+    ids = list(dict.fromkeys(ids))
+    if len(ids) > 1:
+        raise FinancialAuthorityError("cost row has multiple contract attributions without an allocation")
+    if not ids:
+        return
+    project_id, code = source_key
+    contract_id = aliases.get((project_id, ids[0]), ids[0])
+    for candidate in (code, *code_ancestors(code)):
+        scope = (project_id, contract_id, candidate)
+        if scope in scopes:
+            linked_costs[scope] += amount
+            return
+    unresolved = (project_id, contract_id, "(unrecognized)")
+    if (project_id, contract_id) in unclassified_contracts:
+        # A wholly unclassified contract still has one exact identity and one
+        # total. Do not infer an allocation when it also has recognized scopes.
+        linked_costs[unresolved] += amount
 
 
 def _decimal(value: Any) -> Decimal:

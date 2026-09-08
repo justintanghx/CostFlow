@@ -1,0 +1,81 @@
+"""Shared terminal-job coverage must stay cheap without weakening publication guards."""
+
+import psycopg
+from psycopg.rows import dict_row
+
+from business_api.project_analysis_outputs import SCHEMA_VERSION
+from business_api.project_runtime_outputs import _published_rows, read_project_generations
+from costflow.services.runtime_presentation import PRESENTATION_CONTRACT_VERSION
+from tests.test_business_api_postgres_roundtrip import postgres_dsn as _postgres_dsn
+
+postgres_dsn = _postgres_dsn
+
+
+def test_org_guard_shares_terminal_coverage_and_preserves_pending_scope(postgres_dsn):
+    with psycopg.connect(postgres_dsn, autocommit=True, row_factory=dict_row) as conn:
+        conn.execute("set statement_timeout='5s'")
+        conn.execute("""insert into cloud_project_master(org_id,project_id,project_name)
+          select 'local','project-'||lpad(i::text,3,'0'),'Project '||i
+          from generate_series(1,438) i""")
+        conn.execute("""insert into business_mutations(audit_id,operation_id,diagnostics_id,user_id,
+          entity_key,operation,entity_type,base_revision,revision)
+          values('global','op','diag','user','project_master:1','upsert','project_master',0,1),
+                ('local','op','diag','user','cost_code_override:1','upsert','cost_code_override',0,1)""")
+        conn.execute("""insert into business_compute_jobs(job_id,audit_id,operation_id,diagnostics_id,
+          job_type,status,project_ids) select 'old-'||i,'global','op','diag',
+          'recalculate_project_rollups','dead','["project-001"]' from generate_series(1,2219) i""")
+        conn.execute("""insert into business_project_terminal_coverage(org_id,content_hash,job_ids)
+          select 'local',repeat('a',64),jsonb_agg(job_id order by job_id) from business_compute_jobs""")
+        conn.execute("""insert into business_project_analysis_heads(org_id,project_id,revision,schema_version,manifest)
+          select org_id,project_id,1,%s,'{}' from cloud_project_master""", (SCHEMA_VERSION,))
+        conn.execute("""insert into business_project_runtime_snapshots(org_id,project_id,revision,view_key,
+          contract_version,payload,manifest,content_hash,terminal_coverage_hash)
+          select org_id,project_id,1,'project_facts',%s,'{}','{"projection_revision":"1"}',
+          repeat('b',64),repeat('a',64) from cloud_project_master""", (PRESENTATION_CONTRACT_VERSION,))
+        selected = tuple(f"project-{i:03}" for i in range(1, 439))
+        observed = []
+
+        def fetch(sql, params):
+            observed.append((sql, params))
+            return conn.execute(sql, params).fetchall()
+
+        # Same production-sized shared coverage that previously ran once per project.
+        assert len(read_project_generations(fetch, org_id="local", project_ids=selected)) == 438
+        query, params = observed[-1]
+        plan = conn.execute("explain (analyze, format json, timing off) " + query, params).fetchone()["QUERY PLAN"][0]["Plan"]
+
+        def nodes(node):
+            yield node
+            for child in node.get("Plans", []):
+                yield from nodes(child)
+
+        scans = [node for node in nodes(plan) if node.get("Relation Name") == "business_compute_jobs"]
+        assert scans and sum(node["Actual Loops"] for node in scans) == 1
+
+        def pending():
+            return {row["project_id"] for row in _published_rows(
+                fetch, org_id="local", project_ids=selected[:2]) if row["pending"]}
+
+        assert pending() == set()
+        for status in ("queued", "leased", "running", "failed", "dead", "cancelled"):
+            with conn.transaction(force_rollback=True):
+                conn.execute("""insert into business_compute_jobs(job_id,audit_id,operation_id,diagnostics_id,
+                  job_type,status,project_ids) values('new','local','op','diag',
+                  'recalculate_project_rollups',%s,'["project-002"]')""", (status,))
+                assert pending() == {"project-002"}
+                conn.execute("update business_compute_jobs set audit_id='global' where job_id='new'")
+                assert pending() == set(selected[:2])
+        with conn.transaction(force_rollback=True):
+            # Publication coverage never acknowledges a job that is active again.
+            conn.execute("update business_compute_jobs set status='running' where job_id='old-1'")
+            assert pending() == set(selected[:2])
+        with conn.transaction(force_rollback=True):
+            # Preserve verified rollback rows whose coverage is still stored inline.
+            conn.execute("""update business_project_runtime_snapshots set terminal_coverage_hash=null,
+              included_terminal_jobs=(select job_ids from business_project_terminal_coverage)
+              where project_id='project-001'""")
+            assert pending() == set()
+            conn.execute("""update business_project_runtime_snapshots
+              set included_terminal_jobs=included_terminal_jobs-'old-1'
+              where project_id='project-001'""")
+            assert pending() == {"project-001"}
