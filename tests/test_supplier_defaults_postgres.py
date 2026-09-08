@@ -370,3 +370,73 @@ def test_refresh_payee_selection_preserves_leaf_manual_scope_and_supplier_audit(
             await repository._pool.close()
 
     _run_async(scenario())
+
+
+def test_refresh_payee_selection_remains_bounded_before_source_statistics(postgres_dsn):
+    """A fresh source import must not pair every source with every eligible leaf."""
+    import os
+
+    from psycopg import Connection, conninfo
+
+    from business_api.supplier_master import supplement_refresh_suppliers
+
+    # Only the existing isolated test schema uses controlled statistics. The
+    # runtime still uses its real restricted role and unchanged planner settings.
+    admin_dsn = conninfo.make_conninfo(
+        os.environ["COSTFLOW_TEST_POSTGRES_ADMIN_DSN"],
+        options=conninfo.conninfo_to_dict(postgres_dsn)["options"],
+    )
+    tables = ("source_transactions", "business_flow_projection_leaf_rows")
+    prior_options = {}
+    with Connection.connect(admin_dsn) as admin:
+        for table in tables:
+            options = admin.execute("select reloptions from pg_class where oid=%s::regclass", (table,)).fetchone()[0] or []
+            prior_options[table] = next((option.split("=", 1)[1] for option in options
+                                         if option.startswith("autovacuum_enabled=")), None)
+            assert prior_options[table] in {None, "true", "false"}
+            admin.execute(f"alter table {table} set (autovacuum_enabled=false)")
+
+    async def scenario():
+        repository = PostgresBusinessRepository(postgres_dsn)
+        try:
+            async with repository._pool.connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute("set local statement_timeout='5s'")
+                    changed = await supplement_refresh_suppliers(cur, {"job_id": "cold-payee-selection"},
+                                                                  source_key="speed_lark")
+                    assert len(changed) == 1
+                    await cur.execute("select vendor_name,revision,is_deleted from cloud_vendor_master where vendor_id=%s",
+                                      (changed[0],))
+                    assert await cur.fetchone() == {"vendor_name": "Cold Fixture Roofing", "revision": 1, "is_deleted": 0}
+                    await cur.execute("select count(*) as n from business_mutations where user_id='system:supplier-refresh' "
+                                      "and payload->>'action'='created'")
+                    assert (await cur.fetchone())["n"] == 1
+                    await cur.execute("select count(*) as n from source_transactions where source_key='speed_lark' "
+                                      "and is_deleted=0 and payee in ('Acme','Cold Fixture Roofing')")
+                    assert (await cur.fetchone())["n"] == 30000
+                    await cur.execute("select count(*) as n from business_flow_projection_leaf_rows "
+                                      "where org_id='local' and source_key='speed_lark' and is_leaf and output_revision=1")
+                    assert (await cur.fetchone())["n"] == 40000
+        finally:
+            await repository._pool.close()
+
+    try:
+        with Connection.connect(admin_dsn) as admin:
+            admin.execute("insert into source_transactions(source_key,record_key,payee) "
+                          "select 'speed_lark','cold-'||n,case when n=30000 then 'Cold Fixture Roofing' else 'Acme' end "
+                          "from generate_series(1,30000) n")
+            admin.execute("insert into business_flow_projection_leaf_rows"
+                          "(org_id,source_key,record_key,record_id,row_id,level,sort_order,is_leaf,output_revision) "
+                          "select 'local','speed_lark','cold-'||((n-1)%30000+1),(n-1)%30000+1,"
+                          "'cold-leaf-'||n,0,n,true,1 from generate_series(1,40000) n")
+            estimates = admin.execute("select reltuples from pg_class where oid=any(%s::regclass[])",
+                                       (list(tables),)).fetchall()
+            assert len(estimates) == 2 and all(row[0] < 0 for row in estimates), "fresh tables must have no ANALYZE statistics"
+        _run_async(scenario())
+    finally:
+        with Connection.connect(admin_dsn) as admin:
+            for table, previous in prior_options.items():
+                if previous is None:
+                    admin.execute(f"alter table {table} reset (autovacuum_enabled)")
+                else:
+                    admin.execute(f"alter table {table} set (autovacuum_enabled={previous})")

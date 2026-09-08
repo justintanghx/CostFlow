@@ -674,20 +674,83 @@ source-hash CPU time. A previous isolated query probe ran the payee SELECT quick
 after other reads and automatic statistics maintenance, so it does not establish
 the execution plan of this slow initial statement.
 
-The next candidate selects eligible leaves before joining payee sources and uses
+The `26fe2b15` candidate selects eligible leaves before joining payee sources and uses
 one parameterized multi-row INSERT per bounded batch for the measured write
 paths. All values remain bound parameters; conflict resolution, transaction
 ownership, audit, source identity and cancellation checkpoints remain with their
-existing callers. These changes require focused correctness checks and a new
-exclusive full-source run before their benefit can be claimed.
+existing callers.
 
 The candidate passed 68 focused checks (37 real PostgreSQL, 31 pure), including
 the complete 251-row source/job/two-reader path, unchanged-refresh supplier
 restoration, exact old/new payee selection, source and financial later-batch
 rollback, complete dependency-version fences, independent proof validation and
-bounded prepared capacity. Compilation and focused lint checks passed. The
-new full-source and concurrent-edit timings, final product gate and deployment
-remain pending; passing correctness checks alone does not establish low latency.
+bounded prepared capacity. Compilation and focused lint checks passed.
+
+Its exclusive full-source run reached financial readiness in **316.645 seconds**
+and two 108-row summaries in **319.080 seconds**. The exact payee SELECT still
+took **254.652 seconds**: materializing eligible leaves did not resolve the
+minute-scale query. Vendor and supplier INSERT time did improve to 2.637 and
+2.928 seconds respectively. Source acknowledgment remained 11.087 seconds;
+the actual source content hash took 0.756 seconds. The 1,000-row refresh reached
+financial readiness in 30.435 seconds and both summaries in 32.406 seconds.
+All complete financial hashes matched `a1702e9f`, and raw/manual/OCC/history and
+two-reader checks passed. This remains a performance failure.
+
+In the separate 438-project/20,254-budget-entry fixture, initial financial
+publication took 14.707 seconds and produced zero project packets. One requested
+packet took 1.562 seconds. An independent API-service edit during final financial
+publication still needed **3.695 seconds**, including 2.926 seconds waiting for
+the dependency gate. The financial transaction held that gate for 3.612 seconds.
+Three serial edits during unlocked preparation returned in 0.902/0.611/0.632
+seconds; stale preparation rolled back and the finite queue drain converged
+across two readers. These service measurements exclude HTTP, WAN and Qt latency.
+
+### Supplier query plan and controlled statistics
+
+The first actual-helper diagnostic found the source table had already been
+automatically analyzed: the same query completed in 0.347 seconds. Earlier
+isolated fast probes also overlapped automatic analysis. Neither fast result
+explains the slow statement's execution plan.
+
+A separate controlled experiment retained the real 30,000-source/40,000-leaf
+fixture, runtime role, RLS and bound parameters. Only the disposable test tables
+had automatic analysis disabled; their owner subsequently analyzed the leaf
+table and then the source table. No production setting changed. With source
+statistics absent, the original plan estimated one source row, scanned by
+`source_key` alone and put `record_key` in a join filter against a repeatedly
+scanned leaf CTE. This can pair 30,000 sources with 40,000 leaves. The candidate
+uses a correlated `LATERAL ... LIMIT 1` lookup through the existing unique
+`(source_key, record_key)` identity, bounding each leaf's source lookup.
+
+| Statistics state | Original default query | Candidate default query |
+| --- | --- | --- |
+| Neither table analyzed | Timed out after 60.007 s | 0.340 s |
+| Only leaf table analyzed | Timed out after 60.008 s | 0.297 s |
+| Both tables analyzed | 0.143 s | 0.328 s |
+
+All three cells returned the same 1,778 complete typed rows and hash. For the
+two timeouts, unchanged original SQL with nested loops disabled supplied the
+explicitly diagnostic semantic oracle; default planner settings were restored
+before running the candidate. This establishes the query-plan failure and
+candidate equivalence, not a new complete-import timing. The candidate's full
+source path, final publication-lock improvement, final product gate and
+production rollout still require qualification.
+
+The retained PostgreSQL regression creates 30,000 sources and 40,000 leaves
+before source statistics exist, then calls the real restricted-role supplier
+helper with a five-second statement bound. The prior SQL failed with a real
+timeout at 5.002 seconds; the candidate SELECT completed in 0.245 seconds and
+created the expected supplier and audit without changing source/leaf counts.
+All nine supplier tests and three neighboring source-import tests passed,
+including the existing full-row differential/manual/source-scope cases.
+
+A separate complete-vector microbenchmark checked 60,877 dependency keys in
+sparse and dense revision tables. Pre-encoding one JSON object reduced four
+validation calls, including encoding, from 1.088 to 0.835 seconds (sparse) and
+1.857 to 1.319 seconds (dense). Replacing acquisition's two full-vector reads
+with two independent boolean checks was slower. All key/change/zero/missing,
+large-integer and malformed-guard cases agreed. These warm temporary-table
+results do not establish a final-lock improvement; acquisition remains unchanged.
 
 ## Project calculation eligibility under discussion
 
