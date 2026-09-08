@@ -177,3 +177,41 @@ def test_display_code_alias_preserves_the_published_leaf_edit_authority(qapp):
     bundle["authority"]["cost_code"].pop(source_key)
     with pytest.raises(ReadModelUnavailable, match="edit authority"):
         materialize_project_view(bundle, "cost_code", **_args(bundle))
+
+
+def test_subject_off_process_contract_uses_same_assignment_as_source_view(qapp):
+    from business_api.project_facts_publication import _authority
+
+    scope, original = _fixture()
+    flow = scope["flows"][0]
+    contract = {"id": "contract-1", "name": "Plumbing", "label": "Plumbing agreement",
+                "vendor": "Supplier", "total_amount": 1000, "resolved": True,
+                "project_id": "project-1", "lines": []}
+    flow.update(source_key="off_process_cost", record_key="cost-1", record_id=901,
+                row_id="offproc-cost-1", is_off_process=True, off_process_id="cost-1",
+                row_revision=7, contract_ids=["contract-1"], attributed_contract_entries=[contract])
+    candidates = {"contract_ledger": {"state": "ready", "revision": "9", "entries": [contract]}}
+    native = {**original["presentation_context"]["native"], "project_id": "project-1",
+              "project_ids": ["project-1"], "projection_revision": "9"}
+    authority = _authority(scope, native=native, masters=[], candidates=candidates)
+    bundle = pack_project_facts(scope, org_id="local", project_id="project-1", revision=9,
+                                component_revisions=original["component_revisions"], authority=authority,
+                                presentation_context={"native": native, "candidate_sources": candidates})
+    subject = materialize_project_view(bundle, "cost_code", **_args(bundle))
+    row = next(item for item in subject["rows"] if item["values"].get("off_process_id") == "cost-1")
+    subject_edit = row["field_mutations"]["attributed_contract"]
+    source = normalize_runtime_snapshot("off_process_cost", {"source_complete": True, "rows": [{
+        "id": "cost-1", "project_id": "project-1", "revision": 7,
+        "cost_code": flow["recognized_cost_code"], "contract_ids": ["contract-1"],
+        "attributed_contract_entries": [contract],
+    }]}, candidate_sources={"contract_ledger": candidates["contract_ledger"]})
+    source_row = source["rows"][0]
+    source_edit = source_row["field_mutations"]["op_attributed_contract"]
+    for key in ("entity_type", "entity_id", "operation", "expected_revision", "payload"):
+        assert subject_edit[key] == source_edit[key]
+    assert subject_edit["entity_type"] == "off_process_cost"
+    assert subject_edit["entity_id"] == "cost-1" and subject_edit["expected_revision"] == 7
+    assert subject_edit["payload"]["field_key"] == "contract_ids"
+    assert row["values"]["attributed_contract"] == source_row["values"]["op_attributed_contract"]
+    options = subject["candidate_sources"][subject_edit["options_source"]]["options"]
+    assert [option["value"] for option in options] == ["contract-1"]

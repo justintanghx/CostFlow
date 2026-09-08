@@ -891,6 +891,7 @@ def _field_mutations(
                         payload={"row_id": cost_id, "project_id": project_id, "field_key": field},
                     )
                     for column, field in {
+                        "attributed_contract": "contract_ids",
                         "recognized_cost_code": "cost_code",
                         "split_amount": "amount",
                         "include_in_dynamic": "include_in_dynamic",

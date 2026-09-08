@@ -775,8 +775,10 @@ comparison column participates in export. Limits are 20,000 retained payments,
 Off-process costs expose an editable, exportable Attributed Contract column
 immediately after Project Name. Each cost selects zero or one applicable contract
 from its project and registered child-code scope. The existing source JSON retains
-the identity through full-row saves, reimports and personal undo/redo. Read models
-publish the business edit revision so an undo followed by a fresh edit uses the
+the identity through full-row saves, reimports and personal undo/redo. The subject
+view's synthetic off-process contract editor routes edits to that same cost
+identity and mutation; real flow leaves retain their shared flow contract override.
+Read models publish the business edit revision so an undo followed by a fresh edit uses the
 same concurrency guard. Ledger accounting fills the project, recognized subject,
 signed cost, item/description, payee, payment date and payment child; original
 flow number, bank card, signed source amount, worksheet and row stay in the ledger
