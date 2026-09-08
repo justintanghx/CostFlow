@@ -13,14 +13,20 @@ from .financial_authority import p1_effective_in_dynamic_sql
 CANONICAL_FLOW_COST_FACT_INTERFACE = "canonical_flow_cost_facts.v1"
 
 
-def canonical_flow_cost_facts_cte(*, name: str = "canonical_flow_cost_facts") -> str:
+def canonical_flow_cost_facts_cte(*, name: str = "canonical_flow_cost_facts", project_scoped: bool = False,
+                                  materialized: bool = False) -> str:
     """Return the bounded-org CTE for authoritative Flow leaf cost facts.
 
-    The CTE owns one ``%s`` parameter: the organization id.  It is explicitly
+    The default CTE owns one ``%s`` parameter: the organization id.  It is explicitly
     non-materialized so each consumer's indexed project/record predicate can
     be pushed into the leaf scan.  Consumers may filter or aggregate its rows
     but must not repeat recognition, source-field fallback, amount-overlay, or
-    dynamic-membership rules.
+    dynamic-membership rules. Single-project consumers may set ``project_scoped``
+    to materialize their leaf input before joining sources. This owns two extra
+    leading parameters (organization id, project id array), preventing a source
+    scan over the entire organization for each independently published project.
+    A consumer with many outer joins may also materialize the canonical CTE to
+    keep those joins from expanding its source/overlay planning unit.
     """
 
     if not name.isidentifier():
@@ -29,8 +35,16 @@ def canonical_flow_cost_facts_cte(*, name: str = "canonical_flow_cost_facts") ->
         source_alias="source",
         cell_alias="include_state",
     )
+    leaf_relation = "business_flow_projection_leaf_rows"
+    scoped_input = ""
+    if project_scoped:
+        leaf_relation = f"{name}_project_leaves"
+        scoped_input = f"""{leaf_relation} as materialized (
+          select * from business_flow_projection_leaf_rows
+          where org_id=%s and is_leaf=true and recognized_project_id=any(%s)
+        ), """
     return f"""
-    {name} as not materialized (
+    {scoped_input}{name} as {"materialized" if materialized else "not materialized"} (
       select /* {CANONICAL_FLOW_COST_FACT_INTERFACE} */
              leaf.org_id,leaf.source_key,leaf.record_key,leaf.record_id,
              leaf.row_id,leaf.parent_row_id,leaf.level,leaf.sort_order,
@@ -65,7 +79,7 @@ def canonical_flow_cost_facts_cte(*, name: str = "canonical_flow_cost_facts") ->
              coalesce(include_state.revision,0) as include_in_dynamic_revision,
              coalesce(amount_state.revision,0) as flow_amount_override_revision,
              coalesce(remark_state.revision,0) as remark_state_revision
-      from business_flow_projection_leaf_rows leaf
+      from {leaf_relation} leaf
       join source_transactions source
         on source.org_id=leaf.org_id
        and source.source_key=leaf.source_key

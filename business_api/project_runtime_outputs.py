@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import gzip
+
 from costflow.services.cloud_runtime import canonical_snapshot_content_hash
 from costflow.services.runtime_presentation import PRESENTATION_CONTRACT_VERSION
 
@@ -42,11 +44,17 @@ async def persist_project_facts(cur, *, org_id, project_id, revision, previous_r
                                  facts, digest, metadata, encoded, included_terminal_jobs=None, terminal_jobs=None):
     from psycopg.types.json import Jsonb
 
+    from .project_analysis_outputs import _build_with_transaction_reader
+
     if len(facts["leaves"]) > MAX_PROJECT_RUNTIME_ROWS:
         raise ReadModelUnavailable("project facts exceed their bounded leaf capacity")
     if terminal_jobs is None:
         terminal_jobs = await load_publication_terminal_jobs(cur)
     failed_jobs = publication_terminal_coverage(terminal_jobs, project_id, included_terminal_jobs)
+    # The publisher already encoded this exact validated fact tree. Reuse its
+    # JSON for PostgreSQL instead of traversing it again in the event-loop's
+    # parameter adapter. Retain these bytes only for this project's INSERT.
+    serialized = await _build_with_transaction_reader(cur, lambda _fetchall: gzip.decompress(encoded))
     await cur.execute("insert into business_project_terminal_coverage(org_id,content_hash,job_ids) "
                       "values(%s,encode(sha256(convert_to(%s::jsonb::text,'UTF8')),'hex'),%s) "
                       "on conflict(org_id,content_hash) do nothing",
@@ -55,7 +63,7 @@ async def persist_project_facts(cur, *, org_id, project_id, revision, previous_r
                       "(org_id,project_id,revision,view_key,contract_version,payload,manifest,content_hash,terminal_coverage_hash,payload_gzip) "
                       "values(%s,%s,%s,'project_facts',%s,%s,%s,%s,encode(sha256(convert_to(%s::jsonb::text,'UTF8')),'hex'),%s)",
                       (org_id, project_id, revision, PRESENTATION_CONTRACT_VERSION,
-                       Jsonb(facts), Jsonb(metadata), digest, Jsonb(failed_jobs), encoded))
+                       Jsonb(facts, dumps=lambda _facts: serialized), Jsonb(metadata), digest, Jsonb(failed_jobs), encoded))
     await cur.execute("delete from business_project_runtime_snapshots where org_id=%s and project_id=%s "
                       "and revision<>all(%s::bigint[])", (org_id, project_id, [revision, previous_revision]))
 

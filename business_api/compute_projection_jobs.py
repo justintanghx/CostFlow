@@ -938,11 +938,11 @@ async def claim_compute_job(
         )
         update business_compute_jobs job
         set status='leased',lease_owner=%s,lease_token=%s,
-            lease_expires_at=now() + (%s * interval '1 second'),
-            heartbeat_at=now(),attempts=job.attempts+1,
-            started_at=coalesce(job.started_at,now()),finished_at=null,last_error=null
+            lease_expires_at=clock_timestamp() + (%s * interval '1 second'),
+            heartbeat_at=clock_timestamp(),attempts=job.attempts+1,
+            started_at=coalesce(job.started_at,clock_timestamp()),finished_at=null,last_error=null
             ,progress_stage='leased',progress_current=1,progress_total=4,
-            progress_updated_at=now()
+            progress_updated_at=clock_timestamp()
         from candidate
         where job.job_id=candidate.job_id
         returning job.*
@@ -1279,10 +1279,10 @@ async def complete_compute_job(
             request_scope=case when %s::boolean is null then request_scope else
               jsonb_set(request_scope,'{{dependency_global}}',to_jsonb(%s::boolean),true) end,
             output_detail={output_detail_sql},
-            finished_at=now(),lease_owner=null,lease_token=null,
-            lease_expires_at=null,heartbeat_at=now(),last_error=null,
+            finished_at=clock_timestamp(),lease_owner=null,lease_token=null,
+            lease_expires_at=null,heartbeat_at=clock_timestamp(),last_error=null,
             progress_stage='succeeded',progress_current=1,progress_total=1,
-            progress_updated_at=now()
+            progress_updated_at=clock_timestamp()
         where job_id=%s and status='running' and lease_token=%s
           and cancel_requested_at is null
         """,
@@ -1373,6 +1373,8 @@ async def run_compute_projection_jobs(
             break
         job_id = str(job.get("job_id") or "")
         job_type = str(job.get("job_type") or "").strip()
+        attempt_started = time.perf_counter()
+        completed_before_attempt = len(items)
         control_token = bind_job_runtime_control(control)
         cancel_observed = asyncio.Event()
         cancel_monitor_stop = asyncio.Event()
@@ -1382,10 +1384,10 @@ async def run_compute_projection_jobs(
             async with connection.cursor() as cur:
                 await cur.execute(
                     """
-                    update business_compute_jobs set status='running',heartbeat_at=now(),
-                      lease_expires_at=now() + (%s * interval '1 second'),
+                    update business_compute_jobs set status='running',heartbeat_at=clock_timestamp(),
+                      lease_expires_at=clock_timestamp() + (%s * interval '1 second'),
                       progress_stage='preparing',progress_current=1,progress_total=4,
-                      progress_updated_at=now()
+                      progress_updated_at=clock_timestamp()
                     where job_id=%s and status='leased' and lease_token=%s
                       and cancel_requested_at is null
                     returning job_id
@@ -1533,6 +1535,15 @@ async def run_compute_projection_jobs(
                 )
             finally:
                 reset_job_runtime_control(control_token)
+                # Transaction-start timestamps hide time spent inside a handler.
+                # Measure each attempt without logging business data or identifiers.
+                outcome = items[-1].status if len(items) > completed_before_attempt else "interrupted"
+                print(json.dumps({
+                    "event": "compute_job_finished",
+                    "job_type": job_type if job_type in PERSISTED_OUTPUT_HANDLERS else "unregistered",
+                    "status": outcome,
+                    "elapsed_ms": round((time.perf_counter() - attempt_started) * 1000, 3),
+                }, separators=(",", ":")), flush=True)
     return ComputeJobRunResponse(
         attempted=len(items),
         completed=sum(item.status == "succeeded" for item in items),
@@ -1554,7 +1565,7 @@ async def _dead_letter_expired_compute_jobs(
     await cur.execute(
         f"""
         update business_compute_jobs dependent
-        set status='dead',finished_at=now(),
+        set status='dead',finished_at=clock_timestamp(),
             last_error='upstream compute dependency did not succeed',
             lease_owner=null,lease_token=null,lease_expires_at=null
         where dependent.status in ('queued','failed')
@@ -1575,7 +1586,7 @@ async def _dead_letter_expired_compute_jobs(
     await cur.execute(
         f"""
         update business_compute_jobs
-        set status='dead',finished_at=now(),
+        set status='dead',finished_at=clock_timestamp(),
             last_error='lease expired after maximum attempts',
             lease_owner=null,lease_token=null,lease_expires_at=null
         where status in ('leased','running') and cancel_requested_at is null

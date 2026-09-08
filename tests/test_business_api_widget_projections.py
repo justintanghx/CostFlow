@@ -35,10 +35,27 @@ from costflow.services.cloud_view_authority import (
 from costflow.services.runtime_presentation import (
     LEGACY_PRESENTATION_CONTRACT_VERSION,
     PRESENTATION_CONTRACT_VERSION,
+    SUPPORTED_PRESENTATION_CONTRACT_VERSIONS,
     presentation_contract_payload,
     presentation_filter_values,
     presentation_widget_fields,
 )
+
+
+@pytest.mark.parametrize("version", sorted(SUPPORTED_PRESENTATION_CONTRACT_VERSIONS))
+def test_off_process_registry_preserves_shipped_wire_contract(version):
+    from costflow.services.runtime_presentation import VIEW_PRESENTATION_CONTRACTS
+
+    assert "op_attributed_contract" in VIEW_PRESENTATION_CONTRACTS["off_process_cost"].display_fields
+    payload = presentation_contract_payload("off_process_cost", version)
+    shipped_fields = [
+        "op_project", "op_cost_code", "op_amount", "op_paid_amount", "op_cost_item",
+        "op_cost_desc", "op_payee", "op_pay_date", "op_include_dynamic",
+    ]
+    assert payload["display_fields"] == payload["required_fields"] == shipped_fields
+    assert payload["optional_value_fields"] == shipped_fields[1:]
+    assert payload["column_title_keys"] == {field: f"column.{field}" for field in shipped_fields}
+    assert presentation_contract_payload(" off_process_cost ", version) == payload
 
 
 def test_presentation_registry_covers_every_view_and_matches_grid_fields() -> None:
@@ -527,7 +544,7 @@ def test_dynamic_events_keep_each_leaf_amount_in_its_own_requested_project() -> 
     assert "fact.include_in_dynamic='yes'" in query
     assert "sum(fact.split_amount) as split_amount" in query
     assert "group by fact.project_id" in query
-    assert params == ("local", ["p1"])
+    assert params == ("local", ["p1"], "local", ["p1"])
 
 
 def test_budget_and_report_widget_actions_are_in_normalized_contract() -> None:

@@ -262,6 +262,7 @@ _CONTRACT_LEDGER_FIELDS = (
 )
 _OFF_PROCESS_FIELDS = (
     "op_project",
+    "op_attributed_contract",
     "op_cost_code",
     "op_amount",
     "op_paid_amount",
@@ -573,6 +574,12 @@ def presentation_contract_payload(
     wire_nonempty_fields = _wire_nonempty_fields(view_key, contract, version)
     display_fields = tuple(contract.display_fields) if contract is not None else ()
     aliases = dict(contract.field_aliases) if contract is not None else {}
+    if contract is not None and contract.view_key == "off_process_cost":
+        # Existing desktops compare the complete wire contract for equality.
+        # This column already has a grid, value formatter and mutation route,
+        # but shipped contract versions omitted it. Keep their wire identity
+        # while the local registry accurately describes the visible columns.
+        display_fields = tuple(field for field in display_fields if field != "op_attributed_contract")
     if version in {LEGACY_PRESENTATION_CONTRACT_VERSION, PREVIOUS_PRESENTATION_CONTRACT_VERSION}:
         display_fields = tuple(field for field in display_fields if field not in {"flow_url", "flow_ledger_comparison"})
         if view_key == "cost_code":

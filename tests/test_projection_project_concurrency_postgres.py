@@ -3,15 +3,20 @@
 from __future__ import annotations
 
 import asyncio
+import json
 
 from psycopg import AsyncConnection
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 from business_api import flow_projection_jobs
-from business_api.compute_projection_jobs import claim_compute_job
+from business_api.compute_projection_jobs import claim_compute_job, run_compute_projection_jobs
 from business_api.dependency_scopes import lock_projection_scope
-from business_api.project_rollup_jobs import PreparedProjectRollup, publish_prepared_project_rollup
+from business_api.project_rollup_jobs import (
+    PreparedProjectRollup,
+    ProjectRollupResult,
+    publish_prepared_project_rollup,
+)
 from tests.test_business_api_postgres_roundtrip import _run_async, postgres_dsn  # noqa: F401
 
 
@@ -93,6 +98,64 @@ async def _queue_job(connection, job_id, projects, *, status="queued", age=0):
         "now()-(%s*interval '1 second'),now()-interval '1 minute',now()+interval '1 minute')",
         (job_id, job_id, job_id, job_id, Jsonb(projects), status, age),
     )
+
+
+def test_job_claim_time_excludes_work_before_the_claim(postgres_dsn):  # noqa: F811
+    async def scenario():
+        async with await AsyncConnection.connect(postgres_dsn, row_factory=dict_row) as connection:
+            await _queue_job(connection, "timed-claim", ["project-1"])
+            await connection.commit()
+            await connection.execute("select pg_sleep(0.1)")
+            before_claim = (await (await connection.execute("select clock_timestamp() as at")).fetchone())["at"]
+            async with connection.cursor() as cur:
+                job = await claim_compute_job(cur, worker_id="timing-worker")
+            assert job and job["job_id"] == "timed-claim"
+            row = await (await connection.execute(
+                "select started_at from business_compute_jobs where job_id='timed-claim'"
+            )).fetchone()
+            assert row["started_at"] >= before_claim, "A claim must not inherit the transaction start time"
+
+    _run_async(scenario())
+
+
+def test_job_completion_records_execution_time_and_safe_log(postgres_dsn, capsys):  # noqa: F811
+    handler_finished = []
+
+    async def delayed_persisted_output(cur, job):
+        await cur.execute("select pg_sleep(0.1)")
+        await cur.execute("select clock_timestamp() as at")
+        handler_finished.append((await cur.fetchone())["at"])
+        await cur.execute(
+            "insert into business_project_rollup_outputs(output_revision,job_id,job_type) values(1,%s,%s)",
+            (job["job_id"], job["job_type"]),
+        )
+        return ProjectRollupResult(output_revision=1, row_count=0)
+
+    async def scenario():
+        async with await AsyncConnection.connect(postgres_dsn, row_factory=dict_row) as connection:
+            await _queue_job(connection, "timed-completion", ["project-1"])
+            await connection.commit()
+            result = await run_compute_projection_jobs(
+                connection, max_jobs=1, handlers={"recalculate_project_rollups": delayed_persisted_output},
+            )
+            assert result.completed == 1, result
+            row = await (await connection.execute(
+                "select extract(epoch from finished_at-started_at) as seconds,"
+                "heartbeat_at,progress_updated_at,finished_at from business_compute_jobs "
+                "where job_id='timed-completion'"
+            )).fetchone()
+            assert row["finished_at"] >= handler_finished[0], "Completion must follow the actual handler execution"
+            assert float(row["seconds"]) >= 0.08, "Durable duration must include the handler's real execution"
+            assert abs((row["heartbeat_at"] - row["finished_at"]).total_seconds()) < 0.01
+            assert abs((row["progress_updated_at"] - row["finished_at"]).total_seconds()) < 0.01
+
+    _run_async(scenario())
+    records = [json.loads(line) for line in capsys.readouterr().out.splitlines() if line.startswith("{")]
+    measured = [record for record in records if record.get("event") == "compute_job_finished"]
+    assert len(measured) == 1
+    assert set(measured[0]) == {"event", "job_type", "status", "elapsed_ms"}
+    assert measured[0]["job_type"] == "recalculate_project_rollups"
+    assert measured[0]["status"] == "succeeded" and measured[0]["elapsed_ms"] >= 80
 
 
 def test_claim_skips_busy_project_and_progresses_other_project(postgres_dsn):  # noqa: F811

@@ -95,6 +95,130 @@ def test_large_published_project_is_shared_by_concurrent_readers(postgres_dsn, m
     _run_async(scenario())
 
 
+def test_directory_change_reuses_many_project_facts_and_publishes_matching_client_hashes(postgres_dsn, monkeypatch):
+    """A scoped edit must not re-encode every foreign fact body during preparation."""
+    import gzip
+    import json
+
+    from psycopg import AsyncCursor
+
+    import business_api.project_facts_publication as publication
+    from business_api.models import UserContext
+    from business_api.postgres_read_models import PostgresReadModelProvider
+    from costflow.services.project_facts import project_facts_content_hash
+    from tests.test_master_edit_history_postgres import _commit
+    from tests.test_project_analysis_outputs_postgres import _seal_source_inputs
+
+    projects = ("project-1", *(f"directory-peer-{i}" for i in range(1, 9)))
+    encoded_fact_bodies = []
+    encoded_shared_directories = []
+    prepared_shared_directories = []
+    project_directory_reads = []
+    encode = publication.encode_published_payload
+    preencode = publication.preencode_shared_json
+    execute = AsyncCursor.execute
+
+    def measured_encode(payload, **kwargs):
+        if "leaves" in payload or "leaves" in payload.get("facts", {}):
+            encoded_fact_bodies.append(1)
+            facts = payload if "leaves" in payload else payload["facts"]
+            shared = kwargs.get("shared_subtrees", {})
+            directory = facts["scope"]["project_master_rows"]
+            assert shared[id(directory)][0] is directory
+            for key, source in facts["presentation_context"]["candidate_sources"].items():
+                if not key.startswith("contract_ledger"):
+                    assert shared[id(source)][0] is source
+        if "project_master_rows" in payload:
+            encoded_shared_directories.append(1)
+        return encode(payload, **kwargs)
+
+    def measured_preencode(values, **kwargs):
+        prepared_shared_directories.append(1)
+        return preencode(values, **kwargs)
+
+    async def measured_execute(cur, statement, parameters=None, **kwargs):
+        normalized = " ".join(str(statement).split())
+        if normalized.startswith("select project_id,project_number,project_name,raw_json from cloud_project_master") and "limit" not in normalized:
+            project_directory_reads.append(1)
+        return await execute(cur, statement, parameters, **kwargs)
+
+    def independent_readback():
+        result = []
+        for _ in range(2):
+            provider = PostgresReadModelProvider(postgres_dsn)
+            try:
+                hashes = {}
+                for project in projects:
+                    payload, digest, revision, _ = provider.project_runtime_snapshot(
+                        project_id=project, view_key="project_facts", metadata_only=False)
+                    assert project_facts_content_hash(payload) == digest
+                    options = payload["presentation_context"]["candidate_sources"]["project_info"]["options"]
+                    assert "Changed project" in {row["label"] for row in options}
+                    hashes[project] = (digest, revision)
+                result.append(hashes)
+            finally:
+                provider.close()
+        assert result[0] == result[1]
+
+    async def scenario():
+        repository = PostgresBusinessRepository(postgres_dsn)
+        try:
+            await _seed(repository)
+            async with repository._pool.connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute("insert into cloud_project_master(org_id,project_id,project_name) "
+                                      "select 'local','directory-peer-'||i,'Peer '||i from generate_series(1,8) i")
+                    await cur.execute("insert into source_transactions(source_key,record_key,request_no,payee,amount,flow_type,status) "
+                                      "select 'ramp','directory-'||i,i::text,'Recipient A','1','Ramp','Approved' from generate_series(1,80) i")
+                    await cur.execute("insert into business_vendor_resolution_rows(org_id,source_key,record_key,record_id,recognized_vendor_id,"
+                                      "recognized_vendor_name,recognized_vendor_state,output_revision,flow_output_revision) "
+                                      "select 'local','ramp','directory-'||i,1000+i,'A','Recipient A','confirmed',1,1 from generate_series(1,80) i")
+                    await cur.execute("insert into business_flow_projection_leaf_rows(org_id,source_key,record_key,record_id,row_id,level,sort_order,"
+                                      "is_leaf,recognized_project_id,recognized_project_name,recognized_project_state,recognized_cost_code,"
+                                      "recognized_cost_code_state,cost_code,split_amount,output_revision) "
+                                      "select 'local','ramp','directory-'||i,1000+i,'directory-leaf-'||i,0,i,true,'directory-peer-'||(1+i%8),"
+                                      "'Peer '||(1+i%8),'confirmed','01-01-0010','confirmed','01-01-0010',1,1 from generate_series(1,80) i")
+                    await cur.execute("update business_flow_projection_outputs set detail_rows=82,rollup_rows=82,leaf_rows=83")
+                    await _seal_source_inputs(cur)
+                    await rebuild_project_analysis(cur, {"job_id": uuid.uuid4().hex, "project_ids": []})
+                    await cur.execute("select project_id,payload from business_project_runtime_snapshots")
+                    before = {row["project_id"]: row["payload"] for row in await cur.fetchall()}
+            monkeypatch.setattr(publication, "encode_published_payload", measured_encode)
+            monkeypatch.setattr(publication, "preencode_shared_json", measured_preencode)
+            monkeypatch.setattr(AsyncCursor, "execute", measured_execute)
+            await _commit(repository, UserContext(user_id="editor", role="super_admin"), "project_master", "project-1",
+                          revision=1, payload={"field_key": "project_info_project_name", "new_value": "Changed project"})
+            completed = await repository.run_queued_compute_jobs(max_jobs=4)
+            assert completed.completed == 4, completed
+            assert len(encoded_fact_bodies) <= len(projects) + 1
+            assert len(encoded_shared_directories) == 1
+            assert len(prepared_shared_directories) == 1
+            # The source-resolution job reads its recognition directory once;
+            # all subsequent project publications share one additional read.
+            assert len(project_directory_reads) == 2
+            async with repository._pool.connection() as conn:
+                rows = await (await conn.execute("select snapshot.project_id,snapshot.payload,snapshot.payload_gzip,snapshot.content_hash "
+                    "from business_project_analysis_heads head join business_project_runtime_snapshots snapshot "
+                    "on snapshot.org_id=head.org_id and snapshot.project_id=head.project_id and snapshot.revision=head.revision")).fetchall()
+            assert len(rows) == len(projects)
+            for row in rows:
+                payload = row["payload"]
+                assert json.loads(gzip.decompress(row["payload_gzip"])) == payload
+                assert project_facts_content_hash(payload) == row["content_hash"]
+                if row["project_id"] != "project-1":
+                    previous = before[row["project_id"]]
+                    for key in ("authority", "source_records", "leaves"):
+                        assert payload[key] == previous[key]
+                    assert payload["scope"]["facts"] == previous["scope"]["facts"]
+                    assert (payload["scope"]["project_financial_rows"][0]["values"]["financial_output_revision"] ==
+                            previous["scope"]["project_financial_rows"][0]["values"]["financial_output_revision"])
+            await asyncio.to_thread(independent_readback)
+        finally:
+            await repository._pool.close()
+
+    _run_async(scenario())
+
+
 def _concurrent_project_reads(dsn, record_property):
     from fastapi.testclient import TestClient
 
@@ -289,7 +413,7 @@ async def _candidate_failed_master(dsn, terminal):
 
 
 async def _candidate_change(dsn, monkeypatch, operation):
-    from business_api import analysis_projections
+    from business_api import analysis_projections, project_facts_publication
     from business_api.models import UserContext
     from tests.test_master_edit_history_postgres import _commit
 
@@ -309,6 +433,13 @@ async def _candidate_change(dsn, monkeypatch, operation):
         return original(fetchall, **kwargs)
 
     monkeypatch.setattr(analysis_projections, "_load_cost_scope", no_unrelated_cost_rebuild)
+    authority = project_facts_publication._authority
+
+    def no_unrelated_authority_rebuild(scope, **kwargs):
+        assert scope["project_ids"] != ("project-1",), "directory propagation must reuse unchanged row mutation authority"
+        return authority(scope, **kwargs)
+
+    monkeypatch.setattr(project_facts_publication, "_authority", no_unrelated_authority_rebuild)
     await _commit(repository, UserContext(user_id="editor", role="super_admin"), "project_master", "project-2",
         operation="upsert" if operation == "rename" else "delete",
         payload={"field_key": "project_info_project_name", "new_value": "Other new"} if operation == "rename" else {})

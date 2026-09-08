@@ -152,6 +152,13 @@ the callback. Only a validated fresh response restores editing.
 
 Publication JSON uses bounded C-encoded subtrees instead of a Python loop over
 millions of tiny tokens; transfer byte limits and exact decoded content remain.
+Shared read-only directory fragments are encoded once per protected publication
+transaction within an 8 MiB raw-byte budget, counted inside the existing
+128 MiB preparation budget. Each final project still carries its own complete
+hash-bound facts and financial revision. PostgreSQL JSONB storage reuses those
+encoded publication bytes rather than serializing the fact tree again on the
+event loop. See [the 2.3.2 cloud performance investigation](CLOUD_PERFORMANCE_232.md)
+for measured workloads and the production application boundary.
 
 Mutations and workers share project/actual-candidate dependency guards. Heavy
 preparation precedes the short global publication lock. A multi-project

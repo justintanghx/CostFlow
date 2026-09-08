@@ -135,26 +135,28 @@ async def fingerprint_source_rows(
             (ORG_ID,),
         )
     total_rows = max(1, len(rows))
-    for index, row in enumerate(rows, start=1):
+    for start in range(0, len(rows), 100):
+        batch = rows[start:start + 100]
         await cur.execute(
             """insert into business_source_fingerprint_rows(
                 org_id,source_key,record_key,row_fingerprint,output_revision,updated_at
-            ) values(%s,%s,%s,%s,%s,now())""",
+            ) select %s,entry.source_key,entry.record_key,entry.row_fingerprint,%s,now()
+              from unnest(%s::text[],%s::text[],%s::text[])
+                as entry(source_key,record_key,row_fingerprint)""",
             (
                 ORG_ID,
-                _text(row.get("source_key")),
-                _text(row.get("record_key")),
-                _hash(row),
                 output_revision,
+                [_text(row.get("source_key")) for row in batch],
+                [_text(row.get("record_key")) for row in batch],
+                [_hash(row) for row in batch],
             ),
         )
-        if index % 100 == 0 or index == len(rows):
-            await checkpoint_job(
-                job,
-                stage="fingerprint_source_rows",
-                current=index,
-                total=total_rows,
-            )
+        await checkpoint_job(
+            job,
+            stage="fingerprint_source_rows",
+            current=start + len(batch),
+            total=total_rows,
+        )
     if source_records is not None:
         source_keys = [item[0] for item in source_records]
         record_keys = [item[1] for item in source_records]

@@ -2828,128 +2828,7 @@ class PostgresReadModelProvider:
             limit=limit,
             cursor=cursor,
             table="cloud_contract_ledger",
-            select="""id as row_key, id, project_id,
-                      coalesce((
-                        select string_agg(distinct project.project_name, ' | '
-                                          order by project.project_name)
-                        from cloud_project_master project
-                        where project.org_id=cloud_contract_ledger.org_id
-                          and coalesce(project.is_deleted,0)=0
-                          and nullif(btrim(project.project_name),'') is not null
-                          and (
-                            project.project_id=cloud_contract_ledger.project_id
-                            or exists (
-                              select 1 from cloud_contract_ledger_lines project_line
-                              where project_line.org_id=cloud_contract_ledger.org_id
-                                and project_line.contract_id=cloud_contract_ledger.id
-                                and project_line.project_id=project.project_id
-                                and coalesce(project_line.is_deleted,0)=0
-                            )
-                          )
-                      ), '') as project_name,
-                      contract_no, contract_name, vendor_id,
-                      vendor_name,
-                      coalesce((
-                        select recognized.vendor_id
-                        from cloud_custom_cell_values override
-                        join cloud_vendor_master recognized
-                          on recognized.org_id=override.org_id
-                         and recognized.vendor_id=override.value
-                         and coalesce(recognized.is_deleted,0)=0
-                        where override.org_id=cloud_contract_ledger.org_id
-                          and override.view_key='contract_ledger'
-                          and override.row_key=cloud_contract_ledger.id
-                          and override.column_key='recognized_vendor_id'
-                          and coalesce(override.is_deleted,0)=0
-                        limit 1
-                      ),(
-                        select recognized.vendor_id from cloud_vendor_master recognized
-                        where recognized.org_id=cloud_contract_ledger.org_id
-                          and recognized.vendor_id=cloud_contract_ledger.vendor_id
-                          and coalesce(recognized.is_deleted,0)=0 limit 1
-                      ),(
-                        select recognized.vendor_id from cloud_vendor_master recognized
-                        where recognized.org_id=cloud_contract_ledger.org_id
-                          and lower(btrim(recognized.vendor_name))=
-                              lower(btrim(cloud_contract_ledger.vendor_name))
-                          and coalesce(recognized.is_deleted,0)=0
-                        order by recognized.vendor_id limit 1
-                      ),'') as recognized_vendor_id,
-                      coalesce((
-                        select recognized.vendor_name
-                        from cloud_custom_cell_values override
-                        join cloud_vendor_master recognized
-                          on recognized.org_id=override.org_id
-                         and recognized.vendor_id=override.value
-                         and coalesce(recognized.is_deleted,0)=0
-                        where override.org_id=cloud_contract_ledger.org_id
-                          and override.view_key='contract_ledger'
-                          and override.row_key=cloud_contract_ledger.id
-                          and override.column_key='recognized_vendor_id'
-                          and coalesce(override.is_deleted,0)=0
-                        limit 1
-                      ),(
-                        select recognized.vendor_name from cloud_vendor_master recognized
-                        where recognized.org_id=cloud_contract_ledger.org_id
-                          and recognized.vendor_id=cloud_contract_ledger.vendor_id
-                          and coalesce(recognized.is_deleted,0)=0 limit 1
-                      ),(
-                        select recognized.vendor_name from cloud_vendor_master recognized
-                        where recognized.org_id=cloud_contract_ledger.org_id
-                          and lower(btrim(recognized.vendor_name))=
-                              lower(btrim(cloud_contract_ledger.vendor_name))
-                          and coalesce(recognized.is_deleted,0)=0
-                        order by recognized.vendor_id limit 1
-                      ),cloud_contract_ledger.vendor_name,'') as recognized_vendor_name,
-                      case
-                        when exists(
-                          select 1 from cloud_custom_cell_values override
-                          join cloud_vendor_master recognized
-                            on recognized.org_id=override.org_id
-                           and recognized.vendor_id=override.value
-                           and coalesce(recognized.is_deleted,0)=0
-                          where override.org_id=cloud_contract_ledger.org_id
-                            and override.view_key='contract_ledger'
-                            and override.row_key=cloud_contract_ledger.id
-                            and override.column_key='recognized_vendor_id'
-                            and coalesce(override.is_deleted,0)=0
-                        ) then 'user'
-                        when exists(
-                          select 1 from cloud_vendor_master recognized
-                          where recognized.org_id=cloud_contract_ledger.org_id
-                            and coalesce(recognized.is_deleted,0)=0
-                            and (
-                              recognized.vendor_id=cloud_contract_ledger.vendor_id
-                              or lower(btrim(recognized.vendor_name))=
-                                 lower(btrim(cloud_contract_ledger.vendor_name))
-                            )
-                        ) then 'confirmed'
-                        when nullif(btrim(cloud_contract_ledger.vendor_name),'') is null
-                          then 'empty'
-                        else 'unmatched'
-                      end as recognized_vendor_state,
-                      coalesce((
-                        select override.revision from cloud_custom_cell_values override
-                        where override.org_id=cloud_contract_ledger.org_id
-                          and override.view_key='contract_ledger'
-                          and override.row_key=cloud_contract_ledger.id
-                          and override.column_key='recognized_vendor_id'
-                          and coalesce(override.is_deleted,0)=0
-                        limit 1
-                      ),0) as contract_vendor_override_revision,
-                      array(
-                        select distinct project_id from (
-                          select cloud_contract_ledger.project_id as project_id
-                          union all
-                          select project_line.project_id
-                          from cloud_contract_ledger_lines project_line
-                          where project_line.org_id=cloud_contract_ledger.org_id
-                            and project_line.contract_id=cloud_contract_ledger.id
-                            and coalesce(project_line.is_deleted,0)=0
-                        ) contract_projects
-                        where nullif(btrim(project_id),'') is not null
-                        order by project_id
-                      ) as project_ids,
+            select="""id as row_key, id, project_id, contract_no, contract_name, vendor_id, vendor_name,
                       contract_amount, payment_terms, signed_date, remark,
                       contract_plan_no, contract_plan_name, contract_type, contract_status,
                       contract_kind, contracting_method, award_status,
@@ -2974,6 +2853,67 @@ class PostgresReadModelProvider:
         contract_ids = [
             _text(row.get("id")) for row in payload["contracts"] if _text(row.get("id"))
         ]
+        if contract_ids:
+            # Resolve the page against each directory once. PostgreSQL keeps the
+            # existing trim/case/collation and independent NULL fallback rules.
+            # Pin the header inputs so a concurrent edit cannot mix raw and recognized values.
+            directory_rows = self._fetchall(
+                """/* contract_page_directories */
+                with page as materialized (
+                  select %s::text as org_id,input.* from jsonb_to_recordset(%s::jsonb)
+                    as input(id text,project_id text,vendor_id text,vendor_name text)
+                ), vendors as materialized (
+                  select vendor_id,vendor_name,lower(btrim(vendor_name)) as match_key
+                  from cloud_vendor_master where org_id=%s and coalesce(is_deleted,0)=0
+                ), named_vendors as (
+                  select distinct on (match_key) match_key,vendor_id,vendor_name
+                  from vendors order by match_key,vendor_id
+                ), page_lines as materialized (
+                  select contract_id,project_id from cloud_contract_ledger_lines
+                  where org_id=%s and contract_id=any(%s) and coalesce(is_deleted,0)=0
+                ), members as materialized (
+                  select id as contract_id,project_id from page
+                  union
+                  select contract_id,project_id from page_lines
+                ), projects as (
+                  select members.contract_id,
+                    array_agg(members.project_id order by members.project_id)
+                      filter (where nullif(btrim(members.project_id),'') is not null) as project_ids,
+                    string_agg(distinct project.project_name,' | ' order by project.project_name)
+                      filter (where nullif(btrim(project.project_name),'') is not null) as project_name
+                  from members left join cloud_project_master project
+                    on project.org_id=%s and project.project_id=members.project_id
+                   and coalesce(project.is_deleted,0)=0
+                  group by members.contract_id
+                )
+                select page.id,coalesce(projects.project_name,'') as project_name,
+                  coalesce(projects.project_ids,'{}'::text[]) as project_ids,
+                  coalesce(manual.vendor_id,direct.vendor_id,named.vendor_id,'') as recognized_vendor_id,
+                  coalesce(manual.vendor_name,direct.vendor_name,named.vendor_name,page.vendor_name,'')
+                    as recognized_vendor_name,
+                  case when manual.vendor_id is not null then 'user'
+                       when direct.vendor_id is not null or named.vendor_id is not null then 'confirmed'
+                       when nullif(btrim(page.vendor_name),'') is null then 'empty'
+                       else 'unmatched' end as recognized_vendor_state,
+                  coalesce(override.revision,0) as contract_vendor_override_revision
+                from page
+                left join cloud_custom_cell_values override on override.org_id=page.org_id
+                  and override.view_key='contract_ledger' and override.row_key=page.id
+                  and override.column_key='recognized_vendor_id' and coalesce(override.is_deleted,0)=0
+                left join vendors manual on manual.vendor_id=override.value
+                left join vendors direct on direct.vendor_id=page.vendor_id
+                left join named_vendors named on named.match_key=lower(btrim(page.vendor_name))
+                left join projects on projects.contract_id=page.id""",
+                (self._org_id, json.dumps([
+                    {key: row.get(key) for key in ("id", "project_id", "vendor_id", "vendor_name")}
+                    for row in payload["contracts"]
+                ], ensure_ascii=False), self._org_id, self._org_id, contract_ids, self._org_id),
+            )
+            by_contract = {_text(row.get("id")): row for row in directory_rows}
+            if set(by_contract) != set(contract_ids):
+                raise ReadModelUnavailable("contract ledger changed during directory read")
+            for contract in payload["contracts"]:
+                contract.update(by_contract[_text(contract.get("id"))])
         contract_lines = (
             [
                 _row_dict(row)

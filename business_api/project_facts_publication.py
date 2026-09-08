@@ -6,6 +6,7 @@ import asyncio
 import gzip
 import json
 from copy import deepcopy
+from dataclasses import dataclass
 
 from costflow.constants import UNCATEGORIZED_COST_CODE_BUCKET_ID
 from costflow.services.project_fact_views import _cost_code_source_values
@@ -14,7 +15,7 @@ from costflow.services.runtime_presentation import PRESENTATION_CONTRACT_VERSION
 
 from .financial_consistency import build_financial_contract
 from .read_models import ReadModelUnavailable
-from .runtime_snapshot_transfer import encode_published_payload
+from .runtime_snapshot_transfer import encode_published_payload, preencode_shared_json
 from .scope_status_summary import build_scope_status_summary
 
 AUTHORITY_FIELDS = (
@@ -23,9 +24,35 @@ AUTHORITY_FIELDS = (
 MAX_PREPARED_BYTES = 128 * 1024 * 1024
 
 
-def compact_prepared_facts(prepared):
+@dataclass(frozen=True)
+class PreparedCandidateFacts:
+    """Retain validated stored bytes plus a small replacement directory packet."""
+
+    facts_gzip: bytes
+    directory_gzip: bytes
+    overlay_gzip: bytes
+    directory: dict
+    shared_subtrees: dict
+
+    def __len__(self):
+        # Count even shared directory references in every packet, so the
+        # existing preparation limit remains a conservative upper bound.
+        return len(self.facts_gzip) + len(self.directory_gzip) + len(self.overlay_gzip)
+
+
+def _attach_shared_directory(facts, directory):
+    if directory is not None:
+        facts["scope"]["project_master_rows"] = directory["project_master_rows"]
+        facts["presentation_context"]["candidate_sources"] = {
+            **facts["presentation_context"]["candidate_sources"], **directory["candidate_sources"]}
+
+
+def compact_prepared_facts(prepared, *, directory=None, shared_subtrees=None):
     """Keep only compressed preparation bytes while other projects are built."""
-    return encode_published_payload(prepared)
+    if isinstance(prepared, PreparedCandidateFacts):
+        return prepared
+    _attach_shared_directory(prepared["facts"], directory)
+    return encode_published_payload(prepared, shared_subtrees=shared_subtrees)
 
 
 def _authority(scope, *, native, masters, candidates):
@@ -96,7 +123,14 @@ async def prepare_publication_candidates(cur, *, org_id, project_ids):
                 contracts = await _runtime_contract_candidate_payload(provider, project_ids=project_ids)
             except Exception:
                 contracts = {}  # Same visible unavailable contract picker as the single-project reader.
-            return {"sources": sources, "contracts": contracts}
+            projects = fetchall(
+                "select project_id,project_number,project_name,raw_json from cloud_project_master "
+                "where org_id=%s and coalesce(is_deleted,0)=0 order by project_id", (org_id,))
+            directory = {"project_master_rows": projects, "candidate_sources": sources}
+            shared = preencode_shared_json([projects, *sources.values()])
+            return {"sources": sources, "contracts": contracts, "project_master_rows": projects,
+                    "directory": directory, "shared_subtrees": shared,
+                    "directory_gzip": encode_published_payload(directory, shared_subtrees=shared)}
 
         return asyncio.run(load())
 
@@ -109,6 +143,22 @@ def publication_project_candidates(inputs, project_id):
     from .contract_candidates import contract_candidate_catalog
 
     return {**inputs["sources"], CONTRACT_SOURCE: contract_candidate_catalog(inputs["contracts"], project_ids=(project_id,))}
+
+
+def _refresh_contract_candidate_scopes(scope, candidates):
+    """Refresh each picker scope once while retaining unchanged row authority."""
+    from .contract_candidates import bind_contract_candidates
+
+    def canonical(code):
+        return UNCATEGORIZED_COST_CODE_BUCKET_ID if code == "(unrecognized)" else code
+
+    scopes = {("", canonical(code)) for code in set(scope["entries"]) | set(scope["facts"])}
+    scopes.update((str(flow.get("recognized_project_id") or flow.get("project_id") or "").strip(),
+                   str(flow.get("recognized_cost_code") or canonical(flow["scope_cost_code"])))
+                  for flow in scope["flows"])
+    bind_contract_candidates(
+        [{"values": {"recognized_project_id": project, "recognized_cost_code_key": code}}
+         for project, code in sorted(scopes)], candidates)
 
 
 async def prepare_project_facts(cur, *, org_id, project_id, financial_values, source_coverage, financial_changed=True,
@@ -164,13 +214,14 @@ async def prepare_project_facts(cur, *, org_id, project_id, financial_values, so
 
 async def prepare_project_candidates(cur, *, org_id, project_id, candidate_inputs=None):
     """Refresh shared dropdowns without reading or recalculating project costs."""
+    from costflow.services.cloud_dropdown_candidates import CONTRACT_SOURCE
     from costflow.services.project_facts import unpack_project_facts
 
     from .postgres_read_models import PostgresReadModelProvider
     from .project_analysis_outputs import _build_with_transaction_reader
     from .runtime_snapshot_builder import _runtime_dropdown_candidate_sources
 
-    await cur.execute("select snapshot.payload,snapshot.content_hash,"
+    await cur.execute("select snapshot.payload_gzip,snapshot.content_hash,"
                       "coalesce(coverage.job_ids,snapshot.included_terminal_jobs) as covered_jobs "
                       "from business_project_analysis_heads head join business_project_runtime_snapshots snapshot "
                       "on snapshot.org_id=head.org_id and snapshot.project_id=head.project_id and snapshot.revision=head.revision "
@@ -183,35 +234,61 @@ async def prepare_project_candidates(cur, *, org_id, project_id, candidate_input
         raise ReadModelUnavailable("candidate publication requires a prior complete fact bundle")
 
     def build(fetchall):
-        facts = deepcopy(previous["payload"])
+        # The digest was made from the persisted JSON. Verify the stored
+        # compressed representation against it before reusing any row authority.
+        encoded = bytes(previous["payload_gzip"])
+        if not encoded:
+            raise ReadModelUnavailable("candidate publication requires a complete fact transfer")
+        facts = json.loads(gzip.decompress(encoded))
         scope = unpack_project_facts(facts, expected_hash=previous["content_hash"], expected_org_id=org_id,
                                      expected_project_id=project_id)
         provider = PostgresReadModelProvider("", org_id=org_id, query_runner=fetchall, query_runner_trust_jsonb=True)
         candidates = (publication_project_candidates(candidate_inputs, project_id) if candidate_inputs is not None else
                       asyncio.run(_runtime_dropdown_candidate_sources(provider, view_key="cost_code", project_ids=(project_id,))))
         native = facts["presentation_context"]["native"]
-        scope["project_master_rows"] = list(fetchall(
-            "select project_id,project_number,project_name,raw_json from cloud_project_master "
-            "where org_id=%s and coalesce(is_deleted,0)=0 order by project_id", (org_id,)))
-        facts["scope"]["project_master_rows"] = scope["project_master_rows"]
-        facts["presentation_context"]["candidate_sources"] = candidates
-        facts["authority"] = _authority(scope, native=native, masters=facts["supplier_masters"], candidates=candidates)
+        if candidate_inputs is not None:
+            directory = candidate_inputs["directory"]
+            shared = candidate_inputs["shared_subtrees"]
+            directory_gzip = candidate_inputs["directory_gzip"]
+        else:
+            project_rows = list(fetchall(
+                "select project_id,project_number,project_name,raw_json from cloud_project_master "
+                "where org_id=%s and coalesce(is_deleted,0)=0 order by project_id", (org_id,)))
+            directory = {"project_master_rows": project_rows,
+                         "candidate_sources": {key: value for key, value in candidates.items() if key != CONTRACT_SOURCE}}
+            shared = preencode_shared_json([project_rows, *directory["candidate_sources"].values()])
+            directory_gzip = encode_published_payload(directory, shared_subtrees=shared)
+        _refresh_contract_candidate_scopes(scope, candidates)
         status = native["scope_status_summary"]
         identity = {"scope_key": project_id, "authorized_project_ids": [project_id],
                     "flow_projection_revision": status["flow_projection_revision"], "flow_count": status["flow_count"]}
-        return {"facts": facts, "flow_identity": identity, "financial_changed": False,
-                "included_terminal_jobs": list(previous["covered_jobs"])}
+        overlay = {"contract_candidates": {key: value for key, value in candidates.items()
+                                           if key == CONTRACT_SOURCE or key.startswith(CONTRACT_SOURCE + ":")},
+                   "flow_identity": identity, "included_terminal_jobs": list(previous["covered_jobs"])}
+        return PreparedCandidateFacts(encoded, directory_gzip, encode_published_payload(overlay), directory, shared)
 
     return await _build_with_transaction_reader(cur, build)
 
 
-def bind_project_facts(prepared, *, revision):
+def bind_project_facts(prepared, *, revision, directory=None, shared_subtrees=None):
     """Bind the committed financial counter; no source scans or business calculation."""
     from .runtime_snapshots import attach_financial_contract
 
-    if isinstance(prepared, bytes):
+    if isinstance(prepared, PreparedCandidateFacts):
+        facts = json.loads(gzip.decompress(prepared.facts_gzip))
+        directory = prepared.directory
+        shared_subtrees = prepared.shared_subtrees
+        overlay = json.loads(gzip.decompress(prepared.overlay_gzip))
+        facts["scope"]["project_master_rows"] = directory["project_master_rows"]
+        facts["presentation_context"]["candidate_sources"] = {
+            **directory["candidate_sources"], **overlay.pop("contract_candidates")}
+        prepared = {**overlay, "financial_changed": False}
+    elif isinstance(prepared, bytes):
         prepared = json.loads(gzip.decompress(prepared))
-    facts = deepcopy(prepared["facts"])
+        facts = prepared["facts"]  # Decoding already created an exclusively owned tree.
+    else:
+        facts = deepcopy(prepared["facts"])
+    _attach_shared_directory(facts, directory)
     facts["revision"] = str(revision)
     facts["component_revisions"]["project_rollup"] = int(revision)
     rows = facts["scope"]["project_financial_rows"]
@@ -237,4 +314,4 @@ def bind_project_facts(prepared, *, revision):
                 "schema_version": facts["schema_version"], "state": "ready", "missing_requirements": [],
                 "presentation_contract_version": PRESENTATION_CONTRACT_VERSION,
                 "total_count": len(facts["leaves"])}
-    return facts, digest, manifest, encode_published_payload(facts), prepared.get("included_terminal_jobs")
+    return facts, digest, manifest, encode_published_payload(facts, shared_subtrees=shared_subtrees), prepared.get("included_terminal_jobs")

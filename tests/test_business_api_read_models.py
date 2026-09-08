@@ -1484,12 +1484,13 @@ def test_postgres_contract_ledger_reads_editable_award_status() -> None:
         lowered = " ".join(query.casefold().split())
         if "coalesce(max(revision)" in lowered:
             return [{"revision": 3, "generated_at": "2026-07-14T00:00:00+00:00"}]
+        if "contract_page_directories" in lowered:
+            assert "recognized_vendor_id" in lowered and "recognized_vendor_name" in lowered
+            assert "recognized_vendor_state" in lowered and "cloud_custom_cell_values" in lowered
+            return [{"id": "contract-1", "project_name": "1049 Woodland AVE Menlo Park CA 95025",
+                     "recognized_vendor_id": "vendor-uid-1", "recognized_vendor_name": "Cailong Li",
+                     "recognized_vendor_state": "user", "contract_vendor_override_revision": 2}]
         if "select id as row_key" in lowered and "from cloud_contract_ledger" in lowered:
-            assert "project_name" in lowered
-            assert "recognized_vendor_id" in lowered
-            assert "recognized_vendor_name" in lowered
-            assert "recognized_vendor_state" in lowered
-            assert "cloud_custom_cell_values" in lowered
             row = {
                 "row_key": "contract-1",
                 "id": "contract-1",
@@ -1532,6 +1533,8 @@ def test_postgres_contract_ledger_empty_scope_reads_all_non_hidden_contracts() -
         observed.append((lowered, params))
         if "coalesce(max(revision)" in lowered:
             return [{"revision": 3, "generated_at": "2026-07-14T00:00:00+00:00"}]
+        if "contract_page_directories" in lowered:
+            return [{"id": "unassigned-contract", "project_name": "", "project_ids": []}]
         if "select id as row_key" in lowered:
             return [
                 {
@@ -1566,6 +1569,9 @@ def test_postgres_contract_ledger_scope_returns_only_matching_project_lines() ->
         observed.append((lowered, params))
         if "coalesce(max(revision)" in lowered:
             return [{"revision": 4, "generated_at": "2026-07-14T00:00:00+00:00"}]
+        if "contract_page_directories" in lowered:
+            return [{"id": "contract-1", "project_name": "Project One | Project Two",
+                     "project_ids": ["project-1", "project-2"]}]
         if "select id as row_key" in lowered:
             return [
                 {

@@ -15,28 +15,55 @@ MAX_ENCODED_BYTES = 64 * 1024 * 1024
 MAX_JSON_BYTES = 512 * 1024 * 1024
 
 
-def _small_json_subtree(value):
+def _small_json_subtree(value, shared_subtrees=None):
     """Bound each C encoder call without traversing a large container twice."""
     pending = [value]
     nodes, size = 256, 0
+    limit = min(CHUNK_BYTES, 64 * 1024)
     while pending:
         item = pending.pop()
         nodes -= 1
         if nodes < 0:
             return False
-        if isinstance(item, dict):
+        if isinstance(item, str):
+            size += 2 + 6 * len(item)  # Worst-case JSON escaping exceeds UTF-8 width.
+        elif type(item) is dict:
+            if shared_subtrees and id(item) in shared_subtrees:
+                return False
+            length = len(item)
+            if length * 2 + len(pending) > nodes:
+                return False
+            size += 2 + 2 * length
+            try:
+                # Authority descriptors repeat these string keys at every row.
+                # Count their exact same conservative bound in C, without one
+                # Python stack entry/type-dispatch pass per individual key.
+                key_bytes = 2 * length + 6 * sum(map(str.__len__, item))
+            except TypeError:
+                # JSON also accepts numeric/bool/null keys. Keep their original
+                # scalar accounting, including rejection of unsupported keys.
+                for key, child in item.items():
+                    pending.extend((key, child))
+            else:
+                nodes -= length
+                size += key_bytes
+                pending.extend(item.values())
+        elif isinstance(item, dict):
+            if shared_subtrees and id(item) in shared_subtrees:
+                return False
+            # Subclasses can expose different JSON content through items().
             if len(item) * 2 + len(pending) > nodes:
                 return False
             size += 2 + 2 * len(item)
             for key, child in item.items():
                 pending.extend((key, child))
         elif isinstance(item, (list, tuple)):
+            if shared_subtrees and id(item) in shared_subtrees:
+                return False
             if len(item) + len(pending) > nodes:
                 return False
             size += 2 + len(item)
             pending.extend(item)
-        elif isinstance(item, str):
-            size += 2 + 6 * len(item)  # Worst-case JSON escaping exceeds UTF-8 width.
         elif item is None or isinstance(item, bool):
             size += 7  # Includes quotes when the value occurs as an object key.
         elif isinstance(item, int):
@@ -45,7 +72,7 @@ def _small_json_subtree(value):
             size += 32
         else:
             size += 5  # None/bools; the encoder still rejects unsupported values.
-        if size > min(CHUNK_BYTES, 64 * 1024):
+        if size > limit:
             return False
     return True
 
@@ -64,8 +91,13 @@ def _json_key(key):
     raise TypeError("JSON object keys must be str, int, float, bool or None")
 
 
-def _bounded_json_parts(value, active):
-    if _small_json_subtree(value):
+def _bounded_json_parts(value, active, shared_subtrees=None):
+    if shared_subtrees:
+        entry = shared_subtrees.get(id(value))
+        if entry is not None and entry[0] is value:
+            yield from entry[1]
+            return
+    if _small_json_subtree(value, shared_subtrees):
         yield _json(value)
     elif isinstance(value, str):
         yield b'"'
@@ -86,9 +118,9 @@ def _bounded_json_parts(value, active):
                     yield b","
                 if mapping:
                     key, item = item
-                    yield from _bounded_json_parts(_json_key(key), active)
+                    yield from _bounded_json_parts(_json_key(key), active, shared_subtrees)
                     yield b":"
-                yield from _bounded_json_parts(item, active)
+                yield from _bounded_json_parts(item, active, shared_subtrees)
             yield b"}" if mapping else b"]"
         finally:
             active.remove(identity)
@@ -96,13 +128,47 @@ def _bounded_json_parts(value, active):
         yield _json(value)
 
 
-def encode_published_payload(payload):
+def preencode_shared_json(values, *, max_bytes=8 * 1024 * 1024):
+    """Encode transaction-owned, read-only directories once within a raw-byte cap.
+
+    Entries retain the source object and immutable JSON parts; callers must not
+    mutate these shared inputs while publishing. Identity reuse never crosses
+    a transaction. Objects that exceed the optimization budget stay uncached.
+    """
+    capacity = min(8 * 1024 * 1024, max(0, int(max_bytes)))
+    chunk_bytes = min(CHUNK_BYTES, 64 * 1024)
+    shared, retained = {}, 0
+    for value in values:
+        if retained >= capacity:
+            break
+        identity = id(value)
+        if identity in shared:
+            continue
+        parts, pending, size = [], bytearray(), 0
+        for part in _bounded_json_parts(value, set()):
+            size += len(part)
+            if retained + size > capacity:
+                break
+            pending.extend(part)
+            while len(pending) >= chunk_bytes:
+                parts.append(bytes(pending[:chunk_bytes]))
+                del pending[:chunk_bytes]
+        else:
+            if pending:
+                parts.append(bytes(pending))
+            shared[identity] = (value, tuple(parts))
+            retained += size
+    return shared
+
+
+def encode_published_payload(payload, *, shared_subtrees=None):
     """C-encode bounded subtrees without retaining another full JSON string."""
     target = io.BytesIO()
     pending = bytearray()
     total = 0
     with gzip.GzipFile(fileobj=target, mode="wb", compresslevel=1, mtime=0) as stream:
-        for data in _bounded_json_parts({key: value for key, value in payload.items() if key != "preferences"}, set()):
+        for data in _bounded_json_parts({key: value for key, value in payload.items() if key != "preferences"},
+                                        set(), shared_subtrees):
             total += len(data)
             if total > MAX_JSON_BYTES:
                 raise ReadModelUnavailable("project desktop JSON exceeds its bounded byte capacity")

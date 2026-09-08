@@ -1005,10 +1005,12 @@ def _load_cost_scope(
                 override_row.get("revision")
             )
 
+    project_scoped = len(project_ids) == 1
+    canonical_parameters = (org_id, list(project_ids), org_id) if project_scoped else (org_id,)
     flow_rows = list(
         fetchall(
             f"""
-            with recursive {canonical_flow_cost_facts_cte()},
+            with recursive {canonical_flow_cost_facts_cte(project_scoped=project_scoped, materialized=project_scoped)},
             selected_scope_rows as (
               select scoped.org_id,scoped.source_key,scoped.record_key,
                      scoped.row_id,scoped.parent_row_id,
@@ -1139,7 +1141,7 @@ def _load_cost_scope(
             limit %s
             """,
             (
-                org_id,
+                *canonical_parameters,
                 org_id,
                 list(project_ids),
                 org_id,

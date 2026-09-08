@@ -548,8 +548,10 @@ def _p1_financial_amounts(
 def _dynamic_events(
     fetchall: QueryRunner, *, org_id: str, project_ids: tuple[str, ...]
 ) -> list[tuple[str, str, date, float]]:
+    project_scoped = len(project_ids) == 1
+    canonical_parameters = (org_id, list(project_ids), org_id) if project_scoped else (org_id,)
     rows = fetchall(
-        f"""with {canonical_flow_cost_facts_cte()}
+        f"""with {canonical_flow_cost_facts_cte(project_scoped=project_scoped)}
            select fact.project_id,fact.cost_code,
                   sum(fact.split_amount) as split_amount,
                   fact.request_no,fact.flow_type,fact.flow_status as status,
@@ -560,7 +562,7 @@ def _dynamic_events(
            group by fact.project_id,fact.cost_code,
                     fact.request_no,fact.flow_type,fact.flow_status,
                     fact.include_in_dynamic_override""",
-        (org_id, list(project_ids)),
+        (*canonical_parameters, list(project_ids)),
     )
     events: list[tuple[str, str, date, float]] = []
     requested_projects = set(project_ids)

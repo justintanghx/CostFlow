@@ -455,19 +455,19 @@ async def rebuild_vendor_resolution(
         )
 
     total_rows = max(1, len(resolved_rows))
-    for index, row in enumerate(resolved_rows, start=1):
-        await _insert_vendor_resolution_row(
+    for start in range(0, len(resolved_rows), 100):
+        batch = resolved_rows[start : start + 100]
+        await _insert_vendor_resolution_rows(
             cur,
-            row,
+            batch,
             output_revision=output_revision,
         )
-        if index % 100 == 0 or index == len(resolved_rows):
-            await checkpoint_job(
-                job,
-                stage="vendor_resolution",
-                current=index,
-                total=total_rows,
-            )
+        await checkpoint_job(
+            job,
+            stage="vendor_resolution",
+            current=start + len(batch),
+            total=total_rows,
+        )
 
     flow_output_revision = max(
         [required_flow_revision, *(row.flow_output_revision for row in resolved_rows)],
@@ -696,20 +696,20 @@ async def recalculate_supplier_rollups(
         )
 
     total_grouped = max(1, len(grouped))
-    for index, row in enumerate(grouped, start=1):
-        await _insert_supplier_rollup_row(
+    for start in range(0, len(grouped), 100):
+        batch = grouped[start : start + 100]
+        await _insert_supplier_rollup_rows(
             cur,
-            row,
+            batch,
             output_revision=output_revision,
             vendor_resolution_revision=vendor_resolution_revision,
         )
-        if index % 100 == 0 or index == len(grouped):
-            await checkpoint_job(
-                job,
-                stage="supplier_rollups",
-                current=index,
-                total=total_grouped,
-            )
+        await checkpoint_job(
+            job,
+            stage="supplier_rollups",
+            current=start + len(batch),
+            total=total_grouped,
+        )
 
     await cur.execute(
         """select count(*) as row_count,
@@ -1087,13 +1087,13 @@ def _resolve_row(
     )
 
 
-async def _insert_vendor_resolution_row(
+async def _insert_vendor_resolution_rows(
     cur: Any,
-    row: _ResolvedVendor,
+    rows: list[_ResolvedVendor],
     *,
     output_revision: int,
 ) -> None:
-    await cur.execute(
+    await cur.executemany(
         """
         insert into business_vendor_resolution_rows(
           org_id,source_key,record_key,record_id,raw_payee,
@@ -1103,36 +1103,39 @@ async def _insert_vendor_resolution_row(
           effective_match_key,recognition_schema_version,created_at,updated_at
         ) values(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,now(),now())
         """,
-        (
-            ORG_ID,
-            row.source_key,
-            row.record_key,
-            row.record_id,
-            row.raw_payee,
-            row.vendor_id,
-            row.vendor_number,
-            row.vendor_name,
-            row.state,
-            row.method,
-            row.score,
-            row.is_user_override,
-            row.source_batch_id,
-            row.flow_output_revision,
-            output_revision,
-            _effective_vendor_match_key(row.vendor_name, row.raw_payee),
-            VENDOR_RECOGNITION_SCHEMA_VERSION,
-        ),
+        [
+            (
+                ORG_ID,
+                row.source_key,
+                row.record_key,
+                row.record_id,
+                row.raw_payee,
+                row.vendor_id,
+                row.vendor_number,
+                row.vendor_name,
+                row.state,
+                row.method,
+                row.score,
+                row.is_user_override,
+                row.source_batch_id,
+                row.flow_output_revision,
+                output_revision,
+                _effective_vendor_match_key(row.vendor_name, row.raw_payee),
+                VENDOR_RECOGNITION_SCHEMA_VERSION,
+            )
+            for row in rows
+        ],
     )
 
 
-async def _insert_supplier_rollup_row(
+async def _insert_supplier_rollup_rows(
     cur: Any,
-    row: _SupplierRollupRow,
+    rows: list[_SupplierRollupRow],
     *,
     output_revision: int,
     vendor_resolution_revision: int,
 ) -> None:
-    await cur.execute(
+    await cur.executemany(
         """
         insert into business_supplier_rollup_rows(
           org_id,project_id,group_key,section,vendor_id,vendor_number,vendor_name,
@@ -1141,23 +1144,26 @@ async def _insert_supplier_rollup_row(
           created_at,updated_at
         ) values(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,now(),now())
         """,
-        (
-            ORG_ID,
-            row.project_id,
-            row.group_key,
-            row.section,
-            row.vendor_id,
-            row.vendor_number,
-            row.vendor_name,
-            row.vendor_scope_of_work,
-            row.is_master,
-            row.is_unmatched,
-            row.flow_count,
-            row.split_amount,
-            vendor_resolution_revision,
-            row.leaf_output_revision,
-            output_revision,
-        ),
+        [
+            (
+                ORG_ID,
+                row.project_id,
+                row.group_key,
+                row.section,
+                row.vendor_id,
+                row.vendor_number,
+                row.vendor_name,
+                row.vendor_scope_of_work,
+                row.is_master,
+                row.is_unmatched,
+                row.flow_count,
+                row.split_amount,
+                vendor_resolution_revision,
+                row.leaf_output_revision,
+                output_revision,
+            )
+            for row in rows
+        ],
     )
 
 

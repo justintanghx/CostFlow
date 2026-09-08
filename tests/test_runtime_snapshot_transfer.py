@@ -113,9 +113,140 @@ def test_publication_still_rejects_cycles_and_unsupported_keys():
         encode_published_payload({"rows": loop})
     with pytest.raises(TypeError):
         encode_published_payload({"rows": list(range(300)), ("not", "a", "key"): 1})
+    mapping = {}
+    mapping["self"] = mapping
+    with pytest.raises(ValueError, match="Circular reference"):
+        encode_published_payload({"rows": mapping})
+    with pytest.raises(TypeError):
+        encode_published_payload({"rows": [{"unsupported": object()}]})
 
 
 def test_shared_child_is_encoded_twice_without_becoming_a_false_cycle():
     shared = {"values": list(range(300))}
     original = {"a": shared, "b": shared}
     assert json.loads(gzip.decompress(encode_published_payload(original))) == original
+
+
+def test_mapping_subclass_keeps_its_json_items_and_encoder_byte_bound(monkeypatch):
+    import business_api.runtime_snapshot_transfer as transfer
+
+    class Rows(dict):
+        def items(self):
+            return [("effective", "中文😀" * 100)]
+
+    original = {"rows": Rows(stored=1)}
+    expected = json.dumps(original, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    original_json = transfer._json
+
+    def bounded_json(value):
+        data = original_json(value)
+        assert len(data) <= 128
+        return data
+
+    monkeypatch.setattr(transfer, "CHUNK_BYTES", 128)
+    monkeypatch.setattr(transfer, "_json", bounded_json)
+    assert gzip.decompress(encode_published_payload(original)) == expected
+
+
+def test_real_authority_publication_bounds_bytes_without_visiting_every_mapping_key(monkeypatch):
+    """Guard the measured CPU regression without a machine-dependent time limit."""
+    import cProfile
+
+    import business_api.runtime_snapshot_transfer as transfer
+    from business_api.project_facts_publication import _authority
+    from costflow.services.project_facts import pack_project_facts
+    from tests.test_project_fact_views import _fixture
+
+    leaf_count = 250
+    base, bundle = _fixture()
+    template = base["flows"][0]
+    base["flows"] = [{**template, "source_key": "synthetic", "record_key": f"flow-{index}",
+                      "record_id": index, "row_id": f"leaf-{index}"} for index in range(leaf_count)]
+    native = {**bundle["presentation_context"]["native"], "project_id": "project-1",
+              "project_ids": ["project-1"], "projection_revision": "9"}
+    authority = _authority(base, native=native, masters=[], candidates={})
+    facts = pack_project_facts(base, org_id="local", project_id="project-1", revision=9,
+                              component_revisions=bundle["component_revisions"], authority=authority,
+                              presentation_context={"native": native})
+    expected = json.dumps(facts, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode("utf-8")
+    original_json = transfer._json
+
+    def bounded_json(value):
+        encoded = original_json(value)
+        assert len(encoded) <= min(CHUNK_BYTES, 64 * 1024), "a C encoder call must remain bounded"
+        return encoded
+
+    monkeypatch.setattr(transfer, "_json", bounded_json)
+    profile = cProfile.Profile()
+    with profile:
+        encoded = encode_published_payload(facts)
+    assert gzip.decompress(encoded) == expected
+    visits = sum(entry.callcount for entry in profile.getstats()
+                 if isinstance(entry.code, str) and "'pop' of 'list'" in entry.code)
+    # The shipping descriptors repeat the same field names at every row.
+    # Their byte bounds need no separate Python work item for every key.
+    assert visits < 200 * leaf_count, f"publication performed {visits} Python subtree visits"
+
+
+def test_shared_directory_fragments_keep_exact_json_without_reencoding_each_row(monkeypatch):
+    from copy import deepcopy
+
+    import business_api.runtime_snapshot_transfer as transfer
+
+    directory = [{"project_id": f"project-{index}", "name": f"项目 {index}"} for index in range(300)]
+    shared = transfer.preencode_shared_json([directory])
+    changed = deepcopy(directory)
+    changed[0]["name"] = "New revision"
+    payload = {"scope": {"projects": directory}, "picker": {"projects": directory}, "changed": changed,
+               "preferences": {"owner": "excluded"}}
+    expected = json.dumps({key: value for key, value in payload.items() if key != "preferences"},
+                          ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode("utf-8")
+    directory_ids = {id(row) for row in directory}
+    original_json = transfer._json
+
+    def bounded_json(value):
+        assert id(value) not in directory_ids, "a transaction's unchanged directory was encoded again"
+        encoded = original_json(value)
+        assert len(encoded) <= min(CHUNK_BYTES, 64 * 1024)
+        return encoded
+
+    monkeypatch.setattr(transfer, "_json", bounded_json)
+    for _ in range(2):
+        assert gzip.decompress(encode_published_payload(payload, shared_subtrees=shared)) == expected
+    assert directory[0]["name"] == "项目 0"
+
+
+def test_shared_fragment_capacity_falls_back_without_retaining_unbounded_raw_json():
+    import business_api.runtime_snapshot_transfer as transfer
+
+    first, second = ["first" * 100], ["second" * 100]
+    shared = transfer.preencode_shared_json([first, first, second], max_bytes=800)
+    assert set(shared) == {id(first)}
+    assert shared[id(first)][0] is first
+    assert sum(len(part) for _, parts in shared.values() for part in parts) <= 800
+    assert transfer.preencode_shared_json([first], max_bytes=0) == {}
+    payload = {"first": first, "second": second}
+    assert json.loads(gzip.decompress(encode_published_payload(payload, shared_subtrees=shared))) == payload
+
+
+def test_shared_fragments_coalesce_small_tokens_into_bounded_byte_chunks():
+    import business_api.runtime_snapshot_transfer as transfer
+
+    directory = list(range(30000))
+    shared = transfer.preencode_shared_json([directory])
+    parts = shared[id(directory)][1]
+    encoded = json.dumps(directory, separators=(",", ":")).encode("utf-8")
+    assert b"".join(parts) == encoded
+    assert max(map(len, parts)) <= 64 * 1024
+    assert len(parts) == (len(encoded) + 64 * 1024 - 1) // (64 * 1024)
+
+
+@pytest.mark.parametrize("limit", ["MAX_JSON_BYTES", "MAX_ENCODED_BYTES"])
+def test_shared_fragments_still_count_toward_total_transfer_limits(monkeypatch, limit):
+    import business_api.runtime_snapshot_transfer as transfer
+
+    directory = [{"name": "long directory value" * 30} for _ in range(300)]
+    shared = transfer.preencode_shared_json([directory])
+    monkeypatch.setattr(transfer, limit, 20)
+    with pytest.raises(ReadModelUnavailable, match="bounded byte capacity"):
+        encode_published_payload({"directory": directory}, shared_subtrees=shared)

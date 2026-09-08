@@ -299,6 +299,7 @@ def test_cost_code_scope_alias_does_not_publish_a_duplicate_header(
         "row_id": "leaf-allowance",
         "project_id": "project-1",
         "recognized_cost_code": "01-21-0000",
+        "scope_cost_code": "01-21-0000",
         "cost_code": "001-2100 Allowances",
         "split_amount": 10,
     }
@@ -397,6 +398,7 @@ def test_cost_code_runtime_binds_description_suffix_to_existing_financial_fact(
         "row_id": "material-leaf",
         "project_id": "project-1",
         "recognized_cost_code": "04-1400",
+        "scope_cost_code": "04-1400",
         "cost_code": "04-1400 Material",
         "split_amount": 1560.42,
     }
@@ -3256,7 +3258,13 @@ def test_subject_off_process_detail_uses_own_mutation_and_disappears_after_sourc
     assert row["field_mutations"]["recognized_cost_code"]["entity_id"] == "ledger-cost"
     assert row["field_mutations"]["recognized_cost_code"]["field_key"] == "recognized_cost_code"
     assert row["field_mutations"]["recognized_cost_code"]["payload"]["field_key"] == "cost_code"
-    assert "attributed_contract" not in row["field_mutations"]
+    contract_mutation = row["field_mutations"]["attributed_contract"]
+    assert contract_mutation["entity_type"] == "off_process_cost"
+    assert contract_mutation["entity_id"] == "ledger-cost"
+    assert contract_mutation["expected_revision"] == 1
+    assert contract_mutation["payload"] == {
+        "row_id": "ledger-cost", "project_id": "project-1", "field_key": "contract_ids",
+    }
     assert "flow_ledger_comparison" not in row["field_mutations"]
     runner.off_process_costs = []
     assert not any(row["values"].get("off_process_id") for row in load()["rows"])

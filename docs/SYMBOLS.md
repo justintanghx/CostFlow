@@ -5697,46 +5697,46 @@ _Strict, transport-neutral presentation rows for cloud business snapshots.._
 | --- | --- | --- | --- |
 | function | `contract_award_status_translation_key` | 59 | Return the translation key for a structured contract status enum. |
 | class | `ViewPresentationContract` | 137 | One transport-neutral contract shared by API, grid, footer, and export. |
-| function | `view_presentation_contract` | 492 |  |
-| function | `presentation_filter_values` | 496 | Return only contract-declared values safe for local row filtering. |
-| function | `presentation_widget_fields` | 527 | Return the exact widget field set for one negotiated wire contract. |
-| function | `_wire_nonempty_fields `(private)`` | 549 | Keep the released v1 contract shape without weakening canonical validation. |
-| function | `presentation_contract_payload` | 566 |  |
-| function | `missing_presentation_requirements` | 629 | Return stable missing-field identifiers without interpreting business values. |
-| function | `_presentation_value_is_empty `(private)`` | 747 |  |
-| function | `presentation_state` | 757 | Resolve an explicit or derived state while keeping missing evidence observable. |
-| function | `semantic_presentation_total_count` | 800 | Return the user-visible authority count for one normalized snapshot. |
-| function | `_expected_project_ids `(private)`` | 822 |  |
-| function | `_row_project_ids `(private)`` | 838 |  |
-| function | `_widget_consistency_requirements `(private)`` | 868 |  |
-| class | `RuntimePresentationError` | 987 | A runtime row cannot be published without changing its meaning. |
-| function | `normalize_runtime_presentation_row` | 991 | Return top-level presentation fields and complete display values. |
-| function | `_runtime_style_defaults `(private)`` | 1199 | Fill transport-neutral visual semantics without changing business values. |
-| function | `flow_display_aliases` | 1470 | Return the exact visible FLOW cells derived by the desktop presenter. |
-| function | `_effective_in_dynamic_token `(private)`` | 1484 |  |
-| function | `_legacy_yes_no `(private)`` | 1500 |  |
-| function | `_legacy_sub_row `(private)`` | 1506 |  |
-| function | `_apply_legacy_runtime_display_aliases `(private)`` | 1513 | Restore the released 2.2.3 display literals at the v1 wire boundary. |
-| function | `validate_runtime_presentation_rows` | 1539 | Validate identities and hierarchy for one ordered snapshot page. |
-| function | `_contract_attribution_alias `(private)`` | 1641 |  |
-| function | `cost_code_display_aliases` | 1649 | Return the complete Cost Code desktop display contract. |
-| function | `raw_flow_cost_code` | 1806 | Return the first supplied source field verbatim, including an empty value. |
-| function | `_legacy_cost_code_display_aliases `(private)`` | 1815 | Reproduce the released 2.2.3 display wire for an unnegotiated client. |
-| function | `_presentation_contract_version `(private)`` | 1966 |  |
-| function | `fee_category_display_aliases` | 1973 |  |
-| function | `_validate_cost_code_row `(private)`` | 2008 |  |
-| function | `_validate_fee_category_row `(private)`` | 2061 |  |
-| function | `_lookup `(private)`` | 2099 |  |
-| function | `_canonical_structure_value `(private)`` | 2110 |  |
-| function | `_integer `(private)`` | 2124 |  |
-| function | `_string_list `(private)`` | 2135 |  |
-| function | `_string_mapping `(private)`` | 2144 |  |
-| function | `_object_mapping `(private)`` | 2153 |  |
-| function | `_number_mapping `(private)`` | 2162 |  |
-| function | `_joined `(private)`` | 2179 |  |
-| function | `_missing_alias_value `(private)`` | 2185 |  |
-| function | `_cost_code_with_english `(private)`` | 2189 | Render the sole visible Cost Code identity without changing its raw key. |
-| function | `_text `(private)`` | 2198 |  |
+| function | `view_presentation_contract` | 493 |  |
+| function | `presentation_filter_values` | 497 | Return only contract-declared values safe for local row filtering. |
+| function | `presentation_widget_fields` | 528 | Return the exact widget field set for one negotiated wire contract. |
+| function | `_wire_nonempty_fields `(private)`` | 550 | Keep the released v1 contract shape without weakening canonical validation. |
+| function | `presentation_contract_payload` | 567 |  |
+| function | `missing_presentation_requirements` | 636 | Return stable missing-field identifiers without interpreting business values. |
+| function | `_presentation_value_is_empty `(private)`` | 754 |  |
+| function | `presentation_state` | 764 | Resolve an explicit or derived state while keeping missing evidence observable. |
+| function | `semantic_presentation_total_count` | 807 | Return the user-visible authority count for one normalized snapshot. |
+| function | `_expected_project_ids `(private)`` | 829 |  |
+| function | `_row_project_ids `(private)`` | 845 |  |
+| function | `_widget_consistency_requirements `(private)`` | 875 |  |
+| class | `RuntimePresentationError` | 994 | A runtime row cannot be published without changing its meaning. |
+| function | `normalize_runtime_presentation_row` | 998 | Return top-level presentation fields and complete display values. |
+| function | `_runtime_style_defaults `(private)`` | 1206 | Fill transport-neutral visual semantics without changing business values. |
+| function | `flow_display_aliases` | 1477 | Return the exact visible FLOW cells derived by the desktop presenter. |
+| function | `_effective_in_dynamic_token `(private)`` | 1491 |  |
+| function | `_legacy_yes_no `(private)`` | 1507 |  |
+| function | `_legacy_sub_row `(private)`` | 1513 |  |
+| function | `_apply_legacy_runtime_display_aliases `(private)`` | 1520 | Restore the released 2.2.3 display literals at the v1 wire boundary. |
+| function | `validate_runtime_presentation_rows` | 1546 | Validate identities and hierarchy for one ordered snapshot page. |
+| function | `_contract_attribution_alias `(private)`` | 1648 |  |
+| function | `cost_code_display_aliases` | 1656 | Return the complete Cost Code desktop display contract. |
+| function | `raw_flow_cost_code` | 1813 | Return the first supplied source field verbatim, including an empty value. |
+| function | `_legacy_cost_code_display_aliases `(private)`` | 1822 | Reproduce the released 2.2.3 display wire for an unnegotiated client. |
+| function | `_presentation_contract_version `(private)`` | 1973 |  |
+| function | `fee_category_display_aliases` | 1980 |  |
+| function | `_validate_cost_code_row `(private)`` | 2015 |  |
+| function | `_validate_fee_category_row `(private)`` | 2068 |  |
+| function | `_lookup `(private)`` | 2106 |  |
+| function | `_canonical_structure_value `(private)`` | 2117 |  |
+| function | `_integer `(private)`` | 2131 |  |
+| function | `_string_list `(private)`` | 2142 |  |
+| function | `_string_mapping `(private)`` | 2151 |  |
+| function | `_object_mapping `(private)`` | 2160 |  |
+| function | `_number_mapping `(private)`` | 2169 |  |
+| function | `_joined `(private)`` | 2186 |  |
+| function | `_missing_alias_value `(private)`` | 2192 |  |
+| function | `_cost_code_with_english `(private)`` | 2196 | Render the sole visible Cost Code identity without changing its raw key. |
+| function | `_text `(private)`` | 2205 |  |
 
 ### `costflow/services/scoped_views.py`
 

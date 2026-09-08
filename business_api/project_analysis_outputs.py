@@ -110,6 +110,7 @@ async def rebuild_project_analysis(cur, job):
     from .postgres_read_models import PostgresReadModelProvider
     from .project_facts_publication import (
         MAX_PREPARED_BYTES,
+        PreparedCandidateFacts,
         compact_prepared_facts,
         prepare_project_candidates,
         prepare_project_facts,
@@ -140,12 +141,18 @@ async def rebuild_project_analysis(cur, job):
     candidate_inputs = (await prepare_publication_candidates(cur, org_id="local", project_ids=candidate_scopes)
                         if len(candidate_scopes) > 1 else None)
     prepared = {}
-    prepared_bytes = 0
+    shared = (candidate_inputs or {}).get("shared_subtrees", {})
+    prepared_bytes = sum(len(part) for _value, parts in shared.values() for part in parts)
+    retained_shared = {id(shared)}
 
     async def retain(project_id, packet):
         nonlocal prepared_bytes
-        compressed = await _build_with_transaction_reader(cur, lambda _fetchall: compact_prepared_facts(packet))
+        compressed = await _build_with_transaction_reader(cur, lambda _fetchall: compact_prepared_facts(
+            packet, directory=(candidate_inputs or {}).get("directory"), shared_subtrees=shared))
         prepared_bytes += len(compressed)
+        if isinstance(compressed, PreparedCandidateFacts) and id(compressed.shared_subtrees) not in retained_shared:
+            retained_shared.add(id(compressed.shared_subtrees))
+            prepared_bytes += sum(len(part) for _value, parts in compressed.shared_subtrees.values() for part in parts)
         if prepared_bytes > MAX_PREPARED_BYTES:
             raise ReadModelUnavailable("project publication exceeds the bounded prepared-data capacity")
         prepared[project_id] = compressed
@@ -179,7 +186,7 @@ async def rebuild_project_analysis(cur, job):
         await publish_project_analysis(cur, org_id="local", project_id=project_id, revision=result.output_revision,
                                        candidate_inputs_hash=candidate_inputs_hash, prepared=packet,
                                        ledger_comparison_input_hash=job.get("_ledger_comparison_input_hashes", {}).get(project_id),
-                                       terminal_jobs=terminal_jobs)
+                                       terminal_jobs=terminal_jobs, candidate_inputs=candidate_inputs)
     if guard.scope.global_write:
         await cur.execute("delete from business_project_analysis_heads head where org_id='local' and not exists("
                           "select 1 from cloud_project_master project where project.org_id=head.org_id "
@@ -191,7 +198,8 @@ async def rebuild_project_analysis(cur, job):
 
 
 async def publish_project_analysis(cur, *, org_id: str, project_id: str, revision: int, candidate_inputs_hash="",
-                                   source_coverage=None, prepared=None, ledger_comparison_input_hash=None, terminal_jobs=None) -> dict:
+                                   source_coverage=None, prepared=None, ledger_comparison_input_hash=None, terminal_jobs=None,
+                                   candidate_inputs=None) -> dict:
     """Store one compact project generation and switch its head atomically."""
     from psycopg.types.json import Jsonb
 
@@ -222,7 +230,8 @@ async def publish_project_analysis(cur, *, org_id: str, project_id: str, revisio
         prepared = await prepare_project_facts(cur, org_id=org_id, project_id=project_id,
                                                financial_values=financial["values"], source_coverage=source_coverage)
     facts, digest, metadata, encoded, covered_jobs = await _build_with_transaction_reader(
-        cur, lambda _fetchall: bind_project_facts(prepared, revision=revision))
+        cur, lambda _fetchall: bind_project_facts(prepared, revision=revision,
+            directory=(candidate_inputs or {}).get("directory"), shared_subtrees=(candidate_inputs or {}).get("shared_subtrees")))
     manifest = {"component_revisions": facts["component_revisions"], "views": sorted(PROJECT_ANALYSIS_VIEWS),
                 "facts": {"content_hash": digest, "row_count": len(facts["leaves"])},
                 "ledger_comparison_hash": facts["scope"]["ledger_comparison_hash"],

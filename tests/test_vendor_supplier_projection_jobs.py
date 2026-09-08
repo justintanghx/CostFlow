@@ -235,6 +235,10 @@ class _SupplierCursor(DependencyCursor):
         self._rows: list[dict[str, Any]] = []
         self.persisted_project_ids = persisted_project_ids
 
+    async def executemany(self, sql, params):
+        for values in params:
+            await self.execute(sql, values)
+
     async def execute(self, sql: str, params: tuple[Any, ...] = ()) -> None:
         normalized = " ".join(sql.split()).lower()
         self.calls.append((normalized, tuple(params)))

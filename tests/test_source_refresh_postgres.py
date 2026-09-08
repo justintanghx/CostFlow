@@ -15,6 +15,116 @@ from tests.test_business_api_postgres_roundtrip import postgres_dsn as _postgres
 postgres_dsn = _postgres_dsn
 
 
+def test_fingerprint_batches_keep_hash_scope_replay_and_cancel_rollback(postgres_dsn):
+    from business_api.authority_jobs import _hash, fingerprint_source_rows
+    from business_api.job_control import (
+        ComputeJobCancelled,
+        bind_job_runtime_control,
+        reset_job_runtime_control,
+    )
+
+    class CountCursor:
+        def __init__(self, cursor):
+            self.cursor, self.writes, self.source_rows = cursor, [], []
+            self.reading_source = False
+
+        async def execute(self, sql, params=()):
+            self.reading_source = "select source_key,record_key,flow_type" in sql
+            if "insert into business_source_fingerprint_rows(" in sql:
+                self.writes.append(len(params[2]) if isinstance(params[2], list) else 1)
+            return await self.cursor.execute(sql, params)
+
+        async def fetchall(self):
+            rows = await self.cursor.fetchall()
+            if self.reading_source:
+                self.source_rows = rows
+            return rows
+
+        def __getattr__(self, key):
+            return getattr(self.cursor, key)
+
+    class Progress:
+        def __init__(self, *, cancel_at=None):
+            self.boundaries, self.cancel_at = [], cancel_at
+
+        async def checkpoint(self, job, *, stage, current, total):
+            self.boundaries.append((current, total))
+            return self.cancel_at is not None and current >= self.cancel_at
+
+    async def scenario():
+        repository = PostgresBusinessRepository(postgres_dsn)
+        async def stored():
+            async with repository._pool.connection() as conn:
+                return await (await conn.execute("select * from business_source_fingerprint_rows "
+                                                  "order by org_id,source_key,record_key")).fetchall()
+        try:
+            async with repository._pool.connection() as conn:
+                await conn.execute("insert into source_transactions(source_key,record_key,amount,raw_json) "
+                                   "select 'batch-source','row-'||lpad(n::text,3,'0'),n::text,"
+                                   "jsonb_build_object('description','金额','row',n) from generate_series(1,251) n")
+                await conn.execute("insert into business_source_fingerprint_rows "
+                                   "(org_id,source_key,record_key,row_fingerprint,output_revision) values "
+                                   "('other-org','batch-source','row-001','foreign',8),"
+                                   "('local','unrelated-source','keep','unrelated',9)")
+            job = {"job_id": "batch-first", "source_key": "batch-source"}
+            progress = Progress()
+            token = bind_job_runtime_control(progress)
+            try:
+                async with repository._pool.connection() as conn:
+                    async with conn.cursor() as cur:
+                        counted = CountCursor(cur)
+                        result = await fingerprint_source_rows(counted, job)
+                        expected_hashes = {row["record_key"]: _hash(dict(row)) for row in counted.source_rows}
+            finally:
+                reset_job_runtime_control(token)
+            assert result.row_count == 251 and result.output_revision == 1
+            assert progress.boundaries == [(0, 1), (100, 251), (200, 251), (251, 251)]
+            first = await stored()
+            local = {row["record_key"]: row for row in first if row["org_id"] == "local"
+                     and row["source_key"] == "batch-source"}
+            assert {key: row["row_fingerprint"] for key, row in local.items()} == expected_hashes
+            async with repository._pool.connection() as conn:
+                async with conn.cursor() as cur:
+                    replay_cursor = CountCursor(cur)
+                    assert await fingerprint_source_rows(replay_cursor, job) == result
+                    assert replay_cursor.writes == []
+                await conn.execute("update source_transactions set amount='changed' "
+                                   "where source_key='batch-source' and record_key='row-001'")
+                await conn.execute("update source_transactions set is_deleted=1 "
+                                   "where source_key='batch-source' and record_key='row-003'")
+                async with conn.cursor() as cur:
+                    scoped = await fingerprint_source_rows(cur, {"job_id": "batch-partial", "source_key": "batch-source",
+                        "request_scope": {"source_records": [
+                            {"source_key": "batch-source", "record_key": key} for key in ("row-001", "row-003")]}})
+            assert scoped.row_count == 1 and scoped.output_revision == 2
+            second = await stored()
+            remaining = {(row["org_id"], row["source_key"], row["record_key"]): row for row in second}
+            assert ("local", "batch-source", "row-003") not in remaining
+            for row in first:
+                key = (row["org_id"], row["source_key"], row["record_key"])
+                if key not in {("local", "batch-source", "row-001"), ("local", "batch-source", "row-003")}:
+                    assert remaining[key] == row
+            cancelled = Progress(cancel_at=100)
+            token = bind_job_runtime_control(cancelled)
+            try:
+                with pytest.raises(ComputeJobCancelled):
+                    async with repository._pool.connection() as conn:
+                        async with conn.cursor() as cur:
+                            await fingerprint_source_rows(cur, {"job_id": "batch-cancel", "source_key": "batch-source"})
+            finally:
+                reset_job_runtime_control(token)
+            assert cancelled.boundaries == [(0, 1), (100, 250)]
+            assert await stored() == second
+            async with repository._pool.connection() as conn:
+                assert (await (await conn.execute("select count(*) as n from business_source_fingerprint_outputs "
+                                                  "where job_id='batch-cancel'")).fetchone())["n"] == 0
+            assert counted.writes == [100, 100, 51], "Fingerprint writes must follow the existing 100-row checkpoints"
+        finally:
+            await repository._pool.close()
+
+    _run_async(scenario())
+
+
 @pytest.mark.parametrize("source_key", ["speed_lark", "payment_lark"])
 def test_unchanged_refresh_is_metadata_only_and_changed_snapshot_is_scoped(postgres_dsn, source_key):
     _run_async(_refresh(postgres_dsn, source_key))
@@ -130,3 +240,112 @@ async def _refresh(dsn, source_key):
             assert resolved == [{"recognized_vendor_id": automatic[0]["vendor_id"]}]
     finally:
         await repository._pool.close()
+
+
+def test_source_import_batches_vendor_writes_and_reaches_two_independent_fact_readers(postgres_dsn, monkeypatch):
+    import time
+
+    from psycopg import AsyncCursor
+
+    from business_api import vendor_supplier_jobs
+    from business_api.postgres_read_models import PostgresReadModelProvider
+    from costflow.services.project_facts import project_facts_content_hash, unpack_project_facts
+
+    count = 251
+    writes = {"vendor_resolution": [], "supplier_rollups": []}
+    checkpoints = {key: [] for key in writes}
+    execute, executemany = AsyncCursor.execute, AsyncCursor.executemany
+    checkpoint = vendor_supplier_jobs.checkpoint_job
+
+    def kind(sql):
+        text = " ".join(str(sql).lower().split())
+        if "insert into business_vendor_resolution_rows(" in text:
+            return "vendor_resolution"
+        if "insert into business_supplier_rollup_rows(" in text:
+            return "supplier_rollups"
+        return None
+
+    async def counted_execute(self, sql, params=None, **kwargs):
+        key = kind(sql)
+        if key:
+            writes[key].append(1)
+        return await execute(self, sql, params, **kwargs)
+
+    async def counted_many(self, sql, params, **kwargs):
+        key = kind(sql)
+        if key:
+            writes[key].append(len(params))
+        return await executemany(self, sql, params, **kwargs)
+
+    async def counted_checkpoint(job, *, stage, current, total):
+        if stage in checkpoints:
+            checkpoints[stage].append((current, total))
+        return await checkpoint(job, stage=stage, current=current, total=total)
+
+    monkeypatch.setattr(AsyncCursor, "execute", counted_execute)
+    monkeypatch.setattr(AsyncCursor, "executemany", counted_many)
+    monkeypatch.setattr(vendor_supplier_jobs, "checkpoint_job", counted_checkpoint)
+    async def scenario():
+        repository = PostgresBusinessRepository(postgres_dsn)
+        try:
+            async with repository._pool.connection() as conn:
+                await conn.execute("update cloud_project_master set project_name='16970 Cypress Way' "
+                                   "where project_id='project-1'")
+                await conn.execute("insert into cloud_cost_code_dict(org_id,code,description,level) values "
+                                   "('local','01-00-0000','General',1),('local','01-01-0000','Labor',2),"
+                                   "('local','01-01-0010','Labor',3)")
+                await conn.execute("insert into business_contract_rollup_outputs(output_revision,job_id,job_type,row_count) "
+                                   "values(1,'contracts','recalculate_contract_rollups',0)")
+            rows = [{"record_key": f"speed_lark:request:medium-{index}", "request_no": f"20260908{index:04}",
+                     "amount": "1", "flow_split_amount": "1", "payee": f"Supplier {index % 251}",
+                     "status": "Approved", "flow_type": "Speed Lark", "desc_project": "16970 Cypress Way",
+                     "desc_cost_code": "01-01-0010", "sw_project_addr": "16970 Cypress Way",
+                     "sw_cost_code": "01-01-0010"} for index in range(count)]
+            body = SourceImportRequest(source_kind="source_rows", source_key="speed_lark", base_revision=0,
+                                       client_import_id=uuid.uuid4().hex, import_mode="snapshot", rows=rows)
+            started = time.perf_counter()
+            imported = await repository.import_source(
+                body, user=UserContext(user_id="source-terminal", role="super_admin"),
+                impact=ImpactGraph().resolve("import", "source_rows"), operation_id=body.client_import_id,
+                diagnostics_id="source-medium-terminal")
+            assert imported.business_changed and imported.rows_imported == count
+            expected = {"fingerprint_source_rows", "rebuild_split_rows", "rebuild_vendor_resolution",
+                        "recalculate_supplier_rollups", "recalculate_project_rollups"}
+            assert {job.job_type for job in imported.queued_jobs} == expected
+            finished = await repository.run_queued_compute_jobs(max_jobs=5)
+            assert finished.attempted == finished.completed == 5, finished.model_dump()
+            assert {item.job_type for item in finished.items} == expected
+            elapsed = time.perf_counter() - started
+
+            def readback():
+                versions = []
+                for _ in range(2):
+                    provider = PostgresReadModelProvider(postgres_dsn)
+                    try:
+                        assert provider.source_projection_coverage()["complete"]
+                        summary = provider.financial_summary(project_ids=("project-1",), scope_key="project-1")
+                        assert summary["metrics"]["dynamic_cost"] == count
+                        payload, digest, revision, _ = provider.project_runtime_snapshot(
+                            project_id="project-1", view_key="project_facts", metadata_only=False)
+                        assert project_facts_content_hash(payload) == digest
+                        scope = unpack_project_facts(payload, expected_hash=digest, expected_org_id="local",
+                                                     expected_project_id="project-1")
+                        assert len(scope["flows"]) == count
+                        assert {row["record_key"] for row in scope["flows"]} == {row["record_key"] for row in rows}
+                        versions.append((digest, revision))
+                    finally:
+                        provider.close()
+                assert versions[0] == versions[1]
+            await asyncio.to_thread(readback)
+            for key, batches in writes.items():
+                total = sum(batches)
+                assert total >= count
+                assert checkpoints[key] == [(0, 1)] + [(current, total) for current in
+                                                      [*range(100, total, 100), total]]
+                assert batches == [min(100, total - start) for start in range(0, total, 100)]
+            print({"source_rows": count, "actual_job_types": 5, "independent_readers": 2,
+                   "import_and_compute_seconds": round(elapsed, 3)})
+        finally:
+            await repository._pool.close()
+
+    _run_async(scenario())
