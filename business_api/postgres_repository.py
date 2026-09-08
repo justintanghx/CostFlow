@@ -54,7 +54,7 @@ from .models import (
     UserContext,
 )
 from .permissions import PermissionRule
-from .postgres_bulk import execute_values
+from .postgres_bulk import _copy_source_import_rows, execute_values
 from .postgres_mutations import apply_typed_mutation, read_authoritative_mutation
 from .postgres_pool import AsyncPostgresPool
 from .ramp_reconciliation import (
@@ -2664,19 +2664,19 @@ class PostgresBusinessRepository:
                         """
                 )
                 source_value_template = "(" + ",".join(["%s"] * 34) + ",0,null)"
-                source_rows_batch = []
-                for import_row in changes.changed_rows:
-                    record_key = str(import_row.get("record_key") or "").strip()
-                    if not record_key:
-                        continue
-                    normalized = {name: import_row.get(name) for name in FLOW_TRANSACTION_COLUMNS}
-                    normalized["record_key"] = record_key
-                    normalized["source_key"] = source_key
-                    normalized["updated_at"] = normalized.get("updated_at") or current_ts
-                    normalized["imported_at"] = normalized.get("imported_at") or current_ts
-                    raw_json = _flow_raw_json_payload(normalized.get("raw_json"), import_row)
-                    source_rows_batch.append(
-                        (
+
+                def source_rows():
+                    for import_row in changes.changed_rows:
+                        record_key = str(import_row.get("record_key") or "").strip()
+                        if not record_key:
+                            continue
+                        normalized = {name: import_row.get(name) for name in FLOW_TRANSACTION_COLUMNS}
+                        normalized["record_key"] = record_key
+                        normalized["source_key"] = source_key
+                        normalized["updated_at"] = normalized.get("updated_at") or current_ts
+                        normalized["imported_at"] = normalized.get("imported_at") or current_ts
+                        raw_json = _flow_raw_json_payload(normalized.get("raw_json"), import_row)
+                        values = (
                             source_key,
                             record_key,
                             _flow_text(normalized.get("flow_type")),
@@ -2712,14 +2712,21 @@ class PostgresBusinessRepository:
                             Jsonb(raw_json),
                             source_batch_id,
                             next_revision,
-                        ),
-                    )
-                    affected_record_keys.append(record_key)
-                    if len(source_rows_batch) == 100:
+                        )
+                        affected_record_keys.append(record_key)
+                        yield values
+
+                if len(changes.changed_rows) >= 1000:
+                    await _copy_source_import_rows(cur, source_upsert_sql, source_rows())
+                else:
+                    source_rows_batch = []
+                    for values in source_rows():
+                        source_rows_batch.append(values)
+                        if len(source_rows_batch) == 100:
+                            await execute_values(cur, source_upsert_sql, source_rows_batch, template=source_value_template)
+                            source_rows_batch.clear()
+                    if source_rows_batch:
                         await execute_values(cur, source_upsert_sql, source_rows_batch, template=source_value_template)
-                        source_rows_batch.clear()
-                if source_rows_batch:
-                    await execute_values(cur, source_upsert_sql, source_rows_batch, template=source_value_template)
                 await cur.execute(
                     """
                     insert into source_import_batches(

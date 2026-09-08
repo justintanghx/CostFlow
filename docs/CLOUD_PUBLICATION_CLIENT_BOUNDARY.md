@@ -18,7 +18,10 @@ SELECT to 0.382 seconds and initial financial readiness from 316.645 to 66.024
 seconds. Updating 1,000 source records reached financial readiness in 33.429
 seconds. Complete financial hashes, manual edits and two readers agree with
 the earlier implementation; all 438 projects still calculate. Initial readiness
-still exceeds the 60-second criterion. Further query and lock optimization,
+already has zero project packets: only the subsequently requested P1 is
+materialized. The saving from demand-based packets is already included in
+66.024 seconds. Initial readiness still exceeds the 60-second criterion.
+Further query and lock optimization,
 the final product gate and production rollout are incomplete. Broader catalog
 separation and browser assembly below remain design proposals. Measured repairs
 are recorded in [CLOUD_PERFORMANCE_232.md](CLOUD_PERFORMANCE_232.md).
@@ -68,6 +71,16 @@ change before an early financial result can reach the home page.
 jobs to the new path. The default remains `eager`; existing queued jobs retain
 their mode. Migration 059 adds nullable input seals to immutable financial
 snapshot rows. It does not rewrite existing amounts or declare old rows sealed.
+
+The deployment entry now has a fixed `financial-input-seals-059` candidate
+profile for the signed 2.3.2 path. It verifies the image's exact SQL member,
+the complete predecessor ledger, the nullable seal structure and existing
+permissions; same-hash retries retain structural verification. The expected
+old 2.3.2 version is independently checked against its actual package and
+readiness. The default deployment catalog stays 045–058. Focused checks pass;
+complete predecessor-ledger and old-image/candidate-process rehearsal remain
+pending. A post-entry rollback also needs candidate-led queue settlement and
+full eager packet regeneration before the old worker can resume.
 
 The financial transaction checks source coverage, ledger comparisons and the
 complete dependency scope, then publishes financial values and an input proof.
@@ -146,6 +159,26 @@ the same result for the same verified generation. Monetary rounding, ordering
 and null handling need shared fixtures across Python and browser implementations.
 
 ## Intended user path
+
+An explicit continuous-edit session is a further proposal, not a currently
+implemented draft mode. Existing paste/replace operations already use the
+atomic `/mutations/batch` path: permissions, optimistic revisions, audit and
+history are transactional, and compatible jobs are coalesced within the batch.
+Ordinary separate cell edits still submit separate requests and create their
+own jobs. Delaying a dialog refresh does not postpone those writes or jobs.
+The existing pending-request store covers an already sent request with an
+unknown result; it is not a persistent multi-edit draft store. A future draft
+session can reuse the batch endpoint, but must define submit/discard, original
+verified revisions, local pending presentation and whole-batch conflict recovery.
+Batching reduces repeated computation rounds; it does not remove required
+recognition and rollup stages or promise one job for mixed incompatible changes.
+
+Local project calculation is suitable for immediate previews if input snapshot,
+rule version, precision and rounding are bound together. Identical code alone
+cannot reconcile clients holding different input versions. Server persistence,
+conflict checks and final shared financial authority remain separate from a
+client preview. No change to ordinary automatic-save semantics is implemented
+by this proposal.
 
 1. An edit immediately changes the local draft. The client sends the small typed
    change with its expected revision and idempotency identity.

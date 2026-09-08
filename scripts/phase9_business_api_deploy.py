@@ -80,6 +80,9 @@ MIGRATION_PATHS = (
         ROOT / "business_api" / "sql" / "044_source_projection_coverage_backfill.sql",
     ),
 )
+CANDIDATE_059_PROFILE = "financial-input-seals-059"
+CANDIDATE_059_SHA256 = "6fa0bc07b7cf8d55c1f395d5464423c7f28925e7d64eb2aefaa99f8fb51c719e"
+CANDIDATE_059_FILENAME = "059_project_financial_input_seals.sql"
 _PRODUCTION_BACKUP_COMPONENTS = frozenset(
     {
         "database",
@@ -1382,9 +1385,20 @@ def _requested_publication_mode(values: Mapping[str, str]) -> str:
     return mode
 
 
-def _validate_publication_mode_migrations(values: Mapping[str, str], release_version: str) -> None:
+def _validate_candidate_profile(profile: str | None, release_version: str) -> None:
+    if profile is not None and (
+        profile != CANDIDATE_059_PROFILE or release_version != release_226_tail.RELEASE_VERSION
+    ):
+        raise ValueError("candidate migration profile requires the signed 2.3.2 deployment path")
+
+
+def _validate_publication_mode_migrations(
+    values: Mapping[str, str], release_version: str, *, candidate_migration_profile: str | None = None,
+) -> None:
+    _validate_candidate_profile(candidate_migration_profile, release_version)
     if (_requested_publication_mode(values) == "deferred_v1"
-            and "059" not in {item["version"] for item in _migration_contracts(release_version)}):
+            and "059" not in {item["version"] for item in _migration_contracts(
+                release_version, candidate_migration_profile=candidate_migration_profile)}):
         raise RuntimeError("deferred_v1 requires qualified migration 059; this deployment contract does not apply it")
 
 
@@ -1430,7 +1444,12 @@ def _clean_image_id(value: object, *, field: str) -> str:
 def _verify_prebuilt_business_image(
     values: dict[str, str], *, image_reference: str, expected_image_id: str,
     release_source_binding: dict[str, Any] | None = None,
+    candidate_migration_profile: str | None = None,
 ) -> dict[str, Any]:
+    if candidate_migration_profile is not None:
+        _validate_candidate_profile(candidate_migration_profile, release_226_tail.RELEASE_VERSION)
+        if release_source_binding is None:
+            raise ValueError("candidate image requires an approved signed source binding")
     image_format = "{{json .}}" if release_source_binding is not None else "{{.Id}}"
     completed = _ssh(
         values,
@@ -1466,7 +1485,38 @@ def _verify_prebuilt_business_image(
             labels.get(name) != value for name, value in expected_labels.items()
         ):
             raise RuntimeError("prebuilt business image source labels do not match approved source")
-        return {"reference": image_reference, "image_id": expected, "labels": expected_labels}
+        result = {"reference": image_reference, "image_id": expected, "labels": expected_labels}
+        if candidate_migration_profile is not None:
+            # Read the fixed member from the exact prebuilt image, without application
+            # startup, credentials, network, writable root, or any database access.
+            program = (
+                "import hashlib,json,signal;from pathlib import Path;signal.alarm(15);"
+                f"p=Path('/app/business_api/sql/{CANDIDATE_059_FILENAME}');"
+                "assert 0<p.stat().st_size<=1048576;raw=p.read_bytes();"
+                "text=raw.decode('utf-8').replace('\\r\\n','\\n');assert '\\r' not in text;"
+                "canonical=hashlib.sha256(text.encode('utf-8')).hexdigest();"
+                f"assert canonical=='{CANDIDATE_059_SHA256}';"
+                "print(json.dumps({'canonical_sha256':canonical,'raw_sha256':hashlib.sha256(raw).hexdigest(),"
+                "'bytes':len(raw)}))"
+            )
+            completed = _ssh(values, _docker_cmd(
+                "run --rm --pull never --network none --read-only --cap-drop ALL "
+                "--security-opt no-new-privileges --pids-limit 32 --memory 128m --cpus 1 "
+                "--user 65534:65534 --env PYTHONDONTWRITEBYTECODE=1 --entrypoint python "
+                + shlex.quote(expected) + " -c " + shlex.quote(program)
+            ), timeout=30)
+            try:
+                member = json.loads(completed.stdout)
+                valid = (isinstance(member, dict) and member.get("canonical_sha256") == CANDIDATE_059_SHA256
+                         and type(member.get("bytes")) is int and 0 < member["bytes"] <= 1048576
+                         and re.fullmatch(r"[0-9a-f]{64}", str(member.get("raw_sha256", ""))))
+            except (TypeError, ValueError):
+                valid = False
+            if completed.returncode != 0 or not valid:
+                raise RuntimeError("candidate image embedded migration 059 identity mismatch")
+            result["candidate_migration"] = {"profile": candidate_migration_profile,
+                                             "filename": CANDIDATE_059_FILENAME, **member}
+        return result
     rows = [row.strip().lower() for row in completed.stdout.splitlines() if row.strip()]
     if rows != [expected]:
         raise RuntimeError("prebuilt business image reference resolves to the wrong image")
@@ -1496,6 +1546,24 @@ def _verify_running_business_services(
     return _parse_deployed_services(
         completed.stdout, expected_image_id=expected_image_id, require_log_rotation=False
     )
+
+
+def _verify_candidate_previous_release(
+    values: dict[str, str], plan: dict[str, Any], *, expected_version: str,
+    expected_image_id: str, services: dict[str, dict[str, Any]],
+) -> dict[str, Any]:
+    if expected_version != "2.3.2":
+        raise ValueError("financial-input-seals-059 requires the verified previous version 2.3.2")
+    completed = _ssh(values, f"cd {shlex.quote(str(plan['server_dir']))} && "
+                     + _business_ready_command(_compose_command(plan), expected_version), timeout=300)
+    if completed.returncode != 0 or completed.stdout.strip() != "business-ready":
+        raise RuntimeError("previous image package/version/readiness verification failed")
+    observed = _verify_running_business_services(values, plan, expected_image_id=expected_image_id)
+    identities = {name: row["container_id_sha256"] for name, row in services.items()}
+    if identities != {name: row["container_id_sha256"] for name, row in observed.items()}:
+        raise RuntimeError("previous service identity changed during version verification")
+    return {"release_version": expected_version, "image_id": expected_image_id,
+            "service_identity_sha256": identities, "package_and_readiness_verified": True}
 
 
 def _compose_paths(paths: list[str]) -> list[str]:
@@ -1914,6 +1982,7 @@ def _rollback_payload(
     preserved: dict[str, Any],
     rollback_business_image_id: str,
     release_version: str = "2.2.2",
+    candidate_migration_profile: str | None = None,
     generated_at: datetime,
 ) -> dict[str, Any]:
     if release_version not in {"2.2.2", release_226_tail.RELEASE_VERSION}:
@@ -1997,7 +2066,7 @@ def _rollback_payload(
             ),
         )
     )
-    migration_contracts = _migration_contracts(release_version)
+    migration_contracts = _migration_contracts(release_version, candidate_migration_profile=candidate_migration_profile)
     payload = {
         "schema": ROLLBACK_SCHEMA,
         "release_version": release_version,
@@ -2098,7 +2167,20 @@ def _rollback_payload(
         prefix = f"cd {shlex.quote(server_dir)} && "
         payload["commands"]["restart_remote_shell"] = prefix + _docker_cmd(
             f"{old_compose} up -d --no-deps --no-build --pull never business_api projection_job_executor diagnostics_retention")
-        payload["commands"]["old_database_ready"] = prefix + _business_ready_command(old_compose, release_226_tail.PREVIOUS_VERSION)
+        previous_version = release_226_tail.PREVIOUS_VERSION
+        if candidate_migration_profile is not None:
+            previous = plan.get("previous_release_identity")
+            if (not isinstance(previous, dict) or previous.get("release_version") != "2.3.2"
+                    or previous.get("image_id") != rollback_image
+                    or previous.get("package_and_readiness_verified") is not True
+                    or set(previous.get("service_identity_sha256", {})) != set(_MANAGED_PRODUCTION_SERVICES)
+                    or any(not re.fullmatch(r"[0-9a-f]{64}", str(value))
+                           for value in previous["service_identity_sha256"].values())):
+                raise RuntimeError("candidate rollback lacks verified previous process identity")
+            previous_version = previous["release_version"]
+            payload["candidate_migration_profile"] = candidate_migration_profile
+            payload["previous_release_identity"] = dict(previous)
+        payload["commands"]["old_database_ready"] = prefix + _business_ready_command(old_compose, previous_version)
         recovery = plan.get("database_recovery") or {}
         payload["database_recovery"] = dict(recovery)
         payload["ready"] = bool(recovery.get("clone_identity") and preserved.get("configuration"))
@@ -2113,6 +2195,22 @@ def _rollback_payload(
             "coverage_restore_sql_sha256": _text_sha256(_restore_legacy_terminal_coverage_sql()),
             "forbidden": "never replace post-public user writes with the pre-upgrade clone",
         }
+        if candidate_migration_profile is not None:
+            payload["database_migrations"]["post_public_recovery"] = {
+                "automatic": False,
+                "preserve_current_database": True,
+                "prerequisite": (
+                    "close public and source admission; keep the candidate API and executor in eager mode; "
+                    "finish or cancel their retained jobs and verify no claimable internal materialization or deferred financial jobs; "
+                    "complete a global eager rebuild and verify compatible packets for all active projects; "
+                    "stop all clients, keep migration 059 and accepted edits, then restore the verified previous image and configuration; "
+                    "verify old-process readiness and complete project reads before reopening admission"
+                ),
+                "forbidden": (
+                    "never start the previous worker with unsettled deferred jobs or incomplete eager packets; "
+                    "never replace post-public user writes with the pre-upgrade clone"
+                ),
+            }
     return payload
 
 
@@ -2614,10 +2712,15 @@ alter database postgres allow_connections {'true' if source['datallowconn'] else
 """ + _database_recovery_capture_sql()
 
 
-def _migration_contracts(release_version: str = "2.2.2") -> tuple[dict[str, str], ...]:
+def _migration_contracts(
+    release_version: str = "2.2.2", *, candidate_migration_profile: str | None = None,
+) -> tuple[dict[str, str], ...]:
+    _validate_candidate_profile(candidate_migration_profile, release_version)
     contracts: list[dict[str, str]] = []
     paths = MIGRATION_PATHS
-    if release_version == release_226_tail.RELEASE_VERSION:
+    if candidate_migration_profile is not None:
+        paths = (("059", ROOT / "business_api" / "sql" / CANDIDATE_059_FILENAME),)
+    elif release_version == release_226_tail.RELEASE_VERSION:
         from phase9_shadow_gate import discover_migrations
 
         paths = tuple((item.version, ROOT / "business_api" / "sql" / item.filename)
@@ -2626,7 +2729,11 @@ def _migration_contracts(release_version: str = "2.2.2") -> tuple[dict[str, str]
             raise ValueError("2.3 migration catalog is incomplete")
     for version, path in paths:
         raw = path.read_bytes()
+        if candidate_migration_profile is not None and "\r" in raw.decode("utf-8").replace("\r\n", "\n"):
+            raise ValueError("candidate migration contains a lone carriage return")
         canonical = raw.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
+        if candidate_migration_profile is not None and hashlib.sha256(canonical.encode()).hexdigest() != CANDIDATE_059_SHA256:
+            raise ValueError("candidate migration canonical identity mismatch")
         contracts.append(
             {
                 "version": version,
@@ -2637,6 +2744,126 @@ def _migration_contracts(release_version: str = "2.2.2") -> tuple[dict[str, str]
             }
         )
     return tuple(contracts)
+
+
+def _candidate_059_schema_checks() -> dict[str, str]:
+    """Exact additive shape and the retained 036 writer/reader security contract."""
+    relation = "'public.business_project_rollup_snapshot_rows'::regclass"
+    checks = {}
+    for name, sql_type in (("input_proof", "jsonb"), ("input_hash", "text")):
+        checks[f"seal.{name}"] = f"""exists (
+select 1 from pg_attribute where attrelid={relation} and attname='{name}' and not attisdropped
+ and format_type(atttypid,atttypmod)='{sql_type}' and not attnotnull and not atthasdef
+ and attidentity='' and attgenerated='')"""
+    definition = (
+        "CHECK ((((input_proof IS NULL) AND (input_hash IS NULL)) OR "
+        "((input_proof IS NOT NULL) AND (input_hash IS NOT NULL) AND "
+        "(jsonb_typeof(input_proof) = 'object'::text) AND (input_hash ~ '^[0-9a-f]{64}$'::text))))"
+    )
+    checks["seal.validated_pair"] = f"""exists (
+select 1 from pg_constraint where conrelid={relation} and conname='project_financial_input_seal_shape'
+ and contype='c' and convalidated and conislocal and coninhcount=0 and not connoinherit
+ and pg_get_constraintdef(oid,false)='{definition.replace("'", "''")}')"""
+    checks["seal.legacy_primary_key"] = f"""exists (
+select 1 from pg_constraint c where c.conrelid={relation} and c.contype='p' and c.convalidated
+ and c.conkey=array[(select attnum from pg_attribute where attrelid=c.conrelid and attname='output_revision'),
+ (select attnum from pg_attribute where attrelid=c.conrelid and attname='org_id'),
+ (select attnum from pg_attribute where attrelid=c.conrelid and attname='project_id')])"""
+    checks["seal.legacy_scope_index"] = f"""exists (
+select 1 from pg_index i join pg_class index_relation on index_relation.oid=i.indexrelid
+ join pg_am am on am.oid=index_relation.relam
+ where i.indrelid={relation} and index_relation.relname='business_project_rollup_snapshot_scope_idx'
+ and i.indisvalid and i.indisready and not i.indisunique and i.indpred is null and i.indexprs is null
+ and i.indnkeyatts=3 and i.indnatts=3 and am.amname='btree'
+ and array(select unnest(i.indkey))=array[
+ (select attnum from pg_attribute where attrelid=i.indrelid and attname='org_id'),
+ (select attnum from pg_attribute where attrelid=i.indrelid and attname='output_revision'),
+ (select attnum from pg_attribute where attrelid=i.indrelid and attname='project_id')])"""
+    checks["seal.retained_security"] = f"""exists (
+select 1 from pg_class r join pg_policy p on p.polrelid=r.oid
+ where r.oid={relation} and r.relrowsecurity and not r.relforcerowsecurity
+ and p.polname='costflow_business_project_rollup_snapshots' and p.polcmd='*' and p.polpermissive
+ and p.polroles=array[(select oid from pg_roles where rolname='costflow_business')]
+ and pg_get_expr(p.polqual,p.polrelid)='true' and pg_get_expr(p.polwithcheck,p.polrelid)='true'
+ and (select count(*) from pg_policy where polrelid=r.oid)=1
+ and has_table_privilege('costflow_business',r.oid,'SELECT')
+ and has_table_privilege('costflow_business',r.oid,'INSERT')
+ and has_table_privilege('costflow_business',r.oid,'DELETE')
+ and not has_table_privilege('costflow_business',r.oid,'UPDATE,TRUNCATE,REFERENCES,TRIGGER')
+ and not has_any_column_privilege('costflow_business',r.oid,'UPDATE,REFERENCES')
+ and not has_table_privilege('anon',r.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+ and not has_any_column_privilege('anon',r.oid,'SELECT,INSERT,UPDATE,REFERENCES')
+ and not has_table_privilege('authenticated',r.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+ and not has_any_column_privilege('authenticated',r.oid,'SELECT,INSERT,UPDATE,REFERENCES')
+ and not exists (select 1 from aclexplode(r.relacl) acl where acl.grantee=0)
+ and not exists (select 1 from pg_attribute a cross join lateral aclexplode(a.attacl) acl
+                 where a.attrelid=r.oid and acl.grantee=0))"""
+    return checks
+
+
+def _candidate_059_migration_sql(contracts: tuple[dict[str, str], ...]) -> str:
+    """Apply only the fixed candidate to a complete 058 ledger, atomically."""
+    from phase9_shadow_gate import MIGRATION_LOCK_KEY, discover_migrations
+
+    expected_contracts = _migration_contracts(
+        release_226_tail.RELEASE_VERSION, candidate_migration_profile=CANDIDATE_059_PROFILE,
+    )
+    if contracts != expected_contracts:
+        raise ValueError("candidate requires the exact canonical migration 059")
+    catalog = [item for item in discover_migrations(ROOT) if "013" <= item.version <= "058"]
+    if tuple(item.version for item in catalog) != tuple(f"{number:03d}" for number in range(13, 59)):
+        raise ValueError("candidate baseline migration catalog is incomplete")
+    identities = []
+    for item in catalog:
+        hashes = ",".join("'" + value + "'" for value in (item.sha256, *item.compatible_sha256))
+        identities.append(f"('{item.version}','{item.filename}',array[{hashes}]::text[])")
+    contract = contracts[0]
+    identities.append(f"('059','{CANDIDATE_059_FILENAME}',array['{CANDIDATE_059_SHA256}']::text[])")
+    checks = _candidate_059_schema_checks()
+    retained = " and ".join(f"({checks[key]})" for key in (
+        "seal.legacy_primary_key", "seal.legacy_scope_index", "seal.retained_security",
+    ))
+    verified = " and ".join(f"({value})" for value in checks.values())
+    return f"""
+begin;
+set local lock_timeout='2s';
+set local statement_timeout='600s';
+select pg_advisory_xact_lock({MIGRATION_LOCK_KEY});
+do $costflow_candidate_fence$
+declare targets text;
+begin
+ select string_agg(format('%I.%I',n.nspname,c.relname),',' order by c.relname) into targets
+ from pg_class c join pg_namespace n on n.oid=c.relnamespace
+ where n.nspname='public' and c.relkind in ('r','p');
+ if targets is not null then execute 'lock table ' || targets || ' in share row exclusive mode'; end if;
+end $costflow_candidate_fence$;
+do $costflow_candidate_059$
+begin
+ if exists (
+   with expected(version,filename,hashes) as (values {','.join(identities)})
+   select 1 from public.phase9_shadow_migrations observed full join expected
+    on expected.version=observed.migration_version
+   where (observed.migration_version>='013' and expected.version is null)
+      or (expected.version<='058' and observed.migration_version is null)
+      or (observed.migration_version is not null and expected.version is not null
+          and (observed.filename<>expected.filename or not observed.sha256=any(expected.hashes)))
+ ) then raise exception 'candidate baseline or migration ledger identity mismatch'; end if;
+ if not ({retained}) then raise exception 'candidate retained authority structure mismatch'; end if;
+ if not exists(select 1 from public.phase9_shadow_migrations where migration_version='059') then
+   if exists(select 1 from pg_attribute where attrelid='public.business_project_rollup_snapshot_rows'::regclass
+             and attname in ('input_proof','input_hash') and not attisdropped)
+      or exists(select 1 from pg_constraint where conrelid='public.business_project_rollup_snapshot_rows'::regclass
+                and conname='project_financial_input_seal_shape') then
+     raise exception 'candidate has unrecorded partial schema';
+   end if;
+   execute $costflow_059_body${contract['sql']}$costflow_059_body$;
+   insert into public.phase9_shadow_migrations(migration_version,filename,sha256)
+     values('059','{CANDIDATE_059_FILENAME}','{CANDIDATE_059_SHA256}');
+ end if;
+ if not ({verified}) then raise exception 'candidate seal structure or security mismatch'; end if;
+end $costflow_candidate_059$;
+commit;
+"""
 
 
 def _upgrade_migration_sql(contracts: tuple[dict[str, str], ...]) -> str:
@@ -2758,8 +2985,11 @@ $costflow$;
 """.strip(),
             ]
         )
-    transaction = (_upgrade_migration_sql(contracts) if contracts and contracts[0]["version"] == "045"
-                   else "begin;\n" + "\n".join(migration_sql) + "\ncommit;\n")
+    if contracts and contracts[0]["version"] == "059":
+        transaction = _candidate_059_migration_sql(contracts)
+    else:
+        transaction = (_upgrade_migration_sql(contracts) if contracts and contracts[0]["version"] == "045"
+                       else "begin;\n" + "\n".join(migration_sql) + "\ncommit;\n")
     encoded = base64.b64encode(transaction.encode("utf-8")).decode("ascii")
     return (
         "set -eu; "
@@ -2771,6 +3001,7 @@ $costflow$;
 
 
 _MIGRATION_SCHEMA_TOKENS = {
+    "059": set(_candidate_059_schema_checks()),
     "042": {
         "source_transactions.source_form_key",
         "source_transactions.identity_version",
@@ -2921,7 +3152,7 @@ def _parse_migration_readback(
         *(_MIGRATION_SCHEMA_TOKENS[contract["version"]] for contract in contracts)
     )
     schema_lines = [line.strip() for line in schema_stdout.splitlines() if line.strip()]
-    if contracts and contracts[0]["version"] == "045":
+    if contracts and contracts[0]["version"] in {"045", "059"}:
         if set(schema_lines) != expected_schema_tokens:
             raise RuntimeError("2.3 migration schema or security readback mismatch")
         return {
@@ -3045,6 +3276,12 @@ def _migration_ledger_readback_sql(contracts: tuple[dict[str, str], ...] | None 
 
 
 def _migration_schema_readback_sql(contracts: tuple[dict[str, str], ...] | None = None) -> str:
+    if contracts and contracts[0]["version"] == "059":
+        _candidate_059_migration_sql(contracts)  # Reject hand-crafted or mixed contracts before readback.
+        return "\nunion all\n".join(
+            f"select '{token}' where {condition}"
+            for token, condition in _candidate_059_schema_checks().items()
+        ) + "\norder by 1"
     if contracts and contracts[0]["version"] == "045":
         tokens = set().union(*(_MIGRATION_SCHEMA_TOKENS[item["version"]] for item in contracts))
         tables = sorted(token.removeprefix("table.") for token in tokens if token.startswith("table."))
@@ -3448,9 +3685,10 @@ def _deploy_restart_readback(
     release_source_binding: dict[str, Any],
     expected_business_image_id: str,
     release_version: str = "2.2.2",
+    candidate_migration_profile: str | None = None,
     on_database_prepared: Callable[[], None] | None = None,
 ) -> tuple[list[StepResult], dict[str, Any]]:
-    _validate_publication_mode_migrations(values, release_version)
+    _validate_publication_mode_migrations(values, release_version, candidate_migration_profile=candidate_migration_profile)
     server_dir = str(plan["server_dir"]).rstrip("/")
     command_receipts: list[dict[str, Any]] = []
 
@@ -3509,7 +3747,7 @@ def _deploy_restart_readback(
     if trusted_proxy_terminal != "trusted-proxy-ready":
         raise RuntimeError("trusted proxy topology preflight did not reach ready")
 
-    migration_contracts = _migration_contracts(release_version)
+    migration_contracts = _migration_contracts(release_version, candidate_migration_profile=candidate_migration_profile)
     if successor_release:
         if on_database_prepared is None:
             raise RuntimeError("database recovery evidence callback is required before maintenance")
@@ -3519,6 +3757,8 @@ def _deploy_restart_readback(
             _reopen_upgrade_database_sql(recovery["source_identity"])), timeout=60)
         recovery["stage"] = "upgrading"
     migration_stage = "migration:apply-045-058" if successor_release else "migration:apply-042-044"
+    if candidate_migration_profile is not None:
+        migration_stage = "migration:apply-candidate-059"
     run_remote(
         migration_stage,
         _migration_apply_command(migration_contracts),
@@ -3648,7 +3888,9 @@ def _deploy_restart_readback(
             _step(
                 migration_stage,
                 "pass",
-                ("missing migrations 045 through 058 applied in one hash-bound transaction"
+                ("fixed candidate migration 059 verified in one hash-bound transaction"
+                 if candidate_migration_profile else
+                 "missing migrations 045 through 058 applied in one hash-bound transaction"
                  if successor_release else "migrations 042 through 044 applied in one hash-bound transaction"),
             ),
             _step(
@@ -3728,11 +3970,22 @@ def apply_plan(
     expected_business_current_image_id: str = "",
     provider_firewall_snapshot: Path | None = None,
     expected_provider_firewall_snapshot_sha256: str = "",
+    candidate_migration_profile: str | None = None,
+    expected_previous_release_version: str = "",
+    signed_build_manifest_path: Path | None = None,
     generated_at: datetime | None = None,
 ) -> tuple[list[StepResult], dict[str, Any], dict[str, Any]]:
     # Keep the historical shipping migration contract unchanged. Rendering a
     # requested mode is not authority to apply an unqualified schema upgrade.
-    _validate_publication_mode_migrations(values, release_version)
+    _validate_publication_mode_migrations(values, release_version, candidate_migration_profile=candidate_migration_profile)
+    if candidate_migration_profile is not None:
+        if signed_build_manifest_path is None or expected_previous_release_version != "2.3.2":
+            raise ValueError("candidate profile requires signed-build manifest and expected previous version 2.3.2")
+        signed = _load_product_recovery_signed_build(signed_build_manifest_path)
+        if signed["binding"] != release_source_binding:
+            raise ValueError("candidate source binding does not match the signed build")
+    elif expected_previous_release_version or signed_build_manifest_path is not None:
+        raise ValueError("candidate previous-version inputs require an explicit migration profile")
     results: list[StepResult] = []
     env_path = str(plan["env_path"])
     compose_path = str(plan["compose_path"])
@@ -3813,6 +4066,11 @@ def apply_plan(
             values, plan, expected_image_id=current_image_id
         )
         plan["compose_chain"] = _capture_compose_chain(values, plan, current_services)
+        if candidate_migration_profile is not None:
+            plan["previous_release_identity"] = _verify_candidate_previous_release(
+                values, plan, expected_version=expected_previous_release_version,
+                expected_image_id=current_image_id, services=current_services,
+            )
         results.append(
             _step(
                 "verify:current-business-services",
@@ -3829,6 +4087,7 @@ def apply_plan(
             if release_version == release_226_tail.RELEASE_VERSION
             else {}
         ),
+        **({"candidate_migration_profile": candidate_migration_profile} if candidate_migration_profile else {}),
     )
     if release_version == release_226_tail.RELEASE_VERSION:
         _verify_compose_chain(values, plan["compose_chain"])
@@ -3869,6 +4128,7 @@ def apply_plan(
             current_image_id if release_version == release_226_tail.RELEASE_VERSION else rollback_image_id
         ),
         release_version=release_version,
+        candidate_migration_profile=candidate_migration_profile,
         generated_at=created_at,
     )
     if release_version != release_226_tail.RELEASE_VERSION:
@@ -3951,7 +4211,8 @@ def apply_plan(
         nonlocal rollback
         rollback = _rollback_payload(plan=plan, cutover_run_id=run_id, operator_identity=operator,
                                      reopen=reopen, preserved=preserved, rollback_business_image_id=current_image_id,
-                                     release_version=release_version, generated_at=created_at)
+                                     release_version=release_version, generated_at=created_at,
+                                     candidate_migration_profile=candidate_migration_profile)
         if not rollback["ready"]:
             raise RuntimeError("pre-upgrade database recovery checkpoint is incomplete")
         _write_immutable_json(rollback_path, rollback)
@@ -3964,6 +4225,7 @@ def apply_plan(
             release_source_binding=release_source_binding,
             expected_business_image_id=business_image_id,
             release_version=release_version,
+            **({"candidate_migration_profile": candidate_migration_profile} if candidate_migration_profile else {}),
             **({"on_database_prepared": database_prepared} if release_version == release_226_tail.RELEASE_VERSION else {}),
         )
     except Exception as deploy_error:
@@ -4040,6 +4302,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--expected-source-archive-sha256", default="")
     parser.add_argument("--business-scenario", type=Path, default=None)
     parser.add_argument("--signed-build-manifest", type=Path, default=None)
+    parser.add_argument("--candidate-migration-profile", choices=(CANDIDATE_059_PROFILE,), default=None)
+    parser.add_argument("--expected-previous-release-version", default="")
     parser.add_argument("--promote-min-client-floor", action="store_true")
     parser.add_argument("--prepared-manifest", type=Path, default=None)
     parser.add_argument("--feed-promotion-readback", type=Path, default=None)
@@ -4050,6 +4314,16 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--i-understand-min-client-floor", action="store_true")
     args = parser.parse_args(argv)
+    _validate_candidate_profile(args.candidate_migration_profile, args.release_version)
+    if args.candidate_migration_profile is not None:
+        if args.promote_min_client_floor:
+            raise SystemExit("candidate migration profile cannot promote the client version floor")
+        if args.expected_previous_release_version != "2.3.2":
+            raise SystemExit("candidate profile requires --expected-previous-release-version 2.3.2")
+        if args.apply and args.signed_build_manifest is None:
+            raise SystemExit("candidate profile requires --signed-build-manifest")
+    elif args.expected_previous_release_version:
+        raise SystemExit("--expected-previous-release-version requires an explicit candidate migration profile")
 
     values = _parse_env(args.path)
     if args.business_image is not None:
@@ -4338,6 +4612,10 @@ def main(argv: list[str] | None = None) -> int:
             rollback_evidence_out=rollback_path,
             release_source_binding=release_source_binding,
             release_version=args.release_version,
+            **({"candidate_migration_profile": args.candidate_migration_profile,
+                "expected_previous_release_version": args.expected_previous_release_version,
+                "signed_build_manifest_path": args.signed_build_manifest}
+               if args.candidate_migration_profile else {}),
             **(
                 {
                     "expected_business_current_image_id": expected_business_current_image_id,

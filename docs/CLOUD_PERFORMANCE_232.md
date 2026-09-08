@@ -12,6 +12,11 @@ calculate; calculation eligibility has not been added. Initial readiness still
 fails the 60-second criterion, and final-publication edit latency, the retained
 product gate and production rollout remain unresolved.
 
+That 66.024-second financial terminal already uses deferred publication and
+has zero project packets. Only the subsequently requested project is packaged.
+Demand-based preparation is therefore already included in this measurement;
+its benefit must not be counted again as an unimplemented future saving.
+
 ## User path and acceptance
 
 The affected path is a source refresh, business edit, or import, followed by
@@ -826,6 +831,36 @@ including the real-asyncio cancellation timing budget. That budget test uses
 fake database controls and is not a PostgreSQL latency measurement. No overall
 performance improvement is attributed to this scheduling change yet.
 
+An external three-way comparison then kept the complete source-import method
+and changed only its writer dispatch. For 30,000 records, original 100-row
+VALUES batches acknowledged in 13.867 seconds; 1,000-row VALUES batches were
+slower at 14.998 seconds. COPY into a connection-private temporary table followed
+by the original INSERT/ON CONFLICT acknowledged in 7.900 seconds. Its table
+creation, transmission and final INSERT took 0.046, 0.572 and 1.735 seconds.
+Source RLS remained enabled and applied to the final destination INSERT;
+COPY did not bypass it by writing directly to the source table.
+
+All stored source fields and types matched across these alternatives. The
+1,251-row semantic lane also verified normalized duplicate handling, replay,
+a later NOT NULL failure, interruption during COPY, rollback of all ten import
+tables and successful retry. The prototype collected all normalized parameters,
+adding a 9.6 MB parameter-container allocation at 30,000 rows; that is not the
+implementation selected for the unbounded request list. The product change
+streams the original 34-parameter normalization iterator for at least 1,000
+changed rows, yields every 100 rows and retains the original VALUES path for
+smaller changes. Its actual full-import result must be measured separately.
+
+The actual streaming implementation passes nine pure contracts and eleven
+real PostgreSQL checks. Both 1,251- and 30,000-record cases compare every stored
+column, nested JSON and Python value type against the unchanged VALUES writer
+inside a rolled-back savepoint. A later destination constraint failure, an
+exception during COPY and real task cancellation each preserve all ten import
+tables; the single-slot connection pool is reusable and its temporary table is
+gone. Retry, idempotent replay, unchanged imports, the original 251-row path,
+scoped refresh, interleaved source/projection work and independent readers pass.
+The larger contract test's 144-second call is repeated full-state verification,
+not an import acknowledgment or performance result.
+
 ## Project calculation eligibility under discussion
 
 The user proposed a separate "whether to calculate" project setting. This is
@@ -840,6 +875,13 @@ and rebuild only a re-enabled project from current inputs. It would reduce work,
 but does not by itself establish instantaneous edits or remove the measured
 query and publication inefficiencies. No calculation-eligibility field or
 lifecycle behavior has been implemented by this investigation at this point.
+
+Calculation eligibility and demand-based packet preparation are separate gates:
+an enabled but unopened project updates affected financial values without
+automatically producing a detail packet. A detail request for an enabled
+project may prepare one current packet shared by readers of the same target.
+The disabled-project lifecycle remains a proposal; the financial-first,
+requested-project packet path is already implemented behind deferred mode.
 
 Implementing that lifecycle would require coordinated changes to publication,
 directory invalidation, bootstrap readiness, zero-project handling, and the

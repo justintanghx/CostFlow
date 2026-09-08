@@ -425,8 +425,9 @@ def test_product_recovery_deploy_receipt_is_tail_compatible(tmp_path: Path) -> N
     assert payload["deployment_readback"]["services"]["business_api"]["running"] is True
 
 
+@pytest.mark.parametrize("candidate_profile", [None, deploy.CANDIDATE_059_PROFILE])
 def test_successor_apply_cli_uses_signed_manifest_and_passes_release_version(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, candidate_profile,
 ) -> None:
     binding = _successor_binding(tmp_path)
     signed = tmp_path / "signed-build.json"
@@ -491,6 +492,8 @@ def test_successor_apply_cli_uses_signed_manifest_and_passes_release_version(
     assert (
         deploy.main(
             [
+                *(["--candidate-migration-profile", candidate_profile,
+                   "--expected-previous-release-version", "2.3.2"] if candidate_profile else []),
                 "--path",
                 str(tmp_path / "phase9.env"),
                 "--release-version",
@@ -544,6 +547,12 @@ def test_successor_apply_cli_uses_signed_manifest_and_passes_release_version(
         "PHASE9_COSTFLOW_BUSINESS_IMAGE": CANDIDATE_IMAGE,
     }
     assert captured["release_source_binding"] == binding
+    if candidate_profile:
+        assert captured["candidate_migration_profile"] == deploy.CANDIDATE_059_PROFILE
+        assert captured["expected_previous_release_version"] == "2.3.2"
+        assert captured["signed_build_manifest_path"] == signed
+    else:
+        assert "candidate_migration_profile" not in captured
     assert payload["schema"] == "costflow.product_recovery_deploy.v1"
     assert payload["asset_set_sha256"] == SUCCESSOR_ASSET_SET_SHA256
 
@@ -582,7 +591,7 @@ def _migration_ledger_stdout(
 def _migration_schema_stdout(contracts=None) -> str:
     selected = contracts or deploy._migration_contracts()
     tokens = sorted(set().union(*(deploy._MIGRATION_SCHEMA_TOKENS[item["version"]] for item in selected)))
-    if selected[0]["version"] == "045":
+    if selected[0]["version"] in {"045", "059"}:
         return "\n".join(tokens) + "\n"
     return (
         "\n".join(tokens)
@@ -1169,6 +1178,185 @@ def test_deferred_apply_refuses_unqualified_migration_before_any_external_action
         deploy._deploy_restart_readback(mode, {}, release_source_binding={},
             expected_business_image_id="", release_version=release_version)
     assert not list(tmp_path.iterdir())
+
+
+def _candidate_contracts():
+    return deploy._migration_contracts("2.3.2", candidate_migration_profile=deploy.CANDIDATE_059_PROFILE)
+
+
+def test_candidate_059_is_explicit_fixed_and_does_not_widen_shipping_contract(monkeypatch, tmp_path):
+    assert [item["version"] for item in deploy._migration_contracts("2.3.2")] == [f"{n:03d}" for n in range(45, 59)]
+    contracts = _candidate_contracts()
+    assert [item["version"] for item in contracts] == ["059"]
+    assert contracts[0]["ledger_sha256"] == deploy.CANDIDATE_059_SHA256
+    deploy._validate_publication_mode_migrations({"BUSINESS_PROJECT_PUBLICATION_MODE": "deferred_v1"},
+        "2.3.2", candidate_migration_profile=deploy.CANDIDATE_059_PROFILE)
+    for profile, release in (("arbitrary-060", "2.3.2"), (deploy.CANDIDATE_059_PROFILE, "2.2.2")):
+        with pytest.raises(ValueError, match="signed 2.3.2"):
+            deploy._migration_contracts(release, candidate_migration_profile=profile)
+    directory = tmp_path / "business_api" / "sql"
+    directory.mkdir(parents=True)
+    member = directory / deploy.CANDIDATE_059_FILENAME
+    member.write_text(contracts[0]["sql"] + "\n-- changed\n", encoding="utf-8")
+    monkeypatch.setattr(deploy, "ROOT", tmp_path)
+    with pytest.raises(ValueError, match="canonical identity"):
+        _candidate_contracts()
+    member.write_bytes(contracts[0]["sql"].replace("\n", "\r").encode())
+    with pytest.raises(ValueError, match="lone carriage"):
+        _candidate_contracts()
+    member.write_bytes(contracts[0]["sql"].replace("\n", "\r\n").encode())
+    assert _candidate_contracts()[0]["ledger_sha256"] == deploy.CANDIDATE_059_SHA256
+
+
+@pytest.mark.parametrize("case", ["unsigned", "wrong-previous", "binding-drift", "unqualified-override"])
+def test_candidate_apply_cannot_bypass_signed_source_or_previous_version(monkeypatch, tmp_path, case):
+    def forbidden(*_args, **_kwargs):
+        pytest.fail("candidate qualification failed after an external or maintenance operation")
+
+    monkeypatch.setattr(deploy, "_ssh", forbidden)
+    monkeypatch.setattr(deploy, "_validate_apply_rollback_inputs", forbidden)
+    validated = []
+    def signed(path):
+        validated.append(path)
+        return {"binding": {"commit": "signed-exact-source"}}
+
+    monkeypatch.setattr(deploy, "_load_product_recovery_signed_build", signed)
+    with pytest.raises(ValueError):
+        deploy.apply_plan({}, {}, cutover_run_id="", operator_identity="",
+            production_backup_evidence=tmp_path / "not-read", production_deploy_gate=tmp_path / "not-read",
+            expected_production_deploy_gate_sha256="", expected_backup_target_sha256="",
+            expected_current_image_ids=set(), expected_rollback_image_ids=set(), expected_business_image_id="",
+            expected_business_rollback_image_id="", rollback_evidence_out=tmp_path / "not-written",
+            release_source_binding={}, release_version="2.3.2",
+            candidate_migration_profile=None if case == "unqualified-override" else deploy.CANDIDATE_059_PROFILE,
+            expected_previous_release_version="2.3.1" if case == "wrong-previous" else "2.3.2",
+            signed_build_manifest_path=None if case == "unsigned" else tmp_path / "signed.json")
+    assert len(validated) == (1 if case == "binding-drift" else 0)
+    assert not list(tmp_path.iterdir())
+
+
+def test_candidate_059_command_fences_and_checks_baseline_before_fixed_ddl():
+    from phase9_shadow_gate import MIGRATION_LOCK_KEY
+
+    contracts = _candidate_contracts()
+    transaction = deploy._candidate_059_migration_sql(contracts)
+    assert f"pg_advisory_xact_lock({MIGRATION_LOCK_KEY})" in transaction
+    assert transaction.index("in share row exclusive mode") < transaction.index("candidate baseline")
+    assert transaction.index("candidate baseline") < transaction.index("execute $costflow_059_body$")
+    assert "expected.version<='058' and observed.migration_version is null" in transaction
+    assert "observed.migration_version>='013' and expected.version is null" in transaction
+    assert "if not exists(select 1 from public.phase9_shadow_migrations where migration_version='059')" in transaction
+    assert transaction.index("candidate seal structure or security mismatch") < transaction.rindex("commit;")
+    assert contracts[0]["sql"] in transaction
+    for changed in ({**contracts[0], "ledger_sha256": "0" * 64}, {**contracts[0], "sql": "select 1;"}):
+        with pytest.raises(ValueError, match="exact canonical"):
+            deploy._candidate_059_migration_sql((changed,))
+    with pytest.raises(ValueError, match="exact canonical"):
+        deploy._candidate_059_migration_sql((*contracts, *contracts))
+    command = deploy._migration_apply_command(contracts)
+    encoded = command.split("printf %s ", 1)[1].split(" | base64", 1)[0]
+    assert base64.b64decode(shlex.split(encoded)[0]).decode() == transaction
+    assert "-v ON_ERROR_STOP=1 -U supabase_admin" in command
+    assert deploy._parse_migration_readback(ledger_stdout=_migration_ledger_stdout(contracts),
+        schema_stdout=_migration_schema_stdout(contracts), contracts=contracts)["ordered_versions"] == ["059"]
+    for token in deploy._MIGRATION_SCHEMA_TOKENS["059"]:
+        with pytest.raises(RuntimeError, match="schema or security"):
+            deploy._parse_migration_readback(ledger_stdout=_migration_ledger_stdout(contracts),
+                schema_stdout=_migration_schema_stdout(contracts).replace(token + "\n", ""), contracts=contracts)
+
+
+@pytest.mark.parametrize("drift", [None, "member-hash", "member-exit", "source-label"])
+def test_candidate_image_checks_the_fixed_embedded_sql_in_the_exact_image(monkeypatch, drift):
+    binding = {"commit": "1" * 40, "tree": "2" * 40, "source_archive_sha256": "3" * 64}
+    commands = []
+    def ssh(_values, command, *, timeout):
+        commands.append(command)
+        if "image inspect" in command:
+            labels = {"com.costflow.source.commit": binding["commit"], "com.costflow.source.tree": binding["tree"],
+                      "com.costflow.source.archive-sha256": binding["source_archive_sha256"]}
+            if drift == "source-label":
+                labels["com.costflow.source.commit"] = "9" * 40
+            return subprocess.CompletedProcess([], 0, json.dumps({"Id": CANDIDATE_IMAGE, "Config": {"Labels": labels}}), "")
+        assert timeout == 30
+        assert "--network none --read-only --cap-drop ALL" in command
+        assert "--entrypoint python " + CANDIDATE_IMAGE in command
+        assert "--pull never" in command and "--rm" in command
+        assert "/app/business_api/sql/059_project_financial_input_seals.sql" in command
+        assert "psycopg" not in command and "DSN" not in command
+        payload = {"canonical_sha256": "0" * 64 if drift == "member-hash" else deploy.CANDIDATE_059_SHA256,
+                   "raw_sha256": "7" * 64, "bytes": 600}
+        return subprocess.CompletedProcess([], 1 if drift == "member-exit" else 0, json.dumps(payload), "")
+
+    monkeypatch.setattr(deploy, "_ssh", ssh)
+    arguments = dict(image_reference=CANDIDATE_IMAGE, expected_image_id=CANDIDATE_IMAGE,
+                     release_source_binding=binding, candidate_migration_profile=deploy.CANDIDATE_059_PROFILE)
+    if drift:
+        with pytest.raises(RuntimeError, match="source labels|embedded migration"):
+            deploy._verify_prebuilt_business_image({}, **arguments)
+    else:
+        result = deploy._verify_prebuilt_business_image({}, **arguments)
+        assert result["candidate_migration"]["canonical_sha256"] == deploy.CANDIDATE_059_SHA256
+    assert len(commands) == (1 if drift == "source-label" else 2)
+
+
+@pytest.mark.parametrize("drift", [None, "package", "replaced", "unverified", "rollback-image"])
+def test_candidate_rollback_binds_actual_previous_process_not_the_shipping_constant(monkeypatch, drift):
+    services = {name: {"container_id_sha256": "d" * 64, "image_id": CURRENT_IMAGE}
+                for name in deploy._MANAGED_PRODUCTION_SERVICES}
+    plan = {"server_dir": "/srv/supabase/docker", "compose_path": "/srv/supabase/docker/docker-compose.yml",
+            "env_path": "/srv/supabase/docker/.env", "kong_path": "/srv/supabase/docker/volumes/api/kong.yml",
+            "compose_chain": [{"path": "/srv/supabase/docker/docker-compose.yml", "bytes": 42, "sha256": "c" * 64}]}
+    commands = []
+    def ssh(_values, command, *, timeout):
+        commands.append(command)
+        assert "costflow.__version__=='2.3.2'" in shlex.split(command)[-1]
+        return subprocess.CompletedProcess([], 1 if drift == "package" else 0, "business-ready", "")
+
+    monkeypatch.setattr(deploy, "_ssh", ssh)
+    observed = {name: dict(row) for name, row in services.items()}
+    if drift == "replaced":
+        observed["business_api"]["container_id_sha256"] = "e" * 64
+    monkeypatch.setattr(deploy, "_verify_running_business_services", lambda *_args, **_kwargs: observed)
+    if drift in {"package", "replaced"}:
+        with pytest.raises(RuntimeError, match="verification failed|identity changed"):
+            deploy._verify_candidate_previous_release({}, plan, expected_version="2.3.2",
+                expected_image_id=CURRENT_IMAGE, services=services)
+        return
+    identity = deploy._verify_candidate_previous_release({}, plan, expected_version="2.3.2",
+        expected_image_id=CURRENT_IMAGE, services=services)
+    if drift == "unverified":
+        identity["package_and_readiness_verified"] = False
+    if drift == "rollback-image":
+        identity["image_id"] = ROLLBACK_IMAGE
+    plan["previous_release_identity"] = identity
+    arguments = dict(plan=plan, cutover_run_id="candidate-059", operator_identity="operator", reopen={},
+        preserved={"source_archive": "/srv/old.tar.gz", "source_sha256": "b" * 64, "timestamp": "20260909",
+                   "root": "/srv/rollback", "env_backup": "/srv/rollback/env", "compose_backup": "/srv/rollback/compose",
+                   "kong_backup": "/srv/rollback/kong"},
+        rollback_business_image_id=CURRENT_IMAGE, release_version="2.3.2", generated_at=datetime(2026, 9, 9, tzinfo=UTC),
+        candidate_migration_profile=deploy.CANDIDATE_059_PROFILE)
+    if drift:
+        with pytest.raises(RuntimeError, match="verified previous process"):
+            deploy._rollback_payload(**arguments)
+    else:
+        rollback = deploy._rollback_payload(**arguments)
+        assert rollback["previous_release_identity"] == identity
+        assert rollback["database_migrations"]["ordered_versions"] == ["059"]
+        old_program = shlex.split(rollback["commands"]["old_database_ready"])[-1]
+        assert "costflow.__version__=='2.3.2'" in old_program and "'2.3.1'" not in old_program
+        assert rollback["ready"] is False  # A version readback never substitutes for the clone checkpoint.
+        recovery = rollback["database_migrations"]["post_public_recovery"]
+        assert recovery["automatic"] is False and recovery["preserve_current_database"] is True
+        steps = recovery["prerequisite"]
+        assert steps.index("candidate API and executor in eager mode") < steps.index("verified previous image")
+        assert "no claimable internal materialization or deferred financial jobs" in steps
+        assert "all active projects" in steps and "keep migration 059" in steps
+        assert "coverage_restore_sql" not in recovery
+        assert "unsettled deferred jobs" in recovery["forbidden"]
+        shipping = deploy._rollback_payload(**{**arguments, "candidate_migration_profile": None})
+        old_recovery = shipping["database_migrations"]["post_public_recovery"]
+        assert old_recovery["coverage_restore_sql"] == deploy._restore_legacy_terminal_coverage_sql()
+        assert "candidate API and executor" not in old_recovery["prerequisite"]
 
 
 @pytest.mark.parametrize("drift", ["missing", "different", "duplicate"])
@@ -2342,7 +2530,7 @@ def test_release_source_binding_requires_clean_exact_checkout_and_archive(
 @pytest.mark.gate_b
 def test_deploy_prebuilt_restart_and_readback_are_all_required(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, with_chain: bool, post_log_rotated: bool,
-    sudo_only_stage: str | None, release_version: str,
+    sudo_only_stage: str | None, release_version: str, candidate_profile: str | None = None,
 ) -> None:
     binding = {
         "commit": "a" * 40,
@@ -2361,7 +2549,7 @@ def test_deploy_prebuilt_restart_and_readback_are_all_required(
     commands: list[str] = []
     sudo_verified: list[str] = []
     migration_roles: list[str] = []
-    contracts = deploy._migration_contracts(release_version)
+    contracts = deploy._migration_contracts(release_version, candidate_migration_profile=candidate_profile)
 
     def fake_ssh(_values, command: str, *, timeout: int = 60):
         commands.append(command)
@@ -2392,7 +2580,7 @@ def test_deploy_prebuilt_restart_and_readback_are_all_required(
             stdout = "business-quiesced\n"
         elif "select migration_version" in command:
             stdout = _migration_ledger_stdout(contracts)
-        elif "information_schema.columns" in command:
+        elif "information_schema.columns" in command or "seal.validated_pair" in command:
             stdout = _migration_schema_stdout(contracts)
         elif "business_api.vendor_match_key_upgrade" in command:
             stdout = _vendor_upgrade_stdout(legacy_null_count=2)
@@ -2545,6 +2733,8 @@ sudo() {
         commands.append("checkpoint:durable")
 
     maintenance = {"on_database_prepared": checkpoint} if release_version == "2.3.2" else {}
+    if candidate_profile:
+        maintenance["candidate_migration_profile"] = candidate_profile
     if sudo_only_stage == "reopen-denied":
         if release_version == "2.2.2":
             # The legacy path restarts Kong through compose and has no database
@@ -2562,6 +2752,8 @@ sudo() {
             assert len(commands) == before
             return
     migration_stage = "migration:apply-045-058" if release_version == "2.3.2" else "migration:apply-042-044"
+    if candidate_profile:
+        migration_stage = "migration:apply-candidate-059"
     if sudo_only_stage == "apply-denied":
         with pytest.raises(RuntimeError, match=migration_stage + " failed with rc=3"):
             deploy._deploy_restart_readback(
@@ -2651,6 +2843,13 @@ sudo() {
     assert readback["services"]["diagnostics_retention"]["trusted_proxy_verified"] is False
     assert sudo_verified == ([sudo_only_stage] if sudo_only_stage else [])
     assert migration_roles == (["supabase_admin"] if sudo_only_stage == "apply" else [])
+
+
+def test_candidate_059_retains_the_existing_maintenance_clone_and_reopen_protocol(tmp_path, monkeypatch):
+    test_deploy_prebuilt_restart_and_readback_are_all_required(
+        tmp_path, monkeypatch, with_chain=True, post_log_rotated=True, sudo_only_stage=None,
+        release_version="2.3.2", candidate_profile=deploy.CANDIDATE_059_PROFILE,
+    )
 
 
 @pytest.mark.parametrize("service_name", deploy._MANAGED_PRODUCTION_SERVICES)

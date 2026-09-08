@@ -11,7 +11,7 @@
 | **Companion docs** | [`AGENTS.md`](../AGENTS.md), [`STORAGE_LIFECYCLE_RUNBOOK.md`](STORAGE_LIFECYCLE_RUNBOOK.md), [`docs/SYMBOLS.md`](SYMBOLS.md), [`docs/ui_redesign/README.md`](ui_redesign/README.md) |
 | **Regeneration** | `python scripts/gen_docs.py` updates §8 and [`SYMBOLS.md`](SYMBOLS.md) |
 | **Verification** | `python scripts/gen_docs.py --check` (also in `check.ps1`, pre-commit, CI) |
-| **Verified against** | Device-private/migration SQLite `SCHEMA_VERSION=34`; candidate PostgreSQL application migration catalogue through 058; production migration and deployment acceptance recorded separately; module counts from §8 autogen block |
+| **Verified against** | Device-private/migration SQLite `SCHEMA_VERSION=34`; candidate PostgreSQL application migration catalogue through 059, with 059 opt-in and deployment qualification separate; production migration and deployment acceptance recorded separately; module counts from §8 autogen block |
 Table of contents
 0. [Document metadata](#0-document-metadata)
 0.5. [AI and contributor onboarding](#05-ai-and-contributor-onboarding)
@@ -224,6 +224,22 @@ another worker's job. This design is under qualification, including the time
 spent in final locked validation and writes. See
 [`CLOUD_PUBLICATION_CLIENT_BOUNDARY.md`](CLOUD_PUBLICATION_CLIENT_BOUNDARY.md)
 for the compatibility, consistency and deployment boundaries.
+
+The existing deployment CLI exposes the fixed candidate profile
+`--candidate-migration-profile financial-input-seals-059` together with
+`--release-version 2.3.2 --expected-previous-release-version 2.3.2`. It keeps the
+normal signed-build/source/image/backup/maintenance checks. The candidate image's
+fixed 059 SQL member must match its canonical hash; the database must have the
+complete 013–058 ledger. Missing 059 is applied transactionally; an existing
+exact-hash 059 skips DDL but still requires exact column, constraint, index,
+permission and RLS verification. The previous version is checked against the
+actual current image's package and readiness, then recorded for recovery.
+The ordinary 2.3.2 deployment contract remains 045–058. This profile remains
+under qualification and does not authorize production execution. Returning from
+deferred mode to the old image additionally requires stopping new admissions,
+finishing or cancelling materialization jobs, and a verified global eager
+publication while the candidate is still running. Preserve 059 and accepted
+edits; an old database clone cannot replace post-reopen user writes.
 
 The project publication barrier checks historical terminal jobs once per shared
 coverage identity. Active or failed jobs and uncovered dead/cancelled jobs still

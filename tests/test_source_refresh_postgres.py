@@ -622,6 +622,163 @@ def test_source_import_batch_write_preserves_identity_replay_and_later_batch_rol
     _run_async(scenario())
 
 
+@pytest.mark.parametrize("row_count", [1251, 30000])
+def test_large_source_copy_matches_values_and_rolls_back_failed_or_cancelled_import(postgres_dsn, monkeypatch, row_count):
+    import json
+
+    from psycopg import AsyncCopy, AsyncCursor
+    from psycopg.errors import NotNullViolation
+
+    import business_api.postgres_repository as repository_module
+    from business_api.postgres_bulk import _copy_source_import_rows, execute_values
+    from business_api.postgres_pool import AsyncPostgresPool
+
+    write_row = AsyncCopy.write_row
+    cursor_copy = AsyncCursor.copy
+    phase = "compare"
+    copy_calls, comparisons = [], []
+    cancel_entered = None
+
+    def observed_copy(self, query, *args, **kwargs):
+        assert str(query).startswith("copy pg_temp.costflow_source_import_stage (")
+        copy_calls.append(phase)
+        return cursor_copy(self, query, *args, **kwargs)
+
+    async def observed_write(self, row):
+        assert len(row) == 35
+        if row[-1] == 1100:
+            if phase == "storage_failure":
+                row = (row[0], None, *row[2:])
+            elif phase == "copy_failure":
+                raise RuntimeError("synthetic source COPY interruption")
+            elif phase == "cancel":
+                cancel_entered.set()
+                await asyncio.Event().wait()
+        await write_row(self, row)
+
+    async def compared_copy(cur, statement, rows):
+        assert iter(rows) is rows, "The real import must pass a lazy normalization iterator"
+        if phase != "compare":
+            return await _copy_source_import_rows(cur, statement, rows)
+        # Only this differential test materializes parameters to replay the
+        # exact same values against the old writer in the same transaction.
+        normalized = list(rows)
+        assert len(normalized) == row_count
+        await cur.execute("savepoint source_writer_reference")
+        await execute_values(cur, statement, normalized, template="(" + ",".join(["%s"] * 34) + ",0,null)")
+        await cur.execute("select * from source_transactions order by source_key,record_key")
+        expected = await cur.fetchall()
+        await cur.execute("rollback to savepoint source_writer_reference")
+        await _copy_source_import_rows(cur, statement, iter(normalized))
+        await cur.execute("select * from source_transactions order by source_key,record_key")
+        actual = await cur.fetchall()
+        assert actual == expected
+        assert all(type(row[key]) is type(reference[key]) for row, reference in zip(actual, expected, strict=True)
+                   for key in row)
+        assert [json.dumps(row["raw_json"], sort_keys=True, ensure_ascii=False) for row in actual] == [
+            json.dumps(row["raw_json"], sort_keys=True, ensure_ascii=False) for row in expected]
+        await cur.execute("release savepoint source_writer_reference")
+        comparisons.append(len(actual))
+
+    monkeypatch.setattr(AsyncCursor, "copy", observed_copy)
+    monkeypatch.setattr(AsyncCopy, "write_row", observed_write)
+    monkeypatch.setattr(repository_module, "_copy_source_import_rows", compared_copy)
+
+    async def scenario():
+        nonlocal phase, cancel_entered
+        # A leaked or unusable lease cannot be hidden by borrowing another
+        # connection: every failure must return this single-slot pool cleanly.
+        pool = AsyncPostgresPool(postgres_dsn, max_size=1)
+        repository = PostgresBusinessRepository(postgres_dsn, connection_pool=pool)
+        user = UserContext(user_id="source-stream-contract", role="super_admin")
+        tables = ("source_transactions", "business_revisions", "business_dependency_revisions",
+                  "business_mutations", "source_import_batches", "business_source_metadata",
+                  "cloud_source_import_versions", "business_source_snapshot_manifests",
+                  "business_compute_jobs", "business_change_events")
+
+        async def stored():
+            async with pool.connection() as conn:
+                assert (await (await conn.execute("select to_regclass('pg_temp.costflow_source_import_stage') as stage")).fetchone())["stage"] is None
+                result = {}
+                for table in tables:
+                    row = await (await conn.execute(
+                        f"select coalesce(jsonb_agg(to_jsonb(t) order by to_jsonb(t)::text),'[]'::jsonb) as value from {table} t"
+                    )).fetchone()
+                    result[table] = row["value"]
+                return result
+
+        async def commit(body):
+            return await repository.import_source(body, user=user, impact=ImpactGraph().resolve("import", "source_rows"),
+                operation_id=body.client_import_id, diagnostics_id="source-stream-contract")
+
+        try:
+            async with pool.connection() as conn:
+                role = await (await conn.execute("select current_user as name,"
+                    "(select relrowsecurity from pg_class where oid='source_transactions'::regclass) as rls")).fetchone()
+                assert role == {"name": "costflow_business", "rls": True}
+            rows = [{"record_key": f"speed_lark:request:copy-{index:05}", "request_no": f"20260910{index:05}",
+                     "amount": "1.50", "flow_split_amount": "1.50", "payee": "  Source Payee  ",
+                     "source_row": str(index), "source_sheet": "Raw Sheet", "imported_at": 11.5, "updated_at": 12.5,
+                     "raw_json": {"source_text": f"原始-{index}\t\\\n", "nested": [False, None, "1.50"]}}
+                    for index in range(row_count)]
+            rows[0]["source_row"] = None
+            rows[1]["source_row"] = "not an integer"
+            rows += [{**rows[0], "record_key": "  " + rows[0]["record_key"] + "  ",
+                      "amount": "2.50", "flow_split_amount": "2.50"}, {"record_key": " "}]
+            body = SourceImportRequest(source_kind="source_rows", source_key="speed_lark", base_revision=0,
+                client_import_id=uuid.uuid4().hex, import_mode="snapshot", rows=rows)
+            first = await commit(body)
+            assert first.rows_imported == row_count + 1 and first.revision == 1 and len(first.queued_jobs) == 5
+            assert copy_calls == ["compare"] and comparisons == [row_count]
+            baseline = await stored()
+            sources = sorted(baseline["source_transactions"], key=lambda row: row["record_key"])
+            assert len(sources) == row_count and sources[0]["amount"] == "2.50"
+            assert sources[0]["source_row"] is None and sources[1]["source_row"] is None
+            assert all(row["payee"] == "Source Payee" and row["imported_at"] == 11.5 for row in sources)
+            assert await commit(body) == first and await stored() == baseline
+            assert copy_calls == ["compare"]
+            unchanged = await commit(body.model_copy(update={"client_import_id": uuid.uuid4().hex, "base_revision": 1}))
+            assert not unchanged.business_changed and unchanged.revision == 1
+            assert copy_calls == ["compare"]
+            baseline = await stored()
+            assert sorted(baseline["source_transactions"], key=lambda row: row["record_key"]) == sources
+            updated = [{**row, "amount": "3.50", "flow_split_amount": "3.50"} for row in rows]
+            changed = body.model_copy(update={"client_import_id": uuid.uuid4().hex, "base_revision": 1, "rows": updated})
+            for failed_phase, error in (("storage_failure", NotNullViolation), ("copy_failure", RuntimeError)):
+                phase = failed_phase
+                with pytest.raises(error):
+                    await commit(changed)
+                assert pool.metrics_snapshot().in_use == 0
+                assert await stored() == baseline, "The entire failed source import must roll back"
+            phase = "cancel"
+            cancel_entered = asyncio.Event()
+            pending = asyncio.create_task(commit(changed))
+            try:
+                await asyncio.wait_for(cancel_entered.wait(), timeout=15)
+                pending.cancel()
+                with pytest.raises(asyncio.CancelledError):
+                    await pending
+            finally:
+                if not pending.done():
+                    pending.cancel()
+                    await asyncio.gather(pending, return_exceptions=True)
+            assert pool.metrics_snapshot().in_use == 0
+            assert await stored() == baseline
+            phase = "compare"
+            retried = await commit(changed)
+            assert retried.revision == 2 and retried.rows_imported == row_count + 1 and len(retried.queued_jobs) == 5
+            assert comparisons == [row_count, row_count]
+            current = sorted((await stored())["source_transactions"], key=lambda row: row["record_key"])
+            assert all(row["amount"] == row["flow_split_amount"] == "3.50" for row in current)
+            assert [(row["source_key"], row["record_key"], row["source_record_id"]) for row in current] == [
+                (row["source_key"], row["record_key"], row["source_record_id"]) for row in sources]
+            assert [row["raw_json"] for row in current] == [row["raw_json"] for row in sources]
+        finally:
+            await pool.close()
+
+    _run_async(scenario())
+
+
 def test_unchanged_supplier_refresh_repairs_matching_payees_across_sources_without_flow(postgres_dsn):
     async def scenario():
         repository = PostgresBusinessRepository(postgres_dsn)
