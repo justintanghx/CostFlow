@@ -7,7 +7,7 @@ import gzip
 from costflow.services.cloud_runtime import canonical_snapshot_content_hash
 from costflow.services.runtime_presentation import PRESENTATION_CONTRACT_VERSION
 
-from .read_models import ReadModelUnavailable
+from .read_models import ReadModelPending, ReadModelUnavailable
 from .runtime_snapshot_cache import RuntimeSnapshotCache
 from .runtime_snapshot_transfer import PAYLOAD_GZIP_KEY, encode_published_payload
 
@@ -104,12 +104,12 @@ def _published_rows(fetchall, *, org_id, project_ids, full=False, encoded=False)
           cross join jobs job where job.status in ('dead','cancelled')
             and not (coalesce(coverage.job_ids,sets.included_terminal_jobs) ? job.job_id)
         ) select selected.project_id,selected.payload{selected_transfer},selected.content_hash,selected.schema_version,
-          (exists(select 1 from jobs job where job.status in ('queued','leased','running','failed')
-            and (job.project_ids='[]'::jsonb or job.project_ids ? selected.project_id or job.global_dependency))
-           or exists(select 1 from uncovered_terminal job where job.org_id=selected.org_id
+          exists(select 1 from jobs job where job.status in ('queued','leased','running','failed')
+            and (job.project_ids='[]'::jsonb or job.project_ids ? selected.project_id or job.global_dependency)) as pending,
+          exists(select 1 from uncovered_terminal job where job.org_id=selected.org_id
              and job.terminal_coverage_hash is not distinct from selected.terminal_coverage_hash
              and job.included_terminal_jobs is not distinct from selected.included_terminal_jobs
-             and (job.project_ids='[]'::jsonb or job.project_ids ? selected.project_id or job.global_dependency))) as pending
+             and (job.project_ids='[]'::jsonb or job.project_ids ? selected.project_id or job.global_dependency)) as terminal_blocked
         from selected order by selected.project_id""",
         (org_id, list(project_ids), "project_facts", PRESENTATION_CONTRACT_VERSION),
     )
@@ -123,14 +123,45 @@ def read_project_generations(fetchall, *, org_id, project_ids):
     if not selected:
         return ()
     rows = _published_rows(fetchall, org_id=org_id, project_ids=selected)
+    if any(row["terminal_blocked"] for row in rows):
+        raise ReadModelUnavailable("project changes are awaiting publication; failed or cancelled jobs are unresolved")
     if tuple(row["project_id"] for row in rows) != selected or any(row["schema_version"] != SCHEMA_VERSION for row in rows):
-        raise ReadModelUnavailable("project desktop snapshot is awaiting publication")
-    if any(row["pending"] for row in rows):
-        raise ReadModelUnavailable("project changes are awaiting publication")
+        _raise_unpublished_scope(fetchall, org_id=org_id, project_ids=selected, rows=rows)
     if any(not isinstance(row["payload"], dict) or len(str(row["content_hash"])) != 64
            or not row["payload"].get("projection_revision") for row in rows):
         raise ReadModelUnavailable("project desktop manifest is malformed")
+    if any(row["pending"] for row in rows):
+        raise ReadModelPending("project changes are awaiting publication")
     return tuple((row["project_id"], str(row["content_hash"]), str(row["payload"]["projection_revision"])) for row in rows)
+
+
+def _raise_unpublished_scope(fetchall, *, org_id, project_ids, rows):
+    """Missing/stale heads are pending only with durable work for every gap."""
+    from .project_analysis_outputs import SCHEMA_VERSION
+
+    stale = [row for row in rows if row["schema_version"] != SCHEMA_VERSION]
+    missing = sorted(set(project_ids) - {row["project_id"] for row in rows})
+    if not stale and not missing:
+        raise ReadModelUnavailable("project desktop scope is inconsistent")
+    if any(not row["pending"] or row["terminal_blocked"] for row in stale):
+        raise ReadModelUnavailable("project desktop snapshot is awaiting publication")
+    if missing:
+        # A missing head has no terminal-job coverage to acknowledge old errors.
+        work = fetchall("""with jobs as materialized (
+            select status,project_ids,audit_id in (select audit_id from business_mutations
+              where entity_type in ('project_master','vendor_master','cost_code_dict')) as directory
+            from business_compute_jobs where job_type='recalculate_project_rollups'
+              and status in ('queued','leased','running','failed','dead','cancelled'))
+          select project.project_id,
+            exists(select 1 from jobs where status in ('queued','leased','running','failed')
+              and (project_ids='[]'::jsonb or project_ids ? project.project_id or directory)) as pending,
+            exists(select 1 from jobs where status in ('dead','cancelled')
+              and (project_ids='[]'::jsonb or project_ids ? project.project_id or directory)) as blocked
+          from cloud_project_master project where org_id=%s and project_id=any(%s::text[])
+            and coalesce(is_deleted,0)=0 order by project_id""", (org_id, missing))
+        if len(work) != len(missing) or any(not row["pending"] or row["blocked"] for row in work):
+            raise ReadModelUnavailable("project desktop snapshot is awaiting publication")
+    raise ReadModelPending("project desktop snapshot is awaiting publication")
 
 
 def read_project_runtime(fetchall, *, org_id, project_id, view_key, metadata_only=True, expected_hash="", encoded=False):
@@ -144,11 +175,16 @@ def read_project_runtime(fetchall, *, org_id, project_id, view_key, metadata_onl
     rows = _published_rows(fetchall, org_id=org_id, project_ids=(project_id,),
                            full=legacy_view or (not metadata_only and not encoded),
                            encoded=encoded and not metadata_only and not legacy_view)
+    if any(row["terminal_blocked"] for row in rows):
+        raise ReadModelUnavailable("project changes are awaiting publication; failed or cancelled jobs are unresolved")
     if len(rows) != 1 or rows[0]["schema_version"] != SCHEMA_VERSION:
-        raise ReadModelUnavailable("project desktop snapshot is awaiting publication")
+        _raise_unpublished_scope(fetchall, org_id=org_id, project_ids=(project_id,), rows=rows)
     row = rows[0]
+    if (not isinstance(row["payload"], dict) or len(str(row["content_hash"])) != 64
+            or (not legacy_view and (metadata_only or encoded) and not row["payload"].get("projection_revision"))):
+        raise ReadModelUnavailable("project desktop manifest is malformed")
     if row["pending"]:
-        raise ReadModelUnavailable("project changes are awaiting publication")
+        raise ReadModelPending("project changes are awaiting publication")
     payload, digest = row["payload"], str(row["content_hash"])
     if legacy_view:
         payload = materialize_project_view(payload, view_key, expected_hash=digest,

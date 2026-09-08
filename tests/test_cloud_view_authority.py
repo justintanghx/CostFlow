@@ -9580,6 +9580,117 @@ def test_session_refresh_outage_is_a_transient_cached_read_failure() -> None:
     assert _is_transient_cloud_read_failure(error) is True
 
 
+@pytest.mark.parametrize("failure,connection_unavailable", [
+    ("runtime_snapshot_unavailable", False),
+    ("runtime_snapshot_pending", False),
+    ("runtime_transfer_pending", False),
+    ("confirming", False),
+    ("transport_unavailable", True),
+    ("timeout", True),
+])
+def test_publication_wait_and_connection_failure_have_distinct_readonly_copy(
+    loaded_window, qapp, failure, connection_unavailable,
+) -> None:
+    from costflow.services.cloud_runtime import HttpxCloudRuntimeAdapter
+
+    window = loaded_window
+    window._v2_flow_group_by_cost_code = False
+    scope = _Scope("acct", "org", "project", "flow")
+    runtime = _Runtime({"flow": _envelope(scope, marker="verified-cache")})
+    window._v2_configure_cloud_runtime(runtime, account_id="acct", org_id="org", project_id="project",
+                                       authorized_project_ids=("project",), scope_factory=_Scope)
+    window._v2_view_mode = ViewMode.FLOW
+    assert window._v2_request_authoritative_view()
+    assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None)
+    cached = window._v2_cloud_snapshot
+    generation = window._v2_cloud_authority_state.begin(scope)
+    if failure == "confirming":
+        window._v2_cloud_showing_last_known = True
+        window._v2_update_transient_read_only_state()
+    else:
+        error = (TimeoutError("synthetic timeout") if failure == "timeout" else
+                 HttpxCloudRuntimeAdapter._error_from_response(
+                     0 if failure == "transport_unavailable" else 503,
+                     {"code": failure, "message": "synthetic pending or transport response"}))
+        window._v2_on_authoritative_view_failed(generation, scope, error)
+        timer = window._v2_cloud_read_recovery_timer
+        assert timer.isActive()
+        timer.stop()
+    assert window._v2_cloud_snapshot is cached
+    assert window._v2_dyn_grid.grid_model().rows()[0].raw_cells["marker"] == "verified-cache"
+    assert window._v2_dyn_grid.grid_model()._business_read_only
+    connection_prefix = t("status.cloud.unavailable_readonly").split("{reason}", 1)[0]
+    assert (connection_prefix in window.lbl_table_hint.text()) is connection_unavailable
+    assert (connection_prefix in window._v2_data_state_banner.text()) is connection_unavailable
+    message = ("status.cloud.results_pending" if failure in {"runtime_snapshot_pending", "runtime_transfer_pending"}
+               else "status.cloud.results_unavailable" if failure == "runtime_snapshot_unavailable"
+               else "status.cloud.last_known_readonly")
+    assert t(message) in window.lbl_table_hint.text()
+
+    # Only a successful authoritative reread may restore editability.
+    assert window._v2_request_authoritative_view()
+    assert _wait_until(qapp, lambda: window.__dict__.get("_v2_cloud_loading_scope") is None)
+    assert not window._v2_cloud_showing_last_known
+    assert not window._v2_dyn_grid.grid_model()._business_read_only
+
+
+@pytest.mark.parametrize("same_revision_recovery", [False, True])
+@pytest.mark.parametrize("event_type,message", [("snapshot_pending", "status.cloud.results_pending"),
+                                               ("snapshot_unavailable", "status.cloud.results_unavailable")])
+def test_sse_publication_pending_keeps_readonly_and_ready_event_bypasses_backoff(
+    loaded_window, qapp, same_revision_recovery, event_type, message,
+):
+    from costflow.services.cloud_runtime import HttpxCloudRuntimeAdapter
+
+    window = loaded_window
+    window._v2_flow_group_by_cost_code = False
+    scope = _Scope("acct", "org", "project", "flow")
+    runtime = _Runtime({"flow": _envelope(scope, marker="verified-cache")})
+    window._v2_configure_cloud_runtime(runtime, account_id="acct", org_id="org", project_id="project",
+                                      authorized_project_ids=("project",), scope_factory=_Scope)
+    window._v2_view_mode = ViewMode.FLOW
+    assert window._v2_request_authoritative_view()
+    assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None)
+    cached = window._v2_cloud_snapshot
+    generation = window._v2_cloud_authority_state.begin(scope)
+    window._v2_cloud_read_recovery_attempts = 4
+    window._v2_on_authoritative_view_failed(generation, scope, HttpxCloudRuntimeAdapter._error_from_response(
+        503, {"code": "runtime_snapshot_pending", "message": "publication pending"}))
+    timer = window._v2_cloud_read_recovery_timer
+    assert timer.interval() == 16_000
+    retry_fired = []
+    timer.timeout.connect(lambda: retry_fired.append(True))
+    window._v2_cloud_change_generation = 17
+    window._v2_cloud_change_scope = scope
+    initial_loads = len(runtime.scopes)
+    try:
+        window._v2_on_cloud_scope_changed(17, scope, SimpleNamespace(
+            scope=scope, sequence=7, event_type=event_type, payload={}))
+        assert window.lbl_table_hint.text() == t(message)
+        assert window._v2_cloud_snapshot is cached
+        assert window._v2_dyn_grid.grid_model()._business_read_only
+        assert not window._v2_cloud_sse_unavailable_reason
+        assert len(runtime.scopes) == initial_loads
+        if same_revision_recovery:
+            event = SimpleNamespace(scope=scope, sequence=cached.event_sequence,
+                                    revision=cached.revision, content_hash=cached.content_hash,
+                                    event_type="snapshot_reloaded", payload=runtime.envelopes["flow"].payload)
+        else:
+            runtime.envelopes["flow"] = _envelope(scope, marker="fresh-publication")
+            event = SimpleNamespace(scope=scope, sequence=8, event_type="changed", entity_type="cell_state",
+                                    payload={"marker": "untrusted-event-value"})
+        window._v2_on_cloud_scope_changed(17, scope, event)
+        assert _wait_until(qapp, lambda: window.__dict__.get("_v2_cloud_loading_scope") is None)
+        assert len(runtime.scopes) > initial_loads
+        assert retry_fired == []
+        assert not timer.isActive()
+        expected_marker = "verified-cache" if same_revision_recovery else "fresh-publication"
+        assert window._v2_dyn_grid.grid_model().rows()[0].raw_cells["marker"] == expected_marker
+        assert not window._v2_dyn_grid.grid_model()._business_read_only
+    finally:
+        timer.stop()
+
+
 def test_recalculate_and_resplit_user_entries_start_exact_server_jobs_without_local_compute(
     loaded_window, qapp, monkeypatch
 ) -> None:
@@ -10569,6 +10680,81 @@ def test_recognized_project_ack_keeps_verified_rows_visible_while_refresh_loads(
         ),
         timeout=8.0,
     )
+
+
+def test_recognized_code_grid_input_ack_and_publication_have_separate_states(loaded_window, qapp):
+    window = loaded_window
+    window._v2_flow_group_by_cost_code = False
+    scope = _Scope("acct", "org", "project", "flow")
+    initial = _editable_recognized_project_envelope(scope)
+    row = initial.payload["rows"][0]
+    row["values"]["recognized_cost_code"] = "01-00-0000"
+    # Use the production descriptor emitted for this recognized split field.
+    assert "recognized_cost_code" in row["field_mutations"]
+    from costflow.services.cloud_runtime import canonical_content_hash, canonical_flow_content_hash
+
+    def envelope(revision, sequence, code):
+        payload = copy.deepcopy(initial.payload)
+        payload["rows"][0]["values"]["recognized_cost_code"] = code
+        full_hash = canonical_flow_content_hash(payload["rows"])
+        payload["paging"].update(full_content_hash=full_hash, result_content_hash=full_hash)
+        footer = payload["presentation"]["metadata"]["authoritative_footer"]
+        footer.update(result_content_hash=full_hash, projection_revision=revision)
+        footer.pop("content_hash")
+        footer["content_hash"] = canonical_content_hash(footer)
+        return _Envelope(_Manifest(scope, revision, _hash(payload), sequence), payload)
+
+    class PhasedRuntime(_Runtime):
+        def __init__(self):
+            super().__init__({"flow": envelope("flow:r1", 7, "01-00-0000")})
+            self.ack_entered, self.release_ack = threading.Event(), threading.Event()
+            self.refresh_entered, self.release_refresh = threading.Event(), threading.Event()
+
+        def submit_mutation(self, command):
+            self.ack_entered.set()
+            assert self.release_ack.wait(5)
+            return super().submit_mutation(command)
+
+        def load_authoritative_snapshot(self, requested_scope):
+            if self.scopes:
+                self.refresh_entered.set()
+                assert self.release_refresh.wait(5)
+                self.envelopes["flow"] = envelope("flow:r2", 8, "02-00-0000")
+            return super().load_authoritative_snapshot(requested_scope)
+
+    runtime = PhasedRuntime()
+    window._v2_configure_cloud_runtime(runtime, account_id="acct", org_id="org",
+                                      project_id="project", authorized_project_ids=("project",),
+                                      scope_factory=_Scope, mutation_factory=MutationCommand)
+    window._v2_view_mode = ViewMode.FLOW
+    assert window._v2_request_authoritative_view()
+    assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None)
+    model = window._v2_dyn_grid.grid_model()
+    assert model.row_for_id("flow-1") is not None, [row.row_id for row in model.rows()]
+    index = model.index(model.row_for_id("flow-1"), next(
+        i for i, column in enumerate(model.columns()) if column.key == "recognized_cost_code"))
+    original_snapshot = window._v2_cloud_snapshot
+    original_metadata = copy.deepcopy(window._v2_cloud_row_metadata)
+    try:
+        assert model.setData(index, "02-00-0000", Qt.ItemDataRole.EditRole)
+        assert model.data(index, Qt.ItemDataRole.DisplayRole) == "02-00-0000"
+        assert _wait_until(qapp, runtime.ack_entered.is_set)
+        saving_message = window.lbl_table_hint.text()
+        assert saving_message != t("status.cloud.saved_awaiting_results")
+        runtime.release_ack.set()
+        assert _wait_until(qapp, runtime.refresh_entered.is_set)
+        assert window.lbl_table_hint.text() == t("status.cloud.saved_awaiting_results")
+        assert window._v2_cloud_snapshot is original_snapshot
+        assert window._v2_cloud_row_metadata == original_metadata
+        assert model._business_read_only
+        assert model.data(index, Qt.ItemDataRole.DisplayRole) == "02-00-0000"
+    finally:
+        runtime.release_ack.set()
+        runtime.release_refresh.set()
+    assert _wait_until(qapp, lambda: window._v2_cloud_loading_scope is None)
+    assert window._v2_cloud_snapshot.revision == "flow:r2"
+    assert window.lbl_table_hint.text() != t("status.cloud.saved_awaiting_results")
+    assert not model._business_read_only
 
 
 def test_rapid_cloud_edits_do_not_rebase_a_different_field_revision(

@@ -269,6 +269,7 @@ def _ui_error_message(
 
     state: dict[str, object] = {
         "message_key": str(message_key),
+        "transport_unavailable": _is_cloud_transport_failure(error),
         "diagnostics_id": record_error_diagnostic(
             error,
             context=context,
@@ -574,7 +575,7 @@ class CloudAuthorityMixin:
             ))
 
     def _v2_update_transient_read_only_state(self) -> str:
-        """Keep verified reads visible while a transport boundary is unavailable."""
+        """Keep freshness confirmation distinct from a failed cloud connection."""
 
         reasons = tuple(
             _localized_cloud_state(self.__dict__.get(key)).strip()
@@ -594,9 +595,14 @@ class CloudAuthorityMixin:
         if hint is None:
             return message
         if message:
-            visible_message = t("status.cloud.unavailable_readonly").format(
-                reason=message
+            page_reason = self.__dict__.get("_v2_cloud_page_unavailable_reason")
+            connection_unavailable = bool(
+                self.__dict__.get("_v2_cloud_sse_unavailable_reason")
+                or self.__dict__.get("_v2_presence_unavailable_reason")
+                or isinstance(page_reason, dict) and page_reason.get("transport_unavailable")
             )
+            visible_message = (t("status.cloud.unavailable_readonly").format(reason=message)
+                               if connection_unavailable else message)
             hint.setText(visible_message)
             hint.setStyleSheet("color: #b06000; font-weight: bold;")
             self._v2_set_data_state_banner(visible_message, tone="warning")
@@ -4220,6 +4226,12 @@ class CloudAuthorityMixin:
         if str(getattr(event, "event_type", "") or "") == "stream_disconnected":
             self._v2_on_cloud_transport_disconnected(scope)
             return
+        if str(getattr(event, "event_type", "") or "") in {"snapshot_pending", "snapshot_unavailable"}:
+            key = "results_pending" if event.event_type == "snapshot_pending" else "results_unavailable"
+            self._v2_cloud_page_unavailable_reason = {"message_key": "status.cloud." + key}
+            self._v2_cloud_showing_last_known = self.__dict__.get("_v2_cloud_snapshot") is not None
+            self._v2_update_transient_read_only_state()
+            return
         state = self.__dict__.get("_v2_cloud_authority_state")
         if state is None:
             return
@@ -4367,6 +4379,7 @@ class CloudAuthorityMixin:
             str(getattr(event, "event_type", "") or "") == "snapshot_reloaded"
             and isinstance(payload, dict)
             and payload.get("incremental_verified") is not True
+            and not self.__dict__.get("_v2_cloud_showing_last_known")
             and current is not None
             and str(getattr(event, "revision", "") or "") == current.revision
             and int(getattr(event, "sequence", 0) or 0) == current.event_sequence
@@ -5139,8 +5152,12 @@ class CloudAuthorityMixin:
             self._v2_cloud_snapshot_worker = None
             self._v2_cloud_loading_scope = None
             self._v2_cloud_showing_last_known = True
+            message_key = "status.cloud.last_known_readonly"
+            if not _is_cloud_transport_failure(error) and getattr(error, "status_code", 0) >= 500:
+                pending = getattr(error, "code", "") in {"runtime_snapshot_pending", "runtime_transfer_pending"}
+                message_key = "status.cloud.results_pending" if pending else "status.cloud.results_unavailable"
             message = _ui_error_message(
-                "status.cloud.last_known_readonly",
+                message_key,
                 error,
                 context="cloud_authority._v2_on_authoritative_view_failed.cached",
             )
@@ -5171,6 +5188,7 @@ class CloudAuthorityMixin:
             self._v2_cloud_loading_scope = None
             self._v2_cloud_page_unavailable_reason = {
                 "message_key": "status.cloud.page_unavailable",
+                "transport_unavailable": _is_cloud_transport_failure(error),
                 "diagnostics_id": record_error_diagnostic(
                     error,
                     context="cloud_authority._v2_on_authoritative_view_failed.page",
@@ -7508,6 +7526,12 @@ class CloudAuthorityMixin:
                 self._v2_finish_cloud_preference_refresh(preference_mode)
                 self._v2_update_transient_read_only_state()
             return
+        if (not self.__dict__.get("_v2_cloud_mutation_queue")
+                and not self.__dict__.get("_v2_cloud_publication_error")):
+            hint = getattr(self, "lbl_table_hint", None)
+            if hint is not None:
+                hint.setText(t("status.cloud.saved_awaiting_results"))
+                hint.setStyleSheet("color: #b06000; font-weight: bold;")
         self._v2_continue_authoritative_mutations(
             preserve_verified_surface=True,
         )
@@ -8643,23 +8667,27 @@ def _snapshot_has_complete_last_known_view(snapshot: object) -> bool:
     return True
 
 
-def _is_transient_cloud_read_failure(error: object) -> bool:
-    """Return true only when a verified cached scope remains safe to display."""
-
+def _is_cloud_transport_failure(error: object) -> bool:
+    """A pending publication or service response does not prove a broken connection."""
     if isinstance(error, SnapshotVerificationError):
         return False
     if isinstance(error, (TimeoutError, ConnectionError, OSError)):
         return True
-    if not isinstance(error, CloudRuntimeError):
-        return False
-    return int(getattr(error, "status_code", 0) or 0) >= 500 or str(
-        getattr(error, "code", "") or ""
-    ) in {
+    return isinstance(error, CloudRuntimeError) and str(getattr(error, "code", "") or "") in {
         "auth_backend_unavailable",
         "session_backend_unavailable",
         "session_refresh_unavailable",
         "transport_unavailable",
     }
+
+
+def _is_transient_cloud_read_failure(error: object) -> bool:
+    """Return true only when a verified cached scope remains safe to display."""
+    if isinstance(error, SnapshotVerificationError):
+        return False
+    return _is_cloud_transport_failure(error) or (
+        isinstance(error, CloudRuntimeError) and int(getattr(error, "status_code", 0) or 0) >= 500
+    )
 
 
 __all__ = ["CloudAuthorityMixin"]

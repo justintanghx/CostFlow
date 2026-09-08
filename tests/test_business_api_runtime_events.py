@@ -19,7 +19,7 @@ from business_api.change_events import (
 )
 from business_api.config import Settings
 from business_api.models import ChangeEventItem, ComputeJobStartRequest, TokenResponse, UserContext
-from business_api.read_models import ReadModelUnavailable
+from business_api.read_models import ReadModelPending, ReadModelUnavailable
 from business_api.repository import InMemoryBusinessRepository, MutationRejected
 from business_api.scope_status_summary import validate_scope_status_summary
 from costflow.services.cloud_runtime import CloudScope, _iter_sse_events
@@ -40,6 +40,24 @@ class _Auth:
 class _MultiProjectAuth(_Auth):
     async def user_from_bearer(self, token: str) -> UserContext:
         return UserContext(user_id="u1", role="editor", project_ids=["p1", "p2"])
+
+
+@pytest.mark.parametrize("path", ["/runtime/snapshots", "/runtime/snapshots/manifest"])
+@pytest.mark.parametrize("error,code", [
+    (ReadModelPending("durable publication is active"), "runtime_snapshot_pending"),
+    (ReadModelUnavailable("project desktop manifest is malformed"), "runtime_snapshot_unavailable"),
+    (ReadModelUnavailable("project facts exceed their bounded leaf capacity"), "runtime_snapshot_unavailable"),
+    (ReadModelUnavailable("failed or cancelled jobs are unresolved"), "runtime_snapshot_unavailable"),
+])
+def test_runtime_snapshot_http_preserves_typed_pending_and_generic_failures(path, error, code):
+    class UnavailableProvider(_Provider):
+        def require_runtime_project_inputs(self, query):
+            raise error
+
+    client = _client(InMemoryChangeEventStore([_event()]), provider=UnavailableProvider())
+    response = client.get(path, params={"scope_key": "p1", "view_key": "flow"}, headers=_headers())
+    assert response.status_code == 503
+    assert response.json()["code"] == code
 
 
 class _Provider:

@@ -127,14 +127,15 @@ def test_shared_child_is_encoded_twice_without_becoming_a_false_cycle():
     assert json.loads(gzip.decompress(encode_published_payload(original))) == original
 
 
-def test_mapping_subclass_keeps_its_json_items_and_encoder_byte_bound(monkeypatch):
+@pytest.mark.parametrize("stored_count", [1, 500])
+def test_mapping_subclass_keeps_its_json_items_and_encoder_byte_bound(monkeypatch, stored_count):
     import business_api.runtime_snapshot_transfer as transfer
 
     class Rows(dict):
         def items(self):
             return [("effective", "中文😀" * 100)]
 
-    original = {"rows": Rows(stored=1)}
+    original = {"rows": Rows({f"stored-{index}": index for index in range(stored_count)})}
     expected = json.dumps(original, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     original_json = transfer._json
 
@@ -146,6 +147,54 @@ def test_mapping_subclass_keeps_its_json_items_and_encoder_byte_bound(monkeypatc
     monkeypatch.setattr(transfer, "CHUNK_BYTES", 128)
     monkeypatch.setattr(transfer, "_json", bounded_json)
     assert gzip.decompress(encode_published_payload(original)) == expected
+
+
+@pytest.mark.parametrize("container", [dict, list, tuple])
+def test_flat_scalar_facts_use_one_bounded_c_call(monkeypatch, container):
+    import business_api.runtime_snapshot_transfer as transfer
+
+    values = ["中文😀\\\"\n", 12, -1.25, True, None] * 100
+    flat = dict(enumerate(values)) if container is dict else container(values)
+    if container is dict:
+        flat = {str(key): value for key, value in flat.items()}
+    original = {"facts": flat}
+    expected = json.dumps(original, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode("utf-8")
+    original_json, encoded_containers = transfer._json, []
+
+    def bounded_json(value):
+        data = original_json(value)
+        assert len(data) <= min(CHUNK_BYTES, 64 * 1024)
+        if value is flat:
+            encoded_containers.append(value)
+        return data
+
+    monkeypatch.setattr(transfer, "_json", bounded_json)
+    assert gzip.decompress(encode_published_payload(original)) == expected
+    assert len(encoded_containers) == 1, "flat payment/code facts should not encode every scalar separately"
+
+
+@pytest.mark.parametrize("kind", ["too_many", "escaped", "nested"])
+def test_flat_container_lookahead_falls_back_at_resource_boundaries(monkeypatch, kind):
+    import business_api.runtime_snapshot_transfer as transfer
+
+    flat = {"too_many": list(range(1025)), "escaped": ["\u0000" * 100] * 500,
+            "nested": [{"amount": index} for index in range(500)]}[kind]
+    original, original_json = {"facts": flat}, transfer._json
+    expected = json.dumps(original, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode("utf-8")
+
+    def bounded_json(value):
+        assert value is not flat, "lookahead must stop at its scalar count, byte, or nesting bound"
+        data = original_json(value)
+        assert len(data) <= min(CHUNK_BYTES, 64 * 1024)
+        return data
+
+    monkeypatch.setattr(transfer, "_json", bounded_json)
+    assert gzip.decompress(encode_published_payload(original)) == expected
+
+
+def test_flat_scalar_fast_path_preserves_nonfinite_rejection():
+    with pytest.raises(ValueError):
+        encode_published_payload({"facts": [0] * 499 + [float("nan")]})
 
 
 def test_real_authority_publication_bounds_bytes_without_visiting_every_mapping_key(monkeypatch):

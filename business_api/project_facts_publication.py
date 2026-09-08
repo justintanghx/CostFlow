@@ -55,6 +55,80 @@ def compact_prepared_facts(prepared, *, directory=None, shared_subtrees=None):
     return encode_published_payload(prepared, shared_subtrees=shared_subtrees)
 
 
+def _decode_prepared_facts(encoded, *, shared_subtrees=None, wrapped=False):
+    """Decode prepared UTF-8 JSON once and retain bounded, unchanged fact spans.
+
+    Only the seven listed members remain immutable throughout binding. Their
+    fragments belong to these newly decoded objects, never to a later project
+    or transaction. Stored candidate facts were already hash/scope verified;
+    binding still computes the complete final content hash before encoding.
+    Service-produced JSON retains exact bytes. Other valid JSON spelling may
+    survive in a fragment; decoded values and their manifest hash are authority.
+    """
+    text = gzip.decompress(encoded).decode("utf-8")
+    shared = dict(shared_subtrees or {})
+    remaining = max(0, 8 * 1024 * 1024 - sum(len(part) for _, parts in shared.values() for part in parts))
+    unchanged = {"source_records", "leaves", "profile", "supplier_masters", "payment_facts", "contract_links", "authority"}
+    whitespace = json.decoder.WHITESPACE.match
+
+    def invalid_constant(value):
+        raise ValueError(f"nonfinite prepared JSON value: {value}")
+
+    decoder = json.JSONDecoder(parse_constant=invalid_constant)
+
+    def retain(value, start, end):
+        nonlocal remaining
+        if type(value) not in (dict, list) or end - start > remaining:
+            return
+        parts, size = [], 0
+        for index in range(start, end, 16 * 1024):
+            # At most four UTF-8 bytes per character; no part exceeds 64 KiB.
+            part = text[index:min(index + 16 * 1024, end)].encode("utf-8")
+            size += len(part)
+            if size > remaining:
+                return
+            parts.append(part)
+        shared[id(value)] = (value, tuple(parts))
+        remaining -= size
+
+    def object_at(index, facts_object):
+        if index >= len(text) or text[index] != "{":
+            raise json.JSONDecodeError("prepared facts must be an object", text, index)
+        result = {}
+        index = whitespace(text, index + 1).end()
+        if index < len(text) and text[index] == "}":
+            return result, index + 1
+        while True:
+            key, index = decoder.raw_decode(text, index)
+            if not isinstance(key, str) or key in result:
+                raise json.JSONDecodeError("prepared object key is invalid or repeated", text, index)
+            index = whitespace(text, index).end()
+            if index >= len(text) or text[index] != ":":
+                raise json.JSONDecodeError("Expecting ':' delimiter", text, index)
+            start = whitespace(text, index + 1).end()
+            value, end = (object_at(start, True) if not facts_object and key == "facts"
+                          else decoder.raw_decode(text, start))
+            result[key] = value
+            if facts_object and key in unchanged:
+                retain(value, start, end)
+            index = whitespace(text, end).end()
+            if index < len(text) and text[index] == "}":
+                return result, index + 1
+            if index >= len(text) or text[index] != ",":
+                raise json.JSONDecodeError("Expecting ',' delimiter", text, index)
+            index = whitespace(text, index + 1).end()
+
+    try:
+        decoded, end = object_at(whitespace(text, 0).end(), not wrapped)
+    finally:
+        # The recursive closure would otherwise retain this packet's text and
+        # cache until cyclic GC, beyond the lifetime of its single binding.
+        object_at = None
+    if whitespace(text, end).end() != len(text):
+        raise json.JSONDecodeError("Extra data", text, end)
+    return decoded, shared
+
+
 def _authority(scope, *, native, masters, candidates):
     """Only the server declares mutation routes and OCC revisions.
 
@@ -275,16 +349,16 @@ def bind_project_facts(prepared, *, revision, directory=None, shared_subtrees=No
     from .runtime_snapshots import attach_financial_contract
 
     if isinstance(prepared, PreparedCandidateFacts):
-        facts = json.loads(gzip.decompress(prepared.facts_gzip))
         directory = prepared.directory
         shared_subtrees = prepared.shared_subtrees
+        facts, shared_subtrees = _decode_prepared_facts(prepared.facts_gzip, shared_subtrees=shared_subtrees)
         overlay = json.loads(gzip.decompress(prepared.overlay_gzip))
         facts["scope"]["project_master_rows"] = directory["project_master_rows"]
         facts["presentation_context"]["candidate_sources"] = {
             **directory["candidate_sources"], **overlay.pop("contract_candidates")}
         prepared = {**overlay, "financial_changed": False}
     elif isinstance(prepared, bytes):
-        prepared = json.loads(gzip.decompress(prepared))
+        prepared, shared_subtrees = _decode_prepared_facts(prepared, shared_subtrees=shared_subtrees, wrapped=True)
         facts = prepared["facts"]  # Decoding already created an exclusively owned tree.
     else:
         facts = deepcopy(prepared["facts"])

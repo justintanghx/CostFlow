@@ -2411,7 +2411,8 @@ class HttpCloudRuntime:
         last_sequence = max(0, int(last_event_id or 0))
         reconnect_attempts = 0
         revalidate_after_reconnect = False
-        disconnection_announced = False
+        failure_announced = ""
+        publication_wait_announced = False
         while stop_event is None or not stop_event.is_set():
             try:
                 if revalidate_after_reconnect:
@@ -2420,7 +2421,8 @@ class HttpCloudRuntime:
                     last_sequence = snapshot.manifest.event_sequence
                     reconnect_attempts = 0
                     revalidate_after_reconnect = False
-                    disconnection_announced = False
+                    failure_announced = ""
+                    publication_wait_announced = False
                     yield ChangeEvent(
                         sequence=last_sequence,
                         scope=scope,
@@ -2491,7 +2493,6 @@ class HttpCloudRuntime:
                             previous_content_hash=known_hash,
                         )
                         continue
-                    last_sequence = event.sequence
                     self._invalidate_authoritative_dependencies(event.payload)
                     invalidation_version, _ = self._scope_versions(scope)
                     incremental = self._try_apply_complete_flow_event(
@@ -2528,6 +2529,7 @@ class HttpCloudRuntime:
                             previous_content_hash=known_hash,
                         )
                         continue
+                    last_sequence = event.sequence
                     self._known_hashes[_scope_key(scope)] = event.content_hash
                     yield event
                 if stop_event is not None and stop_event.is_set():
@@ -2536,48 +2538,57 @@ class HttpCloudRuntime:
             except SnapshotVerificationError:
                 if admission_event is not None:
                     admission_event.clear()
-                known_hash = self._known_hashes.get(_scope_key(scope), "")
+                if revalidate_after_reconnect:
+                    raise  # A replacement snapshot must itself pass verification.
                 self._mark_all_scopes_invalidated()
-                snapshot = self.load_authoritative_snapshot(scope)
-                last_sequence = snapshot.manifest.event_sequence
-                reconnect_attempts = 0
-                yield ChangeEvent(
-                    sequence=last_sequence,
-                    scope=scope,
-                    revision=snapshot.manifest.revision,
-                    content_hash=snapshot.manifest.content_hash,
-                    event_type="snapshot_reloaded",
-                    payload=snapshot.payload,
-                    source_status_refresh=True,
-                    previous_content_hash=known_hash,
-                )
+                # Reconcile inside the try block so normal publication waits
+                # cannot escape from this exception handler and kill the listener.
+                revalidate_after_reconnect = True
+                continue
             except CloudRuntimeAuthError:
                 if admission_event is not None:
                     admission_event.clear()
                 raise
-            except CloudRuntimeError:
+            except CloudRuntimeError as error:
                 if admission_event is not None:
                     admission_event.clear()
-                reconnect_attempts += 1
                 revalidate_after_reconnect = True
-                if not disconnection_announced:
-                    known_hash = self._known_hashes.get(_scope_key(scope), "")
-                    disconnection_announced = True
-                    self._mark_all_scopes_invalidated()
-                    yield ChangeEvent(
-                        sequence=last_sequence,
-                        scope=scope,
-                        revision="",
-                        content_hash="",
-                        event_type="stream_disconnected",
-                        payload={"reconnect_attempt": reconnect_attempts},
-                        previous_content_hash=known_hash,
-                    )
-                if (
-                    self._max_reconnect_attempts is not None
-                    and reconnect_attempts > self._max_reconnect_attempts
-                ):
-                    raise
+                pending = (
+                    getattr(error, "status_code", 0) == 503
+                    and getattr(error, "code", "") in {"runtime_snapshot_pending", "runtime_transfer_pending"}
+                )
+                if pending:
+                    failure_announced = ""
+                    if not publication_wait_announced:
+                        publication_wait_announced = True
+                        self._mark_all_scopes_invalidated()
+                        yield ChangeEvent(
+                            sequence=last_sequence, scope=scope, revision="", content_hash="",
+                            event_type="snapshot_pending", payload={"code": error.code},
+                        )
+                else:
+                    publication_wait_announced = False
+                    reconnect_attempts += 1
+                    event_type = ("snapshot_unavailable" if getattr(error, "status_code", 0) > 0
+                                  else "stream_disconnected")
+                    if failure_announced != event_type:
+                        known_hash = self._known_hashes.get(_scope_key(scope), "")
+                        failure_announced = event_type
+                        self._mark_all_scopes_invalidated()
+                        yield ChangeEvent(
+                            sequence=last_sequence,
+                            scope=scope,
+                            revision="",
+                            content_hash="",
+                            event_type=event_type,
+                            payload={"reconnect_attempt": reconnect_attempts},
+                            previous_content_hash=known_hash,
+                        )
+                    if (
+                        self._max_reconnect_attempts is not None
+                        and reconnect_attempts > self._max_reconnect_attempts
+                    ):
+                        raise
             if stop_event is not None:
                 if stop_event.wait(self._reconnect_delay_seconds):
                     return

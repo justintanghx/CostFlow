@@ -1191,6 +1191,184 @@ def test_sse_gap_and_hash_mismatch_force_authoritative_snapshot_reload(tmp_path)
     assert adapter.manifest_calls == 1
 
 
+@pytest.mark.parametrize("code", ["runtime_snapshot_pending", "runtime_transfer_pending"])
+@pytest.mark.parametrize("trigger", ["gap", "verification", "disconnect"])
+def test_sse_gap_publication_pending_keeps_cursor_without_announcing_disconnect(tmp_path, code, trigger):
+    from costflow.services.cloud_runtime import (
+        ChangeEvent,
+        CloudRuntimeError,
+        HttpCloudRuntime,
+        HttpxCloudRuntimeAdapter,
+        VerifiedSnapshotStore,
+    )
+
+    payload = _ui_payload([{"id": "1"}])
+    manifest = _manifest("r5", payload, 5)
+    gap = ChangeEvent(sequence=5, scope=_scope(project_id="other") if trigger == "verification" else _scope(), revision="r5",
+                      content_hash=manifest.content_hash, event_type="mutation", payload={})
+    following = ChangeEvent(sequence=6, scope=_scope(), revision="r6",
+                            content_hash="next-hash", event_type="mutation", payload={})
+    pending = HttpxCloudRuntimeAdapter._error_from_response(503, {"code": code, "message": "publication pending"})
+    first_stream = CloudRuntimeError("connection interrupted") if trigger == "disconnect" else [gap]
+    adapter = _Adapter([pending, pending, manifest], [_envelope(manifest, payload)],
+                       [first_stream, [following]])
+    runtime = HttpCloudRuntime(
+        adapter, cache=VerifiedSnapshotStore(tmp_path / "pending.sqlite", protector=_Protector()),
+        reconnect_delay_seconds=0, max_reconnect_attempts=1 if trigger == "disconnect" else 0,
+    )
+    changes = runtime.subscribe_scope_changes(_scope(), last_event_id=1)
+    try:
+        if trigger == "disconnect":
+            assert next(changes).event_type == "stream_disconnected"
+        waiting = next(changes)
+        assert waiting.event_type == "snapshot_pending"
+        assert waiting.sequence == 1
+        assert waiting.payload == {"code": code}
+        assert adapter.subscribe_after == [1]
+        recovered = next(changes)
+        assert recovered.event_type == "snapshot_reloaded"
+        assert recovered.sequence == 5
+        assert recovered.payload == payload
+        assert next(changes) == following
+        assert adapter.subscribe_after == [1, 5]
+        assert adapter.manifest_calls == 3
+    finally:
+        changes.close()
+
+
+@pytest.mark.parametrize("status,code", [(503, "backend_failed"), (503, "runtime_snapshot_unavailable"),
+                                       (400, "runtime_snapshot_pending"), (0, "transport_unavailable")])
+def test_sse_reconciliation_only_treats_explicit_publication_503_as_pending(tmp_path, status, code):
+    from costflow.services.cloud_runtime import (
+        ChangeEvent,
+        CloudRuntimeError,
+        HttpCloudRuntime,
+        HttpxCloudRuntimeAdapter,
+        VerifiedSnapshotStore,
+    )
+
+    gap = ChangeEvent(sequence=5, scope=_scope(), revision="r5", content_hash="h5",
+                      event_type="mutation", payload={})
+    error = HttpxCloudRuntimeAdapter._error_from_response(status, {"code": code, "message": "failure"})
+    adapter = _Adapter([error], [], [[gap]])
+    runtime = HttpCloudRuntime(adapter, cache=VerifiedSnapshotStore(
+        tmp_path / "failure.sqlite", protector=_Protector()), reconnect_delay_seconds=0, max_reconnect_attempts=0)
+    changes = runtime.subscribe_scope_changes(_scope(), last_event_id=1)
+    try:
+        assert next(changes).event_type == ("stream_disconnected" if status == 0 else "snapshot_unavailable")
+        with pytest.raises(CloudRuntimeError):
+            next(changes)
+    finally:
+        changes.close()
+
+
+def test_sse_publication_wait_does_not_accept_unverified_replacement(tmp_path):
+    from costflow.services.cloud_runtime import (
+        ChangeEvent,
+        HttpCloudRuntime,
+        HttpxCloudRuntimeAdapter,
+        SnapshotVerificationError,
+        VerifiedSnapshotStore,
+    )
+
+    payload = _ui_payload([{"id": "1"}])
+    manifest = _manifest("r5", payload, 5)
+    gap = ChangeEvent(sequence=5, scope=_scope(), revision="r5", content_hash=manifest.content_hash,
+                      event_type="mutation", payload={})
+    pending = HttpxCloudRuntimeAdapter._error_from_response(
+        503, {"code": "runtime_snapshot_pending", "message": "publication pending"})
+    store = VerifiedSnapshotStore(tmp_path / "unverified.sqlite", protector=_Protector())
+    adapter = _Adapter([pending, manifest], [_envelope(manifest, _ui_payload([{"id": "changed"}]))], [[gap]])
+    runtime = HttpCloudRuntime(adapter, cache=store, reconnect_delay_seconds=0)
+    changes = runtime.subscribe_scope_changes(_scope(), last_event_id=1)
+    assert next(changes).event_type == "snapshot_pending"
+    with pytest.raises(SnapshotVerificationError, match="hash"):
+        next(changes)
+    assert store.load(manifest) is None
+    assert adapter.subscribe_after == [1]
+
+
+@pytest.mark.parametrize("code,expected_event", [("runtime_snapshot_pending", "snapshot_pending"),
+                                                ("runtime_snapshot_unavailable", "snapshot_unavailable")])
+def test_contiguous_flow_manifest_503_does_not_advance_cursor_before_verified_recovery(tmp_path, code, expected_event):
+    from costflow.services.cloud_runtime import (
+        ChangeEvent,
+        HttpCloudRuntime,
+        HttpxCloudRuntimeAdapter,
+        VerifiedSnapshotStore,
+        canonical_content_hash,
+        canonical_flow_content_hash,
+    )
+
+    def packet(value):
+        payload = _ui_payload([{"id": "1", "amount": value}])
+        payload["paging"] = {"cursor": "", "next_cursor": "", "has_more": False,
+                             "page_count": 1, "total_count": 1,
+                             "full_content_hash": canonical_flow_content_hash(payload["rows"]),
+                             "result_content_hash": canonical_flow_content_hash(payload["rows"]),
+                             "logical_hash": canonical_content_hash({"value": value})}
+        return payload
+
+    before, after = packet("1"), packet("2")
+    m1, m2 = _manifest("r1", before, 1), _manifest("r2", after, 2)
+    event = ChangeEvent(sequence=2, scope=_scope(), revision="r2", content_hash=m2.content_hash,
+                        previous_content_hash=m1.content_hash, event_type="mutation", payload={})
+    error = HttpxCloudRuntimeAdapter._error_from_response(503, {"code": code, "message": "synthetic read status"})
+    adapter = _Adapter([m1, error, error, m2], [_envelope(m1, before), _envelope(m2, after)], [[event]])
+    store = VerifiedSnapshotStore(tmp_path / "contiguous.sqlite", protector=_Protector())
+    runtime = HttpCloudRuntime(adapter, cache=store, reconnect_delay_seconds=0)
+    assert runtime.load_authoritative_snapshot(_scope()).payload == before
+    changes = runtime.subscribe_scope_changes(_scope(), last_event_id=1)
+    try:
+        waiting = next(changes)
+        assert waiting.sequence == 1
+        assert waiting.event_type == expected_event
+        recovered = next(changes)
+        assert recovered.event_type == "snapshot_reloaded"
+        assert recovered.sequence == 2
+        assert recovered.payload == after
+        assert adapter.subscribe_after == [1]
+        assert adapter.manifest_calls == 4
+        stored = store.load_page(_scope(), cursor="", revision="r2", event_sequence=2,
+                                 logical_hash=after["paging"]["logical_hash"])
+        assert stored.payload == after
+    finally:
+        changes.close()
+
+
+@pytest.mark.parametrize("status,event_type", [(503, "snapshot_unavailable"), (0, "stream_disconnected")])
+def test_sse_pending_does_not_suppress_a_recurring_failure_status(tmp_path, status, event_type):
+    from costflow.services.cloud_runtime import (
+        ChangeEvent,
+        HttpCloudRuntime,
+        HttpxCloudRuntimeAdapter,
+        VerifiedSnapshotStore,
+    )
+
+    before = _ui_payload([{"id": "1", "amount": "1"}])
+    after = _ui_payload([{"id": "1", "amount": "2"}])
+    m1, m2 = _manifest("r1", before, 1), _manifest("r2", after, 5)
+    failure = HttpxCloudRuntimeAdapter._error_from_response(status, {"code": "synthetic_failure", "message": "failed"})
+    pending = HttpxCloudRuntimeAdapter._error_from_response(503, {"code": "runtime_snapshot_pending", "message": "pending"})
+    gap = ChangeEvent(sequence=4, scope=_scope(), revision="r2", content_hash=m2.content_hash,
+                      previous_content_hash=m1.content_hash, event_type="mutation", payload={})
+    adapter = _Adapter([m1, failure, pending, failure, m2], [_envelope(m1, before), _envelope(m2, after)], [[gap]])
+    runtime = HttpCloudRuntime(adapter, cache=VerifiedSnapshotStore(tmp_path / "statuses.sqlite", protector=_Protector()),
+                               reconnect_delay_seconds=0, max_reconnect_attempts=2)
+    runtime.load_authoritative_snapshot(_scope())
+    changes = runtime.subscribe_scope_changes(_scope(), last_event_id=1)
+    try:
+        first, waiting, repeated = next(changes), next(changes), next(changes)
+        assert [item.event_type for item in (first, waiting, repeated)] == [event_type, "snapshot_pending", event_type]
+        assert [item.sequence for item in (first, waiting, repeated)] == [1, 1, 1]
+        assert first.payload["reconnect_attempt"] == 1 and repeated.payload["reconnect_attempt"] == 2
+        recovered = next(changes)
+        assert recovered.event_type == "snapshot_reloaded" and recovered.sequence == 5
+        assert recovered.payload == after
+    finally:
+        changes.close()
+
+
 def test_sse_previous_hash_mismatch_reloads_even_without_sequence_gap(tmp_path):
     from costflow.services.cloud_runtime import (
         ChangeEvent,

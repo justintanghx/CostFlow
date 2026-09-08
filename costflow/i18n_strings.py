@@ -1767,6 +1767,18 @@ EXTENDED_STRINGS: dict[str, dict[str, str]] = {
         "zh": "正在保存业务变更到云端…",
         "en": "Saving business change to cloud…",
     },
+    "status.cloud.saved_awaiting_results": {
+        "zh": "已保存，正在确认最新云端结果…",
+        "en": "Saved. Confirming the latest cloud results…",
+    },
+    "status.cloud.results_pending": {
+        "zh": "云端结果正在准备中，确认完成前当前数据暂为只读。",
+        "en": "Cloud results are being prepared. Current data is read-only until confirmation completes.",
+    },
+    "status.cloud.results_unavailable": {
+        "zh": "云端结果暂不可用，正在重试确认；当前数据保持只读。",
+        "en": "Cloud results are unavailable. Retrying confirmation; current data remains read-only.",
+    },
     "status.cloud.edit_no_change": {
         "zh": "内容没有变化，无需保存。",
         "en": "Nothing changed; no save was needed.",

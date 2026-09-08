@@ -128,6 +128,9 @@ def test_directory_change_reuses_many_project_facts_and_publishes_matching_clien
             for key, source in facts["presentation_context"]["candidate_sources"].items():
                 if not key.startswith("contract_ledger"):
                     assert shared[id(source)][0] is source
+            if "leaves" in payload:
+                for key in ("authority", "leaves", "source_records", "payment_facts"):
+                    assert shared[id(facts[key])][0] is facts[key], "every final project must reuse its unchanged JSON members"
         if "project_master_rows" in payload:
             encoded_shared_directories.append(1)
         return encode(payload, **kwargs)

@@ -1,6 +1,7 @@
 """Shared terminal-job coverage must stay cheap without weakening publication guards."""
 
 import psycopg
+import pytest
 from psycopg.rows import dict_row
 
 from business_api.project_analysis_outputs import SCHEMA_VERSION
@@ -8,7 +9,9 @@ from business_api.project_runtime_outputs import (
     _published_rows,
     publication_terminal_coverage,
     read_project_generations,
+    read_project_runtime,
 )
+from business_api.read_models import ReadModelUnavailable
 from costflow.services.runtime_presentation import PRESENTATION_CONTRACT_VERSION
 from tests.test_business_api_postgres_roundtrip import postgres_dsn as _postgres_dsn
 
@@ -71,7 +74,7 @@ def test_org_guard_shares_terminal_coverage_and_preserves_pending_scope(postgres
 
         def pending():
             return {row["project_id"] for row in _published_rows(
-                fetch, org_id="local", project_ids=selected[:2]) if row["pending"]}
+                fetch, org_id="local", project_ids=selected[:2]) if row["pending"] or row["terminal_blocked"]}
 
         assert pending() == set()
         for status in ("queued", "leased", "running", "failed", "dead", "cancelled"):
@@ -80,6 +83,10 @@ def test_org_guard_shares_terminal_coverage_and_preserves_pending_scope(postgres
                   job_type,status,project_ids) values('new','local','op','diag',
                   'recalculate_project_rollups',%s,'["project-002"]')""", (status,))
                 assert pending() == {"project-002"}
+                with pytest.raises(ReadModelUnavailable) as unavailable:
+                    read_project_generations(fetch, org_id="local", project_ids=selected[:2])
+                expected_code = "runtime_snapshot_pending" if status in {"queued", "leased", "running", "failed"} else ""
+                assert getattr(unavailable.value, "code", "") == expected_code
                 conn.execute("update business_compute_jobs set audit_id='global' where job_id='new'")
                 assert pending() == set(selected[:2])
         with conn.transaction(force_rollback=True):
@@ -96,3 +103,37 @@ def test_org_guard_shares_terminal_coverage_and_preserves_pending_scope(postgres
               set included_terminal_jobs=included_terminal_jobs-'old-1'
               where project_id='project-001'""")
             assert pending() == {"project-001"}
+        with conn.transaction(force_rollback=True):
+            conn.execute("update business_project_runtime_snapshots set manifest='{}' where project_id='project-001'")
+            # Corruption stays a visible failure even alongside an active rebuild.
+            conn.execute("update business_compute_jobs set status='running' where job_id='old-1'")
+            for read in (
+                lambda: read_project_generations(fetch, org_id="local", project_ids=selected[:2]),
+                lambda: read_project_runtime(fetch, org_id="local", project_id=selected[0], view_key="project_facts"),
+            ):
+                with pytest.raises(ReadModelUnavailable, match="malformed") as invalid:
+                    read()
+                assert not getattr(invalid.value, "code", "")
+        for missing in (False, True):
+            with conn.transaction(force_rollback=True):
+                # Bootstrap is normal waiting only when durable work covers the gap.
+                conn.execute("delete from business_compute_jobs")
+                if missing:
+                    conn.execute("delete from business_project_analysis_heads where project_id='project-001'")
+                else:
+                    conn.execute("update business_project_analysis_heads set schema_version=0 where project_id='project-001'")
+                readers = (
+                    lambda: read_project_generations(fetch, org_id="local", project_ids=selected[:2]),
+                    lambda: read_project_runtime(fetch, org_id="local", project_id=selected[0], view_key="project_facts"),
+                )
+                for status, code in ((None, ""), ("queued", "runtime_snapshot_pending"), ("dead", "")):
+                    if status == "queued":
+                        conn.execute("""insert into business_compute_jobs(job_id,audit_id,operation_id,diagnostics_id,
+                          job_type,status,project_ids) values('bootstrap','local','op','diag',
+                          'recalculate_project_rollups','queued','["project-001"]')""")
+                    elif status:
+                        conn.execute("update business_compute_jobs set status=%s where job_id='bootstrap'", (status,))
+                    for read in readers:
+                        with pytest.raises(ReadModelUnavailable) as unavailable:
+                            read()
+                        assert getattr(unavailable.value, "code", "") == code

@@ -15,6 +15,36 @@ MAX_ENCODED_BYTES = 64 * 1024 * 1024
 MAX_JSON_BYTES = 512 * 1024 * 1024
 
 
+def _flat_small_json_subtree(value, limit):
+    """Bound shallow scalar facts without emitting one Python token per value."""
+    kind = type(value)
+    length = len(value)
+    if length > 1024:
+        return False
+    size = 2 + 2 * length
+    values = value.values() if kind is dict else value
+    for item in values:
+        scalar = type(item)
+        if scalar is str:
+            size += 2 + 6 * len(item)
+        elif scalar is int:
+            size += int.bit_length(item) + 5
+        elif scalar is float:
+            size += 32
+        elif item is None or scalar is bool:
+            size += 7
+        else:
+            return False
+        if size > limit:
+            return False
+    if kind is dict:
+        try:
+            size += 2 * length + 6 * sum(map(str.__len__, value))
+        except TypeError:
+            return False
+    return size <= limit
+
+
 def _small_json_subtree(value, shared_subtrees=None):
     """Bound each C encoder call without traversing a large container twice."""
     pending = [value]
@@ -32,7 +62,7 @@ def _small_json_subtree(value, shared_subtrees=None):
                 return False
             length = len(item)
             if length * 2 + len(pending) > nodes:
-                return False
+                return item is value and _flat_small_json_subtree(item, limit)
             size += 2 + 2 * length
             try:
                 # Authority descriptors repeat these string keys at every row.
@@ -61,7 +91,7 @@ def _small_json_subtree(value, shared_subtrees=None):
             if shared_subtrees and id(item) in shared_subtrees:
                 return False
             if len(item) + len(pending) > nodes:
-                return False
+                return item is value and type(item) in (list, tuple) and _flat_small_json_subtree(item, limit)
             size += 2 + len(item)
             pending.extend(item)
         elif item is None or isinstance(item, bool):

@@ -17,6 +17,12 @@ class InvalidReadModelCursor(ValueError):
     """Raised when an opaque keyset cursor is invalid for the requested scope."""
 
 
+class ReadModelPending(ReadModelUnavailable):
+    """A durable active computation is still preparing this requested scope."""
+
+    code = "runtime_snapshot_pending"
+
+
 class ReadModelProvider(Protocol):
     def source_projection_coverage(self) -> dict[str, Any]:
         """Prove source snapshots reached every required derived projection."""
