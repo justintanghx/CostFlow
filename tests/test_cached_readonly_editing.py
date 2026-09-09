@@ -82,12 +82,20 @@ def test_independent_window_keeps_last_known_out_of_fresh_authority(loaded_windo
         assert not _editable_index(child)[1]
         assert _wait_until(qapp, lambda: child._v2_cloud_loading_scope is None)
         assert not runtime.mutations
-        runtime.load_authoritative_snapshot = lambda _scope: _envelope
+        # Only the child has a successful response. Making the shared transport
+        # healthy would also let the owner's real recovery timer validate it.
+        child._v2_cloud_runtime.load_authoritative_snapshot = lambda _scope: _envelope
         child._v2_request_authoritative_view()
         assert _wait_until(qapp, lambda: not child._v2_cloud_showing_last_known)
         assert child._v2_cloud_authority_state.current(scope) is child._v2_cloud_snapshot
         assert _editable_index(child)[1]
+        owner_state = owner._v2_cloud_authority_state
+        owner_generation = owner_state.current_generation(scope)
+        owner._v2_cloud_read_recovery_timer.start(0)
+        assert _wait_until(qapp, lambda: owner_state.current_generation(scope) > owner_generation
+                           and owner._v2_cloud_loading_scope is None)
         assert owner._v2_cloud_showing_last_known  # Each window has its own validation state.
+        assert not _editable_index(owner)[1]
     finally:
         child.close()
         assert _wait_until(qapp, lambda: not owner._v2_independent_views)
