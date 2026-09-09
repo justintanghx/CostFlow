@@ -4,17 +4,20 @@ Status: implementation and verification in progress. The production image has
 not been changed by this investigation. Measurements below distinguish the
 running production system from isolated local reproductions.
 
-Latest complete source-import checkpoint: `2ba4febe` reached financial readiness
-in **278.754 seconds** and two complete 108-project summaries in **280.785 seconds**.
-This regressed from `5a5689ca`'s 66.024 seconds because another cold query took
-226.346 seconds. Source import acknowledgement improved to 6.628 seconds and
-split processing to 9.056 seconds, but these improvements do not qualify the
-complete path. All 438 projects still calculate; calculation eligibility has
-not been added. Initial readiness, final-publication edit latency, the retained
-product gate and production rollout remain unresolved.
+Latest complete source-import checkpoint: `42661f6d` reached financial readiness
+in **52.966 seconds** and two complete 108-project summaries in **55.171 seconds**.
+Its source import acknowledgement was 6.721 seconds. The preceding `2ba4febe`
+run regressed to 278.754 seconds because another cold query took 226.346 seconds;
+the repaired query took 2.898 seconds in this normal run. All 438 projects still
+calculate; calculation eligibility has not been added. Financial readiness now
+meets the 60-second criterion on this fixture. The complete audited run, including
+subsequent requested detail and independent-reader validation, took 60.770 seconds.
+Final-publication edit latency, the retained product gate and production rollout
+remain unresolved.
 
-That 66.024-second financial terminal already uses deferred publication and
-has zero project packets. Only the subsequently requested project is packaged.
+Both the earlier 66.024-second run and the current 52.966-second financial terminal
+use deferred publication and have zero project packets. Only the subsequently
+requested project is packaged.
 Demand-based preparation is therefore already included in this measurement;
 its benefit must not be counted again as an unimplemented future saving.
 
@@ -27,14 +30,49 @@ indexes cover the full identities; no migration or planner configuration is
 needed. With 30,000 sources, 40,000 leaves and 30,000 rows in each recognition
 table, all four tables lacking statistics, project and explicit-record queries
 took 2.553 and 2.771 seconds. Seventeen real PostgreSQL coverage and ledger
-readiness tests passed. This is focused evidence; the repaired complete import
-path still requires a normal run without diagnostic SQL or statistics controls.
+readiness tests passed. The subsequent `42661f6d` complete import ran without
+diagnostic SQL or statistics controls on Python 3.13.15 / PostgreSQL 15.8 / JIT
+off with 2 CPU / 2 GiB. All 16 imported module hashes matched the frozen source.
 
 The `2ba4febe` update of 1,000 sources reached financial readiness in 32.534
 seconds and both summaries in 34.625 seconds. Initial and updated financial
 hashes, manual inputs, raw fields, revisions, history and independent readers
 matched the earlier checkpoints. Correctness passing does not excuse the
-initial-import performance regression.
+initial-import performance regression. The repaired `42661f6d` update reached
+financial readiness in 29.877 seconds, both summaries in 31.799 seconds, and the
+audited terminal in 37.431 seconds. Initial and updated financial and summary
+hashes match `2ba4febe`; all raw/manual/revision/history and two-reader checks pass.
+
+### Actual 058/059 and old-process recovery rehearsal
+
+The isolated database `costflow_perf_059_rehearsal_20260909` was verified absent,
+created from `template0`, and populated from the reviewed empty legacy schema,
+001–012 SQL and the real 013–058 migration application function. Its 46-entry
+ledger was read back; this reconstructs the current domain, not a historical
+production backup. The real shipping image then imported three sources, produced
+four natural leaves across two projects, and served identical complete packets
+to independent readers.
+
+The actual fixed candidate deployment SQL was tested with an injected failure
+immediately before its final COMMIT, followed by the unchanged successful SQL
+and a same-hash retry. Complete schema and ledger contracts matched after rollback;
+106 business tables retained their data through the upgrade. Nullable seals and
+the existing structure, RLS and grants passed the actual readback checks.
+
+The candidate process repaired old unsealed financial output, materialized a
+requested project and served five matching views to two readers. A second
+project's pending materialization made the old-worker handoff precondition false.
+The operator sequence then used the candidate in eager mode to settle that work
+and publish all active project packets before starting the old process. A real
+project-profile edit accepted during this sequence survived an actual old-worker
+calculation and the subsequent candidate bootstrap/materialization. Both projects
+passed independent five-view reads; no pending jobs remained. This verifies the
+documented operator sequence, not an automatic queue-conversion command.
+
+Evidence is retained under `42661f6d-059-*` in the task's external evidence directory.
+The candidate process used the frozen checkout mounted read-only into the pinned
+Linux runtime. Immutable candidate-image qualification, the final product gate,
+signing and production deployment remain separate requirements.
 
 ## User path and acceptance
 

@@ -20,9 +20,14 @@ seconds. Complete financial hashes, manual edits and two readers agree with
 the earlier implementation; all 438 projects still calculate. Initial readiness
 already has zero project packets: only the subsequently requested P1 is
 materialized. The saving from demand-based packets is already included in
-66.024 seconds. Initial readiness still exceeds the 60-second criterion.
-Further query and lock optimization,
-the final product gate and production rollout are incomplete. Broader catalog
+66.024 seconds. A later run exposed a second cold query: source-input coverage
+took 226.346 seconds and regressed initial readiness to 278.754 seconds.
+Record-correlated coverage lookups reduced that query to 2.898 seconds in the
+normal `42661f6d` run. Financial readiness is now 52.966 seconds and two summaries
+55.171 seconds; a 1,000-source update reaches readiness in 29.877 seconds. All
+438 projects, complete financial hashes, manual inputs and independent readers
+remain covered. Final lock optimization, the final product gate and production
+rollout are incomplete. Broader catalog
 separation and browser assembly below remain design proposals. Measured repairs
 are recorded in [CLOUD_PERFORMANCE_232.md](CLOUD_PERFORMANCE_232.md).
 
@@ -77,10 +82,15 @@ profile for the signed 2.3.2 path. It verifies the image's exact SQL member,
 the complete predecessor ledger, the nullable seal structure and existing
 permissions; same-hash retries retain structural verification. The expected
 old 2.3.2 version is independently checked against its actual package and
-readiness. The default deployment catalog stays 045–058. Focused checks pass;
-complete predecessor-ledger and old-image/candidate-process rehearsal remain
-pending. A post-entry rollback also needs candidate-led queue settlement and
-full eager packet regeneration before the old worker can resume.
+readiness. The default deployment catalog stays 045–058. Focused checks and an
+isolated real 46-entry predecessor-ledger upgrade now pass, including an injected
+pre-COMMIT failure, complete rollback, successful apply and same-hash retry.
+Actual old-image and candidate processes also passed the forward/recovery/forward
+sequence while retaining an accepted project-profile edit and all business inputs.
+Before the old worker resumed, the candidate settled pending materialization and
+regenerated complete eager packets for every active project. This is a verified
+operator sequence; immutable candidate-image and full deployment qualification
+remain separate. See the linked performance report for scope and evidence.
 
 The financial transaction checks source coverage, ledger comparisons and the
 complete dependency scope, then publishes financial values and an input proof.
