@@ -2983,6 +2983,13 @@ class CloudAuthorityMixin:
                 and _cloud_scope_identity(loading_scope) == _cloud_scope_identity(scope)
                 and state.is_current(scope, prior_generation)
             ):
+                # An own SSE signal can start this read before its HTTP ACK.
+                # Bind a subsequently verified ACK to that retained read too;
+                # otherwise a normal publication wait discards the edit proof.
+                if (self.__dict__.get("_v2_cloud_leaf_edit_acks")
+                        and self.__dict__.get("_v2_cloud_leaf_edit_binding") == self._v2_leaf_edit_binding()
+                        and _cloud_scope_identity(scope) == self._v2_leaf_edit_binding()[-1]):
+                    self._v2_cloud_leaf_edit_refresh_generation = prior_generation
                 return True
             if prior.isRunning():
                 prior.cancel()

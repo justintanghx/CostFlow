@@ -186,16 +186,16 @@ def test_project_coverage_does_not_rescan_large_import_history_for_every_record(
             async with repository._pool.connection() as conn:
                 async with conn.cursor() as cur:
                     await cur.execute("""insert into source_transactions(source_key,record_key,payee,amount)
-                        select 'speed_lark','bulk-'||i,'Recipient A','1' from generate_series(1,2000) i""")
+                        select 'speed_lark','bulk-'||i,'Recipient A','1' from generate_series(1,4000) i""")
                     await cur.execute("""insert into business_flow_projection_leaf_rows(org_id,source_key,record_key,
                         record_id,row_id,level,sort_order,is_leaf,recognized_project_id,split_amount,output_revision)
                         select 'local','speed_lark','bulk-'||i,10000+i,'bulk-leaf-'||i,0,i,true,'project-1',1,1
-                        from generate_series(1,2000) i""")
+                        from generate_series(1,4000) i""")
                     await cur.execute("""insert into business_vendor_resolution_rows(org_id,source_key,record_key,
                         record_id,raw_payee,effective_match_key,recognition_schema_version,
                         recognized_vendor_id,recognized_vendor_name,output_revision,flow_output_revision)
                         select 'local','speed_lark','bulk-'||i,10000+i,'Recipient A','recipient a',%s,'A','Recipient A',1,1
-                        from generate_series(1,2000) i""", (VENDOR_RECOGNITION_SCHEMA_VERSION,))
+                        from generate_series(1,4000) i""", (VENDOR_RECOGNITION_SCHEMA_VERSION,))
                     await fingerprint_source_rows(cur, {"job_id": uuid.uuid4().hex, "source_key": "speed_lark"})
                     for index, job_type in enumerate(("fingerprint_source_rows", "rebuild_split_rows",
                                                      "rebuild_project_resolution", "rebuild_vendor_resolution")):

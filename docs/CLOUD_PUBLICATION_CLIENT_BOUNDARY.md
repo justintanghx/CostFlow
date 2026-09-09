@@ -256,6 +256,17 @@ catalogs; those eliminate work across packets, rather than compressing one packe
 
 ## Required evidence
 
+The 2.3.3 candidate additionally exercises two real Qt windows over loopback
+HTTP and the unmodified automatic SSE listener, with separate users/caches,
+production PostgreSQL OCC, real source import and worker publication. This
+uncovered and repaired the own-SSE-before-ACK retained-read generation race.
+The prior manually delivered SSE test did not cover that ordering. Small-fixture
+code input/ACK/continuation and amount input/ACK are measured separately from
+the final verified project result. Amounts still require their existing
+financial revalidation; the narrow pending-input exception remains limited to
+recognized code and remarks. Production/WAN and final-release acceptance are
+separate from this local integration result.
+
 Compare the complete existing and proposed user paths on the same representative
 data and constrained runtime, including a cold client, reconnect, a large
 project, repeated same-file imports, and two independent clients. Measure input

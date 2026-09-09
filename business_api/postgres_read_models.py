@@ -195,31 +195,31 @@ class PostgresReadModelProvider:
                      "select distinct source_key,record_key from business_flow_projection_leaf_rows "
                      "where org_id=%s and is_leaf and recognized_project_id=any(%s::text[])")
         scope_params = ([record[0] for record in records], [record[1] for record in records]) if explicit else (self._org_id, list(projects))
+        selected_records = records if explicit else tuple(
+            (row["source_key"], row["record_key"]) for row in self._fetchall(scope_sql, scope_params))
+        selected_params = ([record[0] for record in selected_records], [record[1] for record in selected_records])
         fingerprint_fields = (
             "source_key record_key flow_type request_no status desc_project has_attachment url attachment_count "
             "desc_reason desc_details desc_cost_code sw_cost_code payer payee amount flow_split_amount sw_split_amount "
             "d_door_numbers fg_door_numbers desc_project_addr sw_project_addr split_row_type split_basis remark "
             "source_sheet source_row source_record_id raw_json"
         ).split()
-        # Fresh imports can be estimated as one scoped record. Keep each lookup
-        # tied to that record: an inlined whole-scope aggregate may otherwise be
-        # rerun for every source. LIMIT 1 preserves the unique identity contracts.
+        # Pass the actual scope cardinality to PostgreSQL, even before ANALYZE.
+        # A one-record estimate can prefer repeatedly scanning the source-key
+        # import index over its full unique identity. Bulk source joins may now
+        # scan/hash once; leaf aggregation remains tied to each exact record.
         rows = self._fetchall(
-            f"""/* project_input_coverage */
+            """/* project_input_coverage */
             with scoped as materialized (
-              {scope_sql}
+              select * from unnest(%s::text[],%s::text[]) as selected(source_key,record_key)
             )
-            select source.source_row, leaves.current_batch,leaves.revision as leaf_revision,
+            select to_jsonb(source) as source_row, leaves.current_batch,leaves.revision as leaf_revision,
                    fingerprint.row_fingerprint,
                    resolution.source_batch_id as vendor_batch, resolution.flow_output_revision as vendor_leaf_revision,
                    resolution.effective_match_key, resolution.recognition_schema_version
             from scoped
-            left join lateral (
-              select to_jsonb(source) as source_row,source.source_batch_id
-              from source_transactions source where source.org_id=%s
-                and source.source_key=scoped.source_key and source.record_key=scoped.record_key
-              limit 1
-            ) source on true
+            left join source_transactions source on source.org_id=%s
+              and source.source_key=scoped.source_key and source.record_key=scoped.record_key
             left join lateral (
               select leaf.source_key,leaf.record_key,max(leaf.output_revision) as revision,
                      bool_and(leaf.source_batch_id is not distinct from source.source_batch_id) as current_batch
@@ -239,7 +239,7 @@ class PostgresReadModelProvider:
                 and resolution.source_key=leaves.source_key and resolution.record_key=leaves.record_key
               limit 1
             ) resolution on true""",
-            (*scope_params, self._org_id, self._org_id, self._org_id, self._org_id),
+            (*selected_params, self._org_id, self._org_id, self._org_id, self._org_id),
         )
         missing: dict[str, int] = {}
 
@@ -349,13 +349,16 @@ class PostgresReadModelProvider:
               from jobs job cross join lateral jsonb_array_elements(
                 case when jsonb_typeof(job.source_records)='array' then job.source_records else '[]'::jsonb end) ref
               where jsonb_typeof(ref->'source_key')='string' and jsonb_typeof(ref->'record_key')='string'
+            ), unscoped_jobs as materialized (
+              -- Never copy a bulk job's JSON record array once per source just
+              -- to reject it from the legacy project-scoped branch.
+              select job_id,project_ids,source_key from jobs where not record_scoped
             ), matches as (
               select record.source_key,record.record_key,expanded.job_id
               from records record join expanded using(source_key,record_key)
               union
-              select record.source_key,record.record_key,job.job_id from records record join jobs job
-                on not job.record_scoped
-                  and (job.project_ids ? record.project_id or job.project_ids='[]'::jsonb)
+              select record.source_key,record.record_key,job.job_id from records record join unscoped_jobs job
+                on (job.project_ids ? record.project_id or job.project_ids='[]'::jsonb)
                   and (job.source_key='' or job.source_key=record.source_key)
             ), latest as (
               select distinct on (record.source_key,record.record_key,

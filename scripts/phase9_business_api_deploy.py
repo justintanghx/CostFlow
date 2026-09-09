@@ -166,7 +166,7 @@ def _load_product_recovery_signed_build(
     *,
     git_output: Callable[[list[str]], str] = _git_output,
 ) -> dict[str, Any]:
-    """Validate the 2.3.2 signed manifest and the current exact-H checkout."""
+    """Validate the 2.3.3 signed manifest and the current exact-H checkout."""
 
     signed, binding, _assets, asset_set_sha256 = release_226_tail._validate_signed_build(
         path
@@ -197,7 +197,7 @@ def _load_product_recovery_floor_chain(
     feed_promotion_readback_path: Path,
     post_promotion_canary_path: Path,
 ) -> dict[str, Any]:
-    """Validate the complete 2.3.2 feed and canary chain before a floor write."""
+    """Validate the complete 2.3.3 feed and canary chain before a floor write."""
 
     signed = _load_product_recovery_signed_build(signed_build_manifest_path)
     prepared = release_226_tail.load_prepared_manifest(prepared_manifest_path)
@@ -253,7 +253,7 @@ def _product_recovery_deploy_report(
     deployment_readback: Mapping[str, Any],
     rollback_report: Mapping[str, Any],
 ) -> dict[str, Any]:
-    """Build the detailed outer deploy receipt consumed by the 2.3.2 tail."""
+    """Build the detailed outer deploy receipt consumed by the 2.3.3 tail."""
 
     return {
         "schema": PRODUCT_RECOVERY_DEPLOY_SCHEMA,
@@ -799,7 +799,7 @@ def promote_min_client_floor(
     if target_floor == release_226_tail.RELEASE_VERSION:
         if signed_build_manifest_path is None or post_promotion_canary_path is None:
             raise ValueError(
-                "2.3.2 floor promotion requires signed build and post-promotion canary"
+                "2.3.3 floor promotion requires signed build and post-promotion canary"
             )
         successor_chain = _load_product_recovery_floor_chain(
             signed_build_manifest_path=signed_build_manifest_path,
@@ -1389,7 +1389,7 @@ def _validate_candidate_profile(profile: str | None, release_version: str) -> No
     if profile is not None and (
         profile != CANDIDATE_059_PROFILE or release_version != release_226_tail.RELEASE_VERSION
     ):
-        raise ValueError("candidate migration profile requires the signed 2.3.2 deployment path")
+        raise ValueError("candidate migration profile requires the signed 2.3.3 deployment path")
 
 
 def _validate_publication_mode_migrations(
@@ -1675,12 +1675,12 @@ def _validate_apply_rollback_inputs(
     operator = _required_apply_value(operator_identity, option="--operator-identity")
     if release_version == release_226_tail.RELEASE_VERSION:
         if public_8443_reopen_evidence is not None:
-            raise ValueError("2.3.2 provider firewall snapshot cannot use public 8443 reopen evidence")
+            raise ValueError("2.3.3 provider firewall snapshot cannot use public 8443 reopen evidence")
         if provider_firewall_snapshot is None:
-            raise SystemExit("--provider-firewall-snapshot is required for release 2.3.2")
+            raise SystemExit("--provider-firewall-snapshot is required for release 2.3.3")
         reopen_path = provider_firewall_snapshot.expanduser().resolve()
     elif provider_firewall_snapshot is not None or expected_provider_firewall_snapshot_sha256:
-        raise ValueError("provider firewall snapshot is only supported for release 2.3.2")
+        raise ValueError("provider firewall snapshot is only supported for release 2.3.3")
     elif public_8443_reopen_evidence is None:
         raise SystemExit("--public-8443-reopen-evidence is required with --apply")
     else:
@@ -2871,7 +2871,7 @@ def _upgrade_migration_sql(contracts: tuple[dict[str, str], ...]) -> str:
     from phase9_shadow_gate import MIGRATION_LOCK_KEY, discover_migrations
 
     if tuple(item["version"] for item in contracts) != tuple(f"{number:03d}" for number in range(45, 59)):
-        raise ValueError("2.3.2 requires exactly migrations 045 through 058")
+        raise ValueError("2.3.3 requires exactly migrations 045 through 058")
     catalog = discover_migrations(ROOT)
     expected = []
     for migration in catalog:
@@ -4348,7 +4348,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.release_version == release_226_tail.RELEASE_VERSION:
             if args.signed_build_manifest is None or args.post_promotion_canary is None:
                 raise SystemExit(
-                    "2.3.2 MIN_CLIENT_VERSION promotion requires "
+                    "2.3.3 MIN_CLIENT_VERSION promotion requires "
                     "--signed-build-manifest and --post-promotion-canary"
                 )
             successor_floor = _load_product_recovery_floor_chain(
@@ -4532,7 +4532,7 @@ def main(argv: list[str] | None = None) -> int:
                 field="expected current business image",
             )
             if args.signed_build_manifest is None:
-                raise SystemExit("--signed-build-manifest is required for release 2.3.2")
+                raise SystemExit("--signed-build-manifest is required for release 2.3.3")
             product_recovery = _load_product_recovery_signed_build(
                 args.signed_build_manifest
             )

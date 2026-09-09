@@ -45,6 +45,81 @@ def test_five_projects_three_concurrent_edit_batches_reach_published_facts(postg
     _run_async(_acceptance(postgres_dsn))
 
 
+def test_foreign_code_edit_lock_does_not_block_ledger_commit(postgres_dsn, monkeypatch):  # noqa: F811
+    """A paused classification edit must not own the unrelated Ramp candidate domain."""
+    async def scenario():
+        import business_api.dependency_scopes as dependencies
+
+        repository = PostgresBusinessRepository(postgres_dsn)
+        control = PostgresJobRuntimeControl(repository._pool, lease_seconds=120)
+        held, release = asyncio.Event(), asyncio.Event()
+        code_task = None
+
+        class Auth:
+            async def user_from_bearer(self, token):
+                return UserContext(user_id=token, role="super_admin")
+
+        app = create_app(_settings(), auth_backend=Auth(), session_checker=FakeSessionChecker(), repository=repository)
+        headers = {"Authorization": "Bearer ledger-owner", "X-CostFlow-Actor-Session-Id": "ledger-session",
+                   "X-CostFlow-Client-Version": "2.3.2"}
+
+        async def run_one(job_id):
+            async with repository._pool.connection() as conn:
+                return await run_compute_projection_jobs(conn, max_jobs=1, target_job_id=job_id,
+                    worker_id="code-ledger-lock", control=control, lease_seconds=120)
+
+        try:
+            await _seed_load(repository)
+            await _baseline_jobs(repository, run_one)
+            async with repository._pool.connection() as conn:
+                row = await (await conn.execute("select row_id from business_flow_projection_leaf_rows "
+                    "where source_key='ramp' and record_key='load-1-0' and is_leaf")).fetchone()
+            acquire = dependencies.acquire_scope
+
+            async def pause_code(cur, scope, **kwargs):
+                guard = await acquire(cur, scope, **kwargs)
+                if scope.project_ids == ("project-1",) and not scope.global_write and not scope.candidate_write:
+                    held.set()
+                    await release.wait()
+                return guard
+
+            monkeypatch.setattr(dependencies, "acquire_scope", pause_code)
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://code-ledger") as client:
+                preview = await client.post("/financial-ledgers/preview", headers=headers, json={
+                    "project_id": "project-3", "rule_version": RULE_VERSION, "currency": "USD",
+                    "currency_confirmed": True, "mode": "complete",
+                    "lines": [asdict(PaymentLine(uuid.uuid4().hex, "Payments", 2, "-100",
+                                                payee="Supplier 3 0", ledger_type="Ramp"))]})
+                assert preview.status_code == 200, preview.text
+                key = uuid.uuid4().hex
+                code_task = asyncio.create_task(client.post("/mutations", headers={**headers,
+                    "Authorization": "Bearer code-owner", "Idempotency-Key": key}, json={
+                        "operation": "update", "entity_type": "split_row", "entity_id": row["row_id"],
+                        "expected_revision": 1, "base_revision": 1, "field_key": "recognized_cost_code",
+                        "client_mutation_id": key, "payload": {"project_id": "project-1", "row_id": row["row_id"],
+                            "field_key": "recognized_cost_code", "new_value": "01-01-0020"}}))
+                try:
+                    await asyncio.wait_for(held.wait(), timeout=5)
+                    key = uuid.uuid4().hex
+                    saved = await client.post("/financial-ledgers/commit", headers={**headers, "Idempotency-Key": key},
+                        json={"operation": "upsert", "entity_type": "financial_ledger", "entity_id": "project-3",
+                              "base_revision": preview.json()["revision"], "client_mutation_id": key,
+                              "payload": {**preview.json()["request"], "preview_hash": preview.json()["preview_hash"]}})
+                    assert saved.status_code == 200, saved.text
+                    assert not code_task.done(), "The ledger must finish while the foreign transaction still owns its locks"
+                finally:
+                    release.set()
+                    edited = await code_task
+                    assert edited.status_code == 200, edited.text
+        finally:
+            release.set()
+            if code_task is not None and not code_task.done():
+                await code_task
+            await repository._pool.close()
+
+    _run_async(scenario())
+
+
 async def _seed_load(repository):
     async with repository._pool.connection() as conn:
         await conn.execute("insert into cloud_cost_code_dict(org_id,code,description,level) values"

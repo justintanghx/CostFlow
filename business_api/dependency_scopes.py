@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import hashlib
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 _GLOBAL_MUTATIONS = frozenset({
     "cost_code_dict", "project_mapping", "project_master", "vendor_master",
@@ -308,7 +308,7 @@ async def lock_source_import_inputs(cur, *, org_id="local"):
 
 async def mutation_scope(cur, bodies, user, *, extra_project_ids=()):
     from .financial_ledger_accounting import accounting_mutation_projects
-    from .postgres_mutations import _cell_state_identity
+    from .postgres_mutations import _cell_state_identity, _descriptor_field_key
 
     bodies = tuple(bodies)
     projects = set(extra_project_ids)
@@ -344,10 +344,20 @@ async def mutation_scope(cur, bodies, user, *, extra_project_ids=()):
           where split.org_id=%s and (split.record_id=any(%s::bigint[]) or split.row_id=any(%s::text[]))""",
           (user.org_id, sorted(ids), sorted(row_ids), user.org_id, sorted(ids), sorted(row_ids)))
         records.update((r["source_key"], r["record_key"]) for r in await cur.fetchall())
-    return await _expand_scope(cur, org_id=user.org_id, projects=projects, records=records,
-                               numbers=numbers, ramp=ramp, global_write=global_write,
-                               candidate_write=candidate_write, expand_ledgers=candidate_write,
-                               comparison_write=comparison_write)
+    scope = await _expand_scope(cur, org_id=user.org_id, projects=projects, records=records,
+                                numbers=numbers, ramp=ramp, global_write=global_write,
+                                candidate_write=candidate_write, expand_ledgers=candidate_write,
+                                comparison_write=comparison_write)
+    if bodies and all(
+        (body.entity_type, body.operation, _descriptor_field_key(body)) in {
+            ("split_row", "update", "recognized_cost_code"), ("cell_state", "upsert", "remark")}
+        for body in bodies
+    ):
+        # Classification and notes cannot change a ledger's matching candidates.
+        # Keep exact record/project fences (including shared-source ownership),
+        # without taking the cross-project flow-number or Ramp candidate locks.
+        scope = replace(scope, flow_numbers=(), ramp=False)
+    return scope
 
 
 def mutation_changes_candidates(body):

@@ -1,5 +1,68 @@
 # CostFlow 2.3.2 cloud latency investigation
 
+## September 9 successor candidate: remaining full-gate findings
+
+The complete gate on `00a037ff` was **failed**, not qualified for release:
+A had 5,733 cases, no failures/errors and one existing opt-in SQLite oracle
+skip; all 796 cases in 86 isolated B modules passed; C had 382 cases with
+four failures. The failures exposed an intermittent cross-project ledger lock
+timeout and three input-coverage timeouts. The following repairs are in the
+2.3.3 candidate; production deployment and the final candidate gate remain
+separate acceptance steps.
+
+Actual PostgreSQL plans identified two remaining read costs. The legacy
+project-job branch copied four large task rows, containing 56,000 JSON record
+references, once for each of 2,002 records just to discard them as record-scoped
+jobs. That branch consumed 4.36 seconds out of a 4.76-second pending-job query.
+It now materializes only the thin unscoped-job rows once. The durable regression
+uses 4,000 records and the unchanged eight-second SQL deadline: the old query
+timed out and the repaired query passed, including its failed-job and explicit
+empty-record correctness assertions.
+
+The source lookup could also choose an import-date index constrained only by
+source key, discarding an average 999 rows per lookup. Coverage now obtains
+the actual selected record identities and supplies their cardinality as typed
+arrays, allowing a bulk source join instead of that per-record limited scan.
+Leaf aggregation still covers every sibling of the exact source identity.
+The 30,000-source/40,000-leaf cold cases retain their five-second SQL deadline;
+no index, planner setting, ANALYZE command or timeout increase is used by this
+repair.
+
+The concurrent-ledger failure was reproduced deterministically by pausing a
+project A code edit while it held its transaction locks. Project B's unrelated
+Ramp ledger commit then failed at the existing two-second lock deadline.
+Recognized-code and remark edits now omit the flow-number/Ramp candidate locks
+because neither edit changes matching candidates. Exact record/project locks,
+old/new ownership checks, expected revisions and candidate-changing mutation
+fences remain. The five-project concurrent batches, paused-transaction case,
+and foreign-code ledger-preview cases passed together. Another 45 focused
+tests passed across dependency scopes, source readiness, publication and the
+two-desktop path.
+
+The real automatic SSE path exposed an ACK ordering defect: an own notification
+started the view read before the HTTP save response arrived. Reusing that read
+did not bind the newly verified ACK to its generation, so a normal pending
+response discarded the permission to continue editing. The retained read now
+gets the same verified ACK binding as a newly started read. Foreign events,
+stream gaps, session changes and invalid receipts still retire that permission.
+
+Two actual Qt windows with independent users/caches, loopback HTTP, automatic
+SSE, real PostgreSQL OCC, four imported records and real background jobs passed
+the code/amount editing path. One run measured 1.4 ms/0.6 ms input returns,
+0.308 s code ACK plus next-record editability, 0.236 s amount ACK, and 3.898 s
+until both windows received updated results. The maximum Qt heartbeat gap was
+23 ms. Raw source rows remained unchanged; independent clients converged on
+the same project-view hashes. These are small-fixture local measurements, not
+WAN/full-data latency promises. Amount edits retain their existing financial
+revalidation fence; the code/remark continuation contract is not extended to
+amounts by this repair.
+
+The earlier approximately 32-second refresh submitted **all 30,000 rows** in
+snapshot mode, of which the first 1,000 changed. Those changes touched all
+438 projects. It was not a 1,000-row incremental request or a one-project
+benchmark. A separately bound incremental comparison is prepared and must be
+reported only after its normal lifecycle and correctness checks actually run.
+
 Status: implementation and verification in progress. The production image has
 not been changed by this investigation. Measurements below distinguish the
 running production system from isolated local reproductions.
