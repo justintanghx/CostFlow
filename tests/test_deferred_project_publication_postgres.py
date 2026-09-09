@@ -1038,3 +1038,64 @@ def test_successful_global_repair_covers_prior_failed_source_financial_scope(pos
             await repository._pool.close()
 
     _run_async(scenario())
+
+
+def test_terminal_history_keeps_batch_status_reads_bounded(postgres_dsn, monkeypatch):
+    """Wide historical scopes must not be detoasted for every project read."""
+    import hashlib
+
+    from business_api.deferred_project_publication import read_project_input_statuses
+
+    monkeypatch.setenv("BUSINESS_PROJECT_PUBLICATION_MODE", DEFERRED_PUBLICATION_MODE)
+    projects = ["project-1", "deferred-peer", *(f"history-peer-{i}" for i in range(6))]
+    history = [f"covered-history-{i}" for i in range(128)]
+    historical_scope = projects + [hashlib.sha256(f"retired-project-{i}".encode()).hexdigest()
+                                   for i in range(4096)]
+
+    def read_batch():
+        work = []
+        with Connection.connect(postgres_dsn, row_factory=dict_row) as conn:
+            conn.execute("set transaction isolation level repeatable read read only")
+
+            def measured(sql, args):
+                plan = conn.execute("explain (analyze, buffers, format json) " + sql, args).fetchone()["QUERY PLAN"][0]["Plan"]
+                work.append(plan.get("Shared Hit Blocks", 0) + plan.get("Shared Read Blocks", 0))
+                return conn.execute(sql, args).fetchall()
+
+            states = read_project_input_statuses(measured, org_id="local", project_ids=projects)
+        return states, sum(work)
+
+    async def scenario():
+        repository = PostgresBusinessRepository(postgres_dsn)
+        try:
+            await _initial_financial(repository)
+            async with repository._pool.connection() as conn:
+                for project in projects[2:]:
+                    await conn.execute("insert into cloud_project_master(org_id,project_id,project_name) "
+                                       "values('local',%s,%s)", (project, project))
+                for job_id in history:
+                    await _queue_job(conn, job_id, historical_scope, status="dead")
+                await _queue_job(conn, "cover-terminal-history", [],
+                                 request_scope={"publication_mode": DEFERRED_PUBLICATION_MODE})
+            run = await repository.run_queued_compute_jobs(max_jobs=1)
+            assert run.completed == 1 and run.failed == 0, run.model_dump()
+            states, blocks = await asyncio.to_thread(read_batch)
+            assert set(states) == set(projects)
+            assert all(row["state"] == "ready" for row in states.values())
+            assert all(set(history).issubset(row["input_proof"]["publication"]["included_terminal_jobs"])
+                       for row in states.values())
+            # This bounds actual database work, independently of wall-clock
+            # speed and planner node names. The old query repeatedly fetched
+            # each wide TOAST value despite every terminal job being covered.
+            assert blocks < 5000, f"batch status reread historical scopes: {blocks} shared blocks"
+
+            async with repository._pool.connection() as conn:
+                await _queue_job(conn, "new-project-work", ["project-1"])
+                await _queue_job(conn, "new-uncovered-failure", ["deferred-peer"], status="dead")
+            assert (await asyncio.to_thread(_status, postgres_dsn, "project-1"))["state"] == "pending"
+            assert (await asyncio.to_thread(_status, postgres_dsn, "deferred-peer"))["state"] == "failed"
+            assert (await asyncio.to_thread(_status, postgres_dsn, projects[-1]))["state"] == "ready"
+        finally:
+            await repository._pool.close()
+
+    _run_async(scenario())

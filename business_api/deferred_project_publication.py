@@ -67,6 +67,9 @@ def read_project_input_statuses(fetchall, *, org_id, project_ids):
     if not selected:
         return {}
     global_repair = global_financial_repair_required(fetchall, org_id=org_id)
+    # Filter status and terminal coverage before touching each job's potentially
+    # wide, TOAST-backed project scope. Otherwise a summary rereads historical
+    # scopes once per project even when none of those jobs can block the view.
     rows = fetchall(f"""with latest as materialized (
         select output_revision from business_project_rollup_outputs
         order by output_revision desc limit 1
@@ -96,18 +99,30 @@ def read_project_input_statuses(fetchall, *, org_id, project_ids):
         from business_compute_jobs job where job.job_type='recalculate_project_rollups'
           and job.status in ('queued','leased','running','failed','dead','cancelled')
           and not {_coalesced_dependency_sql(require_success=False, dependency_alias='job')}
+      ), pending_jobs as materialized (
+        select project_ids,global_financial,directory from jobs
+        where status in ('queued','leased','running','failed') and not dependency_failed
       ) select project.project_id,latest.output_revision,snapshot.values,
         snapshot.input_proof,snapshot.input_hash,
-        exists(select 1 from jobs where status in ('queued','leased','running','failed') and not dependency_failed
-          and (global_financial or project_ids ? project.project_id or directory)) as pending,
-        exists(select 1 from jobs where (global_financial or project_ids ? project.project_id or directory)
-          and ((status in ('dead','cancelled')
-            and not coalesce(snapshot.input_proof->'publication'->'included_terminal_jobs' ? job_id,false))
-            or (status in ('queued','leased','running','failed') and dependency_failed))) as blocked
+        exists(select 1 from pending_jobs
+          where global_financial or project_ids ? project.project_id or directory) as pending,
+        exists(select 1 from (
+          select project_ids,global_financial,directory from jobs
+          where (status in ('dead','cancelled') and not (coverage.terminal_ids ? job_id))
+            or (status in ('queued','leased','running','failed') and dependency_failed)
+          offset 0
+        ) uncovered where global_financial or project_ids ? project.project_id or directory) as blocked
       from cloud_project_master project left join latest on true
       left join business_project_rollup_snapshot_rows snapshot
         on snapshot.org_id=project.org_id and snapshot.project_id=project.project_id
         and snapshot.output_revision=latest.output_revision
+      left join lateral (
+        select coalesce(jsonb_object_agg(terminal.job_id,true)
+          filter(where terminal.job_id is not null),'{{}}'::jsonb) as terminal_ids
+        from jsonb_array_elements_text(case
+          when jsonb_typeof(snapshot.input_proof->'publication'->'included_terminal_jobs')='array'
+          then snapshot.input_proof->'publication'->'included_terminal_jobs' else '[]'::jsonb end) terminal(job_id)
+      ) coverage on true
       where project.org_id=%s and project.project_id=any(%s::text[])
         and coalesce(project.is_deleted,0)=0 order by project.project_id""",
         (global_repair, sorted(_GLOBAL_MUTATIONS), org_id, list(selected)))

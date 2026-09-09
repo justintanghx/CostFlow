@@ -81,6 +81,7 @@ MIGRATION_PATHS = (
     ),
 )
 CANDIDATE_059_PROFILE = "financial-input-seals-059"
+CANDIDATE_059_PREVIOUS_VERSIONS = ("2.3.2", "2.3.3")
 CANDIDATE_059_SHA256 = "6fa0bc07b7cf8d55c1f395d5464423c7f28925e7d64eb2aefaa99f8fb51c719e"
 CANDIDATE_059_FILENAME = "059_project_financial_input_seals.sql"
 _PRODUCTION_BACKUP_COMPONENTS = frozenset(
@@ -1552,8 +1553,8 @@ def _verify_candidate_previous_release(
     values: dict[str, str], plan: dict[str, Any], *, expected_version: str,
     expected_image_id: str, services: dict[str, dict[str, Any]],
 ) -> dict[str, Any]:
-    if expected_version != "2.3.2":
-        raise ValueError("financial-input-seals-059 requires the verified previous version 2.3.2")
+    if expected_version not in CANDIDATE_059_PREVIOUS_VERSIONS:
+        raise ValueError("financial-input-seals-059 requires the verified previous version 2.3.2 or 2.3.3")
     completed = _ssh(values, f"cd {shlex.quote(str(plan['server_dir']))} && "
                      + _business_ready_command(_compose_command(plan), expected_version), timeout=300)
     if completed.returncode != 0 or completed.stdout.strip() != "business-ready":
@@ -2170,7 +2171,7 @@ def _rollback_payload(
         previous_version = release_226_tail.PREVIOUS_VERSION
         if candidate_migration_profile is not None:
             previous = plan.get("previous_release_identity")
-            if (not isinstance(previous, dict) or previous.get("release_version") != "2.3.2"
+            if (not isinstance(previous, dict) or previous.get("release_version") not in CANDIDATE_059_PREVIOUS_VERSIONS
                     or previous.get("image_id") != rollback_image
                     or previous.get("package_and_readiness_verified") is not True
                     or set(previous.get("service_identity_sha256", {})) != set(_MANAGED_PRODUCTION_SERVICES)
@@ -3827,13 +3828,6 @@ def _deploy_restart_readback(
         ),
         timeout=600,
     )
-    post_restart_upgrade = _parse_vendor_match_key_upgrade(
-        run_remote(
-            "readback:vendor-match-keys",
-            upgrade_command,
-            timeout=600,
-        )
-    )
     docker_inspect = _docker_cmd("inspect --format '{{json .}}' $ids")
     inspect_command = (
         f"cd {shlex.quote(server_dir)} && "
@@ -3849,6 +3843,19 @@ def _deploy_restart_readback(
     services = _parse_deployed_services(
         inspect_stdout, expected_image_id=expected_business_image_id,
         expected_publication_mode=_requested_publication_mode(values),
+    )
+    # A second `compose run` inherits the service's static IP and conflicts
+    # with the running API. Verify the new containers first, then execute the
+    # unchanged full validator inside the verified API container.
+    post_restart_upgrade = _parse_vendor_match_key_upgrade(
+        run_remote(
+            "readback:vendor-match-keys",
+            remote_prefix + _docker_cmd(
+                f"{compose_command} exec -T business_api "
+                "python -m business_api.vendor_match_key_upgrade"
+            ),
+            timeout=600,
+        )
     )
     if successor_release:
         ready = run_remote("readback:database-ready", remote_prefix + _business_ready_command(
@@ -3979,8 +3986,8 @@ def apply_plan(
     # requested mode is not authority to apply an unqualified schema upgrade.
     _validate_publication_mode_migrations(values, release_version, candidate_migration_profile=candidate_migration_profile)
     if candidate_migration_profile is not None:
-        if signed_build_manifest_path is None or expected_previous_release_version != "2.3.2":
-            raise ValueError("candidate profile requires signed-build manifest and expected previous version 2.3.2")
+        if signed_build_manifest_path is None or expected_previous_release_version not in CANDIDATE_059_PREVIOUS_VERSIONS:
+            raise ValueError("candidate profile requires signed-build manifest and expected previous version 2.3.2 or 2.3.3")
         signed = _load_product_recovery_signed_build(signed_build_manifest_path)
         if signed["binding"] != release_source_binding:
             raise ValueError("candidate source binding does not match the signed build")
@@ -4318,8 +4325,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.candidate_migration_profile is not None:
         if args.promote_min_client_floor:
             raise SystemExit("candidate migration profile cannot promote the client version floor")
-        if args.expected_previous_release_version != "2.3.2":
-            raise SystemExit("candidate profile requires --expected-previous-release-version 2.3.2")
+        if args.expected_previous_release_version not in CANDIDATE_059_PREVIOUS_VERSIONS:
+            raise SystemExit("candidate profile requires --expected-previous-release-version 2.3.2 or 2.3.3")
         if args.apply and args.signed_build_manifest is None:
             raise SystemExit("candidate profile requires --signed-build-manifest")
     elif args.expected_previous_release_version:

@@ -1,5 +1,51 @@
 # CostFlow 2.3.2 cloud latency investigation
 
+## September 9 production read regression and availability recovery
+
+The `95d623fb` candidate passed its retained gate, but the subsequent production
+business smoke failed the 15-second Cost Summary read. Deployment readiness and
+six project-view convergence checks did not establish summary availability.
+Production therefore returned to the `eager` publication policy on the same
+2.3.3 image, without restoring a database or discarding intervening user writes.
+Two authenticated public HTTPS summary requests then returned 108 projects in
+3.961 and 2.359 seconds. Those are read timings, not import or GUI edit timings.
+Client-feed publication remains a separate, unfinished acceptance step.
+
+The latest isolated data copy reproduced an approximately 78-second PostgreSQL
+status query. For each of 438 projects it scanned 2,220 historical financial jobs,
+repeatedly fetching wide TOAST-backed project scopes: about 2.9 million shared
+block accesses, with no temporary-file spill. An operation-id index trial did
+not resolve this cost and was not applied to production.
+
+The shared status reader now materializes actual pending jobs before checking
+project membership. Terminal coverage is converted to an object once per project;
+covered terminal jobs are filtered before their historical project scopes are
+read. The existing status, dependency, coalescence, proof/hash and input-version
+checks remain. The durable real-PostgreSQL regression failed on the old query
+with 83,378 shared-block accesses and passes the unchanged 5,000-block bound,
+including new pending work and an uncovered failure on independent projects.
+The actual 438-project query plan executes in 3.987 seconds; transmitting and
+validating complete proofs adds time. This local snapshot still had a legitimate
+pending job during that measurement, so it is not a ready-summary latency claim.
+
+The isolated restore had copied immutable financial revision 47 without its
+publication counter, which remained 46. Its first normal recovery attempt
+correctly failed on the duplicate snapshot key. After restoring that local
+counter consistently, the normal queue/worker path published revision 48.
+Two independent read-only providers then returned all 108 displayed summary
+projects in 8.264 and 7.832 seconds with identical complete content hashes.
+All 438 projects still participate; these measurements exclude WAN and GUI time.
+
+The shared deployment controller also verifies the restarted containers before
+running the unchanged vendor validator through `compose exec -T business_api`.
+A second `compose run` inherited the live service's static IP and caused the
+first deployment failure. Its replacement keeps full vendor verification and
+container/image checks; it does not relax the deployment result requirements.
+Forward repair also accepts an explicitly expected running version 2.3.3 under
+the fixed 059 candidate profile. It binds recovery to that observed process and
+image, retaining signed-source, migration-ledger, backup and maintenance checks;
+it never represents the already deployed candidate as version 2.3.2.
+
 ## September 9 successor candidate: remaining full-gate findings
 
 The complete gate on `00a037ff` was **failed**, not qualified for release:

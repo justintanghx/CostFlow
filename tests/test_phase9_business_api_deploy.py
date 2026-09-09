@@ -1300,7 +1300,8 @@ def test_candidate_image_checks_the_fixed_embedded_sql_in_the_exact_image(monkey
 
 
 @pytest.mark.parametrize("drift", [None, "package", "replaced", "unverified", "rollback-image"])
-def test_candidate_rollback_binds_actual_previous_process_not_the_shipping_constant(monkeypatch, drift):
+@pytest.mark.parametrize("previous_version", ["2.3.2", "2.3.3"])
+def test_candidate_rollback_binds_actual_previous_process_not_the_shipping_constant(monkeypatch, drift, previous_version):
     services = {name: {"container_id_sha256": "d" * 64, "image_id": CURRENT_IMAGE}
                 for name in deploy._MANAGED_PRODUCTION_SERVICES}
     plan = {"server_dir": "/srv/supabase/docker", "compose_path": "/srv/supabase/docker/docker-compose.yml",
@@ -1309,7 +1310,7 @@ def test_candidate_rollback_binds_actual_previous_process_not_the_shipping_const
     commands = []
     def ssh(_values, command, *, timeout):
         commands.append(command)
-        assert "costflow.__version__=='2.3.2'" in shlex.split(command)[-1]
+        assert f"costflow.__version__=='{previous_version}'" in shlex.split(command)[-1]
         return subprocess.CompletedProcess([], 1 if drift == "package" else 0, "business-ready", "")
 
     monkeypatch.setattr(deploy, "_ssh", ssh)
@@ -1319,10 +1320,10 @@ def test_candidate_rollback_binds_actual_previous_process_not_the_shipping_const
     monkeypatch.setattr(deploy, "_verify_running_business_services", lambda *_args, **_kwargs: observed)
     if drift in {"package", "replaced"}:
         with pytest.raises(RuntimeError, match="verification failed|identity changed"):
-            deploy._verify_candidate_previous_release({}, plan, expected_version="2.3.2",
+            deploy._verify_candidate_previous_release({}, plan, expected_version=previous_version,
                 expected_image_id=CURRENT_IMAGE, services=services)
         return
-    identity = deploy._verify_candidate_previous_release({}, plan, expected_version="2.3.2",
+    identity = deploy._verify_candidate_previous_release({}, plan, expected_version=previous_version,
         expected_image_id=CURRENT_IMAGE, services=services)
     if drift == "unverified":
         identity["package_and_readiness_verified"] = False
@@ -1343,7 +1344,7 @@ def test_candidate_rollback_binds_actual_previous_process_not_the_shipping_const
         assert rollback["previous_release_identity"] == identity
         assert rollback["database_migrations"]["ordered_versions"] == ["059"]
         old_program = shlex.split(rollback["commands"]["old_database_ready"])[-1]
-        assert "costflow.__version__=='2.3.2'" in old_program and "'2.3.1'" not in old_program
+        assert f"costflow.__version__=='{previous_version}'" in old_program and "'2.3.1'" not in old_program
         assert rollback["ready"] is False  # A version readback never substitutes for the clone checkpoint.
         recovery = rollback["database_migrations"]["post_public_recovery"]
         assert recovery["automatic"] is False and recovery["preserve_current_database"] is True
@@ -2799,12 +2800,17 @@ sudo() {
     assert not any(" build " in item or "--build" in item for item in commands)
     if release_version == "2.3.3":
         upgrades = [item for item in commands if " run " in item]
-        assert len(upgrades) == 3
+        assert len(upgrades) == 2
         token = plan["database_recovery"]["run_token"]
         for upgrade in upgrades:
             assert " run --rm --no-deps -T --name costflow-230-" in upgrade
             assert f"--label com.costflow.recovery-token={token} business_api " in upgrade
             assert "--no-build" not in upgrade and "--pull" not in upgrade
+    vendor_readback = next(item for item in commands if
+                           " exec -T business_api python -m business_api.vendor_match_key_upgrade" in item)
+    stages = [item["stage"] for item in readback["command_receipts"]]
+    assert stages.index("deploy:restart") < stages.index("readback:containers") < stages.index("readback:vendor-match-keys")
+    assert " run " not in vendor_readback
     if with_chain:
         for command in commands:
             if "docker compose" in command:

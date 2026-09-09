@@ -213,6 +213,12 @@ it. The job adapter sends the project list in the existing top-level `project_id
 field and keeps the four scalar scope fields as strings, matching the server's
 request model. No calculation-eligibility field is introduced.
 
+The batched financial status reader filters pending jobs and uncovered terminal
+jobs before accessing their historical project scopes. Per-project terminal
+coverage supports direct key lookup; complete proof hashes, dependency versions
+and failed/pending states remain authoritative. This avoids repeatedly fetching
+wide historical JSON scopes for every summary project.
+
 Deferred workers prepare in a read-only repeatable-read transaction without
 business advisory locks. A requested packet is also bound, hashed and compressed
 there. After ending that transaction, the worker obtains the existing dependency
@@ -228,12 +234,17 @@ for the compatibility, consistency and deployment boundaries.
 The existing deployment CLI exposes the fixed candidate profile
 `--candidate-migration-profile financial-input-seals-059` together with
 `--release-version 2.3.3 --expected-previous-release-version 2.3.2`. It keeps the
+same profile for a forward repair of an already running 2.3.3 candidate, with
+explicit `--expected-previous-release-version 2.3.3`. Both paths keep the
 normal signed-build/source/image/backup/maintenance checks. The candidate image's
 fixed 059 SQL member must match its canonical hash; the database must have the
 complete 013–058 ledger. Missing 059 is applied transactionally; an existing
 exact-hash 059 skips DDL but still requires exact column, constraint, index,
 permission and RLS verification. The previous version is checked against the
 actual current image's package and readiness, then recorded for recovery.
+After restart, container/image verification precedes the full vendor readback,
+which runs through `compose exec` in the verified API container. Creating another
+service container would conflict with a configured static service IP.
 The ordinary 2.3.3 deployment contract remains 045–058. This profile remains
 under qualification and does not authorize production execution. Returning from
 deferred mode to the old image additionally requires stopping new admissions,
