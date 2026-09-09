@@ -399,10 +399,12 @@ def test_deferred_http_terminal_precursor_is_unavailable_without_admitting_facts
         provider.close()
 
 
+@pytest.mark.parametrize("view_key", ["flow", "cost_code"])
 def test_real_source_code_edit_and_enriched_own_job_event_keep_next_record_editable(
-        postgres_dsn, monkeypatch, loaded_window, qapp, tmp_path):
+        postgres_dsn, monkeypatch, loaded_window, qapp, tmp_path, view_key, record_property):
     """Actual Grid input, HTTP commit, PG source jobs and server-enriched SSE."""
     import copy
+    import time
     import uuid
 
     from PyQt6.QtCore import Qt
@@ -491,13 +493,25 @@ def test_real_source_code_edit_and_enriched_own_job_event_keep_next_record_edita
             adapter = ObservedAdapter(base_url="http://testserver", token_provider=lambda: "valid",
                 session_id_provider=lambda: "source-sse-session",
                 session_registrar=lambda: SessionReady(user.user_id, "source-sse-session", True), client=client)
+            if view_key == "cost_code":
+                pending = client.get("/runtime/snapshots/manifest", params={"scope_key": "project-1", "view_key": view_key},
+                    headers={"Authorization": "Bearer valid", "X-CostFlow-Actor-Session-Id": "source-sse-session",
+                             "X-CostFlow-Client-Version": "2.3.2",
+                             "X-CostFlow-Presentation-Contract": "costflow.view_presentation.v4"})
+                assert pending.status_code == 503 and pending.json()["code"] == "runtime_transfer_pending", pending.text
+
+                async def prepare_requested_project():
+                    return await repository.run_queued_compute_jobs(max_jobs=1)
+
+                prepared = client.portal.call(prepare_requested_project)
+                assert prepared.completed == 1 and not prepared.failed, prepared.model_dump()
             runtime = HttpCloudRuntime(adapter, cache=VerifiedSnapshotStore(tmp_path / "actual-sse.sqlite", protector=_Protector()))
             monkeypatch.setattr(window, "_v2_ensure_cloud_change_listener", lambda *_args: None)
             monkeypatch.setattr(window, "_v2_schedule_cloud_read_recovery", lambda *_args: None)
             window._v2_flow_group_by_cost_code = False
             window._v2_configure_cloud_runtime(runtime, account_id=user.user_id, org_id="local", project_id="project-1",
                 authorized_project_ids=("project-1",), scope_factory=CloudScope, mutation_factory=MutationCommand)
-            window._v2_view_mode = ViewMode.FLOW
+            window._v2_view_mode = ViewMode(view_key)
             assert window._v2_request_authoritative_view()
             assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None)
             model = window._v2_dyn_grid.grid_model()
@@ -514,11 +528,14 @@ def test_real_source_code_edit_and_enriched_own_job_event_keep_next_record_edita
 
             original = window._v2_cloud_snapshot
             original_payload = copy.deepcopy(original.payload)
-            scope = CloudScope(user.user_id, "local", "project-1", "flow")
+            scope = CloudScope(user.user_id, "local", "project-1", view_key)
+            edit_started = time.perf_counter()
             assert model.setData(cell(editable[0]), "01-01-0020")
+            record_property("first_grid_input_return_seconds", time.perf_counter() - edit_started)
             assert _wait_until(qapp, waiting), window._v2_cloud_last_mutation_error
             assert window._v2_cloud_leaf_edit_acks, window._v2_cloud_last_mutation_error
             assert model.flags(cell(editable[1])) & Qt.ItemFlag.ItemIsEditable
+            record_property("first_edit_to_next_record_editable_seconds", time.perf_counter() - edit_started)
             cursor = original.event_sequence
             window._v2_cloud_change_scope = scope
             own = None
@@ -547,7 +564,8 @@ def test_real_source_code_edit_and_enriched_own_job_event_keep_next_record_edita
                     own = event
                     break
             assert own is not None and own.client_mutation_id and own.operation_id
-            assert own.publication_pending_code == "runtime_snapshot_pending"
+            if view_key == "flow":
+                assert own.publication_pending_code == "runtime_snapshot_pending"
             assert "_snapshot_manifest" not in own.payload, "The production enricher cannot attach stale financial metadata"
             assert _wait_until(qapp, waiting)
             assert _wait_until(qapp, lambda: bool(model.flags(cell(editable[1])) & Qt.ItemFlag.ItemIsEditable)), observed
@@ -569,7 +587,9 @@ def test_real_source_code_edit_and_enriched_own_job_event_keep_next_record_edita
                     job = event
                     break
             assert job is not None and job.operation_id == own.operation_id
-            assert job.publication_pending_code == "runtime_snapshot_pending" and not job.client_mutation_id
+            if view_key == "flow":
+                assert job.publication_pending_code == "runtime_snapshot_pending"
+            assert not job.client_mutation_id
             assert "_snapshot_manifest" not in job.payload
             assert _wait_until(qapp, waiting)
             assert window._v2_cloud_snapshot is original and original.payload == original_payload
@@ -591,17 +611,35 @@ def test_real_source_code_edit_and_enriched_own_job_event_keep_next_record_edita
 
             client.portal.call(finish_jobs)
             assert window._v2_request_authoritative_view(preserve_verified_surface=True)
+            if view_key == "cost_code":
+                def packet_admitted():
+                    with Connection.connect(postgres_dsn) as conn:
+                        return conn.execute("select count(*) from business_compute_jobs where job_type=%s and status='queued'",
+                                            (MATERIALIZE_PROJECT_FACTS_JOB,)).fetchone()[0] == 1
+
+                assert _wait_until(qapp, packet_admitted)
+                assert window._v2_cloud_snapshot is original, "A missing demanded packet must not activate an old generation"
+                prepared = client.portal.call(prepare_requested_project)
+                assert prepared.completed == 1 and not prepared.failed, prepared.model_dump()
             assert _wait_until(qapp, lambda: window._v2_cloud_loading_scope is None
                                and window._v2_cloud_snapshot is not original)
             current = window._v2_cloud_snapshot
             assert not window._v2_cloud_leaf_edit_acks and not window._v2_cloud_last_mutation_error
             assert current.event_sequence > original.event_sequence and current.content_hash != original.content_hash
             assert original.payload == original_payload
-            for row_id in editable:
-                row = model.rows()[model.row_for_id(row_id)]
+            current_rows = [row for row in model.rows() if "recognized_cost_code" in (row.editable_override or ())]
+            assert len(current_rows) == 2
+            if view_key == "flow":
+                assert {row.row_id for row in current_rows} == set(editable)
+            current_entities = set()
+            for row in current_rows:
                 assert row.raw_cells["recognized_cost_code"] == row.cells["recognized_cost_code"] == "01-01-0020 Changed"
                 assert row.semantic_edit_values["recognized_cost_code"] == "01-01-0020"
-                assert int(window._v2_cloud_row_metadata[row_id]["row_revision"]) == acknowledgments[row_id]
+                metadata = window._v2_cloud_row_metadata[row.row_id]
+                descriptor = metadata["field_mutations"]["recognized_cost_code"]
+                current_entities.add(descriptor["entity_id"])
+                assert int(descriptor["expected_revision"]) == acknowledgments[descriptor["entity_id"]]
+            assert current_entities == set(acknowledgments), "Regrouping must retain the exact edited physical leaves"
 
             independent_provider = PostgresReadModelProvider(postgres_dsn)
             independent_events = PostgresChangeEventStore(postgres_dsn)
@@ -618,8 +656,22 @@ def test_real_source_code_edit_and_enriched_own_job_event_keep_next_record_edita
                     manifest = independent_adapter.fetch_snapshot_manifest(scope)
                     envelope = independent_adapter.fetch_snapshot(manifest)
                     assert validate_view_snapshot(envelope, expected_scope=scope).state == "ready"
-                    assert canonical_snapshot_content_hash(envelope.payload) == manifest.content_hash == current.content_hash
+                    assert canonical_snapshot_content_hash(envelope.payload) == manifest.content_hash
                     assert manifest.event_sequence == current.event_sequence
+                    if view_key == "flow":
+                        assert manifest.content_hash == current.content_hash
+                    else:
+                        # The desktop assembles COST_CODE from project_facts;
+                        # compare independent clients at that same wire contract.
+                        other_runtime = HttpCloudRuntime(independent_adapter,
+                            cache=VerifiedSnapshotStore(tmp_path / "other-cost-code.sqlite", protector=_Protector()))
+                        try:
+                            other = other_runtime.load_authoritative_snapshot(scope)
+                            assert other.manifest.content_hash == current.content_hash == canonical_snapshot_content_hash(other.payload)
+                            assert other.manifest.event_sequence == current.event_sequence
+                        finally:
+                            other_runtime.close()
+                    record_property("fixture", "two real source records; in-process HTTP; local PostgreSQL; manually drained jobs and SSE")
             finally:
                 independent_provider.close()
     finally:

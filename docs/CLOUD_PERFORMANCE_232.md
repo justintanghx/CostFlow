@@ -12,8 +12,9 @@ the repaired query took 2.898 seconds in this normal run. All 438 projects still
 calculate; calculation eligibility has not been added. Financial readiness now
 meets the 60-second criterion on this fixture. The complete audited run, including
 subsequent requested detail and independent-reader validation, took 60.770 seconds.
-Final-publication edit latency, the retained product gate and production rollout
-remain unresolved.
+The observed 3.695-second edit acknowledgement during final publication remains
+a performance debt. Qualification and rollout are separate from these service
+benchmark results.
 
 Both the earlier 66.024-second run and the current 52.966-second financial terminal
 use deferred publication and have zero project packets. Only the subsequently
@@ -42,6 +43,43 @@ initial-import performance regression. The repaired `42661f6d` update reached
 financial readiness in 29.877 seconds, both summaries in 31.799 seconds, and the
 audited terminal in 37.431 seconds. Initial and updated financial and summary
 hashes match `2ba4febe`; all raw/manual/revision/history and two-reader checks pass.
+
+The refresh input needs a precise qualification: it submits the complete
+30,000-row source snapshot again, with 1,000 changed rows. Those changed rows
+reference all 438 projects, including their natural split siblings. This is
+neither a 1,000-row request nor a single-project workload. Its 31.799-second
+summary terminal cannot predict a single project's edit latency or by itself
+prove unnecessary recalculation of unrelated projects. The exact bound driver
+and its input generator were rechecked; the separate
+`42661f6d-refresh-input-clarification.json` preserves this clarification without
+rewriting the original timing receipts. Acquisition, upload, HTTP and desktop
+rendering remain outside these service measurements.
+
+### Desktop entry verification
+
+The real Grid / HTTP / PostgreSQL / server SSE integration now covers both FLOW
+and COST_CODE. After the first recognized-code edit is acknowledged, an independent
+source record remains editable while its derived publication is pending, including
+after the first operation's job event. Both edits survive final calculation and
+regrouping; their physical leaf identities and field revisions match their receipts.
+The original source rows and verified old snapshot remain unchanged. A separate
+reader verifies the final content and event sequence; COST_CODE uses a separate
+desktop runtime assembling the same project-facts contract.
+
+In the focused run, Grid input returned in 1.2 ms (FLOW) / 1.4 ms (COST_CODE), and
+the next record was editable after 399 / 400 ms. This is a two-record fixture with
+in-process HTTP, local PostgreSQL, and explicitly delivered server events and jobs.
+It measures the real edit entry and continuation path, not WAN latency, production
+load, final aggregate readiness, or every editable field. The receipt is
+`client-code-entry-flow-and-cost-code-verified.xml` in the task evidence directory.
+
+The interrupted `d188500b` retained gate is not a pass. Its five lane-A failures
+were test-contract mismatches; the long Qt shard also reproduced a fixture that
+scheduled window deletion without delivering DeferredDelete. A regression failed
+on the old fixture, and explicit deletion-event delivery fixes that test lifecycle.
+The unchanged product's full cloud-view Qt shard then passed all 212 selected
+cases in 385 seconds. These focused results do not replace the final candidate
+gate or establish a production GUI memory defect.
 
 ### Actual 058/059 and old-process recovery rehearsal
 

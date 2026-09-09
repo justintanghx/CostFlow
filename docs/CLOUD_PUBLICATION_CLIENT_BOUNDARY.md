@@ -31,6 +31,12 @@ rollout are incomplete. Broader catalog
 separation and browser assembly below remain design proposals. Measured repairs
 are recorded in [CLOUD_PERFORMANCE_232.md](CLOUD_PERFORMANCE_232.md).
 
+The normal source-refresh benchmark resubmits all 30,000 source rows, with
+1,000 changes distributed across all 438 projects. Its latest two-summary
+terminal is 31.799 seconds. Describing it simply as a "1,000-row update" omits
+both the request size and dependency scope. It does not measure a single-project
+edit or the time until the desktop can accept the next input.
+
 ## Finding
 
 The measured 1.4–1.9 seconds is financial-rollup preparation in an initial light

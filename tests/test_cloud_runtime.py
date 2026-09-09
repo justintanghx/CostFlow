@@ -1296,6 +1296,7 @@ def test_contiguous_flow_manifest_503_does_not_advance_cursor_before_verified_re
         HttpCloudRuntime,
         HttpxCloudRuntimeAdapter,
         VerifiedSnapshotStore,
+        _scope_key,
         canonical_content_hash,
         canonical_flow_content_hash,
     )
@@ -1321,8 +1322,30 @@ def test_contiguous_flow_manifest_503_does_not_advance_cursor_before_verified_re
     changes = runtime.subscribe_scope_changes(_scope(), last_event_id=1)
     try:
         waiting = next(changes)
+        if code == "runtime_snapshot_pending":
+            # An observed pending event retains its identity for own-edit
+            # acknowledgment, but must not advance verified cache authority.
+            assert waiting.sequence == event.sequence
+            assert waiting.publication_pending_code == code
+            assert waiting.event_type == expected_event
+            assert waiting.payload == event.payload
+            assert waiting.content_hash == event.content_hash
+            assert runtime._known_hashes[_scope_key(_scope())] == m1.content_hash
+            assert runtime._memory_snapshots[_scope_key(_scope())].payload == before
+            assert adapter.snapshot_calls == 1
+            assert store.load_page(_scope(), cursor="", revision="r2", event_sequence=2,
+                                   logical_hash=after["paging"]["logical_hash"]) is None
+            disconnected = next(changes)
+            assert disconnected.event_type == "stream_disconnected"
+            assert disconnected.sequence == 1
+            assert disconnected.previous_content_hash == m1.content_hash
+            assert runtime._known_hashes[_scope_key(_scope())] == m1.content_hash
+            assert adapter.snapshot_calls == 1
+            waiting = next(changes)
         assert waiting.sequence == 1
         assert waiting.event_type == expected_event
+        assert runtime._known_hashes[_scope_key(_scope())] == m1.content_hash
+        assert adapter.snapshot_calls == 1
         recovered = next(changes)
         assert recovered.event_type == "snapshot_reloaded"
         assert recovered.sequence == 2

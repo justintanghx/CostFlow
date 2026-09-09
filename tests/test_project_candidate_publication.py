@@ -120,7 +120,8 @@ def test_candidate_publication_still_rejects_corrupt_or_foreign_facts(corruption
 
 
 @pytest.mark.parametrize("candidate_only", [False, True])
-def test_binding_reuses_unchanged_json_members_with_exact_hash_and_occ(monkeypatch, candidate_only):
+@pytest.mark.parametrize("include_size", [False, True])
+def test_binding_reuses_unchanged_json_members_with_exact_hash_and_occ(monkeypatch, candidate_only, include_size):
     import business_api.project_facts_publication as publication
 
     facts, candidates, projects = _published_candidate_input()
@@ -137,19 +138,23 @@ def test_binding_reuses_unchanged_json_members_with_exact_hash_and_occ(monkeypat
             shared_subtrees=candidates["shared_subtrees"])
     encode = publication.encode_project_facts
 
-    def checked_encode(payload, *, shared_subtrees=None):
+    def checked_encode(payload, *, shared_subtrees=None, include_size=False):
         for key in ("source_records", "leaves", "profile", "supplier_masters", "payment_facts", "contract_links", "authority"):
             value = payload[key]
             assert shared_subtrees[id(value)][0] is value, "binding must not scan immutable facts a second time"
         assert sum(len(part) for _, parts in shared_subtrees.values() for part in parts) <= 8 * 1024 * 1024
         assert max(len(part) for _, parts in shared_subtrees.values() for part in parts) <= 64 * 1024
-        encoded = encode(payload, shared_subtrees=shared_subtrees)
-        assert encoded == encode(payload), "span reuse must preserve exact final transfer bytes"
+        encoded = encode(payload, shared_subtrees=shared_subtrees, include_size=include_size)
+        assert encoded == encode(payload, include_size=include_size), "span reuse must preserve exact final transfer bytes"
         return encoded
 
     monkeypatch.setattr(publication, "encode_project_facts", checked_encode)
-    updated, digest, _, encoded, _ = bind_project_facts(prepared, revision=10,
-        directory=candidates["directory"], shared_subtrees=candidates["shared_subtrees"])
+    bound = bind_project_facts(prepared, revision=10,
+        directory=candidates["directory"], shared_subtrees=candidates["shared_subtrees"], include_size=include_size)
+    assert len(bound) == (6 if include_size else 5)
+    updated, digest, _, encoded, _ = bound[:5]
+    if include_size:
+        assert bound[5] == len(gzip.decompress(encoded))
     assert updated["revision"] == "10"
     assert updated["component_revisions"]["project_rollup"] == 10
     assert updated["authority"] == original["authority"]
@@ -212,10 +217,10 @@ def test_invalid_prepared_scalars_fail_before_cached_encoder(monkeypatch, invali
 
     original = publication.encode_project_facts
 
-    def checked_encoder(payload, *, shared_subtrees=None):
+    def checked_encoder(payload, *, shared_subtrees=None, include_size=False):
         # Noncanonical legacy bytes cannot lend unvalidated raw spans to SHA.
         assert id(payload["profile"]) not in shared_subtrees
-        return original(payload, shared_subtrees=shared_subtrees)
+        return original(payload, shared_subtrees=shared_subtrees, include_size=include_size)
 
     monkeypatch.setattr(publication, "encode_project_facts", checked_encoder)
     with pytest.raises((ValueError, UnicodeEncodeError)):

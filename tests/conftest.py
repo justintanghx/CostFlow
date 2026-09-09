@@ -352,6 +352,8 @@ def main_window(qapp, tmp_path, monkeypatch):
     ``QTimer.singleShot``) do not fire. We call ``ensure_costflow`` ourselves
     so the SQLite cache exists in ``tmp_path``.
     """
+    from PyQt6.QtCore import QCoreApplication, QEvent
+
     import CostFlow
     from costflow.services import cloud_diagnostics
 
@@ -387,6 +389,10 @@ def main_window(qapp, tmp_path, monkeypatch):
             db.close()
             window._costflow_db = None
         window.deleteLater()
+        # These tests pump processEvents without QApplication.exec(). That
+        # does not deliver DeferredDelete, so closed windows otherwise retain
+        # their widget trees across the entire serial test module.
+        QCoreApplication.sendPostedEvents(window, QEvent.Type.DeferredDelete)
         qapp.processEvents()
 
 
