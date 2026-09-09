@@ -86,7 +86,26 @@ Coverage now materializes the selected sibling-leaf aggregate once and joins
 fingerprint/vendor rows by their full unique identities, avoiding three sets of
 per-record probes. Missing-leaf identities still cannot borrow fingerprint or
 vendor proof. This follow-up changes only the shared coverage query; its final
-normal benchmark and retained gate must be reported separately from `f9dc4c35`.
+normal benchmark and retained gate are separate from `f9dc4c35`.
+
+The resulting `42ddd44c` normal incremental run acknowledged the initial import
+in 13.137 seconds and reached two summaries in 103.362 seconds; the subsequent
+1,000-row update acknowledged in 3.054 seconds and reached financial readiness
+in 55.660 seconds and summaries in 59.270 seconds. All 16 runtime module hashes,
+raw/manual/OCC/history checks and independent readers matched; no diagnostic SQL
+ran. The 35 focused coverage, ledger-readiness and publication cases passed.
+The initial-import 60-second target is not met in this slower run.
+
+The immutable image built from `42ddd44c` also passed real application startup
+and the retained 059 rehearsal database: an actual financial job and two demanded
+packets preserved all seven raw/master/manual table hashes, the accepted project
+profile write and financial values. Independent readers agreed across five views
+of both projects. This small-fixture image qualification is not a WAN benchmark.
+Its subsequent full gate exposed a release-document version mismatch in lane A
+(5,733 cases, one failure, one existing opt-in skip). That known-red gate was
+stopped during B; C did not run. The documentation correction requires a new
+candidate identity and final gate; neither this image nor the old gate is a
+completed release qualification.
 
 Status: implementation and verification in progress. The production image has
 not been changed by this investigation. Measurements below distinguish the

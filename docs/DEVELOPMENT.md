@@ -227,14 +227,14 @@ for the compatibility, consistency and deployment boundaries.
 
 The existing deployment CLI exposes the fixed candidate profile
 `--candidate-migration-profile financial-input-seals-059` together with
-`--release-version 2.3.2 --expected-previous-release-version 2.3.2`. It keeps the
+`--release-version 2.3.3 --expected-previous-release-version 2.3.2`. It keeps the
 normal signed-build/source/image/backup/maintenance checks. The candidate image's
 fixed 059 SQL member must match its canonical hash; the database must have the
 complete 013–058 ledger. Missing 059 is applied transactionally; an existing
 exact-hash 059 skips DDL but still requires exact column, constraint, index,
 permission and RLS verification. The previous version is checked against the
 actual current image's package and readiness, then recorded for recovery.
-The ordinary 2.3.2 deployment contract remains 045–058. This profile remains
+The ordinary 2.3.3 deployment contract remains 045–058. This profile remains
 under qualification and does not authorize production execution. Returning from
 deferred mode to the old image additionally requires stopping new admissions,
 finishing or cancelling materialization jobs, and a verified global eager
@@ -283,11 +283,11 @@ splits, contract attribution or financial projections locally.
   PostgreSQL for shared business data. SQLite may contain only allowlisted
   device-private state and is never a shared-business fallback.
 - Entry point: `python CostFlow.py` (thin launcher) or `python -m costflow`.
-The active 2.3.2 candidate release authority is the exact-H retained Gate, the
+The active 2.3.3 candidate release authority is the exact-H retained Gate, the
 certificate-store-only signed local Build manifest, and the independently
 authorized receipts validated by `scripts/release_226_tail.py`. The public
-v2.3.0 tag, versioned assets and captured feed/release evidence are immutable
-release history and cannot be overwritten or relabelled as 2.3.2 evidence. The
+v2.3.2 tag, versioned assets and captured feed/release evidence are immutable
+release history and cannot be overwritten or relabelled as 2.3.3 evidence. The
 live feed may advance only after the new versioned assets pass remote readback.
 The formal successor deployment validates the installed migration ledger and
 applies only missing migrations045–058 in one transaction with every database
@@ -295,7 +295,7 @@ client stopped. Readback covers057 tenant permissions and058 coverage references
 Before public ingress reopens, recovery can restore the protected database clone.
 After public writes resume, recovery must retain the current database: stop all
 writers, run the hash-bound coverage-array restore SQL in the rollback receipt,
-restore the verified2.3.0 image/configuration, rebuild its project views, and check
+restore the verified2.3.2 image/configuration, rebuild its project views, and check
 readiness before reopening ingress. Never replace subsequent edits with the old
 clone. Shared coverage/schema remain available for re-upgrade.
 The 2.2.2 and 2.2.3 plans and their receipts likewise remain historical, not a
@@ -2752,7 +2752,7 @@ Historical migration/sync coverage retained for regression only:
 
 `check.ps1` is the single retained product quality Gate. Development uses
 focused tests and touched-file checks; the complete Gate runs once after the
-2.2.8 candidate version, documentation, and release entry are frozen. It runs
+2.3.3 candidate version, documentation, and release entry are frozen. It runs
 compile/import validation, active pytest lanes, serial Qt/TLS coverage, a
 required disposable-PostgreSQL lane in release qualification, Ruff, generated
 documentation validation, JUnit, and a real exit code. Retired 2.2.2 formal
@@ -2771,14 +2771,14 @@ The GitHub finalizer preflights repository release immutability before any
 remote write. It creates or resumes an exact draft, uploads without clobber,
 checks the complete draft asset set, and only then publishes and verifies the
 immutable release. It never enables the repository setting implicitly.
-For 2.2.8 those later transactions are controlled by
+For 2.3.3 those later transactions are controlled by
 `scripts/release_226_tail.py`: it validates the exact-H signed build, deploy,
-smoke, pre-promotion 2.2.6 feed baseline, post-promotion 2.2.6-to-2.2.8 update
+smoke, pre-promotion 2.3.2 feed baseline, post-promotion 2.3.2-to-2.3.3 update
 canary, and finalization readbacks; defaults promotion to dry-run; requires the
 conditional `scripts/release_226_cos.py` adapter for real COS writes; and
 publishes only explicitly named assets with `releases.win.json` last. It never
 clears business data, recursively uploads a directory, or reuses the immutable
-v2.2.6 tag/versioned assets/captured feed evidence as current proof. Any
+v2.3.2 tag/versioned assets/captured feed evidence as current proof. Any
 non-Build 2.2.3+ invocation of `release.ps1` fails closed and points the operator
 to that independent tail; the frozen 2.2.2 phase implementation remains
 historical compatibility code.

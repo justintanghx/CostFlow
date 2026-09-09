@@ -1,5 +1,23 @@
 # CostFlow_X 版本演进
 
+## 2.3.3
+
+- Publish financial summaries before preparing project detail packets; prepare
+  a packet only when requested under the explicit `deferred_v1` policy.
+- Batch source writes and input-coverage reads, and avoid repeatedly scanning
+  large import-job payloads while proving project readiness.
+- Keep expensive preparation outside business write locks, retaining atomic
+  validation of input revisions and publication authority before commit.
+- Retain verified code/remark edit acknowledgments when an own SSE notification
+  starts the pending read before the HTTP response arrives, allowing continued
+  independent edits under the existing conflict checks.
+- Avoid unrelated Ramp candidate locks for code/remark edits. Preserve amount,
+  matching, ownership, raw-source, manual-edit and cross-client consistency rules.
+
+Measurements, remaining publication wait and timing variability are recorded in
+[CLOUD_PERFORMANCE_232.md](docs/CLOUD_PERFORMANCE_232.md). Calculation eligibility
+and a local financial calculation engine are not introduced by this release.
+
 ## 2.3.2
 
 - Share protected dropdown directories and terminal-job coverage within a
@@ -9,14 +27,6 @@
 - Calculate signed-contract commitments within their registered project and
   Cost Code scopes using linked process and off-process costs, while retaining
   unassigned and unrecognized costs.
-
-Development follow-up (not released): the subsequent cloud performance work is
-tracked separately in [CLOUD_PERFORMANCE_232.md](docs/CLOUD_PERFORMANCE_232.md).
-It adds an opt-in financial-first publisher with demand-driven project packets,
-separates expensive preparation from final guarded writes, and repairs serial
-recognized-code/remark acknowledgments and publication-pending SSE delivery.
-Qualification and production rollout remain pending; the shipping version and
-default publication mode are unchanged.
 
 ## 2.3.1
 
