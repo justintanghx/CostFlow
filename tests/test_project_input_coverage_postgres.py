@@ -1,5 +1,7 @@
 """Scoped facts reject stale inputs without waiting on unrelated projects."""
 
+import pytest
+
 from business_api.postgres_read_models import PostgresReadModelProvider
 from business_api.postgres_repository import PostgresBusinessRepository
 from business_api.project_analysis_outputs import _build_with_transaction_reader
@@ -9,6 +11,64 @@ from tests.test_project_analysis_outputs_postgres import _seed
 from tests.test_projection_project_concurrency_postgres import _queue_job
 
 postgres_dsn = _postgres_dsn
+
+
+@pytest.mark.parametrize("explicit", [False, True])
+def test_input_coverage_remains_bounded_before_import_statistics(postgres_dsn, explicit):
+    """Fresh imports must not repeatedly scan the full source or leaf set."""
+    import os
+
+    from psycopg import Connection, conninfo
+    from psycopg.rows import dict_row
+
+    admin_dsn = conninfo.make_conninfo(os.environ["COSTFLOW_TEST_POSTGRES_ADMIN_DSN"],
+                                     options=conninfo.conninfo_to_dict(postgres_dsn)["options"])
+    tables = ("source_transactions", "business_flow_projection_leaf_rows",
+              "business_source_fingerprint_rows", "business_vendor_resolution_rows")
+    prior_options = {}
+    try:
+        with Connection.connect(admin_dsn) as admin:
+            for table in tables:
+                options = admin.execute("select reloptions from pg_class where oid=%s::regclass", (table,)).fetchone()[0] or []
+                prior_options[table] = next((option.split("=", 1)[1] for option in options
+                                            if option.startswith("autovacuum_enabled=")), None)
+                assert prior_options[table] in {None, "true", "false"}
+                admin.execute(f"alter table {table} set (autovacuum_enabled=false)")
+            admin.execute("insert into source_transactions(source_key,record_key) "
+                          "select 'speed_lark','cold-'||n from generate_series(1,30000) n")
+            admin.execute("insert into business_flow_projection_leaf_rows"
+                          "(org_id,source_key,record_key,record_id,row_id,level,sort_order,is_leaf,"
+                          "recognized_project_id,output_revision) "
+                          "select 'local','speed_lark','cold-'||((n-1)%30000+1),(n-1)%30000+1,"
+                          "'cold-leaf-'||n,0,n,true,'project-1',1 from generate_series(1,40000) n")
+            admin.execute("insert into business_source_fingerprint_rows(source_key,record_key,row_fingerprint,output_revision) "
+                          "select 'speed_lark','cold-'||n,'stale',1 from generate_series(1,30000) n")
+            admin.execute("insert into business_vendor_resolution_rows(org_id,source_key,record_key,record_id,"
+                          "flow_output_revision,output_revision) "
+                          "select 'local','speed_lark','cold-'||n,n,1,1 from generate_series(1,30000) n")
+            estimates = admin.execute("select reltuples from pg_class where oid=any(%s::regclass[])",
+                                     (list(tables),)).fetchall()
+            assert len(estimates) == len(tables) and all(row[0] < 0 for row in estimates)
+        with Connection.connect(postgres_dsn, row_factory=dict_row) as connection:
+            with connection.cursor() as cur:
+                cur.execute("set local statement_timeout='5s'")
+
+                def fetchall(query, params):
+                    cur.execute(query, params)
+                    return cur.fetchall()
+
+                provider = PostgresReadModelProvider("", query_runner=fetchall, query_runner_trust_jsonb=True)
+                kwargs = {"source_records": tuple(("speed_lark", f"cold-{n}") for n in range(1, 30001))} if explicit else {}
+                coverage = provider.project_input_coverage(project_ids=("project-1",), **kwargs)
+                assert coverage["active_source_count"] == 30000
+                assert coverage["missing_counts"] == {"source.fingerprint": 30000, "vendor.current_rows": 30000}
+    finally:
+        with Connection.connect(admin_dsn) as admin:
+            for table, previous in prior_options.items():
+                if previous is None:
+                    admin.execute(f"alter table {table} reset (autovacuum_enabled)")
+                else:
+                    admin.execute(f"alter table {table} set (autovacuum_enabled={previous})")
 
 
 async def _coverage(cur, **kwargs):

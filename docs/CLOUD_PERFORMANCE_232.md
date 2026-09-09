@@ -4,18 +4,37 @@ Status: implementation and verification in progress. The production image has
 not been changed by this investigation. Measurements below distinguish the
 running production system from isolated local reproductions.
 
-Latest complete source-import checkpoint: `5a5689ca` reached financial readiness
-in **66.024 seconds** and two complete 108-project summaries in **68.088 seconds**.
-The earlier same-path result was 316.645 seconds. The minute-scale supplier query
-now takes 0.382 seconds in the normal import path. All 438 projects still
-calculate; calculation eligibility has not been added. Initial readiness still
-fails the 60-second criterion, and final-publication edit latency, the retained
+Latest complete source-import checkpoint: `2ba4febe` reached financial readiness
+in **278.754 seconds** and two complete 108-project summaries in **280.785 seconds**.
+This regressed from `5a5689ca`'s 66.024 seconds because another cold query took
+226.346 seconds. Source import acknowledgement improved to 6.628 seconds and
+split processing to 9.056 seconds, but these improvements do not qualify the
+complete path. All 438 projects still calculate; calculation eligibility has
+not been added. Initial readiness, final-publication edit latency, the retained
 product gate and production rollout remain unresolved.
 
 That 66.024-second financial terminal already uses deferred publication and
 has zero project packets. Only the subsequently requested project is packaged.
 Demand-based preparation is therefore already included in this measurement;
 its benefit must not be counted again as an unimplemented future saving.
+
+The new slow query is `project_input_coverage`. A controlled cold-table
+regression reproduced a five-second timeout, and the estimated plan showed a
+one-record estimate leading to repeated evaluation of the entire grouped-leaf
+aggregate inside a nested loop. The repair uses record-correlated leaf
+aggregation and unique source/fingerprint/vendor identity lookups. Existing
+indexes cover the full identities; no migration or planner configuration is
+needed. With 30,000 sources, 40,000 leaves and 30,000 rows in each recognition
+table, all four tables lacking statistics, project and explicit-record queries
+took 2.553 and 2.771 seconds. Seventeen real PostgreSQL coverage and ledger
+readiness tests passed. This is focused evidence; the repaired complete import
+path still requires a normal run without diagnostic SQL or statistics controls.
+
+The `2ba4febe` update of 1,000 sources reached financial readiness in 32.534
+seconds and both summaries in 34.625 seconds. Initial and updated financial
+hashes, manual inputs, raw fields, revisions, history and independent readers
+matched the earlier checkpoints. Correctness passing does not excuse the
+initial-import performance regression.
 
 ## User path and acceptance
 

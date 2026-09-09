@@ -201,31 +201,44 @@ class PostgresReadModelProvider:
             "d_door_numbers fg_door_numbers desc_project_addr sw_project_addr split_row_type split_basis remark "
             "source_sheet source_row source_record_id raw_json"
         ).split()
+        # Fresh imports can be estimated as one scoped record. Keep each lookup
+        # tied to that record: an inlined whole-scope aggregate may otherwise be
+        # rerun for every source. LIMIT 1 preserves the unique identity contracts.
         rows = self._fetchall(
             f"""/* project_input_coverage */
             with scoped as materialized (
               {scope_sql}
-            ), grouped_leaves as (
-              select leaf.source_key,leaf.record_key,max(leaf.output_revision) as revision,
-                     bool_and(leaf.source_batch_id is not distinct from source.source_batch_id) as current_batch
-              from scoped join business_flow_projection_leaf_rows leaf
-                on leaf.source_key=scoped.source_key and leaf.record_key=scoped.record_key
-              left join source_transactions source on source.org_id=leaf.org_id
-                and source.source_key=leaf.source_key and source.record_key=leaf.record_key
-              where leaf.org_id=%s and leaf.is_leaf
-              group by leaf.source_key,leaf.record_key
             )
-            select to_jsonb(source) as source_row, leaves.current_batch,leaves.revision as leaf_revision,
+            select source.source_row, leaves.current_batch,leaves.revision as leaf_revision,
                    fingerprint.row_fingerprint,
                    resolution.source_batch_id as vendor_batch, resolution.flow_output_revision as vendor_leaf_revision,
                    resolution.effective_match_key, resolution.recognition_schema_version
-            from scoped left join grouped_leaves leaves using(source_key,record_key)
-            left join source_transactions source on source.org_id=%s
-              and source.source_key=scoped.source_key and source.record_key=scoped.record_key
-            left join business_source_fingerprint_rows fingerprint on fingerprint.org_id=%s
-              and fingerprint.source_key=leaves.source_key and fingerprint.record_key=leaves.record_key
-            left join business_vendor_resolution_rows resolution on resolution.org_id=%s
-              and resolution.source_key=leaves.source_key and resolution.record_key=leaves.record_key""",
+            from scoped
+            left join lateral (
+              select to_jsonb(source) as source_row,source.source_batch_id
+              from source_transactions source where source.org_id=%s
+                and source.source_key=scoped.source_key and source.record_key=scoped.record_key
+              limit 1
+            ) source on true
+            left join lateral (
+              select leaf.source_key,leaf.record_key,max(leaf.output_revision) as revision,
+                     bool_and(leaf.source_batch_id is not distinct from source.source_batch_id) as current_batch
+              from business_flow_projection_leaf_rows leaf where leaf.org_id=%s and leaf.is_leaf
+                and leaf.source_key=scoped.source_key and leaf.record_key=scoped.record_key
+              group by leaf.source_key,leaf.record_key
+            ) leaves on true
+            left join lateral (
+              select fingerprint.row_fingerprint from business_source_fingerprint_rows fingerprint
+              where fingerprint.org_id=%s and fingerprint.source_key=leaves.source_key
+                and fingerprint.record_key=leaves.record_key limit 1
+            ) fingerprint on true
+            left join lateral (
+              select resolution.source_batch_id,resolution.flow_output_revision,
+                     resolution.effective_match_key,resolution.recognition_schema_version
+              from business_vendor_resolution_rows resolution where resolution.org_id=%s
+                and resolution.source_key=leaves.source_key and resolution.record_key=leaves.record_key
+              limit 1
+            ) resolution on true""",
             (*scope_params, self._org_id, self._org_id, self._org_id, self._org_id),
         )
         missing: dict[str, int] = {}
