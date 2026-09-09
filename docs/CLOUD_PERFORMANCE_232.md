@@ -60,20 +60,46 @@ amounts by this repair.
 The earlier approximately 32-second refresh submitted **all 30,000 rows** in
 snapshot mode, of which the first 1,000 changed. Those changes touched all
 438 projects. It was not a 1,000-row incremental request or a one-project
-benchmark. A separately bound incremental comparison is prepared and must be
-reported only after its normal lifecycle and correctness checks actually run.
+benchmark.
+
+Two complete normal runs on `f9dc4c35` now distinguish those request modes.
+The actual 1,000-row incremental request acknowledged in 3.523 seconds and
+reached two consistent 108-project summaries in 60.620 seconds. Its initial
+30,000-row import reached the same terminal in 54.530 seconds. A subsequent
+full-snapshot run, with 1,000 changed rows, acknowledged in 9.948 seconds and
+reached summaries in 64.262 seconds; its initial import took 111.011 seconds.
+All 16 runtime module hashes matched their launch bindings. Both runs retained
+raw fields, manual edits, OCC/history and independent-reader convergence, with
+matching financial/summary hashes and no diagnostic SQL or observed exceptions.
+These are isolated service measurements, excluding upload, HTTP, WAN and Qt.
+
+The same initial fixture slowing from 55 to 111 seconds prevents treating the
+earlier timing as a stable guarantee. CPU and SQL stages both slowed, including
+unchanged supplier processing; a machine/runtime contribution is plausible but
+has not been proven. The incremental request still touches all 438 projects,
+so fewer submitted rows mainly reduce admission work, not downstream scope.
+
+Under these slower conditions, both existing cold-coverage regressions again
+timed out at their unchanged five-second SQL deadline on `f9dc4c35`. A bounded
+set-based experiment passed both cases and all four coverage correctness cases.
+Coverage now materializes the selected sibling-leaf aggregate once and joins
+fingerprint/vendor rows by their full unique identities, avoiding three sets of
+per-record probes. Missing-leaf identities still cannot borrow fingerprint or
+vendor proof. This follow-up changes only the shared coverage query; its final
+normal benchmark and retained gate must be reported separately from `f9dc4c35`.
 
 Status: implementation and verification in progress. The production image has
 not been changed by this investigation. Measurements below distinguish the
 running production system from isolated local reproductions.
 
-Latest complete source-import checkpoint: `42661f6d` reached financial readiness
+Earlier source-import checkpoint: `42661f6d` reached financial readiness
 in **52.966 seconds** and two complete 108-project summaries in **55.171 seconds**.
 Its source import acknowledgement was 6.721 seconds. The preceding `2ba4febe`
 run regressed to 278.754 seconds because another cold query took 226.346 seconds;
 the repaired query took 2.898 seconds in this normal run. All 438 projects still
 calculate; calculation eligibility has not been added. Financial readiness now
-meets the 60-second criterion on this fixture. The complete audited run, including
+met the 60-second criterion in that run; the later variability above remains
+unresolved. The complete audited run, including
 subsequent requested detail and independent-reader validation, took 60.770 seconds.
 The observed 3.695-second edit acknowledgement during final publication remains
 a performance debt. Qualification and rollout are separate from these service

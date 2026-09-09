@@ -206,12 +206,21 @@ class PostgresReadModelProvider:
         ).split()
         # Pass the actual scope cardinality to PostgreSQL, even before ANALYZE.
         # A one-record estimate can prefer repeatedly scanning the source-key
-        # import index over its full unique identity. Bulk source joins may now
-        # scan/hash once; leaf aggregation remains tied to each exact record.
+        # import index over its full unique identity. Aggregate all selected
+        # records once, retaining every sibling leaf of each exact identity.
         rows = self._fetchall(
             """/* project_input_coverage */
             with scoped as materialized (
               select * from unnest(%s::text[],%s::text[]) as selected(source_key,record_key)
+            ), leaves as materialized (
+              select leaf.source_key,leaf.record_key,max(leaf.output_revision) as revision,
+                     bool_and(leaf.source_batch_id is not distinct from source.source_batch_id) as current_batch
+              from scoped join business_flow_projection_leaf_rows leaf
+                on leaf.org_id=%s and leaf.is_leaf
+                and leaf.source_key=scoped.source_key and leaf.record_key=scoped.record_key
+              left join source_transactions source on source.org_id=leaf.org_id
+                and source.source_key=leaf.source_key and source.record_key=leaf.record_key
+              group by leaf.source_key,leaf.record_key
             )
             select to_jsonb(source) as source_row, leaves.current_batch,leaves.revision as leaf_revision,
                    fingerprint.row_fingerprint,
@@ -220,25 +229,11 @@ class PostgresReadModelProvider:
             from scoped
             left join source_transactions source on source.org_id=%s
               and source.source_key=scoped.source_key and source.record_key=scoped.record_key
-            left join lateral (
-              select leaf.source_key,leaf.record_key,max(leaf.output_revision) as revision,
-                     bool_and(leaf.source_batch_id is not distinct from source.source_batch_id) as current_batch
-              from business_flow_projection_leaf_rows leaf where leaf.org_id=%s and leaf.is_leaf
-                and leaf.source_key=scoped.source_key and leaf.record_key=scoped.record_key
-              group by leaf.source_key,leaf.record_key
-            ) leaves on true
-            left join lateral (
-              select fingerprint.row_fingerprint from business_source_fingerprint_rows fingerprint
-              where fingerprint.org_id=%s and fingerprint.source_key=leaves.source_key
-                and fingerprint.record_key=leaves.record_key limit 1
-            ) fingerprint on true
-            left join lateral (
-              select resolution.source_batch_id,resolution.flow_output_revision,
-                     resolution.effective_match_key,resolution.recognition_schema_version
-              from business_vendor_resolution_rows resolution where resolution.org_id=%s
-                and resolution.source_key=leaves.source_key and resolution.record_key=leaves.record_key
-              limit 1
-            ) resolution on true""",
+            left join leaves on leaves.source_key=scoped.source_key and leaves.record_key=scoped.record_key
+            left join business_source_fingerprint_rows fingerprint on fingerprint.org_id=%s
+              and fingerprint.source_key=leaves.source_key and fingerprint.record_key=leaves.record_key
+            left join business_vendor_resolution_rows resolution on resolution.org_id=%s
+              and resolution.source_key=leaves.source_key and resolution.record_key=leaves.record_key""",
             (*selected_params, self._org_id, self._org_id, self._org_id, self._org_id),
         )
         missing: dict[str, int] = {}
