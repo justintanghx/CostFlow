@@ -2131,10 +2131,13 @@ def _manual_projection_rows(
     manual_rows: list[dict[str, Any]] | tuple[PackedManualProjectionRow, ...],
     output_revision: int,
 ) -> list[FlowLeafProjectionRow]:
-    unpacked_rows = [row for packed in manual_rows if not _int((row := _unpack_manual_projection_row(packed)).get("is_deleted"))]
+    retained_rows = [_unpack_manual_projection_row(packed) for packed in manual_rows]
+    unpacked_rows = [row for row in retained_rows if not _int(row.get("is_deleted"))]
+    # Deleting the last child leaves an empty group, not a resurrected expense.
+    # Tombstones retain the parent relationship needed to preserve that meaning.
     parent_ids = {
         _text(row.get("parent_row_id"))
-        for row in unpacked_rows
+        for row in retained_rows
         if _text(row.get("parent_row_id"))
     }
     return [
@@ -2266,7 +2269,7 @@ def _merge_manual_projection_rows(
     # Preserve its identity/amount while preventing it from contributing again.
     parent_ids = {row.parent_row_id for row in merged.values() if row.parent_row_id}
     return sorted(
-        (replace(row, is_leaf=row.row_id not in parent_ids) for row in merged.values()),
+        (replace(row, is_leaf=row.is_leaf and row.row_id not in parent_ids) for row in merged.values()),
         key=lambda row: (row.sort_order, row.row_id),
     )
 

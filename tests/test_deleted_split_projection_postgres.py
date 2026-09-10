@@ -16,6 +16,45 @@ from tests.test_master_edit_history_postgres import _commit
 postgres_dsn = _postgres_dsn
 
 
+@pytest.mark.parametrize("tree_mode", ["automatic", "partial", "full"])
+def test_deleting_all_children_keeps_parent_noncontributing_and_restore_is_leaf_scoped(postgres_dsn, tree_mode):
+    async def scenario(repository, user, source, parent, leaves, mutate):
+        del user, source
+        try:
+            if tree_mode == "partial":
+                async with repository._pool.connection() as conn:
+                    await conn.execute(
+                        "insert into split_rows(row_id,record_id,record_key,parent_row_id,level,sort_order,"
+                        "project_name,cost_code,split_amount,revision) "
+                        "select row_id,record_id,record_key,parent_row_id,level,sort_order,"
+                        "project_name,cost_code,split_amount,1 from business_flow_projection_leaf_rows where row_id=%s",
+                        (parent["row_id"],),
+                    )
+
+            async def verify(expected, revision):
+                async with repository._pool.connection() as conn:
+                    async with conn.cursor() as cur:
+                        await rebuild_flow_leaf_projection(cur, source_key="payment_lark", output_revision=revision)
+                        await cur.execute("select row_id,is_leaf,split_amount from business_flow_projection_leaf_rows")
+                        result = await cur.fetchall()
+                        assert {row["row_id"] for row in result if row["is_leaf"]} == {row["row_id"] for row in expected}
+                        assert sum(row["split_amount"] for row in result if row["is_leaf"]) == sum(row["split_amount"] for row in expected)
+                        await cur.execute("select is_deleted from split_rows where row_id=%s", (parent["row_id"],))
+                        assert (await cur.fetchone())["is_deleted"] == 0
+
+            await mutate(leaves[0], "delete")
+            await verify([leaves[1]], 2)
+            await mutate(leaves[1], "delete")
+            await verify([], 3)
+            await verify([], 4)
+            await mutate(leaves[0], "restore")
+            await verify([leaves[0]], 5)
+        finally:
+            await repository._pool.close()
+
+    _run_async(_deleted_tree(postgres_dsn, "payment_lark", first_delete="" if tree_mode == "full" else tree_mode, scenario=scenario))
+
+
 @pytest.mark.parametrize("source_filter", ["speed_lark", "payment_lark", "ramp"])
 def test_partial_persisted_parent_does_not_count_again_after_automatic_children_return(postgres_dsn, source_filter):
     async def scenario(repository, user, source, parent, leaves, mutate):
