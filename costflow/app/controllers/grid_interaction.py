@@ -1031,25 +1031,23 @@ class GridInteractionMixin:
         cp = getattr(self, "_v2_combo_panel", None)
         if cp is not None:
             try:
-                conds = [c for c in cp.conditions() if not c.is_empty()]
+                conditions = getattr(cp, "applied_conditions", cp.conditions)()
+                conds = [c for c in conditions if not c.is_empty()]
                 if conds:
-                    logic = cp.logic() if hasattr(cp, "logic") else "all"
+                    logic = getattr(cp, "applied_logic", cp.logic)() if hasattr(cp, "logic") else "all"
                     lines.append(
                         f"组合筛选：{len(conds)} 条条件（{'任一' if logic == 'any' else '全部'}满足）"
                     )
             except Exception:
                 pass
         try:
-            source_box = getattr(self, "cmb_source_filter", None)
-            status_box = getattr(self, "cmb_status_filter", None)
-            if source_box is not None:
-                flow_types = list(source_box.checked_data())
-                if flow_types:
-                    lines.append(f"数据源类型：{', '.join(flow_types)}")
-            if status_box is not None:
-                statuses = list(status_box.checked_data())
-                if statuses:
-                    lines.append(f"流程状态：{', '.join(statuses)}")
+            source_payload = self._v2_collect_source_filter_payload()
+            flow_types = source_payload.get("flow_types", [])
+            if flow_types:
+                lines.append(f"数据源类型：{', '.join(flow_types)}")
+            statuses = source_payload.get("statuses", [])
+            if statuses:
+                lines.append(f"流程状态：{', '.join(statuses)}")
         except Exception:
             pass
         header_filters = getattr(self, "_v2_grid_header_filters", {}) or {}

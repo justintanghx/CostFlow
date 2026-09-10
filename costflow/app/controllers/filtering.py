@@ -138,9 +138,9 @@ class FilteringMixin:
         combo_logic = "all"
         if self._v2_combo_panel is not None:
             try:
-                combo_conditions = self._v2_combo_panel.conditions()
+                combo_conditions = getattr(self._v2_combo_panel, "applied_conditions", self._v2_combo_panel.conditions)()
                 if hasattr(self._v2_combo_panel, "logic"):
-                    combo_logic = self._v2_combo_panel.logic()
+                    combo_logic = getattr(self._v2_combo_panel, "applied_logic", self._v2_combo_panel.logic)()
             except Exception as e:
                 print(f"ComboFilterPanel.conditions error: {e}")
                 combo_conditions = []
@@ -232,57 +232,8 @@ class FilteringMixin:
             # must neither clear the grid nor start a second worker.
             return False
 
-        project_state = (
-            self._v2_project_filter.state()
-            if getattr(self, "_v2_project_filter", None) is not None
-            else None
-        )
-        from costflow.services.runtime_presentation import (
-            presentation_filter_values,
-            view_presentation_contract,
-        )
-
-        presentation_contract = view_presentation_contract(view_key)
-        project_filter_supported = bool(
-            presentation_contract is not None
-            and presentation_contract.project_name_fields
-        )
-        flow_filter_supported = bool(
-            presentation_contract is not None
-            and presentation_contract.flow_source_field
-            and presentation_contract.flow_status_field
-        )
-        project_matcher = None
-        if (
-            project_filter_supported
-            and project_state is not None
-            and not project_state.is_empty()
-        ):
-            project_matcher = self._v2_make_project_matcher(project_state)
-
-        selected_sources = (
-            set(self.selected_sources())
-            if flow_filter_supported
-            and callable(getattr(self, "selected_sources", None))
-            else set()
-        )
-        selected_statuses = (
-            set(self.selected_statuses())
-            if flow_filter_supported
-            and callable(getattr(self, "selected_statuses", None))
-            else set()
-        )
-
-        conditions = []
-        logic = "all"
-        panel = getattr(self, "_v2_combo_panel", None)
-        if panel is not None:
-            try:
-                conditions = [condition for condition in panel.conditions() if not condition.is_empty()]
-                if hasattr(panel, "logic"):
-                    logic = panel.logic()
-            except Exception as exc:
-                print(f"cloud local filter conditions warning: {exc}")
+        state = self._v2_cloud_panel_filter_state(view_key)
+        project_matcher, selected_sources, selected_statuses, conditions, logic = state
 
         header_presentation = bool(
             getattr(self, "_v2_grid_header_filters", {}) or {}
@@ -365,6 +316,76 @@ class FilteringMixin:
             self._v2_update_filter_status_label()
             return True
 
+        # Header-only filtering/sorting owns its hierarchy semantics. Do not
+        # remove budget/contract-only subject groups before that stage.
+        matching_row_ids = None
+        if project_matcher is not None or conditions or selected_sources or selected_statuses:
+            matching_row_ids = self._v2_cloud_panel_matching_row_ids(base_rows, view_key, state)
+
+        apply_rows(row_ids=matching_row_ids)
+        self._v2_update_filter_status_label()
+        return True
+
+    def _v2_cloud_panel_filter_state(self, view_key):
+        """Read the project, source, status and combination conditions together."""
+        project_state = (
+            self._v2_project_filter.state()
+            if getattr(self, "_v2_project_filter", None) is not None
+            else None
+        )
+        from costflow.services.runtime_presentation import (
+            view_presentation_contract,
+        )
+
+        presentation_contract = view_presentation_contract(view_key)
+        project_filter_supported = bool(
+            presentation_contract is not None
+            and presentation_contract.project_name_fields
+        )
+        flow_filter_supported = bool(
+            presentation_contract is not None
+            and presentation_contract.flow_source_field
+            and presentation_contract.flow_status_field
+        )
+        project_matcher = None
+        if (
+            project_filter_supported
+            and project_state is not None
+            and not project_state.is_empty()
+        ):
+            project_matcher = self._v2_make_project_matcher(project_state)
+
+        selected_sources = (
+            set(self.selected_sources())
+            if flow_filter_supported
+            and callable(getattr(self, "selected_sources", None))
+            else set()
+        )
+        selected_statuses = (
+            set(self.selected_statuses())
+            if flow_filter_supported
+            and callable(getattr(self, "selected_statuses", None))
+            else set()
+        )
+
+        conditions = []
+        logic = "all"
+        panel = getattr(self, "_v2_combo_panel", None)
+        if panel is not None:
+            try:
+                conditions = [condition for condition in getattr(panel, "applied_conditions", panel.conditions)() if not condition.is_empty()]
+                if hasattr(panel, "logic"):
+                    logic = getattr(panel, "applied_logic", panel.logic)()
+            except Exception as exc:
+                print(f"cloud local filter conditions warning: {exc}")
+
+        return project_matcher, selected_sources, selected_statuses, conditions, logic
+
+    def _v2_cloud_panel_matching_row_ids(self, base_rows, view_key, state):
+        """Use the same panel intersection for rendering and header candidates."""
+        from costflow.services.runtime_presentation import presentation_filter_values
+
+        project_matcher, selected_sources, selected_statuses, conditions, logic = state
         matching_row_ids: set[str] = set()
         if selected_sources or selected_statuses:
             from costflow.schema import display_flow_type_of, status_text_of
@@ -399,9 +420,7 @@ class FilteringMixin:
                 continue
             matching_row_ids.add(str(getattr(row, "row_id", "") or ""))
 
-        apply_rows(row_ids=matching_row_ids)
-        self._v2_update_filter_status_label()
-        return True
+        return matching_row_ids
 
     def _v2_flow_server_query_filters(self):
         """Compile active FLOW filters onto the complete server projection.
@@ -579,11 +598,11 @@ class FilteringMixin:
             if panel is not None:
                 conditions = [
                     condition
-                    for condition in panel.conditions()
+                    for condition in getattr(panel, "applied_conditions", panel.conditions)()
                     if not condition.is_empty()
                 ]
                 if hasattr(panel, "logic"):
-                    logic = panel.logic()
+                    logic = getattr(panel, "applied_logic", panel.logic)()
             if len(conditions) > 1 and logic == "any":
                 unsupported()
             for condition in conditions:
@@ -1235,7 +1254,7 @@ class FilteringMixin:
         if cp is None:
             return {}
         try:
-            conds = cp.conditions()
+            conds = getattr(cp, "applied_conditions", cp.conditions)()
             serialized = []
             for c in conds:
                 d_from = getattr(c, "date_from", None)
@@ -1252,13 +1271,20 @@ class FilteringMixin:
                 )
             return {
                 "conditions": serialized,
-                "logic": cp.logic() if hasattr(cp, "logic") else "all",
+                "logic": getattr(cp, "applied_logic", cp.logic)() if hasattr(cp, "logic") else "all",
             }
         except Exception:
             return {}
 
     def _v2_collect_source_filter_payload(self) -> dict:
         try:
+            if getattr(self, "_v2_source_filter_pending", False):
+                from copy import deepcopy
+
+                return deepcopy(self._v2_applied_source_filter_payload)
+            capture = getattr(self, "_v2_capture_source_filter_selection", None)
+            if callable(capture):
+                capture()
             source_box = getattr(self, "cmb_source_filter", None)
             status_box = getattr(self, "cmb_status_filter", None)
             return {
@@ -1355,6 +1381,8 @@ class FilteringMixin:
             self.resetting_filters = True
             _apply(getattr(self, "cmb_source_filter", None), payload.get("flow_types"))
             _apply(getattr(self, "cmb_status_filter", None), payload.get("statuses"))
+            self._v2_source_filter_pending = False
+            self._v2_capture_source_filter_selection()
         except Exception as e:
             print(f"_v2_restore_source_filter warning: {e}")
         finally:
@@ -1481,10 +1509,16 @@ class FilteringMixin:
         # Bug①：列筛选要递进 (Excel/WPS)。候选值/颜色取自"已通过其它列筛选"的行，
         # 否则用户会勾到当前视图里不存在的值，两个筛选一 AND 就全空了。
         candidate_rows = self._v2_owner_base_rows(owner, target_grid)
+        if owner is self and self._v2_cloud_authority_active():
+            view_key = self._v2_view_mode.value
+            state = self._v2_cloud_panel_filter_state(view_key)
+            if state[0] is not None or any(state[1:4]):
+                matching = self._v2_cloud_panel_matching_row_ids(candidate_rows, view_key, state)
+                candidate_rows = [row for row in candidate_rows if str(row.row_id) in matching]
+        existing_filters = self._v2_owner_header_filters(owner)
         try:
             from costflow.services.grid_filter_sort import cascading_rows
 
-            existing_filters = self._v2_owner_header_filters(owner)
             column_keys = {c.key for c in target_grid.grid_model().columns()}
             candidate_rows = cascading_rows(
                 candidate_rows, existing_filters, col_key, column_keys=column_keys
@@ -1512,6 +1546,7 @@ class FilteringMixin:
             column_title(col.key, col.label),
             values,
             current_sort=current_sort,
+            current_spec=existing_filters.get(col_key),
             candidate_colors=colors,
             parent=self,
         )
@@ -1567,6 +1602,7 @@ class FilteringMixin:
                 logic_pref = str(payload.get("logic", "all"))
                 if hasattr(cp, "btn_logic"):
                     cp.btn_logic.setChecked(logic_pref == LOGIC_ANY)
+                cp.apply()
             finally:
                 cp.blockSignals(False)
         except Exception as e:
@@ -1715,7 +1751,7 @@ class FilteringMixin:
         cp = getattr(self, "_v2_combo_panel", None)
         if cp is not None:
             try:
-                cond_count = len([c for c in cp.conditions() if not c.is_empty()])
+                cond_count = len([c for c in getattr(cp, "applied_conditions", cp.conditions)() if not c.is_empty()])
                 if cond_count:
                     parts.append(_ui_t("status.filter.part_combos").format(count=cond_count))
             except Exception:
@@ -1978,7 +2014,7 @@ class FilteringMixin:
         cp = getattr(self, "_v2_combo_panel", None)
         if cp is not None:
             try:
-                cond_count = len([c for c in cp.conditions() if not c.is_empty()])
+                cond_count = len([c for c in getattr(cp, "applied_conditions", cp.conditions)() if not c.is_empty()])
                 if cond_count:
                     parts.append(t("status.filter.part_combos").format(count=cond_count))
             except Exception:

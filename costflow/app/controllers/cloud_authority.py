@@ -4225,7 +4225,8 @@ class CloudAuthorityMixin:
         panel = getattr(self, "_v2_combo_panel", None)
         if panel is not None:
             try:
-                if any(not condition.is_empty() for condition in panel.conditions()):
+                conditions = getattr(panel, "applied_conditions", panel.conditions)()
+                if any(not condition.is_empty() for condition in conditions):
                     return True
             except Exception as exc:
                 return fail_closed(exc, source="combo")
@@ -4449,98 +4450,9 @@ class CloudAuthorityMixin:
             self._v2_update_header_markers()
             self._v2_update_filter_status_label()
             return
-        source_complete = self._v2_snapshot_is_locally_complete(snapshot)
-        if mode == ViewMode.FLOW:
-            source_complete = source_complete and self._v2_flow_base_is_complete()
-        source_rows = (
-            list(self.__dict__.get("_v2_cloud_flow_base_rows") or ())
-            if mode == ViewMode.FLOW
-            else list(self.__dict__.get("_v2_base_grid_rows") or ())
-        )
-        rows, footer_scope = self._v2_cloud_filtered_rows_and_footer_scope(
-            source_rows,
-            mode,
-        )
-        local_filter_active = bool(
-            getattr(self, "_v2_grid_header_filters", {}) or {}
-        )
-        try:
-            display, footer = self._v2_cloud_financial_binding(
-                snapshot,
-                mode,
-                rows,
-                complete_local_result=(
-                    mode == ViewMode.FLOW
-                    and (source_complete or local_filter_active)
-                ),
-                footer_scope=footer_scope,
-            )
-        except CloudFinancialDisplayError as exc:
-            self._v2_publish_local_presentation_error(
-                _ui_error_message(
-                    "status.cloud.financial_invalid",
-                    exc,
-                    context="cloud_authority.financial_display.reapply",
-                ),
-            )
-            return
-        if (
-            mode == ViewMode.FLOW
-            and not source_complete
-            and local_filter_active
-            and footer is not None
-        ):
-            columns = visible_columns(
-                mode,
-                getattr(self, "_v2_hidden_keys", set()),
-            )
-            if columns:
-                footer.cells[columns[0].key] = t("status.loaded_rows_subtotal")
-        display_rows = rows
-        display_flat_layout = not any(
-            int(getattr(row, "cost_code_level", 0) or 0) for row in rows
-        )
-        if mode == ViewMode.FLOW:
-            self._v2_set_cloud_flow_presentation_source(
-                rows,
-                complete=source_complete,
-                flat_layout=display_flat_layout,
-            )
-            display_rows, display_flat_layout = self._v2_cloud_local_display_rows(
-                rows,
-                mode,
-                display_flat_layout,
-                complete=source_complete,
-            )
-        captured = _capture_cloud_grid_repaint_state(grid)
-        self._v2_bind_download_scope(grid, snapshot, complete=source_complete)
-        grid.apply_authoritative_rows(
-            rows=display_rows,
-            mode=mode,
-            hidden_keys=getattr(self, "_v2_hidden_keys", set()),
-            flat_layout=display_flat_layout,
-            footer=footer,
-            frozen_count=int(
-                (getattr(self, "_v2_frozen_count_by_mode", {}) or {}).get(
-                    mode.value,
-                    0,
-                )
-                or 0
-            ),
-            collapsed_groups=self._v2_collapsed_groups_for_mode(mode),
-        )
-        grid.grid_model()._costflow_filter_scope = footer_scope
-        _restore_cloud_grid_repaint_state(grid, captured)
-        self._v2_clear_local_presentation_error(snapshot, mode, rows)
-        self._v2_cloud_financial_display = display
-        self._v2_publish_cloud_financial_surfaces(display)
+        if not self._v2_apply_cloud_filters_locally():
+            self._v2_apply_current_cloud_rows_locally()
         self._v2_update_header_markers()
-        self._v2_update_filter_status_label()
-        if mode == ViewMode.FLOW and not source_complete and (
-            local_filter_active
-            or bool(getattr(self, "_v2_grid_header_sorts", {}) or {})
-        ):
-            self._v2_request_flow_query(search="")
 
     def _v2_ensure_cloud_change_listener(self, scope, snapshot) -> None:
         if self.__dict__.pop("_v2_skip_cloud_change_listener_once", False):
@@ -5653,19 +5565,32 @@ class CloudAuthorityMixin:
         )
         if repairable:
             self._v2_cloud_project_repair_token = self._v2_project_repair_binding(scope)
+        elif _is_cloud_transport_failure(error):
+            # A first load has no verified surface to retain, but a temporary
+            # transport failure must not strand it after connectivity returns.
+            self._v2_cloud_snapshot_worker = None
+            self._v2_schedule_cloud_read_recovery(scope, state.begin(scope), False)
 
-    def _v2_schedule_cloud_read_recovery(self, scope, generation: int) -> None:
-        """Revalidate a cached page after an outage, without requiring a click."""
+    def _v2_schedule_cloud_read_recovery(self, scope, generation: int, cached_surface: bool = True) -> None:
+        """Recover the current read; an initial uncached load gets three retries."""
         from PyQt6.QtCore import QTimer
 
         prior = self.__dict__.get("_v2_cloud_read_recovery_timer")
         if prior is not None:
             prior.stop()
             prior.deleteLater()
+        self._v2_cloud_read_recovery_timer = None
         state = self.__dict__.get("_v2_cloud_authority_state")
         runtime = self._v2_cloud_runtime_instance()
         mode = ViewMode(str(scope.view_key))
+        binding = (_cloud_scope_identity(scope), runtime, state)
+        previous_binding = self.__dict__.get("_v2_cloud_read_recovery_binding")
+        if previous_binding is not None and previous_binding != binding:
+            self._v2_cloud_read_recovery_attempts = 0
+        self._v2_cloud_read_recovery_binding = binding
         attempt = min(int(self.__dict__.get("_v2_cloud_read_recovery_attempts") or 0), 5)
+        if not cached_surface and attempt >= 3:
+            return
         self._v2_cloud_read_recovery_attempts = attempt + 1
         timer = QTimer(self)
         timer.setSingleShot(True)
@@ -5677,12 +5602,13 @@ class CloudAuthorityMixin:
                 or self.__dict__.get("_v2_cloud_authority_state") is not state
                 or state is None or not state.is_current(scope, generation)
                 or self.__dict__.get("_v2_cloud_loading_scope") is not None
-                or not self.__dict__.get("_v2_cloud_showing_last_known")
+                or (cached_surface and not self.__dict__.get("_v2_cloud_showing_last_known"))
+                or (not cached_surface and self.__dict__.get("_v2_cloud_snapshot") is not None)
                 or mode != getattr(self, "_v2_view_mode", None)
                 or _cloud_scope_identity(self._v2_cloud_scope_for_mode(mode)) != _cloud_scope_identity(scope)
             ):
                 return
-            self._v2_request_authoritative_view(mode, preserve_verified_surface=True)
+            self._v2_request_authoritative_view(mode, preserve_verified_surface=cached_surface)
 
         timer.timeout.connect(resume)
         self._v2_cloud_read_recovery_timer = timer

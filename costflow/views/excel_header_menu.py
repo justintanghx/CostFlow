@@ -105,6 +105,7 @@ class ExcelHeaderMenu(QDialog):
         candidate_values: Sequence[str],
         *,
         current_sort: str = SORT_NONE,
+        current_spec: HeaderFilterSpec | None = None,
         candidate_colors: Sequence[str] = (),
         parent=None,
     ):
@@ -114,8 +115,35 @@ class ExcelHeaderMenu(QDialog):
         self.setMinimumWidth(360)
         self._column_key = column_key
         self._column_label = column_label
+        self._initial_spec = current_spec
+        self._explicit_checklist_action = False
         self.color_list = None  # set when ≥2 distinct colours exist
         self._build_ui(candidate_values, current_sort, candidate_colors)
+        if current_spec is not None and not current_spec.cleared:
+            self._restore_spec(current_spec)
+
+    def _restore_spec(self, spec: HeaderFilterSpec) -> None:
+        for i in range(self.list_widget.count()):
+            item = self.list_widget.item(i)
+            selected = spec.selected_values is None or item.data(Qt.ItemDataRole.UserRole) in spec.selected_values
+            item.setCheckState(Qt.CheckState.Checked if selected else Qt.CheckState.Unchecked)
+        for box, mode in ((self.text_mode, spec.text_mode), (self.text_mode2, spec.text_mode2)):
+            index = box.findData(mode)
+            if index >= 0:
+                box.setCurrentIndex(index)
+        self.text_input.setText(spec.text_query)
+        self.text_input2.setText(spec.text_query2)
+        (self.rb_join_or if spec.text_join == TEXT_JOIN_OR else self.rb_join_and).setChecked(True)
+        if spec.num_min is not None:
+            self.num_min.setValue(spec.num_min)
+        if spec.num_max is not None:
+            self.num_max.setValue(spec.num_max)
+        if self.color_list is not None:
+            colors = {_norm_color(color) for color in spec.selected_colors or ()}
+            for i in range(self.color_list.count()):
+                item = self.color_list.item(i)
+                selected = _norm_color(item.data(Qt.ItemDataRole.UserRole)) in colors
+                item.setCheckState(Qt.CheckState.Checked if selected else Qt.CheckState.Unchecked)
 
     def position_at(self, anchor) -> None:
         screen = QApplication.screenAt(anchor) or self.screen() or QApplication.primaryScreen()
@@ -188,7 +216,7 @@ class ExcelHeaderMenu(QDialog):
         cv.addLayout(actions)
         # ④ 列筛选：点行或点 checkbox 都切换勾选(单次)，勾选是唯一口径（Excel/WPS 式）。
         # show_only_btn=True: 鼠标悬停时右侧出现「仅选此项」悬浮按钮（WPS 式，不需右键）。
-        self.list_widget = CheckListWidget(check_tab, show_only_btn=True)
+        self.list_widget = CheckListWidget(check_tab, show_only_btn=True, only_callback=self._select_only_value)
         cv.addWidget(self.list_widget, 1)
         for v in sorted(set(candidate_values)):
             it = QListWidgetItem(
@@ -249,12 +277,13 @@ class ExcelHeaderMenu(QDialog):
         # Tab 4: 按颜色筛选 (Excel 式) — 仅当该列出现 ≥2 种背景色时才有意义。
         norm_colors = []
         seen_c = set()
-        for c in candidate_colors:
+        selected_colors = getattr(self._initial_spec, "selected_colors", None)
+        for c in (*candidate_colors, *(selected_colors or ())):
             nc = _norm_color(c)
             if nc not in seen_c:
                 seen_c.add(nc)
                 norm_colors.append(nc)
-        if len(norm_colors) >= 2:
+        if len(norm_colors) >= 2 or selected_colors is not None:
             color_tab = QWidget(tabs)
             cf = QVBoxLayout(color_tab)
             # 颜色筛选 UX（③ 修复）: 默认全不勾选，勾选哪种颜色就只显示该颜色的行。
@@ -293,6 +322,7 @@ class ExcelHeaderMenu(QDialog):
             it.setHidden(bool(q_low) and q_low not in it.text().lower())
 
     def _set_all(self, checked: bool) -> None:
+        self._explicit_checklist_action = True
         state = Qt.CheckState.Checked if checked else Qt.CheckState.Unchecked
         for i in range(self.list_widget.count()):
             it = self.list_widget.item(i)
@@ -300,6 +330,7 @@ class ExcelHeaderMenu(QDialog):
                 it.setCheckState(state)
 
     def _invert(self) -> None:
+        self._explicit_checklist_action = True
         for i in range(self.list_widget.count()):
             it = self.list_widget.item(i)
             if it.isHidden():
@@ -309,6 +340,12 @@ class ExcelHeaderMenu(QDialog):
                 if it.checkState() == Qt.CheckState.Checked
                 else Qt.CheckState.Checked
             )
+
+    def _select_only_value(self, selected_item) -> None:
+        self._explicit_checklist_action = True
+        for i in range(self.list_widget.count()):
+            item = self.list_widget.item(i)
+            item.setCheckState(Qt.CheckState.Checked if item is selected_item else Qt.CheckState.Unchecked)
 
     def _on_clear(self) -> None:
         self._cleared = True
@@ -322,14 +359,21 @@ class ExcelHeaderMenu(QDialog):
             spec.sort = SORT_ASC
         elif self.rb_sort_desc.isChecked():
             spec.sort = SORT_DESC
-        # Selected checklist values (only when not all are checked).
+        # Confirming an unchanged cascaded checklist must keep its original
+        # explicit scope, including choices temporarily hidden by other columns.
         total = self.list_widget.count()
         checked: list[str] = []
+        candidates: set[str] = set()
         for i in range(total):
             it = self.list_widget.item(i)
-            if it.checkState() == Qt.CheckState.Checked:
+            candidates.add(str(it.data(Qt.ItemDataRole.UserRole)))
+            if not it.isHidden() and it.checkState() == Qt.CheckState.Checked:
                 checked.append(str(it.data(Qt.ItemDataRole.UserRole)))
-        if 0 < len(checked) < total:
+        initial = getattr(self._initial_spec, "selected_values", None)
+        if (initial is not None and not self._explicit_checklist_action and not self.search_box.text().strip()
+                and set(checked) == initial.intersection(candidates)):
+            spec.selected_values = set(initial)
+        elif self._explicit_checklist_action or initial is not None or len(checked) < total or total == 0:
             spec.selected_values = set(checked)
         # Text condition (条件1)
         if self.text_input.text():

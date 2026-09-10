@@ -406,6 +406,7 @@ def attach_excel_column_filter(view: QTableView, source_model) -> ExcelColumnFil
             _current_base_label(col),
             values,
             current_sort=current_sort,
+            current_spec=prev,
             candidate_colors=colors,
             parent=view,
         )

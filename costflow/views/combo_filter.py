@@ -327,6 +327,8 @@ class ComboFilterPanel(QWidget):
         self._date_key = date_field_key
         self._default_keys: Set[str] = {"flow_detail", "payee", "project_name", "sw_cost_code"}
         self._logic = LOGIC_ALL
+        self._applied_conditions: list[ComboCondition] = []
+        self._applied_logic = LOGIC_ALL
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(4, 4, 4, 4)
@@ -353,7 +355,7 @@ class ComboFilterPanel(QWidget):
         self.btn_apply = QPushButton(_ui_t("filter.apply"))
         self.btn_apply.setStyleSheet(CONFIRM_FILTER_BTN_STYLE)
         self.btn_apply.setToolTip(_ui_t("combo_filter.apply.tooltip"))
-        self.btn_apply.clicked.connect(self.filterChanged.emit)
+        self.btn_apply.clicked.connect(self.apply)
         bar.addWidget(self.btn_apply)
         outer.addLayout(bar)
 
@@ -410,7 +412,7 @@ class ComboFilterPanel(QWidget):
             self.remove_row(r)
         # Keep at least one row.
         self.add_row()
-        self.filterChanged.emit()
+        self.apply()
 
     def conditions(self) -> List[ComboCondition]:
         conditions: List[ComboCondition] = []
@@ -422,6 +424,19 @@ class ComboFilterPanel(QWidget):
 
     def logic(self) -> str:
         return self._logic
+
+    def applied_conditions(self) -> list[ComboCondition]:
+        from copy import deepcopy
+
+        return deepcopy(self._applied_conditions)
+
+    def applied_logic(self) -> str:
+        return self._applied_logic
+
+    def apply(self) -> None:
+        self._applied_conditions = self.conditions()
+        self._applied_logic = self.logic()
+        self.filterChanged.emit()
 
     def _on_logic_toggled(self, checked: bool) -> None:
         self._logic = LOGIC_ANY if checked else LOGIC_ALL
@@ -454,4 +469,4 @@ class ComboFilterPanel(QWidget):
         # Ensure at least one row remains visible.
         if not self._rows:
             self.add_row()
-        self.filterChanged.emit()
+        self.apply()

@@ -449,6 +449,7 @@ class ScopedWorkbenchDialog(QDialog):
             col.label,
             values,
             current_sort=current_sort,
+            current_spec=self._header_filters().get(col_key),
             parent=self,
         )
         dlg.position_at(global_pos)

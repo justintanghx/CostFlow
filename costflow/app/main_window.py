@@ -1745,6 +1745,7 @@ class MainWindow(
         self.btn_apply_source_filter.setToolTip(_ui_t("ui.chrome.click_this_button_after_checking_unchecking_data_sources_to_apply_the_filter"))
         self.lbl_source_filter_pending = QLabel("")
         self._v2_source_filter_pending = False
+        self._v2_capture_source_filter_selection()
         self.lbl_source_filter_pending.setStyleSheet("color:#d93025;font-weight:bold;")
         self.lbl_source_flow_type = QLabel(_ui_t("filter.source.flow_type"))
         source_layout.addWidget(self.lbl_source_flow_type, 0, 0)
@@ -4441,10 +4442,24 @@ class MainWindow(
         return
 
     def selected_sources(self):
+        if getattr(self, "_v2_source_filter_pending", False):
+            return set(self._v2_applied_source_values[0])
         return self._checked_or_unrestricted(self.cmb_source_filter)
 
     def selected_statuses(self):
+        if getattr(self, "_v2_source_filter_pending", False):
+            return set(self._v2_applied_source_values[1])
         return self._checked_or_unrestricted(self.cmb_status_filter)
+
+    def _v2_capture_source_filter_selection(self):
+        self._v2_applied_source_values = (
+            self._checked_or_unrestricted(self.cmb_source_filter),
+            self._checked_or_unrestricted(self.cmb_status_filter),
+        )
+        self._v2_applied_source_filter_payload = {
+            "flow_types": list(self.cmb_source_filter.checked_data()),
+            "statuses": list(self.cmb_status_filter.checked_data()),
+        }
 
     @staticmethod
     def _checked_or_unrestricted(box):
@@ -4512,6 +4527,7 @@ class MainWindow(
     def _on_source_filter_confirmed(self):
         """点击数据源/状态的『确认筛选』后真正应用筛选。"""
         self._v2_source_filter_pending = False
+        self._v2_capture_source_filter_selection()
         lbl = getattr(self, "lbl_source_filter_pending", None)
         if lbl is not None:
             lbl.setText("")
