@@ -1102,6 +1102,7 @@ def _flow_mutations(
                 "project_id": project_id,
                 "project_ids": project_ids,
                 "field_key": "amount",
+                "affected_row_ids": list(values.get("record_row_ids") or ()),
             },
         )
     mutations["attributed_contract"] = _descriptor(

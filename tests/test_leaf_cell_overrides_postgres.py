@@ -19,6 +19,37 @@ def test_leaf_false_and_empty_override_do_not_change_siblings(postgres_dsn):
     _run_async(_scenario(postgres_dsn))
 
 
+def test_flow_amount_requires_exact_reviewed_leaf_set_and_preserves_raw_source(postgres_dsn):
+    async def scenario():
+        repository = PostgresBusinessRepository(postgres_dsn)
+        user = UserContext(user_id="amount-editor", role="super_admin", project_ids=["project-1"])
+        try:
+            await _seed(repository)
+            payload = {"record_id": 901, "source_key": "ramp", "record_key": "published-1",
+                       "project_ids": ["project-1"], "field_key": "amount", "new_value": "123.45"}
+            for extra in ({}, {"operation_scope": "flow", "affected_row_ids": ["published-1-0"]}):
+                with pytest.raises(MutationRejected) as rejected:
+                    await _commit(repository, user, "flow_amount_override", "901", revision=0,
+                                  payload={**payload, **extra})
+                assert rejected.value.code == "flow_scope_confirmation_required"
+            async with repository._pool.connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute("select amount from source_transactions where record_key='published-1'")
+                    original = (await cur.fetchone())["amount"]
+            await _commit(repository, user, "flow_amount_override", "901", revision=0,
+                payload={**payload, "operation_scope": "flow",
+                         "affected_row_ids": ["published-1-0", "published-1-1"]})
+            async with repository._pool.connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute("select amount from source_transactions where record_key='published-1'")
+                    assert (await cur.fetchone())["amount"] == original
+                    await cur.execute("select value from cell_state where record_id=901 and \"column\"='amount'")
+                    assert (await cur.fetchone())["value"] == "123.45"
+        finally:
+            await repository._pool.close()
+    _run_async(scenario())
+
+
 async def _scenario(dsn):
     repository = PostgresBusinessRepository(dsn)
     user = UserContext(user_id="leaf-editor", role="super_admin", project_ids=["project-1"])

@@ -2079,6 +2079,12 @@ class PostgresReadModelProvider:
                            and nullif(btrim(sibling.recognized_project_id),'') is not null
                          order by sibling.recognized_project_id
                        ) as record_project_ids,
+                       array(
+                         select sibling.row_id from business_flow_projection_leaf_rows sibling
+                         where sibling.org_id=leaf.org_id and sibling.source_key=leaf.source_key
+                           and sibling.record_key=leaf.record_key and sibling.is_leaf=true
+                         order by sibling.row_id
+                       ) as record_row_ids,
                        leaf.sort_order, leaf.is_leaf,
                        leaf.project_name as split_project_name,
                        leaf.cost_code as split_cost_code,
@@ -4362,6 +4368,7 @@ def _flow_detail(row: Mapping[str, Any]) -> dict[str, Any]:
         "source_key": _text(row.get("source_key")),
         "record_key": _text(row.get("record_key")),
         "record_id": _int(row.get("record_id")),
+        "record_row_ids": [_text(value) for value in (_json_value(row.get("record_row_ids")) or ()) if _text(value)],
         "project_ids": [
             _text(value)
             for value in (_json_value(row.get("record_project_ids")) or ())

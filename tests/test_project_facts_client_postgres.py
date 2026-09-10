@@ -212,6 +212,12 @@ def test_real_project_facts_http_runtime_cache_and_qt_views(postgres_dsn, tmp_pa
             provider._flow_content_inventory = capture_inventory
             complete_flow = provider.flow_projection(project_ids=("project-1",), limit=200)
             assert not complete_flow["has_more"]
+            scoped_row = next(row for row in complete_flow["details"] if row["row_id"] == "published-1-0")
+            assert scoped_row["record_row_ids"] == ["published-1-0", "published-1-1"]
+            from business_api.runtime_snapshots import normalize_runtime_snapshot
+            normalized_flow = normalize_runtime_snapshot("flow", complete_flow)
+            normalized_row = next(row for row in normalized_flow["rows"] if row["row_key"] == "published-1-0")
+            assert normalized_row["field_mutations"]["flow_amount"]["payload"]["affected_row_ids"] == scoped_row["record_row_ids"]
             for row_id, _, serialized in inventories:
                 row = next(item for item in complete_flow["details"] if item["row_id"] == row_id)
                 native_values = _decode_flow_inventory_values(serialized)

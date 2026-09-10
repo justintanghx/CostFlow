@@ -1506,6 +1506,18 @@ EXTENDED_STRINGS: dict[str, dict[str, str]] = {
         "zh": "项目视图已就绪",
         "en": "Project views are ready",
     },
+    "flow_amount.scope.title": {
+        "zh": "整流程金额修改",
+        "en": "Change whole-flow amount",
+    },
+    "flow_amount.scope.unavailable": {
+        "zh": "流程影响范围尚未验证或已变化，请刷新后重试。",
+        "en": "The affected flow scope is unverified or has changed. Refresh and retry.",
+    },
+    "flow_amount.scope.confirm": {
+        "zh": "此操作将流程金额设为 {value}，影响 {count} 个叶行。涉及项目：{projects}。可展开详情核对全部叶行身份，是否继续？",
+        "en": "Set the flow amount to {value} across {count} leaves in projects: {projects}. Expand details to review every leaf identity. Continue?",
+    },
     "status.cloud.project_preparation.failed": {
         "zh": "其他项目视图尚未准备完成；打开时将重试。当前视图仍可使用。",
         "en": "Other project views will retry when opened. The current view remains available.",

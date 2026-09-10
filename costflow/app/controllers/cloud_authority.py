@@ -7015,6 +7015,38 @@ class CloudAuthorityMixin:
         operation_id = uuid.uuid4().hex
         payload = dict(base_payload)
         payload["new_value"] = new_value
+        if entity_type == "flow_amount_override":
+            affected = payload.get("affected_row_ids")
+            if not isinstance(affected, list) or not affected or len(set(affected)) != len(affected):
+                if commands_out is not None:
+                    return False
+                self._v2_publish_local_presentation_error(t("flow_amount.scope.unavailable"))
+                return True
+            if len(affected) > 1:
+                if commands_out is not None:
+                    return False  # A pasted cell cannot silently become a whole-flow operation.
+                from PyQt6.QtWidgets import QMessageBox
+
+                question = QMessageBox(self)
+                question.setWindowTitle(t("flow_amount.scope.title"))
+                question.setText(t("flow_amount.scope.confirm").format(
+                    count=len(affected), projects="、".join(payload.get("project_ids") or ()), value=new_value))
+                question.setDetailedText("\n".join(affected))
+                question.setStandardButtons(QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
+                question.setDefaultButton(QMessageBox.StandardButton.No)
+                if question.exec() != QMessageBox.StandardButton.Yes:
+                    if refresh_dialog is not None:
+                        refresh_dialog.reload_rows()
+                    else:
+                        self._v2_patch_cloud_grid_field(row_id, col_key,
+                            self._v2_cloud_raw_cell_value(row_id, col_key, old_value))
+                    return True
+                current = (refresh_dialog.authority_context(mode).get("snapshot") if refresh_dialog is not None
+                           else self.__dict__.get("_v2_cloud_snapshot"))
+                if current is not snapshot:
+                    self._v2_publish_local_presentation_error(t("flow_amount.scope.unavailable"))
+                    return True
+            payload["operation_scope"] = "flow"
         if entity_type == "split_row" and descriptor_field_key == "attributed_contract":
             grid = getattr(self, "_v2_dyn_grid", None)
             model = grid.grid_model() if grid is not None else None

@@ -1628,7 +1628,7 @@ async def apply_flow_amount_override_mutation(
         raise MutationRejected(400, "invalid_amount", str(exc)) from exc
 
     await cur.execute(
-        """select distinct leaf.source_key,leaf.record_key,
+        """select distinct leaf.row_id,leaf.source_key,leaf.record_key,
         leaf.recognized_project_id as project_id
         from business_flow_projection_leaf_rows leaf
         join source_transactions source
@@ -1689,6 +1689,9 @@ async def apply_flow_amount_override_mutation(
         )
     for project_id in project_ids:
         await _require_project(cur, project_id, user)
+    from .leaf_cell_overrides import require_explicit_flow_scope
+
+    require_explicit_flow_scope(body.payload, identities)
     raw = {
         "record_id": record_id,
         "column": "amount",

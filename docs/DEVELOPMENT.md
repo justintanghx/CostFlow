@@ -881,6 +881,14 @@ values per leaf rather than sharing the first leaf's values across the record;
 the current reader also accepts stored v1 facts. Immutable source fields still
 must agree across siblings.
 
+The administrator-only FLOW amount override remains a whole-source operation.
+Its descriptor includes all affected leaf identities. When more than one leaf
+is affected, the desktop shows the project scope and expandable complete leaf
+list before submission; cancellation restores the displayed value. Bulk paste
+cannot silently confirm this wider operation. PostgreSQL checks the exact leaf
+set again, as well as the existing project permissions and revision. The source
+amount is preserved; a separate override stores the edited total.
+
 Contract choices in Flow and project Cost Code views identify valid allocation
 lines across the current project, independent of the selected leaf's cost code.
 They show contract total, line allocation and the difference against allocations

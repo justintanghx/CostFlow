@@ -6333,6 +6333,7 @@ def _flow_amount_edit_metadata() -> dict:
                     "source_key": "speed_lark",
                     "record_key": "record-1",
                     "field_key": "amount",
+                    "affected_row_ids": ["split-row-1"],
                 },
             },
             "split_amount": {
@@ -6530,6 +6531,39 @@ def test_split_amount_ack_patches_server_value_without_reloading_snapshot(
             ]
             == "cell-r7"
         )
+
+
+@pytest.mark.parametrize("response", ["yes", "no", "stale"])
+def test_whole_flow_amount_dialog_binds_complete_scope_and_cancel_restores_value(
+    loaded_window, qapp, monkeypatch, response,
+):
+    window = loaded_window
+    scope = _Scope("acct", "org", "project", "flow")
+    runtime = _Runtime({"flow": _editable_flow_envelope(scope)})
+    _prepare_flow_amount_edit(window, qapp, monkeypatch, runtime, scope)
+    descriptor = window._v2_cloud_row_metadata["split-row-1"]["field_mutations"]["flow_amount"]
+    descriptor["payload"].update(affected_row_ids=["split-row-1", "other-project-leaf"], project_ids=["project", "other"])
+    commands, dialogs = [], []
+    monkeypatch.setattr(window, "_v2_dispatch_authoritative_mutation", lambda command: commands.append(command))
+
+    def answer(box):
+        dialogs.append((box.text(), box.detailedText()))
+        if response == "stale":
+            window._v2_cloud_snapshot = replace(window._v2_cloud_snapshot, revision="new-version")
+        return QMessageBox.StandardButton.No if response == "no" else QMessageBox.StandardButton.Yes
+
+    monkeypatch.setattr(QMessageBox, "exec", answer)
+    _optimistic_amount_edit(window, "flow_amount", "125")
+    assert len(dialogs) == 1
+    assert "other" in dialogs[0][0]
+    assert dialogs[0][1] == "split-row-1\nother-project-leaf"
+    assert len(commands) == (1 if response == "yes" else 0)
+    if commands:
+        assert commands[0].payload["operation_scope"] == "flow"
+        assert commands[0].payload["affected_row_ids"] == ["split-row-1", "other-project-leaf"]
+    elif response == "no":
+        row = window._v2_dyn_grid.grid_model().rows()[0]
+        assert row.cells["flow_amount"] == row.semantic_edit_values["flow_amount"] == "100.00"
 
 
 def test_admin_flow_amount_ack_patches_server_value_without_reloading_snapshot(
