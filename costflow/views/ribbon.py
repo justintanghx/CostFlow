@@ -183,7 +183,9 @@ class ExcelRibbon(QWidget):
         # Qt 成员会抛 RuntimeError("wrapped C/C++ object ... has been deleted")，导致
         # 后续事件循环崩溃。捕获它并停止过滤(返回 False=不拦截，等价默认行为)。
         try:
-            if self._collapsed or self._autocollapse_suppressed:
+            # Python cyclic GC may clear the wrapper before the parent-owned
+            # C++ filter is removed. A partially retired ribbon is inactive.
+            if self.__dict__.get("_collapsed", True) or self.__dict__.get("_autocollapse_suppressed", True):
                 return False
             # Qt popups are separate windows; ownership, not screen position,
             # keeps dropdowns and command dialogs inside the active band.

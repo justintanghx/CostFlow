@@ -7834,11 +7834,11 @@ _Excel 365 style ribbon container used by the main workbench.._
 | method | `ExcelRibbon.show_page` | 156 |  |
 | method | `ExcelRibbon.expand` | 170 |  |
 | method | `ExcelRibbon.eventFilter` | 180 |  |
-| method | `ExcelRibbon.set_autocollapse_suppressed` | 212 | 开关"点 ribbon 外部自动收起"。项目筛选浮层打开期间应抑制。 |
-| method | `ExcelRibbon._on_tab_changed `(private)`` | 216 |  |
-| method | `ExcelRibbon._on_tab_clicked `(private)`` | 222 |  |
-| method | `ExcelRibbon._recompute_body_height `(private)`` | 228 |  |
-| method | `ExcelRibbon._animate_body `(private)`` | 233 |  |
+| method | `ExcelRibbon.set_autocollapse_suppressed` | 214 | 开关"点 ribbon 外部自动收起"。项目筛选浮层打开期间应抑制。 |
+| method | `ExcelRibbon._on_tab_changed `(private)`` | 218 |  |
+| method | `ExcelRibbon._on_tab_clicked `(private)`` | 224 |  |
+| method | `ExcelRibbon._recompute_body_height `(private)`` | 230 |  |
+| method | `ExcelRibbon._animate_body `(private)`` | 235 |  |
 
 ### `costflow/views/scoped_workbench_dialog.py`
 
