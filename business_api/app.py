@@ -769,10 +769,13 @@ async def _runtime_materialized_snapshot(
     project_ids: tuple[str, ...] = (),
     presentation_contract_version: str = PRESENTATION_CONTRACT_VERSION,
     include_preferences: bool = True,
+    complete_flow: bool = False,
 ) -> tuple[dict[str, Any], str, str, str]:
     """Reuse one exact-hash snapshot while its durable event cursor is unchanged."""
 
     clean_view = canonical_view_key(view_key)
+    if complete_flow and (clean_view != "flow" or cursor):
+        raise ValueError("complete FLOW transfer requires the first FLOW scope")
     preference_reader = getattr(provider, "user_column_preferences", None)
     project_preferences = {}
     if clean_view == "project_facts" and callable(preference_reader):
@@ -858,6 +861,7 @@ async def _runtime_materialized_snapshot(
         int(event_sequence),
         presentation_contract_version,
         generation,
+        complete_flow,
     )
     async def materialize():
         payload = await _runtime_complete_snapshot_payload(
@@ -872,6 +876,7 @@ async def _runtime_materialized_snapshot(
             preferences={},
             event_sequence=event_sequence,
             presentation_contract_version=presentation_contract_version,
+            complete_flow=complete_flow,
         )
         def finalize():
             compact = _compact_runtime_payload(clean_view, payload)
@@ -888,6 +893,12 @@ async def _runtime_materialized_snapshot(
         )
         generated_at = str(payload.get("generated_at") if isinstance(payload, dict) else "")
         materialized = (payload, content_hash, revision, generated_at)
+        if complete_flow:
+            from .runtime_snapshot_transfer import PAYLOAD_GZIP_KEY, encode_published_payload
+
+            metadata = RuntimeSnapshotCache._manifest(materialized)[0]
+            encoded = await run_in_threadpool(lambda: encode_published_payload(payload))
+            return {**metadata, PAYLOAD_GZIP_KEY: encoded}, content_hash, revision, generated_at
         return materialized
 
     cache_reader = cache.get_or_load if include_preferences else cache.get_manifest_or_load
@@ -1570,6 +1581,7 @@ def create_app(
         scope_key: str = ORG_SCOPE_KEY,
         cursor: str = "",
         limit: int = Query(default=1000, ge=1, le=1000),
+        complete_flow: bool = False,
         source_keys: list[str] = Query(default_factory=list),
         project_ids: list[str] = Query(default_factory=list),
         user: UserContext = Depends(_require_user),
@@ -1613,6 +1625,7 @@ def create_app(
                 project_ids=tuple(project_ids),
                 presentation_contract_version=presentation_contract_version,
                 include_preferences=False,
+                complete_flow=complete_flow,
             )
         except (ReadModelUnavailable, InvalidReadModelCursor) as exc:
             raise HTTPException(
@@ -1684,6 +1697,7 @@ def create_app(
         scope_key: str = ORG_SCOPE_KEY,
         cursor: str = "",
         limit: int = Query(default=1000, ge=1, le=1000),
+        complete_flow: bool = False,
         source_keys: list[str] = Query(default_factory=list),
         project_ids: list[str] = Query(default_factory=list),
         user: UserContext = Depends(_require_user),
@@ -1720,6 +1734,7 @@ def create_app(
                 source_keys=tuple(source_keys),
                 project_ids=tuple(project_ids),
                 presentation_contract_version=presentation_contract_version,
+                complete_flow=complete_flow,
             )
         except (ReadModelUnavailable, InvalidReadModelCursor) as exc:
             raise HTTPException(

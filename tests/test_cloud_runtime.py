@@ -1083,6 +1083,7 @@ def test_manifest_sends_each_requested_project_as_a_repeated_query_parameter():
         ("project_ids", "p1"),
         ("project_ids", "p2"),
         ("limit", "200"),
+        ("complete_flow", "true"),
     ]
 
 
@@ -2039,6 +2040,7 @@ def test_manifest_selects_exact_requested_projection_and_scope_params():
         "scope_key": "p1",
         "view_key": "flow",
         "limit": "200",
+        "complete_flow": "true",
     }
 
 
@@ -2125,8 +2127,8 @@ def test_http_runtime_fetches_matching_flow_manifest_and_page(tmp_path):
         ("GET", "snapshots"),
     ]
     assert [call[2]["params"] for call in client.calls] == [
-        {"scope_key": "p1", "view_key": "flow", "limit": "200"},
-        {"scope_key": "p1", "view_key": "flow", "limit": "200"},
+        {"scope_key": "p1", "view_key": "flow", "limit": "200", "complete_flow": "true"},
+        {"scope_key": "p1", "view_key": "flow", "limit": "200", "complete_flow": "true"},
     ]
 
 

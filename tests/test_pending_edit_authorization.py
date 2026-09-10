@@ -72,6 +72,32 @@ def test_selection_away_and_back_cancels_waiting_edit(monkeypatch, qapp):
     assert calls == []
 
 
+@pytest.mark.parametrize("allowed", [True, False])
+def test_mapping_action_rechecks_original_permission_not_business_edit(monkeypatch, allowed):
+    from PyQt6.QtWidgets import QMessageBox
+
+    from costflow.services.permission_contract import ACTION_EDIT_BUSINESS, ACTION_EDIT_MAPPING
+
+    monkeypatch.setattr(QTimer, "singleShot", lambda delay, callback: callback())
+    monkeypatch.setattr(QMessageBox, "warning", lambda *args: None)
+    window = Window()
+    actions, calls = [], []
+
+    def decide(action, *, scope=None):
+        actions.append((action, scope))
+        return SimpleNamespace(allowed=window._v2_permission_snapshot_state == "ready"
+                               and (action == ACTION_EDIT_BUSINESS or allowed))
+
+    window._v2_permission_decision = decide
+    assert not window._v2_guard_edit("Mapping", action=ACTION_EDIT_MAPPING, scope={"project_id": "p1"},
+                                     on_allowed=lambda: calls.append("write"))
+    window._v2_permission_snapshot_state = "ready"
+    window._v2_resume_pending_edit_authorization()
+    window._v2_resume_pending_edit_authorization()
+    assert actions == [(ACTION_EDIT_MAPPING, {"project_id": "p1"})] * 2
+    assert calls == (["write"] if allowed else [])
+
+
 def test_permission_loaded_repaint_preserves_valid_user_intent(monkeypatch, qapp):
     from costflow.views.grid import Grid
     from costflow.views.grid_columns import GridRow, ViewMode

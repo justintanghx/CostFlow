@@ -1171,18 +1171,8 @@ class EditingMixin:
         project_id = str(row_id or "").removeprefix("project-info-")
         if not project_id or self._costflow_db is None:
             return
-        try:
-            from costflow.services.permission_contract import ACTION_EDIT_BUSINESS
-
-            decision = self._v2_permission_decision(
-                ACTION_EDIT_BUSINESS,
-                scope={"project_id": project_id},
-            )
-            if not decision.allowed:
-                QMessageBox.warning(self, _ui_t("ui.chrome.project_info"), _ui_permission_detail(decision.reason, context='editing._v2_save_project_info_field'))
-                return
-        except Exception as e:
-            QMessageBox.warning(self, _ui_t("ui.chrome.project_info"), _ui_error_message('ui.edit.permission.check_failed', e, context='editing._v2_save_project_info_field'))
+        if not self._v2_guard_edit(_ui_t("ui.chrome.project_info"), scope={"project_id": project_id},
+                                  on_allowed=lambda: self._v2_save_project_info_field(row_id, col_key, value)):
             return
         from costflow.services.business_api_read_models import business_api_read_models_enabled
 
@@ -1632,6 +1622,13 @@ class EditingMixin:
         if not project_uid or self._costflow_db is None:
             self._v2_refresh_grid()
             return
+        if self._v2_business_api_mode():
+            from costflow.services.permission_contract import ACTION_EDIT_MAPPING
+
+            if not self._v2_guard_edit(_ui_t("ui.chrome.project_info"), scope={"project_id": project_uid},
+                    action=ACTION_EDIT_MAPPING,
+                    on_allowed=lambda: self._v2_save_project_master_field(row_id, col_key, old, new)):
+                return
         try:
             from costflow.services.business_api_master_mutations import (
                 BusinessApiPermissionReadAdapter,
@@ -1718,6 +1715,12 @@ class EditingMixin:
             self._v2_refresh_grid()
             return
         row_cells = getattr(row, "cells", {}) or {}
+        if self._v2_business_api_mode():
+            from costflow.services.permission_contract import ACTION_EDIT_MAPPING
+
+            if not self._v2_guard_edit(_ui_t("ui.edit.vendor.title"), action=ACTION_EDIT_MAPPING,
+                    on_allowed=lambda: self._v2_save_vendor_master_field(row_id, col_key, old, new)):
+                return
         try:
             from costflow.services.business_api_master_mutations import (
                 BusinessApiPermissionReadAdapter,
@@ -3041,18 +3044,8 @@ class EditingMixin:
             project_id = str(row_id)[len("summary-") :]
         if not project_id or project_id.startswith("unconfirmed"):
             return
-        try:
-            from costflow.services.permission_contract import ACTION_EDIT_BUSINESS
-
-            decision = self._v2_permission_decision(
-                ACTION_EDIT_BUSINESS,
-                scope={"project_id": project_id},
-            )
-            if not decision.allowed:
-                QMessageBox.warning(self, _ui_t("grid.group.summary_cost_band"), _ui_permission_detail(decision.reason, context='editing._v2_save_cost_summary_field'))
-                return
-        except Exception as e:
-            QMessageBox.warning(self, _ui_t("grid.group.summary_cost_band"), _ui_error_message('ui.edit.permission.check_failed', e, context='editing._v2_save_cost_summary_field'))
+        if not self._v2_guard_edit(_ui_t("grid.group.summary_cost_band"), scope={"project_id": project_id},
+                                  on_allowed=lambda: self._v2_save_cost_summary_field(row_id, col_key, value)):
             return
         profile_field_by_col = {
             "summary_project_type": "project_type",

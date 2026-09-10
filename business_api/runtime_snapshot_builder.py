@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from collections.abc import Mapping
 from typing import Any
 
@@ -565,9 +566,12 @@ async def _runtime_complete_snapshot_payload(
     preferences: dict[str, Any] | None = None,
     event_sequence: int = 0,
     presentation_contract_version: str = PRESENTATION_CONTRACT_VERSION,
+    complete_flow: bool = False,
 ) -> dict[str, Any]:
-    """Publish a complete small view or one revision-bound flow page."""
+    """Publish a complete view, with an opt-in complete FLOW transfer and legacy pages."""
     clean_view = canonical_view_key(view_key)
+    if complete_flow and (clean_view != "flow" or cursor):
+        raise ValueError("complete FLOW transfer requires the first FLOW scope")
     if str(cursor or "").strip() and clean_view != "flow":
         raise ValueError("runtime snapshots are complete and do not accept a page cursor")
     requested_project_ids = tuple(project_ids)
@@ -580,7 +584,7 @@ async def _runtime_complete_snapshot_payload(
         )
     )
     implicit_org_scope = scope_key == ORG_SCOPE_KEY and not requested_project_ids
-    if clean_view == "flow":
+    if clean_view == "flow" and not complete_flow:
         page = await _runtime_snapshot_payload(
             provider,
             view_key=view_key,
@@ -600,6 +604,7 @@ async def _runtime_complete_snapshot_payload(
         merged["page_cursor"] = str(cursor or "").strip()
     else:
         pages: list[Any] = []
+        input_bytes = 0
         page_cursor = ""
         seen_cursors = {page_cursor}
         for _page_index in range(10_000):
@@ -609,13 +614,24 @@ async def _runtime_complete_snapshot_payload(
                 scope_key=scope_key,
                 user=user,
                 cursor=page_cursor,
-                limit=limit,
+                limit=1000 if complete_flow else limit,
                 source_keys=source_keys,
-                project_ids=project_ids,
+                project_ids=() if complete_flow and implicit_org_scope else project_ids,
                 active_catalog_project_ids=active_catalog_project_ids,
                 catalog_complete=catalog_complete,
                 event_sequence=event_sequence,
             )
+            if complete_flow:
+                from .runtime_snapshot_transfer import MAX_JSON_BYTES
+
+                if not isinstance(page, dict):
+                    raise ReadModelUnavailable("flow snapshot page is malformed")
+                input_bytes += await run_in_threadpool(lambda page=page: len(json.dumps(page, default=str, ensure_ascii=False).encode("utf-8")))
+                if input_bytes > MAX_JSON_BYTES:
+                    raise ReadModelUnavailable("complete FLOW transfer exceeds its byte limit")
+                if pages and any(page.get(key) != pages[0].get(key) for key in
+                                 ("logical_hash", "full_content_hash", "total_count", "output_revision")):
+                    raise ReadModelUnavailable("FLOW scope changed during complete transfer")
             pages.append(page)
             if not isinstance(page, dict) or not bool(page.get("has_more")):
                 break
@@ -627,6 +643,8 @@ async def _runtime_complete_snapshot_payload(
         else:
             raise ReadModelUnavailable("runtime snapshot exceeded the maximum page count")
         merged = await run_in_threadpool(lambda: merge_runtime_pages(view_key, pages))
+        if complete_flow:
+            merged["page_cursor"] = ""
     if not isinstance(merged, dict):
         rows = list(merged or [])
         merged = {
@@ -754,9 +772,18 @@ async def _runtime_complete_snapshot_payload(
             view_key=clean_view,
             project_ids=project_ids,
         )
-    return await run_in_threadpool(lambda: normalize_runtime_snapshot(
+    normalized = await run_in_threadpool(lambda: normalize_runtime_snapshot(
         view_key, merged, preferences=preferences, candidate_sources=candidate_sources,
         presentation_contract_version=presentation_contract_version))
+    if complete_flow:
+        from costflow.services.cloud_runtime import canonical_flow_content_hash
+
+        rows = normalized.get("rows") or []
+        count = int(merged.get("total_count") or 0)
+        if (len(rows) != count or len({row["row_key"] for row in rows}) != count
+                or canonical_flow_content_hash(rows) != merged.get("full_content_hash")):
+            raise ReadModelUnavailable("complete FLOW transfer count or content hash does not match")
+    return normalized
 
 def _compact_runtime_payload(view_key: str, payload: dict[str, Any]) -> dict[str, Any]:
     """Remove wire-only duplication after the full runtime contract is validated."""

@@ -60,7 +60,7 @@ CLOUD_UI_VIEW_KEYS = frozenset(
 )
 CLOUD_INTERNAL_SNAPSHOT_KEYS = frozenset({"ai_cost_analysis", "project_facts"})
 PROJECT_FACT_VIEW_KEYS = frozenset({"cost_code", "fee_category", "supplier", "cost_summary_detail", "payment"})
-_PROJECT_VIEW_CACHE_MAX_ENTRIES = 4
+_PROJECT_VIEW_CACHE_MAX_ENTRIES = 4 * len(PROJECT_FACT_VIEW_KEYS)
 _PROJECT_VIEW_CACHE_MAX_BYTES = 128 * 1024 * 1024
 CLOUD_AUTHORITY_SNAPSHOT_KEYS = CLOUD_UI_VIEW_KEYS | CLOUD_INTERNAL_SNAPSHOT_KEYS
 COMPOSITE_WIDGET_VIEW_KEYS = frozenset({"payment", "project_budget", "metrics", "cost_report"})
@@ -1753,6 +1753,40 @@ class HttpCloudRuntime:
             self._mark_scope_validated(scope, version)
         return result
 
+    def prepare_project_views(self, scope: CloudScope, source_manifest: SnapshotManifest, *,
+                              cancelled: Callable[[], bool], progress: Callable[[int, int], None]) -> bool:
+        """Prepare sibling views from the installed verified facts, without fetching data.
+
+        Release the project lock between views so a user navigation can take
+        priority. Every step remains bound to the same facts and authority epoch.
+        """
+        if not self._uses_project_facts(scope):
+            return False
+        facts_scope = self._project_facts_scope(scope)
+        version, validated = self._scope_versions(facts_scope)
+        if version != validated:
+            raise SnapshotVerificationError("project facts are no longer current for preparation")
+        views = [scope.view_key, *sorted(PROJECT_FACT_VIEW_KEYS - {scope.view_key})]
+        for count, view in enumerate(views, 1):
+            if cancelled():
+                return False
+            with self._project_fact_lock(scope):
+                self._require_authority_epoch(version, facts_scope)
+                facts = self._memory_snapshots.get(_scope_key(facts_scope))
+                if facts is None or facts.manifest != source_manifest:
+                    raise SnapshotVerificationError("project facts changed during view preparation")
+                self._materialize_project_facts(replace(scope, view_key=view), facts, remember=True)
+            if cancelled():
+                return False
+            self._require_authority_epoch(version, facts_scope)
+            if count == len(views):
+                with self._authority_lock:
+                    if any(_scope_key(replace(scope, view_key=key, project_ids=()))
+                           not in self._project_view_cache for key in views):
+                        raise SnapshotVerificationError("project views exceed the bounded preparation cache")
+            progress(count, len(views))
+        return True
+
     def load_validated_view_snapshot(self, scope: CloudScope, *, last_known: bool = False,
                                      revalidate: bool = False):
         """Return a UI snapshot through this runtime's private verification path.
@@ -2717,7 +2751,7 @@ class HttpxCloudRuntimeAdapter:
         payload = self._request_published_snapshot(
             scope,
             "/runtime/snapshots/manifest",
-            params=_snapshot_scope_params(scope),
+            params=_snapshot_scope_params(scope, complete_flow=True),
         )
         response_scope = str(payload.get("scope_key") or "")
         if response_scope and response_scope != scope.project_id:
@@ -2748,7 +2782,7 @@ class HttpxCloudRuntimeAdapter:
         payload = self._request_published_snapshot(
             manifest.scope,
             "/runtime/snapshots",
-            params=_snapshot_scope_params(manifest.scope),
+            params=_snapshot_scope_params(manifest.scope, complete_flow=True),
         )
         _validate_snapshot_response_scope(payload, manifest.scope)
         server_manifest = _manifest_from_payload(
@@ -2764,7 +2798,7 @@ class HttpxCloudRuntimeAdapter:
         payload = self._request_published_snapshot(
             scope,
             "/runtime/snapshots",
-            params=_snapshot_scope_params(scope),
+            params=_snapshot_scope_params(scope, complete_flow=True),
         )
         _validate_snapshot_response_scope(payload, scope)
         server_manifest = _manifest_from_payload(
@@ -4117,13 +4151,13 @@ def _page_scope_params(scope: CloudScope, *, cursor: str) -> list[tuple[str, str
     return pairs
 
 
-def _snapshot_scope_params(scope: CloudScope) -> dict[str, str] | list[tuple[str, str]]:
+def _snapshot_scope_params(scope: CloudScope, *, complete_flow: bool = False) -> dict[str, str] | list[tuple[str, str]]:
     params = _scope_params(scope)
     if scope.view_key != "flow":
         return params
     if isinstance(params, dict):
-        return params | {"limit": str(_FLOW_PAGE_LIMIT)}
-    return [*params, ("limit", str(_FLOW_PAGE_LIMIT))]
+        return params | {"limit": str(_FLOW_PAGE_LIMIT), **({"complete_flow": "true"} if complete_flow else {})}
+    return [*params, ("limit", str(_FLOW_PAGE_LIMIT)), *([("complete_flow", "true")] if complete_flow else [])]
 
 
 def _validate_snapshot_response_scope(

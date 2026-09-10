@@ -1096,6 +1096,29 @@ def test_runtime_snapshot_rejects_nonadjacent_cursor_cycle() -> None:
     assert provider.calls == ["", "cursor-a", "cursor-b"]
 
 
+@pytest.mark.parametrize("fault", ["count", "hash", "version", "cycle", "bytes"])
+def test_complete_flow_never_publishes_inconsistent_or_unbounded_transfer(monkeypatch, fault):
+    from costflow.services.cloud_runtime import canonical_flow_content_hash
+
+    class TransferProvider(_Provider):
+        def flow_projection(self, *, project_ids, limit, cursor=""):
+            assert limit == 1000
+            return {"details": [], "project_ids": list(project_ids), "source_complete": True,
+                "empty_authority_verified": True, "projection_revision": "1", "output_revision": "1",
+                "total_count": 1 if fault == "count" else 0,
+                "logical_hash": "other" if fault == "version" and cursor else "generation-1",
+                "full_content_hash": "wrong" if fault == "hash" else canonical_flow_content_hash([]),
+                "has_more": fault == "cycle" or (fault == "version" and not cursor),
+                "next_cursor": "again" if fault in {"cycle", "version"} else ""}
+
+    if fault == "bytes":
+        monkeypatch.setattr("business_api.runtime_snapshot_transfer.MAX_JSON_BYTES", 1)
+    with pytest.raises(ReadModelUnavailable):
+        asyncio.run(_runtime_complete_snapshot_payload(TransferProvider(), view_key="flow",
+            scope_key="p1", user=UserContext(user_id="u1", role="editor", project_ids=["p1"]),
+            complete_flow=True))
+
+
 def test_runtime_read_scope_is_not_limited_by_legacy_edit_project_ids() -> None:
     class ActiveCatalogProvider(_Provider):
         def project_master(self) -> list[dict]:

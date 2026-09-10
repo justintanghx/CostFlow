@@ -3002,6 +3002,11 @@ class CloudAuthorityMixin:
                 return True
             if prior.isRunning():
                 prior.cancel()
+        preload = self.__dict__.get("_v2_project_preload_worker")
+        if preload is not None:
+            preload.cancel()
+        self._v2_project_preload_worker = None
+        self._v2_project_preload_state = {"state": "loading"}
         listener_scope = self.__dict__.get("_v2_cloud_change_scope")
         if listener_scope is not None and _cloud_scope_identity(
             listener_scope
@@ -3120,10 +3125,36 @@ class CloudAuthorityMixin:
         worker.loaded.connect(self._v2_on_authoritative_view_loaded)
         worker.last_known.connect(self._v2_on_last_known_view_loaded)
         worker.failed.connect(self._v2_on_authoritative_view_failed)
+        preparation = getattr(worker, "project_preparation", None)
+        if preparation is not None:
+            preparation.connect(self._v2_on_project_preparation)
+            self._v2_project_preload_worker = worker
         self._v2_retain_cloud_worker(worker)
         self._v2_cloud_snapshot_worker = worker
         worker.start()
         return True
+
+    def _v2_on_project_preparation(self, generation, scope, source, result) -> None:
+        state = self.__dict__.get("_v2_cloud_authority_state")
+        snapshot = self.__dict__.get("_v2_cloud_snapshot")
+        if (state is None or not state.is_current(scope, generation)
+                or _cloud_scope_identity(scope) != _cloud_scope_identity(getattr(snapshot, "scope", None))
+                or source != getattr(snapshot, "source_manifest", None)):
+            return
+        self._v2_project_preload_state = dict(result)
+        hint = getattr(self, "lbl_table_hint", None)
+        prior = self.__dict__.get("_v2_project_preload_hint", "")
+        baseline = self.__dict__.get("_v2_project_preload_hint_base", "")
+        if hint is None or hint.text() not in {"", prior, baseline}:
+            return
+        status = result["state"]
+        message = t("status.cloud.project_preparation." + status).format(
+                    done=result.get("done", 0), total=result.get("total", 0))
+        if baseline:
+            message = baseline + " | " + message
+        self._v2_project_preload_hint = message
+        hint.setText(message)
+        hint.setStyleSheet("color: #b06000;" if status == "failed" else "color: #666;")
 
     def _v2_load_authoritative_view_for_export(self, mode: ViewMode) -> bool:
         """Synchronously bind the exact verified cloud scope before taking an export snapshot."""
@@ -3711,7 +3742,9 @@ class CloudAuthorityMixin:
             elif budget_warning_message and not budget_warning_dismissed:
                 hint.setText(budget_warning_message)
             else:
-                hint.setText(_authoritative_snapshot_hint(snapshot, mode, rows))
+                message = _authoritative_snapshot_hint(snapshot, mode, rows)
+                self._v2_project_preload_hint_base = message
+                hint.setText(message)
             hint.setStyleSheet(
                 (
                     "color: #b3261e;"
@@ -8313,6 +8346,8 @@ class CloudAuthorityMixin:
         QTimer.singleShot(0, lambda worker=worker: self._v2_release_finished_cloud_worker(worker))
 
     def _v2_release_finished_cloud_worker(self, worker) -> None:
+        if self.__dict__.get("_v2_project_preload_worker") is worker:
+            self._v2_project_preload_worker = None
         workers = self.__dict__.setdefault("_v2_cloud_workers", [])
         try:
             workers.remove(worker)

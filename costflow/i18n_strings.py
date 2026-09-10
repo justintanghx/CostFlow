@@ -1498,6 +1498,18 @@ EXTENDED_STRINGS: dict[str, dict[str, str]] = {
         "zh": "正在加载云端数据（只读）…",
         "en": "Loading cloud data (read-only)…",
     },
+    "status.cloud.project_preparation.preparing": {
+        "zh": "正在准备项目视图 {done}/{total}…",
+        "en": "Preparing project views {done}/{total}…",
+    },
+    "status.cloud.project_preparation.ready": {
+        "zh": "项目视图已就绪",
+        "en": "Project views are ready",
+    },
+    "status.cloud.project_preparation.failed": {
+        "zh": "其他项目视图尚未准备完成；打开时将重试。当前视图仍可使用。",
+        "en": "Other project views will retry when opened. The current view remains available.",
+    },
     "status.cloud.validating_cache": {
         "zh": "正在准备数据，请稍候…",
         "en": "Preparing data. Please wait…",

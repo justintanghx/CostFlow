@@ -15,6 +15,7 @@ class CloudSnapshotWorker(QThread):
     last_known = pyqtSignal(int, object, object)
     failed = pyqtSignal(int, object, object)
     prepared = pyqtSignal(int, object, object, object)
+    project_preparation = pyqtSignal(int, object, object, object)
 
     def __init__(
         self,
@@ -135,6 +136,19 @@ class CloudSnapshotWorker(QThread):
                 revision=str(getattr(snapshot, "revision", "") or ""),
                 rows=len(getattr(snapshot, "rows", ()) or ()),
             )
+            prepare_views = getattr(self._runtime, "prepare_project_views", None)
+            source = getattr(snapshot, "source_manifest", None)
+            if source is not None and callable(prepare_views) and not self._cancelled.is_set():
+                try:
+                    prepare_views(self._scope, source, cancelled=self._cancelled.is_set,
+                        progress=lambda done, total: self.project_preparation.emit(
+                            self._generation, self._scope, source,
+                            {"state": "ready" if done == total else "preparing", "done": done, "total": total}))
+                except Exception as exc:  # noqa: BLE001 - keep the already installed valid view
+                    if not self._cancelled.is_set():
+                        self.project_preparation.emit(self._generation, self._scope, source,
+                            {"state": "failed", "error_type": type(exc).__name__})
+                        _mark_perf("CLOUD-PROJECT-PREPARE-FAILED", error=type(exc).__name__)
 
 
 class CloudScopeBundleWorker(QThread):

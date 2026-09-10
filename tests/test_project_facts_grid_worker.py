@@ -13,6 +13,60 @@ from tests.test_project_facts_runtime import _runtime
 pytestmark = pytest.mark.gate_b
 
 
+def test_current_grid_is_usable_while_sibling_views_prepare_then_switch_without_rebuild(
+    tmp_path, loaded_window, qapp, monkeypatch,
+):
+    from costflow.services import project_fact_snapshot
+
+    runtime, adapter, _, scope = _runtime(tmp_path)
+    entered, release = threading.Event(), threading.Event()
+    original = project_fact_snapshot.materialize_project_view
+    builds = []
+
+    def build(payload, view, **kwargs):
+        builds.append((view, QThread.currentThread()))
+        if view == "fee_category":
+            entered.set()
+            assert release.wait(5)
+        return original(payload, view, **kwargs)
+
+    monkeypatch.setattr(project_fact_snapshot, "materialize_project_view", build)
+    window = loaded_window
+    # This facts-only adapter does not implement the independent edit-history API.
+    monkeypatch.setattr(window._v2_undo_stack, "request_refresh", lambda: None)
+    window._v2_configure_cloud_runtime(runtime, account_id=scope.account_id, org_id=scope.org_id,
+        project_id=scope.project_id, authorized_project_ids=(scope.project_id,), scope_factory=CloudScope)
+    window._v2_view_mode = ViewMode.COST_CODE
+    monkeypatch.setattr(window, "_v2_ensure_cloud_change_listener", lambda *_: None)
+    try:
+        assert window._v2_request_authoritative_view()
+        assert _wait_until(qapp, lambda: entered.is_set() and window._v2_cloud_loading_scope is None)
+        assert window._v2_dyn_grid.grid_model().rows()
+        assert not window._v2_dyn_grid.grid_model()._business_read_only
+        release.set()
+        assert _wait_until(qapp, lambda: window.__dict__.get("_v2_project_preload_state", {}).get("state") == "ready")
+        from costflow.services.i18n import t
+        assert t("status.cloud.project_preparation.ready") in window.lbl_table_hint.text()
+        assert len(builds) == 5
+        assert all(thread is not qapp.thread() for _, thread in builds)
+        source = window._v2_cloud_snapshot.source_manifest
+        window._v2_view_mode = ViewMode.SUPPLIER
+        assert window._v2_request_authoritative_view()
+        assert _wait_until(qapp, lambda: window._v2_cloud_loading_scope is None)
+        assert window._v2_cloud_snapshot.source_manifest == source
+        assert len(builds) == 5
+        assert adapter.manifest_calls == adapter.snapshot_calls == 1
+        # A queued callback from the previous view must not replace current state or user feedback.
+        window.lbl_table_hint.setText("selection total: 100")
+        window._v2_on_project_preparation(-1, scope, source, {"state": "failed"})
+        assert window.lbl_table_hint.text() == "selection total: 100"
+    finally:
+        release.set()
+        for worker in list(window.__dict__.get("_v2_cloud_workers", [])):
+            worker.cancel()
+            worker.wait(5000)
+
+
 @pytest.mark.parametrize("change", ["same", "preferences", "source", "context"])
 def test_facts_prepare_off_thread_and_fresh_generation_respects_installed_grid(
     tmp_path, loaded_window, qapp, monkeypatch, change,

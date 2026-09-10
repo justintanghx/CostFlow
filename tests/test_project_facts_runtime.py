@@ -27,6 +27,12 @@ from tests.test_project_fact_views import _args, _fixture
 
 def _bundle():
     _, bundle = _fixture()
+    bundle["payment_facts"] = {"schema_version": "project_payment_facts.v1", "project_ids": ["project-1"],
+        "events": [["project-1", "01-01-0010", "2026-09-08", 3.25]], "context": {
+            "desc_by_code": {}, "project_names": {"project-1": "Project 1"},
+            "amounts_by_project": {}, "amount_cost_code_keys_by_project": {},
+            "combined_by_code": {}, "all_codes": [], "budget_total_by_project": {},
+            "incurred_total_by_project": {}}}
     for view in ("cost_code", "fee_category", "supplier", "cost_summary_detail"):
         native = build_project_view_native(bundle, view, **_args(bundle))
         expected = normalize_runtime_snapshot(view, native)
@@ -91,6 +97,49 @@ def test_two_views_download_and_persist_one_facts_generation(tmp_path, qapp):
     with cache._connect() as conn:
         assert conn.execute("select count(*) from verified_snapshots").fetchone()[0] == 1
     assert cache.load_current(scope) is None
+
+
+def test_prepare_all_project_views_uses_one_download_and_reuses_every_view(tmp_path, project_view_builds):
+    from costflow.services.cloud_runtime import PROJECT_FACT_VIEW_KEYS
+
+    runtime, adapter, _, scope = _runtime(tmp_path)
+    first = runtime.load_authoritative_snapshot(scope)
+    progress = []
+    assert runtime.prepare_project_views(scope, first.source_manifest, cancelled=lambda: False,
+                                         progress=lambda done, total: progress.append((done, total)))
+    assert progress == [(count, 5) for count in range(1, 6)]
+    assert sorted(project_view_builds) == sorted(PROJECT_FACT_VIEW_KEYS)
+    for key in PROJECT_FACT_VIEW_KEYS:
+        view = runtime.load_validated_view_snapshot(replace(scope, view_key=key))
+        assert view.source_manifest == first.source_manifest
+    assert len(project_view_builds) == 5
+    assert adapter.snapshot_calls == adapter.manifest_calls == 1
+
+
+@pytest.mark.parametrize("boundary", ["cancel", "invalidate", "account"])
+def test_project_preparation_stops_at_authority_boundary(tmp_path, project_view_builds, boundary):
+    runtime, adapter, _, scope = _runtime(tmp_path)
+    first = runtime.load_authoritative_snapshot(scope)
+    progress = []
+
+    def update(done, total):
+        progress.append((done, total))
+        if boundary == "invalidate":
+            runtime.invalidate_snapshot(scope)
+        elif boundary == "account":
+            adapter.user_id = "other-user"
+
+    def prepare():
+        return runtime.prepare_project_views(scope, first.source_manifest,
+            cancelled=lambda: boundary == "cancel" and bool(progress), progress=update)
+
+    if boundary == "cancel":
+        assert not prepare()
+    else:
+        with pytest.raises(SnapshotVerificationError):
+            prepare()
+    assert progress == [(1, 5)]
+    assert project_view_builds == ["cost_code"]
 
 
 @pytest.fixture
@@ -170,7 +219,7 @@ def test_derived_cache_never_bypasses_source_hash_or_account_validation(tmp_path
 def test_derived_cache_evicts_oldest_view_and_releases_it_on_close(tmp_path, monkeypatch, project_view_builds):
     from costflow.services import cloud_runtime
 
-    assert cloud_runtime._PROJECT_VIEW_CACHE_MAX_ENTRIES == 4
+    assert cloud_runtime._PROJECT_VIEW_CACHE_MAX_ENTRIES == 4 * len(cloud_runtime.PROJECT_FACT_VIEW_KEYS)
     monkeypatch.setattr(cloud_runtime, "_PROJECT_VIEW_CACHE_MAX_ENTRIES", 2)
     runtime, _, _, scope = _runtime(tmp_path)
     for view in ("cost_code", "supplier", "fee_category", "supplier", "cost_code"):
@@ -257,7 +306,7 @@ def test_real_snapshot_worker_reuses_readonly_candidate_for_online_terminal(tmp_
     assert len(cached) == len(loaded) == 1
     assert cached[0].content_hash == loaded[0].content_hash
     assert loaded[0].state == "ready"
-    assert project_view_builds == ["cost_code"]
+    assert project_view_builds == ["cost_code", "cost_summary_detail", "fee_category", "payment", "supplier"]
 
 
 def test_private_typed_reader_validates_default_preferences_once_and_keeps_row_ownership(tmp_path, monkeypatch):

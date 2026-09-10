@@ -856,6 +856,20 @@ they use verified display data and private drafts until explicit accounting.
 
 ### Cloud/client repair contracts
 
+Current FLOW clients request a complete snapshot through the existing runtime
+endpoint. The server reads bounded internal blocks from one version and checks
+the final unique leaf count and semantic digest before publishing a compressed
+response. Cursor, generation and byte limits fail visibly; older clients retain
+the 200-row paging protocol. This data loading path does not transfer attachments.
+
+After the current project view is installed, its existing snapshot worker
+prepares the five project fact views from the same verified local facts without
+additional network reads. Navigation, session changes and invalidation cancel
+or reject stale preparation. Progress does not replace user selection feedback
+or a current-view failure. The derived cache holds up to four sets of five
+views within the unchanged 128 MiB byte limit; capacity failures retain the
+current view and show that other views will retry when opened.
+
 Migration 060 stores explicit per-leaf remark, dynamic inclusion and recognized
 supplier overrides in `split_rows.leaf_overrides_json`. Key presence takes
 precedence over historical flow overrides and source values, including empty

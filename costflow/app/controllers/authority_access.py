@@ -441,18 +441,18 @@ class AuthorityAccessMixin:
             return
         from PyQt6.QtCore import QTimer
 
-        binding, title, scope, on_allowed = pending
+        binding, title, scope, action, on_allowed = pending
 
         def resume():
             if binding != self._v2_edit_intent_binding():
                 self._v2_publish_permission_status(t("status.cloud.snapshot_edit_rejected"), error=True)
                 return
-            if self._v2_guard_edit(title, scope=scope):
+            if self._v2_guard_edit(title, scope=scope, action=action):
                 on_allowed()
 
         QTimer.singleShot(0, resume)
 
-    def _v2_guard_edit(self, title: str, *, scope=None, on_allowed=None) -> bool:
+    def _v2_guard_edit(self, title: str, *, scope=None, action=None, on_allowed=None) -> bool:
         ro = self.__dict__.get("_costflow_readonly_reason")
         if ro:
             QMessageBox.warning(self, title, t("permission.version_readonly"))
@@ -465,7 +465,7 @@ class AuthorityAccessMixin:
             from costflow.services.permission_contract import ACTION_EDIT_BUSINESS
 
             decision = self._v2_permission_decision(
-                ACTION_EDIT_BUSINESS,
+                action or ACTION_EDIT_BUSINESS,
                 scope=scope or {},
             )
         except Exception as exc:
@@ -476,7 +476,7 @@ class AuthorityAccessMixin:
             state = str(self.__dict__.get("_v2_permission_snapshot_state") or "")
             if state == "loading" and callable(on_allowed):
                 self._v2_pending_edit_authorization = (
-                    self._v2_edit_intent_binding(), str(title), dict(scope or {}), on_allowed,
+                    self._v2_edit_intent_binding(), str(title), dict(scope or {}), action, on_allowed,
                 )
                 self._v2_publish_permission_status(t("permission.verifying"), error=False)
                 return False

@@ -3,6 +3,8 @@ import asyncio
 import selectors
 from threading import Event, Thread
 
+import pytest
+
 from business_api.models import SourceImportRequest, UserContext
 from business_api.postgres_repository import PostgresBusinessRepository
 from tests.test_business_api_postgres_roundtrip import _run_async
@@ -11,7 +13,8 @@ from tests.test_business_api_postgres_roundtrip import postgres_dsn as _postgres
 postgres_dsn = _postgres_dsn
 
 
-def test_cold_flow_pages_keep_one_authoritative_identity(postgres_dsn, tmp_path):
+@pytest.mark.parametrize("row_count", [201, 400, 401, 775, 1001, 45945])
+def test_cold_flow_pages_keep_one_authoritative_identity(postgres_dsn, tmp_path, row_count):
     from fastapi.testclient import TestClient
 
     from business_api.app import create_app
@@ -52,7 +55,7 @@ def test_cold_flow_pages_keep_one_authoritative_identity(postgres_dsn, tmp_path)
                 client_import_id="runtime-flow-seed", idempotency_key="runtime-flow-seed",
                 rows=[{"record_key": f"speed_lark:request:{index}", "request_no": f"20260906{index:04d}",
                        "amount": "10", "payee": "Vendor", "flow_type": "Reimbursement", "status": "Approved"}
-                      for index in range(201)]),
+                      for index in range(row_count)]),
                 user=UserContext(user_id="seed", role="super_admin"), impact=ImpactGraph().resolve("import", "source_rows"),
                 operation_id="runtime-flow-seed", diagnostics_id="runtime-flow-seed")
             result = await repo.run_queued_compute_jobs(max_jobs=20)
@@ -97,16 +100,31 @@ def test_cold_flow_pages_keep_one_authoritative_identity(postgres_dsn, tmp_path)
             runtime = HttpCloudRuntime(adapter, cache=VerifiedSnapshotStore(tmp_path / "runtime.sqlite"))
             scope = CloudScope("u1", "local", "__org__", "flow")
             first = runtime.load_authoritative_snapshot(scope)
-            assert first.manifest.next_cursor
-            second = runtime.load_authoritative_page(scope, cursor=first.manifest.next_cursor,
-                expected_revision=first.manifest.revision, expected_logical_hash=first.manifest.logical_hash,
-                expected_event_sequence=first.manifest.event_sequence)
-            assert second.manifest.event_sequence == first.manifest.event_sequence
-            assert second.manifest.revision == first.manifest.revision
-            ids = [row["row_key"] for row in first.payload["rows"] + second.payload["rows"]]
-            assert len(ids) == len(set(ids)) == 201
-            assert not second.manifest.next_cursor
+            assert not first.manifest.next_cursor
+            ids = [row["row_key"] for row in first.payload["rows"]]
+            assert len(ids) == len(set(ids)) == row_count
             from costflow.services.runtime_presentation import PRESENTATION_CONTRACT_VERSION
+            headers = {"Authorization": "Bearer valid", "X-CostFlow-Actor-Session-Id": "session-1",
+                       "X-CostFlow-Client-Version": "2.2.8", "X-CostFlow-Presentation-Contract": PRESENTATION_CONTRACT_VERSION}
+            # Older clients retain the existing cursor protocol.
+            legacy = client.get("/runtime/snapshots", params={"scope_key": "__org__", "view_key": "flow", "limit": 200}, headers=headers)
+            assert legacy.status_code == 200, legacy.text
+            legacy_first = legacy.json()
+            assert len(legacy_first["payload"]["rows"]) == 200 and legacy_first["next_cursor"]
+            legacy_ids = [row["row_key"] for row in legacy_first["payload"]["rows"]]
+            next_cursor = legacy_first["next_cursor"]
+            while next_cursor and row_count <= 1001:
+                continuation = client.get("/runtime/snapshots", params={"scope_key": "__org__", "view_key": "flow", "limit": 200,
+                                          "cursor": next_cursor}, headers=headers)
+                assert continuation.status_code == 200, continuation.text
+                page = continuation.json()
+                assert page["revision"] == first.manifest.revision
+                legacy_ids.extend(row["row_key"] for row in page["payload"]["rows"])
+                next_cursor = page["next_cursor"]
+            assert legacy_ids == ids[:len(legacy_ids)]
+            if row_count <= 1001:
+                assert len(legacy_ids) == row_count
+            assert legacy_first["full_content_hash"] == first.manifest.full_content_hash
             for view, cursor in (("flow", "malformed"), ("unknown", ""), ("cost_summary", "stale")):
                 rejected = client.get("/runtime/snapshots/manifest",
                     params={"scope_key": "__org__", "view_key": view, "cursor": cursor},
