@@ -579,7 +579,8 @@ def _project_rollup_fetchalls(
             }
         ],
         [],
-        [],
+        [{"code": code, "description": code, "level": level}
+         for code, level in (("01-00-0000", 1), ("01-10-0000", 2), ("01-10-0010", 3))],
         [],
         [],
         legacy_budget_rows or [],
@@ -1961,7 +1962,7 @@ def test_project_rollup_applies_cost_code_overrides_with_exact_l1_precedence() -
         for sql, params in cursor.calls
         if "from cloud_cost_code_overrides" in sql.lower() and params == ("local", ["project-1"])
     )
-    assert "field_key in ('incurred','unincurred','unincurred_remark')" in (override_query)
+    assert "field_key in ('incurred','incurred_manual','unincurred','unincurred_remark')" in (override_query)
     assert "coalesce(is_deleted,0)=0" in override_query
 
 

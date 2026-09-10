@@ -626,23 +626,26 @@ class CloudAuthorityMixin:
                 or descriptor.get("field_key") != field_key or row.raw_cells.get("is_off_process")):
             return None
         identity = (descriptor.get("entity_type"), str(descriptor.get("entity_id") or ""), field_key)
-        if field_key == "recognized_cost_code":
-            valid = (identity[0] == "split_row" and descriptor.get("operation") == "update"
-                     and set(payload) == {"row_id", "project_id", "field_key"}
-                     and payload.get("row_id") == identity[1] and payload.get("field_key") == field_key)
-        else:
-            valid = (identity == ("cell_state", f"{record_id}:remark", "remark")
-                     and descriptor.get("operation") == "upsert"
-                     and set(payload) == {"record_id", "column", "project_id", "project_ids"}
-                     and payload.get("record_id") == record_id and payload.get("column") == "remark")
+        valid = (identity[0] == "split_row" and descriptor.get("operation") == "update"
+                 and set(payload) == {"row_id", "project_id", "field_key"}
+                 and payload.get("row_id") == identity[1] and payload.get("field_key") == field_key)
         try:
             revision = int((meta.get("field_revisions") or {}).get(field_key, meta["row_revision"]))
         except (KeyError, ValueError, TypeError):
             return None
-        if not valid or revision < (1 if field_key == "recognized_cost_code" else 0):
+        if not valid or revision < 1:
             return None
         return {"identity": identity, "source": source, "record_id": record_id, "revision": revision,
                 "automatic": not bool(row.raw_cells.get("is_user_modified")), "field_key": field_key}
+
+    def _v2_latest_leaf_edit_ack(self, contract):
+        """Fields share the leaf's OCC, while their values and SSE proofs stay separate."""
+        if self.__dict__.get("_v2_cloud_leaf_edit_binding") != self._v2_leaf_edit_binding():
+            return None
+        return max((ack for ack in (self.__dict__.get("_v2_cloud_leaf_edit_acks") or {}).values()
+                    if ack["identity"][:2] == contract["identity"][:2]
+                    and (ack["source"], ack["record_id"]) == (contract["source"], contract["record_id"])),
+                   key=lambda ack: ack["revision"], default=None)
 
     def _v2_pending_leaf_edit_cells(self, model):
         acks = self.__dict__.get("_v2_cloud_leaf_edit_acks") or {}
@@ -679,20 +682,16 @@ class CloudAuthorityMixin:
                 or getattr(history, "pending", None) or callable(history_gate) and history_gate()):
             return set()
         cells = set()
-        materialized_sources = {ack["source"] for ack in acks.values()
-                                if ack["automatic"] and ack["field_key"] == "recognized_cost_code"}
+        materialized_sources = {(ack["source"], ack["record_id"]) for ack in acks.values() if ack["automatic"]}
         for row in model.rows():
             for field_key in ("recognized_cost_code", "remark"):
                 contract = self._v2_leaf_edit_contract(row, field_key)
                 if contract is None:
                     continue
-                ack = acks.get(contract["identity"])
-                if ack is not None and (ack["source"], ack["record_id"]) != (contract["source"], contract["record_id"]):
-                    continue
+                ack = self._v2_latest_leaf_edit_ack(contract)
                 # A first edit materializes its whole automatic tree. Its ACK
                 # proves only this target's new revision, never its siblings'.
-                if (field_key == "recognized_cost_code" and contract["identity"] not in acks
-                        and contract["source"] in materialized_sources):
+                if ack is None and (contract["source"], contract["record_id"]) in materialized_sources:
                     continue
                 cells.add((row.row_id, field_key))
         return cells
@@ -813,13 +812,10 @@ class CloudAuthorityMixin:
         except (TypeError, ValueError, OverflowError):
             return False
         field = contract["field_key"]
-        value_key = "value" if field == "remark" else field
+        value_key = field
         valid = valid and value_key in payload and str(payload[value_key] or "") == str(context["proposed_value"] or "")
-        if field == "remark":
-            valid = valid and payload.get("column") == "remark"
-        else:
-            valid = (valid and payload.get("row_id") == contract["identity"][1]
-                     and payload.get("record_key") == contract["source"][1] and payload.get("is_user_modified") == 1)
+        valid = (valid and payload.get("row_id") == contract["identity"][1]
+                 and payload.get("record_key") == contract["source"][1] and payload.get("is_user_modified") == 1)
         if not valid:
             return False
         observed = context.get("leaf_edit_observed_event")
@@ -7073,7 +7069,7 @@ class CloudAuthorityMixin:
             row = next((item for item in model.rows() if item.row_id == str(row_id)), None) if model is not None else None
             leaf_contract = self._v2_leaf_edit_contract(row, str(col_key))
             if leaf_contract is not None and self.__dict__.get("_v2_cloud_leaf_edit_binding") == self._v2_leaf_edit_binding():
-                ack = (self.__dict__.get("_v2_cloud_leaf_edit_acks") or {}).get(leaf_contract["identity"])
+                ack = self._v2_latest_leaf_edit_ack(leaf_contract)
                 if (ack is not None and (ack["source"], ack["record_id"]) == (leaf_contract["source"], leaf_contract["record_id"])
                         and ack["revision"] > int(expected_revision)):
                     expected_revision = str(ack["revision"])

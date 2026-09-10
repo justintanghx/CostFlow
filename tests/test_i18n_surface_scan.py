@@ -299,7 +299,8 @@ def _build_top_bar_context_surface(request: Any) -> tuple[str, list[str], dict[s
     texts = [top_bar._lang_button.label()]
     texts.extend(btn.label() for btn in top_bar._menu_buttons)
     for btn in top_bar._menu_buttons:
-        texts.extend(action.text() for action in btn.menu().actions() if not action.isSeparator())
+        if btn.menu() is not None:
+            texts.extend(action.text() for action in btn.menu().actions() if not action.isSeparator())
 
     account_menu = main_window._v2_account_btn.menu()
     texts.extend(action.text() for action in account_menu.actions() if not action.isSeparator())
@@ -859,9 +860,10 @@ def test_top_bar_context_menu_and_report_surface_are_english(main_window, qapp):
     button_texts = [top_bar._lang_button.label()]
     button_texts.extend(btn.label() for btn in top_bar._menu_buttons)
     for btn in top_bar._menu_buttons:
-        button_texts.extend(
-            action.text() for action in btn.menu().actions() if not action.isSeparator()
-        )
+        if btn.menu() is not None:
+            button_texts.extend(
+                action.text() for action in btn.menu().actions() if not action.isSeparator()
+            )
     _assert_no_cjk(button_texts, where="top bar")
 
     account_menu = main_window._v2_account_btn.menu()

@@ -11113,18 +11113,46 @@ def test_pending_leaf_edits_keep_independent_occ_and_busy_fence_without_changing
         assert model.setData(cell("leaf-a", "recognized_cost_code"), "04-00-0000")
         wait_pending()
         assert runtime.mutations[-1].expected_revision == "2", "Later-created commands need the own ACK revision"
-        assert model.setData(cell("leaf-a-sibling", "remark"), "shared note")
+        assert not model.setData(cell("leaf-a-sibling", "remark"), "must not share note")
+        assert model.setData(cell("leaf-a", "remark"), "own note")
         wait_pending()
-        assert runtime.mutations[-1].entity_id == "7:remark" and runtime.mutations[-1].expected_revision == "0"
-        assert model.data(cell("leaf-a", "remark")) == "shared note"
-        assert model.setData(cell("leaf-a", "remark"), "second note")
+        assert runtime.mutations[-1].entity_id == "leaf-a" and runtime.mutations[-1].expected_revision == "3"
+        assert model.data(cell("leaf-a", "remark")) == "own note"
+        assert model.data(cell("leaf-a-sibling", "remark")) == ""
+        assert model.setData(cell("leaf-a", "recognized_cost_code"), "05-00-0000")
         wait_pending()
-        assert runtime.mutations[-1].expected_revision == "1"
+        assert runtime.mutations[-1].expected_revision == "4", "The note ACK advances this leaf's shared OCC"
+        assert model.data(cell("leaf-a", "remark")) == "own note"
         assert window._v2_cloud_snapshot is original and original.payload == original_payload
         assert window._v2_cloud_row_metadata == metadata
         assert original.event_sequence == 7
     finally:
         runtime.release.set()
+
+
+def test_first_pending_remark_materializes_only_its_leaf_permission_and_refresh_retires_fields(loaded_window, qapp):
+    window = loaded_window
+    runtime, scope, model, cell, wait_pending = _pending_leaf_edit_window(window, qapp)
+    assert model.setData(cell("leaf-a", "remark"), "first note")
+    wait_pending()
+    assert runtime.mutations[-1].entity_type == "split_row" and runtime.mutations[-1].expected_revision == "1"
+    for field in ("remark", "recognized_cost_code"):
+        assert not model.flags(cell("leaf-a-sibling", field)) & Qt.ItemFlag.ItemIsEditable
+        assert model.flags(cell("leaf-b", field)) & Qt.ItemFlag.ItemIsEditable
+    assert model.setData(cell("leaf-a", "recognized_cost_code"), "02-00-0000")
+    wait_pending()
+    assert runtime.mutations[-1].expected_revision == "2"
+    assert model.data(cell("leaf-a", "remark")) == "first note"
+    assert len(window._v2_cloud_leaf_edit_acks) == 2
+    fresh = copy.deepcopy(runtime.details)
+    fresh[0].update(row_revision=3, remark="first note", recognized_cost_code="02-00-0000", is_user_modified=True)
+    fresh[1].update(row_revision=2, is_user_modified=True)
+    runtime.fresh = _editable_recognized_project_envelope(scope, details=fresh, revision="r3", sequence=9)
+    assert window._v2_request_authoritative_view(preserve_verified_surface=True)
+    assert _wait_until(qapp, lambda: window._v2_cloud_loading_scope is None)
+    assert not window._v2_cloud_leaf_edit_acks
+    assert model.data(cell("leaf-a", "remark")) == "first note"
+    assert model.data(cell("leaf-a-sibling", "remark")) == ""
 
 
 @pytest.mark.parametrize("failure", ["bad_ack", "conflict", "transport", "permission", "sse_gap", "scope"])

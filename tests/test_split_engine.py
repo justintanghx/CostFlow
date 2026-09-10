@@ -62,6 +62,21 @@ def test_payment_entry_amounts_keep_empty_cost_code_positions():
                 ("01-00-0000", 10), ("", 20), (last_code, 30)]
 
 
+def test_payment_item_reason_fallback_never_borrows_parent_or_shifts_empty_positions(monkeypatch):
+    from costflow.services import budget_recognition
+
+    seen = []
+    monkeypatch.setattr(budget_recognition, "recognize_split_cost_code",
+                        lambda raw, detail, index: (seen.append(detail) or ("", "", "unmatched")))
+    for reasons, expected in (("first||third", ["first", "", "third"]),
+                              ("parent aggregate", ["", "", ""])):
+        seen.clear()
+        make_engine().auto_split(make_record(flow_type="Payment - Project Expense (Hard Cost)",
+            sw_project_addr="A", sw_cost_code="", amount="60", flow_split_amount="10|20|30",
+            desc_details="", desc_reason=reasons))
+        assert seen == expected
+
+
 class PureHelpersTest(unittest.TestCase):
     """识别重构用的纯函数(无 Qt/DB)。"""
 

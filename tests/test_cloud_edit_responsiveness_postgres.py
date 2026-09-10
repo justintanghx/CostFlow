@@ -162,14 +162,19 @@ def test_two_desktops_edit_code_and_amount_without_waiting_for_other_project(
                     for model, field in zip(models, fields, strict=True)]
             assert all(len(items) == 2 for items in rows)
 
-            def cell(index, row):
+            def cell(index, row, field=None):
                 model = models[index]
-                column = next(i for i, value in enumerate(model.columns()) if value.key == fields[index])
+                column = next(i for i, value in enumerate(model.columns()) if value.key == (field or fields[index]))
                 return model.index(model.row_for_id(rows[index][row]), column)
 
             heartbeat.start()
             started = time.perf_counter()
             acknowledgments = []
+            assert models[0].setData(cell(0, 0, "remark"), "first leaf note")
+            assert _wait_until(qapp, lambda: windows[0]._v2_cloud_active_mutation is None
+                and bool(windows[0]._v2_cloud_leaf_edit_acks)
+                and bool(models[0].flags(cell(0, 0)) & Qt.ItemFlag.ItemIsEditable), timeout=10), (
+                    windows[0]._v2_cloud_last_mutation_error, windows[0]._v2_cloud_page_unavailable_reason)
             for index, value in enumerate(("01-01-0020", "75")):
                 before = time.perf_counter()
                 assert models[index].setData(cell(index, 0), value)
@@ -183,6 +188,20 @@ def test_two_desktops_edit_code_and_amount_without_waiting_for_other_project(
                         windows[index].__dict__.get('_v2_cloud_sse_unavailable_reason'),
                         windows[index].__dict__.get('_v2_cloud_loading_scope'))
                 record_property(f"desktop_{index}_ack_seconds", time.perf_counter() - before)
+                if index == 0:
+                    assert _wait_until(qapp, lambda: bool(models[0].flags(cell(0, 0, "remark"))
+                                                         & Qt.ItemFlag.ItemIsEditable), timeout=10), {
+                        "error": windows[0]._v2_cloud_last_mutation_error,
+                        "publication": windows[0]._v2_cloud_page_unavailable_reason,
+                        "stream": windows[0].__dict__.get("_v2_cloud_sse_unavailable_reason"),
+                        "acks": windows[0]._v2_cloud_leaf_edit_acks,
+                    }
+                    assert models[0].setData(cell(0, 0, "remark"), "updated leaf note")
+                    assert _wait_until(qapp, lambda: windows[0]._v2_cloud_active_mutation is None
+                        and bool(models[0].flags(cell(0, 0)) & Qt.ItemFlag.ItemIsEditable), timeout=10)
+                    assert models[0].data(cell(0, 0, "remark")) == "updated leaf note"
+                    assert models[0].data(cell(0, 1, "remark")) != "updated leaf note"
+                    assert len(windows[0]._v2_cloud_leaf_edit_acks) == 2, "Each field retains its own ACK and SSE identity"
                 acknowledgments.append(copy.deepcopy(windows[index]._v2_cloud_leaf_edit_acks))
             # Code edits allow the next independent record before publication.
             # Amounts retain the existing candidate/financial revalidation fence.
@@ -237,6 +256,8 @@ def test_two_desktops_edit_code_and_amount_without_waiting_for_other_project(
                         "select * from source_transactions order by source_key,record_key")).fetchall()]
                     leaves = await (await conn.execute("select recognized_project_id,recognized_cost_code,split_amount "
                         "from business_flow_projection_leaf_rows where is_leaf order by record_key")).fetchall()
+                    notes = await (await conn.execute("select count(*) as n from split_rows "
+                        "where leaf_overrides_json::jsonb->>'remark'='updated leaf note'")).fetchone()
                     pending = await (await conn.execute("select count(*) as n from business_compute_jobs "
                         "where status not in ('succeeded','cancelled')")).fetchone()
                 assert sources == original_sources
@@ -244,6 +265,7 @@ def test_two_desktops_edit_code_and_amount_without_waiting_for_other_project(
                 assert sum(float(row["split_amount"]) for row in leaves if row["recognized_project_id"] == "project-1") == 200
                 assert sum(float(row["split_amount"]) for row in leaves if row["recognized_project_id"] == "project-2") == 175
                 assert sum(row["recognized_cost_code"] == "01-01-0020" for row in leaves) == 1
+                assert notes["n"] == 1
 
             run(verify())
             record_property("fixture", "four real sources; two Qt desktops; loopback HTTP; automatic SSE; real PG jobs and OCC")

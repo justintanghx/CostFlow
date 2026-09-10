@@ -616,6 +616,20 @@ def postgres_dsn(request):
                   ('session-other', 'user-1');
                 """
             )
+            # Retained cutover tables predate the numbered business migrations.
+            # Use their checked-in definitions so the schema-matrix Gate checks
+            # the same baseline inside this disposable schema, never public.
+            for source_path, tables in (
+                ("admin_service/cloud_sync_user_data.sql", (
+                    "cloud_budget_import_batches", "cloud_filter_synonyms", "cloud_report_versions")),
+                ("costflow/db.py", ("cloud_vendor_mapping",)),
+            ):
+                definitions = Path(source_path).read_text(encoding="utf-8")
+                for table in tables:
+                    match = re.search(r"create table if not exists (?:public\.)?" + table
+                                      + r"\s*\(.*?\n\s*\);", definitions, re.IGNORECASE | re.DOTALL)
+                    assert match is not None, f"missing retained schema definition: {table}"
+                    conn.execute(match.group().replace("public.", f'"{schema}".'))
             conn.execute(
                 _schema_scoped_sql("business_api/sql/009_phase9_business_role_rls.sql", schema)
             )

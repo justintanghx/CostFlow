@@ -96,6 +96,8 @@ def test_grouped_pending_override_rebuilds_stale_project_financial_schema(postgr
                     "values('local',%s,'Grouped pending fixture')",
                     (project_id,),
                 )
+                await cur.execute("insert into cloud_cost_code_dict(org_id,code,description,level) "
+                                  "values('local','01-00-0000','General',1)")
                 await cur.execute(
                     "insert into cloud_cost_code_overrides("
                     "org_id,project_id,cost_code,field_key,override_value,revision) "
@@ -133,7 +135,7 @@ def test_grouped_pending_override_rebuilds_stale_project_financial_schema(postgr
                 )
                 rows = await cur.fetchall()
                 facts = _financial_facts_by_code(
-                    rows, project_ids=(project_id,), entries={},
+                    rows, project_ids=(project_id,), entries={"01-00-0000": {"level": 1}},
                     expected_revision=result.output_revision,
                 )
                 assert rows[0]["values"]["financial_by_cost_code_schema_version"] == (
@@ -153,9 +155,9 @@ def test_grouped_pending_override_rebuilds_stale_project_financial_schema(postgr
     _run_async(scenario())
 
 
-def test_financial_contract_reads_one_revision_bound_definition_from_real_postgres() -> None:
+def test_financial_contract_reads_one_revision_bound_definition_from_real_postgres(postgres_dsn) -> None:
     project_id = f"pg-financial-{uuid.uuid4().hex}"
-    conn = connect(POSTGRES_DSN, row_factory=dict_row)
+    conn = connect(postgres_dsn, row_factory=dict_row)
     try:
         with conn.cursor() as cur:
             cur.execute(
@@ -216,7 +218,7 @@ def test_financial_contract_reads_one_revision_bound_definition_from_real_postgr
                 return [dict(row) for row in cur.fetchall()]
 
         provider = PostgresReadModelProvider(
-            POSTGRES_DSN,
+            postgres_dsn,
             query_runner=query_runner,
         )
         contract = provider.financial_summary(
@@ -611,18 +613,18 @@ async def _assert_project_scoped_supplier_and_contract_identity(dsn) -> None:
         await conn.close()
 
 
-def test_cutover_before_image_schema_has_post_apply_hash_guard() -> None:
+def test_cutover_before_image_schema_has_post_apply_hash_guard(postgres_dsn) -> None:
     if os.name == "nt":
         asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
 
     async def scenario() -> None:
-        conn = await AsyncConnection.connect(POSTGRES_ADMIN_DSN, row_factory=dict_row)
+        conn = await AsyncConnection.connect(_scoped_admin_dsn(postgres_dsn), row_factory=dict_row)
         try:
             async with conn.cursor() as cur:
                 await cur.execute(
                     """select is_nullable,column_default
                     from information_schema.columns
-                    where table_schema='public'
+                    where table_schema=current_schema()
                       and table_name='business_cutover_before_images'
                       and column_name='applied_content_hash'"""
                 )
@@ -897,7 +899,7 @@ def test_business_role_session_acl_protects_real_postgres_mutations(postgres_dsn
     asyncio.run(scenario())
 
 
-def test_cutover_policy_targets_have_complete_real_postgres_schema_matrix() -> None:
+def test_cutover_policy_targets_have_complete_real_postgres_schema_matrix(postgres_dsn) -> None:
     assert CUTOVER_POLICY_PATH.is_file(), (
         f"full-cloud cutover policy is required for the real PostgreSQL gate: {CUTOVER_POLICY_PATH}"
     )
@@ -915,7 +917,7 @@ def test_cutover_policy_targets_have_complete_real_postgres_schema_matrix() -> N
     assert len(target_actions) == 39
 
     async def scenario() -> None:
-        conn = await AsyncConnection.connect(POSTGRES_ADMIN_DSN, row_factory=dict_row)
+        conn = await AsyncConnection.connect(_scoped_admin_dsn(postgres_dsn), row_factory=dict_row)
         try:
             async with conn.cursor() as cur:
                 issues: list[str] = []
@@ -924,21 +926,21 @@ def test_cutover_policy_targets_have_complete_real_postgres_schema_matrix() -> N
                         # The v1 cutover policy is historical evidence. Formal
                         # migration 056 preserves these rows under a read-only
                         # name; it must not recreate a writable cutover target.
-                        await cur.execute("select to_regclass('public.cloud_worker_master') as old_table,"
-                                          "to_regclass('public.business_retired_worker_master') as retired_table")
+                        await cur.execute("select to_regclass('cloud_worker_master') as old_table,"
+                                          "to_regclass('business_retired_worker_master') as retired_table")
                         retirement = await cur.fetchone()
                         if retirement["retired_table"] is not None:
                             assert retirement["old_table"] is None
                             target = "business_retired_worker_master"
                             await cur.execute("select has_table_privilege('costflow_business',%s,'SELECT') as readable,"
                                               "has_table_privilege('costflow_business',%s,'INSERT,UPDATE,DELETE,TRUNCATE') as writable",
-                                              ("public." + target, "public." + target))
+                                              (target, target))
                             privilege = await cur.fetchone()
                             assert privilege["readable"] and not privilege["writable"]
                     await cur.execute(
                         """select column_name,is_nullable,column_default,is_identity,is_generated
                         from information_schema.columns
-                        where table_schema='public' and table_name=%s
+                        where table_schema=current_schema() and table_name=%s
                         order by ordinal_position""",
                         (target,),
                     )
@@ -967,7 +969,7 @@ def test_cutover_policy_targets_have_complete_real_postgres_schema_matrix() -> N
                         join pg_catalog.pg_attribute attribute
                           on attribute.attrelid=target_table.oid
                          and attribute.attnum=key.attnum
-                        where namespace.nspname='public'
+                        where namespace.nspname=current_schema()
                           and target_table.relname=%s
                           and index_definition.indisprimary
                         order by key.key_order""",
@@ -991,13 +993,13 @@ def test_cutover_policy_targets_have_complete_real_postgres_schema_matrix() -> N
     asyncio.run(scenario())
 
 
-def test_cloud_authority_targets_upsert_tombstone_restore_in_real_postgres() -> None:
+def test_cloud_authority_targets_upsert_tombstone_restore_in_real_postgres(postgres_dsn) -> None:
     if os.name == "nt":
         asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
 
     async def scenario() -> None:
         user = UserContext(user_id="pg-user", role="editor", project_ids=[])
-        conn = await AsyncConnection.connect(POSTGRES_DSN, row_factory=dict_row)
+        conn = await AsyncConnection.connect(postgres_dsn, row_factory=dict_row)
         try:
             async with conn.cursor() as cur:
                 cases = (
@@ -1238,7 +1240,7 @@ def test_mutation_idempotency_serializes_concurrency_and_rejects_cross_path_reus
     asyncio.run(scenario())
 
 
-def test_blank_cost_code_pending_edit_persists_zero_lock_in_real_postgres() -> None:
+def test_blank_cost_code_pending_edit_persists_zero_lock_in_real_postgres(postgres_dsn) -> None:
     """A blank pending edit keeps its exact Cost Code node locked at zero."""
     if os.name == "nt":
         asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
@@ -1257,7 +1259,7 @@ def test_blank_cost_code_pending_edit_persists_zero_lock_in_real_postgres() -> N
             role="admin",
             project_ids=[project_id],
         )
-        conn = await AsyncConnection.connect(POSTGRES_ADMIN_DSN, row_factory=dict_row)
+        conn = await AsyncConnection.connect(_scoped_admin_dsn(postgres_dsn), row_factory=dict_row)
         try:
             async with conn.cursor() as cur:
                 await cur.execute(
@@ -1377,7 +1379,7 @@ def test_blank_cost_code_pending_edit_persists_zero_lock_in_real_postgres() -> N
     asyncio.run(scenario())
 
 
-def test_contract_project_edit_resolves_authoritative_name_in_real_postgres() -> None:
+def test_contract_project_edit_resolves_authoritative_name_in_real_postgres(postgres_dsn) -> None:
     if os.name == "nt":
         asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
 
@@ -1391,7 +1393,7 @@ def test_contract_project_edit_resolves_authoritative_name_in_real_postgres() ->
             role="editor",
             project_ids=list(project_ids),
         )
-        conn = await AsyncConnection.connect(POSTGRES_ADMIN_DSN, row_factory=dict_row)
+        conn = await AsyncConnection.connect(_scoped_admin_dsn(postgres_dsn), row_factory=dict_row)
         try:
             async with conn.cursor() as cur:
                 for project_id, project_name in zip(project_ids, project_names, strict=True):
@@ -1434,7 +1436,7 @@ def test_contract_project_edit_resolves_authoritative_name_in_real_postgres() ->
     asyncio.run(scenario())
 
 
-def test_report_capture_job_persists_authoritative_snapshot_in_real_postgres() -> None:
+def test_report_capture_job_persists_authoritative_snapshot_in_real_postgres(postgres_dsn) -> None:
     if os.name == "nt":
         asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
 
@@ -1442,7 +1444,7 @@ def test_report_capture_job_persists_authoritative_snapshot_in_real_postgres() -
         run_id = uuid.uuid4().hex
         project_id = f"pg-report-project-{run_id}"
         job_id = f"pg-report-job-{run_id}"
-        conn = await AsyncConnection.connect(POSTGRES_DSN, row_factory=dict_row)
+        conn = await AsyncConnection.connect(postgres_dsn, row_factory=dict_row)
         try:
             async with conn.cursor() as cur:
                 await cur.execute(

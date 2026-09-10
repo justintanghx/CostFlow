@@ -319,6 +319,12 @@ class SplitEngine:
                 suffix = str(row.row_id).rsplit("-L3-", 1)[-1]
                 entry_index = int(suffix) if suffix.isdecimal() else -1
                 descriptions = str(record.get("desc_details") or "").split("|")
+                if (len(descriptions) != len(entry_amounts)
+                        and str(record.get("flow_type") or "").startswith("Payment")):
+                    # The frozen Payment adapter stores item reasons in this
+                    # field. Accept only a complete positional list, keeping
+                    # source text intact and never borrowing a parent reason.
+                    descriptions = str(record.get("desc_reason") or "").split("|")
                 detail = (
                     descriptions[entry_index].strip()
                     if len(descriptions) == len(entry_amounts)

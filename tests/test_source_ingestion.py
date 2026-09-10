@@ -19,6 +19,55 @@ from costflow.integrations.source_ingestion import (
 )
 
 
+def test_payment_hard_cost_export_item_reasons_reach_each_amount_leaf(tmp_path, monkeypatch):
+    """Actual export headers; private source values are not stored in this fixture."""
+    from decimal import Decimal
+
+    from costflow.cost_code import CostCodeIndex
+    from costflow.project_map import ProjectIndex
+    from costflow.schema import Record
+    from costflow.services import budget_recognition
+    from costflow.split_engine import SplitEngine
+
+    prefix = "Payment Details (Project Expense - Hard Cost)"
+    amounts = ["0", *(["1000"] * 30), "27881.36"]
+    reasons = [f"For Payment - item {chr(65 + i // 26)}{chr(65 + i % 26)}" for i in range(32)]
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.title = "Payment Request 2026"
+    sheet.append(["Request No.", "Status", "Level", "Confirm Total Amount", prefix + "-Project",
+                  prefix + "-Cost Code", prefix + "-Reason for payment", prefix + "-Amount"])
+    sheet.append(["test-payment-32", "Under Review", "Project Expense (Hard Cost)", "57881.36",
+                  "|".join(["12345 Example Avenue"] * 32), None, "|".join(reasons), "|".join(amounts)])
+    path = tmp_path / "payment.xlsx"
+    workbook.save(path)
+    before = path.read_bytes()
+    source, = transform_artifact_to_flow_rows(SOURCE_PAYMENT_LARK, str(path))
+    assert source["desc_details"] == "" and source["desc_reason"].split("|") == reasons
+    assert source["sw_cost_code"] == ""
+    seen = []
+    original = budget_recognition.recognize_split_cost_code
+
+    def observe(raw, detail, index):
+        seen.append((raw, detail))
+        return original(raw, detail, index)
+
+    monkeypatch.setattr(budget_recognition, "recognize_split_cost_code", observe)
+    record = Record(record_id=1, excel_row=2, raw=dict(source), effective=dict(source))
+    engine = SplitEngine(ProjectIndex([]), CostCodeIndex([]))
+    rows = engine.auto_split(record)
+    parents = {row.parent_row_id for row in rows if row.parent_row_id}
+    leaves = [row for row in rows if row.row_id not in parents]
+    assert [Decimal(str(row.split_amount)) for row in leaves] == [Decimal(value) for value in amounts]
+    assert sum(Decimal(str(row.split_amount)) for row in leaves) == Decimal("57881.36")
+    assert seen == [("", detail) for detail in reasons]
+    seen.clear()
+    for leaf in leaves:
+        engine._recognize_cost_code_row(leaf, record)
+    assert seen == [("", detail) for detail in reasons]
+    assert record.raw == source and record.effective == source and path.read_bytes() == before
+
+
 class SourceIngestionTest(unittest.TestCase):
     def test_nonempty_lark_rows_without_request_number_use_fingerprint_identity(self):
         raw_rows = [

@@ -1130,9 +1130,9 @@ def test_remaining_editable_snapshots_publish_authoritative_ui_values() -> None:
         if view_key == "flow":
             assert row["values"]["contract_ids"] == ["contract-1"]
             assignment = row["field_mutations"]["attributed_contract"]
-            assert assignment["entity_type"] == "contract_row_override"
+            assert assignment["entity_type"] == "split_row"
             assert assignment["payload"]["row_id"] == "flow-row-1"
-            assert assignment["payload"]["field_key"] == "contract_ids"
+            assert assignment["payload"]["field_key"] == "attributed_contract"
         for field in row["editable_fields"]:
             assert field in row["values"]
             assert field in row["field_revisions"]

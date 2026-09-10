@@ -52,7 +52,8 @@ def _published_candidate_input():
         "sources": {},
         "contracts": {"source_complete": True, "projection_revision": "2", "contracts": [
             {"id": "new-contract", "project_id": "project-1", "contract_name": "New contract", "contract_amount": 123}],
-            "lines": []},
+            "lines": [{"id": "new-line", "contract_id": "new-contract", "project_id": "project-1",
+                       "scope_cost_code": "01-00-0010", "split_amount": 123}]},
         "project_master_rows": projects,
         "directory": {"project_master_rows": projects, "candidate_sources": {}},
         "shared_subtrees": preencode_project_json([projects]),
@@ -99,7 +100,7 @@ def test_candidate_publication_reuses_row_authority_and_shared_project_directory
         binding = descriptor.get("binding_values", {}).get("_contract_options_source")
         if binding:
             assert binding in sources, "unchanged row authority must reference newly refreshed scoped options"
-    assert any(option["value"] == "new-contract" for key, source in sources.items()
+    assert any(option["value"] == "new-line" for key, source in sources.items()
                if key.startswith("contract_ledger:") for option in source["options"])
 
 

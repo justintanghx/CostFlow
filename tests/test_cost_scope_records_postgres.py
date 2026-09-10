@@ -92,7 +92,7 @@ def test_contract_cost_scope_avoids_pairwise_catalog_comparisons(postgres_dsn):
         assert [row["vendor_name"] for row in current] == ["Imported Vendor"] * 4 + ["Manual Vendor"] * 2
         reconciled = reconcile_effective_contract_line_amounts(current)
         assert reconciled == reconcile_effective_contract_line_amounts(baseline)
-        assert [row["split_amount"] for row in reconciled[-2:]] == [120, 0]
+        assert [row["split_amount"] for row in reconciled[-2:]] == [120, 50]
         from business_api.project_rollup_jobs import COST_CODE_FINANCIAL_FACT_SCHEMA_VERSION
 
         def scope(statement):
