@@ -312,6 +312,19 @@ class SplitEngine:
             detail = " ".join(
                 str(record.get(k) or "") for k in ("desc_details", "desc_reason", "desc_project")
             )
+            entry_amounts = split_multi_token(record.get("flow_split_amount"))
+            if row.level == 3 and len(entry_amounts) >= 2:
+                # Generated leaf IDs retain source position across sorting and
+                # re-recognition. Never use the parent description for an item.
+                suffix = str(row.row_id).rsplit("-L3-", 1)[-1]
+                entry_index = int(suffix) if suffix.isdecimal() else -1
+                descriptions = str(record.get("desc_details") or "").split("|")
+                detail = (
+                    descriptions[entry_index].strip()
+                    if len(descriptions) == len(entry_amounts)
+                    and 0 <= entry_index < len(descriptions)
+                    else ""
+                )
         code, desc_zh, state = recognize_split_cost_code(
             row.cost_code, detail, self.cost_code_index
         )
@@ -1255,7 +1268,7 @@ class SplitEngine:
         # 流程拆分金额给出每个分项金额时 → 一项一行、保留重复成本码 (决策Q1)。
         has_entry_amounts = len(amt_raw) >= 2
         multi_project = len(projects) > 1
-        multi_code = len(codes) > 1 or (has_entry_amounts and len(code_raw) >= 2)
+        multi_code = len(codes) > 1 or has_entry_amounts
 
         # If neither dimension needs splitting, this row is a single row.
         if not multi_project and not multi_code:
@@ -1419,6 +1432,8 @@ class SplitEngine:
             # 保留全部条目(含重复)，否则去重 (Fix 5)。
             l1.split_dim = "cost_code"
             effective_codes = code_raw if has_entry_amounts else codes
+            if has_entry_amounts and len(code_raw) <= 1:
+                effective_codes = [(code_raw[0] if code_raw else "")] * len(amt_raw)
             shared_proj = proj_raw[0] if proj_raw else (projects[0] if projects else "")
             amts = _amounts_for(effective_codes)
             for i, c in enumerate(effective_codes):

@@ -227,7 +227,7 @@ def test_cost_code_view_never_uses_stale_recognition_snapshot_as_description() -
     assert detail["cell_backgrounds"]["recognized_cost_code"] == "#FFF59D"
 
 
-def test_cost_code_scope_alias_uses_unique_dictionary_description() -> None:
+def test_cost_code_scope_requires_complete_dictionary_identity() -> None:
     entries = {
         "01-21-0000": {"description": "Allowances", "desc_zh": "预留金"},
         "02-00-0000": {"description": "Existing Conditions", "desc_zh": "现状"},
@@ -235,14 +235,14 @@ def test_cost_code_scope_alias_uses_unique_dictionary_description() -> None:
     }
 
     assert _scope_cost_code("001-2100 Allowances", entries) == "01-21-0000"
-    assert _scope_cost_code("legacy 预留金", entries) == "01-21-0000"
+    assert _scope_cost_code("legacy 预留金", entries) == "(unrecognized)"
     assert _cost_code_parent_key("cc-001-2100 Allowances", entries) == (
         "scope:01-21-0000"
     )
     assert _scope_cost_code(
         "32-17-0030 Exterior Improvements - Driveway Approach - Driveway Approach Subcontractor",
         entries,
-    ) == "32-17-0000"
+    ) == "(unrecognized)"
     assert _scope_cost_code(
         "010-1400 Signage",
         {"10-14-0000": {"description": "Signage"}, "10-14-0030": {"description": "Signage"}},
@@ -411,7 +411,7 @@ def test_cost_code_runtime_binds_description_suffix_to_existing_financial_fact(
     rows = analysis_projections._build_cost_code_rows(
         {
             "flows": [flow],
-            "entries": {},
+            "entries": {"04-1400": {"description": "Material"}},
             "facts": {
                 "04-1400": {
                     "level": 0,
@@ -487,14 +487,14 @@ def test_cost_code_hierarchy_does_not_attach_same_level_code_prefix(
     populated = analysis_projections._build_cost_code_rows(
         {
             "flows": [{"row_id": "not-presented"}],
-            "entries": {},
+            "entries": {code: {"level": 3} for code in facts},
             "facts": facts,
             "contract_displays": {},
         }
     )
     empty = _build_empty_flow_cost_code_rows(
         {
-            "entries": {},
+            "entries": {code: {"level": 3} for code in facts},
             "facts": facts,
             "contract_displays": {},
         }
@@ -2167,7 +2167,7 @@ def test_fee_category_analysis_projection_matches_local_no_contract_oracle() -> 
     assert [row["scope_cost_code"] for row in details] == [
         "01-00-0010",
         "01-00-0020",
-        "99-99-9999",
+        "",  # Unknown code has no dictionary scope.
     ]
     assert all(row["parent_row_key"].startswith("fee:") for row in details)
     assert FEE_SUBCONTRACTOR not in expected
@@ -2204,7 +2204,7 @@ def test_fee_category_uses_leaf_description_for_preserved_raw_cost_code() -> Non
         for row in response.json()["payload"]["rows"]
         if row["values"]["row_kind"] == "detail"
     ]
-    raw_detail = next(row for row in details if row["scope_cost_code"] == "12-30-0010")
+    raw_detail = next(row for row in details if row["scope_cost_code"] == "")
     # P1 classifies preserved raw codes from the live dictionary entry only;
     # a recognition snapshot description is not a dictionary substitute.
     assert raw_detail["parent_row_key"] == (
@@ -3270,7 +3270,7 @@ def test_subject_off_process_detail_uses_own_mutation_and_disappears_after_sourc
     assert not any(row["values"].get("off_process_id") for row in load()["rows"])
 
 
-def test_cost_code_runtime_allows_one_source_row_under_multiple_cost_codes() -> None:
+def test_cost_code_runtime_keeps_ambiguous_unsplit_source_in_one_unclassified_scope() -> None:
     runner = _AnalysisRunner()
     flow = runner.flow_rows[0]
     flow["recognized_cost_code"] = ""
@@ -3287,10 +3287,9 @@ def test_cost_code_runtime_allows_one_source_row_under_multiple_cost_codes() -> 
     )
     source_rows = [row for row in native["rows"] if row["values"]["row_id"] == "leaf-labor-1"]
     assert {row["values"]["parent_row_key"] for row in source_rows} == {
-        "scope:01-00-0010",
-        "scope:01-00-0020",
+        f"scope:{UNCATEGORIZED_COST_CODE_BUCKET_ID}",
     }
-    assert len({row["row_key"] for row in source_rows}) == 2
+    assert len({row["row_key"] for row in source_rows}) == 1
 
     financial = build_financial_contract(
         [runner.project_financial_rows["project-1"]],
@@ -3308,7 +3307,7 @@ def test_cost_code_runtime_allows_one_source_row_under_multiple_cost_codes() -> 
     runtime_source_rows = [
         row for row in runtime_payload["rows"] if row["values"]["row_id"] == "leaf-labor-1"
     ]
-    assert len(runtime_source_rows) == 2
+    assert len(runtime_source_rows) == 1
     for row in runtime_source_rows:
         assert {
             "recognized_project_name",

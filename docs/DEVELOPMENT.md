@@ -140,6 +140,19 @@ date events expand into four granularities locally; actual zero/refund-net-zero
 entries, complete axes and exports are preserved. No period matrices or five
 separate presentation tables are published for new project generations.
 
+Cost-code financial facts v12 classify each own contribution against complete
+dictionary identities before ancestor aggregation. Unknown or empty codes enter
+one unclassified bucket; neither descriptions, prefixes nor historical fact keys
+create dictionary membership. A dictionary parent may retain its own expenses.
+Display grouping uses the same classification while preserving source fields.
+Deployment requires authorized regeneration of older financial facts; the client
+must not relabel stale aggregates as current financial results.
+
+Explicit Payment item amounts independently require one leaf per item, including
+repeated project names and zero amounts. Empty source codes stay empty. Generated
+item leaves use only their corresponding source description for recognition;
+missing item descriptions cannot fall back to a parent description.
+
 Derived desktop views reuse immutable, already-validated JSON bytes, limited to
 four entries and 128 MiB per runtime. Account, organization, project, view, facts
 revision/hash, assembler and independently verified preferences bind reuse.

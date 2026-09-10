@@ -15,6 +15,26 @@ def explicit_cost_code(value: str) -> str:
     return ""
 
 
+def dictionary_cost_code(value: str, index) -> str:
+    """Resolve an existing dictionary identity, never a guessed parent or name.
+
+    ``index`` may be the dictionary mapping or CostCodeIndex. Recognized labels
+    may include their display suffix; normalization still has to match a full
+    existing code. Multiple distinct codes are not one financial identity.
+    """
+    text = str(value or "").strip()
+    if not text or "|" in text:
+        return ""
+    token = text.split()[0]
+    for candidate in dict.fromkeys((text, token, explicit_cost_code(token))):
+        if not candidate:
+            continue
+        entry = index.get(candidate)
+        if entry is not None:
+            return str(getattr(entry, "code", candidate))
+    return ""
+
+
 def normalise_cost_code(value: str) -> str:
     text = str(value or "").strip()
     # Legacy Speed/Lark exports compact the canonical three segments as

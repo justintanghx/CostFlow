@@ -49,6 +49,34 @@ def _args(bundle):
     return dict(expected_hash=project_facts_content_hash(bundle), expected_org_id="local", expected_project_id="project-1")
 
 
+def test_unknown_cost_leaf_groups_once_before_presenting_financial_facts():
+    from costflow.constants import UNCATEGORIZED_COST_CODE_BUCKET_ID
+    from costflow.services.project_fact_views import _build_cost_code_rows
+    from tests.test_contract_financial_rollup import _flow, _load
+
+    scope, _ = _fixture()
+    original = dict(scope["flows"][0])
+    original.update(cost_code="01-10-9999", recognized_cost_code="01-10-9999",
+                    flow_cost_code="01-10-9999", split_amount=575, flow_amount=575)
+    scope["flows"] = [original]
+    facts = _load(flows=[_flow(575, code="01-10-9999")])
+    scope["facts"] = {row["cost_code"]: row for row in facts.cost_codes}
+    scope["entries"] = {code: {"code": code, "level": level, "description": "Scope"}
+                        for code, level in (("01-00-0000", 1), ("01-10-0000", 2),
+                                            ("01-10-0010", 3))}
+    scope["cost_code_rows"] = list(scope["entries"].values())
+    rows = _build_cost_code_rows(scope)
+    headers = [row for row in rows if row["values"]["is_group"]]
+    unknown = [row for row in headers if row["group_key"] == UNCATEGORIZED_COST_CODE_BUCKET_ID]
+    assert len(unknown) == 1
+    assert float(unknown[0]["values"]["subject_incurred_dynamic_cost"]) == 575
+    details = [row for row in rows if not row["values"]["is_group"]]
+    assert len(details) == 1
+    assert details[0]["values"]["parent_row_key"] == unknown[0]["row_key"]
+    assert details[0]["values"]["flow_cost_code"] == "01-10-9999"
+    assert scope["flows"][0] == original
+
+
 @pytest.mark.parametrize("canonical", [False, True])
 def test_project_fact_byte_decode_keeps_full_validation_and_legacy_hash_fallback(monkeypatch, canonical):
     import hashlib

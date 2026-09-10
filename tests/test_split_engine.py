@@ -22,6 +22,36 @@ def _leaves(rows):
     return [r for r in rows if r.row_id not in parents]
 
 
+def test_payment_entry_amounts_preserve_repeated_project_empty_code_and_own_description(monkeypatch):
+    from costflow.services import budget_recognition
+
+    details = [f"line {i}" for i in range(32)]
+    amounts = [0, *([1000] * 30), 27881.36]
+    record = make_record(sw_project_addr=" | ".join(["Project A"] * 32),
+                         sw_cost_code="", flow_split_amount=" | ".join(map(str, amounts)),
+                         desc_details=" | ".join(details), desc_reason="parent description",
+                         amount="57881.36")
+    seen = []
+
+    def recognize(raw, detail, index):
+        seen.append((raw, detail))
+        return "", "", "unmatched"
+
+    monkeypatch.setattr(budget_recognition, "recognize_split_cost_code", recognize)
+    engine = make_engine()
+    rows = engine.auto_split(record)
+    leaves = _leaves(rows)
+    assert len(leaves) == 32
+    assert [r.split_amount for r in leaves] == amounts
+    assert round(sum(r.split_amount for r in leaves), 2) == 57881.36
+    assert all(r.project_name == "Project A" and r.cost_code == "" for r in leaves)
+    assert seen == [("", detail) for detail in details]
+    seen.clear()
+    for row in leaves:
+        engine._recognize_cost_code_row(row, record)
+    assert seen == [("", detail) for detail in details]
+
+
 class PureHelpersTest(unittest.TestCase):
     """识别重构用的纯函数(无 Qt/DB)。"""
 

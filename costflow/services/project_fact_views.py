@@ -14,7 +14,7 @@ from typing import Any
 
 from costflow.constants import UNCATEGORIZED_COST_CODE_BUCKET_ID
 from costflow.cost_rollup import code_ancestors
-from costflow.services.cost_code_utils import normalise_cost_code
+from costflow.services.cost_code_utils import dictionary_cost_code
 from costflow.services.project_facts import ReadModelUnavailable
 from costflow.services.runtime_presentation import (
     COST_CODE_BUDGET_SPAN_FIELDS,
@@ -86,6 +86,30 @@ def _p1_presenter_rows(
     from costflow.views import presenter
     from costflow.views.grid_columns import ViewMode
 
+    cost_codes = CostCodeIndex(
+        [
+            CostCodeEntry(
+                code=_text(row.get("code")),
+                description=_text(row.get("description")),
+                desc_zh=_text(row.get("desc_zh")),
+                scope_en=_text(row.get("scope_en")),
+                scope_zh=_text(row.get("scope_zh")),
+                level=_int(row.get("level")) or 3,
+                sort_index=_int(row.get("sort_index")),
+            )
+            for row in sorted(
+                scope.get("cost_code_rows") or (),
+                key=lambda item: (
+                    _text(item.get("code")),
+                    _text(item.get("description")).casefold(),
+                    _text(item.get("desc_zh")).casefold(),
+                    _int(item.get("sort_index")),
+                ),
+            )
+            if _text(row.get("code"))
+        ]
+    )
+
     flows = [dict(row) for row in scope.get("flows") or ()]
     records: list[Record] = []
     record_by_identity: dict[tuple[str, str], Record] = {}
@@ -154,7 +178,10 @@ def _p1_presenter_rows(
             ),
             recognized_project_state=_text(flow.get("recognized_project_state")),
             recognized_project_name=_text(flow.get("recognized_project_name")),
-            recognized_cost_code=_text(flow.get("recognized_cost_code")),
+            recognized_cost_code=(
+                dictionary_cost_code(_text(flow.get("recognized_cost_code")), cost_codes)
+                or UNCATEGORIZED_COST_CODE_BUCKET_ID
+            ),
             recognized_cost_code_state=_text(flow.get("recognized_cost_code_state")),
             recognized_cost_code_desc=_text(flow.get("recognized_cost_code_desc")),
             is_off_process=bool(flow.get("is_off_process")),
@@ -166,29 +193,6 @@ def _p1_presenter_rows(
     for record_rows in rows_by_record.values():
         record_rows.sort(key=lambda item: (item.sort_order, item.row_id))
 
-    cost_codes = CostCodeIndex(
-        [
-            CostCodeEntry(
-                code=_text(row.get("code")),
-                description=_text(row.get("description")),
-                desc_zh=_text(row.get("desc_zh")),
-                scope_en=_text(row.get("scope_en")),
-                scope_zh=_text(row.get("scope_zh")),
-                level=_int(row.get("level")) or 3,
-                sort_index=_int(row.get("sort_index")),
-            )
-            for row in sorted(
-                scope.get("cost_code_rows") or (),
-                key=lambda item: (
-                    _text(item.get("code")),
-                    _text(item.get("description")).casefold(),
-                    _text(item.get("desc_zh")).casefold(),
-                    _int(item.get("sort_index")),
-                ),
-            )
-            if _text(row.get("code"))
-        ]
-    )
     project_resolver = ProjectResolver(
         ProjectIndex(
             [
@@ -377,35 +381,6 @@ def _build_cost_code_rows(scope: Mapping[str, Any]) -> list[dict[str, Any]]:
     presenter_rows, flow_by_row_id = _p1_presenter_rows(scope, view_key="cost_code")
     entries = dict(scope.get("entries") or {})
     facts = dict(scope.get("facts") or {})
-    # Source/presenter rows may still carry a human suffix (``04-1400
-    # Material``) while the persisted financial fact is correctly keyed by
-    # ``04-1400``.  Dictionary entries are not guaranteed for every historical
-    # source code, so identity resolution must also recognize the finite set of
-    # authoritative fact keys.  This is display binding only: original source
-    # text remains in the private/source fields below.
-    authority_markers = (
-        "row_count",
-        "own_budget_amount",
-        "own_incurred_amount",
-        "own_paid_amount",
-        "own_contract_amount",
-        "budget_amount",
-        "incurred_amount",
-        "paid_amount",
-        "contract_amount",
-        "dynamic_amount",
-        "pending_amount",
-        "budget_overrun",
-        "budget_surplus",
-        "has_own_budget",
-        "has_budget",
-    )
-    identity_entries = {
-        code: {}
-        for code, fact in facts.items()
-        if any(fact.get(field) not in (None, "", 0, 0.0) for field in authority_markers)
-    }
-    identity_entries.update(entries)
     contracts = dict(scope.get("contract_displays") or {})
     override_revisions = dict(scope.get("cost_code_override_revisions") or {})
     rows: list[dict[str, Any]] = []
@@ -419,7 +394,9 @@ def _build_cost_code_rows(scope: Mapping[str, Any]) -> list[dict[str, Any]]:
             if not code and source_row_id.startswith("cc-"):
                 code = source_row_id[3:]
             if code != UNCATEGORIZED_COST_CODE_BUCKET_ID:
-                code = _scope_cost_code(code, identity_entries)
+                code = _scope_cost_code(code, entries)
+                if code == "(unrecognized)":
+                    code = UNCATEGORIZED_COST_CODE_BUCKET_ID
             level = _int(row.cost_code_level) or 3
             ancestors = code_ancestors(code)
             if ancestors:
@@ -581,7 +558,7 @@ def _build_cost_code_rows(scope: Mapping[str, Any]) -> list[dict[str, Any]]:
         flow = flow_by_row_id.get(source_row_id)
         if flow is None:
             raise ReadModelUnavailable("P1 presenter emitted an unbound Cost Code detail row")
-        parent_key = _cost_code_parent_key(row.merge_group, identity_entries)
+        parent_key = _cost_code_parent_key(row.merge_group, entries)
         parent = header_values.get(parent_key)
         if parent is None:
             raise ReadModelUnavailable("P1 presenter Cost Code hierarchy is incomplete")
@@ -1234,51 +1211,9 @@ def _scope_cost_code(
     raw_code: str,
     entries: Mapping[str, Mapping[str, Any]],
 ) -> str:
-    unmatched = ""
-    for token in _text(raw_code).split("|"):
-        clean = token.strip()
-        # The released presenter uses a language-neutral semantic bucket on
-        # the wire, while persisted project-rollup facts historically use the
-        # financial authority key ``(unrecognized)``.  They are the same
-        # business bucket; normalize before dictionary matching so a project
-        # with uncategorized Flow rows does not become an unavailable view.
-        if clean == UNCATEGORIZED_COST_CODE_BUCKET_ID:
-            return "(unrecognized)"
-        if clean in entries:
-            return clean
-        # Some released source sheets carry the human description in the
-        # same cell (for example ``001-2100 Allowances``).  The dictionary key
-        # is still the canonical identity; never let the display suffix create
-        # a second financial bucket or bypass the persisted rollup fact.
-        code_prefix = clean.split(maxsplit=1)[0] if clean else ""
-        if code_prefix in entries:
-            return code_prefix
-        # A source row may carry a valid leaf code that the company dictionary
-        # intentionally represents only at its parent section. Resolve that
-        # normalized code to the nearest existing dictionary ancestor instead
-        # of publishing the human display string as a second financial bucket.
-        normalized = normalise_cost_code(clean)
-        if normalized in entries:
-            return normalized
-        for ancestor in code_ancestors(normalized):
-            if ancestor in entries:
-                return ancestor
-        description_suffix = clean[len(code_prefix) :].strip() if code_prefix else ""
-        if description_suffix:
-            description_matches = [
-                code
-                for code, entry in entries.items()
-                if description_suffix.casefold()
-                in {
-                    _text(entry.get("description")).casefold(),
-                    _text(entry.get("desc_zh")).casefold(),
-                }
-            ]
-            if len(description_matches) == 1:
-                return description_matches[0]
-        if clean and not unmatched:
-            unmatched = clean
-    return unmatched or "(unrecognized)"
+    """Resolve only complete dictionary identities; never guess an ancestor."""
+    return dictionary_cost_code(raw_code, entries) or "(unrecognized)"
+
 
 def _cost_code_parent_key(
     merge_group: Any,

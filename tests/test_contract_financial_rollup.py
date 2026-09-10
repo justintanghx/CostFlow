@@ -65,6 +65,16 @@ def test_unassigned_flow_does_not_disappear_under_contract_commitment():
     assert facts.dynamic == Decimal("2000")
 
 
+def test_unknown_leaf_is_unclassified_before_ancestor_rollup():
+    facts = _load(flows=[_flow("4636.23"), _flow("3093.41", code="01-10-9999")])
+    by_code = {row["cost_code"]: row for row in facts.cost_codes}
+    assert by_code["(unrecognized)"]["own_incurred_amount"] == 3093.41
+    assert by_code["01-10-0000"]["incurred_amount"] == 4636.23
+    assert by_code["01-00-0000"]["incurred_amount"] == 4636.23
+    assert "01-10-9999" not in by_code
+    assert facts.incurred == Decimal("7729.64")
+
+
 def test_each_contract_keeps_its_own_overrun_and_unpaid_commitment():
     facts = _load(contracts=[_contract("a", 500), _contract("b", 500)],
                   flows=[_flow(700, "a"), _flow(200, "b")])

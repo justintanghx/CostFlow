@@ -34,7 +34,7 @@ ORG_ID = "local"
 PROJECT_ROLLUP_JOB_TYPE = "recalculate_project_rollups"
 PROJECT_ROLLUP_KEY = "project_rollup"
 COST_CODE_FINANCIAL_FACT_SCHEMA_VERSION = (
-    "costflow.project_cost_code_financial_fact.v11"
+    "costflow.project_cost_code_financial_fact.v12"
 )
 _COST_CODE_OVERRIDE_FIELDS = frozenset(
     {"incurred", "unincurred", "unincurred_remark"}
@@ -1313,27 +1313,10 @@ def _cost_code_index(rows: list[dict[str, Any]]):
 
 
 def _resolve_financial_cost_code(cost_code_index: Any, value: Any) -> str:
-    """Return a canonical dictionary code without inventing legacy mappings.
+    """Classify own contributions before any hierarchy aggregation."""
+    from costflow.services.cost_code_utils import dictionary_cost_code
 
-    Flow and off-process sources can persist the stable canonical code together
-    with a human description in the same cell.  Treat that as the dictionary
-    code so one business amount cannot split into two display buckets.  Values
-    such as ``04-1400`` are intentionally left untouched: the domain contract
-    classifies them as non-standard and does not define a safe three-level
-    mapping.
-    """
-
-    from costflow.services.cost_code_utils import normalise_cost_code
-
-    text = str(value or "").strip()
-    if not text:
-        return "(unrecognized)"
-    entry = cost_code_index.get(text)
-    if entry is not None:
-        return str(entry.code)
-    token = text.split()[0] if text.split() else text
-    normalized = normalise_cost_code(token)
-    return normalized or text
+    return dictionary_cost_code(value, cost_code_index) or "(unrecognized)"
 
 
 def _budget_rows_by_project(
