@@ -11,7 +11,7 @@
 | **Companion docs** | [`AGENTS.md`](../AGENTS.md), [`STORAGE_LIFECYCLE_RUNBOOK.md`](STORAGE_LIFECYCLE_RUNBOOK.md), [`docs/SYMBOLS.md`](SYMBOLS.md), [`docs/ui_redesign/README.md`](ui_redesign/README.md) |
 | **Regeneration** | `python scripts/gen_docs.py` updates §8 and [`SYMBOLS.md`](SYMBOLS.md) |
 | **Verification** | `python scripts/gen_docs.py --check` (also in `check.ps1`, pre-commit, CI) |
-| **Verified against** | Device-private/migration SQLite `SCHEMA_VERSION=34`; candidate PostgreSQL application migration catalogue through 059, with 059 opt-in and deployment qualification separate; production migration and deployment acceptance recorded separately; module counts from §8 autogen block |
+| **Verified against** | Device-private/migration SQLite `SCHEMA_VERSION=34`; candidate PostgreSQL application migration catalogue through 060; 2.3.4 requires 059 and 060 with deployment qualification separate; production migration and deployment acceptance recorded separately; module counts from §8 autogen block |
 Table of contents
 0. [Document metadata](#0-document-metadata)
 0.5. [AI and contributor onboarding](#05-ai-and-contributor-onboarding)
@@ -263,26 +263,17 @@ spent in final locked validation and writes. See
 [`CLOUD_PUBLICATION_CLIENT_BOUNDARY.md`](CLOUD_PUBLICATION_CLIENT_BOUNDARY.md)
 for the compatibility, consistency and deployment boundaries.
 
-The existing deployment CLI exposes the fixed candidate profile
-`--candidate-migration-profile financial-input-seals-059` together with
-`--release-version 2.3.3 --expected-previous-release-version 2.3.2`. It keeps the
-same profile for a forward repair of an already running 2.3.3 candidate, with
-explicit `--expected-previous-release-version 2.3.3`. Both paths keep the
-normal signed-build/source/image/backup/maintenance checks. The candidate image's
-fixed 059 SQL member must match its canonical hash; the database must have the
-complete 013–058 ledger. Missing 059 is applied transactionally; an existing
-exact-hash 059 skips DDL but still requires exact column, constraint, index,
-permission and RLS verification. The previous version is checked against the
-actual current image's package and readiness, then recorded for recovery.
-After restart, container/image verification precedes the full vendor readback,
-which runs through `compose exec` in the verified API container. Creating another
-service container would conflict with a configured static service IP.
-The ordinary 2.3.3 deployment contract remains 045–058. This profile remains
-under qualification and does not authorize production execution. Returning from
-deferred mode to the old image additionally requires stopping new admissions,
-finishing or cancelling materialization jobs, and a verified global eager
-publication while the candidate is still running. Preserve 059 and accepted
-edits; an old database clone cannot replace post-reopen user writes.
+The 2.3.4 deployment uses the complete 045–060 migration catalog. It validates
+installed hashes, applies only missing migrations in a transaction with writers
+stopped, then checks the 059 input seals and 060 leaf-override column and object
+constraint, including retained seal permissions and RLS. The legacy
+`financial-input-seals-059` profile remains a fixed qualification helper; current
+release entry points reject it because it omits 060. Production acceptance remains
+bound to the signed source/image, backup, maintenance and restart readbacks.
+Returning from deferred mode requires stopping admissions and finishing or
+cancelling materialization jobs. An old database clone cannot replace post-reopen
+user writes. A rollback must preserve leaf overrides and accepted edits; an older
+server that cannot interpret these fields is not a valid post-reopen rollback.
 
 The project publication barrier checks historical terminal jobs once per shared
 coverage identity. Active or failed jobs and uncovered dead/cancelled jobs still
@@ -326,20 +317,22 @@ splits, contract attribution or financial projections locally.
   PostgreSQL for shared business data. SQLite may contain only allowlisted
   device-private state and is never a shared-business fallback.
 - Entry point: `python CostFlow.py` (thin launcher) or `python -m costflow`.
-The active 2.3.3 candidate release authority is the exact-H retained Gate, the
+The active 2.3.4 candidate release authority is the exact-H retained Gate, the
 certificate-store-only signed local Build manifest, and the independently
 authorized receipts validated by `scripts/release_226_tail.py`. The public
-v2.3.2 tag, versioned assets and captured feed/release evidence are immutable
-release history and cannot be overwritten or relabelled as 2.3.3 evidence. The
+v2.3.3 tag, versioned assets and captured feed/release evidence are immutable
+release history and cannot be overwritten or relabelled as 2.3.4 evidence. The
 live feed may advance only after the new versioned assets pass remote readback.
 The formal successor deployment validates the installed migration ledger and
-applies only missing migrations045–058 in one transaction with every database
-client stopped. Readback covers057 tenant permissions and058 coverage references.
+applies only missing migrations045–060 in one transaction with every database
+client stopped. Readback covers057 tenant permissions,058 coverage references,059 input seals,
+and060 leaf-override type/default/constraint.
 Before public ingress reopens, recovery can restore the protected database clone.
 After public writes resume, recovery must retain the current database: stop all
 writers, run the hash-bound coverage-array restore SQL in the rollback receipt,
-restore the verified2.3.2 image/configuration, rebuild its project views, and check
-readiness before reopening ingress. Never replace subsequent edits with the old
+restore only a verified image/configuration that preserves current leaf overrides
+and financial semantics, rebuild project views, and check readiness before reopening
+ingress. Otherwise use a forward repair. Never replace subsequent edits with the old
 clone. Shared coverage/schema remain available for re-upgrade.
 The 2.2.2 and 2.2.3 plans and their receipts likewise remain historical, not a
 current Gate, action inventory, or future execution authority.

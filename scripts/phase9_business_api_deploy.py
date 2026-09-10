@@ -81,7 +81,7 @@ MIGRATION_PATHS = (
     ),
 )
 CANDIDATE_059_PROFILE = "financial-input-seals-059"
-CANDIDATE_059_PREVIOUS_VERSIONS = ("2.3.2", "2.3.3")
+CANDIDATE_059_PREVIOUS_VERSIONS = ("2.3.3", "2.3.4")
 CANDIDATE_059_SHA256 = "6fa0bc07b7cf8d55c1f395d5464423c7f28925e7d64eb2aefaa99f8fb51c719e"
 CANDIDATE_059_FILENAME = "059_project_financial_input_seals.sql"
 _PRODUCTION_BACKUP_COMPONENTS = frozenset(
@@ -167,7 +167,7 @@ def _load_product_recovery_signed_build(
     *,
     git_output: Callable[[list[str]], str] = _git_output,
 ) -> dict[str, Any]:
-    """Validate the 2.3.3 signed manifest and the current exact-H checkout."""
+    """Validate the 2.3.4 signed manifest and the current exact-H checkout."""
 
     signed, binding, _assets, asset_set_sha256 = release_226_tail._validate_signed_build(
         path
@@ -198,7 +198,7 @@ def _load_product_recovery_floor_chain(
     feed_promotion_readback_path: Path,
     post_promotion_canary_path: Path,
 ) -> dict[str, Any]:
-    """Validate the complete 2.3.3 feed and canary chain before a floor write."""
+    """Validate the complete 2.3.4 feed and canary chain before a floor write."""
 
     signed = _load_product_recovery_signed_build(signed_build_manifest_path)
     prepared = release_226_tail.load_prepared_manifest(prepared_manifest_path)
@@ -254,7 +254,7 @@ def _product_recovery_deploy_report(
     deployment_readback: Mapping[str, Any],
     rollback_report: Mapping[str, Any],
 ) -> dict[str, Any]:
-    """Build the detailed outer deploy receipt consumed by the 2.3.3 tail."""
+    """Build the detailed outer deploy receipt consumed by the 2.3.4 tail."""
 
     return {
         "schema": PRODUCT_RECOVERY_DEPLOY_SCHEMA,
@@ -800,7 +800,7 @@ def promote_min_client_floor(
     if target_floor == release_226_tail.RELEASE_VERSION:
         if signed_build_manifest_path is None or post_promotion_canary_path is None:
             raise ValueError(
-                "2.3.3 floor promotion requires signed build and post-promotion canary"
+                "2.3.4 floor promotion requires signed build and post-promotion canary"
             )
         successor_chain = _load_product_recovery_floor_chain(
             signed_build_manifest_path=signed_build_manifest_path,
@@ -1390,16 +1390,18 @@ def _validate_candidate_profile(profile: str | None, release_version: str) -> No
     if profile is not None and (
         profile != CANDIDATE_059_PROFILE or release_version != release_226_tail.RELEASE_VERSION
     ):
-        raise ValueError("candidate migration profile requires the signed 2.3.3 deployment path")
+        raise ValueError("candidate migration profile requires the signed 2.3.4 deployment path")
 
 
 def _validate_publication_mode_migrations(
     values: Mapping[str, str], release_version: str, *, candidate_migration_profile: str | None = None,
 ) -> None:
     _validate_candidate_profile(candidate_migration_profile, release_version)
-    if (_requested_publication_mode(values) == "deferred_v1"
-            and "059" not in {item["version"] for item in _migration_contracts(
-                release_version, candidate_migration_profile=candidate_migration_profile)}):
+    versions = {item["version"] for item in _migration_contracts(
+        release_version, candidate_migration_profile=candidate_migration_profile)}
+    if release_version == release_226_tail.RELEASE_VERSION and "060" not in versions:
+        raise RuntimeError("current release requires migration 060; omit the legacy 059-only profile")
+    if _requested_publication_mode(values) == "deferred_v1" and "059" not in versions:
         raise RuntimeError("deferred_v1 requires qualified migration 059; this deployment contract does not apply it")
 
 
@@ -1554,7 +1556,7 @@ def _verify_candidate_previous_release(
     expected_image_id: str, services: dict[str, dict[str, Any]],
 ) -> dict[str, Any]:
     if expected_version not in CANDIDATE_059_PREVIOUS_VERSIONS:
-        raise ValueError("financial-input-seals-059 requires the verified previous version 2.3.2 or 2.3.3")
+        raise ValueError("financial-input-seals-059 requires the verified previous version 2.3.3 or 2.3.4")
     completed = _ssh(values, f"cd {shlex.quote(str(plan['server_dir']))} && "
                      + _business_ready_command(_compose_command(plan), expected_version), timeout=300)
     if completed.returncode != 0 or completed.stdout.strip() != "business-ready":
@@ -1676,12 +1678,12 @@ def _validate_apply_rollback_inputs(
     operator = _required_apply_value(operator_identity, option="--operator-identity")
     if release_version == release_226_tail.RELEASE_VERSION:
         if public_8443_reopen_evidence is not None:
-            raise ValueError("2.3.3 provider firewall snapshot cannot use public 8443 reopen evidence")
+            raise ValueError("2.3.4 provider firewall snapshot cannot use public 8443 reopen evidence")
         if provider_firewall_snapshot is None:
-            raise SystemExit("--provider-firewall-snapshot is required for release 2.3.3")
+            raise SystemExit("--provider-firewall-snapshot is required for release 2.3.4")
         reopen_path = provider_firewall_snapshot.expanduser().resolve()
     elif provider_firewall_snapshot is not None or expected_provider_firewall_snapshot_sha256:
-        raise ValueError("provider firewall snapshot is only supported for release 2.3.3")
+        raise ValueError("provider firewall snapshot is only supported for release 2.3.4")
     elif public_8443_reopen_evidence is None:
         raise SystemExit("--public-8443-reopen-evidence is required with --apply")
     else:
@@ -2191,10 +2193,18 @@ def _rollback_payload(
         payload["database_migrations"]["post_public_recovery"] = {
             "automatic": False,
             "preserve_current_database": True,
-            "prerequisite": "close ingress and stop every database client; restore coverage in the current database before starting the verified previous image; rebuild previous-version project views before reopening ingress",
-            "coverage_restore_sql": _restore_legacy_terminal_coverage_sql(),
-            "coverage_restore_sql_sha256": _text_sha256(_restore_legacy_terminal_coverage_sql()),
-            "forbidden": "never replace post-public user writes with the pre-upgrade clone",
+            "strategy": "forward_repair",
+            "prerequisite": (
+                "close ingress and stop every database client; preserve the current database, "
+                "migration 060, leaf overrides, accepted edits and financial semantics; "
+                "deploy a qualified compatible forward repair, rebuild and verify project views "
+                "before reopening ingress"
+            ),
+            "forbidden": (
+                "never replace post-public user writes with the pre-upgrade clone; "
+                "never start the previous 2.3.3 image after accepting 2.3.4 writes, "
+                "because it cannot interpret leaf overrides and revised financial semantics"
+            ),
         }
         if candidate_migration_profile is not None:
             payload["database_migrations"]["post_public_recovery"] = {
@@ -2725,8 +2735,8 @@ def _migration_contracts(
         from phase9_shadow_gate import discover_migrations
 
         paths = tuple((item.version, ROOT / "business_api" / "sql" / item.filename)
-                      for item in discover_migrations(ROOT) if "045" <= item.version <= "058")
-        if tuple(version for version, _path in paths) != tuple(f"{number:03d}" for number in range(45, 59)):
+                      for item in discover_migrations(ROOT) if "045" <= item.version <= "060")
+        if tuple(version for version, _path in paths) != tuple(f"{number:03d}" for number in range(45, 61)):
             raise ValueError("2.3 migration catalog is incomplete")
     for version, path in paths:
         raw = path.read_bytes()
@@ -2871,8 +2881,8 @@ def _upgrade_migration_sql(contracts: tuple[dict[str, str], ...]) -> str:
     """Validate the whole installed ledger before any DDL; safely resume a retry."""
     from phase9_shadow_gate import MIGRATION_LOCK_KEY, discover_migrations
 
-    if tuple(item["version"] for item in contracts) != tuple(f"{number:03d}" for number in range(45, 59)):
-        raise ValueError("2.3.3 requires exactly migrations 045 through 058")
+    if tuple(item["version"] for item in contracts) != tuple(f"{number:03d}" for number in range(45, 61)):
+        raise ValueError("2.3.4 requires exactly migrations 045 through 060")
     catalog = discover_migrations(ROOT)
     expected = []
     for migration in catalog:
@@ -3001,8 +3011,26 @@ $costflow$;
     )
 
 
+def _leaf_override_schema_checks() -> dict[str, str]:
+    """Verify the actual 060 column and validated object constraint."""
+    relation = "'public.split_rows'::regclass"
+    return {
+        "leaf.override_column": f"""exists (
+select 1 from pg_attribute a join pg_attrdef d on d.adrelid=a.attrelid and d.adnum=a.attnum
+where a.attrelid={relation} and a.attname='leaf_overrides_json' and not a.attisdropped
+ and format_type(a.atttypid,a.atttypmod)='text' and a.attnotnull
+ and a.attidentity='' and a.attgenerated='' and pg_get_expr(d.adbin,d.adrelid)='''{{}}''::text')""",
+        "leaf.validated_object": f"""exists (
+select 1 from pg_constraint where conrelid={relation} and conname='split_leaf_overrides_object'
+ and contype='c' and convalidated and conislocal and coninhcount=0 and not connoinherit
+ and pg_get_constraintdef(oid,false)=
+ 'CHECK ((jsonb_typeof((leaf_overrides_json)::jsonb) = ''object''::text))')""",
+    }
+
+
 _MIGRATION_SCHEMA_TOKENS = {
     "059": set(_candidate_059_schema_checks()),
+    "060": set(_leaf_override_schema_checks()),
     "042": {
         "source_transactions.source_form_key",
         "source_transactions.identity_version",
@@ -3286,9 +3314,18 @@ def _migration_schema_readback_sql(contracts: tuple[dict[str, str], ...] | None 
     if contracts and contracts[0]["version"] == "045":
         tokens = set().union(*(_MIGRATION_SCHEMA_TOKENS[item["version"]] for item in contracts))
         tables = sorted(token.removeprefix("table.") for token in tokens if token.startswith("table."))
-        columns = sorted(token for token in tokens if token.split(".")[0] not in {"table", "schema", "security"})
+        columns = sorted(token for token in tokens if token.split(".")[0] not in {"table", "schema", "security", "seal", "leaf"})
         table_values = ",".join(f"('{name}')" for name in tables)
         column_values = ",".join(f"('{token.split('.')[0]}','{token.split('.')[1]}')" for token in columns)
+        extra_checks = {}
+        if any(item["version"] == "059" for item in contracts):
+            extra_checks.update(_candidate_059_schema_checks())
+        if any(item["version"] == "060" for item in contracts):
+            extra_checks.update(_leaf_override_schema_checks())
+        extra_sql = "".join(
+            f"\nunion all select '{token}' where {condition}"
+            for token, condition in extra_checks.items()
+        )
         return f"""
 select 'table.' || name from (values {table_values}) expected(name)
 where to_regclass('public.' || name) is not null
@@ -3341,6 +3378,7 @@ where constraint_row.conrelid='public.business_project_runtime_snapshots'::regcl
   and constraint_row.confkey=array[
     (select attnum from pg_attribute where attrelid=constraint_row.confrelid and attname='org_id'),
     (select attnum from pg_attribute where attrelid=constraint_row.confrelid and attname='content_hash')]
+{extra_sql}
 order by 1
 """
     return (
@@ -3757,7 +3795,7 @@ def _deploy_restart_readback(
         run_remote("database:reopen-for-upgrade", _database_sql_command(
             _reopen_upgrade_database_sql(recovery["source_identity"])), timeout=60)
         recovery["stage"] = "upgrading"
-    migration_stage = "migration:apply-045-058" if successor_release else "migration:apply-042-044"
+    migration_stage = "migration:apply-045-060" if successor_release else "migration:apply-042-044"
     if candidate_migration_profile is not None:
         migration_stage = "migration:apply-candidate-059"
     run_remote(
@@ -3897,7 +3935,7 @@ def _deploy_restart_readback(
                 "pass",
                 ("fixed candidate migration 059 verified in one hash-bound transaction"
                  if candidate_migration_profile else
-                 "missing migrations 045 through 058 applied in one hash-bound transaction"
+                 "missing migrations 045 through 060 applied in one hash-bound transaction"
                  if successor_release else "migrations 042 through 044 applied in one hash-bound transaction"),
             ),
             _step(
@@ -3984,15 +4022,15 @@ def apply_plan(
 ) -> tuple[list[StepResult], dict[str, Any], dict[str, Any]]:
     # Keep the historical shipping migration contract unchanged. Rendering a
     # requested mode is not authority to apply an unqualified schema upgrade.
-    _validate_publication_mode_migrations(values, release_version, candidate_migration_profile=candidate_migration_profile)
     if candidate_migration_profile is not None:
         if signed_build_manifest_path is None or expected_previous_release_version not in CANDIDATE_059_PREVIOUS_VERSIONS:
-            raise ValueError("candidate profile requires signed-build manifest and expected previous version 2.3.2 or 2.3.3")
+            raise ValueError("candidate profile requires signed-build manifest and expected previous version 2.3.3 or 2.3.4")
         signed = _load_product_recovery_signed_build(signed_build_manifest_path)
         if signed["binding"] != release_source_binding:
             raise ValueError("candidate source binding does not match the signed build")
     elif expected_previous_release_version or signed_build_manifest_path is not None:
         raise ValueError("candidate previous-version inputs require an explicit migration profile")
+    _validate_publication_mode_migrations(values, release_version, candidate_migration_profile=candidate_migration_profile)
     results: list[StepResult] = []
     env_path = str(plan["env_path"])
     compose_path = str(plan["compose_path"])
@@ -4326,7 +4364,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.promote_min_client_floor:
             raise SystemExit("candidate migration profile cannot promote the client version floor")
         if args.expected_previous_release_version not in CANDIDATE_059_PREVIOUS_VERSIONS:
-            raise SystemExit("candidate profile requires --expected-previous-release-version 2.3.2 or 2.3.3")
+            raise SystemExit("candidate profile requires --expected-previous-release-version 2.3.3 or 2.3.4")
         if args.apply and args.signed_build_manifest is None:
             raise SystemExit("candidate profile requires --signed-build-manifest")
     elif args.expected_previous_release_version:
@@ -4355,7 +4393,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.release_version == release_226_tail.RELEASE_VERSION:
             if args.signed_build_manifest is None or args.post_promotion_canary is None:
                 raise SystemExit(
-                    "2.3.3 MIN_CLIENT_VERSION promotion requires "
+                    "2.3.4 MIN_CLIENT_VERSION promotion requires "
                     "--signed-build-manifest and --post-promotion-canary"
                 )
             successor_floor = _load_product_recovery_floor_chain(
@@ -4539,7 +4577,7 @@ def main(argv: list[str] | None = None) -> int:
                 field="expected current business image",
             )
             if args.signed_build_manifest is None:
-                raise SystemExit("--signed-build-manifest is required for release 2.3.3")
+                raise SystemExit("--signed-build-manifest is required for release 2.3.4")
             product_recovery = _load_product_recovery_signed_build(
                 args.signed_build_manifest
             )

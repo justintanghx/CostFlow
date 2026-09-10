@@ -12,6 +12,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from PyQt6.QtCore import Qt
+from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication, QStyleOptionViewItem
 
 from costflow.views.grid import (
@@ -43,6 +44,65 @@ class SelectedFirstTest(unittest.TestCase):
 
 
 class FilterDropdownEditorTest(unittest.TestCase):
+    def test_contract_scope_explicit_unknown_reaches_cell_edit(self):
+        known = "01-01-0010 Known"
+        unknown = "01-10-9999 Unmatched scope"
+        for initial in ("", known):
+            with self.subTest(initial=initial):
+                grid = Grid(dropdown_provider=lambda _key, _row: [known])
+                self.addCleanup(grid.deleteLater)
+                row = GridRow(
+                    row_id="allocation-1", record_id=-1, level=0,
+                    cells={"led_scope_code": initial},
+                    raw_cells={"led_scope_code": initial},
+                    editable_override={"led_scope_code"},
+                )
+                grid.apply_state(rows=[row], mode=ViewMode.CONTRACT_LEDGER)
+                model = grid.grid_model()
+                column = next(i for i, col in enumerate(model.columns())
+                              if col.key == "led_scope_code")
+                index = model.index(0, column)
+                delegate = GridDelegate(lambda _key, _row: [known], grid)
+                editor = delegate.createEditor(grid, QStyleOptionViewItem(), index)
+                self.addCleanup(editor.deleteLater)
+                emitted = []
+                grid.cellEdited.connect(lambda *args, output=emitted: output.append(args))
+                delegate.commitData.connect(
+                    lambda ed, owner=delegate, target=model, cell=index: owner.setModelData(ed, target, cell)
+                )
+                editor._search.setText(unknown)
+                assert emitted == []
+                assert editor.currentText() == initial
+                editor._search.returnPressed.emit()
+                assert emitted == [("allocation-1", "led_scope_code", initial, unknown)]
+                assert row.raw_cells["led_scope_code"] == initial
+
+    def test_unknown_search_keeps_other_dropdowns_strict(self):
+        editor = FilterDropdownEditor(["Known"], "Known")
+        self.addCleanup(editor.deleteLater)
+        emitted = []
+        editor.list_item_clicked.connect(lambda: emitted.append(editor.currentText()))
+        editor._search.setText("Unknown")
+        editor._search.returnPressed.emit()
+        assert emitted == []
+        assert editor.currentText() == "Known"
+
+    def test_custom_scope_escape_and_known_choice_preserve_commit_rules(self):
+        editor = FilterDropdownEditor(["Known code"], "Known code", allow_custom=True)
+        self.addCleanup(editor.deleteLater)
+        emitted = []
+        editor.list_item_clicked.connect(lambda: emitted.append(editor.currentText()))
+        editor._search.setText("Unknown code")
+        QTest.keyClick(editor._search, Qt.Key.Key_Escape)
+        assert emitted == []
+        assert editor.currentText() == "Known code"
+        editor._search.setText("Known")
+        editor._search.returnPressed.emit()
+        assert emitted == ["Known code"]
+        editor._search.setText("Known code")
+        editor._clear_btn.click()
+        assert emitted == ["Known code", ""]
+
     def test_contract_choice_with_pipe_keeps_its_whole_identity(self):
         choice = GridChoice("Plumbing | Phase 2", "contract-1")
         editor = FilterDropdownEditor([choice.label], choice.label)

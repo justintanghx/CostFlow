@@ -3,6 +3,8 @@
 import json
 from decimal import Decimal
 
+import pytest
+
 from business_api.models import UserContext
 from business_api.postgres_repository import PostgresBusinessRepository
 from business_api.project_rollup_jobs import _load_p1_project_financial_facts
@@ -12,6 +14,61 @@ from tests.test_master_edit_history_postgres import _commit
 from tests.test_project_analysis_outputs_postgres import _seed
 
 postgres_dsn = _postgres_dsn
+
+
+@pytest.mark.parametrize("save_mode", ["create", "edit"])
+@pytest.mark.parametrize("amount", [8000, 12000])
+def test_unknown_allocation_saves_and_contributes_without_header_fill(postgres_dsn, save_mode, amount):
+    _run_async(_unknown_allocation(postgres_dsn, save_mode, amount))
+
+
+async def _unknown_allocation(dsn, save_mode, amount):
+    from tests.test_edit_history_postgres import _move
+
+    repository = PostgresBusinessRepository(dsn)
+    user = UserContext(user_id="contract-unknown-editor", role="super_admin", project_ids=["project-1"])
+    try:
+        await _seed(repository)
+        await _commit(repository, user, "contract_ledger", "unknown-contract", payload={
+            "project_id": "project-1", "contract_name": "Unknown scope",
+            "contract_amount": 10000, "award_status": "已中标",
+        })
+        async with repository._pool.connection() as connection:
+            async with connection.cursor() as cur:
+                initial, _, _, _ = await _load_p1_project_financial_facts(cur, ("project-1",))
+        unknown = "01-10-9999 Unmatched scope"
+        await _commit(repository, user, "contract_ledger_line", "unknown-line", payload={
+            "project_id": "project-1", "contract_id": "unknown-contract",
+            "scope_cost_code": unknown if save_mode == "create" else "01-01-0010",
+            "split_amount": amount,
+        })
+        if save_mode == "edit":
+            await _commit(repository, user, "contract_ledger_line", "unknown-line", revision=1, payload={
+                "project_id": "project-1", "field_key": "scope_cost_code", "new_value": unknown,
+            })
+
+        async def assert_saved():
+            async with repository._pool.connection() as connection:
+                async with connection.cursor() as cur:
+                    await cur.execute("select scope_cost_code,split_amount from cloud_contract_ledger_lines "
+                                      "where id='unknown-line' and is_deleted=0")
+                    assert dict(await cur.fetchone()) == {"scope_cost_code": unknown, "split_amount": amount}
+                    await cur.execute("select contract_amount from cloud_contract_ledger where id='unknown-contract'")
+                    assert (await cur.fetchone())["contract_amount"] == 10000
+                    facts, _, _, _ = await _load_p1_project_financial_facts(cur, ("project-1",))
+            result = facts["project-1"]
+            unclassified = next(row for row in result.cost_codes if row["cost_code"] == "(unrecognized)")
+            assert unclassified["own_contract_amount"] == amount
+            assert result.incurred == initial["project-1"].incurred + amount
+
+        await assert_saved()
+        history = await repository.edit_history(user=user)
+        target = history["undo"][0]["action_id"]
+        undone = await _move(repository, user, direction="undo", target=target, revision=history["revision"])
+        await _move(repository, user, direction="redo", target=target, revision=undone["history"]["revision"])
+        await assert_saved()
+    finally:
+        await repository._pool.close()
 
 
 def test_contract_max_reads_persisted_flow_and_off_process_relations(postgres_dsn):

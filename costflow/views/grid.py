@@ -1254,7 +1254,10 @@ class FilterDropdownEditor(QFrame):
 
     list_item_clicked = pyqtSignal()  # 通知 delegate 立即提交
 
-    def __init__(self, options: Sequence[str], current_value: str = "", parent=None):
+    def __init__(
+        self, options: Sequence[str], current_value: str = "", parent=None,
+        *, allow_custom: bool = False,
+    ):
         super().__init__(parent)
         self.setFrameShape(QFrame.Shape.Box)
         self.setFrameShadow(QFrame.Shadow.Raised)
@@ -1267,6 +1270,7 @@ class FilterDropdownEditor(QFrame):
         layout.setSpacing(3)
 
         self._value = current_value
+        self._allow_custom = allow_custom
 
         # bug3(owner 2026-06-23): 顶部「已选: … + 清空选项」行 —— 一眼看到当前值, 一键清空。
         header = _build_dropdown_header(self)
@@ -1277,6 +1281,9 @@ class FilterDropdownEditor(QFrame):
         # 顶部搜索输入行 (WPS 式 "第一行是搜索框"; bug4: 字号/高度调大看得清打字)
         self._search = QLineEdit(self)
         self._search.setPlaceholderText(_ui_t("ui.chrome.enter_keyword_to_filter_options"))
+        if allow_custom:
+            self._search.setPlaceholderText(_ui_t("grid.contract_scope.custom_hint"))
+            self._search.setToolTip(_ui_t("grid.contract_scope.custom_hint"))
         self._search.setStyleSheet(
             "QLineEdit{border:1px solid #90A4AE;border-radius:2px;padding:4px 6px;}"
         )
@@ -1341,6 +1348,7 @@ class FilterDropdownEditor(QFrame):
     def _clear(self) -> None:
         # bug3: 清空选项 —— 单选格清空 = 该格变空, 立即提交关闭。
         self._value = ""
+        self._search.clear()
         self._list.setCurrentItem(None)
         self._update_summary()
         self.list_item_clicked.emit()
@@ -1382,6 +1390,13 @@ class FilterDropdownEditor(QFrame):
                 self._update_summary()
                 self.list_item_clicked.emit()
                 return
+        # Contract allocations may explicitly name an unknown dictionary code.
+        # Typing only filters; Enter confirms it when no candidate matches.
+        if self._allow_custom and self._search.text().strip():
+            self._value = self._search.text().strip()
+            self._list.setCurrentItem(None)
+            self._update_summary()
+            self.list_item_clicked.emit()
 
 
 class _DropdownHeader:
@@ -1764,7 +1779,9 @@ class GridDelegate(QStyledItemDelegate):
                 ed._grid_choice_mode = bool(typed_choices) or cloud_contract is not None
                 _apply_dropdown_candidate_state(ed, candidate_state, candidate_message)
                 return ed
-            ed = FilterDropdownEditor(options, current, parent)
+            ed = FilterDropdownEditor(
+                options, current, parent, allow_custom=col.key == "led_scope_code",
+            )
             ed._grid_choices = typed_choices
             ed._grid_choice_mode = bool(typed_choices) or cloud_contract is not None
             _apply_dropdown_candidate_state(ed, candidate_state, candidate_message)

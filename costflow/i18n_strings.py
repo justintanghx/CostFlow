@@ -3617,6 +3617,7 @@ EXPLICIT_UI_CHROME: dict[str, dict[str, str]] = {
     "ui.chrome.download": {"zh": "下载", "en": "Download"},
     "ui.chrome.download_task_cancellation_requested_browser_actions_in_progress_will_stop_as_soon_as_possible": {"zh": "当前下载任务已请求取消。正在处理的浏览器动作会尽快停止。", "en": "Download task cancellation requested. Browser actions in progress will stop as soon as possible."},
     "ui.chrome.downloading": {"zh": "正在下载", "en": "Downloading"},
+    "grid.contract_scope.custom_hint": {"zh": "搜索科目；无匹配时按回车保存输入，归入未分类", "en": "Search codes; if none match, press Enter to save as unclassified"},
     "ui.chrome.enter_keyword_to_filter_options": {"zh": "输入关键字筛选选项…", "en": "Enter keyword to filter options…"},
     "ui.chrome.enter_project_name_or_address_fragment_e_g_61_1049_214": {"zh": "输入项目名称或门牌片段（例如 61 / 1049 / 214）…", "en": "Enter project name or address fragment (e.g., 61 / 1049 / 214)..."},
     "ui.chrome.exact_match_61_matches_standalone_61_or_61_irving_ave_not_6113_761_fuzzy_match_61_matches_any_field_containing_61": {"zh": "精确匹配：输入 61 时匹配独立的 61 或 61 Irving Ave，不匹配 6113/761。\n模糊匹配：输入 61 时匹配任何包含 61 的项目字段。", "en": "Exact Match: \"61\" matches standalone \"61\" or \"61 Irving Ave\", not \"6113\"/\"761\". Fuzzy Match: \"61\" matches any field containing \"61\"."},

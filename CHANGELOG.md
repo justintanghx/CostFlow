@@ -1,5 +1,24 @@
 # CostFlow_X 版本演进
 
+## 2.3.4
+
+- Restore pure desktop attachment downloads through the original start button,
+  saved directory and settings; separate the Tools and Download command bands.
+- Keep combined filters and column filters intersected, with explicit checklist
+  selection and scope-bound complete Flow snapshots and recoverable reads.
+- Preserve leaf identities and raw source fields through edits, undo and reimport;
+  retire proven superseded automatic identities and validate intentional zero-leaf results.
+- Classify financial contributions before rollup, use explicit contract allocations,
+  allow unknown allocation inputs as unclassified, and enable explicit manual incurred values.
+- Recover temporary session failures without forced logout, retain true revocation,
+  and cancel source collectors cooperatively when closing the application.
+- Improve contract selection, budget diagnostics, selection sums, project navigation,
+  frozen columns, filter positioning and shared visible project totals.
+- Preserve ordered Payment item amounts/descriptions and verify reconstructed
+  delta packages by trusted content identity while retaining safe full fallback.
+
+See [the implementation and acceptance record](docs/BUGFIX_27_IMPLEMENTATION.md).
+
 ## 2.3.3
 
 - Publish financial summaries before preparing project detail packets; prepare

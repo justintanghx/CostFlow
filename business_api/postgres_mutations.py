@@ -2647,12 +2647,7 @@ async def apply_contract_ledger_line_mutation(
         if field_key == "project_id":
             value = await _project_id_for_name(cur, str(value or ""), user)
         elif field_key == "scope_cost_code":
-            clean_value = _stringify(value).strip()
-            value = (
-                (await _cost_code_identity_for_value(cur, clean_value))[0]
-                if clean_value
-                else ""
-            )
+            value = await _contract_allocation_code_value(cur, value)
         await cur.execute(
             f"""update cloud_contract_ledger_lines set {column}=%s,updated_at=now(),
             revision=revision+1 where org_id=%s and id=%s""",
@@ -2661,12 +2656,7 @@ async def apply_contract_ledger_line_mutation(
         return
     raw = body.payload.get("raw_json", existing.get("raw_json"))
     raw_json = _json_payload_value(raw, default={}) if not isinstance(raw, str) else raw
-    scope_cost_code = _stringify(body.payload.get("scope_cost_code")).strip()
-    if scope_cost_code:
-        scope_cost_code, _description = await _cost_code_identity_for_value(
-            cur,
-            scope_cost_code,
-        )
+    scope_cost_code = await _contract_allocation_code_value(cur, body.payload.get("scope_cost_code"))
     await cur.execute(
         """insert into cloud_contract_ledger_lines(
             id,org_id,contract_id,scope_cost_code,split_amount,project_id,raw_json,
@@ -3310,6 +3300,19 @@ async def _vendor_identity_for_name(cur, vendor_name: str) -> tuple[str, str]:
         str(matches[0].get("vendor_id") or "").strip(),
         str(matches[0].get("vendor_name") or clean_name).strip(),
     )
+
+
+async def _contract_allocation_code_value(cur, value: object) -> str:
+    """Keep explicit unknown allocation inputs for unclassified accounting."""
+    clean_value = _stringify(value).strip()
+    if not clean_value:
+        return ""
+    try:
+        return (await _cost_code_identity_for_value(cur, clean_value))[0]
+    except MutationRejected as exc:
+        if exc.code != "cost_code_not_found":
+            raise
+        return clean_value
 
 
 async def _cost_code_identity_for_value(cur, value: str) -> tuple[str, str]:
