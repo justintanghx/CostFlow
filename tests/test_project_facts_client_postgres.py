@@ -179,10 +179,6 @@ def test_real_project_facts_http_runtime_cache_and_qt_views(postgres_dsn, tmp_pa
 
                 repository = PostgresBusinessRepository(postgres_dsn)
                 try:
-                    async with repository._pool.connection() as connection:
-                        async with connection.cursor() as cur:
-                            await cur.execute("insert into business_revisions(entity_key,revision) values"
-                                              "('split_row:published-1-0',1),('split_row:published-1-1',1) on conflict do nothing")
                     command = allocation_commands[0]
                     await _commit(repository, UserContext(user_id="leaf-editor", role="super_admin"),
                                   command.entity_type, command.entity_id, operation=command.operation,

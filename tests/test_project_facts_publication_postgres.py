@@ -85,6 +85,23 @@ def _http_fact_reads(dsn):
             snapshot = client.get("/runtime/snapshots", headers=headers, params=params)
             assert snapshot.status_code == 200, snapshot.text
             envelope = snapshot.json()
+            assert envelope["payload"]["schema_version"] == "project_facts.v1"
+            assert manifest.json()["preferences"] == envelope["payload"]["preferences"]
+            provider.user_column_preferences = lambda *, user_id, view_key: {
+                "revision": 2, "preferences": {"owner": user_id, "view": view_key, "frozen_columns": 3}}
+            changed_manifest = client.get("/runtime/snapshots/manifest", headers=headers, params=params).json()
+            assert changed_manifest["content_hash"] == envelope["content_hash"]
+            assert changed_manifest["preferences"]["cost_code"]["revision"] == 2
+            current_headers = {**headers, "X-CostFlow-Project-Facts": "project_facts.v2"}
+            current_manifest = client.get("/runtime/snapshots/manifest", headers=current_headers, params=params)
+            current_snapshot = client.get("/runtime/snapshots", headers=current_headers, params=params)
+            assert current_manifest.status_code == current_snapshot.status_code == 200
+            current = current_snapshot.json()
+            assert current["payload"]["schema_version"] == "project_facts.v2"
+            assert current_manifest.json()["content_hash"] == current["content_hash"]
+            assert current["content_hash"] == project_facts_content_hash(current["payload"])
+            assert current["content_hash"] != envelope["content_hash"]
+            assert client.get("/runtime/snapshots/manifest", headers=headers, params=params).json()["content_hash"] == envelope["content_hash"]
             assert manifest.json()["content_hash"] == envelope["content_hash"]
             assert project_facts_content_hash(envelope["payload"]) == envelope["content_hash"]
             assert envelope["payload"]["preferences"]["cost_code"]["preferences"]["owner"] == "user-1"

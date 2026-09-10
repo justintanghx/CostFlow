@@ -19,6 +19,36 @@ def test_leaf_false_and_empty_override_do_not_change_siblings(postgres_dsn):
     _run_async(_scenario(postgres_dsn))
 
 
+def test_explicit_empty_leaf_vendor_stays_empty_in_organization_supplier_view(postgres_dsn):
+    async def scenario():
+        from business_api.analysis_projections import _load_supplier_rows
+        from business_api.postgres_read_models import PostgresReadModelProvider
+
+        repository = PostgresBusinessRepository(postgres_dsn)
+        try:
+            await _seed(repository)
+            await _commit(repository, UserContext(user_id="editor", role="super_admin"),
+                          "split_row", "published-1-0", operation="update", revision=1, payload={
+                              "project_id": "project-1", "field_key": "recognized_vendor_name", "new_value": ""})
+
+            def read():
+                provider = PostgresReadModelProvider(postgres_dsn)
+                try:
+                    return _load_supplier_rows(provider._fetchall, org_id="local", project_ids=())
+                finally:
+                    provider.close()
+
+            rows = await __import__("asyncio").to_thread(read)
+            empty = [row for row in rows if row["values"]["vendor_name"] == ""]
+            assert len(empty) == 1 and empty[0]["values"]["flow_count"] == 1
+            assert float(empty[0]["values"]["split_amount"]) == 25
+            sibling = next(row for row in rows if row["values"].get("vendor_id") == "A")
+            assert sibling["values"]["flow_count"] == 1
+        finally:
+            await repository._pool.close()
+    _run_async(scenario())
+
+
 def test_flow_amount_requires_exact_reviewed_leaf_set_and_preserves_raw_source(postgres_dsn):
     async def scenario():
         repository = PostgresBusinessRepository(postgres_dsn)
@@ -58,7 +88,6 @@ async def _scenario(dsn):
         async with repository._pool.connection() as connection:
             async with connection.cursor() as cur:
                 await cur.execute("update source_transactions set remark='source note' where record_key='published-1'")
-                await cur.execute("insert into business_revisions(entity_key,revision) values('split_row:published-1-0',1)")
                 await cur.execute("insert into cell_state(org_id,record_id,\"column\",value,updated_at) values"
                                   "('local',901,'remark','legacy note',0),('local',901,'include_in_dynamic','yes',0)")
         with pytest.raises(MutationRejected) as rejected:

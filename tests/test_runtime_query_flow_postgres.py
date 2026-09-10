@@ -14,7 +14,7 @@ postgres_dsn = _postgres_dsn
 
 
 @pytest.mark.parametrize("row_count", [201, 400, 401, 775, 1001, 45945])
-def test_cold_flow_pages_keep_one_authoritative_identity(postgres_dsn, tmp_path, row_count):
+def test_cold_flow_pages_keep_one_authoritative_identity(postgres_dsn, tmp_path, row_count, monkeypatch):
     from fastapi.testclient import TestClient
 
     from business_api.app import create_app
@@ -39,7 +39,7 @@ def test_cold_flow_pages_keep_one_authoritative_identity(postgres_dsn, tmp_path,
             )
             async with repo._pool.connection() as conn:
                 async with conn.cursor() as cur:
-                    await cur.execute("update cloud_project_master set project_name='Alpha' where project_id='project-1'")
+                    await cur.execute("update cloud_project_master set project_name='16970 Cypress Way' where project_id='project-1'")
                     await cur.execute("insert into cloud_cost_code_dict(org_id,code,description,level) values"
                                       "('local','01-00-0000','General',1),('local','01-01-0000','Labor',2),"
                                       "('local','01-01-0010','Labor',3)")
@@ -54,7 +54,10 @@ def test_cold_flow_pages_keep_one_authoritative_identity(postgres_dsn, tmp_path,
                 source_kind="source_rows", source_key="speed_lark", base_revision=0,
                 client_import_id="runtime-flow-seed", idempotency_key="runtime-flow-seed",
                 rows=[{"record_key": f"speed_lark:request:{index}", "request_no": f"20260906{index:04d}",
-                       "amount": "10", "payee": "Vendor", "flow_type": "Reimbursement", "status": "Approved"}
+                       "amount": "10", "payee": "Vendor", "flow_type": "Reimbursement", "status": "Approved",
+                       **({"desc_project": "16970 Cypress Way", "sw_project_addr": "16970 Cypress Way",
+                           "flow_type": "Speed Lark", "flow_split_amount": "10",
+                           "desc_cost_code": "01-01-0010", "sw_cost_code": "01-01-0010"} if row_count == 775 else {})}
                       for index in range(row_count)]),
                 user=UserContext(user_id="seed", role="super_admin"), impact=ImpactGraph().resolve("import", "source_rows"),
                 operation_id="runtime-flow-seed", diagnostics_id="runtime-flow-seed")
@@ -137,6 +140,24 @@ def test_cold_flow_pages_keep_one_authoritative_identity(postgres_dsn, tmp_path,
             other = HttpCloudRuntime(adapter, cache=VerifiedSnapshotStore(tmp_path / "other.sqlite"))
             reloaded = other.load_authoritative_snapshot(scope)
             assert reloaded.manifest.content_hash == first.manifest.content_hash
+            if row_count == 775:
+                from dataclasses import replace
+
+                project = CloudScope("u1", "local", "project-1", "cost_code")
+                facts = runtime.load_authoritative_snapshot(replace(project, view_key="project_facts"))
+                assert len(facts.payload["leaves"]) == 775
+                def no_refetch(*args, **kwargs):
+                    raise AssertionError("verified project view preparation must not fetch another fact payload")
+                monkeypatch.setattr(adapter, "fetch_snapshot", no_refetch)
+                progress = []
+                assert runtime.prepare_project_views(project, facts.manifest, cancelled=lambda: False,
+                                                     progress=lambda done, total: progress.append((done, total)))
+                assert progress[-1] == (5, 5)
+                for view in ("cost_code", "supplier", "fee_category", "payment", "cost_summary_detail"):
+                    prepared = runtime.load_authoritative_snapshot(replace(project, view_key=view))
+                    assert prepared.payload["source_authority"]["content_hash"] == facts.manifest.content_hash
+                    if view == "cost_code":
+                        assert sum(row["values"].get("row_kind") == "detail" for row in prepared.payload["rows"]) == 775
             assert not failed
     finally:
         stop.set()

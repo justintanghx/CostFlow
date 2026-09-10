@@ -376,14 +376,14 @@ async def read_authoritative_mutation(
             )
         return dict(await cur.fetchone() or {})
     if body.entity_type == "split_row":
+        from .leaf_cell_overrides import LEAF_EDIT_FIELDS
+
         await cur.execute(
             "select * from split_rows where org_id=%s and row_id=%s",
             (ORG_ID, str(body.entity_id or "").strip()),
         )
         persisted = dict(await cur.fetchone() or {})
         if persisted:
-            from .leaf_cell_overrides import LEAF_EDIT_FIELDS
-
             overrides = json.loads(persisted.get("leaf_overrides_json") or "{}")
             persisted.update({field: overrides[field] for field in LEAF_EDIT_FIELDS if field in overrides})
             return persisted
@@ -391,7 +391,7 @@ async def read_authoritative_mutation(
             "recognized_project_name",
             "recognized_cost_code",
             "split_amount",
-        }):
+        }.union(LEAF_EDIT_FIELDS)):
             return {}
         await cur.execute(
             """select leaf.*,leaf.output_revision as revision,

@@ -7048,7 +7048,7 @@ class CloudAuthorityMixin:
                     return True
             payload["operation_scope"] = "flow"
         if entity_type == "split_row" and descriptor_field_key == "attributed_contract":
-            grid = getattr(self, "_v2_dyn_grid", None)
+            grid = getattr(refresh_dialog, "grid", None) if refresh_dialog is not None else getattr(self, "_v2_dyn_grid", None)
             model = grid.grid_model() if grid is not None else None
             row = next((item for item in model.rows() if item.row_id == str(row_id)), None) if model is not None else None
             source = ((row.raw_cells.get("__cloud_dropdown_sources") or {}).get("attributed_contract") or {}) if row else {}
@@ -7056,7 +7056,10 @@ class CloudAuthorityMixin:
             if new_value and (option is None or type(option.get("revision")) is not int):
                 if commands_out is not None:
                     return False
-                self._v2_publish_cloud_empty_state(mode, _semantic_cloud_message("status.cloud.mutation_contract_invalid"))
+                if refresh_dialog is not None:
+                    refresh_dialog.set_authority_unavailable({"message_key": "status.cloud.mutation_contract_invalid"})
+                else:
+                    self._v2_publish_local_presentation_error(t("status.cloud.mutation_contract_invalid"))
                 return True
             payload["expected_allocation_revision"] = option["revision"] if option else 0
         if restore_auto:

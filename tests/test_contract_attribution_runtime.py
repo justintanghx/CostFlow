@@ -208,6 +208,26 @@ def test_contract_choice_uses_project_allocation_line_and_qt_submit(qapp, select
             assert commands[0].entity_type == "split_row" and commands[0].entity_id == "leaf-labor-1"
             assert commands[0].payload["expected_allocation_revision"] == 0
             assert commands[0].payload["expected_assignment_revision"] == 0
+            # A separate editor owns its grid and candidate revisions even
+            # when the main window displays an entirely different scope.
+            empty_main = Grid()
+            dialog_errors = []
+            dialog = SimpleNamespace(grid=grid, set_authority_unavailable=dialog_errors.append)
+            host._v2_dyn_grid = empty_main
+            commands.clear()
+            try:
+                assert CloudAuthorityMixin._v2_submit_authoritative_cell_edit(
+                    host, row.row_id, "attributed_contract", "", "a", authority_snapshot=snapshot,
+                    authority_meta=metadata[row.row_id], authority_mode=ViewMode.COST_CODE,
+                    refresh_dialog=dialog, commands_out=commands)
+                assert len(commands) == 1 and commands[0].payload["expected_allocation_revision"] == 0
+                assert CloudAuthorityMixin._v2_submit_authoritative_cell_edit(
+                    host, row.row_id, "attributed_contract", "", "missing", authority_snapshot=snapshot,
+                    authority_meta=metadata[row.row_id], authority_mode=ViewMode.COST_CODE, refresh_dialog=dialog)
+                assert dialog_errors == [{"message_key": "status.cloud.mutation_contract_invalid"}]
+                assert empty_main.grid_model().rowCount() == 0
+            finally:
+                empty_main.deleteLater()
         else:
             assert source["state"] == "ready_empty"
     finally:

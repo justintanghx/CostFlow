@@ -194,6 +194,52 @@ def test_effective_leaf_values_survive_shared_source_packing_and_legacy_reads():
     assert len(unpack_project_facts(legacy, **_args(legacy))["flows"]) == len(original["leaves"])
 
 
+@pytest.mark.parametrize("view", ["cost_code", "fee_category"])
+@pytest.mark.parametrize("reverse", [False, True])
+def test_excluding_one_leaf_keeps_included_sibling_in_project_details(view, reverse):
+    from costflow.services.project_fact_views import _p1_presenter_rows
+
+    scope, _ = _fixture()
+    first = scope["flows"][0]
+    sibling = next(row for row in scope["flows"][1:] if row["record_key"] == first["record_key"])
+    first["include_in_dynamic"] = "no"
+    sibling["include_in_dynamic"] = "yes"
+    scope["flows"] = [sibling, first] if reverse else [first, sibling]
+    original = deepcopy(scope["flows"])
+    rows, _ = _p1_presenter_rows(scope, view_key=view)
+    expected, _ = _p1_presenter_rows({**scope, "flows": [sibling]}, view_key=view)
+    assert rows == expected and rows
+    if view == "cost_code":
+        ids = {row.row_id for row in rows}
+        assert sibling["row_id"] in ids
+        assert first["row_id"] not in ids
+    assert scope["flows"] == original
+
+
+def test_v1_compatibility_restores_record_values_without_changing_source_or_leaf_identity():
+    from costflow.services.project_facts import legacy_project_facts
+
+    scope, bundle = _fixture()
+    compatible = legacy_project_facts(bundle)
+    assert compatible["schema_version"] == "project_facts.v1"
+    assert unpack_project_facts(compatible, **_args(compatible))["flows"] == (
+        json.loads(json.dumps(scope["flows"], default=str)))
+    assert bundle["schema_version"] == "project_facts.v2"
+    assert project_facts_content_hash(compatible) != project_facts_content_hash(bundle)
+
+
+@pytest.mark.parametrize("change", [{"include_in_dynamic": "no"}, {"remark": "leaf only"},
+                                   {"vendor_name": "", "vendor_state": "user"}])
+def test_v1_read_rejects_leaf_semantics_its_released_assembler_cannot_render(change):
+    from costflow.services.project_facts import legacy_project_facts
+
+    _, bundle = _fixture()
+    bundle["leaves"][0].update(change)
+    with pytest.raises(ReadModelUnavailable, match="newer CostFlow") as failure:
+        legacy_project_facts(bundle)
+    assert failure.value.code == "client_update_required"
+
+
 def test_conflicting_source_text_is_rejected_instead_of_silently_deduplicated():
     scope, bundle = _fixture()
     identity = scope["flows"][0]["record_key"]

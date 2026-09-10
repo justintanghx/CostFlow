@@ -3120,6 +3120,7 @@ class HttpxCloudRuntimeAdapter:
             "X-CostFlow-Actor-Session-Id": session_id,
             "X-CostFlow-Client-Version": str(__version__),
             "X-CostFlow-Presentation-Contract": PRESENTATION_CONTRACT_VERSION,
+            "X-CostFlow-Project-Facts": "project_facts.v2",
             "X-CostFlow-Operation-Id": uuid.uuid4().hex,
             "X-CostFlow-Diagnostics-Id": uuid.uuid4().hex,
         }

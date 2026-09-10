@@ -1929,17 +1929,17 @@ def _load_supplier_rows(
         with {canonical_flow_cost_facts_cte()}, {masters_cte} eligible as (
           select case when master.vendor_id is not null
                       then 'master:' || master.vendor_id
-                      when coalesce(nullif(resolution.raw_payee,''),
+                      when coalesce(fact.leaf_vendor_name,nullif(resolution.raw_payee,''),
                                     nullif(fact.payee,''),'')<>''
                       then 'unmatched:' || coalesce(
-                           nullif(resolution.raw_payee,''),nullif(fact.payee,''))
+                           fact.leaf_vendor_name,nullif(resolution.raw_payee,''),nullif(fact.payee,''))
                       else 'empty:' end as group_key,
                  case when master.vendor_id is not null
                       then 'confirmed' else 'unconfirmed' end as section,
                  coalesce(master.vendor_id,'') as vendor_id,
                  coalesce(master.vendor_number,'') as vendor_number,
                  case when master.vendor_id is not null then master.vendor_name
-                      else coalesce(nullif(resolution.raw_payee,''),
+                      else coalesce(fact.leaf_vendor_name,nullif(resolution.raw_payee,''),
                                     nullif(fact.payee,''),'') end as vendor_name,
                  coalesce(master.scope_of_work,'') as vendor_scope_of_work,
                  coalesce(master.scope_cost_codes,'') as vendor_scope_cost_codes,

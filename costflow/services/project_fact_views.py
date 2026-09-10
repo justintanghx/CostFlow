@@ -116,6 +116,10 @@ def _p1_presenter_rows(
     rows_by_record: dict[int, list[SplitRow]] = defaultdict(list)
     flow_by_row_id: dict[str, dict[str, Any]] = {}
     for flow in flows:
+        # The legacy presenter gates an entire Record. Apply the authoritative
+        # leaf decision first so one excluded sibling cannot hide its source.
+        if _text(flow.get("include_in_dynamic")).lower() in {"no", "false", "0", "否"}:
+            continue
         source_key = _text(flow.get("source_key"))
         record_key = _text(flow.get("record_key"))
         row_id = _text(flow.get("row_id"))

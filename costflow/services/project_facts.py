@@ -126,6 +126,35 @@ def unpack_project_facts(payload, *, expected_hash, expected_org_id, expected_pr
     return _unpack_project_scope(payload, expected_project_id)
 
 
+def legacy_project_facts(payload):
+    """Retain v1 reads only where its record-level display remains lossless."""
+    if payload.get("schema_version") == "project_facts.v1":
+        return deepcopy(payload)
+    if payload.get("schema_version") != SCHEMA_VERSION:
+        raise ReadModelUnavailable("project facts schema is unsupported")
+    result = deepcopy(payload)
+    shared = {}
+    for leaf in result["leaves"]:
+        source_index = leaf["source_index"]
+        values = {key: leaf.pop(key) for key in tuple(leaf) if key in _LEAF_VALUE_FIELDS}
+        # Old assemblers collapse these fields to the first record, before
+        # applying row bindings. Do not forge source identity to hide that loss.
+        if (source_index in shared and shared[source_index] != values) or (
+            values.get("vendor_state") == "user" and not values.get("vendor_name")
+        ):
+            error = ReadModelUnavailable(
+                "This project contains individual leaf edits that require a newer CostFlow client. "
+                "请升级 CostFlow 后读取此项目的逐行编辑结果。"
+            )
+            error.code = "client_update_required"
+            raise error
+        shared[source_index] = values
+    for index, values in shared.items():
+        result["source_records"][index].update(values)
+    result["schema_version"] = "project_facts.v1"
+    return result
+
+
 def decode_project_facts(raw_json, *, expected_hash, expected_org_id, expected_project_id):
     """Verify stored bytes and all fact constraints; legacy spelling hashes by value.
 

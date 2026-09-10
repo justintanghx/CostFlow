@@ -770,10 +770,13 @@ async def _runtime_materialized_snapshot(
     presentation_contract_version: str = PRESENTATION_CONTRACT_VERSION,
     include_preferences: bool = True,
     complete_flow: bool = False,
+    project_facts_schema: str = "project_facts.v2",
 ) -> tuple[dict[str, Any], str, str, str]:
     """Reuse one exact-hash snapshot while its durable event cursor is unchanged."""
 
     clean_view = canonical_view_key(view_key)
+    if project_facts_schema not in {"project_facts.v1", "project_facts.v2"}:
+        raise ValueError("unsupported project facts contract")
     if complete_flow and (clean_view != "flow" or cursor):
         raise ValueError("complete FLOW transfer requires the first FLOW scope")
     preference_reader = getattr(provider, "user_column_preferences", None)
@@ -803,15 +806,29 @@ async def _runtime_materialized_snapshot(
         # Always check the active project and pending generation, even when the
         # immutable payload is already in RAM. The query reads only small metadata.
         published = await run_in_threadpool(lambda: published_reader(project_id=scope_key, view_key="project_facts"))
-        if clean_view == "project_facts" and not include_preferences:
+        if clean_view == "project_facts" and not include_preferences and project_facts_schema == "project_facts.v2":
             return {**published[0], "preferences": project_preferences}, *published[1:]
         # Active users read the same non-hidden project facts. Edit scope is
         # enforced at mutation time; personal preferences stay outside this key.
         key = ("published-project", user.org_id, clean_view, scope_key,
-               presentation_contract_version, published[1], published[2])
+               presentation_contract_version, project_facts_schema, published[1], published[2])
 
         async def load_published():
             if clean_view == "project_facts":
+                if project_facts_schema == "project_facts.v1":
+                    from costflow.services.project_facts import legacy_project_facts
+
+                    from .runtime_snapshot_transfer import PAYLOAD_GZIP_KEY, encode_project_facts
+
+                    def legacy():
+                        facts, _, revision, generated = published_reader(
+                            project_id=scope_key, view_key="project_facts", metadata_only=False,
+                            expected_hash=published[1])
+                        compatible = legacy_project_facts(facts)
+                        encoded, digest = encode_project_facts(compatible)
+                        return {**published[0], PAYLOAD_GZIP_KEY: encoded}, digest, revision, generated
+
+                    return await run_in_threadpool(legacy)
                 return await run_in_threadpool(lambda: published_reader(
                     project_id=scope_key, view_key="project_facts", metadata_only=False, expected_hash=published[1], encoded=True))
             # Released clients still receive their old wire contract. They use
@@ -834,7 +851,10 @@ async def _runtime_materialized_snapshot(
             return await run_in_threadpool(materialize)
 
         if not include_preferences:
-            return await cache.get_manifest_or_load(key, load_published)
+            payload, digest, revision, generated = await cache.get_manifest_or_load(key, load_published)
+            if clean_view == "project_facts":
+                payload = {**payload, "preferences": project_preferences}
+            return payload, digest, revision, generated
         payload, digest, revision, generated = await cache.get_or_load(key, load_published)
         if clean_view == "project_facts":
             return {**payload, "preferences": project_preferences}, digest, revision, generated
@@ -1626,6 +1646,7 @@ def create_app(
                 presentation_contract_version=presentation_contract_version,
                 include_preferences=False,
                 complete_flow=complete_flow,
+                project_facts_schema=request.headers.get("X-CostFlow-Project-Facts", "project_facts.v1"),
             )
         except (ReadModelUnavailable, InvalidReadModelCursor) as exc:
             raise HTTPException(
@@ -1735,6 +1756,7 @@ def create_app(
                 project_ids=tuple(project_ids),
                 presentation_contract_version=presentation_contract_version,
                 complete_flow=complete_flow,
+                project_facts_schema=request.headers.get("X-CostFlow-Project-Facts", "project_facts.v1"),
             )
         except (ReadModelUnavailable, InvalidReadModelCursor) as exc:
             raise HTTPException(
