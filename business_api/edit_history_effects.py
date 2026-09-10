@@ -106,7 +106,7 @@ def targets_for(body):
         project_id, cost_code, field_key = _canonical_entity_parts(
             body, "project_id", "cost_code", "field_key", require_payload_keys=True,
         )
-        if field_key not in {"unincurred", "unincurred_remark"}:
+        if field_key not in {"incurred_manual", "unincurred", "unincurred_remark"}:
             return []
         return [{"table": "cloud_cost_code_overrides",
                  "keys": {"project_id": project_id, "cost_code": cost_code, "field_key": field_key},

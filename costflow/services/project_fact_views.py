@@ -471,6 +471,8 @@ def _build_cost_code_rows(scope: Mapping[str, Any]) -> list[dict[str, Any]]:
                 "bg_amount": _fmt_amount(fact.get("budget_amount")),
                 "subject_dynamic_cost": _fmt_amount(fact.get("dynamic_amount")),
                 "subject_incurred_dynamic_cost": _fmt_amount(fact.get("incurred_amount")),
+                "incurred_manual_active": bool(fact.get("incurred_manual_active")),
+                "automatic_incurred_amount": fact.get("automatic_incurred_amount"),
                 "subject_unincurred_dynamic_cost": _fmt_optional_amount(
                     fact.get("pending_amount")
                 ),
@@ -482,6 +484,7 @@ def _build_cost_code_rows(scope: Mapping[str, Any]) -> list[dict[str, Any]]:
                     field_key: _int(override_revisions.get((code, field_key)))
                     for field_key in (
                         "incurred",
+                        "incurred_manual",
                         "unincurred",
                         "unincurred_remark",
                     )
@@ -807,7 +810,7 @@ def _build_empty_flow_cost_code_rows(scope: Mapping[str, Any]) -> list[dict[str,
         pending = _to_float(fact.get("footer_pending_amount"))
         overrun = _to_float(fact.get("footer_budget_overrun"))
         surplus = _to_float(fact.get("footer_budget_surplus"))
-        own_incurred = _to_float(fact.get("own_incurred_amount"))
+        own_incurred = _to_float(fact.get("footer_incurred_amount", fact.get("own_incurred_amount")))
         contract = contracts.get(
             code,
             {"names": "", "amount": "", "commitment": 0.0},
@@ -838,6 +841,8 @@ def _build_empty_flow_cost_code_rows(scope: Mapping[str, Any]) -> list[dict[str,
             "bg_amount": _fmt_amount(fact.get("budget_amount")),
             "subject_dynamic_cost": _fmt_amount(fact.get("dynamic_amount")),
             "subject_incurred_dynamic_cost": _fmt_amount(fact.get("incurred_amount")),
+            "incurred_manual_active": bool(fact.get("incurred_manual_active")),
+            "automatic_incurred_amount": fact.get("automatic_incurred_amount"),
             "subject_unincurred_dynamic_cost": _fmt_optional_amount(
                 fact.get("pending_amount")
             ),
@@ -849,6 +854,7 @@ def _build_empty_flow_cost_code_rows(scope: Mapping[str, Any]) -> list[dict[str,
                 field_key: _int(override_revisions.get((code, field_key)))
                 for field_key in (
                     "incurred",
+                    "incurred_manual",
                     "unincurred",
                     "unincurred_remark",
                 )
@@ -892,6 +898,8 @@ def _build_empty_flow_cost_code_rows(scope: Mapping[str, Any]) -> list[dict[str,
                 "bg_amount": _fmt_amount(fact.get("budget_amount")),
                 "subject_dynamic_cost": _fmt_amount(fact.get("dynamic_amount")),
                 "subject_incurred_dynamic_cost": _fmt_amount(fact.get("incurred_amount")),
+                "incurred_manual_active": bool(fact.get("incurred_manual_active")),
+                "automatic_incurred_amount": fact.get("automatic_incurred_amount"),
                 "subject_unincurred_dynamic_cost": _fmt_optional_amount(
                     fact.get("pending_amount")
                 ),

@@ -65,6 +65,87 @@ def test_unassigned_flow_does_not_disappear_under_contract_commitment():
     assert facts.dynamic == Decimal("2000")
 
 
+@pytest.mark.parametrize("line_id,code,amount", [(None, "", None), ("placeholder", "", None)])
+def test_unallocated_header_and_empty_placeholder_do_not_contribute(line_id, code, amount):
+    contract = _contract("unallocated", 10000)
+    contract.update(line_id=line_id, scope_cost_code=code, split_amount=amount)
+    assert _load(contracts=[contract]).incurred == 0
+
+
+@pytest.mark.parametrize("amount", [8000, 12000])
+def test_contract_uses_explicit_allocation_without_filling_or_capping(amount):
+    contract = _contract("allocated", amount)
+    contract["contract_amount"] = 10000
+    assert _load(contracts=[contract]).incurred == Decimal(amount)
+
+
+def test_unknown_contract_code_does_not_fall_back_to_known_parent_or_name():
+    contract = _contract("Scope", 575, code="01-10-9999")
+    facts = _load(contracts=[contract])
+    unknown = next(row for row in facts.cost_codes if row["cost_code"] == "(unrecognized)")
+    assert unknown["own_contract_amount"] == 575
+    assert facts.incurred == 575
+
+
+@pytest.mark.parametrize("automatic", [3000, 7000])
+def test_mixed_manual_and_automatic_allocations_are_never_rebalanced(automatic):
+    manual = _contract("same", 5000)
+    other = _contract("same", automatic, code="01-10-0020")
+    manual["contract_amount"] = other["contract_amount"] = 10000
+    manual["line_raw_json"] = {"user_edited": True}
+    assert _load(contracts=[manual, other]).incurred == Decimal(5000 + automatic)
+
+
+@pytest.mark.parametrize("value", ["0", "-25", "75", "150"])
+def test_new_manual_incurred_lock_preserves_automatic_and_paid_values(value):
+    facts = _load(flows=[_flow(100)], overrides=[{
+        "project_id": "project-1", "cost_code": CODE, "field_key": "incurred_manual",
+        "override_value": value, "revision": 1,
+    }])
+    by_code = {row["cost_code"]: row for row in facts.cost_codes}
+    assert facts.incurred == Decimal(value)
+    assert facts.paid == 100
+    assert by_code[CODE]["automatic_incurred_amount"] == 100
+    assert by_code[CODE]["incurred_manual_active"] is True
+    assert by_code[CODE]["incurred_amount"] == float(value)
+    assert by_code["01-00-0000"]["incurred_amount"] == float(value)
+    assert sum(row["footer_incurred_amount"] for row in facts.cost_codes) == float(value)
+
+
+def test_locked_parent_keeps_its_value_while_children_remain_independent():
+    facts = _load(flows=[_flow(100)], overrides=[
+        {"project_id": "project-1", "cost_code": CODE, "field_key": "incurred_manual",
+         "override_value": "200", "revision": 1},
+        {"project_id": "project-1", "cost_code": "01-10-0000", "field_key": "incurred_manual",
+         "override_value": "50", "revision": 1},
+    ])
+    by_code = {row["cost_code"]: row for row in facts.cost_codes}
+    assert by_code[CODE]["incurred_amount"] == 200
+    assert by_code["01-10-0000"]["incurred_amount"] == 50
+    assert by_code["01-00-0000"]["incurred_amount"] == 50
+    assert facts.incurred == 50
+
+
+def test_historical_incurred_override_remains_inactive():
+    facts = _load(flows=[_flow(100)], overrides=[{
+        "project_id": "project-1", "cost_code": CODE, "field_key": "incurred",
+        "override_value": "999", "revision": 1,
+    }])
+    assert facts.incurred == 100
+
+
+def test_manual_incurred_without_flows_uses_effective_footer_contributions():
+    from costflow.services.project_fact_views import _build_empty_flow_cost_code_rows
+
+    facts = _load(overrides=[{
+        "project_id": "project-1", "cost_code": CODE, "field_key": "incurred_manual",
+        "override_value": "75", "revision": 1,
+    }])
+    rows = _build_empty_flow_cost_code_rows({"facts": {row["cost_code"]: row for row in facts.cost_codes}})
+    assert facts.incurred == 75
+    assert sum(row["values"]["footer_own"]["subject_incurred_dynamic_cost"] for row in rows) == 75
+
+
 def test_unknown_leaf_is_unclassified_before_ancestor_rollup():
     facts = _load(flows=[_flow("4636.23"), _flow("3093.41", code="01-10-9999")])
     by_code = {row["cost_code"]: row for row in facts.cost_codes}

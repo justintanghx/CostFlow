@@ -3169,7 +3169,7 @@ def test_language_repaint_relocalizes_published_budget_warning() -> None:
     display = build_cloud_financial_display(
         rows=[],
         columns=[],
-        view_key="cost_summary",
+        view_key="project_budget",
         scope_key="project",
         snapshot_revision="cost-summary-warning-r1",
         financial_contract=financial,

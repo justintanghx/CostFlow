@@ -1326,6 +1326,12 @@ def _runtime_style_defaults(
         scope_code = _text(value("scope_cost_code", "scope_cost_code_key"))
         scope_description = _text(value("cost_code_description"))
         if row_kind == "header":
+            if bool(value("incurred_manual_active")):
+                backgrounds["subject_incurred_dynamic_cost"] = ui_colors.WARN
+                tips["subject_incurred_dynamic_cost"] = {
+                    "message_key": "grid.tooltip.incurred_manual",
+                    "params": {"automatic": value("automatic_incurred_amount")},
+                }
             if scope_code != UNCATEGORIZED_COST_CODE_BUCKET_ID and cost_code_unmatched(
                 scope_code,
                 scope_description,

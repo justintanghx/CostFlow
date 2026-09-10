@@ -985,7 +985,7 @@ def _load_cost_scope(
                 from cloud_cost_code_overrides
                 where org_id=%s and project_id=%s
                   and cost_code<>'*'
-                  and field_key in ('incurred','unincurred','unincurred_remark')
+                  and field_key in ('incurred','incurred_manual','unincurred','unincurred_remark')
                 order by cost_code,field_key
                 limit %s
                 """,

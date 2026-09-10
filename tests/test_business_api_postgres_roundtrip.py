@@ -741,16 +741,17 @@ async def _assert_project_profile_roundtrip_and_logout(postgres_dsn: str) -> Non
         await checker.require_active(user=user, session_id="session-1")
 
 
-def test_postgres_blank_pending_cost_persists_active_zero_lock(postgres_dsn: str) -> None:
-    _run_async(_assert_postgres_blank_pending_cost_zero_lock(postgres_dsn))
+@pytest.mark.parametrize("field_key", ["unincurred", "incurred_manual"])
+def test_postgres_blank_pending_cost_persists_active_zero_lock(postgres_dsn: str, field_key: str) -> None:
+    _run_async(_assert_postgres_blank_pending_cost_zero_lock(postgres_dsn, field_key))
 
 
-async def _assert_postgres_blank_pending_cost_zero_lock(postgres_dsn: str) -> None:
+async def _assert_postgres_blank_pending_cost_zero_lock(postgres_dsn: str, field_key: str) -> None:
     from psycopg import AsyncConnection
     from psycopg.rows import dict_row
 
     cost_code = "01-00-0000"
-    entity_id = f"project-1:{cost_code}:unincurred"
+    entity_id = f"project-1:{cost_code}:{field_key}"
     user = UserContext(
         user_id="pending-zero-admin",
         role="admin",
@@ -776,7 +777,7 @@ async def _assert_postgres_blank_pending_cost_zero_lock(postgres_dsn: str) -> No
             payload={
                 "project_id": "project-1",
                 "cost_code": cost_code,
-                "field_key": "unincurred",
+                "field_key": field_key,
                 "cost_code_level": 1,
                 "new_value": "600",
             },
@@ -812,10 +813,22 @@ async def _assert_postgres_blank_pending_cost_zero_lock(postgres_dsn: str) -> No
                     """select override_value,revision,is_deleted,deleted_at
                     from cloud_cost_code_overrides
                     where org_id='local' and project_id='project-1'
-                      and cost_code=%s and field_key='unincurred'""",
-                    (cost_code,),
+                      and cost_code=%s and field_key=%s""",
+                    (cost_code, field_key),
                 )
                 stored = await cur.fetchone()
+        if field_key == "incurred_manual":
+            restored = cleared.model_copy(update={
+                "base_revision": 2,
+                "payload": {**cleared.payload, "restore_auto": True},
+                "client_mutation_id": "incurred-restore", "idempotency_key": "incurred-restore",
+            })
+            response = await repository.commit_mutation(
+                restored, user=user, impact=impact,
+                operation_id="incurred-restore-op", diagnostics_id="incurred-restore-diag",
+            )
+            assert response.revision == 3
+            assert response.authoritative["is_deleted"] == 1
     finally:
         await repository._pool.close()
 

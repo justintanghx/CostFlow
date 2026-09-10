@@ -1227,6 +1227,18 @@ The mature 2.2.0 P1 financial contract is evaluated per project and Cost Code:
   unassigned costs cannot absorb that commitment. Blank or unrecognized signed
   scopes retain their amount in the visible unmatched-cost bucket without
   rewriting the ledger's source text or inventing a recognized code;
+- no allocation lines or an empty placeholder contribute no contract commitment.
+  Persisted allocation amounts are used without filling or capping against the
+  header, including mixed manual/automatic rows. An explicit amount with an
+  unknown or empty code remains unclassified; names and code prefixes do not
+  supply a dictionary match;
+- single-project L1/L2/L3 headers support an explicit `incurred_manual` lock.
+  Historical `incurred` overrides remain inactive. The new lock accepts positive,
+  zero and negative values, including below actual paid; automatic incurred,
+  actual payments and contract amounts remain separately observable. Children
+  recalculate only unlocked ancestors; parent locks never allocate downward.
+  Clearing sets manual zero, and the context menu restores automatic calculation
+  separately. Effective incurred drives dynamic, variance and project totals;
 - pending is `max(budget - incurred, 0)` per Cost Code before aggregation;
 - L1/L2/L3 pending values may each be a Cost Code-scoped manual lock. A child
   delta propagates upward only through unlocked ancestors; a locked ancestor

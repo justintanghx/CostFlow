@@ -2180,8 +2180,6 @@ class EditingMixin:
         from costflow.db import ContractLedgerDAO
         from costflow.views.presenter import contract_project_ids
 
-        if self._costflow_db is None:
-            return
         if not self._v2_guard_edit("合同台账", on_allowed=lambda: self._v2_ledger_add_line(row_id)):
             return
         body = str(row_id or "").removeprefix("ledger-")
@@ -2190,11 +2188,16 @@ class EditingMixin:
         cid, _sep, clicked_line_id = body.partition("::")
         cid = cid.strip()
         clicked_line_id = clicked_line_id.strip()
-        if not cid:
-            return
         if self._v2_cloud_authority_active():
-            new_line_id = uuid.uuid4().hex
             clicked = self._v2_cloud_row_payload(row_id)
+            metadata = (self.__dict__.get("_v2_cloud_row_metadata") or {}).get(row_id, {})
+            cid = str(clicked.get("contract_id") or (
+                metadata.get("entity_id") if metadata.get("entity_type") == "contract_ledger" else ""
+            ) or "").strip()
+            if not cid:
+                self.statusBar().showMessage(_ui_t("status.cloud.row_version_missing"), 5000)
+                return
+            new_line_id = uuid.uuid4().hex
             self._v2_submit_authoritative_action(
                 operation="upsert",
                 entity_type="contract_ledger_line",
@@ -2210,6 +2213,8 @@ class EditingMixin:
                     "raw_json": {"user_edited": True},
                 },
             )
+            return
+        if self._costflow_db is None or not cid:
             return
         dao = ContractLedgerDAO(self._costflow_db)
         cur = next((c for c in dao.list_contracts("local") if str(c["id"]) == cid), None)
@@ -2274,8 +2279,6 @@ class EditingMixin:
         import json
         import time as _t
 
-        if self._costflow_db is None:
-            return
         if not self._v2_guard_edit("合同台账", on_allowed=lambda: self._v2_ledger_delete_line(row_id)):
             return
         body = str(row_id or "").removeprefix("ledger-")
@@ -2283,8 +2286,14 @@ class EditingMixin:
             body = body[3:]
         cid, _sep, lid = body.partition("::")
         cid, lid = cid.strip(), lid.strip()
-        if self._v2_cloud_authority_active() and cid and lid:
+        if self._v2_cloud_authority_active():
             current = self._v2_cloud_row_payload(row_id)
+            metadata = (self.__dict__.get("_v2_cloud_row_metadata") or {}).get(row_id, {})
+            cid = str(current.get("contract_id") or "").strip()
+            lid = str(metadata.get("entity_id") or current.get("id") or "").strip()
+            if not cid or not lid or metadata.get("entity_type") != "contract_ledger_line":
+                self.statusBar().showMessage(_ui_t("status.cloud.row_version_missing"), 5000)
+                return
             self._v2_submit_authoritative_action(
                 operation="delete",
                 entity_type="contract_ledger_line",
@@ -2300,7 +2309,7 @@ class EditingMixin:
                 },
             )
             return
-        if not cid or not lid:
+        if self._costflow_db is None or not cid or not lid:
             return  # 只删具体明细行(合同头行无 lid)
         try:
             existing = self._costflow_db.fetchone(

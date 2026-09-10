@@ -4720,6 +4720,59 @@ def _row(
     }
 
 
+def test_manual_incurred_header_edit_and_restore_use_new_authority(loaded_window, qapp, monkeypatch):
+    from business_api.runtime_snapshots import _cost_code_header_mutations
+
+    errors = []
+    import costflow.services.error_guard as error_guard
+    original_log = error_guard.log_exception
+    def record_error(error, **kwargs):
+        errors.append(str(error))
+        return original_log(error, **kwargs)
+    monkeypatch.setattr(error_guard, "log_exception", record_error)
+    window = loaded_window
+    scope = _Scope("acct", "org", "project", "cost_code")
+    column = "subject_incurred_dynamic_cost"
+    values = {
+        "row_kind": "header", "is_group": True, "scope_cost_code": "01-00-0000",
+        "cc_code": "01-00-0000", "cost_code_description": "General", "cost_code_level": 1,
+        "cost_code_override_revisions": {"incurred_manual": 1},
+        column: 50, "incurred_manual_active": True, "automatic_incurred_amount": 100,
+        "merge_group": "scope:01-00-0000", "shared_columns": sorted(COST_CODE_SHARED_COLUMNS),
+        "span_overrides": {field: "budget" for field in COST_CODE_BUDGET_SPAN_FIELDS},
+        "footer_own": {field: 0 for field in COST_CODE_FOOTER_FIELDS},
+    }
+    descriptors = _cost_code_header_mutations(values, {"project_ids": ["project"]})
+    assert descriptors[column]["payload"]["field_key"] == "incurred_manual"
+    raw = _row("scope:01-00-0000", values=values, editable_fields=(column,),
+               field_mutations={column: descriptors[column]})
+    raw["field_revisions"][column] = "1"
+    payload = _payload(scope, rows=[raw])
+    runtime = _Runtime({"cost_code": _Envelope(_Manifest(scope, "manual-r1", _hash(payload), 7), payload)})
+    window._v2_configure_cloud_runtime(
+        runtime, account_id="acct", org_id="org", project_id="project",
+        authorized_project_ids=("project",), scope_factory=_Scope, mutation_factory=MutationCommand,
+    )
+    window._v2_view_mode = ViewMode.COST_CODE
+    assert window._v2_request_authoritative_view()
+    assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None), errors
+    grid = window._v2_dyn_grid
+    row = next(item for item in grid.grid_model().rows() if item.row_id == raw["row_key"])
+    assert column in row.editable_override
+    grid.cellEdited.emit(row.row_id, column, "50", "-25")
+    assert _wait_until(qapp, lambda: len(runtime.mutations) == 1)
+    assert _wait_until(qapp, lambda: not any(worker.isRunning() for worker in window._v2_cloud_workers))
+    assert runtime.mutations[0].entity_id == "project:01-00-0000:incurred_manual"
+    assert runtime.mutations[0].payload["new_value"] == "-25"
+    sections = window._v2_build_grid_context_extra_sections(row.row_id, column, grid=grid)
+    action = next(action for section in sections for action in section.actions
+                  if len(action) == 4 and action[3] == "cost_code.restore_incurred_auto")
+    assert action[2] is True
+    action[1]()
+    assert _wait_until(qapp, lambda: len(runtime.mutations) == 2)
+    assert runtime.mutations[1].payload["restore_auto"] is True
+
+
 def test_cloud_view_inventory_is_exactly_all_product_view_modes() -> None:
     assert CLOUD_VIEW_KEYS == tuple(mode.value for mode in ViewMode)
     assert len(CLOUD_VIEW_KEYS) == 14
@@ -10022,7 +10075,7 @@ def test_structural_split_and_ledger_entries_submit_typed_cloud_mutations_only(
         ledger_scope,
         rows=[
             _row(
-                "ledger-ct-C1::L1",
+                "opaque-cloud-line-row",
                 entity_type="contract_ledger_line",
                 entity_id="L1",
                 row_revision="line-r1",
@@ -10100,7 +10153,12 @@ def test_structural_split_and_ledger_entries_submit_typed_cloud_mutations_only(
             and window._v2_cloud_snapshot.scope.view_key == "contract_ledger"
         ),
     )
-    window._v2_ledger_add_line("ledger-ct-C1::L1")
+    sections = window._v2_build_grid_context_extra_sections(
+        "opaque-cloud-line-row", "led_scope", grid=window._v2_dyn_grid
+    )
+    actions = {action[3]: action[1] for section in sections for action in section.actions if len(action) == 4}
+    assert {"contract.add_detail", "contract.delete_detail"} <= actions.keys()
+    actions["contract.add_detail"]()
     assert _wait_until(qapp, lambda: len(runtime.mutations) == 3, timeout=8.0)
     assert _wait_until(
         qapp,
@@ -10114,7 +10172,7 @@ def test_structural_split_and_ledger_entries_submit_typed_cloud_mutations_only(
             and window._v2_cloud_snapshot.scope.view_key == "contract_ledger"
         ),
     )
-    window._v2_ledger_delete_line("ledger-ct-C1::L1")
+    actions["contract.delete_detail"]()
     assert _wait_until(qapp, lambda: len(runtime.mutations) == 4, timeout=8.0)
 
     inserted_split, deleted_split, inserted_line, deleted_line = runtime.mutations
@@ -10140,6 +10198,9 @@ def test_structural_split_and_ledger_entries_submit_typed_cloud_mutations_only(
         "contract_ledger_line",
     )
     assert deleted_line.expected_revision == "line-r1"
+    assert inserted_line.payload["contract_id"] == "C1"
+    assert deleted_line.entity_id == "L1"
+    assert deleted_line.payload["contract_id"] == "C1"
 
 
 def test_cloud_batch_action_submits_one_atomic_request_off_ui_thread(loaded_window, qapp) -> None:

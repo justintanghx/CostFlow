@@ -1,7 +1,7 @@
 """合同识别归属码(owner 2026-06-21「显性所算」): 合同算在台账**登记码本身**, **不按承包方式换码**。
 
-登记码归一后在字典 → 原样返回(段码/明确末端码都不挪不降级); 不在字典 → 退二级段 aa-bb-0000;
-scope 空靠合同名取二级 → 退段码; 都查不到 → ("","") 列清单不瞎猜。classify_contracting_method
+登记码归一后在字典 → 原样返回(段码/明确末端码都不挪不降级); 空或不在字典 → 未分类。
+不按合同名、承包方式或前缀推断科目。classify_contracting_method
 仍单测(它只供「材料流程归材料合同」的供应侧规则, **不再参与归属码识别**)。
 """
 
@@ -86,12 +86,12 @@ class RecognizeContractLeafCodeTest(unittest.TestCase):
             "06-11-0000",
         )
 
-    def test_empty_code_recognized_by_name_to_section(self):
-        # 空 scope_cost_code → 合同名 "Insulation" 模糊取二级 07-21 → 退段码 07-21-0000(不按承包方式挪)。
+    def test_empty_code_remains_unclassified_despite_matching_name(self):
+        # Blank allocation codes remain blank even when the contract name matches the dictionary.
         code, _desc = recognize_contract_leaf_code(
             "", "Labor and Materials", "Insulation", self.idx
         )
-        self.assertEqual(code, "07-21-0000")
+        self.assertEqual(code, "")
 
     def test_keeps_specific_leaf_when_no_method_leaf(self):
         # 真实库实测: Fire Protection 01-56-0039 + L&M → 候选 01-56-0030 不存在 →

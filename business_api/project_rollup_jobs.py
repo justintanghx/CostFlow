@@ -37,7 +37,7 @@ COST_CODE_FINANCIAL_FACT_SCHEMA_VERSION = (
     "costflow.project_cost_code_financial_fact.v12"
 )
 _COST_CODE_OVERRIDE_FIELDS = frozenset(
-    {"incurred", "unincurred", "unincurred_remark"}
+    {"incurred", "incurred_manual", "unincurred", "unincurred_remark"}
 )
 
 
@@ -819,7 +819,7 @@ async def _load_p1_project_financial_facts(
         from cloud_cost_code_overrides
         where org_id=%s and project_id=any(%s::text[])
           and cost_code<>'*'
-          and field_key in ('incurred','unincurred','unincurred_remark')
+          and field_key in ('incurred','incurred_manual','unincurred','unincurred_remark')
           and coalesce(is_deleted,0)=0
         order by project_id,cost_code,field_key
         """,
@@ -1080,6 +1080,7 @@ def _apply_p1_cost_code_overrides(
     budget_allocation_state: str = "",
 ) -> P1ProjectFinancialFacts:
     from costflow.cost_rollup import (
+        code_ancestors,
         code_level,
         hierarchy_rollup,
         pending_override_mismatch_codes,
@@ -1131,6 +1132,25 @@ def _apply_p1_cost_code_overrides(
             target_codes=target_codes,
         ).items()
     }
+    automatic_incurred = dict(displayed_incurred)
+    incurred_locks = {
+        code: _decimal(fields["incurred_manual"]["value"])
+        for code, fields in overrides_by_code.items()
+        if code in by_code and "incurred_manual" in fields
+    }
+    effective_own_incurred = dict(own_incurred)
+    if incurred_locks:
+        children: dict[str, list[str]] = defaultdict(list)
+        for code in by_code:
+            parent = next((item for item in code_ancestors(code) if item in by_code), None)
+            if parent is not None:
+                children[parent].append(code)
+        for code in sorted(by_code, key=lambda item: len(code_ancestors(item)), reverse=True):
+            child_total = sum((_decimal(displayed_incurred[child]) for child in children[code]), Decimal(0))
+            effective = incurred_locks.get(code, _decimal(own_incurred[code]) + child_total)
+            displayed_incurred[code] = float(effective)
+            # This is additive footer ownership, not a change to source costs.
+            effective_own_incurred[code] = float(effective - child_total)
     three_columns = three_cols_by_level(
         displayed_incurred,
         displayed_budget,
@@ -1156,6 +1176,9 @@ def _apply_p1_cost_code_overrides(
         row["incurred_amount"] = float(
             _decimal(displayed_incurred.get(code, row.get("incurred_amount")))
         )
+        row["automatic_incurred_amount"] = automatic_incurred.get(code, 0.0)
+        row["incurred_manual_active"] = code in incurred_locks
+        row["incurred_manual_value"] = float(incurred_locks[code]) if code in incurred_locks else None
 
         pending, overrun, surplus, dynamic = three_columns.get(
             code,
@@ -1181,7 +1204,7 @@ def _apply_p1_cost_code_overrides(
         # still carry their overlapping scope pending and dynamic display facts,
         # which must not be added to the same project total again.
         pending_footer_owner = level == 1
-        footer_incurred = _decimal(row.get("own_incurred_amount"))
+        footer_incurred = _decimal(effective_own_incurred.get(code, 0.0))
         footer_pending = (
             _decimal(pending) if pending_footer_owner and pending is not None
             else Decimal("0")
@@ -1250,17 +1273,17 @@ def _apply_p1_cost_code_overrides(
         footer_surplus_total += footer_surplus
         output_rows.append(row)
 
-    # Incurred remains the immutable flow/contract result.  Allocated budgets
+    # Source incurred remains observable separately from the effective locks. Allocated budgets
     # sum L1 owners; the established total-only budget formula remains a
     # project-summary fallback until the budget has a cost-code allocation.
-    incurred_total = _decimal(facts.incurred)
+    incurred_total = sum((_decimal(value) for value in effective_own_incurred.values()), Decimal(0))
     paid_total = _decimal(facts.paid)
     if total_only_budget and not has_pending_override:
-        pending_total = _decimal(facts.pending)
-        dynamic_total = _decimal(facts.dynamic)
-        remaining_total = _decimal(facts.remaining)
-        overrun_total = _decimal(facts.overrun)
-        surplus_total = _decimal(facts.surplus)
+        pending_total = max(_decimal(facts.budget) - incurred_total, Decimal(0))
+        dynamic_total = incurred_total + pending_total
+        remaining_total = max(dynamic_total - paid_total, Decimal(0))
+        overrun_total = max(dynamic_total - _decimal(facts.budget), Decimal(0))
+        surplus_total = max(_decimal(facts.budget) - dynamic_total, Decimal(0))
     else:
         pending_total = _decimal(footer_pending_total)
         dynamic_total = _decimal(incurred_total + pending_total)
@@ -1420,7 +1443,10 @@ def _contract_commitments_by_scope(
                 "lines": [],
             },
         )
-        if row.get("line_id") is not None:
+        if row.get("line_id") is not None and (
+            str(row.get("scope_cost_code") or "").strip()
+            or row.get("split_amount") not in (None, "")
+        ):
             contract["lines"].append(
                 (
                     str(row.get("scope_cost_code") or ""),
@@ -1443,7 +1469,7 @@ def _contract_commitments_by_scope(
     for contract in contracts:
         if not _is_signed(contract.award_status) or contract.project not in project_ids:
             continue
-        for raw_code, amount in contract.lines or [("", contract.amount)]:
+        for raw_code, amount in contract.lines:
             code, _description = recognize_contract_leaf_code(
                 raw_code, contract.contract_method, contract.name, cost_code_index
             )

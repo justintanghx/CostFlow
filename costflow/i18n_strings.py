@@ -9,6 +9,18 @@ from __future__ import annotations
 
 # 视角名(常用视角栏 + 视角切换)。key 用既有 action_id 同名后缀, 便于查找。
 VIEW_NAMES: dict[str, dict[str, str]] = {
+    "ui.edit.incurred.use_manual": {
+        "zh": "已发生：将当前值设为人工值",
+        "en": "Incurred: keep current value as manual",
+    },
+    "ui.edit.incurred.restore_auto": {
+        "zh": "已发生：恢复自动计算",
+        "en": "Incurred: restore automatic calculation",
+    },
+    "grid.tooltip.incurred_manual": {
+        "zh": "人工已发生；自动计算值：{automatic}。清空为人工 0；恢复自动请使用右键菜单。",
+        "en": "Manual incurred cost; automatic value: {automatic}. Clearing sets manual zero; use the context menu to restore automatic calculation.",
+    },
     "undo_history.feature_retired": {
         "zh": "所选历史包含已退役的工人名单编辑，无法撤销或重做。原工人数据已归档；请在供应商名单继续编辑。",
         "en": "The selected history includes retired roster edits and cannot be undone or redone. Original records are archived; continue editing in Suppliers.",

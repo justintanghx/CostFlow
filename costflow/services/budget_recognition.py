@@ -633,51 +633,16 @@ def classify_contracting_method(method_text) -> str:
 def recognize_contract_leaf_code(
     scope_cost_code, contracting_method, contract_name, index: CostCodeIndex
 ) -> Tuple[str, str]:
-    """合同 → 识别**归属 Cost Code**(owner 2026-06-21「显性所算」)。返回 ``(code, desc_zh)`` 或 ``("","")``。
+    """Resolve only the entered dictionary code; preserve unknown/blank as unclassified.
 
-    **铁律(owner 2026-06-21): 用合同台账登记的码本身, 绝不按承包方式把合同挪到别的码** —— 「表面显示
-    什么就算什么」, 合同算在它登记/显示的那个码上; 没合同没流程的码已发生 = 0。(旧的「承包方式 →
-    0010/0020/0030 换码」是 owner 指出的"隐形计算", 已去除。)
+    Contract names and contracting methods do not supply or change allocation
+    codes. A real dictionary parent may own its explicitly allocated amount.
+    """
+    from costflow.services.cost_code_utils import dictionary_cost_code
 
-    ① ``scope_cost_code`` 归一(:func:`normalise_cost_code`, 把 006-1110→06-11-0010 这类**认对**)后
-       **本身在字典 → 原样返回**(段码如 03-32-0000、明确末端码如 Drywall 09-29-0030 / Fire Protection
-       01-56-0039 都原样, 不挪不降级)。
-    ② 归一码不在字典 → 退其二级段 ``aa-bb-0000``(若在字典)。
-    ③ ``scope_cost_code`` 空 → 用 ``contract_name`` 经 :func:`recognize_split_cost_code` 取二级
-       ``aa-bb`` → 退段码 ``aa-bb-0000``(若在字典)。
-    ④ 都查不到 → ``("","")``(识别不出, 列清单给 owner, 不瞎猜)。
-
-    注: :func:`classify_contracting_method` 仍保留, 仅供 ``ContractIndex.method_suffix`` 做「材料流程
-    只归材料合同」的供应侧规则, **不再参与归属码识别**。"""
-    if index is None:
-        return ("", "")
-    prefix = ""
-    raw_norm = ""
-    raw = str(scope_cost_code or "").strip()
-    if raw:
-        tok = raw.split()[0] if raw.split() else raw
-        raw_norm = normalise_cost_code(tok)
-        parts = raw_norm.split("-")
-        if len(parts) == 3 and parts[0].isdigit() and parts[1].isdigit():
-            prefix = f"{parts[0]}-{parts[1]}"
-    if not prefix and contract_name:
-        code, _desc, state = recognize_split_cost_code(contract_name, "", index)
-        if code and state != "unmatched":
-            p = str(code).split("-")
-            if len(p) == 3:
-                prefix = f"{p[0]}-{p[1]}"
-    if not prefix:
-        return ("", "")
-    # 登记码本身已是具体叶子(非 -0000)且在字典 → 原样保留(绝不按承包方式换码, 绝不降级丢精度)。
-    if raw_norm and not raw_norm.endswith("-0000"):
-        ent = index.get(raw_norm)
-        if ent is not None:
-            return (raw_norm, getattr(ent, "desc_zh", "") or "")
-    section = f"{prefix}-0000"
-    ent = index.get(section)
-    if ent is not None:
-        return (section, getattr(ent, "desc_zh", "") or "")
-    return ("", "")
+    code = dictionary_cost_code(scope_cost_code, index)
+    entry = index.get(code) if code else None
+    return (code, getattr(entry, "desc_zh", "") or "") if entry is not None else ("", "")
 
 
 # ---------------------------------------------------------------------------

@@ -6851,6 +6851,7 @@ class CloudAuthorityMixin:
         authority_mode=None,
         refresh_dialog=None,
         commands_out=None,
+        restore_auto=False,
     ) -> bool:
         runtime = self._v2_cloud_runtime_instance()
         snapshot = authority_snapshot or self.__dict__.get("_v2_cloud_snapshot")
@@ -6871,7 +6872,8 @@ class CloudAuthorityMixin:
                 self._v2_cloud_last_mutation_error = ""
                 self._v2_update_transient_read_only_state()
                 return True
-        if old_value == new_value:
+        manual_incurred = (((meta or {}).get("field_mutations") or {}).get(str(col_key)) or {}).get("payload", {}).get("field_key") == "incurred_manual"
+        if old_value == new_value and not restore_auto and not manual_incurred:
             message = t("status.cloud.edit_no_change")
             if refresh_dialog is not None:
                 status_label = getattr(refresh_dialog, "status_label", None)
@@ -6975,6 +6977,10 @@ class CloudAuthorityMixin:
         operation_id = uuid.uuid4().hex
         payload = dict(base_payload)
         payload["new_value"] = new_value
+        if restore_auto:
+            if entity_type != "cost_code_override" or payload.get("field_key") != "incurred_manual":
+                return False
+            payload["restore_auto"] = True
         leaf_contract = None
         if refresh_dialog is None and authority_snapshot is None and commands_out is None:
             grid = getattr(self, "_v2_dyn_grid", None)

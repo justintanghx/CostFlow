@@ -162,7 +162,7 @@ def _authority(scope, *, native, masters, candidates):
             "row_kind": "header", "scope_cost_code": canonical, "cost_code_description": entry.get("description", ""),
             "cost_code_level": entry.get("level", 0), "cost_code_override_revisions": {
                 field: scope["cost_code_override_revisions"].get((code, field), 0)
-                for field in ("incurred", "unincurred", "unincurred_remark")}}})
+                for field in ("incurred", "incurred_manual", "unincurred", "unincurred_remark")}}})
     for flow in scope["flows"]:
         code = str(flow["scope_cost_code"])
         code = UNCATEGORIZED_COST_CODE_BUCKET_ID if code == "(unrecognized)" else code

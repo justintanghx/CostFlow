@@ -1217,14 +1217,15 @@ def _cost_code_header_mutations(
     revisions = values.get("cost_code_override_revisions")
     revisions = revisions if isinstance(revisions, Mapping) else {}
     fields = {
+        "subject_incurred_dynamic_cost": "incurred_manual",
         "subject_unincurred_dynamic_cost": "unincurred",
         "subject_unincurred_remark": "unincurred_remark",
     }
     if level not in {1, 2, 3}:
-        # Pending is editable only on a standard cost-code header.  Incurred
-        # and dynamic remain formula outputs at every level; the free-text
-        # pending note remains independently usable.
+        # Numeric overrides require a standard single-project cost-code header.
+        # Dynamic remains a formula; the free-text pending note is independent.
         fields.pop("subject_unincurred_dynamic_cost", None)
+        fields.pop("subject_incurred_dynamic_cost", None)
     return {
         column: _descriptor(
             entity_type="cost_code_override",

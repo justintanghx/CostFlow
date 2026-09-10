@@ -517,7 +517,7 @@ COLUMNS: List[GridColumn] = [
         visible_modes={ViewMode.COST_CODE},
         is_amount=True,
     ),
-    # 已发生成本由流程与合同台账计算，是公式输出，任何角色都不能直接改数。
+    # 默认自动计算；单项目标准科目头由云端行级权限开放明确的人工覆盖。
     GridColumn(
         "subject_incurred_dynamic_cost",
         "已发生成本",

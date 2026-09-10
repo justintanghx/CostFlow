@@ -88,77 +88,16 @@ def _norm(value) -> str:
     return str(value or "").strip()
 
 
-def _user_edited(value: Any) -> bool:
-    if isinstance(value, Mapping):
-        return bool(value.get("user_edited"))
-    if not isinstance(value, str) or not value.strip():
-        return False
-    try:
-        import json
-
-        payload = json.loads(value)
-    except (TypeError, ValueError):
-        return False
-    return bool(payload.get("user_edited")) if isinstance(payload, dict) else False
-
-
 def reconcile_effective_contract_line_amounts(
     rows: Sequence[Mapping[str, Any]],
 ) -> list[dict[str, Any]]:
-    """Return contract lines with automatic amounts limited to the residual.
+    """Copy persisted allocations without filling, scaling or capping amounts.
 
-    Historical clients could preserve a manually edited line and then generate
-    automatic lines from the *full* contract amount again.  That made the
-    contract commitment exceed its header even though the user had not entered
-    an over-allocation.  Manual rows remain authoritative.  Automatic rows only
-    share the non-negative residual, preserving their existing proportions and
-    leaving the source amount observable as ``source_split_amount``.
-
-    The input is the joined header/line shape used by server projections.  Rows
-    without a line are copied unchanged.  A genuine manual over-allocation is
-    not hidden: manual values remain untouched and automatic values become 0.
+    Kept as the shared projection boundary for existing callers. A discrepancy
+    from the header is diagnostic information, never an implicit allocation.
+    Manual and previously generated rows have the same persisted amount authority.
     """
-
-    copied = [dict(row) for row in rows]
-    by_contract: dict[str, list[dict[str, Any]]] = {}
-    for row in copied:
-        contract_id = _norm(row.get("contract_id") or row.get("id"))
-        if contract_id and _norm(row.get("line_id")):
-            by_contract.setdefault(contract_id, []).append(row)
-
-    for lines in by_contract.values():
-        amount_raw = lines[0].get("contract_amount")
-        if amount_raw in (None, ""):
-            continue
-        contract_amount = round(float(amount_raw), 2)
-        manual = [line for line in lines if _user_edited(line.get("line_raw_json"))]
-        automatic = [line for line in lines if line not in manual]
-        # A purely automatic partial allocation can be an intentional staged
-        # contract.  Reconciliation is only needed for the historical mixed
-        # state that preserved manual rows and regenerated automatic rows.
-        if not manual or not automatic:
-            continue
-        manual_total = round(sum(float(line.get("split_amount") or 0) for line in manual), 2)
-        residual = max(round(contract_amount - manual_total, 2), 0.0)
-        weights = [max(float(line.get("split_amount") or 0), 0.0) for line in automatic]
-        weight_total = sum(weights)
-        assigned = 0.0
-        for index, line in enumerate(automatic):
-            source_amount = line.get("split_amount")
-            if index == len(automatic) - 1:
-                effective = round(residual - assigned, 2)
-            elif weight_total > 0:
-                effective = round(residual * weights[index] / weight_total, 2)
-                assigned = round(assigned + effective, 2)
-            else:
-                effective = round(residual / len(automatic), 2)
-                assigned = round(assigned + effective, 2)
-            line["source_split_amount"] = source_amount
-            line["split_amount"] = effective
-            line["split_amount_reconciled"] = (
-                round(float(source_amount or 0), 2) != effective
-            )
-    return copied
+    return [dict(row) for row in rows]
 
 
 def rebuild_contract_lines(

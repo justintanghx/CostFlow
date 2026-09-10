@@ -487,6 +487,36 @@ class GridInteractionMixin:
             # engines. Contract links are already backed by verified snapshot
             # metadata in ``_v2_open_contract_links`` and remain safe online.
             sections: list[GridContextMenuSection] = []
+            metadata = (self.__dict__.get("_v2_cloud_row_metadata") or {}).get(row_id, {})
+            incurred_descriptor = (metadata.get("field_mutations") or {}).get("subject_incurred_dynamic_cost") or {}
+            if (incurred_descriptor.get("payload") or {}).get("field_key") == "incurred_manual":
+                values = self._v2_cloud_row_payload(row_id)
+                sections.append(GridContextMenuSection(actions=[(
+                    _ui_t("ui.edit.incurred.use_manual"),
+                    lambda: self._v2_submit_authoritative_cell_edit(
+                        row_id, "subject_incurred_dynamic_cost",
+                        values.get("subject_incurred_dynamic_cost"), values.get("subject_incurred_dynamic_cost"),
+                    ),
+                    not bool(values.get("incurred_manual_active")), "cost_code.use_manual_incurred",
+                ), (
+                    _ui_t("ui.edit.incurred.restore_auto"),
+                    lambda: self._v2_submit_authoritative_cell_edit(
+                        row_id, "subject_incurred_dynamic_cost",
+                        values.get("subject_incurred_dynamic_cost"), None, restore_auto=True,
+                    ),
+                    bool(values.get("incurred_manual_active")), "cost_code.restore_incurred_auto",
+                )], separator_before=True))
+            if metadata.get("entity_type") in {"contract_ledger", "contract_ledger_line"}:
+                actions = [(
+                    _ui_t("ui.chrome.add_detail_row"),
+                    lambda: self._v2_ledger_add_line(row_id), True, "contract.add_detail",
+                )]
+                if metadata.get("entity_type") == "contract_ledger_line":
+                    actions.append((
+                        _ui_t("ui.chrome.delete_detail_row"),
+                        lambda: self._v2_ledger_delete_line(row_id), True, "contract.delete_detail",
+                    ))
+                sections.append(GridContextMenuSection(actions=actions, separator_before=True))
             if str(row_id or "").startswith("scope:") and col_key in {
                 "bg_item", "bg_desc", "bg_qty", "bg_unit", "bg_price", "bg_amount", "bg_remark", "cc_code", "cc_desc",
             }:

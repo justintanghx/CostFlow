@@ -76,5 +76,22 @@ async def _scenario(dsn):
             await _commit(repository, user, "contract_row_override", row_id,
                           payload={"project_id": "project-1", "field_key": "contract_ids", "new_value": []})
         await assert_facts("1420")
+        manual_payload = {
+            "project_id": "project-1", "cost_code": "01-00-0000", "cost_code_level": 1,
+            "field_key": "incurred_manual", "new_value": "-25",
+        }
+        manual_id = "project-1:01-00-0000:incurred_manual"
+        await _commit(repository, user, "cost_code_override", manual_id, payload=manual_payload)
+        async with repository._pool.connection() as conn:
+            async with conn.cursor() as cur:
+                facts, _, _, _ = await _load_p1_project_financial_facts(cur, ("project-1",))
+        result = facts["project-1"]
+        assert result.incurred == Decimal("-25")
+        assert result.paid == Decimal("85")
+        assert sum(Decimal(str(row["own_incurred_amount"])) for row in result.cost_codes) == Decimal("1420")
+        assert sum(Decimal(str(row["footer_incurred_amount"])) for row in result.cost_codes) == Decimal("-25")
+        await _commit(repository, user, "cost_code_override", manual_id, revision=1,
+                      payload={**manual_payload, "restore_auto": True})
+        await assert_facts("1420")
     finally:
         await repository._pool.close()

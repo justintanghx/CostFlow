@@ -168,6 +168,7 @@ def _validate_typed_mutation_revision_contract(body: MutationDryRunRequest) -> N
     payload_field = str(body.payload.get("field_key") or "").strip()
     if body.entity_type == "cost_code_override" and descriptor_field:
         allowed = {
+            "incurred_manual": {"incurred_manual", "subject_incurred_dynamic_cost"},
             "unincurred": {"unincurred", "subject_unincurred_dynamic_cost"},
             "unincurred_remark": {
                 "unincurred_remark",

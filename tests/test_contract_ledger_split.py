@@ -284,7 +284,7 @@ class RebuildWithAreaWeightTest(unittest.TestCase):
 
 
 class EffectiveContractLineAmountsTest(unittest.TestCase):
-    def test_historical_manual_and_full_amount_auto_row_use_residual(self):
+    def test_mixed_persisted_rows_preserve_explicit_overallocation(self):
         rows = reconcile_effective_contract_line_amounts(
             [
                 {
@@ -305,11 +305,11 @@ class EffectiveContractLineAmountsTest(unittest.TestCase):
         )
         by_id = {row["line_id"]: row for row in rows}
         self.assertEqual(by_id["manual"]["split_amount"], 52000)
-        self.assertEqual(by_id["auto"]["split_amount"], 0.0)
-        self.assertEqual(by_id["auto"]["source_split_amount"], 52000)
-        self.assertTrue(by_id["auto"]["split_amount_reconciled"])
+        self.assertEqual(by_id["auto"]["split_amount"], 52000)
+        self.assertNotIn("source_split_amount", by_id["auto"])
+        self.assertNotIn("split_amount_reconciled", by_id["auto"])
 
-    def test_automatic_rows_preserve_proportion_of_residual(self):
+    def test_mixed_persisted_rows_preserve_explicit_underallocation(self):
         rows = reconcile_effective_contract_line_amounts(
             [
                 {
@@ -336,9 +336,9 @@ class EffectiveContractLineAmountsTest(unittest.TestCase):
             ]
         )
         by_id = {row["line_id"]: row for row in rows}
-        self.assertEqual(by_id["auto-1"]["split_amount"], 450.0)
-        self.assertEqual(by_id["auto-2"]["split_amount"], 150.0)
-        self.assertEqual(sum(row["split_amount"] for row in rows), 1000.0)
+        self.assertEqual(by_id["auto-1"]["split_amount"], 300.0)
+        self.assertEqual(by_id["auto-2"]["split_amount"], 100.0)
+        self.assertEqual(sum(row["split_amount"] for row in rows), 800.0)
 
 
 if __name__ == "__main__":

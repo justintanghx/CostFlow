@@ -1232,7 +1232,7 @@ async def apply_cost_code_override_mutation(
         "field_key",
         require_payload_keys=True,
     )
-    if field_key not in {"unincurred", "unincurred_remark"}:
+    if field_key not in {"incurred_manual", "unincurred", "unincurred_remark"}:
         raise MutationRejected(400, "unsupported_field", "unsupported cost-code override field")
     await _require_project(cur, project_id, user)
     await cur.execute(
@@ -1264,7 +1264,7 @@ async def apply_cost_code_override_mutation(
             "cost_code_level_changed",
             "cost code level changed; refresh and retry",
         )
-    if field_key == "unincurred" and authoritative_level not in {1, 2, 3}:
+    if field_key in {"incurred_manual", "unincurred"} and authoritative_level not in {1, 2, 3}:
         raise MutationRejected(
             400,
             "unsupported_cost_code_level",
@@ -1272,7 +1272,12 @@ async def apply_cost_code_override_mutation(
         )
 
     value = _stringify(body.payload.get("new_value"))
-    if field_key == "unincurred":
+    restore_auto = body.payload.get("restore_auto") is True
+    if restore_auto and field_key != "incurred_manual":
+        raise MutationRejected(400, "unsupported_field", "restore automatic is only valid for manual incurred cost")
+    if restore_auto:
+        value = ""
+    elif field_key in {"incurred_manual", "unincurred"}:
         if not value.strip():
             value = "0"
         else:
@@ -1317,7 +1322,7 @@ async def apply_cost_code_override_mutation(
         return
 
     # Blank pending cost is normalized to an explicit active numeric-zero lock.
-    # Only a blank remark follows the target-only tombstone branch.
+    # A blank remark or explicit restore-auto follows the target-only tombstone branch.
     await cur.execute(
         """insert into cloud_cost_code_overrides(
             org_id,project_id,cost_code,field_key,override_value,
