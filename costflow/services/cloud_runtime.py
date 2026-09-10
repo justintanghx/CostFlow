@@ -729,10 +729,7 @@ class VerifiedSnapshotStore:
                 revision=manifest.revision,
                 event_sequence=manifest.event_sequence,
             )
-            canonical = _canonical_json(stored_payload).encode("utf-8")
-            protected = self._protector.protect(
-                _SNAPSHOT_CACHE_ZLIB_PREFIX + zlib.compress(canonical, level=1)
-            )
+            protected = self._protector.protect(_compressed_snapshot_payload(stored_payload))
             conn.execute(
                 """INSERT OR REPLACE INTO verified_snapshot_pages(
                        page_key,scope_key,cursor,revision,logical_hash,
@@ -875,15 +872,13 @@ class VerifiedSnapshotStore:
             raise SnapshotVerificationError("incremental FLOW cache rows are malformed")
         if not isinstance(authoritative_footer, Mapping):
             raise SnapshotVerificationError("incremental FLOW footer is missing")
-        canonical = _canonical_json(
+        encoded = _compressed_snapshot_payload(
             {
                 "rows": clean_rows,
                 "authoritative_footer": dict(authoritative_footer),
             }
-        ).encode("utf-8")
-        protected = self._protector.protect(
-            _SNAPSHOT_CACHE_ZLIB_PREFIX + zlib.compress(canonical, level=1)
         )
+        protected = self._protector.protect(encoded)
         with self._lock, self._connect() as conn:
             conn.execute(
                 """INSERT OR REPLACE INTO verified_snapshot_deltas(
@@ -1206,8 +1201,7 @@ class VerifiedSnapshotStore:
         manifest = envelope.manifest
         cache_key = _cache_key(manifest)
         scope_key = _scope_key(manifest.scope)
-        canonical = _canonical_json(envelope.payload).encode("utf-8")
-        encoded = _SNAPSHOT_CACHE_ZLIB_PREFIX + zlib.compress(canonical, level=1)
+        encoded = _compressed_snapshot_payload(envelope.payload)
         protected = self._protector.protect(encoded)
         with self._lock, self._connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
@@ -3367,7 +3361,35 @@ def build_cloud_runtime(
 
 
 def canonical_content_hash(payload: Any) -> str:
-    return hashlib.sha256(_canonical_json(payload).encode("utf-8")).hexdigest()
+    digest = hashlib.sha256()
+    for chunk in _canonical_json_bytes(payload):
+        digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _canonical_json_bytes(payload: Any) -> Iterator[bytes]:
+    """Keep the existing JSON contract while bounding temporary encoded buffers."""
+    encoder = json.JSONEncoder(ensure_ascii=False, separators=(",", ":"), sort_keys=True)
+    parts: list[str] = []
+    length = 0
+    for part in encoder.iterencode(payload):
+        parts.append(part)
+        length += len(part)
+        if length >= 65536:
+            yield "".join(parts).encode("utf-8")
+            parts.clear()
+            length = 0
+    if parts:
+        yield "".join(parts).encode("utf-8")
+
+
+def _compressed_snapshot_payload(payload: Any) -> bytes:
+    compressor = zlib.compressobj(level=1)
+    encoded = bytearray(_SNAPSHOT_CACHE_ZLIB_PREFIX)
+    for chunk in _canonical_json_bytes(payload):
+        encoded.extend(compressor.compress(chunk))
+    encoded.extend(compressor.flush())
+    return bytes(encoded)
 
 
 def canonical_flow_content_hash(rows: Iterable[Mapping[str, Any]]) -> str:

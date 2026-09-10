@@ -268,7 +268,8 @@ def _concurrent_project_reads(dsn, record_property):
             def load(index):
                 user = f"user-{index % 2 + 1}"
                 params = {"scope_key": "project-1", "view_key": "project_facts"}
-                headers = {**_headers(user), "X-CostFlow-Presentation-Contract": PRESENTATION_CONTRACT_VERSION}
+                headers = {**_headers(user), "X-CostFlow-Presentation-Contract": PRESENTATION_CONTRACT_VERSION,
+                           "X-CostFlow-Project-Facts": "project_facts.v2"}
                 manifest = client.get("/runtime/snapshots/manifest", headers=headers, params=params)
                 assert manifest.status_code == 200, manifest.text
                 snapshot = client.get("/runtime/snapshots", headers=headers, params=params)
@@ -542,7 +543,8 @@ def _api(dsn, *, pending=False, expected_projects=None):
 
             # Measure request queries after the separate retained FLOW warm-up.
             client.portal.call(finish_startup)
-            headers = {**_headers("user-1"), "X-CostFlow-Presentation-Contract": PRESENTATION_CONTRACT_VERSION}
+            headers = {**_headers("user-1"), "X-CostFlow-Presentation-Contract": PRESENTATION_CONTRACT_VERSION,
+                       "X-CostFlow-Project-Facts": "project_facts.v2"}
             params = {"scope_key": "project-1", "view_key": "project_facts"}
             queries.clear()
             manifest = client.get("/runtime/snapshots/manifest", headers=headers, params=params)
@@ -569,7 +571,8 @@ def _api(dsn, *, pending=False, expected_projects=None):
                 assert local["preferences"]["preferences"]["test_owner"] == "user-1"
                 revisions.add(local["projection_revision"])
             other = client.get("/runtime/snapshots", params=params,
-                headers={**_headers("user-2"), "X-CostFlow-Presentation-Contract": PRESENTATION_CONTRACT_VERSION}).json()
+                headers={**_headers("user-2"), "X-CostFlow-Presentation-Contract": PRESENTATION_CONTRACT_VERSION,
+                         "X-CostFlow-Project-Facts": "project_facts.v2"}).json()
             assert other["content_hash"] == body["content_hash"]
             assert all(pref["preferences"]["test_owner"] == "user-2" for pref in other["payload"]["preferences"].values())
             rejected = client.get("/runtime/snapshots", headers=headers,

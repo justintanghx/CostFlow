@@ -94,6 +94,7 @@ def test_cold_flow_pages_keep_one_authoritative_identity(postgres_dsn, tmp_path,
                              supabase_url="http://kong:8000", supabase_anon_key="anon"),
                      auth_backend=_Auth(), read_model_provider=MetadataProvider(postgres_dsn), change_event_store=store)
     app.router.add_event_handler("shutdown", store._pool.close)
+    runtimes = []
     try:
         with TestClient(app, backend_options={"loop_factory": lambda: asyncio.SelectorEventLoop(selectors.SelectSelector())}) as client:
             adapter = HttpxCloudRuntimeAdapter(
@@ -101,6 +102,7 @@ def test_cold_flow_pages_keep_one_authoritative_identity(postgres_dsn, tmp_path,
                 session_id_provider=lambda: "session-1", session_registrar=lambda: SessionReady("u1", "session-1", True),
                 client=client)
             runtime = HttpCloudRuntime(adapter, cache=VerifiedSnapshotStore(tmp_path / "runtime.sqlite"))
+            runtimes.append(runtime)
             scope = CloudScope("u1", "local", "__org__", "flow")
             first = runtime.load_authoritative_snapshot(scope)
             assert not first.manifest.next_cursor
@@ -138,6 +140,7 @@ def test_cold_flow_pages_keep_one_authoritative_identity(postgres_dsn, tmp_path,
                 assert rejected.json()["code"] != "runtime_transfer_pending"
             # Independent desktop cache reads the same published identity.
             other = HttpCloudRuntime(adapter, cache=VerifiedSnapshotStore(tmp_path / "other.sqlite"))
+            runtimes.append(other)
             reloaded = other.load_authoritative_snapshot(scope)
             assert reloaded.manifest.content_hash == first.manifest.content_hash
             if row_count == 775:
@@ -160,6 +163,8 @@ def test_cold_flow_pages_keep_one_authoritative_identity(postgres_dsn, tmp_path,
                         assert sum(row["values"].get("row_kind") == "detail" for row in prepared.payload["rows"]) == 775
             assert not failed
     finally:
+        for runtime in runtimes:
+            runtime.close()
         stop.set()
         worker.join(20)
         assert not worker.is_alive(), "worker did not drain before database teardown"

@@ -21,10 +21,14 @@ postgres_dsn = _postgres_dsn
 
 
 def _apply_retirement_schema(dsn, schema):
+    from scripts.phase9_shadow_gate import discover_migrations
+
     admin_dsn = make_conninfo(os.environ[_ADMIN_DSN_ENV], options=conninfo_to_dict(dsn)["options"])
     with psycopg.connect(admin_dsn) as connection:
-        connection.execute(_schema_scoped_sql("business_api/sql/056_retire_worker_roster.sql", schema))
-        connection.execute(_schema_scoped_sql("business_api/sql/057_dependency_scopes.sql", schema))
+        # Exercise the actual 055-to-current upgrade before current readers run.
+        for migration in discover_migrations():
+            if migration.version >= "056":
+                connection.execute(_schema_scoped_sql(f"business_api/sql/{migration.filename}", schema))
 
 
 @pytest.mark.parametrize("postgres_dsn", ["055"], indirect=True)

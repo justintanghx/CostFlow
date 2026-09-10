@@ -88,7 +88,8 @@ def test_note_api_worker_client_and_undo_preserve_financial_identity(postgres_ds
 
         repository, provider, app, headers = await _start(postgres_dsn)
         commands = {
-            "flow": _command("cell_state", "901:remark", "remark", "Visible note", record_id=901, column="remark"),
+            "flow": _command("cell_state", "901:remark", "remark", "Visible note", record_id=901, column="remark",
+                             operation_scope="flow", affected_row_ids=["published-1-0", "published-1-1"]),
             "subject": _command("cost_code_override", "project-1:01-01-0010:unincurred_remark",
                                 "unincurred_remark", "Visible note", cost_code="01-01-0010", cost_code_level=3),
             "project": _command("project_cost_override", "project-1:override_pending_cost_note",
@@ -141,7 +142,8 @@ def test_dynamic_inclusion_api_runs_project_worker_without_supplier_job(postgres
                 _, before = await _snapshot(client, headers)
                 response = await _submit(client, headers,
                     _command("cell_state", "901:include_in_dynamic", "include_in_dynamic", "no",
-                             record_id=901, column="include_in_dynamic"))
+                             record_id=901, column="include_in_dynamic", operation_scope="flow",
+                             affected_row_ids=["published-1-0", "published-1-1"]))
                 jobs = response["queued_jobs"]
                 assert len(jobs) == 1 and jobs[0]["request_scope"]["requires_supplier_rollup"] is False
                 assert jobs[0]["request_scope"]["financial_change"] is True

@@ -35,10 +35,11 @@ def test_supplier_remark_assignment_history_survives_whole_projection_removal(po
                         expected_revision=1, field_key="split_amount", client_mutation_id="fixture")
                     await _materialize_automatic_projection_tree(cur, body, row_id=first["row_id"])
                     await cur.execute("update split_rows set record_key=''")
+        flow_scope = {"operation_scope": "flow", "affected_row_ids": sorted(row["row_id"] for row in leaves)}
         await _commit(repository, user, "vendor_resolution_override", str(record_id), payload={
-            "field_key": "recognized_vendor_name", "new_value": "Verified recipient", "project_ids": ["P1", "P2"]})
+            "field_key": "recognized_vendor_name", "new_value": "Verified recipient", "project_ids": ["P1", "P2"], **flow_scope})
         await _commit(repository, user, "cell_state", f"{record_id}:remark", payload={
-            "record_id": record_id, "column": "remark", "new_value": "Checked by editor", "project_ids": ["P1", "P2"]})
+            "record_id": record_id, "column": "remark", "new_value": "Checked by editor", "project_ids": ["P1", "P2"], **flow_scope})
         assignment = {"project_id": "P1", "field_key": "contract_ids", "new_value": ["assigned"]}
         if entry == "batch":
             body = MutationBatchRequest(idempotency_key=uuid.uuid4().hex, commands=[
