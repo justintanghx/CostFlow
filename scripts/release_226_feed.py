@@ -7,9 +7,12 @@ import argparse
 import hashlib
 import json
 import re
+import sys
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 RELEASE_VERSION = "2.3.3"
 PREVIOUS_VERSION = "2.3.2"
@@ -162,6 +165,9 @@ def prepare_release_feed(
         local=full,
         expected_name=Path(full_nupkg_path).name,
     )
+    from costflow.services.package_content import package_content_digest
+
+    current_full["ContentDigest"] = package_content_digest(full_nupkg_path)
     current_delta = _require_matching_row(
         generated,
         version=RELEASE_VERSION,

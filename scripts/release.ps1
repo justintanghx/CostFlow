@@ -1314,6 +1314,10 @@ if (
     throw "releases.win.json does not bind the accepted delta baseline and generated delta"
 }
 
+# Bind every signed full-package member before recording or publishing feed bytes.
+& python -c "import sys; from costflow.services.package_content import bind_package_content; bind_package_content(sys.argv[1], sys.argv[2])" $feedPath $fullNupkg
+if ($LASTEXITCODE -ne 0) { throw "full-package content digest binding failed" }
+
 # vpk signs the application copy stored in the full nupkg, not the input
 # appDist directory. Promote that exact signed byte sequence back to appDist
 # before any other release asset is assembled from it.

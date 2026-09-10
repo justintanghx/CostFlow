@@ -37,7 +37,10 @@ def _inputs(tmp_path: Path) -> dict[str, Path]:
     full = tmp_path / "CostFlow-2.3.3-full.nupkg"
     delta = tmp_path / "CostFlow-2.3.3-delta.nupkg"
     baseline.write_bytes(b"accepted 2.3.2 full")
-    full.write_bytes(b"new 2.3.3 full")
+    import zipfile
+
+    with zipfile.ZipFile(full, "w") as package:
+        package.writestr("lib/app/CostFlow.exe", b"new 2.3.3 full")
     delta.write_bytes(b"new 2.3.3 delta")
     remote_baseline = {
         **_asset(baseline, version="2.3.2", package_type="Full"),
@@ -110,6 +113,9 @@ def test_prepare_release_feed_content_addresses_new_packages_and_preserves_histo
     feed = json.loads(paths["generated"].read_text(encoding="utf-8"))
     assert [row["Version"] for row in feed["Assets"]] == ["2.3.3", "2.3.3", "2.3.2", "2.3.2", "2.2.4"]
     assert feed["Assets"][0]["FileName"] == expected_full.name
+    from costflow.services.package_content import package_content_digest
+
+    assert feed["Assets"][0]["ContentDigest"] == package_content_digest(expected_full)
     assert feed["Assets"][1]["FileName"] == expected_delta.name
     assert feed["Assets"][2:] == json.loads(paths["previous"].read_text(encoding="utf-8"))["Assets"]
 

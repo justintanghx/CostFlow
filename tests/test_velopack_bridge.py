@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import os
 import subprocess
+from pathlib import Path
 from unittest import mock
 
 import pytest
@@ -559,6 +560,49 @@ def test_vp_download_delta_reconstructs_full_via_patch(monkeypatch, tmp_path):
     nupkg = vb.vp_download("http://srv", output_dir=str(out))
     assert nupkg.endswith("CostFlow-2.1.18-full.nupkg")  # ★返回重建的 FULL, 不是 delta
     assert os.path.isfile(nupkg)
+
+
+
+@pytest.mark.parametrize("mode", ["valid", "missing", "changed", "unknown_schema", "not_zip"])
+def test_delta_uses_trusted_content_digest_or_safe_full_fallback(monkeypatch, tmp_path, mode):
+    from costflow.services.package_content import package_content_digest
+    from tests.test_package_content import _package
+
+    install = _setup_velopack_env(monkeypatch, tmp_path, "2.1.17")
+    baseline = Path(install) / "packages" / "CostFlow-2.1.17-full.nupkg"
+    baseline.parent.mkdir(exist_ok=True)
+    baseline.write_bytes(b"baseline")
+    original = _package(tmp_path / "original.nupkg")
+    reconstructed = _package(tmp_path / "reconstructed.nupkg", reverse=True, changed=mode == "changed")
+    if mode == "not_zip":
+        reconstructed.write_bytes(b"broken patch result")
+    content = package_content_digest(original)
+    if mode == "missing":
+        content = None
+    elif mode == "unknown_schema":
+        content["schema_version"] = "unsupported"
+    full = vb.VelopackAsset("CostFlow", "2.1.18", "Full", "CostFlow-2.1.18-full.nupkg",
+                            original.stat().st_size, hashlib.sha256(original.read_bytes()).hexdigest(),
+                            content_digest=content)
+    delta = vb.VelopackAsset("CostFlow", "2.1.18", "Delta", "CostFlow-2.1.18-delta.nupkg", 5)
+    checked = vb.VelopackCheckResult("2.1.17", "2.1.18", True, delta, full, [full, delta])
+    monkeypatch.setattr(vb, "vp_check", lambda *args, **kwargs: checked)
+    monkeypatch.setattr(vb, "_find_base_full_for_delta", lambda *args: ("2.1.17", str(baseline)))
+    downloads = []
+    def download(_url, asset, output, _progress, _timeout):
+        downloads.append(asset.asset_type)
+        path = Path(output) / asset.file_name
+        path.write_bytes(original.read_bytes() if asset.asset_type == "Full" else b"delta")
+        return str(path)
+    def patch(args, **kwargs):
+        assert Path(args[args.index("--old") + 1]) == baseline
+        Path(args[args.index("--output") + 1]).write_bytes(reconstructed.read_bytes())
+        return subprocess.CompletedProcess(args, 0, stdout="patched", stderr="")
+    monkeypatch.setattr(vb, "_download_asset_httpx", download)
+    monkeypatch.setattr(vb.subprocess, "run", patch)
+    result = vb.vp_download("https://updates.invalid", output_dir=str(tmp_path / "download"))
+    assert downloads == (["Delta"] if mode == "valid" else ["Delta", "Full"])
+    assert Path(result).read_bytes() == (reconstructed.read_bytes() if mode == "valid" else original.read_bytes())
 
 
 def test_vp_download_falls_back_to_full_when_no_base(monkeypatch, tmp_path):

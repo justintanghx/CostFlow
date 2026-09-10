@@ -135,9 +135,12 @@ class VelopackAsset:
     size: int
     sha256: str = ""
     sha1: str = ""
+    content_digest: dict | None = None
 
     @classmethod
     def from_dict(cls, d: dict) -> VelopackAsset:
+        from costflow.services.package_content import validated_content_digest
+
         package_id = str(d.get("PackageId", "") or "").strip()
         raw_version = str(d.get("Version", "") or "").strip()
         asset_type = str(d.get("Type", "") or "").strip()
@@ -152,6 +155,7 @@ class VelopackAsset:
             size=_validated_asset_size(d.get("Size")),
             sha256=_validated_asset_sha256(d.get("SHA256")),
             sha1=str(d.get("SHA1", "") or "").strip().lower(),
+            content_digest=validated_content_digest(d.get("ContentDigest")),
         )
 
 
@@ -551,6 +555,23 @@ def _asset_sha256_matches(path: str, asset: VelopackAsset | None) -> bool:
         return False
 
 
+def _reconstructed_asset_matches(path: str, asset: VelopackAsset | None) -> bool:
+    """A rebuilt ZIP may differ only in its non-content container metadata."""
+    import zipfile
+
+    if _asset_sha256_matches(path, asset):
+        return True
+    from costflow.services.package_content import package_content_digest, validated_content_digest
+
+    expected = validated_content_digest(asset.content_digest) if asset else None
+    if expected is None or asset.asset_type.lower() != "full":
+        return False
+    try:
+        return package_content_digest(path) == expected
+    except (OSError, ValueError, RuntimeError, zipfile.BadZipFile):
+        return False
+
+
 def vp_download(
     url: str,
     *,
@@ -636,14 +657,14 @@ def vp_download(
                         _sz = os.path.getsize(recon_full)
                     except OSError:
                         _sz = -1
-                    log_update_phase(
-                        f"vp_download DONE (delta→recon full) {os.path.basename(recon_full)} "
-                        f"size={_sz} base={base_ver}"
-                    )
-                    if _asset_sha256_matches(recon_full, chk.full_asset):
+                    if _reconstructed_asset_matches(recon_full, chk.full_asset):
+                        log_update_phase(
+                            f"vp_download DONE (verified delta→full) {os.path.basename(recon_full)} "
+                            f"size={_sz} base={base_ver}"
+                        )
                         return recon_full
                     log_update_phase(
-                        f"vp_download delta patch SHA256 mismatch size={_sz} "
+                        f"vp_download delta patch content verification failed size={_sz} "
                         "-> direct full fallback"
                     )
                 log_update_phase(
