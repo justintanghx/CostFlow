@@ -2040,7 +2040,7 @@ def test_split_mutation_job_scope_keeps_old_and_new_projects_on_same_source_reco
 
 
 
-def test_contract_line_cost_code_update_rejects_dictionary_external_value() -> None:
+def test_contract_line_cost_code_update_preserves_explicit_unknown_allocation() -> None:
     body = _body(
         "upsert",
         "contract_ledger_line",
@@ -2061,8 +2061,14 @@ def test_contract_line_cost_code_update_rejects_dictionary_external_value() -> N
         fetchalls=[[]],
     )
 
-    with pytest.raises(MutationRejected, match="English description are not authoritative"):
-        asyncio.run(apply_typed_mutation(cursor, body, USER))
+    asyncio.run(apply_typed_mutation(cursor, body, USER))
+    updates = [(sql, params) for sql, params in cursor.calls
+               if sql.startswith("update cloud_contract_ledger_lines")]
+    assert len(updates) == 1
+    statement, values = updates[0]
+    assert values == ("99-99-9999 Unknown", "local", "line-1")
+    assert "set scope_cost_code=%s,updated_at=now(), revision=revision+1" in statement
+    assert "split_amount=" not in statement and "project_id=" not in statement
 
 
 def test_postgres_budget_rename_requires_target_revision_guard_before_connecting() -> None:
