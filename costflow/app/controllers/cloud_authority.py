@@ -1162,6 +1162,7 @@ class CloudAuthorityMixin:
 
     def _v2_on_cloud_session_boundary(self, ready) -> None:
         """Keep verified rows read-only while revalidating a renewed session."""
+        self._v2_download_session_generation = self.__dict__.get("_v2_download_session_generation", 0) + 1
         fanout = getattr(self, "_v2_fanout_session_boundary", None)
         if callable(fanout):
             fanout("_v2_on_cloud_session_boundary", ready)
@@ -4253,8 +4254,11 @@ class CloudAuthorityMixin:
     def _v2_bind_download_scope(self, grid, snapshot, *, complete: bool) -> None:
         bind = getattr(grid, "set_download_scope", None)
         if callable(bind):
+            from costflow.services.download_selection import download_session_identity
             from costflow.services.grid_filter_sort import serialize_header_filters
 
+            grid._download_session_identity = download_session_identity(self)
+            grid._download_snapshot = snapshot
             local_filters = serialize_header_filters(self.__dict__.get("_v2_grid_header_filters") or {})
             authority = (_cloud_scope_identity(getattr(snapshot, "scope", None)),
                          str(getattr(snapshot, "revision", "")))

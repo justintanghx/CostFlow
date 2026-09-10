@@ -925,11 +925,7 @@ class NavigationMixin:
             container.show()
         ribbon = getattr(self, "_v2_ribbon", None)
         if ribbon is not None:
-            index = ribbon.pages.indexOf(page)
-            if index >= 0:
-                ribbon.tab_bar.setCurrentIndex(index)
-                ribbon.pages.setCurrentIndex(index)
-                ribbon.expand()
+            ribbon.show_page(page)
         else:
             tabs = getattr(self, "function_tabs", None)
             if tabs is not None:
@@ -937,3 +933,6 @@ class NavigationMixin:
 
     def _v2_open_combination_filter_panel(self) -> None:
         self._v2_show_command_panel(getattr(self, "combo_tab", None))
+
+    def _v2_open_tools_panel(self) -> None:
+        self._v2_show_command_panel(getattr(self, "_v2_top_toolbar", None))

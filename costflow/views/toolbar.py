@@ -133,7 +133,6 @@ class TopToolbar(QWidget):
         self.btn_columns = QToolButton(self)
         self.btn_columns.setProperty("costflow_action_id", "columns.toggle")
         self.btn_columns.clicked.connect(lambda: self.triggered.emit("columns.toggle", {}))
-        self.btn_columns.setVisible(False)
         layout.addWidget(self.btn_columns)
 
         self.btn_hide_splits = QToolButton(self)
@@ -160,6 +159,9 @@ class TopToolbar(QWidget):
             )
         )
         self.btn_hide_splits.setMenu(split_menu)
+        for action, key in self._i18n_actions:
+            if key in {"tb.splits.hide", "tb.splits.open_parents"}:
+                action.setProperty("costflow_action_id", key[3:])
         self.btn_hide_splits.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         layout.addWidget(self.btn_hide_splits)
 
@@ -167,6 +169,11 @@ class TopToolbar(QWidget):
         self.btn_open_independent.setProperty("costflow_action_id", "view.open_independent")
         self.btn_open_independent.clicked.connect(lambda: self.triggered.emit("view.open_independent", {}))
         layout.addWidget(self.btn_open_independent)
+
+        self.btn_check_update = QToolButton(self)
+        self.btn_check_update.setProperty("costflow_action_id", "update.check")
+        self.btn_check_update.clicked.connect(lambda: self.triggered.emit("update.check", {}))
+        layout.addWidget(self.btn_check_update)
 
         layout.addStretch(1)
         self.label_counter = QLabel("")
@@ -271,6 +278,7 @@ class TopToolbar(QWidget):
         self.btn_redo.setText(t("tb.redo"))
         self.btn_redo.setToolTip(t("tb.redo.tip"))
         self.btn_columns.setText(t("tb.columns"))
+        self.btn_check_update.setText(t("tb.update.check"))
         self.btn_columns.setToolTip(t("tb.columns.tip"))
         self.btn_hide_splits.setText(t("tb.splits"))
         self.btn_hide_splits.setToolTip(t("tb.splits.tip"))

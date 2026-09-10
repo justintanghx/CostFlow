@@ -78,10 +78,15 @@ def test_no_worker_is_noop(loaded_window):
 
 def test_cloud_selection_download_uses_only_verified_row_links(
     loaded_window,
+    qapp,
     tmp_path,
     monkeypatch,
 ):
     import costflow.app.controllers.download_controller as controller
+    from costflow.views.grid_columns import GridRow
+    from tests.test_cloud_download_controls import prepare
+
+    grid, _, _, _ = prepare(loaded_window, qapp, monkeypatch, tmp_path)
 
     class _Signal:
         def __init__(self):
@@ -102,6 +107,8 @@ def test_cloud_selection_download_uses_only_verified_row_links(
             self.require_login_signal = _Signal()
             self.log_msg = _Signal()
             self.finished = _Signal()
+            for name in ("task_status", "file_count", "actual_count", "validation", "task_progress", "global_stats"):
+                setattr(self, "update_" + name, _Signal())
             self.failed_tasks = 0
             self.started = False
             self.stopped = False
@@ -111,6 +118,9 @@ def test_cloud_selection_download_uses_only_verified_row_links(
 
         def stop(self):
             self.stopped = True
+
+        def isRunning(self):
+            return self.started and not self.stopped
 
     monkeypatch.setattr(controller, "DownloadWorker", _Worker)
     monkeypatch.setattr(
@@ -159,6 +169,11 @@ def test_cloud_selection_download_uses_only_verified_row_links(
         cells=(),
         rows=(row, duplicate_link),
     )
+    grid.set_rows([GridRow(row_id=item.row_id, record_id=item.record_id, level=0,
+        record_key=item.record_key, source_key=item.source_key,
+        cells={"flow_url": item.flow_url}, raw_cells={"row_kind": "detail"})
+        for item in context.rows])
+    loaded_window._v2_bind_download_scope(grid, loaded_window._v2_cloud_snapshot, complete=True)
 
     loaded_window._v2_download_authoritative_selection(context)
 
@@ -171,6 +186,8 @@ def test_cloud_selection_download_uses_only_verified_row_links(
     assert worker.task_data[0]["source_type"] == "Ramp"
     assert worker.task_data[0]["link"] == row.flow_url
 
+    worker.task_data[0]["_download_complete"] = True
+    worker.stopped = True
     worker.finished.emit()
 
     assert loaded_window.worker is None

@@ -2,9 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Optional
-
-from PyQt6.QtCore import QEvent, QPropertyAnimation
+from PyQt6.QtCore import QEvent, QPropertyAnimation, Qt
 from PyQt6.QtWidgets import (
     QApplication,
     QFrame,
@@ -19,8 +17,8 @@ from PyQt6.QtWidgets import (
 class ExcelRibbon(QWidget):
     """Compact multi-tab ribbon with animated command-band switching.
 
-    The tab strip is always visible. Clicking a tab opens that tab's command
-    band; clicking outside the ribbon collapses it back to the tab strip.
+    Top-level actions select a page group. Outside clicks and Escape hide the
+    whole command host; hiding never destroys pages or their running tasks.
     """
 
     def __init__(self, parent=None):
@@ -31,12 +29,13 @@ class ExcelRibbon(QWidget):
         self._expanded_height = 180
         self._collapsed = True
         self._tab_keys: list[str] = []
-        self._animation: Optional[QPropertyAnimation] = None
+        self._animation: QPropertyAnimation | None = None
         # body 高度上限: 让 ribbon 保持窄带(项目筛选候选区改用独立浮层下拉, 不再撑 ribbon)。
         self._compact_cap = 360
         # 项目筛选浮层打开时置真: 抑制"点 ribbon 外部自动收起", 否则点浮层会收起 ribbon、
         # 连带隐藏内联搜索框。由主窗口在浮层开/关时切换。
         self._autocollapse_suppressed = False
+        self._command_host = None
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -143,12 +142,35 @@ class ExcelRibbon(QWidget):
                 self.tab_bar.setTabText(i, t(title_key))
 
     def collapse(self) -> None:
-        if self._collapsed:
-            return
         self._collapsed = True
-        self._animate_body(self.body.maximumHeight(), 0)
+        if self._animation is not None:
+            self._animation.stop()
+        self.body.hide()
+        self.hide()
+        if self._command_host is not None:
+            self._command_host.hide()
+
+    def set_command_host(self, host: QWidget) -> None:
+        self._command_host = host
+
+    def show_page(self, page: QWidget) -> None:
+        index = self.pages.indexOf(page)
+        if index < 0:
+            return
+        download = self._tab_keys[index] == "ribbon.tab.download"
+        self.tab_bar.blockSignals(True)
+        for i, key in enumerate(self._tab_keys):
+            self.tab_bar.setTabVisible(i, (key == "ribbon.tab.download") == download)
+        self.tab_bar.setCurrentIndex(index)
+        self.tab_bar.blockSignals(False)
+        self.tab_bar.setVisible(not download)
+        self.pages.setCurrentIndex(index)
+        self.expand()
 
     def expand(self) -> None:
+        if self._command_host is not None:
+            self._command_host.show()
+        self.show()
         self._recompute_body_height()
         if not self.body.isVisible():
             self.body.setVisible(True)
@@ -161,10 +183,23 @@ class ExcelRibbon(QWidget):
         # Qt 成员会抛 RuntimeError("wrapped C/C++ object ... has been deleted")，导致
         # 后续事件循环崩溃。捕获它并停止过滤(返回 False=不拦截，等价默认行为)。
         try:
+            if self._collapsed or self._autocollapse_suppressed:
+                return False
+            # Qt popups are separate windows; ownership, not screen position,
+            # keeps dropdowns and command dialogs inside the active band.
+            owned = watched if isinstance(watched, QWidget) else None
+            while owned is not None:
+                if owned is self:
+                    break
+                owned = owned.parentWidget()
+            popup = QApplication.activePopupWidget() or QApplication.activeModalWidget()
+            if popup is not None or (owned is self and watched.window() is not self.window()):
+                return False
+            if event.type() == QEvent.Type.KeyPress and event.key() == Qt.Key.Key_Escape:
+                self.collapse()
+                return True
             if (
                 event.type() == QEvent.Type.MouseButtonPress
-                and not self._collapsed
-                and not self._autocollapse_suppressed
             ):
                 pos = event.globalPosition().toPoint()
                 local = self.mapFromGlobal(pos)

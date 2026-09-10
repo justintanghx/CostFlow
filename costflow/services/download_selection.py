@@ -26,13 +26,15 @@ class DownloadSelection:
 
     enabled: bool = False
     checked: set[str] = field(default_factory=set)
+    explicit_checked: set[str] = field(default_factory=set)
     visible: frozenset[str] = frozenset()
     binding: object = None
     authority_binding: object = None
     query_binding: object = None
     needs_reselection: bool = False
 
-    def rebind(self, row_ids, binding, *, authority_binding=None, query_binding=None) -> bool:
+    def rebind(self, row_ids, binding, *, authority_binding=None, query_binding=None,
+               complete: bool = True) -> bool:
         visible = frozenset(str(row_id) for row_id in row_ids)
         authority = binding if authority_binding is None else authority_binding
         if (visible == self.visible and binding == self.binding
@@ -49,8 +51,10 @@ class DownloadSelection:
             self.needs_reselection = False
         if not self.enabled or self.needs_reselection:
             self.checked.clear()
+            self.explicit_checked.clear()
         elif not bound or rows_changed or query_changed:
-            self.checked = set(visible)
+            self.checked = set(visible) if complete else set()
+            self.explicit_checked.clear()
         # A new sort over the same rows keeps the user's stable row choices.
         self.visible = visible
         self.binding = binding
@@ -63,18 +67,31 @@ class DownloadSelection:
             return False
         if checked:
             self.checked.add(row_id)
+            self.explicit_checked.add(row_id)
         else:
             self.checked.discard(row_id)
+            self.explicit_checked.discard(row_id)
         self.needs_reselection = False
         return True
 
     def invert(self) -> None:
         self.checked = set(self.visible).difference(self.checked)
+        self.explicit_checked.clear()
         self.needs_reselection = False
 
     def select_all(self, checked: bool) -> None:
         self.checked = set(self.visible) if checked else set()
+        self.explicit_checked.clear()
         self.needs_reselection = False
+
+
+def download_session_identity(window) -> tuple:
+    """Opaque in-process binding; never includes credentials or requests HTTP."""
+    return (id(window), id(window.__dict__.get("_v2_cloud_runtime")),
+            window.__dict__.get("_v2_cloud_account_id"),
+            window.__dict__.get("_v2_cloud_org_id"),
+            window.__dict__.get("_v2_cloud_transport_epoch", 0),
+            window.__dict__.get("_v2_download_session_generation", 0))
 
 
 def visible_download_rows(rows, is_hidden):

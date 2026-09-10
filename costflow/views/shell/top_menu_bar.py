@@ -46,18 +46,21 @@ def build_menus(window, parent) -> list:
         menu.addAction(action)
         return action
 
-    def add_call(
-        menu: QMenu,
+    def panel_action(
         label: str,
         method_name: str,
         *,
         action_id: str,
     ) -> QAction:
-        action = QAction(label, menu)
+        action = QAction(label, parent)
         action.setProperty("costflow_action_id", action_id)
         fn = getattr(window, method_name, None)
         if fn is not None:
             action.triggered.connect(lambda _checked=False, f=fn: f())
+        return action
+
+    def add_call(menu: QMenu, label: str, method_name: str, *, action_id: str) -> QAction:
+        action = panel_action(label, method_name, action_id=action_id)
         menu.addAction(action)
         return action
 
@@ -90,43 +93,14 @@ def build_menus(window, parent) -> list:
     add(m_exp, _t("menu.export.all_xlsx", "Export all projects (Excel)"), "export.all.xlsx")
     add(m_exp, _t("menu.export.all_csv", "Export all projects (CSV)"), "export.all.csv")
 
-    m_tools = QMenu(_t("menu.tools", "Tools"), parent)
-    add(m_tools, _t("tb.columns", "Columns"), "columns.toggle")
-    sub_split = m_tools.addMenu(_t("menu.splits", "Split rows"))
-    add(sub_split, _t("tb.splits.hide", "Hide split rows"), "splits.hide")
-    add(sub_split, _t("tb.splits.open_parents", "Open current project split rows"), "splits.open_parents")
-    m_tools.addSeparator()
-    add_call(
-        m_tools,
-        _t("menu.combined_filter_panel", "Combined filter panel"),
-        "_v2_open_combination_filter_panel",
-        action_id="panels.combined.toggle",
-    )
-    m_tools.addSeparator()
-    add(m_tools, _t("tb.update.check", "Check for updates"), "update.check")
+    m_tools = panel_action(_t("menu.tools", "Tools"), "_v2_open_tools_panel",
+                           action_id="panels.tools.open")
 
     m_ai = QMenu(_t("menu.ai", "AI"), parent)
     add(m_ai, _t("tb.ai.batch_cost_analysis", "Batch AI cost analysis"), "ai.batch_cost_analysis")
     add(m_ai, _t("tb.ai.cost_analysis_summary", "AI cost analysis summary"), "ai.cost_analysis_summary")
-    m_download = QMenu(_t("download.menu", "Download"), parent)
-    enter = getattr(window, "_v2_open_download_panel", None)
-    if enter is not None:
-        m_download.aboutToShow.connect(enter)
-    add_call(m_download, _t("download.start", "Start download"),
-             "_v2_start_checked_download", action_id="download.checked.start")
-    add_call(m_download, _t("download.selection.all", "Check visible rows"),
-             "_v2_select_all_download_rows", action_id="download.checked.all")
-    add_call(m_download, _t("download.selection.clear", "Uncheck all"),
-             "_v2_clear_download_selection", action_id="download.checked.clear")
-    add_call(m_download, _t("download.selection.invert", "Invert visible selection"),
-             "_v2_invert_download_selection", action_id="download.checked.invert")
-    add_call(m_download, _t("download.copy.retry", "Retry local copies"),
-             "_v2_retry_download_copies", action_id="download.copy.retry")
-    add_call(m_download, _t("download.cancel", "Cancel download"),
-             "cancel_download", action_id="download.cancel")
-    m_download.addSeparator()
-    add_call(m_download, _t("download.selection.exit", "Exit selection"),
-             "_v2_exit_download_mode", action_id="download.checked.exit")
+    m_download = panel_action(_t("download.menu", "Download"), "_v2_open_download_panel",
+                              action_id="panels.download.open")
     return [
         (_t("menu.data", "Data"), "data", m_data),
         (_t("menu.export", "Export"), "export", m_exp),
@@ -141,8 +115,11 @@ def build_top_menu_bar(window) -> QMenuBar:
     mb.setObjectName("ShellMenuBar")
     mb.setStyleSheet(_menu_qss())
     for label, _icon, menu in build_menus(window, mb):
-        menu.setTitle(label)
-        mb.addMenu(menu)
+        if isinstance(menu, QMenu):
+            menu.setTitle(label)
+            mb.addMenu(menu)
+        else:
+            mb.addAction(menu)
 
     action_language = QAction(_t("menu.language", "CN / EN"), mb)
     action_language.setProperty("costflow_action_id", "language.toggle")

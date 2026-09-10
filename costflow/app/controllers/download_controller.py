@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import os
 import time
+from pathlib import Path
 
 from PyQt6.QtCore import QTimer
 from PyQt6.QtWidgets import QFileDialog, QMessageBox
@@ -111,6 +112,12 @@ class DownloadMixin:
         self._v2_download_grid = grid
         if not grid.grid_model().download_selection.enabled:
             grid.set_download_mode(True)
+        if getattr(grid, "_download_controls_owner", None) is not self:
+            from PyQt6.QtCore import Qt
+
+            grid.downloadSelectionChanged.connect(self.check_ready, Qt.ConnectionType.QueuedConnection)
+            grid._download_controls_owner = self
+        self.check_ready()
         return grid
 
     def _v2_exit_download_mode(self):
@@ -118,42 +125,54 @@ class DownloadMixin:
         if grid is not None:
             grid.set_download_mode(False)
         self._v2_download_grid = None
+        self.check_ready()
 
     def _v2_invert_download_selection(self):
         grid = self._v2_enter_download_mode()
         if grid is not None:
+            if self._v2_cloud_authority_active() and not getattr(grid, "_download_scope_complete", False):
+                self._v2_show_download_problem(_ui_t("download.selection.incomplete"))
+                return
             grid.invert_download_selection()
+            self.check_ready()
 
     def _v2_select_all_download_rows(self):
         grid = self._v2_enter_download_mode()
         if grid is not None:
+            if self._v2_cloud_authority_active() and not getattr(grid, "_download_scope_complete", False):
+                self._v2_show_download_problem(_ui_t("download.selection.incomplete"))
+                return
             grid.select_all_download_rows(True)
+            self.check_ready()
 
     def _v2_clear_download_selection(self):
         grid = self._v2_enter_download_mode()
         if grid is not None:
             grid.select_all_download_rows(False)
+            self.check_ready()
 
     def _v2_start_checked_download(self):
-        from PyQt6.QtWidgets import QDialog
-
-        from costflow.services.right_click_actions import ACTION_DOWNLOAD, SelectionResolver
-        from costflow.views.download_options_dialog import DownloadOptionsDialog
-
         grid = self._v2_enter_download_mode()
         if grid is None:
             return
-        if self._v2_cloud_authority_active() and not getattr(grid, "_download_scope_complete", False):
-            QMessageBox.information(self, _ui_t("download.menu"), _ui_t("download.selection.incomplete"))
+        context, reason = self._v2_checked_download_context(grid)
+        if reason:
+            self._v2_show_download_problem(reason)
             return
+        self._v2_download_authoritative_selection(context, grid=grid)
+
+    def _v2_checked_download_context(self, grid):
+        from costflow.services.right_click_actions import SelectionResolver
+
         rows = grid.checked_download_rows()
-        if grid.grid_model().download_selection.needs_reselection:
-            QMessageBox.information(self, _ui_t("download.menu"), _ui_t("download.selection.changed"))
-            return
-        selection_binding = grid.grid_model().download_selection.binding
+        selection = grid.grid_model().download_selection
+        if selection.needs_reselection:
+            return None, _ui_t("download.selection.changed")
         if not rows:
-            QMessageBox.information(self, _ui_t("download.menu"), _ui_t("download.selection.empty"))
-            return
+            return None, _ui_t("download.selection.empty")
+        if (self._v2_cloud_authority_active() and not getattr(grid, "_download_scope_complete", False)
+                and not selection.checked.issubset(selection.explicit_checked)):
+            return None, _ui_t("download.selection.incomplete")
         payloads = []
         for row in rows:
             values = {**row.raw_cells, **row.cells}
@@ -165,42 +184,52 @@ class DownloadMixin:
             view_key=grid.grid_model()._mode.value, rows=payloads,
             selected_cells=[(row.row_id, "flow_url") for row in rows],
         )
-        if self._v2_cloud_authority_active():
-            decision = next(action for action in self._v2_cloud_right_click_actions(context)
-                            if action.action_id == ACTION_DOWNLOAD)
-            if not decision.allowed:
-                QMessageBox.warning(self, _ui_t("download.menu"), decision.reason)
-                return
-        dialog = DownloadOptionsDialog(
-            self, directory=str(getattr(self, "save_dir", "") or ""),
-            mode=self.cmb_save_mode.currentData(), show_browser=self.chk_show_browser.isChecked(),
+        return context, self._v2_download_context_error(context, grid=grid)
+
+    def _v2_show_download_problem(self, message: str) -> None:
+        self.lbl_download_hint.setText(message)
+        self.statusBar().showMessage(message, 8000)
+
+    def _v2_download_binding(self, grid) -> tuple:
+        from costflow.services.download_selection import download_session_identity
+
+        return (download_session_identity(self), getattr(grid, "_download_authority_token", None),
+                getattr(grid, "_download_query_token", None))
+
+    def _v2_download_context_error(self, context, *, grid=None) -> str:
+        """Admit already-visible authority without a second permission lease."""
+        from costflow.services.download_selection import (
+            download_session_identity,
+            visible_download_rows,
         )
-        if dialog.exec() != QDialog.DialogCode.Accepted:
-            return
-        self.save_dir = dialog.directory.text().strip()
-        self.cmb_save_mode.setCurrentIndex(self.cmb_save_mode.findData(dialog.mode.currentData()))
-        self.chk_show_browser.setChecked(dialog.show_browser.isChecked())
-        # Recheck after the dialog: a source revision or local filter may have changed.
-        if ({row.row_id for row in grid.checked_download_rows()} != {row.row_id for row in rows}
-                or grid.grid_model().download_selection.binding != selection_binding):
-            QMessageBox.information(self, _ui_t("download.menu"), _ui_t("download.selection.changed"))
-            return
-        self._v2_download_authoritative_selection(context)
+        from costflow.services.link_opening import normalize_authoritative_url
+
+        grid = grid or getattr(self, "_v2_dyn_grid", None)
+        if grid is None or not getattr(context, "rows", ()):
+            return _ui_t("download.selection.empty")
+        if self._v2_cloud_authority_active():
+            if (not self.__dict__.get("_v2_cloud_account_id")
+                    or self.__dict__.get("_v2_cloud_session_loss_applied")
+                    or self.__dict__.get("_v2_cloud_fail_closed_reason")
+                    or self.__dict__.get("_v2_cloud_showing_last_known")
+                    or self.__dict__.get("_v2_cloud_snapshot") is None
+                    or getattr(grid, "_download_snapshot", None) is not self.__dict__.get("_v2_cloud_snapshot")
+                    or getattr(grid, "_download_session_identity", None) != download_session_identity(self)):
+                return _ui_t("download.selection.changed")
+        current = {row.row_id: row for row in visible_download_rows(grid.grid_model().rows(), grid.isRowHidden)}
+        for selected in context.rows:
+            row = current.get(selected.row_id)
+            if row is None:
+                return _ui_t("download.selection.changed")
+            values = {**row.raw_cells, **row.cells}
+            if (str(row.record_key or values.get("record_key", "")) != str(selected.record_key)
+                    or str(row.source_key or values.get("source_key", "")) != str(selected.source_key)
+                    or normalize_authoritative_url(values.get("flow_url", "")) != normalize_authoritative_url(selected.flow_url)):
+                return _ui_t("download.selection.changed")
+        return ""
 
     def _v2_retry_download_copies(self):
-        if self.download_active:
-            return
-        tasks = [task for task in getattr(self, "_v2_last_download_tasks", ())
-                 if task.get("_download_complete") and task.get("_copy_failures")]
-        if not tasks:
-            self.statusBar().showMessage(_ui_t("download.copy.none"), 5000)
-            return
-        worker = DownloadWorker(tasks, self._v2_last_download_directory)
-        self.worker = self._v2_authoritative_download_worker = worker
-        self.download_active = True
-        worker.log_msg.connect(self._v2_show_authoritative_download_status)
-        worker.finished.connect(lambda active=worker: self._v2_on_authoritative_download_finished(active))
-        worker.start()
+        self._v2_retry_authoritative_download(copies=True)
 
     """Attachment download orchestration and legacy-table row bridging."""
 
@@ -250,6 +279,8 @@ class DownloadMixin:
             phase_text = _ui_t("download.state.cancelled")
         elif phase == "finished":
             phase_text = _ui_t("download.state.finished")
+        elif phase == "failed":
+            phase_text = _ui_t("download.state.failed")
         else:
             phase_text = ""
         if phase_text:
@@ -281,6 +312,11 @@ class DownloadMixin:
             ("btn_resume", "download.resume"),
             ("btn_cancel", "download.cancel"),
             ("btn_retry_failed", "download.failed.retry"),
+            ("btn_retry_copies", "download.copy.retry"),
+            ("btn_download_all", "download.selection.all"),
+            ("btn_download_clear", "download.selection.clear"),
+            ("btn_download_invert", "download.selection.invert"),
+            ("btn_download_exit", "download.selection.exit"),
             ("lbl_download_hint", "download.usage.hint"),
             ("_v2_download_layout_label", "download.layout.label"),
             ("_v2_download_toolbar_label", "download.toolbar.title"),
@@ -311,6 +347,9 @@ class DownloadMixin:
             )
         self._v2_render_download_dashboard()
         self._v2_retranslate_download_rows()
+        if self.__dict__.get("_v2_last_download_context"):
+            self._v2_paint_local_download_rows()
+        self.check_ready()
 
     def _v2_retranslate_download_rows(self) -> None:
         """Repaint semantic row events in the newly selected UI language."""
@@ -470,8 +509,14 @@ class DownloadMixin:
         )
         return False
 
-    def _v2_download_authoritative_selection(self, context) -> None:
-        """Download verified cloud-row links without consulting local business DAOs."""
+    def _v2_download_authoritative_selection(self, context, *, grid=None) -> None:
+        """Download the displayed links locally; no CostFlow server request."""
+        grid = grid or getattr(self, "_v2_dyn_grid", None)
+        reason = self._v2_download_context_error(context, grid=grid)
+        if reason:
+            self._v2_show_download_problem(reason)
+            return
+        binding = self._v2_download_binding(grid)
         if self.download_active:
             QMessageBox.information(
                 self,
@@ -481,13 +526,11 @@ class DownloadMixin:
             return
 
         target_dir = str(getattr(self, "save_dir", "") or "").strip()
-        if not target_dir:
-            target_dir = QFileDialog.getExistingDirectory(
-                self,
-                _ui_t("ui.controller.download_controller.v2_download_authoritative_selection.title"),
-            )
-            if not target_dir:
-                return
+        if not target_dir or not Path(target_dir).is_dir() or not os.access(target_dir, os.W_OK):
+            self._v2_show_command_panel(self.download_tab)
+            self._v2_show_download_problem(_ui_t("download.destination.invalid"))
+            self.btn_select_dir.setFocus()
+            return
 
         try:
             save_mode = self.cmb_save_mode.currentData()
@@ -500,9 +543,15 @@ class DownloadMixin:
 
         from costflow.services.download_selection import build_download_tasks
 
-        worker_data, rejected_rows = build_download_tasks(
-            tuple(getattr(context, "rows", ()) or ()), save_mode, target_dir,
-        )
+        try:
+            worker_data, rejected_rows = build_download_tasks(
+                tuple(getattr(context, "rows", ()) or ()), save_mode, target_dir,
+            )
+        except (OSError, ValueError) as exc:
+            self._v2_show_download_problem(_download_event_text({
+                "message_key": "download.start_failed.message",
+                "diagnostics_id": record_error_diagnostic(exc, context="download.local_plan")}))
+            return
         rejected = len(rejected_rows)
         if not worker_data:
             QMessageBox.information(
@@ -519,27 +568,139 @@ class DownloadMixin:
                 + "\n" + ", ".join(" ".join(value.split())[:100] for value in rejected_rows[:10]),
             )
 
-        self._v2_last_download_tasks = worker_data
-        self._v2_last_download_directory = target_dir
-        worker = DownloadWorker(worker_data, target_dir, show_browser)
+        self._v2_start_local_download_tasks(worker_data, target_dir, show_browser,
+                                          grid=grid, context=context, binding=binding)
+
+    def _v2_set_local_download_controls(self, running: bool) -> None:
+        self.btn_start.setEnabled(False)
+        self.btn_pause.setEnabled(running)
+        self.btn_resume.setEnabled(False)
+        self.btn_cancel.setEnabled(running)
+        self.btn_retry_failed.setEnabled(not running and bool(getattr(self, "failed_task_list", ())))
+        for widget in (self.btn_select_dir, self.cmb_save_mode, self.chk_show_browser):
+            widget.setEnabled(not running)
+        copies = getattr(self, "btn_retry_copies", None)
+        if copies is not None:
+            copies.setEnabled(not running and any(t.get("_copy_failures") for t in
+                                                   getattr(self, "_v2_last_download_tasks", ())))
+
+    def _v2_start_local_download_tasks(self, tasks, directory, show_browser, *, grid, context, binding):
+        if self.download_active:
+            self._v2_show_download_problem(_ui_t("ui.chrome.downloading"))
+            return
+        reason = self._v2_download_context_error(context, grid=grid)
+        if reason or binding != self._v2_download_binding(grid):
+            self._v2_show_download_problem(reason or _ui_t("download.selection.changed"))
+            return
+        if not Path(directory).is_dir() or not os.access(directory, os.W_OK):
+            self._v2_show_download_problem(_ui_t("download.destination.invalid"))
+            return
+        # Own the startup before constructing a worker, including reentrant clicks.
         self.download_active = True
-        self.worker = worker
-        self._v2_authoritative_download_worker = worker
+        worker = None
         try:
-            self.btn_start.setEnabled(False)
-            self.btn_cancel.setEnabled(True)
-        except (AttributeError, RuntimeError):
-            pass
-        worker.require_login_signal.connect(
-            self._v2_show_authoritative_download_login_warning
-        )
-        worker.log_msg.connect(self._v2_show_authoritative_download_status)
-        worker.finished.connect(
-            lambda active=worker: self._v2_on_authoritative_download_finished(active)
-        )
-        worker.start()
-        self.statusBar().showMessage(_ui_t("download.selection.started").format(
-            rows=len(tuple(getattr(context, "rows", ()) or ())), tasks=len(worker_data)), 5000)
+            worker = DownloadWorker(tasks, directory, show_browser)
+            self.worker = self._v2_authoritative_download_worker = worker
+            self._v2_local_download_cancelled = False
+            self._v2_last_download_tasks = tasks
+            self._v2_last_download_directory = directory
+            self._v2_last_download_options = show_browser
+            self._v2_last_download_context = (grid, context, binding)
+            self.failed_task_list = []
+            self.active_tasks_by_row = {task["row_idx"]: task for task in tasks}
+            self._v2_local_download_row_states = {}
+            self._v2_download_dashboard_state = None
+            self._v2_download_state().update(phase="running", total_tasks=len(tasks),
+                                             remaining_tasks=len(tasks))
+            self._v2_set_local_download_controls(True)
+            self._v2_render_download_dashboard()
+            for name in ("task_status", "file_count", "actual_count", "validation", "task_progress", "global_stats"):
+                getattr(worker, "update_" + name).connect(
+                    lambda *args, kind=name, active=worker: self._v2_on_local_download_event(active, kind, *args))
+            worker.require_login_signal.connect(lambda active=worker:
+                self._v2_show_authoritative_download_login_warning()
+                if self.__dict__.get("_v2_authoritative_download_worker") is active else None)
+            worker.log_msg.connect(lambda event, active=worker:
+                self._v2_show_authoritative_download_status(event)
+                if self.__dict__.get("_v2_authoritative_download_worker") is active else None)
+            worker.finished.connect(lambda active=worker: self._v2_on_authoritative_download_finished(active))
+            worker.start()
+            self._v2_show_download_problem(_ui_t("download.selection.started").format(
+                rows=len(context.rows), tasks=len(tasks)))
+        except Exception as exc:
+            message = _download_event_text({"message_key": "download.start_failed.message",
+                "diagnostics_id": record_error_diagnostic(exc, context="download.start_local")})
+            self._v2_show_download_problem(message)
+            if worker is not None and worker.isRunning():
+                self._v2_local_download_cancelled = True
+                worker.stop()
+                return
+            self.worker = self._v2_authoritative_download_worker = None
+            self.download_active = False
+            self._v2_download_state()["phase"] = "failed"
+            self._v2_render_download_dashboard()
+            self._v2_set_local_download_controls(False)
+            self.check_ready()
+            if worker is not None:
+                worker.deleteLater()
+
+    def _v2_on_local_download_event(self, worker, kind, *args) -> None:
+        if self.__dict__.get("_v2_authoritative_download_worker") is not worker:
+            return
+        if kind == "global_stats":
+            self.update_global_dash(*args)
+            return
+        task = self.active_tasks_by_row.get(args[0])
+        if task is None:
+            return
+        updates = {}
+        if kind in {"task_status", "validation"}:
+            updates["status_event" if kind == "task_status" else "validation_event"] = args[1]
+        elif kind == "file_count":
+            updates.update(expected=args[1], scan_pending=False)
+        elif kind == "actual_count":
+            updates["actual"] = args[1]
+        elif kind == "task_progress":
+            updates.update(actual=args[1], expected=args[2], progress_downloaded=args[1], progress_total=args[2])
+        for row_id in task["selected_row_ids"]:
+            self._v2_local_download_row_states.setdefault(row_id, {}).update(updates)
+        self._v2_paint_local_download_rows()
+
+    def _v2_paint_local_download_rows(self) -> None:
+        captured = self.__dict__.get("_v2_last_download_context")
+        if not captured:
+            return
+        grid, context, binding = captured
+        if binding != self._v2_download_binding(grid) or self._v2_download_context_error(context, grid=grid):
+            return
+        model = grid.grid_model()
+        column = next((i for i, c in enumerate(model.columns()) if c.key == "download_info"), -1)
+        for index, row in enumerate(model.rows()):
+            state = self._v2_local_download_row_states.get(row.row_id)
+            if state is None:
+                continue
+            text = self._v2_render_download_row_state(state)
+            row.cells["download_info"] = (
+                f"{state.get('actual', 0)}/{state.get('expected', '?')} "
+                f"{text['progress_text']} {text['task_status_text']} {text['validation_text']}")
+            if column >= 0:
+                model.dataChanged.emit(model.index(index, column), model.index(index, column))
+
+    def _v2_retry_authoritative_download(self, *, copies: bool = False) -> None:
+        if self.download_active:
+            return
+        if copies:
+            tasks = [task for task in self.__dict__.get("_v2_last_download_tasks", ())
+                     if task.get("_download_complete") and task.get("_copy_failures")]
+        else:
+            tasks = list(getattr(self, "failed_task_list", ()))
+        captured = self.__dict__.get("_v2_last_download_context")
+        if not tasks or not captured:
+            self._v2_show_download_problem(_ui_t("download.copy.none" if copies else "dlg.dead_queue.status.none"))
+            return
+        grid, context, binding = captured
+        self._v2_start_local_download_tasks(tasks, self._v2_last_download_directory,
+            self._v2_last_download_options, grid=grid, context=context, binding=binding)
 
     def _v2_show_authoritative_download_login_warning(self) -> None:
         QMessageBox.information(
@@ -561,12 +722,18 @@ class DownloadMixin:
         if self.__dict__.get("worker") is worker:
             self.worker = None
         self.download_active = False
-        try:
-            self.btn_cancel.setEnabled(False)
-            self.check_ready()
-        except (AttributeError, RuntimeError):
-            pass
-        failed = int(getattr(worker, "failed_tasks", 0) or 0)
+        cancelled = bool(self.__dict__.get("_v2_local_download_cancelled"))
+        self.failed_task_list = [] if cancelled else [task for task in worker.task_data
+                                                     if not task.get("_download_complete")]
+        failed = max(int(getattr(worker, "failed_tasks", 0) or 0),
+                     len(self.failed_task_list) + sum(bool(task.get("_copy_failures")) for task in worker.task_data))
+        self._v2_download_state()["phase"] = "cancelled" if cancelled else "failed" if failed else "finished"
+        self._v2_render_download_dashboard()
+        self._v2_set_local_download_controls(False)
+        self.check_ready()
+        if cancelled:
+            self._v2_show_download_problem(_ui_t("download.state.cancelled"))
+            return
         if failed:
             QMessageBox.warning(
                 self,
@@ -655,6 +822,22 @@ class DownloadMixin:
             self.check_ready()
 
     def check_ready(self):
+        grid = getattr(self, "_v2_download_grid", None)
+        if self._v2_cloud_authority_active() or (grid is not None and grid.grid_model().download_selection.enabled):
+            context, reason = (self._v2_checked_download_context(grid) if grid is not None
+                               else (None, _ui_t("download.selection.empty")))
+            if not reason and not any(row.flow_url for row in context.rows):
+                reason = _ui_t("ui.chrome.unable_to_download")
+            directory = str(getattr(self, "save_dir", "") or "").strip()
+            if not reason and (not directory or not Path(directory).is_dir() or not os.access(directory, os.W_OK)):
+                reason = _ui_t("download.destination.invalid")
+            ready = not reason and not self.download_active
+            self.btn_start.setEnabled(ready)
+            self.btn_start.setToolTip(reason)
+            count = getattr(self, "lbl_download_selection", None)
+            if count is not None:
+                count.setText(_ui_t("download.selection.count").format(count=len(context.rows) if context else 0))
+            return
         records = self._download_source_records()
         downloadable = any(record.get("link") for record in records)
         ready = bool(
@@ -787,7 +970,7 @@ class DownloadMixin:
 
     def start_download_initial(self):
         grid = getattr(self, "_v2_download_grid", None)
-        if grid is not None and grid.grid_model().download_selection.enabled:
+        if self._v2_cloud_authority_active() or (grid is not None and grid.grid_model().download_selection.enabled):
             self._v2_start_checked_download()
             return
         self.auto_retries_current = 0
@@ -870,7 +1053,13 @@ class DownloadMixin:
     def cancel_download(self, silent=False):
         authoritative_worker = self.__dict__.get("_v2_authoritative_download_worker")
         if authoritative_worker is not None and self.__dict__.get("worker") is authoritative_worker:
+            self._v2_local_download_cancelled = True
             authoritative_worker.stop()
+            self.btn_pause.setEnabled(False)
+            self.btn_resume.setEnabled(False)
+            self.btn_cancel.setEnabled(False)
+            self._v2_download_state()["phase"] = "cancelled"
+            self._v2_render_download_dashboard()
             self.statusBar().showMessage(_ui_t("ui.chrome.download_task_cancellation_requested_browser_actions_in_progress_will_stop_as_soon_as_possible"), 5000)
             return
         if self.worker:
@@ -894,6 +1083,10 @@ class DownloadMixin:
             )
 
     def confirm_cancel_for_refilter(self):
+        if self.__dict__.get("_v2_authoritative_download_worker") is not None:
+            # The local task owns its links/destinations. A new table filter
+            # changes only where progress can be painted, never the download.
+            return True
         reply = QMessageBox.question(
             self,
             _ui_t("ui.chrome.downloading"),
@@ -999,6 +1192,9 @@ class DownloadMixin:
         self.retry_failed_tasks()
 
     def retry_failed_tasks(self):
+        if self.__dict__.get("_v2_last_download_context"):
+            self._v2_retry_authoritative_download()
+            return
         # Item 16 fix: previously this replaced filtered_records with just the
         # failed ones, which destroyed the user's current filter view. Now we
         # keep the display intact, paint the failed rows yellow, and enqueue

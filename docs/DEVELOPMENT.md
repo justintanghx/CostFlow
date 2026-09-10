@@ -114,6 +114,25 @@ Download action opens its controls directly; Tools retains combination filters
 without a duplicate download entry. Source flow cost codes remain verbatim;
 recognized codes and Cost Summary Detail use code plus English description.
 
+The Tools entry opens only Start, Sources and Combined Filter; Download opens
+the existing download controls directly. Both command bands are initially
+hidden and close on an outside click or Escape, while owned dropdowns and
+dialogs remain usable. Hiding a band preserves the selection and running task.
+Selection actions are integrated beside the original destination, save mode,
+browser option and start/pause/resume/cancel/retry controls; there is no second
+download menu or options dialog.
+
+Attachment downloads are desktop operations: displayed third-party links go
+from the local browser directly to Lark/Ramp and files are saved locally. They
+do not use a CostFlow server proxy, permission request, business mutation,
+calculation or synchronization. Local checks fence stale account/session/view
+selections. Automatic partial-page checks cannot masquerade as a complete
+selection; explicitly checked verified rows can download independently of
+unrelated background preload. One task owns its captured destinations until
+the worker thread exits. Progress maps only to its selected leaf identities;
+refiltering cannot redirect or cancel the task. Network failure retry retains
+failed tasks and original destinations; archive-copy retry uses local files.
+
 The project head binds one `project_facts.v1` bundle: shared source records,
 leaf references, authoritative financial values and server-declared edit routes.
 Five desktop views reuse that bundle and the same display assembler. Payment

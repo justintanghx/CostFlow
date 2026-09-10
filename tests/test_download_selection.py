@@ -13,6 +13,21 @@ from costflow.views.grid import Grid
 from costflow.views.grid_columns import GridRow, ViewMode
 
 
+def test_partial_download_scope_requires_explicit_checks():
+    from costflow.services.download_selection import DownloadSelection
+
+    selection = DownloadSelection(enabled=True)
+    selection.rebind(["first", "second"], "partial", complete=False)
+    assert selection.checked == set()
+    selection.toggle("second", True)
+    assert selection.checked == selection.explicit_checked == {"second"}
+    selection.rebind(["second", "first"], "partial", complete=False)
+    assert selection.checked == {"second"}
+    selection.rebind(["first", "second", "third"], "complete", complete=True)
+    assert selection.needs_reselection
+    assert not selection.checked
+
+
 def _grid_row(index):
     flow = index // 2 if index < 240 else index - 120
     return GridRow(
@@ -269,7 +284,7 @@ def test_download_menu_is_after_ai_and_enters_checkbox_mode(qapp):
     try:
         menus = build_menus(window, window)
         assert [icon for _, icon, _ in menus][-2:] == ["ai", "download"]
-        menus[-1][2].aboutToShow.emit()
+        menus[-1][2].trigger()
         assert window.entered
     finally:
         window.deleteLater()

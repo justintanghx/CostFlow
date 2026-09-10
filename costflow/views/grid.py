@@ -2303,6 +2303,7 @@ class _FrozenPaintTableView(QTableView):
 
 
 class Grid(QTableView):
+    downloadSelectionChanged = pyqtSignal()
     cellEdited = pyqtSignal(str, str, str, str)  # row_id, col_key, old, new
     cellsEdited = pyqtSignal(object)  # one complete cloud paste/replace action
     rowClicked = pyqtSignal(str, str)  # row_id, col_key
@@ -2315,6 +2316,7 @@ class Grid(QTableView):
     def __init__(self, dropdown_provider: Optional[DropdownProvider] = None, parent=None):
         super().__init__(parent)
         self._model = GridModel(self)
+        self._model.dataChanged.connect(self._on_download_check_changed)
         self.setModel(self._model)
         self._header = GroupedHeader(self._model.columns(), Qt.Orientation.Horizontal, self)
         self.setHorizontalHeader(self._header)
@@ -2517,6 +2519,10 @@ class Grid(QTableView):
         self._download_scope_complete = bool(complete)
         self._queue_download_rebind()
 
+    def _on_download_check_changed(self, _top, _bottom, roles) -> None:
+        if Qt.ItemDataRole.CheckStateRole in roles:
+            self.downloadSelectionChanged.emit()
+
     def set_download_mode(self, enabled: bool) -> None:
         for model in (self._model, self._footer_model):
             model.beginResetModel()
@@ -2527,6 +2533,7 @@ class Grid(QTableView):
             model.download_selection.needs_reselection = False
             model.download_selection.visible = frozenset()
             model.download_selection.checked.clear()
+            model.download_selection.explicit_checked.clear()
             model._sync_download_column()
             model.endResetModel()
         self._header.set_columns(self._model.columns())
@@ -2537,6 +2544,7 @@ class Grid(QTableView):
         self._rebind_download_rows()
         if enabled and self._model.columnCount():
             self.setColumnHidden(self._model.columnCount() - 1, False)
+        self.downloadSelectionChanged.emit()
 
     def _queue_download_rebind(self, *_args) -> None:
         if not self._model.download_selection.enabled or getattr(self, "_download_rebind_pending", False):
@@ -2555,6 +2563,7 @@ class Grid(QTableView):
             (self._model._mode, getattr(self, "_download_scope_token", None)),
             authority_binding=(self._model._mode, getattr(self, "_download_authority_token", None)),
             query_binding=getattr(self, "_download_query_token", None),
+            complete=getattr(self, "_download_scope_complete", True),
         )
         if changed and self._model.rowCount() and self._model.columnCount():
             column = self._model.columnCount() - 1
@@ -2562,16 +2571,20 @@ class Grid(QTableView):
                 self._model.index(0, column), self._model.index(self._model.rowCount() - 1, column),
                 [Qt.ItemDataRole.CheckStateRole],
             )
+        elif changed:
+            self.downloadSelectionChanged.emit()
 
     def invert_download_selection(self) -> None:
         self._rebind_download_rows()
         self._model.download_selection.invert()
         self.viewport().update()
+        self.downloadSelectionChanged.emit()
 
     def select_all_download_rows(self, checked: bool) -> None:
         self._rebind_download_rows()
         self._model.download_selection.select_all(checked)
         self.viewport().update()
+        self.downloadSelectionChanged.emit()
 
     def checked_download_rows(self) -> list[GridRow]:
         self._rebind_download_rows()

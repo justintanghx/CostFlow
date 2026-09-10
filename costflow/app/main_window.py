@@ -2406,6 +2406,9 @@ class MainWindow(
         self.btn_resume = QPushButton(_ui_t("download.resume"))
         self.btn_cancel = QPushButton(_ui_t("download.cancel"))
         self.btn_retry_failed = QPushButton(_ui_t("download.failed.retry"))
+        self.btn_retry_copies = QPushButton(_ui_t("download.copy.retry"))
+        self.btn_retry_copies.setEnabled(False)
+        self.btn_retry_copies.clicked.connect(self._v2_retry_download_copies)
         self.lbl_download_hint = QLabel(
             _ui_t("download.usage.hint")
         )
@@ -2429,12 +2432,28 @@ class MainWindow(
         download_layout.addWidget(self.btn_resume, 1, 2)
         download_layout.addWidget(self.btn_cancel, 1, 3)
         download_layout.addWidget(self.btn_retry_failed, 1, 4)
+        download_layout.addWidget(self.btn_retry_copies, 1, 5)
         download_layout.addWidget(self.lbl_download_hint, 2, 0, 1, 6)
         download_layout.addWidget(self.lbl_task_stats, 3, 0, 1, 2)
         download_layout.addWidget(self.lbl_file_stats, 3, 2)
         download_layout.addWidget(self.lbl_time_stats, 3, 3, 1, 3)
         self._v2_download_toolbar_label = QLabel(_ui_t("download.toolbar.title"))
         self.download_tab_layout.addWidget(self._v2_download_toolbar_label)
+        selection_tools = QHBoxLayout()
+        for attr, key, callback in (
+            ("btn_download_all", "download.selection.all", self._v2_select_all_download_rows),
+            ("btn_download_clear", "download.selection.clear", self._v2_clear_download_selection),
+            ("btn_download_invert", "download.selection.invert", self._v2_invert_download_selection),
+            ("btn_download_exit", "download.selection.exit", self._v2_exit_download_mode),
+        ):
+            button = QPushButton(_ui_t(key))
+            button.clicked.connect(callback)
+            setattr(self, attr, button)
+            selection_tools.addWidget(button)
+        self.lbl_download_selection = QLabel(_ui_t("download.selection.count").format(count=0))
+        selection_tools.addWidget(self.lbl_download_selection)
+        selection_tools.addStretch(1)
+        self.download_tab_layout.addLayout(selection_tools)
         self.download_tab_layout.addWidget(self.download_box)
         self.download_tab_layout.addStretch()
         if self._v2_ribbon is not None:
@@ -2444,6 +2463,7 @@ class MainWindow(
             self._v2_ribbon.add_page("ribbon.tab.combined_filter", self.combo_tab)
             self._v2_ribbon.add_page("ribbon.tab.download", self.download_tab)
             self.controls_layout.addWidget(self._v2_ribbon)
+            self._v2_ribbon.set_command_host(self.controls_container)
         QTimer.singleShot(0, self.adjust_controls_splitter_height)
 
         self.filter_timer = QTimer(self)

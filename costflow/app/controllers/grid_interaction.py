@@ -130,34 +130,17 @@ class GridInteractionMixin:
         except Exception:
             pass
         if self._v2_cloud_authority_active():
-            return self._v2_cloud_right_click_actions(context)
+            return self._v2_cloud_right_click_actions(context, grid=grid)
         if self._costflow_db is None:
             return ()
         from costflow.services.right_click_actions import RightClickActionService
 
         return RightClickActionService(self._costflow_db).available_actions(context)
 
-    def _v2_cloud_right_click_actions(self, context):
-        """Build cloud actions from the verified permission snapshot only."""
-        from costflow.services.permission_contract import ACTION_VIEW
-
-        project_ids = tuple(
-            dict.fromkeys(
-                str(item.project_id or "").strip()
-                for item in (*context.rows, *context.cells)
-                if str(item.project_id or "").strip()
-            )
-        )
-        decisions = [
-            self._v2_permission_decision(
-                ACTION_VIEW,
-                scope={"project_id": project_id} if project_id else {},
-            )
-            for project_id in (project_ids or ("",))
-        ]
-        denied = next((decision for decision in decisions if not decision.allowed), None)
-        allowed = denied is None
-        reason = str(getattr(denied, "reason", "") or "")
+    def _v2_cloud_right_click_actions(self, context, *, grid=None):
+        """Local downloads/details use already-visible rows, without permission HTTP."""
+        reason = self._v2_download_context_error(context, grid=grid)
+        allowed = not reason
         has_cells = bool(context.cells)
         has_download = any(str(row.flow_url or "").strip() for row in context.rows)
         return (
@@ -194,7 +177,7 @@ class GridInteractionMixin:
             )
         if action_id == ACTION_DOWNLOAD:
             if self._v2_cloud_authority_active():
-                self._v2_download_authoritative_selection(context)
+                self._v2_download_authoritative_selection(context, grid=grid)
                 return
             seen: set[int] = set()
             for row in context.rows:
@@ -266,7 +249,12 @@ class GridInteractionMixin:
             view_mode=view_mode,
         )
 
+        download_binding = self._v2_download_binding(grid)
+
         def on_service(action_id: str) -> None:
+            if action_id == ACTION_DOWNLOAD and download_binding != self._v2_download_binding(grid):
+                self._v2_show_download_problem(_ui_t("download.selection.changed"))
+                return
             self._v2_dispatch_right_click_action(
                 action_id,
                 grid=grid,

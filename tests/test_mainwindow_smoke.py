@@ -1915,9 +1915,11 @@ def test_cloud_project_mapping_apply_is_async_and_refreshes_authority(
     assert local_override_writes == []
 
 
-def test_cloud_right_click_uses_verified_permissions_without_local_services(
+def test_cloud_right_click_uses_visible_rows_without_extra_permissions_or_local_services(
     loaded_window,
     monkeypatch,
+    qapp,
+    tmp_path,
 ):
     from costflow.services.right_click_actions import (
         ACTION_DOWNLOAD,
@@ -1926,13 +1928,15 @@ def test_cloud_right_click_uses_verified_permissions_without_local_services(
         SelectionContext,
         SelectionRow,
     )
+    from costflow.views.grid_columns import GridRow
+    from tests.test_cloud_download_controls import prepare
 
     window = loaded_window
-    window._v2_cloud_runtime = object()
+    grid, _, _, _ = prepare(window, qapp, monkeypatch, tmp_path)
     monkeypatch.setattr(
         window,
         "_v2_permission_decision",
-        lambda *_args, **_kwargs: SimpleNamespace(allowed=True, reason=""),
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(AssertionError("extra permission request")),
     )
     monkeypatch.setattr(
         "costflow.services.permissions.PermissionService.__init__",
@@ -1966,6 +1970,10 @@ def test_cloud_right_click_uses_verified_permissions_without_local_services(
         flow_url=cell.flow_url,
     )
     context = SelectionContext("flow", (cell,), (row,), cell)
+    grid.set_rows([GridRow(row_id=row.row_id, record_id=-1, level=0,
+        record_key=row.record_key, source_key=row.source_key,
+        cells={"flow_url": row.flow_url}, raw_cells={"row_kind": "detail"})])
+    window._v2_bind_download_scope(grid, window._v2_cloud_snapshot, complete=True)
 
     actions = window._v2_cloud_right_click_actions(context)
 

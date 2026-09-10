@@ -1,7 +1,7 @@
 """The reported 2.3.0 menu and cloud summary paths, including painted cells."""
 
 import pytest
-from PyQt6.QtCore import Qt, QTimer
+from PyQt6.QtCore import Qt
 from PyQt6.QtTest import QTest
 
 from costflow.services.cost_summary_detail import build_cost_summary_detail
@@ -63,18 +63,17 @@ def test_top_download_opens_controls_and_tools_only_opens_combination_filter(loa
     window.show()
     window.controls_container.hide()
     button = window.menuWidget()._menu_buttons[-1]
-    QTimer.singleShot(100, button.menu().close)
+    assert button.menu() is None
     QTest.mouseClick(button, Qt.MouseButton.LeftButton)
     qapp.processEvents()
     assert window.controls_container.isVisible()
     assert window._v2_ribbon.pages.currentWidget() is window.download_tab
     assert not window._v2_ribbon._collapsed
     assert window._v2_dyn_grid.grid_model().download_selection.enabled
-    tools = window.menuWidget()._menu_buttons[2].menu()
-    action = next(action for action in tools.actions()
-                  if action.property("costflow_action_id") == "panels.combined.toggle")
-    assert "下载" not in action.text() and "download" not in action.text().lower()
-    action.trigger()
+    tools = window.menuWidget()._menu_buttons[2]
+    QTest.mouseClick(tools, Qt.MouseButton.LeftButton)
+    assert window._v2_ribbon.pages.currentWidget() is window._v2_top_toolbar
+    window._v2_open_combination_filter_panel()
     qapp.processEvents()
     assert window._v2_ribbon.pages.currentWidget() is window.combo_tab
     assert window.combo_tab.isVisible()

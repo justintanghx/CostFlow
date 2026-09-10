@@ -182,9 +182,12 @@ def build_top_bar(window) -> QWidget:
 
     menu_buttons: list[_TopBarButton] = []
     for label, icon_kind, menu in build_menus(window, bar):
-        _apply_menu_style(menu)
         btn = _TopBarButton(label, icon_kind, bar)
-        btn.setMenu(menu)
+        if isinstance(menu, QMenu):
+            _apply_menu_style(menu)
+            btn.setMenu(menu)
+        else:
+            btn.setDefaultAction(menu)
         h.addWidget(btn)
         menu_buttons.append(btn)
 
@@ -233,10 +236,13 @@ def build_top_bar(window) -> QWidget:
             build_menus(window, bar),
             strict=True,
         ):
-            old_menu = btn.menu()
-            _apply_menu_style(menu)
+            old_menu = btn.menu() or btn.defaultAction()
             btn.set_label(label)
-            btn.setMenu(menu)
+            if isinstance(menu, QMenu):
+                _apply_menu_style(menu)
+                btn.setMenu(menu)
+            else:
+                btn.setDefaultAction(menu)
             if old_menu is not None and old_menu is not menu:
                 old_menu.deleteLater()
         lang.set_label(_lang_toggle_label())

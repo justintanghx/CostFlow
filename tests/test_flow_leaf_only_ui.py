@@ -11,6 +11,8 @@ from costflow.views.toolbar import TopToolbar
 
 def _menu_action_ids(menu):
     ids = set()
+    if not hasattr(menu, "actions"):
+        return {str(menu.property("costflow_action_id") or "")}
     for action in menu.actions():
         action_id = str(action.property("costflow_action_id") or "")
         if action_id:
@@ -61,7 +63,8 @@ def test_split_show_action_is_absent_from_both_main_menus(qapp):
         for _label, _icon, menu in build_menus(parent, menu_parent):
             menu_ids.update(_menu_action_ids(menu))
         assert "splits.show" not in menu_ids
-        assert "splits.open_parents" in menu_ids
+        assert "panels.tools.open" in menu_ids
+        assert "splits.open_parents" in _menu_action_ids(toolbar.btn_hide_splits.menu())
     finally:
         toolbar.deleteLater()
         qapp.processEvents()
