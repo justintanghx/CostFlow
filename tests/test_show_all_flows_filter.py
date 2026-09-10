@@ -28,8 +28,13 @@ def test_selected_sources_partial_returns_subset(main_window):
     box = w.cmb_source_filter
     drop = box.items_data()[0][1]
     box.set_checked_data([d for _, d in box.items_data() if d != drop])
+    # 勾选只编辑待确认条件；真实按钮确认后才影响下游过滤。
+    assert w.selected_sources() == set()
+    assert w._v2_source_filter_pending
+    w.btn_apply_source_filter.click()
     sel = w.selected_sources()
-    # 部分勾选 → 开始过滤, 返回剩余勾选集。
+    assert not w._v2_source_filter_pending
+    # 确认部分勾选 → 开始过滤，返回剩余勾选集。
     assert drop not in sel
     assert len(sel) == box.model().rowCount() - 1
 
