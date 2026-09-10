@@ -29,6 +29,7 @@ from PyQt6.QtWidgets import (
     QLabel,
     QMenu,
     QMessageBox,
+    QPushButton,
     QStyledItemDelegate,
     QTableView,
     QTableWidget,
@@ -125,6 +126,7 @@ def parse_version_row(row) -> dict[str, Any]:
         ),
         "authoritative_budget_amount": _col("authoritative_budget_amount", None),
         "budget_total_difference": _col("budget_total_difference", None),
+        "budget_contribution_diagnostics": _col("budget_contribution_diagnostics", {}),
         "is_current": int(_col("is_current", 0) or 0),
         "header_row_number": int(_col("header_row_number", 0) or 0),
         "summary_row_index": int(_col("summary_row_index", -1) or -1),
@@ -615,6 +617,9 @@ class BudgetSheetWidget(QWidget):
         self.footer = QLabel(self)
         self.footer.setStyleSheet("padding:2px 6px; font-weight:bold; color:#1f2937;")
         layout.addWidget(self.footer)
+        self.diagnostics_button = QPushButton(_ui_t("budget.diagnostics.title"), self)
+        self.diagnostics_button.clicked.connect(self._show_budget_diagnostics)
+        layout.addWidget(self.diagnostics_button)
 
         self._apply_layout()
         self._setup_freeze_sync()
@@ -1097,6 +1102,7 @@ class BudgetSheetWidget(QWidget):
         self._parsed["summary_row_index"] = self.model.summary_row_index()
         self._parsed["summary_row_manual"] = int(self.model.summary_row_manual())
         self._parsed["budget_amount"] = self.model.summary_budget_amount()
+        self._parsed.pop("budget_contribution_diagnostics", None)
 
     def _apply_recog_merges(self) -> None:
         """Re-apply recognition-column merge spans after recognition changed: reset the
@@ -1182,6 +1188,7 @@ class BudgetSheetWidget(QWidget):
         )
 
     def _update_footer(self) -> None:
+        self.diagnostics_button.setVisible(bool(self._parsed.get("budget_contribution_diagnostics")))
         self.footer.setText(
             _budget_footer_text(
                 self._parsed.get(
@@ -1191,6 +1198,28 @@ class BudgetSheetWidget(QWidget):
                 self._detail_sum(),
             )
         )
+
+    def _show_budget_diagnostics(self) -> None:
+        from costflow.views.budget_diagnostics import BudgetDiagnosticsDialog
+
+        dialog = BudgetDiagnosticsDialog(self._parsed.get("budget_contribution_diagnostics") or {}, self)
+        dialog.sourceRequested.connect(self._jump_to_budget_source)
+        dialog.exec()
+
+    def _jump_to_budget_source(self, version_id: str, row: int) -> None:
+        if version_id != str(self._parsed.get("version_id") or "") or not 0 <= row < self.model.rowCount():
+            return
+        for parent_row in sorted(tuple(self.model._collapsed)):
+            start, end = self.model._groups[parent_row]
+            if start <= row <= end:
+                self._toggle_group(parent_row)
+        view = self._frozen_top if self._frozen_top is not None and row < self._freeze_n else self.table
+        view.setRowHidden(row, False)
+        column = next((int(key) + 2 for key, value in self.model.label_map().items() if value == "budget"), 0)
+        index = self.model.index(row, column)
+        view.setCurrentIndex(index)
+        view.scrollTo(index, QAbstractItemView.ScrollHint.PositionAtCenter)
+        view.setFocus()
 
 
 def _budget_footer_text(amount: object, detail: float) -> str:

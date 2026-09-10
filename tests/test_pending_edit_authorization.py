@@ -70,3 +70,29 @@ def test_selection_away_and_back_cancels_waiting_edit(monkeypatch, qapp):
     window._v2_permission_snapshot_state = "ready"
     window._v2_resume_pending_edit_authorization()
     assert calls == []
+
+
+def test_permission_loaded_repaint_preserves_valid_user_intent(monkeypatch, qapp):
+    from costflow.views.grid import Grid
+    from costflow.views.grid_columns import GridRow, ViewMode
+
+    monkeypatch.setattr(QTimer, "singleShot", lambda delay, callback: callback())
+    window = Window()
+    grid = Grid()
+    window._v2_dyn_grid = grid
+    rows = [GridRow(row_id="a", record_id=1, level=0, cells={"request_no": "A"})]
+    grid.set_view_mode(ViewMode.FLOW)
+    grid.apply_authoritative_rows(rows=rows, mode=ViewMode.FLOW, flat_layout=True)
+    grid.setCurrentIndex(grid.grid_model().index(0, 0))
+    window._v2_repaint_current_authoritative_view = lambda: (
+        grid.apply_authoritative_rows(rows=rows, mode=ViewMode.FLOW, flat_layout=True) or True)
+    window._v2_permission_snapshot_guard = SimpleNamespace(is_current=lambda generation: True)
+    request = window._v2_permission_request_identity("alice", ())
+    window._v2_permission_snapshot_request = request
+    result = SimpleNamespace(source="api_live", user_id="alice", project_uids=(),
+                             snapshot_versions={"": "permission-v1"})
+    calls = []
+    assert not window._v2_guard_edit("Edit", on_allowed=lambda: calls.append("write"))
+    window._v2_on_permission_snapshot_loaded(1, result)
+    assert calls == ["write"]
+    grid.deleteLater()

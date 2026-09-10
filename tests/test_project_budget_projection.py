@@ -42,6 +42,45 @@ def _version(*, budget_amount: float = 7378.82) -> dict:
     }
 
 
+def test_budget_diagnostics_keep_offsetting_parent_differences_and_source_rows():
+    version = _version(budget_amount=200)
+    version.update(version_id="V7", source_sheet_name="Budget", summary_row_index=-1,
+                   summary_row_manual=0)
+    version["snapshot_json"] = {
+        "values": [["Code", "Item", "", "", "", "Budget"],
+                   ["01-10-0000", "Parent A", "", "", "", 100],
+                   ["01-10-0010", "Child A", "", "", "", 80],
+                   ["02-10-0000", "Parent B", "", "", "", 100],
+                   ["02-10-0010", "Child B", "", "", "", 120]],
+        "outline": [0, 1, 2, 1, 2],
+    }
+    version["recognized_json"] = {
+        str(row): {"cost_code": cells[0]}
+        for row, cells in enumerate(version["snapshot_json"]["values"]) if row
+    }
+    rows = budget_rows_by_project_and_code([version])["P1"]
+    result = reconciled_budget_allocation(rows, authoritative_total=200)
+    diagnostics = result.diagnostics
+    assert diagnostics["difference"] == 0
+    assert [item["difference"] for item in diagnostics["parent_differences"]] == [-20, 20]
+    assert diagnostics["parent_differences"][0]["source"]["row_index"] == 1
+    assert diagnostics["parent_differences"][0]["children"][0]["row_index"] == 2
+    contributions = [row for row in diagnostics["rows"] if row["contributes"]]
+    assert sum(row["amount"] for row in contributions) == result.authoritative_total
+    assert all(row["version_id"] == "V7" and row["sheet_name"] == "Budget"
+               for row in contributions)
+
+
+def test_budget_diagnostics_do_not_guess_a_wrong_row_from_only_total_difference():
+    result = reconciled_budget_allocation(
+        {"01-10-0010": [{"budget": 80, "row_index": 4, "version_id": "V7"}]},
+        authoritative_total=100,
+    )
+    assert result.diagnostics["difference"] == -20
+    assert result.diagnostics["parent_differences"] == []
+    assert result.diagnostics["rows"][0]["contributes"] is True
+
+
 def test_normalizes_actual_version_snapshot_and_preserves_manual_cutoff() -> None:
     by_project = budget_rows_by_project_and_code(
         [_version()],

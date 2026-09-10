@@ -52,6 +52,16 @@ def test_payment_entry_amounts_preserve_repeated_project_empty_code_and_own_desc
     assert seen == [("", detail) for detail in details]
 
 
+def test_payment_entry_amounts_keep_empty_cost_code_positions():
+    for projects in ("Project A", "A|B|C"):
+        for last_code in ("01-00-0000", "02-00-0000"):
+            record = make_record(sw_project_addr=projects, sw_cost_code=f"01-00-0000||{last_code}",
+                                 flow_split_amount="10|20|30", amount="60")
+            leaves = _leaves(make_engine(["01-00-0000", "02-00-0000"]).auto_split(record))
+            assert [(row.cost_code, row.split_amount) for row in leaves] == [
+                ("01-00-0000", 10), ("", 20), (last_code, 30)]
+
+
 class PureHelpersTest(unittest.TestCase):
     """识别重构用的纯函数(无 Qt/DB)。"""
 

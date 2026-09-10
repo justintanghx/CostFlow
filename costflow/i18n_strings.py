@@ -9,6 +9,18 @@ from __future__ import annotations
 
 # 视角名(常用视角栏 + 视角切换)。key 用既有 action_id 同名后缀, 便于查找。
 VIEW_NAMES: dict[str, dict[str, str]] = {
+    "budget.diagnostics.title": {"zh": "查看预算贡献与差异", "en": "Inspect budget contributions and differences"},
+    "budget.diagnostics.summary": {"zh": "原总额 {declared:,.2f}；计算额 {calculated:,.2f}；差额 {difference:+,.2f}。展开查看明细，双击来源跳转。", "en": "Declared {declared:,.2f}; calculated {calculated:,.2f}; difference {difference:+,.2f}. Expand details; double-click a source to locate it."},
+    "budget.diagnostics.source": {"zh": "版本、工作表与源行", "en": "Version, sheet and source row"},
+    "budget.diagnostics.amount": {"zh": "原金额", "en": "Source amount"},
+    "budget.diagnostics.detail": {"zh": "子项金额 / 贡献状态", "en": "Detail amount / contribution"},
+    "budget.diagnostics.difference": {"zh": "差额", "en": "Difference"},
+    "budget.diagnostics.parents": {"zh": "父子金额差异", "en": "Parent and detail differences"},
+    "budget.diagnostics.no_attribution": {"zh": "没有可定位的父子差异；仅凭总额差异无法判定哪条原始明细错误。", "en": "No attributable parent/detail difference. A total difference alone does not identify an erroneous source row."},
+    "budget.diagnostics.contributions": {"zh": "全部预算来源及贡献", "en": "All budget sources and contributions"},
+    "budget.diagnostics.included": {"zh": "计入项目合计", "en": "Included in project total"},
+    "budget.diagnostics.excluded": {"zh": "按现有父子贡献规则排除", "en": "Excluded by parent/detail contribution rules"},
+    "budget.diagnostics.location": {"zh": "版本 {version} / {sheet} / 第 {row} 行", "en": "Version {version} / {sheet} / row {row}"},
     "ui.edit.incurred.use_manual": {
         "zh": "已发生：将当前值设为人工值",
         "en": "Incurred: keep current value as manual",

@@ -28,6 +28,19 @@ def test_partial_download_scope_requires_explicit_checks():
     assert not selection.checked
 
 
+def test_same_version_preload_preserves_explicit_selection_without_defaulting_new_rows():
+    from costflow.services.download_selection import DownloadSelection
+
+    selection = DownloadSelection(enabled=True)
+    selection.rebind(["a"], "page1", authority_binding="rev1", query_binding="q", complete=False)
+    selection.toggle("a", True)
+    selection.rebind(["a", "b"], "page2", authority_binding="rev1", query_binding="q", complete=False)
+    assert selection.checked == selection.explicit_checked == {"a"}
+    assert not selection.needs_reselection
+    selection.rebind(["a", "b", "c"], "page3", authority_binding="rev1", query_binding="q", complete=True)
+    assert selection.checked == {"a"}
+
+
 def _grid_row(index):
     flow = index // 2 if index < 240 else index - 120
     return GridRow(

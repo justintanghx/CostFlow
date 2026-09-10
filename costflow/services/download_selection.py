@@ -45,13 +45,16 @@ class DownloadSelection:
         query_changed = bound and query_binding != self.query_binding
         rows_changed = visible != self.visible
         page_changed = bound and binding != self.binding and rows_changed and not query_changed
-        if authority_changed or page_changed:
+        extending = bound and not authority_changed and not query_changed and self.visible < visible
+        if authority_changed or (page_changed and not (extending and self.explicit_checked)):
             self.needs_reselection = True
         elif query_changed:
             self.needs_reselection = False
         if not self.enabled or self.needs_reselection:
             self.checked.clear()
             self.explicit_checked.clear()
+        elif extending and self.explicit_checked:
+            self.checked = set(self.explicit_checked)
         elif not bound or rows_changed or query_changed:
             self.checked = set(visible) if complete else set()
             self.explicit_checked.clear()

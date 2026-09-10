@@ -54,7 +54,11 @@ async def _scenario(dsn):
         async def assert_facts(incurred):
             async with repository._pool.connection() as conn:
                 async with conn.cursor() as cur:
-                    facts, _, _, _ = await _load_p1_project_financial_facts(cur, ("project-1",))
+                    facts, _, _, allocations = await _load_p1_project_financial_facts(cur, ("project-1",))
+            diagnostics = allocations["project-1"].diagnostics
+            assert diagnostics["calculated_total"] == 2000
+            assert diagnostics["rows"][0]["version_id"] == "contract-budget"
+            assert diagnostics["rows"][0]["row_index"] == 0
             result = facts["project-1"]
             assert result.incurred == Decimal(incurred)
             assert result.pending == Decimal("2000") - Decimal(incurred)

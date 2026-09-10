@@ -218,3 +218,43 @@ def test_partial_rows_need_explicit_checks_and_missing_path_does_not_open_dialog
     assert len(workers) == 1
     window.cancel_download(silent=True)
     workers[0].finish()
+
+
+@pytest.mark.parametrize("copies_first", [False, True])
+def test_network_and_copy_retries_preserve_each_others_pending_tasks(
+    loaded_window, qapp, monkeypatch, tmp_path, copies_first
+):
+    window = loaded_window
+    grid, rows, workers, _messages = prepare(window, qapp, monkeypatch, tmp_path)
+    rows[1].cells["flow_url"] = "https://example.test/other-flow"
+    grid.set_rows(rows)
+    window._v2_open_download_panel()
+    window.start_download_initial()
+    first = workers[0]
+    network, copy = first.task_data
+    copy.update(_download_complete=True, _copy_failures=[{"target": "original"}])
+    first.failed_tasks = 1
+    first.finish()
+    window._v2_retry_authoritative_download(copies=copies_first)
+    attempt = workers[-1]
+    try:
+        assert attempt.task_data == ([copy] if copies_first else [network])
+        if copies_first:
+            copy["_copy_failures"] = []
+        else:
+            network["_download_complete"] = True
+    finally:
+        attempt.finish()
+    assert window.btn_retry_failed.isEnabled() == copies_first
+    assert window.btn_retry_copies.isEnabled() != copies_first
+    window._v2_retry_authoritative_download(copies=not copies_first)
+    last = workers[-1]
+    try:
+        assert last is not attempt
+        assert last.task_data == ([network] if copies_first else [copy])
+        network["_download_complete"] = True
+        copy["_copy_failures"] = []
+    finally:
+        last.finish()
+    assert not window.btn_retry_failed.isEnabled()
+    assert not window.btn_retry_copies.isEnabled()

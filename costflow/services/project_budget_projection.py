@@ -12,6 +12,7 @@ import json
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from dataclasses import field as dataclass_field
 from typing import Any
 
 from costflow.services.cost_code_utils import normalise_cost_code
@@ -30,6 +31,7 @@ class BudgetAllocationResult:
     strategy: str
     state: str
     missing_requirements: tuple[str, ...] = ()
+    diagnostics: dict[str, Any] = dataclass_field(default_factory=dict)
 
 
 def field_index_map(column_label_map: Mapping[Any, Any]) -> dict[str, int]:
@@ -291,6 +293,8 @@ def budget_rows_by_project_and_code(
                     "is_rolled": is_rolled,
                     "explicit": row_explicit,
                     "row_index": row_index,
+                    "version_id": str(_value(version, "version_id", "") or ""),
+                    "sheet_name": str(_value(version, "source_sheet_name", "") or ""),
                     "outline_level": outline_level,
                     "is_shadowed_by_same_code_total": shadowed_by_same_code_total,
                     "is_shadowed_by_outline_detail": row_index in outline_shadowed,
@@ -462,6 +466,9 @@ def reconciled_budget_allocation(
                 else "detail_bottom_up_zero"
             ),
             state="verified",
+            diagnostics=budget_contribution_diagnostics(
+                rows_by_code, default_amounts, declared_total, default_total
+            ),
         )
 
     # A recognized code with a blank budget cell is not an entered zero.  With
@@ -474,4 +481,70 @@ def reconciled_budget_allocation(
         allocated_total=0.0,
         strategy="project_total_only",
         state="verified_total_only",
+        diagnostics=budget_contribution_diagnostics(
+            rows_by_code, {}, declared_total, declared_total
+        ),
     )
+
+
+def budget_contribution_diagnostics(
+    rows_by_code: Mapping[str, Sequence[Mapping[str, Any]]],
+    amounts: Mapping[str, float],
+    declared_total: float,
+    calculated_total: float,
+) -> dict[str, Any]:
+    """Explain the exact contribution selection without inferring faulty source cells."""
+    from costflow.cost_rollup import budget_leaf_codes, code_ancestors
+
+    leaf_codes = set(budget_leaf_codes(dict(amounts), declared_codes=amounts.keys()))
+    rows: list[dict[str, Any]] = []
+    for code, source_rows in rows_by_code.items():
+        selected = {id(row) for row in code_budget_contribution_rows(source_rows)}
+        for row in source_rows:
+            if not _row_budget_value_present(row):
+                continue
+            rows.append({
+                "version_id": str(row.get("version_id") or ""),
+                "sheet_name": str(row.get("sheet_name") or ""),
+                "row_index": row.get("row_index"),
+                "cost_code": code,
+                "description": str(row.get("item") or row.get("description") or ""),
+                "amount": amount_value(row.get("budget")),
+                "contributes": code in leaf_codes and id(row) in selected,
+                "outline_level": row.get("outline_level", 0),
+            })
+    rows.sort(key=lambda row: (row["version_id"], row["sheet_name"],
+                              -1 if row["row_index"] is None else row["row_index"]))
+    differences = []
+    for position, parent in enumerate(rows):
+        if parent["contributes"]:
+            continue
+        # Physical outline membership is authoritative when present. Otherwise
+        # compare an explicit code subtotal with its contributing descendants.
+        following = []
+        for child in rows[position + 1:]:
+            if (child["version_id"], child["sheet_name"]) != (
+                parent["version_id"], parent["sheet_name"]
+            ) or child["outline_level"] <= parent["outline_level"]:
+                break
+            if child["contributes"]:
+                following.append(child)
+        children = following or [
+            child for child in rows
+            if child["contributes"]
+            and child["version_id"] == parent["version_id"]
+            and child["sheet_name"] == parent["sheet_name"]
+            and parent["cost_code"] in code_ancestors(child["cost_code"])
+            and parent["cost_code"] != child["cost_code"]
+        ]
+        if not children:
+            continue
+        detail = round(sum(child["amount"] for child in children), 2)
+        difference = round(detail - parent["amount"], 2)
+        if abs(difference) > 0.01:
+            differences.append({"source": parent, "children": children,
+                                "calculated_total": detail, "difference": difference})
+    return {"source_declared_total": declared_total,
+            "calculated_total": calculated_total,
+            "difference": round(calculated_total - declared_total, 2),
+            "rows": rows, "parent_differences": differences}

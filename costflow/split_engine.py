@@ -1267,6 +1267,12 @@ class SplitEngine:
 
         # 流程拆分金额给出每个分项金额时 → 一项一行、保留重复成本码 (决策Q1)。
         has_entry_amounts = len(amt_raw) >= 2
+        if has_entry_amounts:
+            # An explicit empty slot still belongs to its amount entry. The
+            # generic multi-value parser drops empty slots and shifts identity.
+            positional_codes = str(record.get("sw_cost_code") or "").split("|")
+            if len(positional_codes) == len(amt_raw):
+                code_raw = [value.strip() for value in positional_codes]
         multi_project = len(projects) > 1
         multi_code = len(codes) > 1 or has_entry_amounts
 
@@ -1393,7 +1399,10 @@ class SplitEngine:
                 else row_projects
             )
 
-            if len(codes) <= 1:
+            if len(codes) <= 1 and not (
+                has_entry_amounts and len(code_raw) == len(row_projects)
+                and any(not code for code in code_raw)
+            ):
                 # Case A: 多项目共享"单一(去重后)成本码" → 每项目1条拆分项目行, 各挂1条拆分
                 # 科目行(共享码)。注意: 看的是"去重后的科目数"(codes), 不是原始条目数(code_raw)
                 # ——源里把同一个码按金额段重复列(如 "08-10|08-10")仍是单科目, 不是 mismatch。

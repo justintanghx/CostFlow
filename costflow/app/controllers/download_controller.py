@@ -584,7 +584,8 @@ class DownloadMixin:
             copies.setEnabled(not running and any(t.get("_copy_failures") for t in
                                                    getattr(self, "_v2_last_download_tasks", ())))
 
-    def _v2_start_local_download_tasks(self, tasks, directory, show_browser, *, grid, context, binding):
+    def _v2_start_local_download_tasks(self, tasks, directory, show_browser, *, grid, context, binding,
+                                       retry=False):
         if self.download_active:
             self._v2_show_download_problem(_ui_t("ui.chrome.downloading"))
             return
@@ -602,13 +603,16 @@ class DownloadMixin:
             worker = DownloadWorker(tasks, directory, show_browser)
             self.worker = self._v2_authoritative_download_worker = worker
             self._v2_local_download_cancelled = False
-            self._v2_last_download_tasks = tasks
+            if not retry:
+                self._v2_last_download_tasks = tasks
             self._v2_last_download_directory = directory
             self._v2_last_download_options = show_browser
             self._v2_last_download_context = (grid, context, binding)
-            self.failed_task_list = []
+            if not retry:
+                self.failed_task_list = []
             self.active_tasks_by_row = {task["row_idx"]: task for task in tasks}
-            self._v2_local_download_row_states = {}
+            if not retry:
+                self._v2_local_download_row_states = {}
             self._v2_download_dashboard_state = None
             self._v2_download_state().update(phase="running", total_tasks=len(tasks),
                                              remaining_tasks=len(tasks))
@@ -700,7 +704,7 @@ class DownloadMixin:
             return
         grid, context, binding = captured
         self._v2_start_local_download_tasks(tasks, self._v2_last_download_directory,
-            self._v2_last_download_options, grid=grid, context=context, binding=binding)
+            self._v2_last_download_options, grid=grid, context=context, binding=binding, retry=True)
 
     def _v2_show_authoritative_download_login_warning(self) -> None:
         QMessageBox.information(
@@ -723,10 +727,11 @@ class DownloadMixin:
             self.worker = None
         self.download_active = False
         cancelled = bool(self.__dict__.get("_v2_local_download_cancelled"))
-        self.failed_task_list = [] if cancelled else [task for task in worker.task_data
+        batch_tasks = self.__dict__.get("_v2_last_download_tasks", worker.task_data)
+        self.failed_task_list = [] if cancelled else [task for task in batch_tasks
                                                      if not task.get("_download_complete")]
         failed = max(int(getattr(worker, "failed_tasks", 0) or 0),
-                     len(self.failed_task_list) + sum(bool(task.get("_copy_failures")) for task in worker.task_data))
+                     len(self.failed_task_list) + sum(bool(task.get("_copy_failures")) for task in batch_tasks))
         self._v2_download_state()["phase"] = "cancelled" if cancelled else "failed" if failed else "finished"
         self._v2_render_download_dashboard()
         self._v2_set_local_download_controls(False)

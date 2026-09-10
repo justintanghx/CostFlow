@@ -856,6 +856,21 @@ they use verified display data and private drafts until explicit accounting.
 
 ### Cloud/client repair contracts
 
+Budget contribution diagnostics travel with the same persisted financial rollup
+and current budget version. They expose source version, worksheet and original
+row position, the shared contribution selector's included/excluded rows, and
+explicit parent/detail differences even when differences cancel at project
+level. The budget sheet can expand these sources and jump to the original
+amount cell. A grand-total mismatch alone never identifies a supposedly wrong
+detail. Diagnostics from another version are not attached, and editing a local
+sheet invalidates its old diagnostic payload until authoritative refresh.
+
+Permission-only repaint does not count as a user selection change; identity,
+scope, snapshot and final cell selection still bind any queued edit. Same-version
+preload preserves explicitly checked download rows. A download batch keeps its
+complete task registry across network and local-copy retry attempts, so retrying
+one failure type cannot lose the other recovery queue.
+
 Project subject, supplier, fee and payment views publish together from the same
 financial facts. Migration 052 / project analysis v4 also stores compressed
 desktop JSON. Manifest reads stay small; complete reads share bounded compressed

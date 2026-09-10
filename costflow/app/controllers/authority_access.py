@@ -244,7 +244,11 @@ class AuthorityAccessMixin:
         self._v2_permission_snapshot_error = ""
         self._v2_publish_permission_status("", error=False)
         repaint = getattr(self, "_v2_repaint_current_authoritative_view", None)
-        repainted = bool(callable(repaint) and repaint())
+        self._v2_permission_repaint_active = True
+        try:
+            repainted = bool(callable(repaint) and repaint())
+        finally:
+            self._v2_permission_repaint_active = False
         if not repainted:
             refresh = getattr(self, "_v2_refresh_grid", None)
             if callable(refresh):
@@ -427,6 +431,8 @@ class AuthorityAccessMixin:
         )
 
     def _v2_edit_selection_changed(self, *_args):
+        if self.__dict__.get("_v2_permission_repaint_active"):
+            return
         self._v2_edit_selection_generation = self.__dict__.get("_v2_edit_selection_generation", 0) + 1
 
     def _v2_resume_pending_edit_authorization(self) -> None:

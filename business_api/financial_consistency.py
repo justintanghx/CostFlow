@@ -44,6 +44,7 @@ def build_financial_contract(
     """
     by_project: dict[str, dict[str, Any]] = {}
     budget_warnings: list[dict[str, Any]] = []
+    budget_diagnostics: dict[str, Any] = {}
     for raw_row in rollup_rows:
         row = dict(raw_row)
         values = _mapping(row.get("values"))
@@ -79,6 +80,13 @@ def build_financial_contract(
                 ),
             )
         allocation_state = _text(values.get("budget_cost_code_allocation_state"))
+        diagnostics = _mapping(values.get("budget_contribution_diagnostics"))
+        if diagnostics:
+            budget_diagnostics[project_id] = {
+                **diagnostics,
+                "version_id": _text(values.get("budget_version_id")),
+                "output_revision": revision,
+            }
         if allocation_state == "incomplete":
             raise FinancialConsistencyError(
                 f"project budget allocation is incomplete for {project_id}",
@@ -150,6 +158,7 @@ def build_financial_contract(
             budget_warnings,
             key=lambda item: (str(item["project_id"]), str(item["code"])),
         ),
+        "budget_diagnostics": budget_diagnostics,
     }
 
 

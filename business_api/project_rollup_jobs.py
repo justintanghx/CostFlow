@@ -255,6 +255,7 @@ async def prepare_project_rollup_inputs(cur: Any, job: dict[str, Any], *, full_s
             budget_allocation.missing_requirements
         )
         values["budget_version_id"] = budget_version_ids[project_id]
+        values["budget_contribution_diagnostics"] = budget_allocation.diagnostics
         values["financial_by_cost_code"] = [
             {
                 **code_row,
@@ -692,7 +693,7 @@ async def _load_p1_project_financial_facts(
         """
         select project_id,version_id,budget_amount,snapshot_json,
                column_label_map_json,recognized_json,summary_row_index,
-               summary_row_manual,is_current,is_deleted
+               summary_row_manual,is_current,is_deleted,source_sheet_name
         from cloud_project_budget_versions
         where org_id=%s and project_id=any(%s::text[])
           and is_current=1 and coalesce(is_deleted,0)=0

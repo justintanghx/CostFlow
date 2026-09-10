@@ -101,6 +101,35 @@ def test_budget_sheet_main_and_frozen_selection_update_shared_sum(loaded_window)
     workbook.deleteLater()
 
 
+def test_budget_diagnostics_activation_locates_original_amount_cell(loaded_window):
+    from costflow.views.budget_diagnostics import BudgetDiagnosticsDialog
+    from costflow.views.budget_workbook import ProjectBudgetWorkbookWidget
+
+    workbook = ProjectBudgetWorkbookWidget(window=loaded_window, autoload=False)
+    version = _sample_version()
+    source = {"version_id": "v1", "sheet_name": "A", "row_index": 2,
+              "cost_code": "06-11-0000", "amount": 2000, "contributes": True}
+    version["budget_contribution_diagnostics"] = {
+        "version_id": "v1", "rows": [source], "parent_differences": [],
+        "source_declared_total": 3000, "calculated_total": 3000, "difference": 0,
+    }
+    for key in ("snapshot", "original_columns", "column_label_map", "recognized"):
+        version[f"{key}_json"] = version.pop(key)
+    sheet = workbook._build_authoritative_sheet(version)
+    dialog = BudgetDiagnosticsDialog(sheet._parsed["budget_contribution_diagnostics"], sheet)
+    dialog.sourceRequested.connect(sheet._jump_to_budget_source)
+    sheet.table.setRowHidden(2, True)
+    dialog._activate(dialog.tree.topLevelItem(1).child(0), 0)
+    assert sheet.table.currentIndex() == sheet.model.index(2, 5)
+    assert not sheet.table.isRowHidden(2)
+    prior = sheet.table.currentIndex()
+    sheet._jump_to_budget_source("other-version", 1)
+    assert sheet.table.currentIndex() == prior
+    dialog.deleteLater()
+    workbook.close()
+    workbook.deleteLater()
+
+
 def test_recognition_code_first_fuzzy_blank():
     idx = _index()
     # ① exact / normalised code

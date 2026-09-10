@@ -255,6 +255,13 @@ def project_budget_widget_payload(native: Mapping[str, Any]) -> dict[str, Any]:
     }
     for row in current_versions:
         declared = _float(row.get("budget_amount"))
+        diagnostics = (
+            (financial_contract.get("budget_diagnostics") or {}).get(
+                _text(row.get("project_id")), {}
+            ) if isinstance(financial_contract, Mapping) else {}
+        )
+        if diagnostics and _text(diagnostics.get("version_id")) == _text(row.get("version_id")):
+            row["budget_contribution_diagnostics"] = dict(diagnostics)
         warning = warning_by_project.get(_text(row.get("project_id")))
         calculated = (
             _float(warning.get("calculated_detail_total"))
