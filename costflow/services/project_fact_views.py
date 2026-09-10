@@ -621,6 +621,12 @@ def _build_cost_code_rows(scope: Mapping[str, Any]) -> list[dict[str, Any]]:
                     "recognized_project_name",
                     "flow_project",
                     "flow_url",
+                    "remark",
+                    "include_in_dynamic",
+                    "_source_include_in_dynamic",
+                    "vendor_id",
+                    "vendor_name",
+                    "recognized_vendor_name",
                 )
             }
         )
@@ -645,7 +651,7 @@ def _build_cost_code_rows(scope: Mapping[str, Any]) -> list[dict[str, Any]]:
                 "recognized_cost_code": (
                     f"{recognized_code} {recognized_code_description}"
                     if recognized_code and recognized_code_description
-                    else recognized_code or flow_code
+                    else recognized_code
                 ),
                 "flow_cost_code": flow_code,
                 "flow_cost_code_description": flow_code_description,
@@ -1317,7 +1323,10 @@ def build_subject_supplier_rows(scope: Mapping, masters: list[dict]) -> list[dic
             continue
         vendor_id = str(flow.get("vendor_id") or "")
         master = by_id.get(vendor_id)
-        name = str((master or {}).get("vendor_name") or flow.get("vendor_name") or flow.get("payee") or "").strip()
+        name = str((master or {}).get("vendor_name") or (
+            flow.get("vendor_name", "") if flow.get("vendor_state") == "user"
+            else flow.get("vendor_name") or flow.get("payee") or ""
+        )).strip()
         group_key = f"master:{vendor_id}" if master else f"unmatched:{name}" if name else "empty:"
         if group_key not in groups:
             groups[group_key] = {

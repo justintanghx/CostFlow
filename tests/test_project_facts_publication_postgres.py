@@ -32,7 +32,7 @@ def test_project_publication_stores_one_shared_fact_bundle(postgres_dsn):
                     row = rows[0]
                     assert row["view_key"] == "project_facts"
                     facts = row["payload"]
-                    assert facts["schema_version"] == "project_facts.v1"
+                    assert facts["schema_version"] == "project_facts.v2"
                     assert row["content_hash"] == project_facts_content_hash(facts)
                     # Two real workflows (one split twice) plus one independent
                     # off-process cost; the latter must remain in every view.

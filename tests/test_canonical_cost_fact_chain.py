@@ -28,7 +28,8 @@ def test_canonical_flow_cost_fact_interface_owns_lineage_and_manual_overlays() -
     assert "amount_state.column='amount'" in sql
     assert "remark_state.column='remark'" in sql
     assert "coalesce(nullif(amount_state.value,''),source.amount)" in sql
-    assert "coalesce(remark_state.value,source.remark,'') as remark" in sql
+    assert "manual.leaf_overrides_json::jsonb ? 'remark'" in sql
+    assert "else coalesce(remark_state.value,source.remark,'') end as remark" in sql
 
 
 def test_supplier_and_payment_read_the_same_canonical_cost_fact_interface() -> None:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 
+from .leaf_cell_overrides import LEAF_EDIT_FIELDS
 from .repository import MutationRejected
 
 SPLIT_INPUT_FIELDS = (
@@ -11,7 +12,7 @@ SPLIT_INPUT_FIELDS = (
     "recognized_cost_code", "recognized_cost_code_state", "recognized_cost_code_desc",
     "split_amount", "is_user_modified", "is_deleted",
 )
-SPLIT_EDIT_FIELDS = {"recognized_project_name", "recognized_cost_code", "split_amount"}
+SPLIT_EDIT_FIELDS = {"recognized_project_name", "recognized_cost_code", "split_amount"} | LEAF_EDIT_FIELDS
 
 
 def projection_materialization(row):

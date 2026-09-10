@@ -173,6 +173,27 @@ def test_project_fact_pack_preserves_leaf_fields_and_occ_without_duplicate_sourc
     assert "project-2" not in {row["project_id"] for row in bundle["scope"]["project_master_rows"]}
 
 
+def test_effective_leaf_values_survive_shared_source_packing_and_legacy_reads():
+    scope, original = _fixture()
+    first = scope["flows"][0]
+    sibling = next(row for row in scope["flows"][1:] if row["record_key"] == first["record_key"])
+    first.update(remark="", include_in_dynamic="no", vendor_name="", vendor_state="user")
+    sibling.update(remark="Sibling", include_in_dynamic="yes", vendor_name="Vendor", vendor_state="auto")
+    bundle = pack_project_facts(scope, org_id="local", project_id="project-1", revision=9,
+                               component_revisions=original["component_revisions"])
+    assert bundle["schema_version"] == "project_facts.v2"
+    assert unpack_project_facts(bundle, **_args(bundle))["flows"] == json.loads(json.dumps(scope["flows"], default=str))
+    assert all("remark" not in source for source in bundle["source_records"])
+    # A real v1 layout stores effective values once on the shared source.
+    legacy = deepcopy(original)
+    legacy["schema_version"] = "project_facts.v1"
+    from costflow.services.project_facts import _LEAF_VALUE_FIELDS
+    for leaf in legacy["leaves"]:
+        for key in _LEAF_VALUE_FIELDS.intersection(leaf):
+            legacy["source_records"][leaf["source_index"]][key] = leaf.pop(key)
+    assert len(unpack_project_facts(legacy, **_args(legacy))["flows"]) == len(original["leaves"])
+
+
 def test_conflicting_source_text_is_rejected_instead_of_silently_deduplicated():
     scope, bundle = _fixture()
     identity = scope["flows"][0]["record_key"]

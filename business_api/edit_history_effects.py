@@ -6,6 +6,7 @@ import json
 from copy import deepcopy
 from decimal import Decimal
 
+from .leaf_cell_overrides import LEAF_EDIT_FIELDS
 from .repository import MutationRejected
 from .split_edit_inputs import SPLIT_EDIT_FIELDS, SPLIT_INPUT_FIELDS, automatic_input
 
@@ -89,7 +90,8 @@ def targets_for(body):
                  "fields": ["contract_ids_json", "is_deleted"], "value_field": "contract_ids_json"}]
     if body.entity_type == "split_row" and body.operation == "update" and field in SPLIT_EDIT_FIELDS:
         return [{"table": "split_rows", "keys": {"row_id": body.entity_id},
-                 "fields": list(SPLIT_INPUT_FIELDS), "value_field": field}]
+                 "fields": [*SPLIT_INPUT_FIELDS, *(["leaf_overrides_json"] if field in LEAF_EDIT_FIELDS else [])],
+                 "value_field": field}]
     if body.entity_type == "cell_state" and body.operation == "upsert":
         record_id, column = _cell_state_identity(body)
         if column not in {"include_in_dynamic", "remark"}:
@@ -191,6 +193,8 @@ async def read_effects(cur, body, user, *, lock=False, before_forward=False):
         if not row and target["table"] == "split_rows" and before_forward and not target.get("split_creation"):
             state = _json_value(await automatic_input(cur, body, user))
         if target["table"] == "split_rows" and state is not None:
+            if "leaf_overrides_json" in target["fields"]:
+                state.setdefault("leaf_overrides_json", "{}")
             # Projection NUMERIC and legacy input DOUBLE/TEXT can encode the
             # same amount differently; preserve one exact decimal history form.
             if state.get("split_amount") is not None:
@@ -429,6 +433,9 @@ async def describe_edit(cur, body, before, after, user, *, effects=None):
         if field == "project_info_is_sub_row":
             return (("是" if state[value_field] else "否") if language == "zh"
                     else ("Yes" if state[value_field] else "No"))
+        if body.entity_type == "split_row" and field in LEAF_EDIT_FIELDS:
+            overrides = json.loads(state.get("leaf_overrides_json") or "{}")
+            return str(overrides[field]) if field in overrides else ("自动" if language == "zh" else "Automatic")
         return str(state.get(value_field) if state.get(value_field) is not None else "")
 
     result = {}
@@ -501,6 +508,11 @@ def inverse_command(body, effects, *, side):
     if body.entity_type == "contract_row_override":
         value = json.loads((target_state or {}).get("contract_ids_json") or "[]")
         payload.update(contract_ids=value, new_value=value)
+    elif body.entity_type == "split_row" and body.payload.get("field_key") in LEAF_EDIT_FIELDS:
+        overrides = json.loads((target_state or {}).get("leaf_overrides_json") or "{}")
+        field = body.payload["field_key"]
+        # Typed validation precedes exact input-mode restoration below.
+        payload["new_value"] = overrides.get(field, "no" if field == "include_in_dynamic" else "")
     else:
         field = effects[value_index]["target"]["value_field"]
         payload["new_value"] = target_state.get(field) if target_state else (

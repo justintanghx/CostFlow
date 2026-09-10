@@ -15,7 +15,7 @@ from collections.abc import Mapping
 from copy import deepcopy
 from datetime import UTC, datetime
 
-SCHEMA_VERSION = "project_facts.v1"
+SCHEMA_VERSION = "project_facts.v2"
 ASSEMBLER_VERSION = "project_fact_views.v1"
 VIEW_KEYS = frozenset({"cost_code", "fee_category", "supplier", "cost_summary_detail", "payment", "cost_summary"})
 
@@ -24,13 +24,20 @@ class ReadModelUnavailable(Exception):
     """An authoritative read cannot safely produce a complete view."""
 
 
-_SOURCE_FIELDS = frozenset({
+_LEGACY_SOURCE_FIELDS = frozenset({
     "source_key", "record_key", "record_id", "source_row", "flow_amount", "request_no",
     "flow_type", "flow_status", "flow_reason", "flow_details", "flow_project", "flow_cost_code",
     "payer", "payee", "has_attachment", "attachment_count", "attachment", "remark",
     "include_in_dynamic", "cell_state_revision", "remark_state_revision", "vendor_id", "vendor_name",
     "vendor_state", "vendor_override_revision", "flow_amount_override_revision", "record_project_ids",
 })
+# These are effective editable values, not immutable source-record fields.
+# v1 remains readable, but new publishers keep them on each stable leaf.
+_LEAF_VALUE_FIELDS = frozenset({
+    "remark", "include_in_dynamic", "cell_state_revision", "remark_state_revision",
+    "vendor_id", "vendor_name", "vendor_state", "vendor_override_revision",
+})
+_SOURCE_FIELDS = _LEGACY_SOURCE_FIELDS - _LEAF_VALUE_FIELDS
 _SCOPE_FIELDS = (
     "facts", "contract_displays", "project_budgets_by_code", "ledger_comparison_hash",
     "contract_rows",
@@ -147,7 +154,7 @@ def decode_project_facts(raw_json, *, expected_hash, expected_org_id, expected_p
 
 
 def _validate_project_identity(payload, expected_org_id, expected_project_id):
-    if not isinstance(payload, Mapping) or payload.get("schema_version") != SCHEMA_VERSION:
+    if not isinstance(payload, Mapping) or payload.get("schema_version") not in {SCHEMA_VERSION, "project_facts.v1"}:
         raise ReadModelUnavailable("project facts schema is unsupported")
     if payload.get("assembler_version") != ASSEMBLER_VERSION:
         raise ReadModelUnavailable("project facts assembler is unsupported")
@@ -158,13 +165,14 @@ def _validate_project_identity(payload, expected_org_id, expected_project_id):
 def _unpack_project_scope(payload, expected_project_id):
     scope = deepcopy(dict(payload.get("scope") or {}))
     sources = list(payload.get("source_records") or ())
+    source_fields = _LEGACY_SOURCE_FIELDS if payload.get("schema_version") == "project_facts.v1" else _SOURCE_FIELDS
     flows, row_ids = [], set()
     for raw in payload.get("leaves") or ():
         leaf = dict(raw)
         index = leaf.pop("source_index", None)
         if type(index) is not int or not 0 <= index < len(sources):
             raise ReadModelUnavailable("project facts source reference is invalid")
-        if _SOURCE_FIELDS.intersection(leaf):
+        if source_fields.intersection(leaf):
             raise ReadModelUnavailable("project facts leaf overrides source fields")
         flow = {**sources[index], **leaf}
         row_id = str(flow.get("row_id") or "")

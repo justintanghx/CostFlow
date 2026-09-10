@@ -1111,10 +1111,11 @@ def _load_cost_scope(
                    fact.include_in_dynamic,
                    fact.include_in_dynamic_revision as cell_state_revision,
                    fact.remark_state_revision,
-                   coalesce(vendor.recognized_vendor_id,'') as vendor_id,
-                   coalesce(nullif(vendor.recognized_vendor_name,''),
+                   coalesce(fact.leaf_vendor_id,vendor.recognized_vendor_id,'') as vendor_id,
+                   coalesce(fact.leaf_vendor_name,nullif(vendor.recognized_vendor_name,''),
                             nullif(fact.payee,''),'') as vendor_name,
-                   coalesce(vendor.recognized_vendor_state,'') as vendor_state,
+                   case when fact.leaf_vendor_name is not null then 'user'
+                        else coalesce(vendor.recognized_vendor_state,'') end as vendor_state,
                    override.contract_ids_json as override_contract_ids_json,
                    coalesce(override.contract_ids_json,
                             attribution.contract_ids_json,'[]') as contract_ids_json,
@@ -1955,7 +1956,7 @@ def _load_supplier_rows(
            and resolution.record_key=fact.record_key
           left join cloud_vendor_master master
             on master.org_id=resolution.org_id
-           and master.vendor_id=resolution.recognized_vendor_id
+           and master.vendor_id=coalesce(fact.leaf_vendor_id,resolution.recognized_vendor_id)
            and coalesce(master.is_deleted,0)=0
           where fact.include_in_dynamic='yes'
             {project_scope_sql}

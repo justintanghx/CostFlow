@@ -382,6 +382,10 @@ async def read_authoritative_mutation(
         )
         persisted = dict(await cur.fetchone() or {})
         if persisted:
+            from .leaf_cell_overrides import LEAF_EDIT_FIELDS
+
+            overrides = json.loads(persisted.get("leaf_overrides_json") or "{}")
+            persisted.update({field: overrides[field] for field in LEAF_EDIT_FIELDS if field in overrides})
             return persisted
         if body.operation != "delete" and (body.operation != "update" or _descriptor_field_key(body) not in {
             "recognized_project_name",
@@ -1115,7 +1119,7 @@ async def apply_cell_state_mutation(
             "unsupported flow cell override",
         )
     await cur.execute(
-        """select distinct leaf.recognized_project_id as project_id
+        """select distinct leaf.row_id,leaf.recognized_project_id as project_id
         from business_flow_projection_leaf_rows leaf
         join source_transactions source
           on source.source_key=leaf.source_key and source.record_key=leaf.record_key
@@ -1163,6 +1167,13 @@ async def apply_cell_state_mutation(
         )
     for project_id in project_ids:
         await _require_project(cur, project_id, user)
+    if provenance == "user" and not restoring_history and len(identity_rows) > 1:
+        affected_rows = sorted(str(row["row_id"]) for row in identity_rows)
+        claimed_rows = body.payload.get("affected_row_ids")
+        if (body.payload.get("operation_scope") != "flow" or not isinstance(claimed_rows, list)
+                or sorted(str(row_id) for row_id in claimed_rows) != affected_rows):
+            raise MutationRejected(409, "flow_scope_confirmation_required",
+                                   "this legacy operation affects multiple leaf rows; use a current leaf edit or review the complete flow scope")
     await cur.execute(
         """select revision from cell_state
         where org_id=%s and record_id=%s and "column"=%s for update""",
@@ -2110,7 +2121,7 @@ async def apply_off_process_payment_mutation(
 
 
 _FIRST_EDITABLE_AUTOMATIC_SPLIT_FIELDS = frozenset(
-    {"recognized_project_name", "recognized_cost_code", "split_amount"}
+    {"recognized_project_name", "recognized_cost_code", "split_amount", "include_in_dynamic", "remark", "recognized_vendor_name"}
 )
 
 
@@ -2347,6 +2358,28 @@ async def apply_split_row_mutation(
         if not existing or bool(existing.get("is_deleted", 0)):
             raise MutationRejected(404, "entity_not_found", "split row no longer exists")
         value = body.payload.get("new_value")
+        from .leaf_cell_overrides import LEAF_EDIT_FIELDS
+
+        if field_key in LEAF_EDIT_FIELDS:
+            await cur.execute("select is_leaf from business_flow_projection_leaf_rows where org_id=%s and row_id=%s",
+                              (user.org_id, row_id))
+            leaf = await cur.fetchone()
+            if not leaf or not leaf["is_leaf"]:
+                raise MutationRejected(409, "leaf_required", "select one current leaf row")
+            overrides = json.loads(existing.get("leaf_overrides_json") or "{}")
+            if field_key == "include_in_dynamic":
+                normalized = str(value).strip().lower()
+                if normalized not in {"true", "false", "yes", "no", "1", "0", "是", "否"}:
+                    raise MutationRejected(400, "invalid_value", "include_in_dynamic must be a boolean choice")
+                value = "yes" if normalized in {"true", "yes", "1", "是"} else "no"
+            elif field_key == "recognized_vendor_name":
+                vendor_id, value = await _vendor_identity_for_name(cur, _stringify(value)) if value else ("", "")
+                overrides["recognized_vendor_id"] = vendor_id
+            overrides[field_key] = _stringify(value)
+            await cur.execute("""update split_rows set leaf_overrides_json=%s,is_user_modified=1,
+                updated_at=extract(epoch from now()),revision=revision+1 where org_id=%s and row_id=%s""",
+                              (json.dumps(overrides, ensure_ascii=False, sort_keys=True), user.org_id, row_id))
+            return
         if field_key == "recognized_project_name":
             recognized_project_id, recognized_project_name = (
                 await _project_identity_for_name(cur, _stringify(value), user)
@@ -2360,8 +2393,9 @@ async def apply_split_row_mutation(
             )
             return
         if field_key == "recognized_cost_code":
-            recognized_cost_code, description = await _cost_code_identity_for_value(
-                cur, _stringify(value)
+            recognized_cost_code, description = (
+                await _cost_code_identity_for_value(cur, _stringify(value))
+                if _stringify(value).strip() else ("", "")
             )
             await cur.execute(
                 """update split_rows set recognized_cost_code=%s,

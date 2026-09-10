@@ -1082,6 +1082,9 @@ def _flow_mutations(
             "recognized_project_name": "recognized_project_name",
             "recognized_cost_code": "recognized_cost_code",
             "split_amount": "split_amount",
+            "include_in_dynamic": "include_in_dynamic",
+            "remark": "remark",
+            "recognized_vendor_name": "recognized_vendor_name",
         }.items()
     }
     record_id = _int(values.get("record_id"))
@@ -1098,44 +1101,6 @@ def _flow_mutations(
                 "project_id": project_id,
                 "project_ids": project_ids,
                 "field_key": "amount",
-            },
-        )
-        mutations["include_in_dynamic"] = _descriptor(
-            entity_type="cell_state",
-            entity_id=f"{record_id}:include_in_dynamic",
-            field_key="include_in_dynamic",
-            expected_revision=_int(values.get("cell_state_revision")),
-            payload={
-                "record_id": record_id,
-                "column": "include_in_dynamic",
-                "project_id": project_id,
-                "project_ids": project_ids,
-            },
-        )
-        mutations["remark"] = _descriptor(
-            entity_type="cell_state",
-            entity_id=f"{record_id}:remark",
-            field_key="remark",
-            expected_revision=_int(values.get("remark_state_revision")),
-            payload={
-                "record_id": record_id,
-                "column": "remark",
-                "project_id": project_id,
-                "project_ids": project_ids,
-            },
-        )
-        mutations["recognized_vendor_name"] = _descriptor(
-            entity_type="vendor_resolution_override",
-            entity_id=str(record_id),
-            field_key="recognized_vendor_name",
-            expected_revision=_int(values.get("vendor_override_revision")),
-            payload={
-                "record_id": record_id,
-                "source_key": str(values.get("source_key") or ""),
-                "record_key": str(values.get("record_key") or ""),
-                "project_id": project_id,
-                "project_ids": project_ids,
-                "field_key": "recognized_vendor_name",
             },
         )
     mutations["attributed_contract"] = _descriptor(

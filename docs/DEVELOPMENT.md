@@ -856,6 +856,17 @@ they use verified display data and private drafts until explicit accounting.
 
 ### Cloud/client repair contracts
 
+Migration 060 stores explicit per-leaf remark, dynamic inclusion and recognized
+supplier overrides in `split_rows.leaf_overrides_json`. Key presence takes
+precedence over historical flow overrides and source values, including empty
+text and false. The original source record remains unchanged. Current Flow edit
+descriptors address stable leaf IDs with row revisions; unconfirmed legacy
+multi-leaf cell-state writes are rejected. Exact input undo restores the absence
+of an override as well as its value. Project facts v2 keeps these effective
+values per leaf rather than sharing the first leaf's values across the record;
+the current reader also accepts stored v1 facts. Immutable source fields still
+must agree across siblings.
+
 Budget contribution diagnostics travel with the same persisted financial rollup
 and current budget version. They expose source version, worksheet and original
 row position, the shared contribution selector's included/excluded rows, and

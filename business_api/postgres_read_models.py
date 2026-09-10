@@ -32,6 +32,7 @@ from .analysis_projections import (
 from .currency import BASE_CURRENCY
 from .financial_authority import p1_effective_in_dynamic_sql
 from .financial_consistency import build_financial_contract
+from .leaf_cell_overrides import effective_recognized_code_sql, leaf_override_sql
 from .models import UserContext
 from .postgres_mutations import source_project_tokens
 from .project_analysis_outputs import (
@@ -2107,7 +2108,7 @@ class PostgresReadModelProvider:
                        {_flow_effective_in_dynamic_value_sql()} as include_in_dynamic,
                        coalesce(cell.value, '') as _source_include_in_dynamic,
                        coalesce(cell.revision, 0) as cell_state_revision,
-                       coalesce(remark_override.value, source.remark, '') as remark,
+                       {leaf_override_sql("remark", "coalesce(remark_override.value, source.remark, '')")} as remark,
                        coalesce(remark_override.revision, 0)
                          as remark_state_revision,
                        coalesce(override.contract_ids_json,
@@ -2152,9 +2153,10 @@ class PostgresReadModelProvider:
                         coalesce(source.sw_cost_code, '') as sw_cost_code,
                         coalesce(source.payer, '') as payer,
                         coalesce(source.payee, '') as raw_payee,
-                        coalesce(vendor.recognized_vendor_id, '') as vendor_id,
-                        coalesce(vendor.recognized_vendor_name, '') as vendor_name,
-                        coalesce(vendor.recognized_vendor_state, '') as vendor_state,
+                        {leaf_override_sql("recognized_vendor_id", "coalesce(vendor.recognized_vendor_id, '')")} as vendor_id,
+                        {leaf_override_sql("recognized_vendor_name", "coalesce(nullif(vendor.recognized_vendor_name, ''),source.payee,'')")} as vendor_name,
+                        case when manual.leaf_overrides_json::jsonb ? 'recognized_vendor_name' then 'user'
+                             else coalesce(vendor.recognized_vendor_state, '') end as vendor_state,
                         coalesce(source.flow_type, '') as flow_type,
                         coalesce(source.request_no, '') as request_no,
                         coalesce(source.status, '') as flow_status,
@@ -4334,6 +4336,8 @@ def _flow_detail(row: Mapping[str, Any]) -> dict[str, Any]:
         if recognized_code and recognized_description
         else recognized_code or flow_code_display
     )
+    if row.get("recognized_cost_code_state") in {"user", "manual_override"} and not recognized_code:
+        recognized_code_display = ""
     detail_parts = (
         _text(row.get("desc_reason")),
         _text(row.get("desc_details")),
@@ -4408,7 +4412,7 @@ def _flow_detail(row: Mapping[str, Any]) -> dict[str, Any]:
         "flow_detail": "\n".join(value for value in detail_parts if value),
         "payer": _text(row.get("payer")),
         "payee": _text(row.get("raw_payee")),
-        "recognized_vendor_name": _text(row.get("vendor_name") or row.get("raw_payee")),
+        "recognized_vendor_name": _text(row.get("vendor_name") if "vendor_name" in row else row.get("raw_payee")),
         "flow_type": _text(row.get("flow_type")),
         "request_no": _text(row.get("request_no")),
         "flow_status": _text(row.get("flow_status")),
@@ -4909,11 +4913,12 @@ def _flow_query_cell_sql(
         )
     if key == "recognized_cost_code":
         return (
-            "concat_ws(' ', nullif(coalesce(nullif(leaf.recognized_cost_code, ''), "
-            "leaf.cost_code, ''), ''), "
+            "case when leaf.recognized_cost_code_state in ('user','manual_override') "
+            "and coalesce(leaf.recognized_cost_code,'')='' then '' else "
+            f"concat_ws(' ', nullif({effective_recognized_code_sql()}, ''), "
             "nullif(coalesce(case when nullif(btrim(leaf.recognized_cost_code), '') "
             "is null then flow_code_dictionary.description else "
-            "recognized_code_dictionary.description end, ''), ''))"
+            "recognized_code_dictionary.description end, ''), '')) end"
         )
     if key == "sw_cost_code":
         return (
@@ -4953,7 +4958,7 @@ def _flow_query_cell_sql(
     if key == "payee":
         return "coalesce(nullif(source.payee, ''), vendor.recognized_vendor_name, '')"
     if key == "recognized_vendor_name":
-        return "coalesce(nullif(vendor.recognized_vendor_name, ''), source.payee, '')"
+        return leaf_override_sql("recognized_vendor_name", "coalesce(nullif(vendor.recognized_vendor_name, ''), source.payee, '')")
     if key == "flow_type":
         return "coalesce(source.flow_type, '')"
     if key == "request_no":
@@ -4977,7 +4982,7 @@ def _flow_query_cell_sql(
             "else coalesce(source.split_row_type,'') end"
         )
     if key == "remark":
-        return "coalesce(remark_override.value, source.remark, '')"
+        return leaf_override_sql("remark", "coalesce(remark_override.value, source.remark, '')")
     if key == "adjustment_log":
         return "coalesce(adjustment.adjustment_log, '')"
     if key == "download_info":
@@ -4986,7 +4991,7 @@ def _flow_query_cell_sql(
 
 
 def _flow_effective_in_dynamic_value_sql() -> str:
-    return f"case when {p1_effective_in_dynamic_sql()} then 'yes' else 'no' end"
+    return leaf_override_sql("include_in_dynamic", f"case when {p1_effective_in_dynamic_sql()} then 'yes' else 'no' end")
 
 
 def _flow_canonical_row_sql(

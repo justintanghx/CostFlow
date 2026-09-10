@@ -43,6 +43,20 @@ def test_real_project_facts_http_runtime_cache_and_qt_views(postgres_dsn, tmp_pa
             await _seed(repository)
             async with repository._pool.connection() as conn:
                 async with conn.cursor() as cur:
+                    # This fixture's project/code allocations are hand-entered,
+                    # not derivable from its sparse raw Ramp source. Persist that
+                    # input authority before exercising a real rebuild cycle.
+                    await cur.execute("""insert into split_rows(org_id,row_id,record_id,record_key,
+                        parent_row_id,level,sort_order,project_name,cost_code,split_amount,
+                        recognized_project_id,recognized_project_name,recognized_project_state,
+                        recognized_cost_code,recognized_cost_code_desc,recognized_cost_code_state,
+                        is_user_modified,updated_at,revision)
+                        select org_id,row_id,record_id,record_key,parent_row_id,level,sort_order,
+                        project_name,cost_code,split_amount,recognized_project_id,recognized_project_name,'user',
+                        recognized_cost_code,recognized_cost_code_desc,'user',1,0,1
+                        from business_flow_projection_leaf_rows where record_key like 'published-%%'""")
+                    await cur.execute("update business_flow_projection_leaf_rows set is_user_modified=true "
+                                      "where record_key like 'published-%%'")
                     await cur.execute("insert into cloud_project_profile(org_id,project_id,main_living_area,main_garage_area) "
                                       "values('local','project-1',80,20)")
                     await cur.execute("insert into cloud_project_budget_versions(org_id,project_id,version_id,budget_amount,"
@@ -145,5 +159,44 @@ def test_real_project_facts_http_runtime_cache_and_qt_views(postgres_dsn, tmp_pa
                 grid.close()
                 grid.deleteLater()
                 qapp.processEvents()
+            # Independent caches observe the same revised leaf content after
+            # explicit refresh; the sibling source remains unchanged.
+            second_cache = VerifiedSnapshotStore(tmp_path / "second-client.sqlite", protector=_Protector())
+            second_runtime = HttpCloudRuntime(adapter, cache=second_cache, authorized_project_ids=("project-1",))
+            before = second_runtime.load_authoritative_snapshot(scope)
+
+            async def edit_leaf_and_publish():
+                from business_api.models import UserContext
+                from tests.test_master_edit_history_postgres import _commit
+
+                repository = PostgresBusinessRepository(postgres_dsn)
+                try:
+                    async with repository._pool.connection() as connection:
+                        async with connection.cursor() as cur:
+                            await cur.execute("insert into business_revisions(entity_key,revision) values"
+                                              "('split_row:published-1-0',1) on conflict do nothing")
+                    await _commit(repository, UserContext(user_id="leaf-editor", role="super_admin"),
+                                  "split_row", "published-1-0", operation="update", revision=1,
+                                  payload={"project_id": "project-1", "field_key": "remark", "new_value": "Only this leaf"})
+                    jobs = await repository.run_queued_compute_jobs(max_jobs=50)
+                    assert jobs.items and all(item.status == "succeeded" for item in jobs.items), jobs
+                finally:
+                    await repository._pool.close()
+
+            _run_async(edit_leaf_and_publish())
+            revisions = []
+            for independent_runtime in (runtime, second_runtime):
+                independent_runtime.invalidate_snapshot(scope)
+                fresh = independent_runtime.load_authoritative_snapshot(scope)
+                assert fresh.manifest.revision != before.manifest.revision
+                revisions.append((fresh.manifest.revision, fresh.manifest.content_hash))
+                validated = validate_view_snapshot(fresh, expected_scope=scope)
+                refreshed_rows, _, _ = CloudAuthorityMixin._v2_cloud_grid_rows_with_metadata(
+                    SimpleNamespace(_v2_hidden_keys=set()), validated, ViewMode.COST_CODE)
+                selected = next(row for row in refreshed_rows if row.source_row_id == "published-1-0")
+                sibling = next(row for row in refreshed_rows if row.source_row_id == "published-1-1")
+                assert selected.raw_cells["remark"] == "Only this leaf"
+                assert sibling.raw_cells["remark"] != "Only this leaf"
+            assert revisions[0] == revisions[1]
     finally:
         provider.close()

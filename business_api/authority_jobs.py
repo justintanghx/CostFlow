@@ -15,6 +15,7 @@ from costflow.services.contract_matching import LeafKey, LedgerContract, match_c
 from .currency import BASE_CURRENCY
 from .flow_leaf_projection import source_record_scope
 from .job_control import checkpoint_job
+from .leaf_cell_overrides import effective_recognized_code_sql, leaf_override_sql
 
 ORG_ID = "local"
 SOURCE_FINGERPRINT_JOB_TYPE = "fingerprint_source_rows"
@@ -462,14 +463,16 @@ async def _rebuild_contract_attributions(
 ) -> None:
     """Persist the shared pure contract matcher result for authoritative reads."""
     await cur.execute(
-        """select leaf.row_id,leaf.recognized_project_id,
+        f"""select leaf.row_id,leaf.recognized_project_id,
           coalesce(leaf.recognized_project_name,'') as project_name,
-          coalesce(nullif(leaf.recognized_cost_code,''),leaf.cost_code,'') as cost_code,
+          {effective_recognized_code_sql()} as cost_code,
           leaf.split_amount,
-          coalesce(nullif(vendor.recognized_vendor_name,''),source.payee,'') as vendor_name,
+          {leaf_override_sql("recognized_vendor_name", "coalesce(nullif(vendor.recognized_vendor_name,''),source.payee,'')")} as vendor_name,
           concat_ws(' ',source.desc_details,source.desc_reason) as detail
         from business_flow_projection_leaf_rows leaf
         join source_transactions source using(source_key,record_key)
+        left join split_rows manual on manual.org_id=leaf.org_id and manual.row_id=leaf.row_id
+          and coalesce(manual.is_deleted,0)=0
         left join business_vendor_resolution_rows vendor
           on vendor.org_id=leaf.org_id and vendor.source_key=leaf.source_key
          and vendor.record_key=leaf.record_key

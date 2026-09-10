@@ -1307,6 +1307,9 @@ class PostgresBusinessRepository:
             restored_state = effect[restore["side"]]
             current_value = (restored_state.get(effect["target"]["value_field"])
                              if restored_state and not restored_state.get("is_deleted") else None)
+            if body.entity_type == "split_row" and restored_state and "leaf_overrides_json" in effect["target"]["fields"]:
+                current_value = json.loads(restored_state.get("leaf_overrides_json") or "{}").get(
+                    effect["target"]["value_field"])
         await cur.execute(
             """update business_revisions
             set revision_scope=%s,entity_type=%s,entity_id=%s,field_key=%s,

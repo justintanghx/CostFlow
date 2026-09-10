@@ -814,11 +814,13 @@ def test_record_level_dynamic_override_requires_every_split_project() -> None:
             "project_ids": ["p1", "p2"],
             "field_key": "include_in_dynamic",
             "new_value": "yes",
+            "operation_scope": "flow",
+            "affected_row_ids": ["leaf-1", "leaf-2"],
         },
     )
     cursor = _Cursor(
         fetchones=[{"exists": 1}, {"exists": 1}, None],
-        fetchalls=[[{"project_id": "p1"}, {"project_id": "p2"}]],
+        fetchalls=[[{"project_id": "p1", "row_id": "leaf-1"}, {"project_id": "p2", "row_id": "leaf-2"}]],
     )
 
     asyncio.run(apply_typed_mutation(cursor, body, USER))
@@ -1285,28 +1287,22 @@ def test_flow_snapshot_edits_recognition_fields_without_exposing_source_fields()
         "recognized_project_name"
     )
     assert mutations["recognized_cost_code"]["entity_type"] == "split_row"
-    assert mutations["recognized_vendor_name"]["entity_type"] == (
-        "vendor_resolution_override"
-    )
-    assert mutations["recognized_vendor_name"]["expected_revision"] == 3
+    assert mutations["recognized_vendor_name"]["entity_type"] == "split_row"
+    assert mutations["recognized_vendor_name"]["expected_revision"] == 5
     assert mutations["flow_amount"]["entity_type"] == "flow_amount_override"
     assert mutations["flow_amount"]["payload"]["field_key"] == "amount"
     assert mutations["flow_amount"]["expected_revision"] == 4
     assert mutations["flow_amount"]["payload"]["project_ids"] == ["p1", "p2"]
-    assert mutations["include_in_dynamic"]["payload"]["project_ids"] == ["p1", "p2"]
-    assert mutations["remark"]["entity_type"] == "cell_state"
-    assert mutations["remark"]["entity_id"] == "81:remark"
-    assert mutations["remark"]["expected_revision"] == 6
+    assert mutations["include_in_dynamic"]["payload"]["project_id"] == "p1"
+    assert mutations["remark"]["entity_type"] == "split_row"
+    assert mutations["remark"]["entity_id"] == "split-recognition"
+    assert mutations["remark"]["expected_revision"] == 5
     assert mutations["remark"]["payload"] == {
-        "record_id": 81,
-        "column": "remark",
+        "row_id": "split-recognition",
+        "field_key": "remark",
         "project_id": "p1",
-        "project_ids": ["p1", "p2"],
     }
-    assert mutations["recognized_vendor_name"]["payload"]["project_ids"] == [
-        "p1",
-        "p2",
-    ]
+    assert mutations["recognized_vendor_name"]["payload"]["row_id"] == "split-recognition"
     assert ImpactGraph().resolve("update", "split_row").compute_jobs == [
         "rebuild_split_rows",
         "rebuild_vendor_resolution",
@@ -1354,6 +1350,7 @@ def test_cost_code_header_override_descriptors_require_one_project_scope() -> No
 
     descriptors = single["field_mutations"]
     assert set(descriptors) == {
+        "subject_incurred_dynamic_cost",
         "subject_unincurred_dynamic_cost",
         "subject_unincurred_remark",
     }
@@ -1361,12 +1358,14 @@ def test_cost_code_header_override_descriptors_require_one_project_scope() -> No
         field: descriptor["expected_revision"]
         for field, descriptor in descriptors.items()
     } == {
+        "subject_incurred_dynamic_cost": 0,
         "subject_unincurred_dynamic_cost": 4,
         "subject_unincurred_remark": 5,
     }
     assert {
         field: descriptor["field_key"] for field, descriptor in descriptors.items()
     } == {
+        "subject_incurred_dynamic_cost": "subject_incurred_dynamic_cost",
         "subject_unincurred_dynamic_cost": "subject_unincurred_dynamic_cost",
         "subject_unincurred_remark": "subject_unincurred_remark",
     }
@@ -1405,6 +1404,7 @@ def test_cost_code_header_override_descriptors_require_one_project_scope() -> No
         {"project_ids": ["p1"], "rows": [level_two_header]},
     )["rows"][0]
     assert set(level_two["field_mutations"]) == {
+        "subject_incurred_dynamic_cost",
         "subject_unincurred_dynamic_cost",
         "subject_unincurred_remark",
     }
@@ -1425,6 +1425,7 @@ def test_cost_code_header_override_descriptors_require_one_project_scope() -> No
         {"project_ids": ["p1"], "rows": [level_three_header]},
     )["rows"][0]
     assert set(level_three["field_mutations"]) == {
+        "subject_incurred_dynamic_cost",
         "subject_unincurred_dynamic_cost",
         "subject_unincurred_remark",
     }

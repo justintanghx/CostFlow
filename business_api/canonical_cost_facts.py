@@ -9,6 +9,7 @@ project, Cost Code, amount, or dynamic-cost membership.
 from __future__ import annotations
 
 from .financial_authority import p1_effective_in_dynamic_sql
+from .leaf_cell_overrides import effective_recognized_code_sql, leaf_override_sql
 
 CANONICAL_FLOW_COST_FACT_INTERFACE = "canonical_flow_cost_facts.v1"
 
@@ -35,6 +36,9 @@ def canonical_flow_cost_facts_cte(*, name: str = "canonical_flow_cost_facts", pr
         source_alias="source",
         cell_alias="include_state",
     )
+    effective = leaf_override_sql("include_in_dynamic", f"case when {effective} then 'yes' else 'no' end")
+    remark = leaf_override_sql("remark", "coalesce(remark_state.value,source.remark,'')")
+    dynamic_override = leaf_override_sql("include_in_dynamic", "coalesce(include_state.value,'')")
     leaf_relation = "business_flow_projection_leaf_rows"
     scoped_input = ""
     if project_scoped:
@@ -53,9 +57,10 @@ def canonical_flow_cost_facts_cte(*, name: str = "canonical_flow_cost_facts", pr
              leaf.recognized_project_state,
              leaf.recognized_cost_code,leaf.recognized_cost_code_desc,
              leaf.recognized_cost_code_state,
+             manual.leaf_overrides_json::jsonb->>'recognized_vendor_id' as leaf_vendor_id,
+             manual.leaf_overrides_json::jsonb->>'recognized_vendor_name' as leaf_vendor_name,
              leaf.cost_code as split_cost_code,
-             coalesce(nullif(leaf.recognized_cost_code,''),
-                      nullif(leaf.cost_code,''),'(unrecognized)') as cost_code,
+             coalesce(nullif({effective_recognized_code_sql()},''),'(unrecognized)') as cost_code,
              coalesce(leaf.split_amount,0)::numeric as split_amount,
              leaf.split_basis as projection_split_basis,
              leaf.warning_flags,leaf.is_user_modified,leaf.output_revision,
@@ -73,9 +78,9 @@ def canonical_flow_cost_facts_cte(*, name: str = "canonical_flow_cost_facts", pr
              source.attachment_count,source.raw_json,source.url as attachment,
              source.split_row_type,source.split_basis,
              source.remark as source_remark,
-             coalesce(remark_state.value,source.remark,'') as remark,
-             coalesce(include_state.value,'') as include_in_dynamic_override,
-             case when {effective} then 'yes' else 'no' end as include_in_dynamic,
+             {remark} as remark,
+             {dynamic_override} as include_in_dynamic_override,
+             {effective} as include_in_dynamic,
              coalesce(include_state.revision,0) as include_in_dynamic_revision,
              coalesce(amount_state.revision,0) as flow_amount_override_revision,
              coalesce(remark_state.revision,0) as remark_state_revision
@@ -90,6 +95,8 @@ def canonical_flow_cost_facts_cte(*, name: str = "canonical_flow_cost_facts", pr
        and include_state.record_id=leaf.record_id
        and include_state.column='include_in_dynamic'
        and coalesce(include_state.is_deleted,0)=0
+      left join split_rows manual on manual.org_id=leaf.org_id and manual.row_id=leaf.row_id
+       and coalesce(manual.is_deleted,0)=0
       left join cell_state amount_state
         on amount_state.org_id=leaf.org_id
        and amount_state.record_id=leaf.record_id

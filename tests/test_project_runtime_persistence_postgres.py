@@ -24,7 +24,7 @@ def test_persisted_json_and_gzip_share_the_encoded_publication(postgres_dsn, mon
         if (
             isinstance(value, Jsonb)
             and isinstance(value.obj, dict)
-            and value.obj.get("schema_version") == "project_facts.v1"
+            and value.obj.get("schema_version") == "project_facts.v2"
             and "leaves" in value.obj
         ):
             assert value.dumps is not None, (

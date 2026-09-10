@@ -1,0 +1,70 @@
+"""Selected-leaf input overrides retain sibling values and precise undo."""
+
+import pytest
+
+from business_api.canonical_cost_facts import canonical_flow_cost_facts_cte
+from business_api.models import UserContext
+from business_api.postgres_repository import PostgresBusinessRepository
+from business_api.repository import MutationRejected
+from tests.test_business_api_postgres_roundtrip import _run_async
+from tests.test_business_api_postgres_roundtrip import postgres_dsn as _postgres_dsn
+from tests.test_edit_history_postgres import _move
+from tests.test_master_edit_history_postgres import _commit
+from tests.test_project_analysis_outputs_postgres import _seed
+
+postgres_dsn = _postgres_dsn
+
+
+def test_leaf_false_and_empty_override_do_not_change_siblings(postgres_dsn):
+    _run_async(_scenario(postgres_dsn))
+
+
+async def _scenario(dsn):
+    repository = PostgresBusinessRepository(dsn)
+    user = UserContext(user_id="leaf-editor", role="super_admin", project_ids=["project-1"])
+    try:
+        await _seed(repository)
+        async with repository._pool.connection() as connection:
+            async with connection.cursor() as cur:
+                await cur.execute("update source_transactions set remark='source note' where record_key='published-1'")
+                await cur.execute("insert into business_revisions(entity_key,revision) values('split_row:published-1-0',1)")
+                await cur.execute("insert into cell_state(org_id,record_id,\"column\",value,updated_at) values"
+                                  "('local',901,'remark','legacy note',0),('local',901,'include_in_dynamic','yes',0)")
+        with pytest.raises(MutationRejected) as rejected:
+            await _commit(repository, user, "cell_state", "901:remark", revision=1, payload={
+                "project_id": "project-1", "record_id": 901, "column": "remark", "new_value": "unsafe broad edit"})
+        assert rejected.value.code == "flow_scope_confirmation_required"
+        await _commit(repository, user, "split_row", "published-1-0", operation="update", revision=1,
+                      payload={"project_id": "project-1", "field_key": "include_in_dynamic", "new_value": False})
+        await _commit(repository, user, "split_row", "published-1-0", operation="update", revision=2,
+                      payload={"project_id": "project-1", "field_key": "remark", "new_value": ""})
+        async with repository._pool.connection() as connection:
+            async with connection.cursor() as cur:
+                await cur.execute("with " + canonical_flow_cost_facts_cte() +
+                                  " select row_id,include_in_dynamic,remark from canonical_flow_cost_facts"
+                                  " where record_key='published-1' order by row_id", ("local",))
+                rows = [dict(row) for row in await cur.fetchall()]
+                assert rows == [
+                    {"row_id": "published-1-0", "include_in_dynamic": "no", "remark": ""},
+                    {"row_id": "published-1-1", "include_in_dynamic": "yes", "remark": "legacy note"},
+                ]
+                await cur.execute("select remark,amount from source_transactions where record_key='published-1'")
+                assert (await cur.fetchone())["remark"] == "source note"
+        history = await repository.edit_history(user=user)
+        assert "Automatic" in history["undo"][-1]["description"]["en"]
+        undone = await _move(repository, user, direction="undo", target=history["undo"][-1]["action_id"],
+                             revision=history["revision"])
+        async with repository._pool.connection() as connection:
+            async with connection.cursor() as cur:
+                await cur.execute("select leaf_overrides_json from split_rows where row_id='published-1-0'")
+                assert (await cur.fetchone())["leaf_overrides_json"] == "{}"
+        await _move(repository, user, direction="redo", target=undone["history"]["redo"][-1]["action_id"],
+                    revision=undone["history"]["revision"])
+        async with repository._pool.connection() as connection:
+            async with connection.cursor() as cur:
+                await cur.execute("with " + canonical_flow_cost_facts_cte() +
+                                  " select include_in_dynamic,remark from canonical_flow_cost_facts"
+                                  " where row_id='published-1-0'", ("local",))
+                assert dict(await cur.fetchone()) == {"include_in_dynamic": "no", "remark": ""}
+    finally:
+        await repository._pool.close()
