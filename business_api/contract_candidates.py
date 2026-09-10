@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from decimal import Decimal
+
 from costflow.services.cloud_dropdown_candidates import (
     applicable_contract as applicable_contract,
 )
@@ -49,16 +51,24 @@ def contract_candidate_catalog(payload, *, project_ids=None):
                 contract.get("recognized_vendor_name") or contract.get("vendor_name") or ""
             ),
             "total_amount": contract.get("contract_amount"),
+            "allocation_total": contract.get("allocation_total", str(sum(
+                (Decimal(str(line.get("split_amount") or 0)) for line in lines_by_contract.get(cid, ())), Decimal(0)))),
+            "allocation_difference": contract.get("allocation_difference"),
             "contract_method": str(contract.get("contracting_method") or ""),
             "project_id": str(contract.get("project_id") or ""),
             "lines": [
                 {
+                    "id": str(line.get("id") or line.get("line_id") or ""),
                     "project_id": str(line.get("project_id") or contract.get("project_id") or ""),
                     "scope_cost_code": str(line.get("scope_cost_code") or ""),
+                    "split_amount": line.get("split_amount"),
                 }
                 for line in contract_lines
             ],
         }
+        if entry["allocation_difference"] is None:
+            entry["allocation_difference"] = str(Decimal(str(entry["total_amount"] or 0))
+                                                  - Decimal(str(entry["allocation_total"])))
         entries.append(entry)
     labels = {}
     for entry in entries:

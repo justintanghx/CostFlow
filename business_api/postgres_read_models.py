@@ -3062,6 +3062,17 @@ class PostgresReadModelProvider:
                 for line in contract_lines
             ]
             reconciled_lines = reconcile_effective_contract_line_amounts(enriched_lines)
+            # Bind the full allocation amount before hiding foreign project
+            # lines. The difference is for the contract, not this scoped slice.
+            allocated_by_contract = {}
+            for line in reconciled_lines:
+                cid = _text(line.get("contract_id"))
+                allocated_by_contract[cid] = allocated_by_contract.get(cid, Decimal(0)) + Decimal(
+                    str(line.get("split_amount") or 0))
+            for contract in payload["contracts"]:
+                allocated = allocated_by_contract.get(_text(contract.get("id")), Decimal(0))
+                contract["allocation_total"] = str(allocated)
+                contract["allocation_difference"] = str(Decimal(str(contract.get("contract_amount") or 0)) - allocated)
             if project_scope:
                 contract_projects = {
                     _text(contract.get("id")): _text(contract.get("project_id"))

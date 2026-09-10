@@ -9,6 +9,8 @@ from __future__ import annotations
 
 # 视角名(常用视角栏 + 视角切换)。key 用既有 action_id 同名后缀, 便于查找。
 VIEW_NAMES: dict[str, dict[str, str]] = {
+    "contract.allocation.choice": {"zh": "科目 {code}｜本行分配 {amount}｜合同总额减全部分配 {difference}", "en": "Code {code} | Line allocation {amount} | Contract total less all allocations {difference}"},
+    "contract.allocation.unclassified": {"zh": "未分类", "en": "Unclassified"},
     "budget.diagnostics.title": {"zh": "查看预算贡献与差异", "en": "Inspect budget contributions and differences"},
     "budget.diagnostics.summary": {"zh": "原总额 {declared:,.2f}；计算额 {calculated:,.2f}；差额 {difference:+,.2f}。展开查看明细，双击来源跳转。", "en": "Declared {declared:,.2f}; calculated {calculated:,.2f}; difference {difference:+,.2f}. Expand details; double-click a source to locate it."},
     "budget.diagnostics.source": {"zh": "版本、工作表与源行", "en": "Version, sheet and source row"},

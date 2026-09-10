@@ -32,6 +32,16 @@ def contract_scope_text(entries, *, language: str | None = None) -> str:
     return "\n".join(lines)
 
 
+def contract_allocation_text(entry, line, *, language: str | None = None) -> str:
+    language = language or current_language()
+    t = partial(t_for_language, lang=language)
+    amount = Decimal(str(line.get("split_amount") or 0))
+    difference = Decimal(str(entry.get("allocation_difference") or 0))
+    code = str(line.get("scope_cost_code") or "")
+    return contract_scope_text([entry], language=language) + "\n" + t("contract.allocation.choice").format(
+        code=code or t("contract.allocation.unclassified"), amount=f"{amount:,.2f}", difference=f"{difference:,.2f}")
+
+
 def attributed_contract_text(values: Mapping, *, language: str | None = None) -> str:
     language = language or current_language()
     t = partial(t_for_language, lang=language)

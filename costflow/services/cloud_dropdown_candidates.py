@@ -330,7 +330,7 @@ def applicable_contract(entry, project_id, cost_code):
     )
 
 
-def bind_contract_candidates(rows, sources):
+def bind_contract_candidates(rows, sources, *, allocation_lines=False):
     """Store one typed list per project/code scope, reused by every split row."""
     catalog = sources.get("contract_ledger") or unavailable_source_payload("contract_ledger")
     entries = {entry["id"]: entry for entry in catalog.get("entries") or ()}
@@ -353,7 +353,8 @@ def bind_contract_candidates(rows, sources):
             or values.get("scope_cost_code")
             or values.get("cost_code")
         )
-        key = "contract_ledger:" + sha256(json.dumps([project_id, code]).encode()).hexdigest()[:20]
+        scope_identity = [project_id, "allocation_lines"] if allocation_lines else [project_id, code]
+        key = "contract_ledger:" + sha256(json.dumps(scope_identity).encode()).hexdigest()[:20]
         if CONTRACT_SOURCE in sources and key not in sources:
             if catalog.get("state") not in {"ready", "ready_empty"}:
                 sources[key] = unavailable_source_payload("contract_ledger")
@@ -363,13 +364,28 @@ def bind_contract_candidates(rows, sources):
                     for entry in entries_by_project.get(project_id, ())
                     if applicable_contract(entry, project_id, code)
                 ]
+                options = [{"label": entry["label"], "value": entry["id"]} for entry in choices]
+                if allocation_lines:
+                    from .contract_display import contract_allocation_text
+
+                    options = [{"label": contract_allocation_text(entry, line), "value": line["id"]}
+                               for entry in entries_by_project.get(project_id, ())
+                               for line in entry.get("lines") or ()
+                               if line.get("id") and line.get("project_id") == project_id
+                               and (str(line.get("scope_cost_code") or "").strip()
+                                    or line.get("split_amount") not in (None, ""))]
+                    # Equal labels still represent distinct allocation identities.
+                    counts = {}
+                    for option in options:
+                        counts[option["label"]] = counts.get(option["label"], 0) + 1
+                    for index, option in enumerate(options, 1):
+                        if counts[option["label"]] > 1:
+                            option["label"] += f" [{index}]"
                 sources[key] = {
-                    "state": "ready" if choices else "ready_empty",
+                    "state": "ready" if options else "ready_empty",
                     "revision": catalog.get("revision", ""),
                     "message_key": "",
-                    "options": [
-                        {"label": entry["label"], "value": entry["id"]} for entry in choices
-                    ],
+                    "options": options,
                 }
         values["_contract_options_source"] = key
         # Rehydrate legacy snapshot IDs from the same current contract authority.

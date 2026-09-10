@@ -65,6 +65,33 @@ def test_contract_ledger_is_cloud_dropdown_authority():
     assert "Plumbing" in source["options"][0]["label"]
 
 
+def test_allocation_candidates_use_project_wide_line_identity_and_full_difference():
+    from business_api.contract_candidates import contract_candidate_catalog
+    from costflow.services.cloud_dropdown_candidates import bind_contract_candidates
+
+    catalog = contract_candidate_catalog({
+        "source_complete": True, "projection_revision": "7",
+        "contracts": [{"id": "contract", "project_id": "p1", "contract_amount": 10000, "contract_name": "Work"}],
+        "lines": [
+            {"id": "a", "contract_id": "contract", "project_id": "p1", "scope_cost_code": "02", "split_amount": 3000},
+            {"id": "b", "contract_id": "contract", "project_id": "p2", "scope_cost_code": "03", "split_amount": 5000},
+            {"id": "c", "contract_id": "contract", "project_id": "p1", "scope_cost_code": "", "split_amount": 0},
+            {"id": "placeholder", "contract_id": "contract", "project_id": "p1", "scope_cost_code": "", "split_amount": None},
+        ]}, project_ids={"p1"})
+    assert catalog["entries"][0]["allocation_total"] == "8000"
+    assert catalog["entries"][0]["allocation_difference"] == "2000"
+    sources = {"contract_ledger": catalog}
+    rows = bind_contract_candidates([{"values": {"project_id": "p1", "recognized_cost_code": "99"}},
+                                     {"values": {"project_id": "p1", "recognized_cost_code": "01"}}],
+                                    sources, allocation_lines=True)
+    key = rows[0]["values"]["_contract_options_source"]
+    assert rows[1]["values"]["_contract_options_source"] == key
+    options = sources[key]["options"]
+    assert [option["value"] for option in options] == ["a", "c"]
+    assert all("10,000.00" in option["label"] and "2,000.00" in option["label"] for option in options)
+    assert "3,000.00" in options[0]["label"]
+
+
 @pytest.mark.parametrize(
     "selected_code,expected", [("01-00-0010", ["contract-child"]), ("01-00-0020", [])]
 )
@@ -287,7 +314,8 @@ def test_contract_catalog_is_restricted_to_scope_but_keeps_authorized_split_line
 
     source = asyncio.run(_runtime_dropdown_candidate_source(Provider(), "contract_ledger", project_ids=("project-a",)))
     assert [entry["id"] for entry in source["entries"]] == ["contract-a"]
-    assert source["entries"][0]["lines"] == [{"project_id": "project-a", "scope_cost_code": "22-11-0000"}]
+    assert source["entries"][0]["lines"] == [{"id": "line-a", "project_id": "project-a",
+                                             "scope_cost_code": "22-11-0000", "split_amount": 1000}]
     assert "private-project" not in str(source) and "contract-b" not in str(source) and "contract-c" not in str(source)
     empty = asyncio.run(_runtime_dropdown_candidate_source(Provider(), "contract_ledger", project_ids=()))
     assert empty["state"] == "ready_empty" and not empty["entries"]
