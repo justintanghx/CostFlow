@@ -11,6 +11,7 @@ import os
 import re
 import shutil
 import tempfile
+import threading
 import time
 from datetime import datetime
 
@@ -50,6 +51,10 @@ from costflow.text_utils import clean_text
 
 class LarkLoginRequiredError(RuntimeError):
     pass
+
+
+class SourceRefreshCancelled(RuntimeError):
+    """The desktop closed before its local browser collection completed."""
 
 
 class LarkPageUnreachableError(RuntimeError):
@@ -179,6 +184,7 @@ class LarkDataRefreshWorker(QThread):
 
     def __init__(self, script_dir):
         super().__init__()
+        self._cancel_event = threading.Event()
         self.script_dir = (
             script_dir
             if script_dir and os.path.isdir(script_dir) and not is_drive_root(script_dir)
@@ -192,12 +198,40 @@ class LarkDataRefreshWorker(QThread):
         self.defer_excel_calculation = False
 
     def emit_progress(self, message):
+        self._check_cancelled()
         print(message)
         self.progress.emit(message)
 
     def emit_stage_progress(self, stage_id, percent):
         """Emit a stable stage identity; presentation belongs to the desktop UI."""
+        self._check_cancelled()
         self.progress.emit(f"__STAGE_ID__|{stage_id}|{percent}")
+
+    def stop(self):
+        self._cancel_event.set()
+        self.requestInterruption()
+
+    def _check_cancelled(self):
+        if self._cancel_event.is_set() or self.isInterruptionRequested():
+            raise SourceRefreshCancelled("source refresh cancelled")
+
+    def _wait(self, seconds):
+        self._check_cancelled()
+        self._cancel_event.wait(seconds)
+        self._check_cancelled()
+
+    def _acquire_refresh_lock(self, lock, timeout=600):
+        deadline = time.monotonic() + timeout
+        while True:
+            self._check_cancelled()
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return False
+            if lock.acquire(timeout=min(0.1, remaining)):
+                if self._cancel_event.is_set() or self.isInterruptionRequested():
+                    lock.release()
+                    self._check_cancelled()
+                return True
 
     def notify_lark_login_required(self, message):
         self.emit_progress(message)
@@ -244,7 +278,11 @@ class LarkDataRefreshWorker(QThread):
             self.remove_downloaded_file()
             self.emit_stage_progress("presenting_data", 92)
             self.succeeded.emit(target_path, construction_path)
+        except SourceRefreshCancelled:
+            return
         except Exception as e:
+            if self._cancel_event.is_set() or self.isInterruptionRequested():
+                return
             message = str(e)
             print(f"飞书数据源更新失败: {message}")
             self.failed.emit(message)
@@ -331,7 +369,11 @@ class SingleLarkSourceRefreshWorker(LarkDataRefreshWorker):
                 )
             self.emit_stage_progress("awaiting_display_refresh", 95)
             self.succeeded.emit(self.source_key, target_path, downloaded_path)
+        except SourceRefreshCancelled:
+            return
         except Exception as e:
+            if self._cancel_event.is_set() or self.isInterruptionRequested():
+                return
             message = str(e)
             print(f"{self.page_label} 更新失败: {message}")
             self.failed.emit(self.source_key, message)
@@ -341,7 +383,7 @@ class SingleLarkSourceRefreshWorker(LarkDataRefreshWorker):
         lock_acquired = False
         try:
             self.emit_progress("正在等待飞书浏览器 Profile 空闲...")
-            lock_acquired = LARK_BROWSER_PROFILE_LOCK.acquire(timeout=600)
+            lock_acquired = self._acquire_refresh_lock(LARK_BROWSER_PROFILE_LOCK)
             if not lock_acquired:
                 raise RuntimeError("等待飞书浏览器 Profile 空闲超时，请稍后重试。")
             context = launch_persistent(
@@ -521,6 +563,7 @@ class PaymentLarkRefreshWorker(SingleLarkSourceRefreshWorker):
             "text=/Export/i",
         ]
         while time.time() < deadline:
+            self._check_cancelled()
             try:
                 page.wait_for_load_state("domcontentloaded", timeout=3000)
             except Exception:
@@ -534,7 +577,7 @@ class PaymentLarkRefreshWorker(SingleLarkSourceRefreshWorker):
             if self.is_login_page(page):
                 if not interactive_login:
                     raise LarkLoginRequiredError("飞书需要重新登录。")
-                time.sleep(1)
+                self._wait(1)
                 continue
             for selector in ready_selectors:
                 try:
@@ -551,13 +594,14 @@ class PaymentLarkRefreshWorker(SingleLarkSourceRefreshWorker):
                     body_txt = ""
                 if len(body_txt.strip()) >= 15:
                     return True
-            time.sleep(1)
+            self._wait(1)
         return False
 
     def wait_for_first_visible(self, page, selectors, timeout=10000):
         deadline = time.time() + timeout / 1000
         last_error = None
         while time.time() < deadline:
+            self._check_cancelled()
             for selector in selectors:
                 try:
                     locator = page.locator(selector).first
@@ -565,13 +609,14 @@ class PaymentLarkRefreshWorker(SingleLarkSourceRefreshWorker):
                     return locator
                 except Exception as e:
                     last_error = e
-            time.sleep(0.2)
+            self._wait(0.2)
         raise RuntimeError(f"等待页面元素超时: {selectors[0]} ({last_error})")
 
     def click_first_visible(self, page, selectors, timeout=10000, description="页面元素"):
         deadline = time.time() + timeout / 1000
         last_error = None
         while time.time() < deadline:
+            self._check_cancelled()
             for selector in selectors:
                 try:
                     locator = page.locator(selector).first
@@ -582,7 +627,7 @@ class PaymentLarkRefreshWorker(SingleLarkSourceRefreshWorker):
                     return locator
                 except Exception as e:
                     last_error = e
-            time.sleep(0.2)
+            self._wait(0.2)
         raise RuntimeError(f"点击{description}失败: {last_error}")
 
     def export_lark_excel(

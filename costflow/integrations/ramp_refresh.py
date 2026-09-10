@@ -40,6 +40,7 @@ from costflow.constants import (
 from costflow.integrations.lark_refresh import (
     LarkDataRefreshWorker,
     LarkLoginRequiredError,
+    SourceRefreshCancelled,
 )
 from costflow.integrations.source_ingestion import ingest_source_artifact_for_root
 from costflow.locks import EXCEL_WRITE_LOCK, LARK_BROWSER_PROFILE_LOCK
@@ -123,7 +124,7 @@ class RampDataRefreshWorker(LarkDataRefreshWorker):
         except Exception as e:
             raise RuntimeError(
                 f"启动系统 Chrome 失败。请确认已安装 Google Chrome，或关闭残留的 Ramp 专用 Chrome 窗口后重试: {e}"
-            )
+            ) from e
 
     def get_ramp_browser_page(self, playwright, viewport=None):
         if self.ramp_context:
@@ -157,6 +158,7 @@ class RampDataRefreshWorker(LarkDataRefreshWorker):
                 self.emit_stage_progress("triggering_ramp_export", 5)
                 trigger_time = self.trigger_ramp_export(p)
                 while True:
+                    self._check_cancelled()
                     self.emit_stage_progress("waiting_for_mail_link", 35)
                     download_link = self.poll_ramp_download_link(p, trigger_time)
                     self.emit_stage_progress("downloading_ramp_file", 58)
@@ -195,7 +197,11 @@ class RampDataRefreshWorker(LarkDataRefreshWorker):
                 self.cleanup_success_files()
             self.emit_stage_progress("complete", 100)
             self.succeeded.emit(target_path, artifact_path)
+        except SourceRefreshCancelled:
+            return
         except Exception as e:
+            if self._cancel_event.is_set() or self.isInterruptionRequested():
+                return
             message = str(e)
             print(f"Ramp 数据源更新失败: {message}")
             self.failed.emit(message)
@@ -241,12 +247,13 @@ class RampDataRefreshWorker(LarkDataRefreshWorker):
         last_reload = wait_started
         last_restart = wait_started
         while deadline is None or time.time() < deadline:
+            self._check_cancelled()
             if self.is_blank_page(page):
                 last_restart = time.time()
                 last_reload = last_restart
                 wait_started = last_restart
                 self.restart_ramp_page(page, "检测到 Ramp 浏览器为空白页，正在立即重新打开页面...")
-                time.sleep(2)
+                self._wait(2)
                 continue
             if self.wait_for_ramp_transactions_ready(page, timeout=3):
                 return True
@@ -261,7 +268,7 @@ class RampDataRefreshWorker(LarkDataRefreshWorker):
                     self.require_action_signal.emit(
                         "检测到 Ramp 登录页。请在弹出的浏览器中手动完成登录、SSO 或 MFA，程序会自动继续。"
                     )
-                time.sleep(2)
+                self._wait(2)
                 continue
             elif "app.ramp.com" in url and not action_prompted:
                 self.emit_progress("Ramp 页面仍在加载，等待登录表单或交易列表出现...")
@@ -274,7 +281,7 @@ class RampDataRefreshWorker(LarkDataRefreshWorker):
                 self.require_action_signal.emit(
                     "Ramp 需要 MFA、验证码、SSO 或设备验证。请在弹出的浏览器中手动完成验证，程序会自动继续。"
                 )
-                time.sleep(2)
+                self._wait(2)
                 continue
 
             if (
@@ -293,7 +300,7 @@ class RampDataRefreshWorker(LarkDataRefreshWorker):
                     page, "Ramp 页面超过 1 分钟没有进入可操作状态，正在刷新页面..."
                 )
 
-            time.sleep(2)
+            self._wait(2)
         return False
 
     def is_blank_page(self, page):
@@ -1337,6 +1344,7 @@ class RampDataRefreshWorker(LarkDataRefreshWorker):
         last_error = None
         last_export_fallback_at = 0.0
         while deadline is None or time.time() < deadline:
+            self._check_cancelled()
             try:
                 link = self.copy_latest_ramp_download_link(playwright, trigger_time)
                 if link:
@@ -1359,7 +1367,7 @@ class RampDataRefreshWorker(LarkDataRefreshWorker):
             except Exception as e:
                 last_error = e
                 self.emit_progress(f"读取 Ramp 链接表失败，稍后重试: {e}")
-            time.sleep(RAMP_LINK_POLL_SECONDS)
+            self._wait(RAMP_LINK_POLL_SECONDS)
         raise RuntimeError(
             f"在 {RAMP_LINK_POLL_TIMEOUT_SECONDS} 秒内未获取到 Ramp 下载链接。最后错误: {last_error}"
         )
@@ -1381,7 +1389,7 @@ class RampDataRefreshWorker(LarkDataRefreshWorker):
         os.makedirs(self.lark_link_profile_dir, exist_ok=True)
         try:
             self.emit_progress("正在等待飞书链接表浏览器 Profile 空闲...")
-            self.lark_link_profile_lock_acquired = LARK_BROWSER_PROFILE_LOCK.acquire(timeout=600)
+            self.lark_link_profile_lock_acquired = self._acquire_refresh_lock(LARK_BROWSER_PROFILE_LOCK)
             if not self.lark_link_profile_lock_acquired:
                 raise RuntimeError("等待飞书浏览器 Profile 空闲超时，请稍后重试。")
             self.lark_link_context = launch_persistent(
@@ -1401,7 +1409,7 @@ class RampDataRefreshWorker(LarkDataRefreshWorker):
                 self.lark_link_profile_lock_acquired = False
             raise RuntimeError(
                 f"无法打开飞书 Ramp 链接表浏览器。请确认 Lark 自动更新窗口已关闭后重试。 原因: {e}"
-            )
+            ) from e
         try:
             self.lark_link_context.grant_permissions(
                 ["clipboard-read", "clipboard-write"],
@@ -1580,7 +1588,7 @@ class RampDataRefreshWorker(LarkDataRefreshWorker):
             )
         except Exception:
             self.capture_debug(page, "ramp_link_download_modal_missing")
-            raise RuntimeError("未检测到飞书 Ramp 链接表下载设置弹窗。")
+            raise RuntimeError("未检测到飞书 Ramp 链接表下载设置弹窗。") from None
 
         for selector in [
             "label:has-text('Excel')",
@@ -1658,7 +1666,7 @@ class RampDataRefreshWorker(LarkDataRefreshWorker):
             download = download_info.value
         except Exception:
             self.capture_debug(page, "ramp_link_download_missing")
-            raise RuntimeError("飞书 Ramp 链接表导出未捕获到下载事件。")
+            raise RuntimeError("飞书 Ramp 链接表导出未捕获到下载事件。") from None
 
         suggested_name = self.safe_filename(download.suggested_filename or f"{prefix}.xlsx")
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
@@ -1820,6 +1828,7 @@ class RampDataRefreshWorker(LarkDataRefreshWorker):
             "text=/下载/",
         ]
         while deadline is None or time.time() < deadline:
+            self._check_cancelled()
             url = page.url.lower()
             if any(marker in url for marker in ["/sign-in", "/login", "auth", "sso"]):
                 if not action_prompted:
@@ -1827,7 +1836,7 @@ class RampDataRefreshWorker(LarkDataRefreshWorker):
                     self.require_action_signal.emit(
                         "Ramp 下载链接要求登录。请在弹出的浏览器中手动完成登录、SSO 或 MFA，程序会自动继续等待下载。"
                     )
-                time.sleep(2)
+                self._wait(2)
                 continue
 
             if self.detect_ramp_manual_challenge(page) and not action_prompted:
@@ -1848,7 +1857,7 @@ class RampDataRefreshWorker(LarkDataRefreshWorker):
             self.emit_progress(
                 "Ramp 下载页面尚未触发下载，继续等待当前页面，不再重复打开下载链接。"
             )
-            time.sleep(2)
+            self._wait(2)
 
         self.capture_debug(page, "ramp_zip_download_missing")
         raise RuntimeError(f"打开 Ramp 下载链接后未捕获到 ZIP 下载。最后错误: {last_error}")
@@ -1984,7 +1993,7 @@ class RampDataRefreshWorker(LarkDataRefreshWorker):
             shutil.copy2(local_target_path, target_path)
             self.emit_progress("Ramp 数据已写入 Lark&Ramp.xlsm。")
         except Exception as e:
-            raise RuntimeError(f"写入 Ramp 数据失败，已保留备份 {backup_path}。错误: {e}")
+            raise RuntimeError(f"写入 Ramp 数据失败，已保留备份 {backup_path}。错误: {e}") from e
         finally:
             if target_wb:
                 try:

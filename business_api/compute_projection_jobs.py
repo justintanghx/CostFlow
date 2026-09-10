@@ -1407,9 +1407,9 @@ async def complete_compute_job(
         if int(manifest.get("leaf_rows") or 0) != result.leaf_rows:
             raise RuntimeError("compute job cannot succeed with a partial leaf output manifest")
         output_detail_sql = (
-            "jsonb_build_object('detail_rows',%s,'rollup_rows',%s,'leaf_rows',%s)"
+            "jsonb_build_object('detail_rows',%s,'rollup_rows',%s,'leaf_rows',%s,'empty_source_records',%s::jsonb)"
         )
-        output_params = (result.detail_rows, result.rollup_rows, result.leaf_rows)
+        output_params = (result.detail_rows, result.rollup_rows, result.leaf_rows, json.dumps(result.empty_source_records))
 
     await cur.execute(
         f"""

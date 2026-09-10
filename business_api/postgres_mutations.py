@@ -2272,6 +2272,9 @@ async def _materialize_automatic_projection_tree(
             "projection_materialization_conflict",
             "persisted split row conflicts with the current flow projection",
         )
+    from .split_edit_inputs import retire_superseded_automatic_inputs
+
+    await retire_superseded_automatic_inputs(cur, org_id=ORG_ID, record_id=record_id, record_key=record_key)
     return materialized
 
 

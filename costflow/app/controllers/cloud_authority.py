@@ -5597,7 +5597,7 @@ class CloudAuthorityMixin:
 
         def resume() -> None:
             if (
-                self.__dict__.get("_v2_close_confirmation_granted")
+                self.__dict__.get("_v2_close_requested")
                 or self._v2_cloud_runtime_instance() is not runtime
                 or self.__dict__.get("_v2_cloud_authority_state") is not state
                 or state is None or not state.is_current(scope, generation)

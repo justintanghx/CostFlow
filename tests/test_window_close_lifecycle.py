@@ -1,5 +1,6 @@
 """Real Qt close entry keeps workers alive and only closes the chosen workspace."""
 
+import sys
 import threading
 from types import SimpleNamespace
 
@@ -121,7 +122,13 @@ def test_detached_close_hides_only_child_while_its_request_finishes(loaded_windo
         assert _wait_until(qapp, lambda: not owner._v2_independent_views)
 
 
-def test_loading_process_exits_and_releases_its_real_single_instance_lock(tmp_path):
+@pytest.mark.parametrize("loading_mode", [
+    "owner",
+    "independent",
+    pytest.param("ramp_login", marks=pytest.mark.skipif(
+        sys.platform != "win32", reason="Windows browser and native mutex lifecycle terminal")),
+])
+def test_loading_process_exits_and_releases_its_real_single_instance_lock(tmp_path, loading_mode):
     import os
     import subprocess
     import sys
@@ -172,9 +179,38 @@ def test_loading_process_exits_and_releases_its_real_single_instance_lock(tmp_pa
         window = MainWindow()
         window._v2_close_confirmation_granted = True
         window._v2_cloud_runtime = runtime
+        loading_window = window
+        if sys.argv[3] == 'independent':
+            from costflow.app.controllers.independent_views import BorrowedRuntime
+            from costflow.views.independent_view_window import IndependentViewWindow
+            loading_window = IndependentViewWindow(window)
+            loading_window._v2_cloud_runtime = BorrowedRuntime(runtime)
+            window._v2_independent_views = [loading_window]
+            loading_window.show()
         state = SimpleNamespace(load=lambda *_args, **_kwargs: adapter._request('GET', '/blocked'), cancel=lambda: None)
-        worker = CloudSnapshotWorker(state=state, runtime=runtime, scope=SimpleNamespace(view_key='flow'), generation=1, parent=window)
-        window._v2_cloud_workers = [worker]
+        worker = CloudSnapshotWorker(state=state, runtime=runtime, scope=SimpleNamespace(view_key='flow'), generation=1, parent=loading_window)
+        loading_window._v2_cloud_workers = [worker]
+        if sys.argv[3] == 'ramp_login':
+            from costflow.integrations.ramp_refresh import RampDataRefreshWorker
+            from costflow.services.browser_runtime import launch_persistent
+            worker = RampDataRefreshWorker(sys.argv[2], defer_import=True)
+            window._v2_cloud_workers = []
+            window.source_refresh_workers = {'ramp': worker}
+            def launch(playwright, **kwargs):
+                context = launch_persistent(playwright, user_data_dir=worker.profile_dir, headless=True)
+                context.route('**/*', lambda route: route.fulfill(
+                    status=200, content_type='text/html', body='<html><body>Local login fixture</body></html>'))
+                return context
+            worker.launch_ramp_browser_context = launch
+            def open_login(context, page):
+                page.goto('https://costflow.test/login')
+                return page
+            worker.open_ramp_transactions_page = open_login
+            def waiting_for_login(page, timeout):
+                assert page.locator('body').inner_text() == 'Local login fixture'
+                accepted.set()
+                return False
+            worker.wait_for_ramp_transactions_ready = waiting_for_login
         window.show()
         worker.start()
         poll = QTimer()
@@ -186,7 +222,8 @@ def test_loading_process_exits_and_releases_its_real_single_instance_lock(tmp_pa
         poll.start(25)
         QTimer.singleShot(12000, lambda: os._exit(7))
         result = app.exec()
-        assert accepted.is_set() and not worker.isRunning()
+        from PyQt6 import sip
+        assert accepted.is_set() and (sip.isdeleted(worker) or not worker.isRunning())
         release.set()
         server.shutdown()
         server.server_close()
@@ -196,11 +233,14 @@ def test_loading_process_exits_and_releases_its_real_single_instance_lock(tmp_pa
     ''')
     env = dict(os.environ, QT_QPA_PLATFORM="offscreen", PYTHONPATH=str(Path(__file__).resolve().parents[1]))
     env.pop("COSTFLOW_ALLOW_MULTI_INSTANCE", None)
-    result = subprocess.run([sys.executable, "-c", script, app_id, str(tmp_path)], env=env,
-                            capture_output=True, text=True, timeout=20, check=False)
-    assert result.returncode == 0, result.stderr
-    assert "LOADING_PROCESS_CLOSED" in result.stdout
-    assert "QThread: Destroyed" not in result.stderr
+    log_path = tmp_path / "closing-process.log"
+    with log_path.open("w", encoding="utf-8") as log:
+        result = subprocess.run([sys.executable, "-c", script, app_id, str(tmp_path), loading_mode], env=env,
+                                stdout=log, stderr=log, text=True, timeout=20, check=False)
+    output = log_path.read_text(encoding="utf-8", errors="replace")
+    assert result.returncode == 0, output
+    assert "LOADING_PROCESS_CLOSED" in output
+    assert "QThread: Destroyed" not in output
     reopened = SingleInstanceGuard(app_id)
     try:
         assert reopened.try_acquire(), "The closed process must not block relaunch"
@@ -274,3 +314,109 @@ def test_detached_close_preserves_shared_real_http_session_and_owner_listener(lo
         assert _wait_until(qapp, lambda: not any(worker.isRunning() for worker in owner._v2_close_pending_workers))
         server.shutdown()
         server.server_close()
+
+
+def test_close_cancels_ramp_refresh_waiting_for_third_party_login(main_window, qapp, tmp_path, monkeypatch):
+    from contextlib import nullcontext
+
+    from costflow.integrations import ramp_refresh
+
+    entered, release = threading.Event(), threading.Event()
+    worker = ramp_refresh.RampDataRefreshWorker(str(tmp_path), defer_import=True)
+    page = SimpleNamespace(url="https://app.ramp.com/sign-in")
+    monkeypatch.setattr(ramp_refresh, "sync_playwright", lambda: nullcontext(None))
+    monkeypatch.setattr(worker, "get_ramp_browser_page", lambda _p: (None, page))
+    monkeypatch.setattr(worker, "open_ramp_transactions_page", lambda _context, page: page)
+    monkeypatch.setattr(worker, "is_blank_page", lambda _page: False)
+
+    def waiting_for_login(_page, timeout):
+        entered.set()
+        return release.is_set()
+
+    def forbid_export(_page):
+        raise RuntimeError("test cleanup only: no export or import is permitted")
+
+    monkeypatch.setattr(worker, "wait_for_ramp_transactions_ready", waiting_for_login)
+    monkeypatch.setattr(worker, "click_ramp_export", forbid_export)
+    main_window.source_refresh_workers = {"ramp": worker}
+    worker.start()
+    try:
+        assert entered.wait(2)
+        event = QCloseEvent()
+        main_window.closeEvent(event)
+        assert worker.wait(1000), "Closing CostFlow must end its indefinite third-party-login wait"
+    finally:
+        release.set()
+        assert worker.wait(4000)
+        qapp.processEvents()
+
+
+def test_close_cancels_lark_profile_wait_and_does_not_start_queued_source(main_window, qapp, tmp_path, monkeypatch):
+    from contextlib import nullcontext
+
+    from costflow.constants import SOURCE_PAYMENT_LARK, SOURCE_SPEED_LARK
+    from costflow.integrations import lark_refresh
+
+    entered = threading.Event()
+    held_lock = threading.Lock()
+    held_lock.acquire()
+
+    class BusyProfile:
+        def acquire(self, *, timeout):
+            entered.set()
+            return held_lock.acquire(timeout=timeout)
+
+        def release(self):
+            held_lock.release()
+
+    worker = lark_refresh.SpeedLarkRefreshWorker(str(tmp_path), defer_import=True)
+    monkeypatch.setattr(lark_refresh, "sync_playwright", lambda: nullcontext(None))
+    monkeypatch.setattr(lark_refresh, "LARK_BROWSER_PROFILE_LOCK", BusyProfile())
+    started_sources, terminal_results = [], []
+    monkeypatch.setattr(main_window, "_create_source_refresh_worker", lambda source: started_sources.append(source))
+    monkeypatch.setattr(main_window, "_v2_record_source_refresh_failure", lambda *_args: None)
+    main_window.source_refresh_workers = {SOURCE_SPEED_LARK: worker}
+    main_window.pending_lark_sources = [SOURCE_PAYMENT_LARK]
+    main_window.refresh_pending = {SOURCE_SPEED_LARK, SOURCE_PAYMENT_LARK}
+    worker.finished.connect(main_window._start_next_lark_source_refresh)
+    worker.succeeded.connect(lambda *_args: terminal_results.append("success"))
+    worker.failed.connect(lambda *_args: terminal_results.append("failure"))
+    worker.start()
+    try:
+        assert entered.wait(2)
+        event = QCloseEvent()
+        main_window.closeEvent(event)
+        assert worker.wait(1000), "An occupied browser profile must not retain the closing process for 600 s"
+        qapp.processEvents()
+        assert held_lock.locked(), "Cancelling a waiter must not release another browser's profile lock"
+        assert started_sources == [] and main_window.pending_lark_sources == []
+        assert terminal_results == [], "A cancelled collection must not report success or launch an error dialog"
+    finally:
+        if held_lock.locked():
+            held_lock.release()
+        assert worker.wait(4000)
+        qapp.processEvents()
+
+
+def test_late_source_success_during_close_does_not_open_import(main_window, monkeypatch):
+    main_window._v2_close_requested = True
+    imports = []
+    monkeypatch.setattr("costflow.services.business_api_read_models.business_api_read_models_enabled", lambda _db: True)
+    monkeypatch.setattr(main_window, "_import_source_artifact_manual", lambda *args, **kwargs: imports.append(args))
+    main_window.on_source_refresh_succeeded("ramp", "unused", "downloaded-before-close.csv")
+    assert imports == []
+
+
+def test_preapproved_close_confirmation_does_not_stop_an_open_windows_source_queue(main_window, monkeypatch):
+    from costflow.constants import SOURCE_PAYMENT_LARK
+
+    # IndependentViewWindow preapproves its close prompt while still open.
+    main_window._v2_close_confirmation_granted = True
+    main_window.pending_lark_sources = [SOURCE_PAYMENT_LARK]
+    main_window.refresh_pending = {SOURCE_PAYMENT_LARK}
+    main_window.source_refresh_workers = {}
+    started = []
+    monkeypatch.setattr(main_window, "_create_source_refresh_worker", lambda source: started.append(source))
+    monkeypatch.setattr(main_window, "_v2_record_source_refresh_failure", lambda *_args: None)
+    main_window._start_next_lark_source_refresh()
+    assert started == [SOURCE_PAYMENT_LARK]

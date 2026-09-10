@@ -179,6 +179,7 @@ class PostgresReadModelProvider:
                                ledger_project_ids: tuple[str, ...] | None = None) -> dict[str, Any]:
         """Prove project inputs, or an explicit accounting candidate record set."""
         from .authority_jobs import _hash
+        from .empty_flow_coverage import SOURCE_FINGERPRINT_FIELDS, proven_empty_sources
         from .flow_leaf_projection import _project_recognition_authority_from_rows
         from .vendor_supplier_jobs import VENDOR_RECOGNITION_SCHEMA_VERSION
 
@@ -198,13 +199,14 @@ class PostgresReadModelProvider:
         scope_params = ([record[0] for record in records], [record[1] for record in records]) if explicit else (self._org_id, list(projects))
         selected_records = records if explicit else tuple(
             (row["source_key"], row["record_key"]) for row in self._fetchall(scope_sql, scope_params))
+        empty_sources = proven_empty_sources(self._fetchall, org_id=self._org_id,
+                                             source_records=records if explicit else None)
+        selected_empty = {key: proof for key, proof in empty_sources.items()
+                          if explicit or set(proof["project_ids"]).intersection(projects)}
+        if selected_empty:
+            selected_records = tuple(dict.fromkeys((*selected_records, *selected_empty)))
         selected_params = ([record[0] for record in selected_records], [record[1] for record in selected_records])
-        fingerprint_fields = (
-            "source_key record_key flow_type request_no status desc_project has_attachment url attachment_count "
-            "desc_reason desc_details desc_cost_code sw_cost_code payer payee amount flow_split_amount sw_split_amount "
-            "d_door_numbers fg_door_numbers desc_project_addr sw_project_addr split_row_type split_basis remark "
-            "source_sheet source_row source_record_id raw_json"
-        ).split()
+        fingerprint_fields = SOURCE_FINGERPRINT_FIELDS
         # Pass the actual scope cardinality to PostgreSQL, even before ANALYZE.
         # A one-record estimate can prefer repeatedly scanning the source-key
         # import index over its full unique identity. Aggregate all selected
@@ -265,6 +267,11 @@ class PostgresReadModelProvider:
             if not source or _int(source.get("is_deleted")):
                 mark("leaf.extra_rows")
                 continue
+            if (source.get("source_key"), source.get("record_key")) in selected_empty:
+                # A successful, current zero-leaf output already proves this
+                # source's fingerprint and explicit deletion. It contributes
+                # one source input, zero leaves and no vendor-resolution row.
+                continue
             if row.get("row_fingerprint") != _hash({key: source.get(key) for key in fingerprint_fields}):
                 mark("source.fingerprint")
             if row.get("current_batch") is not True:
@@ -290,6 +297,8 @@ class PostgresReadModelProvider:
                   and leaf.source_batch_id is not distinct from source.source_batch_id)""",
             (self._org_id, *scope_params) if explicit else (self._org_id,),
         )
+        unresolved = [source for source in unresolved
+                      if (source["source_key"], source["record_key"]) not in empty_sources]
         if unresolved and explicit:
             missing["leaf.missing_or_stale_rows"] = len(unresolved)
         elif unresolved:
@@ -329,6 +338,12 @@ class PostgresReadModelProvider:
               from business_flow_projection_leaf_rows where org_id=%s
                 and recognized_project_id=any(%s::text[])
             """)
+        pending_params = (*scope_params, self._org_id) if explicit else (self._org_id, list(projects))
+        if selected_empty:
+            empty_projects = [(key[0], key[1], project) for key, proof in selected_empty.items()
+                              for project in proof["project_ids"] or projects]
+            records_sql += " union select * from unnest(%s::text[],%s::text[],%s::text[])"
+            pending_params += tuple([item[index] for item in empty_projects] for index in range(3))
         pending = ([{"pending_count": sum(state["pending_count"] for state in candidate_states.values())}]
                    if candidate_states is not None else self._fetchall(
             f"""with records as (
@@ -373,7 +388,7 @@ class PostgresReadModelProvider:
               where (status not in ('succeeded','done') or cancel_requested_at is not null)
                 and not (status='cancelled' and cancel_requested_at is null
                          and coalesce(coalesced,false) and coalesce(retained_status in ('succeeded','done'),false))""",
-            (*scope_params, self._org_id) if explicit else (self._org_id, list(projects)),
+            pending_params,
         ))
         pending_count = _int((pending[0] if pending else {}).get("pending_count"))
         if pending_count:
@@ -387,6 +402,13 @@ class PostgresReadModelProvider:
 
         if self._publication_source_coverage is not None:
             return deepcopy(dict(self._publication_source_coverage))
+
+        from .empty_flow_coverage import proven_empty_sources
+
+        empty_sources = proven_empty_sources(self._fetchall, org_id=self._org_id)
+        empty_counts: dict[str, int] = {}
+        for source_key, _record_key in empty_sources:
+            empty_counts[source_key] = empty_counts.get(source_key, 0) + 1
 
         source_job_types = (
             "fingerprint_source_rows",
@@ -624,6 +646,9 @@ class PostgresReadModelProvider:
         sources: list[dict[str, Any]] = []
         for raw in rows:
             row = dict(raw)
+            empty_count = empty_counts.get(_text(row.get("source_key")), 0)
+            row["flow_row_count"] = _int(row.get("flow_row_count")) + empty_count
+            row["flow_missing_count"] = max(0, _int(row.get("flow_missing_count")) - empty_count)
             source_batch_id = _text(row.get("source_batch_id"))
             row_count = _int(row.get("row_count"))
             succeeded = {
@@ -673,6 +698,7 @@ class PostgresReadModelProvider:
                 }
             )
         global_row = dict(rows[0]) if rows else {}
+        global_row["leaf_missing_count"] = max(0, _int(global_row.get("leaf_missing_count")) - len(empty_sources))
         global_missing: list[str] = []
         active_source_count = (
             _int(global_row.get("active_source_count"))
@@ -680,7 +706,7 @@ class PostgresReadModelProvider:
             else sum(_int(row.get("active_row_count")) for row in rows)
         )
         if sources:
-            if active_source_count != _int(global_row.get("active_leaf_count")):
+            if active_source_count != _int(global_row.get("active_leaf_count")) + len(empty_sources):
                 global_missing.append("leaf.rows")
             if _int(global_row.get("leaf_missing_count")):
                 global_missing.append("leaf.missing_rows")

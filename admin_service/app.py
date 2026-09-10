@@ -892,7 +892,8 @@ async def require_user(authorization: str | None = Header(default=None)) -> dict
                 "message": f"authentication backend unavailable: {exc}",
             },
         ) from exc
-    if rsp.status_code >= 500:
+    # A busy/timed-out identity provider has not rejected the user's token.
+    if rsp.status_code in {408, 425, 429} or rsp.status_code >= 500:
         raise HTTPException(
             status_code=503,
             detail={

@@ -18,7 +18,7 @@ from typing import Any
 
 from costflow.constants import COMPUTE_JOB_RUN_TIMEOUT_SECONDS
 
-from .cloud import CloudClient
+from .cloud import CloudClient, is_temporary_session_failure
 from .request_deadline import RequestDeadlineExceeded, run_with_deadline
 
 SETTING_BUSINESS_API_URL = "cloud.business_api_url"
@@ -589,7 +589,18 @@ class BusinessApiClient:
     def _token(self) -> str:
         try:
             return str(self._token_provider() or "")
-        except Exception:
+        except Exception as exc:
+            if is_temporary_session_failure(exc):
+                raise BusinessApiUnavailable(
+                    "cloud session refresh is temporarily unavailable",
+                    code=str(getattr(exc, "code", "") or "session_backend_unavailable"),
+                    diagnostics_id=str(getattr(exc, "diagnostics_id", "") or ""),
+                ) from exc
+            if str(getattr(exc, "code", "") or "") in {"session_revoked", "session_expired", "invalid_token", "token_expired"}:
+                raise self._auth_error(
+                    "cloud session refresh was rejected", code=exc.code,
+                    diagnostics_id=str(getattr(exc, "diagnostics_id", "") or ""),
+                ) from exc
             return ""
 
     def _request(
@@ -799,6 +810,12 @@ class BusinessApiClient:
         try:
             registered = self._session_registrar()
         except Exception as exc:
+            if is_temporary_session_failure(exc):
+                raise BusinessApiUnavailable(
+                    "active session re-registration is temporarily unavailable",
+                    code=str(getattr(exc, "code", "") or "session_backend_unavailable"),
+                    diagnostics_id=str(getattr(exc, "diagnostics_id", "") or ""),
+                ) from exc
             raise self._auth_error(
                 str(exc) or "active session re-registration failed",
                 code=str(getattr(exc, "code", "") or "session_reregistration_failed"),

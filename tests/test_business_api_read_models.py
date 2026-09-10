@@ -1235,6 +1235,8 @@ def test_postgres_source_projection_coverage_requires_manifest_bound_job_chain()
     from business_api.postgres_read_models import PostgresReadModelProvider
 
     def runner(query: str, params: tuple) -> list[dict]:
+        if "/* empty_flow_candidates */" in query:
+            return []
         assert "source_projection_coverage" in query
         assert "join business_compute_jobs job using(job_id)" not in query
         assert params[:-1] == ("local",) * 14
@@ -1305,6 +1307,8 @@ def test_postgres_source_projection_coverage_rejects_missing_canonical_leaf_even
     required_jobs = ["fingerprint_source_rows", "rebuild_split_rows"]
 
     def runner(query: str, _params: tuple) -> list[dict]:
+        if "/* empty_flow_candidates */" in query:
+            return []
         normalized = " ".join(query.lower().split())
         assert "from business_flow_projection_rows" not in normalized
         assert "from business_flow_projection_leaf_rows flow" in normalized
@@ -1381,7 +1385,7 @@ def test_postgres_source_projection_coverage_accepts_exact_manifest_identity() -
 
     coverage = PostgresReadModelProvider(
         "postgresql://example",
-        query_runner=lambda _query, _params: [
+        query_runner=lambda _query, _params: [] if "/* empty_flow_candidates */" in _query else [
             {
                 "source_key": "speed_lark",
                 "revision": 9,
@@ -1430,7 +1434,7 @@ def test_postgres_source_projection_coverage_accepts_independent_current_project
 
     coverage = PostgresReadModelProvider(
         "postgresql://example",
-        query_runner=lambda _query, _params: [
+        query_runner=lambda _query, _params: [] if "/* empty_flow_candidates */" in _query else [
             {
                 "source_key": "speed_lark",
                 "revision": 9,

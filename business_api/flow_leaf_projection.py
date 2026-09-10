@@ -1589,7 +1589,11 @@ async def _manual_rows(
     manual_only: bool = False,
     full_scope: bool = False,
 ) -> tuple[dict[str, list[dict[str, Any]]], dict[int, list[dict[str, Any]]]]:
-    from .split_edit_inputs import automatic_materialization, projection_materialization
+    from .split_edit_inputs import (
+        automatic_materialization,
+        projection_materialization,
+        retired_automatic_alias,
+    )
 
     record_keys = [_text(row.get("record_key")) for row in sources if _text(row.get("record_key"))]
     record_ids = [record_id_for_key(key) for key in record_keys]
@@ -1600,7 +1604,10 @@ async def _manual_rows(
               project_name,cost_code,split_amount,recognized_project_id,
               recognized_project_state,recognized_project_name,recognized_cost_code,
               recognized_cost_code_state,recognized_cost_code_desc,split_basis,warning_flags,
-              is_user_modified,is_deleted,raw_json
+              is_user_modified,is_deleted,raw_json,leaf_overrides_json,
+              exists(select 1 from cloud_contract_row_overrides assignment
+                     where assignment.org_id=selected.org_id and assignment.row_id=selected.row_id
+                       and coalesce(assignment.is_deleted,0)=0) as has_manual_contract_override
             from split_rows selected
             where selected.org_id=%s
               and (record_key=any(%s) or record_id=any(%s))
@@ -1644,7 +1651,10 @@ async def _manual_rows(
               project_name,cost_code,split_amount,recognized_project_id,
               recognized_project_state,recognized_project_name,recognized_cost_code,
               recognized_cost_code_state,recognized_cost_code_desc,split_basis,warning_flags,
-              is_user_modified,is_deleted,raw_json
+              is_user_modified,is_deleted,raw_json,leaf_overrides_json,
+              exists(select 1 from cloud_contract_row_overrides assignment
+                     where assignment.org_id=selected.org_id and assignment.row_id=selected.row_id
+                       and coalesce(assignment.is_deleted,0)=0) as has_manual_contract_override
             from split_rows selected
             where selected.org_id=%s
               and (record_key=any(%s) or record_id=any(%s))
@@ -1663,6 +1673,7 @@ async def _manual_rows(
                 or _int(row.get("record_id")) in manual_record_id_scope
             )
         ]
+    selected_rows = [row for row in selected_rows if not retired_automatic_alias(row)]
     by_key: dict[str, list[dict[str, Any]]] = {}
     by_record_id: dict[int, list[dict[str, Any]]] = {}
     source_key_by_record_id = {

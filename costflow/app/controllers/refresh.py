@@ -1434,6 +1434,9 @@ class RefreshMixin(SourceStatusMixin):
         self.finish_combined_refresh_if_ready()
 
     def _start_next_lark_source_refresh(self):
+        if self.__dict__.get("_v2_close_requested"):
+            self.pending_lark_sources = []
+            return
         if not getattr(self, "pending_lark_sources", None):
             return
         if any(
@@ -1629,6 +1632,8 @@ class RefreshMixin(SourceStatusMixin):
             self.btn_ramp_manual_done.setVisible(False)
 
     def on_source_refresh_succeeded(self, source_key, target_path, artifact_path):
+        if self.__dict__.get("_v2_close_requested"):
+            return
         business_changed = True
         source_receipt = {}
         db = getattr(self, "_costflow_db", None)
@@ -1705,6 +1710,9 @@ class RefreshMixin(SourceStatusMixin):
         self._start_next_collected_source_import()
 
     def _start_next_collected_source_import(self) -> None:
+        if self.__dict__.get("_v2_close_requested"):
+            self._source_import_artifact_queue = []
+            return
         if getattr(self, "_manual_source_import_active", False):
             return
         queue = getattr(self, "_source_import_artifact_queue", None)
@@ -1714,6 +1722,8 @@ class RefreshMixin(SourceStatusMixin):
         self.on_source_refresh_succeeded(source_key, target_path, artifact_path)
 
     def on_source_refresh_failed(self, source_key, error):
+        if self.__dict__.get("_v2_close_requested"):
+            return
         self.refresh_pending.discard(source_key)
         self._v2_record_source_refresh_failure(source_key, error)
         if source_key == SOURCE_RAMP:

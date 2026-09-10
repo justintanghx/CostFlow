@@ -22,6 +22,7 @@ class FlowProjectionResult:
     detail_rows: int
     rollup_rows: int
     leaf_rows: int = 0
+    empty_source_records: tuple[dict[str, Any], ...] = ()
 
 
 async def claim_flow_job(
@@ -220,7 +221,10 @@ async def rebuild_flow_projection(cur: Any, job: dict[str, Any]) -> FlowProjecti
             leaf_rows,
         ),
     )
-    return FlowProjectionResult(output_revision, detail_rows, rollup_rows, leaf_rows)
+    from .empty_flow_coverage import capture_empty_sources
+
+    empty_sources = await capture_empty_sources(cur, job)
+    return FlowProjectionResult(output_revision, detail_rows, rollup_rows, leaf_rows, empty_sources)
 
 
 async def _next_flow_revision(cur: Any) -> int:
@@ -277,7 +281,7 @@ async def complete_flow_job(
         update business_compute_jobs
         set status='succeeded', output_revision=%s,
             output_detail=jsonb_build_object(
-              'detail_rows',%s,'rollup_rows',%s,'leaf_rows',%s
+              'detail_rows',%s,'rollup_rows',%s,'leaf_rows',%s,'empty_source_records',%s::jsonb
             ),
             finished_at=now(), lease_owner=null, lease_token=null,
             lease_expires_at=null, heartbeat_at=now(), last_error=null
@@ -289,6 +293,7 @@ async def complete_flow_job(
             result.detail_rows,
             result.rollup_rows,
             result.leaf_rows,
+            json.dumps(result.empty_source_records),
             str(job.get("job_id") or ""),
             str(job.get("lease_token") or ""),
         ),

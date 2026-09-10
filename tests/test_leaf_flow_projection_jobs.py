@@ -138,6 +138,10 @@ class _Cursor:
 
     async def fetchall(self) -> list[dict[str, Any]]:
         normalized = self.current_sql.lower()
+        if "/* empty_flow_candidates */" in normalized:
+            # These source-tree fixtures retain projected leaves; no source
+            # has an explicit complete-tree deletion to publish here.
+            return []
         if "from cloud_project_mapping" in normalized:
             return []
         if "from source_transactions" in normalized:

@@ -1425,6 +1425,7 @@ class MainWindow(
                 event.ignore()
                 return
         self._v2_close_confirmation_granted = True
+        self._v2_close_requested = True
         if not self._v2_close_independent_views():
             self._v2_schedule_close_after_workers_stop()
             event.ignore()

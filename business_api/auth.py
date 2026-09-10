@@ -216,7 +216,8 @@ class SupabaseAuthBackend:
             )
         except httpx.HTTPError as exc:
             raise AuthBackendUnavailable(f"auth backend unreachable: {exc}") from exc
-        if response.status_code >= 500:
+        # Do not turn temporary identity-provider throttling into global logout.
+        if response.status_code in {408, 425, 429} or response.status_code >= 500:
             raise AuthBackendUnavailable(
                 f"auth backend unavailable ({response.status_code})"
             )

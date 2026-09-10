@@ -221,10 +221,42 @@ def _httpx_verify_value(*, verify_tls: bool = VERIFY_TLS) -> ssl.SSLContext | bo
 class CloudSessionReadyError(RuntimeError):
     """Authentication succeeded but an active server session was not proven."""
 
-    def __init__(self, message: str, *, code: str, diagnostics_id: str = "") -> None:
+    def __init__(self, message: str, *, code: str, diagnostics_id: str = "", status_code: int = 0) -> None:
         super().__init__(message)
         self.code = str(code or "session_not_active")
         self.diagnostics_id = str(diagnostics_id or "")
+        self.status_code = int(status_code)
+
+
+def is_temporary_session_failure(error: object) -> bool:
+    """A failed transport/registration attempt does not revoke a published login."""
+    code = str(getattr(error, "code", "") or "")
+    status = int(getattr(error, "status_code", 0) or 0)
+    return code in {
+        "auth_backend_unavailable", "session_backend_unavailable", "session_refresh_unavailable",
+    } or status in {408, 425, 429} or status >= 500
+
+
+def _sdk_refresh_rejection_code(error: object) -> str:
+    """Use the Auth API's structured rejection, never exception-message guesses."""
+    try:
+        from supabase_auth.errors import AuthApiError
+    except ImportError:
+        try:
+            from gotrue.errors import AuthApiError
+        except ImportError:
+            return ""
+
+    if not isinstance(error, AuthApiError) or error.status not in {400, 401, 403, 422}:
+        return ""
+    return {
+        "refresh_token_not_found": "session_revoked",
+        "refresh_token_already_used": "session_revoked",
+        "session_not_found": "session_revoked",
+        "session_expired": "session_expired",
+        "user_banned": "invalid_token",
+        "user_not_found": "invalid_token",
+    }.get(str(getattr(error, "code", "") or ""), "")
 
 
 class CloudPasswordChangeError(RuntimeError):
@@ -760,17 +792,17 @@ class CloudClient:
                         log.info("cloud session transport recovered with a fresh SDK client")
                 if session_error is None:
                     pass
-                elif not self._session_needs_refresh(object(), published_access_token):
+                elif not _sdk_refresh_rejection_code(session_error) and not self._session_needs_refresh(object(), published_access_token):
                     log.warning(
                         "cloud session token synchronization failed: %s",
                         type(session_error).__name__,
                     )
                     return
                 else:
-                    raise CloudSessionReadyError(
-                        "cloud session refresh is temporarily unavailable",
-                        code="session_refresh_unavailable",
-                    ) from session_error
+                    self._raise_session_refresh_failure(
+                        session_error, expected_user_id, published_access_token, published_refresh_token,
+                    )
+                    return  # An error from a superseded login cannot revoke the current one.
             if session is None:
                 if not self._session_needs_refresh(object(), published_access_token):
                     return
@@ -791,10 +823,10 @@ class CloudClient:
                         session_refresh_token
                     )
                 except Exception as exc:
-                    raise CloudSessionReadyError(
-                        "cloud session refresh is temporarily unavailable",
-                        code="session_refresh_unavailable",
-                    ) from exc
+                    self._raise_session_refresh_failure(
+                        exc, expected_user_id, published_access_token, published_refresh_token,
+                    )
+                    return
                 session = getattr(refreshed, "session", None) or refreshed
             access_token = str(getattr(session, "access_token", "") or "").strip()
             refresh_token = str(getattr(session, "refresh_token", "") or "").strip()
@@ -810,10 +842,25 @@ class CloudClient:
                     code="session_refresh_identity_mismatch",
                 )
             with self._auth_lock:
-                if not self._session_ready or str(self._user_id or "") != expected_user_id:
+                if (not self._session_ready or str(self._user_id or "") != expected_user_id
+                        or self._business_access_token != published_access_token
+                        or self._business_refresh_token != published_refresh_token):
                     return
                 self._business_access_token = access_token
                 self._business_refresh_token = refresh_token
+
+    def _raise_session_refresh_failure(self, error, expected_user_id, expected_access, expected_refresh):
+        with self._auth_lock:
+            if (not self._session_ready or self._user_id != expected_user_id
+                    or self._business_access_token != expected_access
+                    or self._business_refresh_token != expected_refresh):
+                return
+        code = _sdk_refresh_rejection_code(error)
+        raise CloudSessionReadyError(
+            "cloud session refresh was rejected" if code else "cloud session refresh is temporarily unavailable",
+            code=code or "session_refresh_unavailable",
+            status_code=int(getattr(error, "status", 0) or 0),
+        ) from error
 
     def _current_auth_context(self, *, synchronize: bool = True) -> _AuthContext | None:
         if synchronize:
@@ -1071,9 +1118,10 @@ class CloudClient:
             )
         try:
             heartbeat = self.session_heartbeat(auth_context=auth_context)
-        except CloudSessionReadyError:
-            with self._auth_lock:
-                self._session_ready = False
+        except CloudSessionReadyError as exc:
+            if not is_temporary_session_failure(exc):
+                with self._auth_lock:
+                    self._session_ready = False
             raise
         if heartbeat.get("active") is not True:
             with self._auth_lock:
@@ -1555,10 +1603,15 @@ class CloudClient:
                 code = str(detail.get("code") or code)
                 detail = detail.get("message") or str(detail)
             if path == "/sessions/heartbeat":
+                if (rsp.status_code in {408, 425, 429} or rsp.status_code >= 500) and code not in {
+                    "auth_backend_unavailable", "session_backend_unavailable", "session_refresh_unavailable",
+                }:
+                    code = "session_backend_unavailable"
                 raise CloudSessionReadyError(
                     str(detail or f"session service returned HTTP {rsp.status_code}"),
                     code=code,
                     diagnostics_id=diagnostics_id,
+                    status_code=rsp.status_code,
                 )
             raise RuntimeError(detail or f"管理服务返回错误（{rsp.status_code}）。")
         try:

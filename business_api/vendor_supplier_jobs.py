@@ -230,6 +230,13 @@ async def _require_current_vendor_repair_flow(cur: Any, job: dict[str, Any]) -> 
         raise RuntimeError("vendor resolution requires this operation's persisted flow projection")
     counts = {key: int(coverage.get(key, -1)) for key in
               ("missing_leaf_count", "extra_leaf_count", "stale_leaf_count")}
+    if counts["missing_leaf_count"] > 0:
+        from .empty_flow_coverage import proven_empty_sources
+        from .project_analysis_outputs import _build_with_transaction_reader
+
+        empty_sources = await _build_with_transaction_reader(cur, lambda fetchall:
+            proven_empty_sources(fetchall, org_id=ORG_ID))
+        counts["missing_leaf_count"] -= len(empty_sources)
     if any(count != 0 for count in counts.values()):
         raise RuntimeError(
             "vendor repair requires current complete persisted flow coverage "

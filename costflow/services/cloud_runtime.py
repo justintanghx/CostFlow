@@ -3096,6 +3096,11 @@ class HttpxCloudRuntimeAdapter:
         try:
             token = str(self._token_provider() or "").strip()
         except Exception as exc:
+            if str(getattr(exc, "code", "") or "") in {"session_revoked", "session_expired", "invalid_token", "token_expired"}:
+                raise CloudRuntimeAuthError(
+                    "cloud session refresh was rejected", code=exc.code,
+                    diagnostics_id=str(getattr(exc, "diagnostics_id", "") or ""),
+                ) from exc
             if str(getattr(exc, "code", "") or "") != "session_refresh_unavailable":
                 raise
             error = CloudRuntimeError("cloud session refresh is temporarily unavailable")
@@ -3308,7 +3313,7 @@ def build_cloud_runtime(
 ) -> HttpCloudRuntime:
     """Build production runtime; endpoint/CA overrides are explicit test/dev inputs."""
     from .business_api_client import load_business_api_url
-    from .cloud import _httpx_verify_value
+    from .cloud import _httpx_verify_value, is_temporary_session_failure
 
     def current_ready() -> SessionReady:
         if cloud is None or not bool(getattr(cloud, "is_session_ready", False)):
@@ -3328,6 +3333,12 @@ def build_cloud_runtime(
         try:
             result = cloud.ensure_active_session(force=True)
         except Exception as exc:
+            if is_temporary_session_failure(exc):
+                error = CloudRuntimeError("active cloud session re-registration is temporarily unavailable")
+                error.code = str(getattr(exc, "code", "") or "session_backend_unavailable")
+                error.status_code = int(getattr(exc, "status_code", 0) or 0)
+                error.diagnostics_id = str(getattr(exc, "diagnostics_id", "") or "")
+                raise error from exc
             raise CloudRuntimeAuthError(
                 str(exc) or "active cloud session was not re-established",
                 code=str(getattr(exc, "code", "") or "session_registration_failed"),
