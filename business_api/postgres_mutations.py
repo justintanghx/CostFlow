@@ -2122,7 +2122,7 @@ async def apply_off_process_payment_mutation(
 
 
 _FIRST_EDITABLE_AUTOMATIC_SPLIT_FIELDS = frozenset(
-    {"recognized_project_name", "recognized_cost_code", "split_amount", "include_in_dynamic", "remark", "recognized_vendor_name"}
+    {"recognized_project_name", "recognized_cost_code", "split_amount", "include_in_dynamic", "remark", "recognized_vendor_name", "attributed_contract"}
 )
 
 
@@ -2273,7 +2273,7 @@ async def _materialize_automatic_projection_tree(
 
 
 async def apply_split_row_mutation(
-    cur: Any, body: MutationDryRunRequest, user: UserContext
+    cur: Any, body: MutationDryRunRequest, user: UserContext, *, restoring_history: bool = False
 ) -> None:
     from .split_structure import advance_split_structure
 
@@ -2361,6 +2361,11 @@ async def apply_split_row_mutation(
         value = body.payload.get("new_value")
         from .leaf_cell_overrides import LEAF_EDIT_FIELDS
 
+        if field_key == "attributed_contract":
+            from .contract_allocation import apply_leaf_contract_allocation
+
+            await apply_leaf_contract_allocation(cur, body, user, existing, restoring_history=restoring_history)
+            return
         if field_key in LEAF_EDIT_FIELDS:
             await cur.execute("select is_leaf from business_flow_projection_leaf_rows where org_id=%s and row_id=%s",
                               (user.org_id, row_id))

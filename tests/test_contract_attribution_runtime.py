@@ -65,6 +65,22 @@ def test_contract_ledger_is_cloud_dropdown_authority():
     assert "Plumbing" in source["options"][0]["label"]
 
 
+def test_flow_hash_binds_allocation_identity_and_retains_legacy_empty_identity():
+    from business_api.postgres_read_models import _decode_flow_inventory_values
+    from costflow.services.cloud_runtime import (
+        _canonical_flow_row_bytes,
+        canonical_flow_content_hash,
+    )
+
+    row = {"row_id": "leaf", "record_id": 1, "attributed_contract": "contract"}
+    assert canonical_flow_content_hash([row]) == canonical_flow_content_hash([{**row, "allocation_line_id": ""}])
+    assert canonical_flow_content_hash([{**row, "allocation_line_id": "a"}]) != canonical_flow_content_hash([
+        {**row, "allocation_line_id": "b"}])
+    encoded = _canonical_flow_row_bytes({**row, "allocation_line_id": "行:a"}).decode()
+    assert _decode_flow_inventory_values(encoded)["allocation_line_id"] == "行:a"
+    assert _decode_flow_inventory_values(encoded + "x") == {}
+
+
 def test_allocation_candidates_use_project_wide_line_identity_and_full_difference():
     from business_api.contract_candidates import contract_candidate_catalog
     from costflow.services.cloud_dropdown_candidates import bind_contract_candidates
@@ -93,9 +109,9 @@ def test_allocation_candidates_use_project_wide_line_identity_and_full_differenc
 
 
 @pytest.mark.parametrize(
-    "selected_code,expected", [("01-00-0010", ["contract-child"]), ("01-00-0020", [])]
+    "selected_code,expected", [("01-00-0010", ["a"]), ("01-00-0020", ["a"])]
 )
-def test_contract_choice_matches_project_child_code_and_qt_submit(qapp, selected_code, expected):
+def test_contract_choice_uses_project_allocation_line_and_qt_submit(qapp, selected_code, expected):
     from business_api.contract_candidates import contract_candidate_catalog
 
     runner = _AnalysisRunner()
@@ -180,8 +196,18 @@ def test_contract_choice_matches_project_child_code_and_qt_submit(qapp, selected
             grid.cellEdited.connect(lambda *args: emitted.append(args))
             editor.set_value(labels[0])
             grid.itemDelegate().setModelData(editor, model, index)
-            assert emitted[-1][-1] == "contract-child"
+            assert emitted[-1][-1] == "a"
             assert model.data(index, Qt.ItemDataRole.DisplayRole) == labels[0]
+            host._v2_cloud_runtime_instance = lambda: object()
+            host._v2_dyn_grid = grid
+            commands = []
+            assert CloudAuthorityMixin._v2_submit_authoritative_cell_edit(
+                host, row.row_id, "attributed_contract", "", "a", authority_snapshot=snapshot,
+                authority_meta=metadata[row.row_id], authority_mode=ViewMode.COST_CODE, commands_out=commands)
+            assert len(commands) == 1
+            assert commands[0].entity_type == "split_row" and commands[0].entity_id == "leaf-labor-1"
+            assert commands[0].payload["expected_allocation_revision"] == 0
+            assert commands[0].payload["expected_assignment_revision"] == 0
         else:
             assert source["state"] == "ready_empty"
     finally:
@@ -229,8 +255,8 @@ def test_readable_attribution_does_not_change_flow_identity_hash():
 
 
 @pytest.mark.parametrize("next_project,next_code,expected_contract", [
-    ("project-a", "22-11-0010", "contract-a"), ("project-a", "26-01-0010", "contract-b"),
-    ("project-b", "26-01-0010", "contract-b"),
+    ("project-a", "22-11-0010", ["line-a", "line-b"]), ("project-a", "26-01-0010", ["line-a", "line-b"]),
+    ("project-b", "26-01-0010", ["line-b"]),
 ])
 def test_continuation_inherits_candidates_for_existing_and_new_code_scope(tmp_path, next_project, next_code, expected_contract):
     """Continuation carries no catalogs; its actual Qt row must inherit page one."""
@@ -268,8 +294,8 @@ def test_continuation_inherits_candidates_for_existing_and_new_code_scope(tmp_pa
     assert candidates["recognized_vendor_name"]["state"] == "ready"
     assert candidates["recognized_cost_code"]["state"] == "ready"
     assert candidates["attributed_contract"]["state"] == "ready"
-    assert [item["value"] for item in candidates["attributed_contract"]["options"]] == [expected_contract]
-    expected_label = "Plumbing" if expected_contract == "contract-a" else "Electrical"
+    assert [item["value"] for item in candidates["attributed_contract"]["options"]] == expected_contract
+    expected_label = "Plumbing" if next_code == "22-11-0010" else "Electrical"
     assert expected_label in rows[0].cells["attributed_contract"]
     assert cache.canonical_snapshot_content_hash(continuation.payload) == before
     assert cache.canonical_flow_content_hash([rows[0].raw_cells]) == flow_hash
@@ -296,7 +322,7 @@ def test_continuation_inherits_candidates_for_existing_and_new_code_scope(tmp_pa
     complete = SimpleNamespace(rows=tuple(assembled.payload["rows"]), presentation=first.presentation,
                                revision="r1", payload=assembled.payload)
     full_rows, _, _ = CloudAuthorityMixin._v2_cloud_grid_rows_with_metadata(host, complete, ViewMode.FLOW)
-    assert [item["value"] for item in full_rows[-1].raw_cells["__cloud_dropdown_sources"]["attributed_contract"]["options"]] == [expected_contract]
+    assert [item["value"] for item in full_rows[-1].raw_cells["__cloud_dropdown_sources"]["attributed_contract"]["options"]] == expected_contract
 
 
 def test_contract_catalog_is_restricted_to_scope_but_keeps_authorized_split_line():
@@ -315,7 +341,7 @@ def test_contract_catalog_is_restricted_to_scope_but_keeps_authorized_split_line
     source = asyncio.run(_runtime_dropdown_candidate_source(Provider(), "contract_ledger", project_ids=("project-a",)))
     assert [entry["id"] for entry in source["entries"]] == ["contract-a"]
     assert source["entries"][0]["lines"] == [{"id": "line-a", "project_id": "project-a",
-                                             "scope_cost_code": "22-11-0000", "split_amount": 1000}]
+                                             "scope_cost_code": "22-11-0000", "split_amount": 1000, "revision": 0}]
     assert "private-project" not in str(source) and "contract-b" not in str(source) and "contract-c" not in str(source)
     empty = asyncio.run(_runtime_dropdown_candidate_source(Provider(), "contract_ledger", project_ids=()))
     assert empty["state"] == "ready_empty" and not empty["entries"]

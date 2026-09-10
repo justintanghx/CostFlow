@@ -6447,7 +6447,9 @@ class CloudAuthorityMixin:
             # Page one carries the scope-bound catalog once. New page/code
             # combinations and assembled caches reuse the same display rule.
             candidate_sources = dict(candidate_sources)
-            source_rows = bind_contract_candidates(source_rows, candidate_sources)
+            source_rows = bind_contract_candidates(source_rows, candidate_sources,
+                allocation_lines=mode in {ViewMode.FLOW, ViewMode.COST_CODE}
+                and candidate_sources.get("contract_ledger", {}).get("allocation_selection_version") == 1)
         parsed_candidate_sources: dict[str, _SharedDropdownCandidatePayload] = {}
         rows: list[GridRow] = []
         flat_layout = True
@@ -6499,7 +6501,8 @@ class CloudAuthorityMixin:
                     shared_source = _SharedDropdownCandidatePayload(
                         state=parsed_source.state,
                         options=[
-                            {"label": option.label, "value": option.value}
+                            {"label": option.label, "value": option.value,
+                             **({"revision": option.revision} if option.revision is not None else {})}
                             for option in parsed_source.options
                         ],
                         message_key=parsed_source.message_key,
@@ -6534,7 +6537,9 @@ class CloudAuthorityMixin:
                         break
             contract_ids = source_values.get("contract_ids")
             if isinstance(contract_ids, list):
-                semantic_edit_values["attributed_contract"] = " | ".join(str(value) for value in contract_ids)
+                semantic_edit_values["attributed_contract"] = (
+                    str(source_values.get("allocation_line_id") or "")
+                    if source_values.get("_contract_allocation_selection") else " | ".join(str(value) for value in contract_ids))
                 if mode == ViewMode.OFF_PROCESS_COST:
                     semantic_edit_values["op_attributed_contract"] = " | ".join(str(value) for value in contract_ids)
             footer_own = dict(item.get("footer_own") or {})
@@ -6977,6 +6982,18 @@ class CloudAuthorityMixin:
         operation_id = uuid.uuid4().hex
         payload = dict(base_payload)
         payload["new_value"] = new_value
+        if entity_type == "split_row" and descriptor_field_key == "attributed_contract":
+            grid = getattr(self, "_v2_dyn_grid", None)
+            model = grid.grid_model() if grid is not None else None
+            row = next((item for item in model.rows() if item.row_id == str(row_id)), None) if model is not None else None
+            source = ((row.raw_cells.get("__cloud_dropdown_sources") or {}).get("attributed_contract") or {}) if row else {}
+            option = next((item for item in source.get("options") or () if item.get("value") == new_value), None)
+            if new_value and (option is None or type(option.get("revision")) is not int):
+                if commands_out is not None:
+                    return False
+                self._v2_publish_cloud_empty_state(mode, _semantic_cloud_message("status.cloud.mutation_contract_invalid"))
+                return True
+            payload["expected_allocation_revision"] = option["revision"] if option else 0
         if restore_auto:
             if entity_type != "cost_code_override" or payload.get("field_key") != "incurred_manual":
                 return False

@@ -1166,16 +1166,19 @@ def test_cost_code_job_scope_freezes_dictionary_revision_hash_and_rules_version(
                 ]
             },
             "attributed_contract",
-            ["contract-2"],
-            [{"exists": 1}],
-            [[{"current_project_id": "p1", "current_cost_code": "01-01-0010", "split_deleted": 0}],
-             [{"id": "contract-2", "project_id": "p1"}]],
+            "line-2",
+            [{"row_id": "split-2", "recognized_project_id": "p1", "leaf_overrides_json": "{}"},
+             {"exists": 1}, {"is_leaf": True}, None,
+             {"id": "line-2", "contract_id": "contract-2", "project_id": "p1", "revision": 1,
+              "scope_cost_code": "01-01-0010", "split_amount": 10},
+             {"code": "01-01-0010", "description": "Labor"}],
+            [],
             USER,
             "insert into cloud_contract_row_overrides",
         ),
     ],
 )
-def test_snapshot_descriptor_new_value_updates_only_the_declared_field(
+def test_snapshot_descriptor_new_value_uses_the_declared_mutation_scope(
     view_key: str,
     native: dict[str, Any],
     editable_field: str,
@@ -1204,7 +1207,8 @@ def test_snapshot_descriptor_new_value_updates_only_the_declared_field(
         expected_revision=descriptor["expected_revision"],
         revision_scope=descriptor.get("revision_scope", "row"),
         field_key=descriptor["field_key"],
-        payload={**descriptor["payload"], "new_value": new_value},
+        payload={**descriptor["payload"], "new_value": new_value,
+                 **({"expected_allocation_revision": 1} if editable_field == "attributed_contract" else {})},
         client_mutation_id=f"descriptor-{view_key}-{editable_field}",
     )
     cursor = _Cursor(fetchones=fetchones, fetchalls=fetchalls)

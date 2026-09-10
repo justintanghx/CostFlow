@@ -3383,7 +3383,7 @@ def _canonical_flow_row_bytes(raw: Mapping[str, Any]) -> bytes:
         elif field_name == "is_group":
             value = bool(row.get(field_name, values.get(field_name, False)))
         elif field_name == "attributed_contract":
-            value = source_value("attributed_contract")
+            value = values["contract_ids"] if "contract_ids" in values else source_value("attributed_contract")
             if isinstance(value, (list, tuple)):
                 value = " | ".join(str(item).strip() for item in value if str(item).strip())
         elif field_name == "sw_cost_code":
@@ -3487,6 +3487,12 @@ def _canonical_flow_row_bytes(raw: Mapping[str, Any]) -> bytes:
         serialized.extend(str(len(encoded)).encode("ascii"))
         serialized.extend(b":")
         serialized.extend(encoded)
+    # v1 rows without an explicit allocation retain their exact byte identity.
+    # Two allocations under the same contract/code are different leaf inputs.
+    allocation = str(values.get("allocation_line_id") or "")
+    if allocation:
+        encoded = allocation.encode("utf-8")
+        serialized.extend(b"allocation_line_id:" + str(len(encoded)).encode("ascii") + b":" + encoded)
     return bytes(serialized)
 
 

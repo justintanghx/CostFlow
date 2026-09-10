@@ -176,7 +176,7 @@ def _authority(scope, *, native, masters, candidates):
     authority = {}
     for view, view_rows in (("cost_code", rows), ("supplier", suppliers)):
         if view == "cost_code":
-            view_rows = bind_contract_candidates(view_rows, candidates)
+            view_rows = bind_contract_candidates(view_rows, candidates, allocation_lines=True)
         section = authority.setdefault(view, {})
         for row in view_rows:
             values = row["values"]
@@ -266,7 +266,7 @@ def _refresh_contract_candidate_scopes(scope, candidates):
                   for flow in scope["flows"])
     bind_contract_candidates(
         [{"values": {"recognized_project_id": project, "recognized_cost_code_key": code}}
-         for project, code in sorted(scopes)], candidates)
+         for project, code in sorted(scopes)], candidates, allocation_lines=True)
 
 
 async def prepare_project_facts(cur, *, org_id, project_id, financial_values, source_coverage, financial_changed=True,

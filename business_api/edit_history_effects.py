@@ -21,6 +21,7 @@ _LABELS = {
     "unincurred_remark": ("待发生成本备注", "Pending cost note"),
     "override_pending_cost_note": ("待发生成本备注", "Pending cost note"),
     "recognized_vendor_name": ("识别供应商", "Recognized supplier"),
+    "attributed_contract": ("归属合同分配行", "Assigned contract allocation"),
     "recognized_project_name": ("识别项目", "Recognized project"),
     "worker_name": ("工人名称", "Worker name"), "labor_trade": ("工种", "Trade"),
     "day_rate": ("日薪", "Daily rate"), "hour_rate": ("时薪", "Hourly rate"),
@@ -89,9 +90,14 @@ def targets_for(body):
         return [{"table": "cloud_contract_row_overrides", "keys": {"row_id": body.entity_id},
                  "fields": ["contract_ids_json", "is_deleted"], "value_field": "contract_ids_json"}]
     if body.entity_type == "split_row" and body.operation == "update" and field in SPLIT_EDIT_FIELDS:
-        return [{"table": "split_rows", "keys": {"row_id": body.entity_id},
+        targets = [{"table": "split_rows", "keys": {"row_id": body.entity_id},
                  "fields": [*SPLIT_INPUT_FIELDS, *(["leaf_overrides_json"] if field in LEAF_EDIT_FIELDS else [])],
                  "value_field": field}]
+        if field == "attributed_contract":
+            targets.append({"table": "cloud_contract_row_overrides", "keys": {"row_id": body.entity_id},
+                            "fields": ["contract_ids_json", "raw_json", "is_deleted"],
+                            "value_field": "contract_ids_json", "split_assignment_guard": True})
+        return targets
     if body.entity_type == "cell_state" and body.operation == "upsert":
         record_id, column = _cell_state_identity(body)
         if column not in {"include_in_dynamic", "remark"}:
@@ -580,16 +586,18 @@ async def apply_inverse(cur, body, user, effects, *, side):
                 "field_key": "split_amount",
                 "payload": {**replay.payload, "field_key": "split_amount", "new_value": target["split_amount"]},
             })
-    if body.entity_type in {"contract_row_override", "cell_state", "vendor_resolution_override"}:
+    if body.entity_type in {"contract_row_override", "cell_state", "vendor_resolution_override", "split_row"}:
         from .postgres_mutations import (
             apply_cell_state_mutation,
             apply_contract_row_override_mutation,
+            apply_split_row_mutation,
             apply_vendor_resolution_override_mutation,
         )
 
         handler = {"contract_row_override": apply_contract_row_override_mutation,
                    "cell_state": apply_cell_state_mutation,
-                   "vendor_resolution_override": apply_vendor_resolution_override_mutation}[body.entity_type]
+                   "vendor_resolution_override": apply_vendor_resolution_override_mutation,
+                   "split_row": apply_split_row_mutation}[body.entity_type]
         await handler(cur, replay, user, restoring_history=True)
     else:
         await apply_typed_mutation(cur, replay, user)

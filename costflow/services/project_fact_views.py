@@ -311,6 +311,8 @@ def _cost_code_source_values(flow: Mapping[str, Any]) -> dict[str, Any]:
         "cell_state_revision": _int(flow.get("cell_state_revision")),
         "remark_state_revision": _int(flow.get("remark_state_revision")),
         "contract_override_revision": _int(flow.get("contract_override_revision")),
+        "allocation_line_id": _text(flow.get("allocation_line_id")),
+        "allocation_assignment_revision": _int(flow.get("allocation_assignment_revision")),
         "vendor_override_revision": _int(flow.get("vendor_override_revision")),
         "flow_amount_override_revision": _int(
             flow.get("flow_amount_override_revision")

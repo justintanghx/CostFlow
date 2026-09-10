@@ -1,6 +1,6 @@
 """Leaf-local value precedence shared by canonical facts and Flow presentation."""
 
-LEAF_EDIT_FIELDS = frozenset({"include_in_dynamic", "remark", "recognized_vendor_name"})
+LEAF_EDIT_FIELDS = frozenset({"include_in_dynamic", "remark", "recognized_vendor_name", "attributed_contract"})
 
 
 def require_explicit_flow_scope(payload, identities):

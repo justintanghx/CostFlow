@@ -2143,6 +2143,8 @@ class PostgresReadModelProvider:
                        ) as attributed_contract_entries,
                        coalesce(override.revision, attribution.output_revision, 0)
                          as contract_override_revision,
+                       coalesce(override.revision,0) as allocation_assignment_revision,
+                       coalesce(manual.leaf_overrides_json::jsonb->>'attributed_contract','') as allocation_line_id,
                        coalesce(vendor_override_revision.revision, 0)
                          as vendor_override_revision,
                        coalesce(nullif(amount_override.value, ''), source.amount)
@@ -3029,7 +3031,7 @@ class PostgresReadModelProvider:
                                   and coalesce(scope_dictionary.is_deleted,0)=0
                                 limit 1
                               ), '') as scope_cost_code_description,
-                              split_amount, raw_json as line_raw_json,
+                              split_amount, raw_json as line_raw_json, revision as allocation_revision,
                               coalesce((select business.revision from business_revisions business
                                 where business.entity_key='contract_ledger_line:' || cloud_contract_ledger_lines.id),
                                 revision) as revision, updated_at
@@ -4404,6 +4406,8 @@ def _flow_detail(row: Mapping[str, Any]) -> dict[str, Any]:
         "contract_ids": _json_value(row.get("contract_ids_json")),
         "attributed_contract_entries": _json_value(row.get("attributed_contract_entries")) or [],
         "contract_override_revision": _int(row.get("contract_override_revision")),
+        "allocation_line_id": _text(row.get("allocation_line_id")),
+        "allocation_assignment_revision": _int(row.get("allocation_assignment_revision")),
         "vendor_override_revision": _int(row.get("vendor_override_revision")),
         "flow_amount_override_revision": _int(
             row.get("flow_amount_override_revision")
@@ -4496,6 +4500,19 @@ def _decode_flow_inventory_values(serialized: str) -> dict[str, str]:
         if end > len(encoded):
             return {}
         values[field] = encoded[start:end].decode("utf-8")
+        offset = end
+    marker = b"allocation_line_id:"
+    if encoded[offset:].startswith(marker):
+        separator = encoded.find(b":", offset + len(marker))
+        try:
+            length = int(encoded[offset + len(marker):separator])
+        except ValueError:
+            return {}
+        start = separator + 1
+        end = start + length
+        if separator < 0 or length <= 0 or end != len(encoded):
+            return {}
+        values["allocation_line_id"] = encoded[start:end].decode("utf-8")
         offset = end
     return values if offset == len(encoded) else {}
 
@@ -5036,6 +5053,9 @@ def _flow_canonical_row_sql(
             )
         value = f"coalesce(({expression})::text, '')"
         expressions.append(f"octet_length(convert_to({value}, 'UTF8'))::text || ':' || {value}")
+    allocation = "coalesce(manual.leaf_overrides_json::jsonb->>'attributed_contract','')"
+    expressions.append(f"case when {allocation}='' then '' else 'allocation_line_id:' || "
+                       f"octet_length(convert_to({allocation},'UTF8'))::text || ':' || {allocation} end")
     return " || ".join(expressions)
 
 

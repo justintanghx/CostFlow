@@ -369,7 +369,8 @@ def normalize_runtime_snapshot(
     if clean_view in {"flow", "cost_code", "off_process_cost"}:
         from .contract_candidates import bind_contract_candidates
 
-        source_rows = bind_contract_candidates(source_rows, candidate_sources)
+        source_rows = bind_contract_candidates(source_rows, candidate_sources,
+            allocation_lines=clean_view in {"flow", "cost_code"})
     native.setdefault(
         "source_complete",
         bool(native.get("complete", False)),
@@ -1110,6 +1111,13 @@ def _flow_mutations(
         expected_revision=_int(values.get("contract_override_revision")),
         payload={"row_id": row_id, "project_id": project_id, "field_key": "contract_ids"},
     )
+    if values.get("_contract_allocation_selection"):
+        mutations["attributed_contract"] = _descriptor(
+            entity_type="split_row", entity_id=row_id, field_key="attributed_contract",
+            expected_revision=row_revision, operation="update",
+            payload={"row_id": row_id, "project_id": project_id, "field_key": "attributed_contract",
+                     "expected_assignment_revision": _int(values.get("allocation_assignment_revision"))},
+        )
     return mutations
 
 

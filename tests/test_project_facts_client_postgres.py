@@ -108,9 +108,10 @@ def test_real_project_facts_http_runtime_cache_and_qt_views(postgres_dsn, tmp_pa
             with cache._connect() as conn:
                 assert conn.execute("select count(*) from verified_snapshots").fetchone()[0] == 1
             grid = Grid()
+            allocation_commands = []
             try:
                 for view in ("cost_code", "supplier", "fee_category", "cost_summary_detail"):
-                    rows, _, _ = CloudAuthorityMixin._v2_cloud_grid_rows_with_metadata(
+                    rows, _, row_metadata = CloudAuthorityMixin._v2_cloud_grid_rows_with_metadata(
                         SimpleNamespace(_v2_hidden_keys=set()), snapshots[view], ViewMode(view))
                     grid.apply_state(rows=rows, mode=ViewMode(view))
                     grid.resize(1000, 500)
@@ -138,8 +139,15 @@ def test_real_project_facts_http_runtime_cache_and_qt_views(postgres_dsn, tmp_pa
                         grid.cellEdited.connect(lambda *args, target=edited: target.append(args))
                         editor.set_value(labels[0])
                         grid.itemDelegate().setModelData(editor, model, index)
-                        assert edited[-1][-1] == "contract-child"
+                        assert edited[-1][-1] == "line-child"
                         assert model.data(index, Qt.ItemDataRole.DisplayRole) == labels[0]
+                        host = SimpleNamespace(_v2_cloud_runtime_instance=lambda: runtime, _v2_dyn_grid=grid)
+                        assert CloudAuthorityMixin._v2_submit_authoritative_cell_edit(
+                            host, unassigned.row_id, "attributed_contract", "", edited[-1][-1],
+                            authority_snapshot=snapshots[view], authority_meta=row_metadata[unassigned.row_id],
+                            authority_mode=ViewMode.COST_CODE, commands_out=allocation_commands)
+                        assert len(allocation_commands) == 1
+                        assert allocation_commands[0].payload["expected_allocation_revision"] == 1
                     elif view == "cost_summary_detail":
                         from costflow.views.presenter import build_footer_row
                         assert rows[0].cells["csd_code"] == "01-00-0000 General"
@@ -174,7 +182,11 @@ def test_real_project_facts_http_runtime_cache_and_qt_views(postgres_dsn, tmp_pa
                     async with repository._pool.connection() as connection:
                         async with connection.cursor() as cur:
                             await cur.execute("insert into business_revisions(entity_key,revision) values"
-                                              "('split_row:published-1-0',1) on conflict do nothing")
+                                              "('split_row:published-1-0',1),('split_row:published-1-1',1) on conflict do nothing")
+                    command = allocation_commands[0]
+                    await _commit(repository, UserContext(user_id="leaf-editor", role="super_admin"),
+                                  command.entity_type, command.entity_id, operation=command.operation,
+                                  revision=int(command.expected_revision), payload=command.payload)
                     await _commit(repository, UserContext(user_id="leaf-editor", role="super_admin"),
                                   "split_row", "published-1-0", operation="update", revision=1,
                                   payload={"project_id": "project-1", "field_key": "remark", "new_value": "Only this leaf"})
@@ -184,6 +196,29 @@ def test_real_project_facts_http_runtime_cache_and_qt_views(postgres_dsn, tmp_pa
                     await repository._pool.close()
 
             _run_async(edit_leaf_and_publish())
+            from business_api.postgres_read_models import (
+                _decode_flow_inventory_values,
+                _flow_details_content_hash,
+            )
+            from costflow.services.cloud_runtime import _canonical_flow_row_bytes
+            from costflow.services.runtime_presentation import flow_display_aliases
+
+            inventories = []
+            original_inventory = provider._flow_content_inventory
+            def capture_inventory(*args, **kwargs):
+                result = original_inventory(*args, **kwargs)
+                inventories.extend(result[2])
+                return result
+            provider._flow_content_inventory = capture_inventory
+            complete_flow = provider.flow_projection(project_ids=("project-1",), limit=200)
+            assert not complete_flow["has_more"]
+            for row_id, _, serialized in inventories:
+                row = next(item for item in complete_flow["details"] if item["row_id"] == row_id)
+                native_values = _decode_flow_inventory_values(serialized)
+                client_values = _decode_flow_inventory_values(_canonical_flow_row_bytes({**row, **flow_display_aliases(row)}).decode())
+                assert native_values == client_values
+            assert complete_flow["full_content_hash"] == _flow_details_content_hash(complete_flow["details"])
+            assert next(row for row in complete_flow["details"] if row["row_id"] == "published-1-1")["allocation_line_id"] == "line-child"
             revisions = []
             for independent_runtime in (runtime, second_runtime):
                 independent_runtime.invalidate_snapshot(scope)
@@ -197,6 +232,9 @@ def test_real_project_facts_http_runtime_cache_and_qt_views(postgres_dsn, tmp_pa
                 sibling = next(row for row in refreshed_rows if row.source_row_id == "published-1-1")
                 assert selected.raw_cells["remark"] == "Only this leaf"
                 assert sibling.raw_cells["remark"] != "Only this leaf"
+                assert sibling.raw_cells["allocation_line_id"] == "line-child"
+                assert sibling.raw_cells["contract_ids"] == ["contract-child"]
+                assert selected.raw_cells["allocation_line_id"] == ""
             assert revisions[0] == revisions[1]
     finally:
         provider.close()

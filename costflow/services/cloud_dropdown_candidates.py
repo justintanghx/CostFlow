@@ -77,6 +77,7 @@ _LEGACY_MESSAGE_KEYS = {
 class DropdownCandidate:
     label: str
     value: str
+    revision: int | None = None
 
 
 @dataclass(frozen=True)
@@ -229,7 +230,10 @@ def parse_candidate_source(
             return _unavailable_source(key)
         seen_labels.add(folded_label)
         seen_values.add(folded_value)
-        options.append(DropdownCandidate(label=label, value=value))
+        option_revision = raw_option.get("revision")
+        if option_revision is not None and (type(option_revision) is not int or option_revision < 0):
+            return _unavailable_source(key)
+        options.append(DropdownCandidate(label=label, value=value, revision=option_revision))
     if state == READY and not options:
         return _unavailable_source(key)
     if state in {READY_EMPTY, UNAVAILABLE} and options:
@@ -345,6 +349,8 @@ def bind_contract_candidates(rows, sources, *, allocation_lines=False):
     for raw in rows:
         row = dict(raw)
         values = dict(row.get("values") or row)
+        use_allocations = allocation_lines and not values.get("is_off_process")
+        values["_contract_allocation_selection"] = use_allocations
         project_id = str(values.get("recognized_project_id") or values.get("project_id") or "")
         code = _contract_cost_code(
             values.get("recognized_cost_code_key")
@@ -353,7 +359,7 @@ def bind_contract_candidates(rows, sources, *, allocation_lines=False):
             or values.get("scope_cost_code")
             or values.get("cost_code")
         )
-        scope_identity = [project_id, "allocation_lines"] if allocation_lines else [project_id, code]
+        scope_identity = [project_id, "allocation_lines"] if use_allocations else [project_id, code]
         key = "contract_ledger:" + sha256(json.dumps(scope_identity).encode()).hexdigest()[:20]
         if CONTRACT_SOURCE in sources and key not in sources:
             if catalog.get("state") not in {"ready", "ready_empty"}:
@@ -365,10 +371,10 @@ def bind_contract_candidates(rows, sources, *, allocation_lines=False):
                     if applicable_contract(entry, project_id, code)
                 ]
                 options = [{"label": entry["label"], "value": entry["id"]} for entry in choices]
-                if allocation_lines:
+                if use_allocations:
                     from .contract_display import contract_allocation_text
 
-                    options = [{"label": contract_allocation_text(entry, line), "value": line["id"]}
+                    options = [{"label": contract_allocation_text(entry, line), "value": line["id"], "revision": line.get("revision", 0)}
                                for entry in entries_by_project.get(project_id, ())
                                for line in entry.get("lines") or ()
                                if line.get("id") and line.get("project_id") == project_id

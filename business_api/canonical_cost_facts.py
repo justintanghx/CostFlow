@@ -59,6 +59,7 @@ def canonical_flow_cost_facts_cte(*, name: str = "canonical_flow_cost_facts", pr
              leaf.recognized_cost_code_state,
              manual.leaf_overrides_json::jsonb->>'recognized_vendor_id' as leaf_vendor_id,
              manual.leaf_overrides_json::jsonb->>'recognized_vendor_name' as leaf_vendor_name,
+             coalesce(manual.leaf_overrides_json::jsonb->>'attributed_contract','') as allocation_line_id,
              leaf.cost_code as split_cost_code,
              coalesce(nullif({effective_recognized_code_sql()},''),'(unrecognized)') as cost_code,
              coalesce(leaf.split_amount,0)::numeric as split_amount,

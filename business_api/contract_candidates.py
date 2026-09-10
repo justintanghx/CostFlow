@@ -62,6 +62,7 @@ def contract_candidate_catalog(payload, *, project_ids=None):
                     "project_id": str(line.get("project_id") or contract.get("project_id") or ""),
                     "scope_cost_code": str(line.get("scope_cost_code") or ""),
                     "split_amount": line.get("split_amount"),
+                    "revision": int(line.get("allocation_revision", line.get("revision", 0)) or 0),
                 }
                 for line in contract_lines
             ],
@@ -80,6 +81,7 @@ def contract_candidate_catalog(payload, *, project_ids=None):
                 f" [{index}]" if len(matches) > 1 else ""
             )
     return {
+        "allocation_selection_version": 1,
         "state": "ready" if entries else "ready_empty",
         "revision": str(payload.get("projection_revision") or ""),
         "message_key": "",

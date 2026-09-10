@@ -867,6 +867,17 @@ values per leaf rather than sharing the first leaf's values across the record;
 the current reader also accepts stored v1 facts. Immutable source fields still
 must agree across siblings.
 
+Contract choices in Flow and project Cost Code views identify valid allocation
+lines across the current project, independent of the selected leaf's cost code.
+They show contract total, line allocation and the difference against allocations
+in all projects. Empty placeholders are excluded; an explicit zero remains a
+valid line. One typed leaf mutation binds both allocation and assignment
+revisions and atomically saves the contract, allocation identity and recognized
+dictionary code. Unknown allocation codes remain unclassified. Original code
+and amounts stay unchanged; clearing attribution retains the recognized code.
+One undo restores the complete prior assignment and recognition input mode.
+Off-process contract choices retain their existing scope rules.
+
 Budget contribution diagnostics travel with the same persisted financial rollup
 and current budget version. They expose source version, worksheet and original
 row position, the shared contribution selector's included/excluded rows, and

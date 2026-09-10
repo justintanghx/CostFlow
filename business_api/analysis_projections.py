@@ -1108,6 +1108,7 @@ def _load_cost_scope(
                    ) as attachment_count,
                    fact.attachment,fact.split_row_type,fact.split_basis,
                    fact.remark,
+                   fact.allocation_line_id,
                    fact.include_in_dynamic,
                    fact.include_in_dynamic_revision as cell_state_revision,
                    fact.remark_state_revision,
@@ -1117,6 +1118,7 @@ def _load_cost_scope(
                    case when fact.leaf_vendor_name is not null then 'user'
                         else coalesce(vendor.recognized_vendor_state,'') end as vendor_state,
                    override.contract_ids_json as override_contract_ids_json,
+                   coalesce(override.revision,0) as allocation_assignment_revision,
                    coalesce(override.contract_ids_json,
                             attribution.contract_ids_json,'[]') as contract_ids_json,
                    coalesce(override.revision,attribution.output_revision,0)
