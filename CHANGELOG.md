@@ -7,7 +7,8 @@
 - Keep combined filters and column filters intersected, with explicit checklist
   selection and scope-bound complete Flow snapshots and recoverable reads.
 - Preserve leaf identities and raw source fields through edits, undo and reimport;
-  retire proven superseded automatic identities and validate intentional zero-leaf results.
+  retire proven superseded automatic identities, derive leaf membership after merging
+  retained and automatic trees, and validate intentional zero-leaf results.
 - Classify financial contributions before rollup, use explicit contract allocations,
   allow unknown allocation inputs as unclassified, and enable explicit manual incurred values.
 - Recover temporary session failures without forced logout, retain true revocation,

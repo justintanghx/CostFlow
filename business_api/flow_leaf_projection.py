@@ -2261,7 +2261,14 @@ def _merge_manual_projection_rows(
                 else automatic.recognized_cost_code_desc
             ),
         )
-    return sorted(merged.values(), key=lambda row: (row.sort_order, row.row_id))
+    # Leaf membership belongs to the final tree. A retained parent can look
+    # like a leaf in the partial manual input before automatic children return.
+    # Preserve its identity/amount while preventing it from contributing again.
+    parent_ids = {row.parent_row_id for row in merged.values() if row.parent_row_id}
+    return sorted(
+        (replace(row, is_leaf=row.row_id not in parent_ids) for row in merged.values()),
+        key=lambda row: (row.sort_order, row.row_id),
+    )
 
 
 async def _insert_leaf_rows(

@@ -1510,7 +1510,7 @@ def test_amount_only_modified_leaf_refreshes_automatic_recognition() -> None:
 @pytest.mark.parametrize("manual_id", ["record", "manual-uuid"])
 def test_restructured_manual_tree_refreshes_automatic_sibling_recognition(manual_id) -> None:
     source = _source_row()
-    automatic = _oracle_rows(source)
+    automatic = _automatic_projection_rows(source, _oracle_rows(source), output_revision=7, project_identities={})
     assert len(automatic) >= 2
     stale_automatic = replace(
         automatic[0],
@@ -1552,14 +1552,16 @@ def test_restructured_manual_tree_refreshes_automatic_sibling_recognition(manual
 
 
 def test_deleted_parent_suppresses_new_automatic_descendants():
-    automatic = _oracle_rows(_source_row())
+    source = _source_row()
+    automatic = _automatic_projection_rows(source, _oracle_rows(source), output_revision=7, project_identities={})
     parent = next(row for row in automatic if row.parent_row_id is None)
     added = replace(automatic[-1], row_id="new-source-descendant", parent_row_id=automatic[-1].row_id)
     assert _merge_manual_projection_rows([*automatic, added], [], deleted_row_ids={parent.row_id}) == []
 
 
 def test_deleted_parent_preserves_child_moved_to_manual_parent():
-    automatic = _oracle_rows(_source_row())
+    source = _source_row()
+    automatic = _automatic_projection_rows(source, _oracle_rows(source), output_revision=7, project_identities={})
     parent = next(row for row in automatic if row.parent_row_id is None)
     child = next(row for row in automatic if row.parent_row_id == parent.row_id)
     new_parent = replace(parent, row_id="manual-parent", is_user_modified=True)

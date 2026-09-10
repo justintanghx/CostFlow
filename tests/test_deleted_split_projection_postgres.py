@@ -16,6 +16,38 @@ from tests.test_master_edit_history_postgres import _commit
 postgres_dsn = _postgres_dsn
 
 
+@pytest.mark.parametrize("source_filter", ["speed_lark", "payment_lark", "ramp"])
+def test_partial_persisted_parent_does_not_count_again_after_automatic_children_return(postgres_dsn, source_filter):
+    async def scenario(repository, user, source, parent, leaves, mutate):
+        del user, source, mutate
+        try:
+            async with repository._pool.connection() as conn:
+                async with conn.cursor() as cur:
+                    # Historical first edits could retain only the parent input.
+                    # Its automatic children are reconstructed from source data.
+                    await cur.execute(
+                        "insert into split_rows(row_id,record_id,record_key,parent_row_id,level,sort_order,"
+                        "project_name,cost_code,split_amount,revision) "
+                        "select row_id,record_id,record_key,parent_row_id,level,sort_order,"
+                        "project_name,cost_code,split_amount,1 from business_flow_projection_leaf_rows where row_id=%s",
+                        (parent["row_id"],),
+                    )
+                    await cur.execute("select to_jsonb(t) as value from split_rows t")
+                    original_input = await cur.fetchall()
+                    for revision in (2, 3):
+                        await rebuild_flow_leaf_projection(cur, source_key=source_filter, output_revision=revision)
+                        await cur.execute("select row_id,is_leaf,split_amount from business_flow_projection_leaf_rows")
+                        result = await cur.fetchall()
+                        assert {row["row_id"] for row in result if row["is_leaf"]} == {row["row_id"] for row in leaves}
+                        assert sum(row["split_amount"] for row in result if row["is_leaf"]) == sum(row["split_amount"] for row in leaves)
+                        await cur.execute("select to_jsonb(t) as value from split_rows t")
+                        assert await cur.fetchall() == original_input
+        finally:
+            await repository._pool.close()
+
+    _run_async(_deleted_tree(postgres_dsn, source_filter, first_delete="partial-parent", scenario=scenario))
+
+
 @pytest.mark.parametrize("source_filter", ["speed_lark", "", "ramp"])
 def test_deleted_automatic_leaf_and_whole_tree_stay_deleted_after_rebuild(postgres_dsn, source_filter):
     _run_async(_deleted_tree(postgres_dsn, source_filter))
