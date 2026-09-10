@@ -3,6 +3,20 @@
 LEAF_EDIT_FIELDS = frozenset({"include_in_dynamic", "remark", "recognized_vendor_name"})
 
 
+def require_explicit_flow_scope(payload, identities):
+    """Old record-wide writes cannot silently substitute for a leaf edit."""
+    from .repository import MutationRejected
+
+    if len(identities) <= 1:
+        return
+    rows = sorted(str(row["row_id"]) for row in identities)
+    claimed = payload.get("affected_row_ids")
+    if (payload.get("operation_scope") != "flow" or not isinstance(claimed, list)
+            or sorted(str(row_id) for row_id in claimed) != rows):
+        raise MutationRejected(409, "flow_scope_confirmation_required",
+                               "this operation affects multiple leaf rows; use a leaf edit or review the complete flow scope")
+
+
 def leaf_override_sql(field: str, fallback: str, *, alias: str = "manual") -> str:
     """Presence, including an explicit empty/false value, wins over flow/source."""
     if field not in LEAF_EDIT_FIELDS | {"recognized_vendor_id"} or not alias.isidentifier():

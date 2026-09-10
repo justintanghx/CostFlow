@@ -34,6 +34,11 @@ async def _scenario(dsn):
             await _commit(repository, user, "cell_state", "901:remark", revision=1, payload={
                 "project_id": "project-1", "record_id": 901, "column": "remark", "new_value": "unsafe broad edit"})
         assert rejected.value.code == "flow_scope_confirmation_required"
+        with pytest.raises(MutationRejected) as rejected_vendor:
+            await _commit(repository, user, "vendor_resolution_override", "901", revision=0, payload={
+                "project_id": "project-1", "project_ids": ["project-1"], "field_key": "recognized_vendor_name",
+                "new_value": "Recipient B"})
+        assert rejected_vendor.value.code == "flow_scope_confirmation_required"
         await _commit(repository, user, "split_row", "published-1-0", operation="update", revision=1,
                       payload={"project_id": "project-1", "field_key": "include_in_dynamic", "new_value": False})
         await _commit(repository, user, "split_row", "published-1-0", operation="update", revision=2,

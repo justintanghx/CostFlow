@@ -1167,13 +1167,10 @@ async def apply_cell_state_mutation(
         )
     for project_id in project_ids:
         await _require_project(cur, project_id, user)
-    if provenance == "user" and not restoring_history and len(identity_rows) > 1:
-        affected_rows = sorted(str(row["row_id"]) for row in identity_rows)
-        claimed_rows = body.payload.get("affected_row_ids")
-        if (body.payload.get("operation_scope") != "flow" or not isinstance(claimed_rows, list)
-                or sorted(str(row_id) for row_id in claimed_rows) != affected_rows):
-            raise MutationRejected(409, "flow_scope_confirmation_required",
-                                   "this legacy operation affects multiple leaf rows; use a current leaf edit or review the complete flow scope")
+    if provenance == "user" and not restoring_history:
+        from .leaf_cell_overrides import require_explicit_flow_scope
+
+        require_explicit_flow_scope(body.payload, identity_rows)
     await cur.execute(
         """select revision from cell_state
         where org_id=%s and record_id=%s and "column"=%s for update""",
@@ -1383,7 +1380,7 @@ async def apply_vendor_resolution_override_mutation(
     vendor_name = str(matches[0].get("vendor_name") or requested_name).strip()
 
     await cur.execute(
-        """select distinct leaf.source_key,leaf.record_key,
+        """select distinct leaf.row_id,leaf.source_key,leaf.record_key,
         leaf.recognized_project_id as project_id
         from business_flow_projection_leaf_rows leaf
         join source_transactions source
@@ -1447,6 +1444,10 @@ async def apply_vendor_resolution_override_mutation(
     for project_id in project_ids:
         await _require_project(cur, project_id, user)
 
+    if not restoring_history:
+        from .leaf_cell_overrides import require_explicit_flow_scope
+
+        require_explicit_flow_scope(body.payload, identities)
     for column, value in (
         ("recognized_vendor_id", vendor_id),
         ("recognized_vendor_name", vendor_name),
