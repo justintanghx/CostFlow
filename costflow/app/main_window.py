@@ -2113,7 +2113,7 @@ class MainWindow(
             self._v2_data_state_banner_container
         )
         self._v2_data_state_banner_dismiss_btn.setObjectName("DataStateBannerDismiss")
-        self._v2_data_state_banner_dismiss_btn.setText("×")
+        self._v2_data_state_banner_dismiss_btn.setText(_ui_t("common.close"))
         self._v2_data_state_banner_dismiss_btn.setToolTip(_ui_t("common.close"))
         self._v2_data_state_banner_dismiss_btn.setAccessibleName(_ui_t("common.close"))
         self._v2_data_state_banner_dismiss_btn.clicked.connect(

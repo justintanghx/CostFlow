@@ -1422,6 +1422,8 @@ def test_project_budget_composite_surfaces_detail_mismatch_after_cloud_readback(
     assert not window._v2_data_state_banner.isHidden()
     assert window._v2_data_state_banner.text() == expected
     assert not window._v2_data_state_banner_dismiss_btn.isHidden()
+    assert window._v2_data_state_banner_dismiss_btn.text() == t("common.close")
+    assert window._v2_data_state_banner_dismiss_btn.sizeHint().height() >= 32
 
     window._v2_presence_unavailable_reason = {
         "message_key": "status.cloud.live_unavailable"

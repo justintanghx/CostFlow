@@ -5892,6 +5892,16 @@ class CloudAuthorityMixin:
         )
         banner.setVisible(True)
         if dismiss_button is not None:
+            dismiss_button.setText(_ui_t("common.close"))
+            dismiss_button.setToolTip(_ui_t("common.close"))
+            dismiss_button.setAccessibleName(_ui_t("common.close"))
+            dismiss_button.setStyleSheet(
+                "QToolButton { font-size: 13px; font-weight: 600; "
+                "padding: 6px 12px; min-height: 20px; "
+                f"color: {foreground}; background: {background}; "
+                f"border: 1px solid {border}; border-radius: 7px; }} "
+                f"QToolButton:hover, QToolButton:focus {{ border: 2px solid {foreground}; }}"
+            )
             dismiss_button.setVisible(bool(clean_identity and tone == "warning"))
         if container is not None:
             container.setVisible(True)
