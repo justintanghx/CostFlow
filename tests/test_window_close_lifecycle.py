@@ -140,7 +140,14 @@ def test_loading_process_exits_and_releases_its_real_single_instance_lock(tmp_pa
 
     app_id = "CostFlow.LifecycleTest." + uuid.uuid4().hex
     script = textwrap.dedent(r'''
-        import os, sys, threading
+        import os, sys, threading, time
+        started_at = time.monotonic()
+        phase_state = {'current': 'child_started'}
+        def phase(name, **details):
+            phase_state['current'] = name
+            fields = ' '.join(f'{key}={value}' for key, value in sorted(details.items()))
+            print(f'LIFECYCLE {time.monotonic() - started_at:.3f}s {name} {fields}', flush=True)
+        phase('child_started', mode=sys.argv[3])
         from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
         from PyQt6.QtCore import QTimer
         from PyQt6.QtWidgets import QApplication
@@ -152,13 +159,16 @@ def test_loading_process_exits_and_releases_its_real_single_instance_lock(tmp_pa
         from costflow.services.cloud_runtime import HttpCloudRuntime, HttpxCloudRuntimeAdapter, SessionReady
         from costflow.workers.cloud_runtime_worker import CloudSnapshotWorker
         from types import SimpleNamespace
+        phase('imports_ready')
         app = QApplication([])
         guard = SingleInstanceGuard(sys.argv[1])
         assert guard.try_acquire()
+        phase('mutex_acquired')
         app._costflow_single_instance = guard
         accepted, release = threading.Event(), threading.Event()
         class Handler(BaseHTTPRequestHandler):
             def do_GET(self):
+                phase('http_request_accepted')
                 accepted.set()
                 release.wait(15)
                 try:
@@ -176,7 +186,9 @@ def test_loading_process_exits_and_releases_its_real_single_instance_lock(tmp_pa
             token_provider=lambda: 'test-token', session_id_provider=lambda: 'test-session',
             session_registrar=lambda: SessionReady('test-user', 'test-session', True), timeout_seconds=30)
         runtime = HttpCloudRuntime(adapter)
+        phase('window_construct_begin')
         window = MainWindow()
+        phase('window_construct_ready')
         window._v2_close_confirmation_granted = True
         window._v2_cloud_runtime = runtime
         loading_window = window
@@ -197,38 +209,55 @@ def test_loading_process_exits_and_releases_its_real_single_instance_lock(tmp_pa
             window._v2_cloud_workers = []
             window.source_refresh_workers = {'ramp': worker}
             def launch(playwright, **kwargs):
+                phase('browser_launch_begin')
                 context = launch_persistent(playwright, user_data_dir=worker.profile_dir, headless=True)
+                phase('browser_launch_ready')
                 context.route('**/*', lambda route: route.fulfill(
                     status=200, content_type='text/html', body='<html><body>Local login fixture</body></html>'))
                 return context
             worker.launch_ramp_browser_context = launch
             def open_login(context, page):
+                phase('login_navigation_begin')
                 page.goto('https://costflow.test/login')
+                phase('login_navigation_ready')
                 return page
             worker.open_ramp_transactions_page = open_login
             def waiting_for_login(page, timeout):
                 assert page.locator('body').inner_text() == 'Local login fixture'
+                phase('login_wait_ready')
                 accepted.set()
                 return False
             worker.wait_for_ramp_transactions_ready = waiting_for_login
         window.show()
+        worker.started.connect(lambda: phase('worker_started'))
+        worker.finished.connect(lambda: phase('worker_finished'))
+        phase('worker_start_requested')
         worker.start()
         poll = QTimer()
         def close_when_loading():
             if accepted.is_set():
                 poll.stop()
+                phase('window_close_begin')
                 window.close()
+                phase('window_close_returned')
         poll.timeout.connect(close_when_loading)
         poll.start(25)
-        QTimer.singleShot(12000, lambda: os._exit(7))
+        def watchdog_expired():
+            phase('watchdog_expired', last_phase=phase_state['current'],
+                  accepted=accepted.is_set(), close_requested=bool(getattr(window, '_v2_close_requested', False)))
+            os._exit(7)
+        QTimer.singleShot(12000, watchdog_expired)
+        phase('app_loop_begin')
         result = app.exec()
+        phase('app_loop_exited', result=result)
         from PyQt6 import sip
         assert accepted.is_set() and (sip.isdeleted(worker) or not worker.isRunning())
         release.set()
         server.shutdown()
         server.server_close()
         guard.release()
-        print('LOADING_PROCESS_CLOSED')
+        phase('mutex_released')
+        print('LOADING_PROCESS_CLOSED', flush=True)
         sys.exit(result)
     ''')
     env = dict(os.environ, QT_QPA_PLATFORM="offscreen", PYTHONPATH=str(Path(__file__).resolve().parents[1]))
