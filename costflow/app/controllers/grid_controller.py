@@ -4846,7 +4846,10 @@ class GridMixin:
     def _v2_remember_frozen_count_for_mode(self) -> None:
         if self._v2_dyn_grid is None or self._v2_view_mode is None:
             return
-        key = getattr(self._v2_view_mode, "value", str(self._v2_view_mode))
+        model_getter = getattr(self._v2_dyn_grid, "grid_model", None)
+        model = model_getter() if callable(model_getter) else None
+        installed_mode = getattr(model, "_mode", None) or self._v2_view_mode
+        key = getattr(installed_mode, "value", str(installed_mode))
         self._v2_frozen_count_by_mode[key] = int(self._v2_dyn_grid.frozen_count())
 
     def _v2_persist_frozen_counts(self) -> None:

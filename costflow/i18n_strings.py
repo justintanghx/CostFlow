@@ -4490,6 +4490,10 @@ DYNAMIC_UI_TEMPLATES: dict[str, dict[str, str]] = {
         "zh": "登录尝试过多，账号或网络已暂时锁定。请稍后再试，不要连续点击登录。",
         "en": "Too many sign-in attempts temporarily locked this account or network. Wait before trying again; do not repeatedly click Log In.",
     },
+    "login.show_password": {"zh": "显示", "en": "Show"},
+    "login.hide_password": {"zh": "隐藏", "en": "Hide"},
+    "login.attempt_counts": {"zh": "已失败 {failure_count} 次，剩余 {remaining_attempts} 次。", "en": "Failed attempts: {failure_count}. Remaining attempts: {remaining_attempts}."},
+    "login.retry_countdown": {"zh": "请在 {seconds} 秒后重试。", "en": "Try again in {seconds} seconds."},
     "login.generic_failed.message": {
         "zh": "登录未完成，请重试。",
         "en": "Sign-in did not complete. Try again.",

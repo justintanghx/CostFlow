@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 
-from PyQt6.QtCore import QModelIndex, QSortFilterProxyModel, Qt, pyqtSignal
+from PyQt6.QtCore import QModelIndex, QPoint, QSortFilterProxyModel, Qt, pyqtSignal
 from PyQt6.QtWidgets import (
     QDialog,
     QFrame,
@@ -411,7 +411,7 @@ def attach_excel_column_filter(view: QTableView, source_model) -> ExcelColumnFil
         )
         x = header.sectionViewportPosition(col)
         gpos = header.mapToGlobal(header.rect().topLeft())
-        dlg.move(gpos.x() + x, gpos.y() + header.height())
+        dlg.position_at(gpos + QPoint(x, header.height()))
         if dlg.exec() != QDialog.DialogCode.Accepted:
             return
         spec = dlg.result_spec()

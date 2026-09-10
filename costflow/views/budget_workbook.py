@@ -211,6 +211,7 @@ class ProjectBudgetWorkbookWidget(QWidget):
                         editable=True,
                     )
                     sheet.setProperty("project_id", pid)
+                    self._wire_sheet_selection(sheet)
                     full = self._tab_label(pid, tab["tab_alias"])
                     idx = self.tabs.addTab(
                         sheet, fm.elidedText(full, Qt.TextElideMode.ElideRight, 160)
@@ -354,7 +355,14 @@ class ProjectBudgetWorkbookWidget(QWidget):
         )
         sheet.setProperty("project_id", project_id)
         sheet.setProperty("costflow_authoritative_version_id", version_id)
+        self._wire_sheet_selection(sheet)
         return sheet
+
+    def _wire_sheet_selection(self, sheet):
+        wire = getattr(self._window, "_v2_wire_selection_stats", None)
+        if callable(wire):
+            for table in sheet._all_views():
+                wire(table)
 
     def locate_authoritative_version(self, project_id: str, version_id: str = "") -> bool:
         """Focus the exact published budget tab without changing its version."""
@@ -1080,6 +1088,9 @@ class BudgetSummaryWidget(QWidget):
         self._type_cb.currentIndexChanged.connect(self._apply_filters)
         self._owner_cb.currentIndexChanged.connect(self._apply_filters)
         self._budget_cb.currentIndexChanged.connect(self._apply_filters)
+        wire = getattr(self._window, "_v2_wire_selection_stats", None)
+        if callable(wire):
+            wire(self.table)
         if autoload:
             self.reload()
 

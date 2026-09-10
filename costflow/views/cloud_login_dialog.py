@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
-from PyQt6.QtCore import Qt, pyqtSignal
+import math
+import time
+
+from PyQt6.QtCore import Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QPixmap
 from PyQt6.QtWidgets import (
     QCheckBox,
@@ -64,6 +67,21 @@ def _login_failure_message(reason_code: str, diagnostics_id: str = "") -> str:
         message=message,
         diagnostics_id=clean_diagnostics_id,
     )
+
+
+def _password_visibility_button(edit, parent):
+    button = QPushButton(_ui_t("login.show_password"), parent)
+    button.setCheckable(True)
+    button.setFlat(True)
+    button.setAutoDefault(False)
+    button.setObjectName("password_visibility")
+
+    def toggle(shown):
+        edit.setEchoMode(QLineEdit.EchoMode.Normal if shown else QLineEdit.EchoMode.Password)
+        button.setText(_ui_t("login.hide_password" if shown else "login.show_password"))
+
+    button.toggled.connect(toggle)
+    return button
 
 
 def _disconnect_login_worker(worker) -> None:
@@ -146,7 +164,10 @@ class CloudLoginDialog(QDialog):
 
         self.edt_password = QLineEdit(self)
         self.edt_password.setEchoMode(QLineEdit.EchoMode.Password)
-        form.addRow(_ui_t("ui.chrome.password"), self.edt_password)
+        password_row = QHBoxLayout()
+        password_row.addWidget(self.edt_password)
+        password_row.addWidget(_password_visibility_button(self.edt_password, self))
+        form.addRow(_ui_t("ui.chrome.password"), password_row)
 
         remember_row = QHBoxLayout()
         self.chk_remember = QCheckBox(_ui_t("ui.chrome.auto_login_next_time"), self)
@@ -336,6 +357,12 @@ class LoginForm(QWidget):
         self._client = client
         self._login_worker = None
         self._login_busy = False
+        self._login_retry_deadline = 0.0
+        self._login_failure_base = ""
+        self._login_failure_status = {}
+        self._login_retry_timer = QTimer(self)
+        self._login_retry_timer.setInterval(1000)
+        self._login_retry_timer.timeout.connect(self._refresh_login_failure)
         self._submit_after_worker_finished = False
         self.session_result: dict[str, object] | None = None
         self.offline_login = False  # compatibility flag; full-cloud login never sets it
@@ -361,6 +388,8 @@ class LoginForm(QWidget):
         if password:
             edit.setEchoMode(QLineEdit.EchoMode.Password)
         h.addWidget(edit, 1)
+        if password:
+            h.addWidget(_password_visibility_button(edit, frame))
         return frame, edit
 
     def _build_ui(self) -> None:
@@ -541,10 +570,26 @@ class LoginForm(QWidget):
         self.adjustSize()
 
     def _update_login_availability(self, *_args) -> None:
-        self.btn_login.setEnabled(not self._login_busy and self.update_panel.login_allowed)
+        self.btn_login.setEnabled(not self._login_busy and self.update_panel.login_allowed
+                                  and time.monotonic() >= self._login_retry_deadline)
+
+    def _refresh_login_failure(self):
+        message = self._login_failure_base
+        status = self._login_failure_status
+        if all(type(status.get(key)) is int for key in ("failure_count", "remaining_attempts")):
+            message += "\n" + _ui_t("login.attempt_counts").format(**status)
+        remaining = max(0, math.ceil(self._login_retry_deadline - time.monotonic()))
+        if remaining:
+            message += "\n" + _ui_t("login.retry_countdown").format(seconds=remaining)
+        else:
+            self._login_retry_timer.stop()
+        self._error(message)
+        self._update_login_availability()
 
     def _on_login(self) -> None:
         if self._login_worker is not None:
+            return
+        if time.monotonic() < self._login_retry_deadline:
             return
         if not self.update_panel.login_allowed:
             return
@@ -628,7 +673,13 @@ class LoginForm(QWidget):
             self.update_panel.require_update()
             self._error(_ui_t("login.update.server_required"))
             return
-        self._error(_login_failure_message(reason_code, diagnostics_id))
+        self._login_failure_base = _login_failure_message(reason_code, diagnostics_id)
+        self._login_failure_status = dict(getattr(worker, "login_status", {}) or {})
+        seconds = self._login_failure_status.get("retry_after_seconds", 0)
+        self._login_retry_deadline = time.monotonic() + (seconds if type(seconds) is int and seconds > 0 else 0)
+        self._refresh_login_failure()
+        if self._login_retry_deadline > time.monotonic():
+            self._login_retry_timer.start()
 
     def _login_worker_finished(self, worker) -> None:
         if worker is not self._login_worker:
@@ -649,6 +700,7 @@ class LoginForm(QWidget):
             self.submitted.emit()
 
     def cancel_login(self) -> None:
+        self._login_retry_timer.stop()
         _cancel_login_worker(self)
         self.update_panel.cancel()
         self._set_login_busy(False)

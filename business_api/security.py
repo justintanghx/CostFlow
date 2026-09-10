@@ -11,6 +11,14 @@ from dataclasses import dataclass
 class LockoutDecision:
     locked: bool
     retry_after_seconds: int = 0
+    failure_count: int | None = None
+    remaining_attempts: int | None = None
+
+    def login_status(self):
+        return {key: value for key, value in {
+            "failure_count": self.failure_count, "remaining_attempts": self.remaining_attempts,
+            "retry_after_seconds": self.retry_after_seconds,
+        }.items() if value is not None}
 
 
 @dataclass
@@ -53,7 +61,8 @@ class LoginLockoutStore:
             ),
             default=0,
         )
-        return LockoutDecision(locked=retry_after > 0, retry_after_seconds=retry_after)
+        return LockoutDecision(retry_after > 0, retry_after,
+                               self._failure_limit if retry_after else None, 0 if retry_after else None)
 
     def record_failure(self, *, username: str, ip_address: str) -> LockoutDecision:
         now = self._clock()
@@ -62,7 +71,8 @@ class LoginLockoutStore:
             bucket = self._buckets.setdefault(key, _LoginBucket())
             decisions.append(self._record_bucket_failure(bucket, now=now))
         retry_after = max((decision.retry_after_seconds for decision in decisions), default=0)
-        return LockoutDecision(locked=retry_after > 0, retry_after_seconds=retry_after)
+        failures = max((decision.failure_count or 0 for decision in decisions), default=0)
+        return LockoutDecision(retry_after > 0, retry_after, failures, max(0, self._failure_limit - failures))
 
     def record_success(self, *, username: str, ip_address: str) -> None:
         for key in self._keys(username=username, ip_address=ip_address):
@@ -70,13 +80,13 @@ class LoginLockoutStore:
 
     def _record_bucket_failure(self, bucket: _LoginBucket, *, now: float) -> LockoutDecision:
         if bucket.lock_until > now:
-            return LockoutDecision(True, int(bucket.lock_until - now))
+            return LockoutDecision(True, int(bucket.lock_until - now), self._failure_limit, 0)
         if bucket.window_started_at <= 0 or now - bucket.window_started_at > self._window_seconds:
             bucket.window_started_at = now
             bucket.failure_count = 0
         bucket.failure_count += 1
         if bucket.failure_count < self._failure_limit:
-            return LockoutDecision(False, 0)
+            return LockoutDecision(False, 0, bucket.failure_count, self._failure_limit - bucket.failure_count)
         bucket.failure_count = 0
         bucket.window_started_at = now
         bucket.lock_count += 1
@@ -86,7 +96,7 @@ class LoginLockoutStore:
             else self._lockout_seconds
         )
         bucket.lock_until = now + duration
-        return LockoutDecision(True, int(duration))
+        return LockoutDecision(True, int(duration), self._failure_limit, 0)
 
     @staticmethod
     def _keys(*, username: str, ip_address: str) -> tuple[str, ...]:

@@ -915,11 +915,13 @@ class BusinessApiClient:
             return json.loads(text) if text else {}
         detail = _detail_message(text)
         if status == 401:
-            raise self._auth_error(
+            error = self._auth_error(
                 detail or "business api authentication failed",
                 code=_error_code(text) or "authentication_failed",
                 diagnostics_id=_error_diagnostics_id(text),
             )
+            error.login_status = _login_status(text)
+            raise error
         if status == 426:
             raise BusinessApiClientVersionError(
                 detail or "desktop client version is unsupported",
@@ -931,11 +933,13 @@ class BusinessApiClient:
                 code=_error_code(text) or "business_api_unavailable",
                 diagnostics_id=_error_diagnostics_id(text),
             )
-        raise BusinessApiError(
+        error = BusinessApiError(
             detail or f"business api returned HTTP {status}",
             code=_error_code(text) or "business_api_error",
             diagnostics_id=_error_diagnostics_id(text),
         )
+        error.login_status = _login_status(text)
+        raise error
 
     def _notify_session_boundary(self, registered: dict[str, Any]) -> None:
         callback = self._session_boundary_callback
@@ -1127,6 +1131,19 @@ def _detail_message(text: str) -> str:
         if detail:
             return str(detail)
     return str(text or "").strip()
+
+
+def _login_status(text: str) -> dict[str, int]:
+    try:
+        payload = json.loads(text)
+        detail = payload.get("detail", payload)
+        if not isinstance(detail, dict) or detail.get("code") not in {"login_rejected", "login_temporarily_locked"}:
+            return {}
+        status = detail.get("login_status") or {}
+        return {key: status[key] for key in ("failure_count", "remaining_attempts", "retry_after_seconds")
+                if isinstance(status, dict) and type(status.get(key)) is int and status[key] >= 0}
+    except (TypeError, ValueError, AttributeError):
+        return {}
 
 
 def _error_code(text: str) -> str:

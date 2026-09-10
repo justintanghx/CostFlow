@@ -5,7 +5,7 @@ The provider keeps the cursor unchanged until its authoritative move completes.
 
 from __future__ import annotations
 
-from PyQt6.QtCore import Qt, pyqtSignal
+from PyQt6.QtCore import QSize, Qt, pyqtSignal
 from PyQt6.QtGui import QColor
 from PyQt6.QtWidgets import (
     QLabel,
@@ -44,6 +44,7 @@ class _UndoHistoryContent(QWidget):
         self._list.setMinimumWidth(420)
         self._list.setMaximumWidth(720)
         self._list.setTextElideMode(Qt.TextElideMode.ElideRight)
+        self._list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self._list.itemEntered.connect(self._on_hover)
         self._list.itemClicked.connect(self._on_click)
         lay.addWidget(self._list)
@@ -57,15 +58,17 @@ class _UndoHistoryContent(QWidget):
         self._direction = direction
         self._list.clear()
         self._targets = []
+        row_height = max(24, self._list.fontMetrics().height() + 8)
         for label, target in items:
             item = QListWidgetItem(str(label))
+            item.setSizeHint(QSize(0, row_height))
             item.setToolTip(str(label))
             self._list.addItem(item)
             self._targets.append(int(target))
         if items:
             self._apply_highlight(0)  # 默认高亮首项 = 撤/重做 1 步
             rows = min(len(items), MAX_STEPS)
-            self._list.setFixedHeight(rows * max(24, self._list.fontMetrics().height() + 8) + 4)
+            self._list.setFixedHeight(rows * row_height + 2 * self._list.frameWidth())
         else:
             self._footer.setText(t(f"undo_history.empty.{direction}"))
             self._list.setFixedHeight(28)

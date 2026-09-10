@@ -1234,6 +1234,7 @@ def create_app(
                     "modified_by",
                     "modified_at",
                     "entity_key",
+                    "login_status",
                 )
                 if key in detail
             }
@@ -1350,6 +1351,7 @@ def create_app(
                     detail={
                         "code": "login_temporarily_locked",
                         "message": "too many failed login attempts; retry later",
+                        "login_status": decision.login_status(),
                     },
                     headers={"Retry-After": str(decision.retry_after_seconds)},
                 )
@@ -1368,10 +1370,12 @@ def create_app(
                 detail={"code": "auth_backend_unavailable", "message": str(exc)},
             ) from exc
         except AuthError as exc:
+            login_status = {}
             if settings.login_lockout_enabled:
                 decision = await security.record_failure(
                     username=body.username, ip_address=ip_address
                 )
+                login_status = decision.login_status()
                 if decision.locked:
                     await _record_auth_diagnostic(
                         request,
@@ -1386,6 +1390,7 @@ def create_app(
                         detail={
                             "code": "login_temporarily_locked",
                             "message": "too many failed login attempts; retry later",
+                            "login_status": decision.login_status(),
                         },
                         headers={"Retry-After": str(decision.retry_after_seconds)},
                     ) from exc
@@ -1398,7 +1403,8 @@ def create_app(
             )
             raise HTTPException(
                 status_code=401,
-                detail={"code": "login_rejected", "message": "username or password is incorrect"},
+                detail={"code": "login_rejected", "message": "username or password is incorrect",
+                        "login_status": login_status},
             ) from exc
         if settings.login_lockout_enabled:
             await security.record_success(username=body.username, ip_address=ip_address)

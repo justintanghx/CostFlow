@@ -2675,7 +2675,7 @@ class MainWindow(
 
     @staticmethod
     def _selection_amount_values(model, indexes, cols, grid=None) -> list:
-        """Return selected business amounts with hierarchy/total de-duplication.
+        """Return the literal sum inputs for selected visible numeric cells.
 
         Main-grid columns are supplied directly.  Payment/metrics widgets put
         the same row/column metadata on their source model; proxy indexes are
@@ -2739,11 +2739,7 @@ class MainWindow(
                 if effective_cols is not None and 0 <= col_idx < len(effective_cols)
                 else None
             )
-            if effective_cols is not None and (
-                column is None or not bool(getattr(column, "is_amount", False))
-            ):
-                continue
-            raw = data_model.data(data_ix, _Qt.ItemDataRole.DisplayRole) or ""
+            raw = data_model.data(data_ix, _Qt.ItemDataRole.DisplayRole)
             if effective_cols is None or not (0 <= row < len(grid_rows)):
                 parsed = parse_amount_decimal(raw)
                 if parsed is not None:
@@ -3252,6 +3248,9 @@ class MainWindow(
     def _v2_on_row_double_clicked(self, row_id, col_key, *, grid=None):
         """Open cached links from the grid that received the user gesture."""
         target_grid = grid if grid is not None else self._v2_dyn_grid
+        if col_key == "summary_project_name" and self._v2_cloud_authority_active():
+            self._nav_open_project_row(row_id, grid=target_grid)
+            return
         if (
             str(row_id or "").startswith("offproc-")
             and row_id != "offproc-"

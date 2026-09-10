@@ -133,13 +133,15 @@ class PostgresAccountSecurityStore(AccountSecurityStore):
                 )
                 row = await cur.fetchone()
         retry_after = int((row or {}).get("retry_after") or 0)
-        return LockoutDecision(retry_after > 0, retry_after)
+        return LockoutDecision(retry_after > 0, retry_after,
+                               self.failure_limit if retry_after else None, 0 if retry_after else None)
 
     async def record_failure(self, *, username: str, ip_address: str) -> LockoutDecision:
         scopes = _scopes(username, ip_address)
         async with self._pool.connection() as conn:
             async with conn.cursor() as cur:
                 retry_after = 0
+                failures = 0
                 for scope_type, scope_key in scopes:
                     await cur.execute(
                         """
@@ -165,6 +167,7 @@ class PostgresAccountSecurityStore(AccountSecurityStore):
                     locked = await cur.fetchone()
                     if int((locked or {}).get("retry_after") or 0) > 0:
                         retry_after = max(retry_after, int(locked["retry_after"]))
+                        failures = max(failures, self.failure_limit)
                         continue
                     await cur.execute(
                         """
@@ -182,6 +185,7 @@ class PostgresAccountSecurityStore(AccountSecurityStore):
                         (self.window_seconds, self.window_seconds, scope_type, scope_key),
                     )
                     updated = await cur.fetchone()
+                    failures = max(failures, min(self.failure_limit, int(updated["failure_count"])))
                     if int(updated["failure_count"]) >= self.failure_limit:
                         duration = (
                             self.escalation_seconds
@@ -198,7 +202,7 @@ class PostgresAccountSecurityStore(AccountSecurityStore):
                             (duration, scope_type, scope_key),
                         )
                         retry_after = max(retry_after, duration)
-        return LockoutDecision(retry_after > 0, retry_after)
+        return LockoutDecision(retry_after > 0, retry_after, failures, max(0, self.failure_limit - failures))
 
     async def record_success(self, *, username: str, ip_address: str) -> None:
         async with self._pool.connection() as conn:

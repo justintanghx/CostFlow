@@ -176,6 +176,21 @@ def test_undo_history_footer_uses_active_language(loaded_window):
         set_language("zh")
 
 
+def test_long_undo_labels_keep_full_row_height_and_tooltip(qapp):
+    from costflow.views.undo_history_menu import _UndoHistoryContent
+
+    content = _UndoHistoryContent("undo")
+    content.set_items([("Long edit description " * 80, 0)], "undo")
+    content.resize(450, content.sizeHint().height())
+    content.show()
+    qapp.processEvents()
+    assert not content._list.horizontalScrollBar().isVisible()
+    item = content._list.item(0)
+    assert content._list.viewport().height() >= content._list.visualItemRect(item).height()
+    assert item.toolTip() == item.text()
+    content.close()
+
+
 def test_override_service_snapshot_restore_roundtrip(loaded_window):
     """父子待发生锁可共存；撤销父级编辑不会破坏既有子级锁。
 

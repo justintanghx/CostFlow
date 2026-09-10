@@ -930,14 +930,14 @@ def test_cloud_financial_display_uses_one_authoritative_result_for_footer_and_su
             record_id=-1,
             level=0,
             cells={"summary_project_name": "A", "summary_dynamic_cost": "100.00"},
-            raw_cells={"summary_project_name": "A", "summary_dynamic_cost": 100.0},
+            raw_cells={"summary_project_name": "A", "summary_dynamic_cost": 100.0, "summary_budget_amount": 400},
         ),
         GridRow(
             row_id="project-b",
             record_id=-1,
             level=0,
             cells={"summary_project_name": "B", "summary_dynamic_cost": "200.00"},
-            raw_cells={"summary_project_name": "B", "summary_dynamic_cost": 200.0},
+            raw_cells={"summary_project_name": "B", "summary_dynamic_cost": 200.0, "summary_budget_amount": 600},
         ),
         GridRow(
             row_id="project-deleted",
@@ -1075,7 +1075,7 @@ def test_budget_source_mismatch_is_preserved_and_localized_for_the_ui() -> None:
     display = build_cloud_financial_display(
         rows=[],
         columns=[],
-        view_key="cost_code",
+        view_key="project_budget",
         scope_key="project",
         snapshot_revision="cost-code-r7",
         financial_contract=contract,
@@ -1621,7 +1621,7 @@ def test_cost_code_footer_prefers_numeric_own_fact_over_x_slash_y_display() -> N
 
 
 
-def test_cloud_header_filter_reuses_authoritative_footer_and_keeps_project_metrics(
+def test_cloud_header_filter_binds_cards_to_filtered_rows_and_keeps_fixed_scope_summary(
     loaded_window,
     qapp,
 ) -> None:
@@ -1654,14 +1654,14 @@ def test_cloud_header_filter_reuses_authoritative_footer_and_keeps_project_metri
                 "project-a",
                 values={
                     "summary_project_name": "A",
-                    "summary_dynamic_cost": 100.0,
+                    "summary_dynamic_cost": 100.0, "summary_budget_amount": 400.0,
                 },
             ),
             _row(
                 "project-b",
                 values={
                     "summary_project_name": "B",
-                    "summary_dynamic_cost": 200.0,
+                    "summary_dynamic_cost": 200.0, "summary_budget_amount": 600.0,
                 },
             ),
         ],
@@ -1697,7 +1697,7 @@ def test_cloud_header_filter_reuses_authoritative_footer_and_keeps_project_metri
         timeout=8.0,
     )
     assert loaded, window.lbl_table_hint.text()
-    first_contract = dict(window._v2_cloud_financial_display.project_metrics)
+    assert window._v2_cloud_financial_display.project_metrics["dynamic_cost"] == 300.0
     assert window._v2_dyn_grid._footer_model.rows()[0].raw_cells["summary_dynamic_cost"] == 300.0
     fixed_summary = "流程总数 2 | 预算金额 1,000.00 | 动态成本 300.00"
     assert window._v2_grid_summary_bar.text() == fixed_summary
@@ -1712,10 +1712,11 @@ def test_cloud_header_filter_reuses_authoritative_footer_and_keeps_project_metri
 
     assert window._v2_dyn_grid.grid_model().rowCount() == 1
     assert window._v2_dyn_grid._footer_model.rows()[0].raw_cells["summary_dynamic_cost"] == 100.0
-    assert window._v2_cloud_financial_display.project_metrics == first_contract
+    assert window._v2_cloud_financial_display.project_metrics["dynamic_cost"] == 100.0
+    assert window._v2_cloud_financial_display.project_count == 1
     assert window._v2_grid_summary_bar.text() == fixed_summary
-    assert window._v2_metric_strip._cards[1].val.text() == "$1,000"
-    assert window._v2_metric_strip._cards[2].val.text() == "$300"
+    assert window._v2_metric_strip._cards[1].val.text() == "$400.00"
+    assert window._v2_metric_strip._cards[2].val.text() == "$100.00"
     exported = window._v2_dyn_grid.export_snapshot("Cost Summary", language="en")
     dynamic_column = next(
         index

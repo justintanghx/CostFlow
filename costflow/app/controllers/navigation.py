@@ -392,6 +392,22 @@ class NavigationMixin:
             return
         self._nav_open_narrow_menu(Scope("project_id", pid), name)
 
+    def _nav_open_project_row(self, row_id: str, *, grid=None) -> None:
+        from costflow.services.scoped_views import Scope
+
+        values = self._v2_grid_row_values_for_context(row_id, grid=grid)
+        project_id = str(values.get("summary_project_id") or values.get("project_id") or "").strip()
+        name = str(values.get("summary_project_name") or values.get("project_name") or "").strip()
+        if not project_id or not name:
+            from costflow.services.i18n import t
+
+            self.lbl_table_hint.setText(t("status.scope_project_name_unavailable"))
+            return
+        self._nav_pending_scope = Scope("project_id", project_id)
+        self._nav_narrow_label = name
+        self._nav_narrow_label_template_key = None
+        self._nav_narrow_view_chosen("cost_code", "")
+
     def _nav_open_narrow_menu(self, scope, label: str) -> None:
         nm = self._nav_ensure_narrow()
         label_template_key = (

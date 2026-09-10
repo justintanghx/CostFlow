@@ -249,6 +249,7 @@ class AuthorityAccessMixin:
             refresh = getattr(self, "_v2_refresh_grid", None)
             if callable(refresh):
                 refresh()
+        self._v2_resume_pending_edit_authorization()
         pending = self.__dict__.pop("_v2_pending_import_authorization", None)
         if not isinstance(pending, tuple) or len(pending) != 4:
             return
@@ -281,6 +282,7 @@ class AuthorityAccessMixin:
         self._v2_set_permission_snapshot_unavailable(str(error))
 
     def _v2_set_permission_snapshot_unavailable(self, error: str) -> None:
+        self.__dict__.pop("_v2_pending_edit_authorization", None)
         previous_state = str(
             self.__dict__.get("_v2_permission_snapshot_state") or ""
         )
@@ -321,6 +323,7 @@ class AuthorityAccessMixin:
         self._v2_permission_snapshot_error = "online permission snapshot is unavailable"
         self._v2_permission_snapshot_request = None
         self.__dict__.pop("_v2_pending_import_authorization", None)
+        self.__dict__.pop("_v2_pending_edit_authorization", None)
 
     def _v2_publish_permission_status(self, text: str, *, error: bool) -> None:
         label = self.__dict__.get("lbl_table_hint")
@@ -408,7 +411,42 @@ class AuthorityAccessMixin:
         )
         return PermissionCheck(bool(decision.allowed), str(decision.reason or ""))
 
-    def _v2_guard_edit(self, title: str, *, scope=None) -> bool:
+    def _v2_edit_intent_binding(self):
+        grid = self.__dict__.get("_v2_dyn_grid")
+        selection = grid.selectionModel() if grid is not None else None
+        changed = getattr(selection, "selectionChanged", None)
+        if changed is not None and not getattr(selection, "_v2_edit_intent_tracking_wired", False):
+            selection._v2_edit_intent_tracking_wired = True
+            changed.connect(self._v2_edit_selection_changed)
+        cells = tuple(sorted((i.row(), i.column()) for i in selection.selectedIndexes())) if selection is not None else ()
+        return (
+            self._v2_permission_request_identity(self._current_user_id(), ()),
+            id(self.__dict__.get("_v2_cloud_snapshot")),
+            self.__dict__.get("_v2_view_mode"), id(grid), cells,
+            self.__dict__.get("_v2_edit_selection_generation", 0),
+        )
+
+    def _v2_edit_selection_changed(self, *_args):
+        self._v2_edit_selection_generation = self.__dict__.get("_v2_edit_selection_generation", 0) + 1
+
+    def _v2_resume_pending_edit_authorization(self) -> None:
+        pending = self.__dict__.pop("_v2_pending_edit_authorization", None)
+        if pending is None:
+            return
+        from PyQt6.QtCore import QTimer
+
+        binding, title, scope, on_allowed = pending
+
+        def resume():
+            if binding != self._v2_edit_intent_binding():
+                self._v2_publish_permission_status(t("status.cloud.snapshot_edit_rejected"), error=True)
+                return
+            if self._v2_guard_edit(title, scope=scope):
+                on_allowed()
+
+        QTimer.singleShot(0, resume)
+
+    def _v2_guard_edit(self, title: str, *, scope=None, on_allowed=None) -> bool:
         ro = self.__dict__.get("_costflow_readonly_reason")
         if ro:
             QMessageBox.warning(self, title, t("permission.version_readonly"))
@@ -430,6 +468,12 @@ class AuthorityAccessMixin:
             return False
         if not decision.allowed:
             state = str(self.__dict__.get("_v2_permission_snapshot_state") or "")
+            if state == "loading" and callable(on_allowed):
+                self._v2_pending_edit_authorization = (
+                    self._v2_edit_intent_binding(), str(title), dict(scope or {}), on_allowed,
+                )
+                self._v2_publish_permission_status(t("permission.verifying"), error=False)
+                return False
             key = (
                 "permission.verifying"
                 if state == "loading"

@@ -1067,6 +1067,8 @@ async def _assert_postgres_login_lockout(postgres_dsn: str) -> None:
         *(store.record_failure(username="alice", ip_address="127.0.0.1") for _ in range(2))
     )
     assert any(decision.locked for decision in decisions)
+    assert sorted(decision.failure_count for decision in decisions) == [1, 2]
+    assert sorted(decision.remaining_attempts for decision in decisions) == [0, 1]
     assert (await store.check_lock(username="alice", ip_address="127.0.0.1")).locked
 
 

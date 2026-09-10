@@ -156,6 +156,8 @@ def _localized_snapshot_state_message(state: str, requirements=()) -> tuple[str,
 
 def _budget_allocation_warning_message(display) -> str:
     """Render a source-total mismatch without hiding usable detail data."""
+    if str(getattr(display, "view_key", "")) != "project_budget":
+        return ""
     warnings = tuple(getattr(display, "budget_warnings", ()) or ())
     if not warnings:
         return ""
@@ -1333,6 +1335,24 @@ class CloudAuthorityMixin:
         if cloud is None:
             return
 
+        def _temporary_failure(exc):
+            reason_code = str(getattr(exc, "code", "") or "") or "session_backend_unavailable"
+            diagnostics_id = str(
+                getattr(exc, "diagnostics_id", "") or uuid.uuid4().hex
+            ).strip()
+            log_exception(
+                exc,
+                context=(
+                    "cloud_authority.heartbeat "
+                    f"[diagnostics_id={diagnostics_id}]"
+                ),
+            )
+            self._v2_cloud_publication_error = reason_code
+            self._v2_pending_presence_warning = {
+                "reason_code": reason_code,
+                "diagnostics_id": diagnostics_id,
+            }
+
         def _beat():
             try:
                 response = cloud.session_heartbeat()
@@ -1342,7 +1362,10 @@ class CloudAuthorityMixin:
                     try:
                         response = cloud.ensure_active_session(force=True)
                     except Exception as retry_exc:
-                        self._v2_record_session_loss(cloud, retry_exc)
+                        if _is_terminal_cloud_session_error(retry_exc):
+                            self._v2_record_session_loss(cloud, retry_exc)
+                        else:
+                            _temporary_failure(retry_exc)
                         return
                     queue_boundary = getattr(
                         self,
@@ -1355,22 +1378,7 @@ class CloudAuthorityMixin:
                     self._v2_record_session_loss(cloud, exc)
                     return
                 else:
-                    reason_code = code or "session_backend_unavailable"
-                    diagnostics_id = str(
-                        getattr(exc, "diagnostics_id", "") or uuid.uuid4().hex
-                    ).strip()
-                    log_exception(
-                        exc,
-                        context=(
-                            "cloud_authority.heartbeat "
-                            f"[diagnostics_id={diagnostics_id}]"
-                        ),
-                    )
-                    self._v2_cloud_publication_error = reason_code
-                    self._v2_pending_presence_warning = {
-                        "reason_code": reason_code,
-                        "diagnostics_id": diagnostics_id,
-                    }
+                    _temporary_failure(exc)
                     return
             if response.get("active") is not True:
                 diagnostics_id = str(response.get("diagnostics_id") or "").strip()
@@ -4322,6 +4330,10 @@ class CloudAuthorityMixin:
 
     def _v2_publish_cloud_financial_surfaces(self, display) -> None:
         """Publish only values already present in ``display``; never recalculate."""
+        grid = self.__dict__.get("_v2_dyn_grid")
+        freeze_status = getattr(self, "_v2_update_freeze_status", None)
+        if grid is not None and callable(freeze_status):
+            freeze_status(grid.frozen_count())
         summary = getattr(self, "_v2_grid_summary_bar", None)
         if summary is not None:
             summary.setText(display.fixed_summary_text)
@@ -4342,27 +4354,27 @@ class CloudAuthorityMixin:
             ),
             (
                 t("summary.card.budget"),
-                f"${metrics.get('budget_amount', 0.0):,.0f}",
+                f"${metrics.get('budget_amount', 0.0):,.2f}",
                 "#2F6FED",
             ),
             (
                 t("summary.card.dynamic_cost"),
-                f"${metrics.get('dynamic_cost', 0.0):,.0f}",
+                f"${metrics.get('dynamic_cost', 0.0):,.2f}",
                 "#16A34A",
             ),
             (
                 t("summary.card.incurred"),
-                f"${metrics.get('incurred_cost', 0.0):,.0f}",
+                f"${metrics.get('incurred_cost', 0.0):,.2f}",
                 "#0E9F8E",
             ),
             (
                 t("summary.card.pending"),
-                f"${metrics.get('pending_cost', 0.0):,.0f}",
+                f"${metrics.get('pending_cost', 0.0):,.2f}",
                 "#D9941F",
             ),
             (
                 t("summary.card.remaining_unpaid"),
-                f"${metrics.get('remaining_unpaid', 0.0):,.0f}",
+                f"${metrics.get('remaining_unpaid', 0.0):,.2f}",
                 "#6366F1",
             ),
         ]

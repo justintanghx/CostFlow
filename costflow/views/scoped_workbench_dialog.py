@@ -451,7 +451,7 @@ class ScopedWorkbenchDialog(QDialog):
             current_sort=current_sort,
             parent=self,
         )
-        dlg.move(global_pos)
+        dlg.position_at(global_pos)
         if dlg.exec() != QDialog.DialogCode.Accepted:
             return
         spec = dlg.result_spec()

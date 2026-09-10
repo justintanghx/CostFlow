@@ -33,6 +33,7 @@ class CloudSessionLoginWorker(QThread):
         self._remember_password = bool(remember_password)
         self._attempt_id = uuid.uuid4().hex
         self._cancelled = False
+        self.login_status = {}
         reserve = getattr(self._client, "reserve_login_attempt", None)
         if callable(reserve):
             reserve(self._attempt_id)
@@ -126,6 +127,7 @@ class CloudSessionLoginWorker(QThread):
             if self._cancelled or self.isInterruptionRequested():
                 return
             code = str(getattr(exc, "code", "") or "login_failed").strip()
+            self.login_status = dict(getattr(exc, "login_status", {}) or {})
             diagnostics_id = str(
                 getattr(exc, "diagnostics_id", "") or uuid.uuid4().hex
             ).strip()

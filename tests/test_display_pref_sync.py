@@ -201,3 +201,16 @@ def test_freeze_and_unfreeze_only_write_device_local_preferences(tmp_path):
     ctrl._v2_toggle_freeze()
     assert ctrl._v2_dyn_grid.frozen_count() == 0
     assert cache.prefs["frozen_columns_by_mode"] == {"cost_code": 0}
+
+
+def test_pending_view_switch_saves_freeze_for_installed_grid(tmp_path):
+    from types import SimpleNamespace
+
+    ctrl = _Ctrl(None, _FakeCache(), tmp_path)
+    ctrl._v2_dyn_grid = _FreezeGrid()
+    ctrl._v2_dyn_grid.freeze_at_current()
+    ctrl._v2_dyn_grid.grid_model = lambda: SimpleNamespace(_mode=ViewMode.COST_CODE)
+    ctrl._v2_view_mode = ViewMode.SUPPLIER  # Requested view has not installed yet.
+    ctrl._v2_frozen_count_by_mode = {"supplier": 4}
+    ctrl._v2_remember_frozen_count_for_mode()
+    assert ctrl._v2_frozen_count_by_mode == {"supplier": 4, "cost_code": 2}

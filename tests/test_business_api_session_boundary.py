@@ -16,6 +16,41 @@ from costflow.services.cloud import CloudSessionReadyError
 from costflow.workers.business_api_read_worker import ReadGenerationGuard
 
 
+@pytest.mark.parametrize("code,terminal", [("auth_backend_unavailable", False),
+                                           ("session_revoked", True)])
+def test_heartbeat_registration_failure_distinguishes_transient_from_revoked(monkeypatch, code, terminal):
+    import threading
+    from types import SimpleNamespace
+
+    from PyQt6.QtCore import QTimer
+
+    class ImmediateThread:
+        def __init__(self, *, target, daemon):
+            self.target = target
+
+        def start(self):
+            self.target()
+
+    def heartbeat():
+        raise CloudSessionReadyError("missing", code="session_unknown")
+
+    def register(**kwargs):
+        raise CloudSessionReadyError("registration failure", code=code)
+
+    losses = []
+    window = SimpleNamespace(
+        _costflow_cloud=SimpleNamespace(session_heartbeat=heartbeat, ensure_active_session=register),
+        _v2_flush_presence_warning=lambda: None,
+        _v2_record_session_loss=lambda cloud, error: losses.append(error.code),
+    )
+    monkeypatch.setattr(threading, "Thread", ImmediateThread)
+    monkeypatch.setattr(QTimer, "singleShot", lambda *args: None)
+    CloudAuthorityMixin._v2_heartbeat_tick(window)
+    assert losses == ([code] if terminal else [])
+    if not terminal:
+        assert window._v2_pending_presence_warning["reason_code"] == code
+
+
 def test_business_api_reregistration_announces_boundary_before_retry() -> None:
     tokens = ["token-before"]
     events: list[object] = []

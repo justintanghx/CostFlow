@@ -718,6 +718,7 @@ class BudgetSheetWidget(QWidget):
 
     def _init_view(self, view: QTableView, *, frozen: bool) -> None:
         view.setModel(self.model)
+        view.span_origin_map = self._selection_span_origins
         view.setVerticalHeader(_OutlineHeader(view))  # bug4: Excel/WPS 式 +/- 大纲表头
         view.setAlternatingRowColors(False)
         view.setShowGrid(True)
@@ -740,6 +741,17 @@ class BudgetSheetWidget(QWidget):
             view.horizontalHeader().hide()  # the frozen-top view shows the column letters
             for r in range(fr):
                 view.setRowHidden(r, True)  # the frozen rows live in the top view only
+
+    def _selection_span_origins(self):
+        origins = {}
+        spans = [(r1, c1 + 2, r2, c2 + 2) for r1, c1, r2, c2 in self.model.merges or ()]
+        spans.extend((r1, column, r2, column)
+                     for r1, r2 in self.model.recog_merges or () for column in (0, 1))
+        for r1, c1, r2, c2 in spans:
+            for row in range(max(0, r1), min(self.model.rowCount(), r2 + 1)):
+                for column in range(max(0, c1), min(self.model.columnCount(), c2 + 1)):
+                    origins[row, column] = (r1, c1)
+        return origins
 
     def _apply_layout(self) -> None:
         views = [self.table] + ([self._frozen_top] if self._frozen_top is not None else [])

@@ -1,8 +1,4 @@
-"""owner 2026-06-26 (560 后续): 选区合计全视角通用逻辑守卫。
-
-主网格(GridModel, 有 is_amount)只合计金额列; widget 视图(QStandardItemModel 无列元数据)合计**任何
-能解析成数字**的选中单元格(Excel 式)。钉死 MainWindow._selection_amount_values 纯逻辑。
-"""
+"""Selection sums use displayed numeric cells, independent of business rollups."""
 
 import unittest
 
@@ -21,6 +17,21 @@ def _model(row_values):
 
 
 class SelectionAmountValuesTest(unittest.TestCase):
+    def test_selected_amount_columns_add_literally(self):
+        from costflow.app.main_window import MainWindow
+        from costflow.views.grid import Grid, GridRow
+        from costflow.views.grid_columns import GridColumn, ViewMode
+
+        columns = [GridColumn(key, key, "g", is_amount=True)
+                   for key in ("flow_amount", "split_amount")]
+        grid = Grid()
+        grid.apply_state(rows=[GridRow(row_id="leaf", record_id=1, level=3,
+                                      cells={"flow_amount": "6000", "split_amount": "4000"})],
+                         matrix_columns=columns, mode=ViewMode.FLOW)
+        model = grid.grid_model()
+        values = MainWindow._selection_amount_values(model, [model.index(0, c) for c in range(2)], columns, grid)
+        self.assertEqual(sum(values), 10000)
+
     def test_widget_model_sums_any_numeric(self):
         # cols=None(widget 视图: 付款/项目预算/指标) → 任何能解析的数字都计, 文本/破折号跳过。
         from costflow.app.main_window import MainWindow
@@ -30,8 +41,8 @@ class SelectionAmountValuesTest(unittest.TestCase):
         vals = MainWindow._selection_amount_values(m, idxs, None)
         self.assertEqual(sorted(vals), [12.0, 50.0, 100.0, 1234.56])  # abc/— 跳过; $ , % 去符号
 
-    def test_main_grid_only_amount_columns(self):
-        # cols 非 None(主网格 GridModel) → 只合计 is_amount 金额列, 跳过工程量/文本等非金额列。
+    def test_main_grid_sums_selected_numeric_columns(self):
+        # cols 非 None(主网格 GridModel) → 按显示数值累加，包括非金额数值列。
         from costflow.app.main_window import MainWindow
         from costflow.views.grid_columns import GridColumn
 
@@ -39,11 +50,11 @@ class SelectionAmountValuesTest(unittest.TestCase):
         idxs = [m.index(0, c) for c in range(3)]
         cols = [
             GridColumn("a", "A", "g", is_amount=True),
-            GridColumn("b", "B", "g", is_amount=False),  # 非金额列(如工程量) → 不计
+            GridColumn("b", "B", "g", is_amount=False),  # 非金额数值列也计入
             GridColumn("c", "C", "g", is_amount=True),
         ]
         vals = MainWindow._selection_amount_values(m, idxs, cols)
-        self.assertEqual(sorted(vals), [100.0, 300.0])  # 跳过 b=200
+        self.assertEqual(sorted(vals), [100.0, 200.0, 300.0])  # 包含 b=200
 
     def test_empty_selection(self):
         from costflow.app.main_window import MainWindow
@@ -99,7 +110,7 @@ class SelectionAmountValuesTest(unittest.TestCase):
 
         self.assertEqual(vals, [100.0])
 
-    def test_select_all_amount_column_does_not_add_group_and_leaf_totals_twice(self):
+    def test_selected_parent_and_children_each_contribute(self):
         from costflow.app.main_window import MainWindow
         from costflow.views.grid import Grid, GridRow
         from costflow.views.grid_columns import GridColumn, ViewMode
@@ -143,9 +154,9 @@ class SelectionAmountValuesTest(unittest.TestCase):
             grid.grid_model(), indexes, [amount], grid
         )
 
-        self.assertEqual(values, [40.0, 60.0])
+        self.assertEqual(values, [100.0, 40.0, 60.0])
 
-    def test_cost_code_hierarchy_selection_keeps_highest_subject_amount_without_parent_keys(self):
+    def test_selected_hierarchy_and_visible_total_cells_all_contribute(self):
         from costflow.app.main_window import MainWindow
         from costflow.views.grid import Grid, GridRow
         from costflow.views.grid_columns import GridColumn, ViewMode
@@ -208,10 +219,10 @@ class SelectionAmountValuesTest(unittest.TestCase):
             grid.grid_model(), [grid.grid_model().index(1, 0)], [dynamic], grid
         )
 
-        self.assertEqual(all_values, [2000.0])
+        self.assertEqual(all_values, [2000.0, 2000.0, 2000.0])
         self.assertEqual(l2_only, [2000.0])
 
-    def test_cost_code_filtered_context_parent_does_not_own_selection_total(self):
+    def test_selected_filtered_context_values_are_literal(self):
         from costflow.app.main_window import MainWindow
         from costflow.services.grid_filter_sort import CostCodeFilterScope
         from costflow.views.grid import Grid, GridRow
@@ -266,9 +277,9 @@ class SelectionAmountValuesTest(unittest.TestCase):
             grid,
         )
 
-        self.assertEqual(values, [1000.0])
+        self.assertEqual(values, [2000.0, 1000.0, 1000.0])
 
-    def test_payment_widget_ctrl_a_uses_one_measure_and_skips_total_row(self):
+    def test_payment_widget_selection_includes_all_selected_measures(self):
         from PyQt6.QtWidgets import QTableView
 
         from costflow.app.main_window import MainWindow
@@ -294,9 +305,9 @@ class SelectionAmountValuesTest(unittest.TestCase):
 
         values = MainWindow._selection_amount_values(model, indexes, None, table)
 
-        self.assertEqual(sorted(values), [40.0, 60.0])
+        self.assertEqual(sorted(values), [40.0, 40.0, 60.0, 60.0, 100.0, 100.0])
 
-    def test_flow_amount_selection_dedupes_split_siblings_by_source_record(self):
+    def test_unmerged_sibling_cells_count_independently(self):
         from costflow.app.main_window import MainWindow
         from costflow.views.grid import Grid, GridRow
         from costflow.views.grid_columns import GridColumn, ViewMode
@@ -340,9 +351,9 @@ class SelectionAmountValuesTest(unittest.TestCase):
             grid.grid_model(), indexes, [amount], grid
         )
 
-        self.assertEqual(values, [100.0])
+        self.assertEqual(values, [100.0, 100.0])
 
-    def test_flow_select_all_uses_split_amount_without_adding_flow_total(self):
+    def test_flow_selection_adds_both_amount_columns(self):
         from costflow.app.main_window import MainWindow
         from costflow.views.grid import Grid, GridRow
         from costflow.views.grid_columns import GridColumn, ViewMode
@@ -394,9 +405,9 @@ class SelectionAmountValuesTest(unittest.TestCase):
             grid.grid_model(), indexes, columns, grid
         )
 
-        self.assertEqual(values, [40.0, 60.0])
+        self.assertEqual(values, [100.0, 40.0, 100.0, 60.0])
 
-    def test_flow_select_all_falls_back_to_flow_amount_when_splits_are_blank(self):
+    def test_flow_selection_ignores_blank_cells(self):
         from costflow.app.main_window import MainWindow
         from costflow.views.grid import Grid, GridRow
         from costflow.views.grid_columns import GridColumn, ViewMode
@@ -435,9 +446,9 @@ class SelectionAmountValuesTest(unittest.TestCase):
             grid.grid_model(), indexes, columns, grid
         )
 
-        self.assertEqual(values, [100.0])
+        self.assertEqual(values, [100.0, 100.0])
 
-    def test_fee_category_select_all_uses_incurred_not_unavailable_dynamic(self):
+    def test_fee_category_selection_includes_each_selected_numeric_cell(self):
         from costflow.app.main_window import MainWindow
         from costflow.views.grid import Grid, GridRow
         from costflow.views.grid_columns import GridColumn, ViewMode
@@ -498,8 +509,8 @@ class SelectionAmountValuesTest(unittest.TestCase):
             grid.grid_model(), indexes, columns, grid
         )
 
-        self.assertEqual(values, [10.0, 15.0])
-        self.assertEqual(sum(values), 25.0)
+        self.assertEqual(values, [40.0, 25.0, 15.0, 10.0, 25.0, 15.0])
+        self.assertEqual(sum(values), 130.0)
 
     def test_v2_stats_entry_uses_visible_grid_cells_only(self):
         from costflow.app.main_window import MainWindow

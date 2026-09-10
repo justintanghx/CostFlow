@@ -15,32 +15,8 @@ ADDITIVE_HIERARCHY_AMOUNT_KEYS = frozenset(
     }
 )
 
-_HIERARCHICAL_COST_CODE_AMOUNT_KEYS = frozenset(
-    {
-        "bg_amount",
-        "subject_dynamic_cost",
-        "subject_incurred_dynamic_cost",
-        "subject_unincurred_dynamic_cost",
-        "subject_budget_overrun",
-        "subject_budget_surplus",
-        "subject_contract_amount",
-    }
-)
-
 _TOTAL_ROW_IDS = frozenset({"__totals__", "__metric_total__"})
 _TOTAL_ROW_PREFIXES = ("__pay_total__",)
-
-PRIMARY_SELECTION_AMOUNT_KEYS = {
-    "flow": ("split_amount", "flow_amount"),
-    "cost_code": ("split_amount",),
-    "supplier": ("split_amount",),
-    "fee_category": ("fee_incurred_dynamic_cost",),
-    "cost_summary": ("summary_dynamic_cost",),
-    "contract_ledger": ("led_contract_amount",),
-    "off_process_cost": ("op_amount",),
-    "payment": ("pay_dynamic", "pay_paid"),
-    "metrics_contract": ("mc_amount",),
-}
 
 
 def is_business_total_row(row: Any) -> bool:
@@ -140,7 +116,7 @@ def parse_amount_decimal(value: Any) -> Decimal | None:
     """Parse one displayed business amount without accepting non-finite values."""
 
     clean = (
-        str(value or "")
+        str("" if value is None else value)
         .replace(",", "")
         .replace("$", "")
         .replace("%", "")
@@ -172,143 +148,10 @@ def selected_business_amount_decimals(
     view_key: str,
     filter_scope: Any | None = None,
 ) -> list[Decimal]:
-    """Reduce selected grid cells to one non-overlapping business measure.
+    """Sum displayed cells literally after the caller deduplicates Qt spans.
 
-    A one-column selection retains its exact column semantics.  When multiple
-    amount columns are selected (including Ctrl+A), the view's primary amount
-    is the sole measure; different financial measures are never added together.
-    Additive parent summaries are skipped when a selected descendant owns the
-    detail.  Cost Code financial rollups do the inverse: when selected levels
-    overlap, the highest selected subject row represents that scope once.
-    Pinned total rows never participate in a user selection total.
+    Scope, row ancestry and business fact identity must not remove a selected
+    number. Business rollups use separate contribution/identity functions.
     """
-
-    cells = [entry for entry in selected_cells if not is_business_total_row(entry[0])]
-    scope_kind = str(getattr(filter_scope, "kind", "project") or "project")
-    if str(view_key or "") == "cost_code" and scope_kind == "cost_code_subset":
-        owner_ids = {
-            str(row_id)
-            for row_id in (getattr(filter_scope, "owner_row_ids", ()) or ())
-            if str(row_id)
-        }
-        cells = [
-            entry
-            for entry in cells
-            if str(entry[1] or "") not in _HIERARCHICAL_COST_CODE_AMOUNT_KEYS
-            or not bool(getattr(entry[0], "is_group", False))
-            or str(getattr(entry[0], "row_id", "") or "") in owner_ids
-        ]
-    elif str(view_key or "") == "cost_code" and scope_kind == "flow_subset":
-        cells = [
-            entry
-            for entry in cells
-            if str(entry[1] or "") not in _HIERARCHICAL_COST_CODE_AMOUNT_KEYS
-            or not bool(getattr(entry[0], "is_group", False))
-        ]
-    selected_keys = list(dict.fromkeys(str(key or "") for _row, key, _value in cells))
-    if len(selected_keys) > 1:
-        metric_view = str(view_key or "") in {"metrics_building", "metrics_benchmark"}
-        if metric_view:
-            dynamic_keys = [key for key in selected_keys if key.endswith("::dynamic")]
-            budget_keys = [key for key in selected_keys if key.endswith("::budget")]
-            primary_keys = dynamic_keys or budget_keys or selected_keys[:1]
-            cells = [entry for entry in cells if str(entry[1] or "") in primary_keys]
-        else:
-            preferred = PRIMARY_SELECTION_AMOUNT_KEYS.get(str(view_key or ""), ())
-            preferred_selected = [key for key in preferred if key in selected_keys]
-            # FLOW's split measure is authoritative when populated.  An unsplit
-            # projection may still expose that column as blank, in which case the
-            # ordered fallback is the original flow amount—never both measures.
-            primary_key = next(
-                (
-                    key
-                    for key in preferred_selected
-                    if any(
-                        str(cell_key or "") == key
-                        and parse_amount_decimal(value) is not None
-                        for _row, cell_key, value in cells
-                    )
-                ),
-                preferred_selected[0] if preferred_selected else selected_keys[0],
-            )
-            cells = [entry for entry in cells if str(entry[1] or "") == primary_key]
-
-    row_by_id = {
-        str(getattr(row, "row_id", "") or ""): row
-        for row in all_rows
-        if str(getattr(row, "row_id", "") or "")
-    }
-
-    def cost_code_group_code(row: Any) -> str:
-        if str(view_key or "") == "cost_code" and not bool(getattr(row, "is_group", False)):
-            return ""
-        if int(getattr(row, "cost_code_level", 0) or 0) not in {1, 2, 3}:
-            return ""
-        code = cost_code_for_row(row)
-        if code:
-            return code
-        row_id = str(getattr(row, "row_id", "") or "").strip()
-        return row_id[3:] if row_id.startswith("cc-") else ""
-
-    def is_descendant(candidate: Any, ancestor: Any) -> bool:
-        ancestor_id = str(getattr(ancestor, "row_id", "") or "")
-        seen: set[str] = set()
-        parent_id = str(getattr(candidate, "parent_row_key", "") or "")
-        while parent_id and parent_id not in seen:
-            if parent_id == ancestor_id:
-                return True
-            seen.add(parent_id)
-            parent = row_by_id.get(parent_id)
-            parent_id = str(getattr(parent, "parent_row_key", "") or "")
-        if str(view_key or "") not in {
-            "cost_code",
-            "payment",
-            "metrics_building",
-            "metrics_benchmark",
-        }:
-            return False
-        candidate_code = cost_code_group_code(candidate)
-        ancestor_code = cost_code_group_code(ancestor)
-        return bool(
-            candidate_code
-            and ancestor_code
-            and ancestor_code in code_ancestors(candidate_code)
-        )
-
-    selected_rows_by_key: dict[str, list[Any]] = {}
-    for row, key, _value in cells:
-        selected_rows_by_key.setdefault(str(key or ""), []).append(row)
-
-    values: list[Decimal] = []
-    counted: set[tuple[object, ...]] = set()
-    for row, key, value in cells:
-        clean_key = str(key or "")
-        selected_rows = selected_rows_by_key.get(clean_key, ())
-        hierarchy_envelope = (
-            str(view_key or "") == "cost_code"
-            and clean_key in _HIERARCHICAL_COST_CODE_AMOUNT_KEYS
-        ) or str(view_key or "") in {
-            "payment",
-            "metrics_building",
-            "metrics_benchmark",
-        }
-        if hierarchy_envelope:
-            if any(
-                candidate is not row and is_descendant(row, candidate)
-                for candidate in selected_rows
-            ):
-                continue
-        elif bool(getattr(row, "is_group", False)):
-            if any(
-                candidate is not row and is_descendant(candidate, row)
-                for candidate in selected_rows
-            ):
-                continue
-        marker = business_amount_identity(row, clean_key)
-        if marker in counted:
-            continue
-        counted.add(marker)
-        parsed = parse_amount_decimal(value)
-        if parsed is not None:
-            values.append(parsed)
-    return values
+    return [parsed for _row, _key, value in selected_cells
+            if (parsed := parse_amount_decimal(value)) is not None]

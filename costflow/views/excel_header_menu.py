@@ -18,6 +18,7 @@ from collections.abc import Sequence
 
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import (
+    QApplication,
     QComboBox,
     QDialog,
     QDialogButtonBox,
@@ -30,6 +31,7 @@ from PyQt6.QtWidgets import (
     QListWidgetItem,
     QPushButton,
     QRadioButton,
+    QScrollArea,
     QTabWidget,
     QVBoxLayout,
     QWidget,
@@ -115,10 +117,31 @@ class ExcelHeaderMenu(QDialog):
         self.color_list = None  # set when ≥2 distinct colours exist
         self._build_ui(candidate_values, current_sort, candidate_colors)
 
+    def position_at(self, anchor) -> None:
+        screen = QApplication.screenAt(anchor) or self.screen() or QApplication.primaryScreen()
+        available = screen.availableGeometry().adjusted(8, 8, -8, -8)
+        self.setMinimumSize(min(360, available.width()), 0)
+        self.setMaximumSize(available.size())
+        self.resize(min(440, available.width()), min(560, available.height()))
+        x, y = anchor.x(), anchor.y()
+        if x + self.width() > available.right() + 1:
+            x = anchor.x() - self.width()
+        if y + self.height() > available.bottom() + 1:
+            y = anchor.y() - self.height()
+        self.move(max(available.left(), min(x, available.right() - self.width() + 1)),
+                  max(available.top(), min(y, available.bottom() - self.height() + 1)))
+
     def _build_ui(
         self, candidate_values: Sequence[str], current_sort: str, candidate_colors: Sequence[str] = ()
     ) -> None:
-        outer = QVBoxLayout(self)
+        frame = QVBoxLayout(self)
+        frame.setContentsMargins(8, 8, 8, 8)
+        body = QWidget(self)
+        scroll = QScrollArea(self)
+        scroll.setWidgetResizable(True)
+        scroll.setWidget(body)
+        frame.addWidget(scroll, 1)
+        outer = QVBoxLayout(body)
         outer.setContentsMargins(8, 8, 8, 8)
         outer.setSpacing(6)
 
@@ -260,7 +283,7 @@ class ExcelHeaderMenu(QDialog):
         ok.clicked.connect(self.accept)
         cancel.clicked.connect(self.reject)
         clear.clicked.connect(self._on_clear)
-        outer.addWidget(btn_box)
+        frame.addWidget(btn_box)
         self._cleared = False
 
     def _on_search(self, q: str) -> None:

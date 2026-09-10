@@ -130,6 +130,7 @@ def build_cloud_financial_display(
         str(key): _float(_decimal(value))
         for key, value in _mapping(contract.get("metrics")).items()
     }
+    project_count = int(contract.get("project_count") or 0)
     status_contract = (
         _validated_scope_status_summary(
             scope_status_summary,
@@ -157,6 +158,26 @@ def build_cloud_financial_display(
         if scope_flow_count is not None
         else ""
     )
+    if view_key == "cost_summary":
+        visible_projects = {}
+        for row in rows:
+            if _row_is_deleted(row) or bool(getattr(row, "is_group", False)) or _row_identity(row) == "__totals__":
+                continue
+            raw = getattr(row, "raw_cells", {}) or {}
+            project_id = str(raw.get("summary_project_id") or raw.get("project_id") or _row_identity(row))
+            if project_id:
+                visible_projects.setdefault(project_id, row)
+        project_count = len(visible_projects)
+        for metric, column in {
+            "budget_amount": "summary_budget_amount", "dynamic_cost": "summary_dynamic_cost",
+            "incurred_cost": "summary_incurred_cost", "pending_cost": "summary_pending_cost",
+            "remaining_unpaid": "summary_remaining_payment", "budget_overrun": "summary_budget_overrun",
+            "budget_surplus": "summary_budget_surplus",
+        }.items():
+            total = sum((_decimal(_raw_value(row, column)) for row in visible_projects.values()), Decimal())
+            metrics[metric] = _float(total)
+            if column in amount_keys:
+                totals[column] = total
     cost_code_scope = footer_scope if view_key == "cost_code" else None
     if cost_code_scope is not None and cost_code_scope.kind == "flow_subset":
         totals = {
@@ -255,7 +276,7 @@ def build_cloud_financial_display(
         snapshot_revision=revision,
         contract_revision=str(contract["revision"]),
         contract_hash=str(contract["content_hash"]),
-        project_count=int(contract.get("project_count") or 0),
+        project_count=project_count,
         project_metrics=metrics,
         footer_cells=footer_cells,
         footer_raw_cells=footer_raw,

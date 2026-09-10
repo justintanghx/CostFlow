@@ -606,7 +606,8 @@ class EditingMixin:
         # Phase 1.5 + 权限重做 Step4 权限闸: 所有单元格编辑的统一总闸(无权限者改不动任何业务列)。
         # 传该行的项目上下文 scope → 编辑者的「编辑范围」按项目 / 类型生效(范围外只读);
         # local/super_admin 永远放行; 主数据 / 全局行无项目上下文不受范围约束。
-        if not self._v2_guard_edit("编辑", scope=self._v2_edit_scope_for_row(row_id, col_key)):
+        if not self._v2_guard_edit("编辑", scope=self._v2_edit_scope_for_row(row_id, col_key),
+                                   on_allowed=lambda: self._v2_on_cell_edited_impl(row_id, col_key, old, new)):
             return
         record_id = self._v2_row_id_to_record_id(row_id)
         eng = getattr(self, "_costflow_split_engine", None)
@@ -2181,7 +2182,7 @@ class EditingMixin:
 
         if self._costflow_db is None:
             return
-        if not self._v2_guard_edit("合同台账"):
+        if not self._v2_guard_edit("合同台账", on_allowed=lambda: self._v2_ledger_add_line(row_id)):
             return
         body = str(row_id or "").removeprefix("ledger-")
         if body.startswith("ct-"):
@@ -2275,7 +2276,7 @@ class EditingMixin:
 
         if self._costflow_db is None:
             return
-        if not self._v2_guard_edit("合同台账"):
+        if not self._v2_guard_edit("合同台账", on_allowed=lambda: self._v2_ledger_delete_line(row_id)):
             return
         body = str(row_id or "").removeprefix("ledger-")
         if body.startswith("ct-"):
@@ -3899,7 +3900,7 @@ class EditingMixin:
 
     def _v2_insert_contract_split_row(self, row_id: str) -> None:
         try:
-            if not self._v2_guard_edit("合同拆分行"):
+            if not self._v2_guard_edit("合同拆分行", on_allowed=lambda: self._v2_insert_contract_split_row(row_id)):
                 return
             engine = getattr(self, "_costflow_contract_engine", None)
             if engine is None:
@@ -4021,7 +4022,8 @@ class EditingMixin:
             import uuid
 
             if not self._v2_guard_edit(
-                "split row insertion", scope=self._v2_edit_scope_for_row(parent_row_id)
+                "split row insertion", scope=self._v2_edit_scope_for_row(parent_row_id),
+                on_allowed=lambda: self._v2_insert_split_child(parent_row_id)
             ):
                 return
             parent = self._v2_cloud_row_payload(parent_row_id)
@@ -4059,7 +4061,8 @@ class EditingMixin:
                 },
             )
             return
-        if not self._v2_guard_edit("插入拆分行", scope=self._v2_edit_scope_for_row(parent_row_id)):
+        if not self._v2_guard_edit("插入拆分行", scope=self._v2_edit_scope_for_row(parent_row_id),
+                                   on_allowed=lambda: self._v2_insert_split_child(parent_row_id)):
             return
         eng = getattr(self, "_costflow_split_engine", None)
         if eng is None:
@@ -4089,7 +4092,8 @@ class EditingMixin:
     def _v2_delete_split_row(self, row_id: str) -> None:
         if self._v2_cloud_authority_active():
             if not self._v2_guard_edit(
-                "split row deletion", scope=self._v2_edit_scope_for_row(row_id)
+                "split row deletion", scope=self._v2_edit_scope_for_row(row_id),
+                on_allowed=lambda: self._v2_delete_split_row(row_id)
             ):
                 return
             reply = QMessageBox.question(
@@ -4140,7 +4144,8 @@ class EditingMixin:
                 },
             )
             return
-        if not self._v2_guard_edit("删除拆分行", scope=self._v2_edit_scope_for_row(row_id)):
+        if not self._v2_guard_edit("删除拆分行", scope=self._v2_edit_scope_for_row(row_id),
+                                   on_allowed=lambda: self._v2_delete_split_row(row_id)):
             return
         eng = getattr(self, "_costflow_split_engine", None)
         if eng is None:

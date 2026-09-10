@@ -81,6 +81,26 @@ def _sample_version(vid="v1", amount=3000.0, summary_idx=3):
     }
 
 
+def test_budget_sheet_main_and_frozen_selection_update_shared_sum(loaded_window):
+    from PyQt6.QtCore import QItemSelectionModel
+
+    from costflow.views.budget_workbook import ProjectBudgetWorkbookWidget
+
+    window = loaded_window
+    workbook = ProjectBudgetWorkbookWidget(window=window, autoload=False)
+    version = _sample_version()
+    version["snapshot"]["values"][0][3] = "4000"
+    for key in ("snapshot", "original_columns", "column_label_map", "recognized"):
+        version[f"{key}_json"] = version.pop(key)
+    sheet = workbook._build_authoritative_sheet(version)
+    sheet.table.selectionModel().select(sheet.model.index(1, 5), QItemSelectionModel.SelectionFlag.ClearAndSelect)
+    assert "1,000" in window.lbl_selection_stats.text()
+    sheet._frozen_top.selectionModel().select(sheet.model.index(0, 5), QItemSelectionModel.SelectionFlag.ClearAndSelect)
+    assert "4,000" in window.lbl_selection_stats.text()
+    workbook.close()
+    workbook.deleteLater()
+
+
 def test_recognition_code_first_fuzzy_blank():
     idx = _index()
     # ① exact / normalised code

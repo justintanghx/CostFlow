@@ -615,10 +615,51 @@ def test_business_api_login_failures_are_generic_and_temporarily_locked() -> Non
 
     assert first.status_code == 401
     assert first.json()["message"] == "username or password is incorrect"
+    assert first.json()["login_status"] == {"failure_count": 1, "remaining_attempts": 1, "retry_after_seconds": 0}
     assert second.status_code == 429
     assert second.json()["code"] == "login_temporarily_locked"
     assert second.headers["Retry-After"] == "900"
+    assert second.json()["login_status"] == {"failure_count": 2, "remaining_attempts": 0, "retry_after_seconds": 900}
     assert locked.status_code == 429
+
+
+def test_login_feedback_does_not_disclose_account_existence() -> None:
+    responses = []
+    for username, password in (("bad", "anything"), ("alice", "bad")):
+        client = TestClient(_app(login_failure_limit=2))
+        result = client.post(
+            "/auth/login", headers={"X-CostFlow-Client-Version": "2.2.0"},
+            json={"username": username, "password": password},
+        )
+        body = result.json()
+        for identifier in ("operation_id", "diagnostics_id"):
+            assert body.pop(identifier)
+        responses.append((result.status_code, body))
+    assert responses[0] == responses[1]
+
+
+def test_login_backend_outage_does_not_count_as_incorrect_password() -> None:
+    from business_api.auth import AuthBackendUnavailable
+
+    class UnavailableBackend(FakeAuthBackend):
+        async def sign_in(self, username, password):
+            raise AuthBackendUnavailable("temporary test outage")
+
+    app = _app(login_failure_limit=2)
+    app.state.auth_backend = UnavailableBackend()
+    client = TestClient(app)
+    kwargs = {
+        "headers": {"X-CostFlow-Client-Version": "2.2.0"},
+        "json": {"username": "alice", "password": "bad"},
+    }
+    outage = client.post("/auth/login", **kwargs)
+    assert outage.status_code == 503
+    assert "login_status" not in outage.json()
+    app.state.auth_backend = FakeAuthBackend()
+    rejected = client.post("/auth/login", **kwargs)
+    assert rejected.status_code == 401
+    assert rejected.json()["login_status"]["failure_count"] == 1
+    assert rejected.json()["login_status"]["remaining_attempts"] == 1
 
 
 def test_business_api_login_lockout_escalates_repeated_failures() -> None:

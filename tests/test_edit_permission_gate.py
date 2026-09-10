@@ -393,7 +393,8 @@ def test_real_cell_edit_permission_pending_denied_and_error_are_async_fail_close
     qapp.processEvents()
     assert ticked
     assert record.get("amount") == old_amount
-    assert "正在验证" in warnings[-1][1]
+    assert not warnings
+    assert "正在验证" in window.lbl_table_hint.text()
 
     release.set()
     deadline = time.time() + 2
