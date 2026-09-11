@@ -32,7 +32,7 @@ from .analysis_projections import (
 from .currency import BASE_CURRENCY
 from .financial_authority import p1_effective_in_dynamic_sql
 from .financial_consistency import build_financial_contract
-from .leaf_cell_overrides import effective_recognized_code_sql, leaf_override_sql
+from .leaf_cell_overrides import leaf_override_sql
 from .models import UserContext
 from .postgres_mutations import source_project_tokens
 from .project_analysis_outputs import (
@@ -4973,13 +4973,13 @@ def _flow_query_cell_sql(
             "with ordinality as contracts(value, ordinal)), '')"
         )
     if key == "recognized_cost_code":
+        source_display = _flow_query_cell_sql("sw_cost_code")
         return (
-            "case when leaf.recognized_cost_code_state in ('user','manual_override') "
-            "and coalesce(leaf.recognized_cost_code,'')='' then '' else "
-            f"concat_ws(' ', nullif({effective_recognized_code_sql()}, ''), "
-            "nullif(coalesce(case when nullif(btrim(leaf.recognized_cost_code), '') "
-            "is null then flow_code_dictionary.description else "
-            "recognized_code_dictionary.description end, ''), '')) end"
+            "case when nullif(btrim(leaf.recognized_cost_code),'') is not null then "
+            "concat_ws(' ', btrim(leaf.recognized_cost_code), "
+            "nullif(btrim(recognized_code_dictionary.description),'')) "
+            "when leaf.recognized_cost_code_state in ('user','manual_override') then '' "
+            f"else btrim({source_display}) end"
         )
     if key == "sw_cost_code":
         return (
@@ -5010,7 +5010,7 @@ def _flow_query_cell_sql(
     if key == "recognized_project_name":
         return (
             f"coalesce(nullif(({recognized_project_name_sql}), ''), "
-            "leaf.project_name, '')"
+            f"{_flow_query_cell_sql('project_name')})"
         )
     if key == "split_basis":
         return "coalesce(nullif(manual.split_basis, ''), leaf.split_basis, source.split_basis, '')"

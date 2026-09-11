@@ -36,6 +36,92 @@ from tests.test_business_api_postgres_roundtrip import postgres_dsn as _postgres
 
 postgres_dsn = _postgres_dsn
 
+
+def test_flow_code_sql_digest_matches_native_display_with_empty_recognition(postgres_dsn):
+    from business_api.postgres_read_models import (
+        _decode_flow_inventory_values,
+        _flow_detail,
+        _flow_query_cell_sql,
+    )
+    from costflow.services.cloud_runtime import _canonical_flow_row_bytes
+    from costflow.services.runtime_presentation import (
+        flow_display_aliases,
+        normalize_runtime_presentation_row,
+    )
+
+    # The first case reproduces the two real project-1620 rows: the source
+    # dictionary display differs from the original split code and has commas.
+    raw = "010-2820 Toilet, Bath, and Laundry Accessories Materials"
+    display = "10-28-0020 Bathroom and Laundry Accessories Materials | Bath | and Laundry Accessories Materials"
+    cases = [
+        (raw, raw, "", "unmatched", display, "Bathroom and Laundry Accessories Materials |  | ", "", display),
+        ("01-00-0000", "02-00-0000", "", "unmatched", "01-00-0000 General", "General", "", "01-00-0000 General"),
+        ("01-00-0000", "02-00-0000", "02-00-0000", "confirmed", "01-00-0000 General", "General", "Site", "02-00-0000 Site"),
+        ("01-00-0000", "02-00-0000", "", "manual_override", "01-00-0000 General", "General", "", ""),
+    ]
+    differences = []
+    with connect(postgres_dsn, row_factory=dict_row) as conn:
+        for source, split, recognized, state, shown, source_desc, recognized_desc, expected in cases:
+            row = {
+                "is_leaf": True,
+                "sw_cost_code": source, "cost_code": source, "split_cost_code": split,
+                "recognized_cost_code": recognized, "recognized_cost_code_state": state,
+                "flow_cost_code_display": shown, "flow_cost_code_description": source_desc,
+                "recognized_cost_code_description": recognized_desc,
+            }
+            detail = _flow_detail(row)
+            canonical = _decode_flow_inventory_values(_canonical_flow_row_bytes(detail).decode())
+            for exact in (False, True):
+                displayed = {**detail, "_exact_p1_display": exact}
+                displayed.update(flow_display_aliases(displayed))
+                displayed_canonical = _decode_flow_inventory_values(_canonical_flow_row_bytes(displayed).decode())
+                if displayed["recognized_cost_code"] != expected or displayed_canonical["recognized_cost_code"] != expected:
+                    differences.append({"state": state, "exact": exact, "display": displayed["recognized_cost_code"], "canonical": displayed_canonical["recognized_cost_code"], "expected": expected})
+                _presentation, runtime_values = normalize_runtime_presentation_row(
+                    "flow", row_key="leaf", raw=displayed, values=displayed,
+                )
+                runtime_canonical = _decode_flow_inventory_values(_canonical_flow_row_bytes(runtime_values).decode())
+                assert runtime_values["recognized_cost_code"] == runtime_canonical["recognized_cost_code"] == expected
+            query = "select " + _flow_query_cell_sql("recognized_cost_code") + " as value from " + (
+                "(values(%s::text,%s::text,%s::text)) leaf(recognized_cost_code,recognized_cost_code_state,cost_code) "
+                "cross join (values(%s::text,''::text)) source(sw_cost_code,desc_cost_code) "
+                "cross join (values(%s::text,%s::text)) flow_code_dictionary(display,description) "
+                "cross join (values(%s::text)) recognized_code_dictionary(description)"
+            )
+            actual = conn.execute(query, (recognized, state, split, source, shown, source_desc, recognized_desc)).fetchone()["value"]
+            if actual != expected or canonical["recognized_cost_code"] != expected:
+                differences.append({"state": state, "sql": actual, "native": canonical["recognized_cost_code"], "expected": expected})
+    assert not differences
+
+
+def test_flow_project_sql_digest_uses_visible_source_fallback(postgres_dsn):
+    from business_api.postgres_read_models import (
+        _decode_flow_inventory_values,
+        _flow_detail,
+        _flow_query_cell_sql,
+    )
+    from costflow.services.cloud_runtime import _canonical_flow_row_bytes
+    from costflow.services.runtime_presentation import flow_display_aliases
+
+    with connect(postgres_dsn, row_factory=dict_row) as conn:
+        for recognized, source, leaf, expected in (
+            ("", "Multiple Projects", "", "Multiple Projects"),
+            ("", "Original project", "Split project", "Original project"),
+            ("Recognized project", "Original project", "Split project", "Recognized project"),
+            ("", "", "Split project", ""),
+        ):
+            detail = _flow_detail({"is_leaf": True, "recognized_project_name": recognized,
+                                   "sw_project_addr": source, "project_name": source,
+                                   "split_project_name": leaf})
+            displayed = {**detail, **flow_display_aliases(detail)}
+            query = "select " + _flow_query_cell_sql("recognized_project_name") + " as value from " + (
+                "(values(%s::text,%s::text)) leaf(recognized_project_name,project_name) "
+                "cross join (values(%s::text,''::text,''::text)) source(sw_project_addr,desc_project_addr,desc_project)"
+            )
+            actual = conn.execute(query, (recognized, leaf, source)).fetchone()["value"]
+            canonical = _decode_flow_inventory_values(_canonical_flow_row_bytes(displayed).decode())
+            assert actual == canonical["recognized_project_name"] == expected
+
 POSTGRES_DSN = str(os.environ.get("COSTFLOW_TEST_POSTGRES_DSN") or "").strip()
 POSTGRES_ADMIN_DSN = str(os.environ.get("COSTFLOW_TEST_POSTGRES_ADMIN_DSN") or "").strip()
 

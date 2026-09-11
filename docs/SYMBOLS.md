@@ -4089,39 +4089,39 @@ _Single cloud-authority runtime used by every desktop business view.._
 | function | `_compressed_snapshot_payload `(private)`` | 3397 |  |
 | function | `canonical_flow_content_hash` | 3406 | Hash the ordered 33-field FLOW business surface, including stable identity. |
 | function | `_canonical_flow_row_bytes `(private)`` | 3416 |  |
-| function | `canonical_snapshot_content_hash` | 3567 | Hash only shared business snapshot content, never user preferences. |
-| function | `_bind_authoritative_footer `(private)`` | 3585 |  |
-| function | `canonical_preferences_hash` | 3609 | Hash one account's preference envelope independently of business data. |
-| function | `_canonical_json `(private)`` | 3618 |  |
-| function | `_stored_missing_requirements `(private)`` | 3622 |  |
-| function | `_stored_authoritative_footer `(private)`` | 3632 |  |
-| function | `_scope_key `(private)`` | 3640 |  |
-| function | `_cache_key `(private)`` | 3644 |  |
-| function | `_page_cache_key `(private)`` | 3650 |  |
-| function | `_validate_flow_page_identity `(private)`` | 3666 |  |
-| function | `_validate_manifest `(private)`` | 3688 |  |
-| function | `_verify_snapshot `(private)`` | 3725 |  |
-| function | `_validate_project_view_source `(private)`` | 3746 | Bind a locally assembled view to its separately verified server facts. |
-| function | `_validate_requested_scope `(private)`` | 3770 |  |
-| function | `_validate_project_fact_preferences `(private)`` | 3818 |  |
-| function | `_validate_authoritative_snapshot_payload `(private)`` | 3829 | Reject incomplete normalized UI snapshots before cache/UI publication. |
-| function | `_validate_cloud_ui_row `(private)`` | 4012 |  |
-| function | `_validate_presentation_project_identity `(private)`` | 4055 |  |
-| function | `_require_edit_user `(private)`` | 4092 |  |
-| function | `_validate_mutation `(private)`` | 4097 |  |
-| function | `_validate_mutation_result `(private)`` | 4110 |  |
-| function | `_recoverable_mutation_from_payload `(private)`` | 4121 |  |
-| function | `_validate_recoverable_mutation `(private)`` | 4138 |  |
-| function | `_validate_change_event `(private)`` | 4150 |  |
-| function | `_scope_params `(private)`` | 4163 |  |
-| function | `_page_scope_params `(private)`` | 4178 |  |
-| function | `_snapshot_scope_params `(private)`` | 4188 |  |
-| function | `_validate_snapshot_response_scope `(private)`` | 4197 |  |
-| function | `_manifest_from_payload `(private)`` | 4207 |  |
-| function | `_job_from_payload `(private)`` | 4231 |  |
-| function | `_validate_job_status `(private)`` | 4267 |  |
-| function | `_response_payload `(private)`` | 4301 |  |
-| function | `_iter_sse_events `(private)`` | 4324 |  |
+| function | `canonical_snapshot_content_hash` | 3573 | Hash only shared business snapshot content, never user preferences. |
+| function | `_bind_authoritative_footer `(private)`` | 3591 |  |
+| function | `canonical_preferences_hash` | 3615 | Hash one account's preference envelope independently of business data. |
+| function | `_canonical_json `(private)`` | 3624 |  |
+| function | `_stored_missing_requirements `(private)`` | 3628 |  |
+| function | `_stored_authoritative_footer `(private)`` | 3638 |  |
+| function | `_scope_key `(private)`` | 3646 |  |
+| function | `_cache_key `(private)`` | 3650 |  |
+| function | `_page_cache_key `(private)`` | 3656 |  |
+| function | `_validate_flow_page_identity `(private)`` | 3672 |  |
+| function | `_validate_manifest `(private)`` | 3694 |  |
+| function | `_verify_snapshot `(private)`` | 3731 |  |
+| function | `_validate_project_view_source `(private)`` | 3752 | Bind a locally assembled view to its separately verified server facts. |
+| function | `_validate_requested_scope `(private)`` | 3776 |  |
+| function | `_validate_project_fact_preferences `(private)`` | 3824 |  |
+| function | `_validate_authoritative_snapshot_payload `(private)`` | 3835 | Reject incomplete normalized UI snapshots before cache/UI publication. |
+| function | `_validate_cloud_ui_row `(private)`` | 4018 |  |
+| function | `_validate_presentation_project_identity `(private)`` | 4061 |  |
+| function | `_require_edit_user `(private)`` | 4098 |  |
+| function | `_validate_mutation `(private)`` | 4103 |  |
+| function | `_validate_mutation_result `(private)`` | 4116 |  |
+| function | `_recoverable_mutation_from_payload `(private)`` | 4127 |  |
+| function | `_validate_recoverable_mutation `(private)`` | 4144 |  |
+| function | `_validate_change_event `(private)`` | 4156 |  |
+| function | `_scope_params `(private)`` | 4169 |  |
+| function | `_page_scope_params `(private)`` | 4184 |  |
+| function | `_snapshot_scope_params `(private)`` | 4194 |  |
+| function | `_validate_snapshot_response_scope `(private)`` | 4203 |  |
+| function | `_manifest_from_payload `(private)`` | 4213 |  |
+| function | `_job_from_payload `(private)`` | 4237 |  |
+| function | `_validate_job_status `(private)`` | 4273 |  |
+| function | `_response_payload `(private)`` | 4307 |  |
+| function | `_iter_sse_events `(private)`` | 4330 |  |
 
 ### `costflow/services/cloud_view_authority.py`
 
@@ -5778,23 +5778,23 @@ _Strict, transport-neutral presentation rows for cloud business snapshots.._
 | function | `validate_runtime_presentation_rows` | 1552 | Validate identities and hierarchy for one ordered snapshot page. |
 | function | `_contract_attribution_alias `(private)`` | 1654 |  |
 | function | `cost_code_display_aliases` | 1662 | Return the complete Cost Code desktop display contract. |
-| function | `raw_flow_cost_code` | 1819 | Return the first supplied source field verbatim, including an empty value. |
-| function | `_legacy_cost_code_display_aliases `(private)`` | 1828 | Reproduce the released 2.2.3 display wire for an unnegotiated client. |
-| function | `_presentation_contract_version `(private)`` | 1979 |  |
-| function | `fee_category_display_aliases` | 1986 |  |
-| function | `_validate_cost_code_row `(private)`` | 2021 |  |
-| function | `_validate_fee_category_row `(private)`` | 2074 |  |
-| function | `_lookup `(private)`` | 2112 |  |
-| function | `_canonical_structure_value `(private)`` | 2123 |  |
-| function | `_integer `(private)`` | 2137 |  |
-| function | `_string_list `(private)`` | 2148 |  |
-| function | `_string_mapping `(private)`` | 2157 |  |
-| function | `_object_mapping `(private)`` | 2166 |  |
-| function | `_number_mapping `(private)`` | 2175 |  |
-| function | `_joined `(private)`` | 2192 |  |
-| function | `_missing_alias_value `(private)`` | 2198 |  |
-| function | `_cost_code_with_english `(private)`` | 2202 | Render the sole visible Cost Code identity without changing its raw key. |
-| function | `_text `(private)`` | 2211 |  |
+| function | `raw_flow_cost_code` | 1831 | Return the first supplied source field verbatim, including an empty value. |
+| function | `_legacy_cost_code_display_aliases `(private)`` | 1840 | Reproduce the released 2.2.3 display wire for an unnegotiated client. |
+| function | `_presentation_contract_version `(private)`` | 1991 |  |
+| function | `fee_category_display_aliases` | 1998 |  |
+| function | `_validate_cost_code_row `(private)`` | 2033 |  |
+| function | `_validate_fee_category_row `(private)`` | 2086 |  |
+| function | `_lookup `(private)`` | 2124 |  |
+| function | `_canonical_structure_value `(private)`` | 2135 |  |
+| function | `_integer `(private)`` | 2149 |  |
+| function | `_string_list `(private)`` | 2160 |  |
+| function | `_string_mapping `(private)`` | 2169 |  |
+| function | `_object_mapping `(private)`` | 2178 |  |
+| function | `_number_mapping `(private)`` | 2187 |  |
+| function | `_joined `(private)`` | 2204 |  |
+| function | `_missing_alias_value `(private)`` | 2210 |  |
+| function | `_cost_code_with_english `(private)`` | 2214 | Render the sole visible Cost Code identity without changing its raw key. |
+| function | `_text `(private)`` | 2223 |  |
 
 ### `costflow/services/scoped_views.py`
 

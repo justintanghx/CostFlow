@@ -1672,6 +1672,14 @@ def cost_code_display_aliases(
     ):
         return _legacy_cost_code_display_aliases(values)
 
+    recognized_authority = values.get(
+        "recognized_cost_code_key",
+        values.get("_source_recognized_cost_code", values.get("recognized_cost_code")),
+    )
+    explicitly_cleared = (
+        values.get("recognized_cost_code_state") in {"user", "manual_override"}
+        and not _text(recognized_authority)
+    )
     if values.get("_exact_p1_display") is True:
         aliases = {field: values.get(field, "") for field in COST_CODE_DISPLAY_FIELDS}
         if "contract_ids" in values:
@@ -1697,7 +1705,9 @@ def cost_code_display_aliases(
                 values.get("recognized_cost_code_description")
             )
             aliases["sw_cost_code"] = flow_code
-            if recognized_code:
+            if explicitly_cleared:
+                aliases["recognized_cost_code"] = ""
+            elif recognized_code:
                 aliases["recognized_cost_code"] = _cost_code_with_english(
                     recognized_code,
                     recognized_description,
@@ -1743,9 +1753,11 @@ def cost_code_display_aliases(
     )
     flow_code_display = flow_code
     recognized_code_display = (
-        _cost_code_with_english(recognized_code, recognized_description)
-        if recognized_code
-        else flow_code_display
+        "" if explicitly_cleared else (
+            _cost_code_with_english(recognized_code, recognized_description)
+            if recognized_code
+            else flow_code_display
+        )
     )
     detail_parts = [flow_reason, flow_details, flow_project]
     is_detail = _text(values.get("row_kind")) == "detail"

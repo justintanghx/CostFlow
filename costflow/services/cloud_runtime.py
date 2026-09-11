@@ -3469,6 +3469,12 @@ def _canonical_flow_row_bytes(raw: Mapping[str, Any]) -> bytes:
                 values.get("flow_cost_code_description"),
             )
         elif field_name == "recognized_cost_code":
+            explicitly_cleared = (
+                values.get("recognized_cost_code_state") in {"user", "manual_override"}
+                and not str(
+                    values.get("recognized_cost_code_key", source_value("recognized_cost_code")) or ""
+                ).strip()
+            )
             recognized_code = (
                 source_value("recognized_cost_code")
                 or values.get("recognized_cost_code_key")
@@ -3493,7 +3499,7 @@ def _canonical_flow_row_bytes(raw: Mapping[str, Any]) -> bytes:
             # additive private source key.  Do not append the description a
             # second time; native pages and upgraded runtime pages still use
             # the exact raw source value.
-            value = cost_code_display(recognized_code, description)
+            value = "" if explicitly_cleared else cost_code_display(recognized_code, description)
         elif field_name == "flow_detail":
             value = "\n".join(
                 str(values.get(part) or "").strip()
