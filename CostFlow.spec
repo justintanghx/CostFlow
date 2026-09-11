@@ -162,6 +162,21 @@ a.binaries = [
         and "poppler" in _os.path.normcase(entry[1]).lower()
     )
 ]
+
+# 2.3.3 shipped this PyWin32 directory as Pythonwin. Velopack 1.2 tracks
+# patched paths case-sensitively: on Windows a pythonwin replacement keeps
+# the old directory spelling, then is deleted as an unvisited old file.
+# Stabilize only this dependency's destination; source bytes stay unchanged.
+_pythonwin_destinations = set()
+for _toc in (a.binaries, a.datas):
+    for _index, _entry in enumerate(_toc):
+        _directory, _separator, _relative = _entry[0].replace("\\", "/").partition("/")
+        if _separator and _directory.casefold() == "pythonwin":
+            _destination = _os.path.join("Pythonwin", *_relative.split("/"))
+            if _destination.casefold() in _pythonwin_destinations:
+                raise ValueError(f"colliding Pythonwin package destination: {_destination}")
+            _pythonwin_destinations.add(_destination.casefold())
+            _toc[_index] = (_destination, *_entry[1:])
 pyz = PYZ(a.pure)
 
 # ★2026-06-25 启动闪屏(owner 报障"升级后空白几秒像没重启"): PyInstaller 原生 Splash 在

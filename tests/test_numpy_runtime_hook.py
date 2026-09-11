@@ -2,9 +2,14 @@
 
 from __future__ import annotations
 
+import ast
+import os
 import runpy
 import sys
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
+from types import SimpleNamespace
+
+import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 HOOK = ROOT / "runtime_hooks" / "pyi_rth_numpy_dll.py"
@@ -55,3 +60,37 @@ def test_costflow_spec_excludes_environment_poppler_icu_collision() -> None:
     assert '_poppler_icu_names = {"icuuc.dll", "icudt78.dll"}' in spec
     assert 'and "poppler" in _os.path.normcase(entry[1]).lower()' in spec
     assert "a.binaries = [" in spec
+
+
+def _apply_spec_dependency_layout(binaries, datas):
+    tree = ast.parse((ROOT / "CostFlow.spec").read_text(encoding="utf-8"))
+    assignments = {node.value.func.id: index for index, node in enumerate(tree.body)
+                   if isinstance(node, ast.Assign) and isinstance(node.value, ast.Call)
+                   and isinstance(node.value.func, ast.Name)}
+    layout = ast.Module(body=tree.body[assignments["Analysis"] + 1:assignments["PYZ"]], type_ignores=[])
+    analysis = SimpleNamespace(binaries=list(binaries), datas=list(datas))
+    exec(compile(layout, str(ROOT / "CostFlow.spec"), "exec"), {"a": analysis, "_os": os})
+    return analysis
+
+
+@pytest.mark.parametrize("prefix", ["pythonwin/", "Pythonwin\\", "PYTHONWIN\\"])
+def test_costflow_spec_keeps_published_pythonwin_directory_case(prefix):
+    binary = (prefix + "win32ui.pyd", "source/pythonwin/win32ui.pyd", "EXTENSION")
+    data = (prefix + "pywin/framework.py", "source/pythonwin/pywin/framework.py", "DATA")
+    unrelated = ("other/pythonwin/keep.dll", "source/keep.dll", "BINARY")
+    analysis = _apply_spec_dependency_layout([binary, unrelated], [data])
+
+    assert PureWindowsPath(analysis.binaries[0][0]).parts == ("Pythonwin", "win32ui.pyd")
+    assert PureWindowsPath(analysis.datas[0][0]).parts == ("Pythonwin", "pywin", "framework.py")
+    assert analysis.binaries[0][1:] == binary[1:]
+    assert analysis.datas[0][1:] == data[1:]
+    assert analysis.binaries[1] == unrelated
+    assert len(analysis.binaries) == 2 and len(analysis.datas) == 1
+
+
+def test_costflow_spec_rejects_colliding_pythonwin_destinations():
+    with pytest.raises(ValueError, match="colliding Pythonwin"):
+        _apply_spec_dependency_layout(
+            [("pythonwin/win32ui.pyd", "first.pyd", "EXTENSION")],
+            [("Pythonwin\\WIN32UI.pyd", "second.pyd", "DATA")],
+        )
