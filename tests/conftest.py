@@ -352,7 +352,10 @@ def main_window(qapp, tmp_path, monkeypatch):
     ``QTimer.singleShot``) do not fire. We call ``ensure_costflow`` ourselves
     so the SQLite cache exists in ``tmp_path``.
     """
-    from PyQt6.QtCore import QCoreApplication, QEvent
+    import faulthandler
+    import time
+
+    from PyQt6.QtCore import QCoreApplication, QEvent, QThread
 
     import CostFlow
     from costflow.services import cloud_diagnostics
@@ -385,6 +388,21 @@ def main_window(qapp, tmp_path, monkeypatch):
         db = getattr(window, "_costflow_db", None)
         window.close()
         qapp.processEvents()
+        # closeEvent can defer while real child workers finish. Deleting their
+        # owner immediately aborts Qt and hides the original test failure.
+        deadline = time.monotonic() + 5
+        while running := [worker for worker in window.findChildren(QThread) if worker.isRunning()]:
+            if time.monotonic() >= deadline:
+                # Keep ownership intact when reporting failure; never destroy
+                # a running QThread merely to make fixture teardown complete.
+                retained = getattr(qapp, "_costflow_failed_cleanup_windows", [])
+                retained.append(window)
+                qapp._costflow_failed_cleanup_windows = retained
+                faulthandler.dump_traceback(all_threads=True)
+                pytest.fail("Window cleanup timed out with running workers: "
+                            + ", ".join(type(worker).__name__ for worker in running))
+            time.sleep(0.01)
+            qapp.processEvents()
         if db is not None:
             db.close()
             window._costflow_db = None

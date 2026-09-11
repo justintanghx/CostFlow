@@ -4,8 +4,10 @@ import asyncio
 import copy
 import selectors
 import socket
+import sys
 import threading
 import time
+import traceback
 import uuid
 
 import httpx
@@ -278,6 +280,10 @@ def test_two_desktops_edit_code_and_amount_without_waiting_for_other_project(
             peer_fixture.close()
             peer_fixture = None
     finally:
+        if sys.exc_info()[0] is not None:
+            # A native teardown failure must not erase the first failed
+            # financial/ACK/SSE assertion from the captured diagnostic log.
+            traceback.print_exc()
         heartbeat.stop()
         worker_stop.set()
         if worker_future is not None:
