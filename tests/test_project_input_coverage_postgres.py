@@ -111,6 +111,46 @@ def test_record_coverage_checks_other_project_leaves_and_missing_leaf_identity(p
     _run_async(scenario())
 
 
+def test_record_coverage_preserves_source_values_and_full_proof_identity(postgres_dsn):
+    from tests.test_project_analysis_outputs_postgres import _seal_source_inputs
+
+    async def scenario():
+        repository = PostgresBusinessRepository(postgres_dsn)
+        try:
+            await _seed(repository)
+            async with repository._pool.connection() as connection:
+                async with connection.cursor() as cur:
+                    await cur.execute("""update source_transactions set amount='-32.78',source_row=0,
+                        raw_json='{"zero":0,"disabled":false,"empty":null,"text":""}'::jsonb,
+                        revision=revision+1 where source_key='ramp' and record_key='published-1'""")
+                    await _seal_source_inputs(cur)
+                    scope = {"source_records": (("ramp", "published-1"),)}
+                    assert (await _coverage(cur, **scope))["complete"]
+                    for mutation, expected in (
+                        ("update business_source_fingerprint_rows set org_id='foreign' "
+                         "where source_key='ramp' and record_key='published-1'", "source.fingerprint"),
+                        ("update business_source_fingerprint_rows set source_key='speed_lark' "
+                         "where source_key='ramp' and record_key='published-1'", "source.fingerprint"),
+                        ("update business_vendor_resolution_rows set org_id='foreign' "
+                         "where source_key='ramp' and record_key='published-1'", "vendor.current_rows"),
+                        ("update business_vendor_resolution_rows set source_key='speed_lark' "
+                         "where source_key='ramp' and record_key='published-1'", "vendor.current_rows"),
+                        ("update source_transactions set is_deleted=1,revision=revision+1 "
+                         "where source_key='ramp' and record_key='published-1'", "leaf.extra_rows"),
+                    ):
+                        await cur.execute("savepoint proof_identity")
+                        await cur.execute(mutation)
+                        coverage = await _coverage(cur, **scope)
+                        assert coverage["active_source_count"] == 1
+                        assert coverage["missing_counts"] == {expected: 1}
+                        await cur.execute("rollback to savepoint proof_identity")
+                    assert (await _coverage(cur, **scope))["complete"]
+        finally:
+            await repository._pool.close()
+
+    _run_async(scenario())
+
+
 def test_scoped_input_proofs_and_unrelated_pending_project(postgres_dsn):
     async def scenario():
         repository = PostgresBusinessRepository(postgres_dsn)

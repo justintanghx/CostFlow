@@ -207,12 +207,16 @@ class PostgresReadModelProvider:
             selected_records = tuple(dict.fromkeys((*selected_records, *selected_empty)))
         selected_params = ([record[0] for record in selected_records], [record[1] for record in selected_records])
         fingerprint_fields = SOURCE_FINGERPRINT_FIELDS
+        source_columns = ",".join([*fingerprint_fields, "org_id", "is_deleted", "source_batch_id"])
         # Pass the actual scope cardinality to PostgreSQL, even before ANALYZE.
         # A one-record estimate can prefer repeatedly scanning the source-key
         # import index over its full unique identity. Aggregate all selected
         # records once, retaining every sibling leaf of each exact identity.
+        # Join other proofs via that scope, not the aggregate's low estimate.
+        # Only return consumed source fields; plain JSON avoids building a
+        # binary JSON object solely to serialize it back to the client.
         rows = self._fetchall(
-            """/* project_input_coverage */
+            f"""/* project_input_coverage */
             with scoped as materialized (
               select * from unnest(%s::text[],%s::text[]) as selected(source_key,record_key)
             ), leaves as materialized (
@@ -225,18 +229,20 @@ class PostgresReadModelProvider:
                 and source.source_key=leaf.source_key and source.record_key=leaf.record_key
               group by leaf.source_key,leaf.record_key
             )
-            select to_jsonb(source) as source_row, leaves.current_batch,leaves.revision as leaf_revision,
+            select row_to_json(source) as source_row, leaves.current_batch,leaves.revision as leaf_revision,
                    fingerprint.row_fingerprint,
                    resolution.source_batch_id as vendor_batch, resolution.flow_output_revision as vendor_leaf_revision,
                    resolution.effective_match_key, resolution.recognition_schema_version
             from scoped
-            left join source_transactions source on source.org_id=%s
+            left join (select {source_columns} from source_transactions) source on source.org_id=%s
               and source.source_key=scoped.source_key and source.record_key=scoped.record_key
             left join leaves on leaves.source_key=scoped.source_key and leaves.record_key=scoped.record_key
             left join business_source_fingerprint_rows fingerprint on fingerprint.org_id=%s
-              and fingerprint.source_key=leaves.source_key and fingerprint.record_key=leaves.record_key
+              and fingerprint.source_key=scoped.source_key and fingerprint.record_key=scoped.record_key
+              and leaves.record_key is not null
             left join business_vendor_resolution_rows resolution on resolution.org_id=%s
-              and resolution.source_key=leaves.source_key and resolution.record_key=leaves.record_key""",
+              and resolution.source_key=scoped.source_key and resolution.record_key=scoped.record_key
+              and leaves.record_key is not null""",
             (*selected_params, self._org_id, self._org_id, self._org_id, self._org_id),
         )
         missing: dict[str, int] = {}
