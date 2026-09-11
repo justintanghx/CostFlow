@@ -140,7 +140,8 @@ def test_loading_process_exits_and_releases_its_real_single_instance_lock(tmp_pa
 
     app_id = "CostFlow.LifecycleTest." + uuid.uuid4().hex
     script = textwrap.dedent(r'''
-        import os, sys, threading, time
+        import contextlib, faulthandler, os, sys, threading, time
+        faulthandler.enable()
         started_at = time.monotonic()
         phase_state = {'current': 'child_started'}
         def phase(name, **details):
@@ -204,7 +205,17 @@ def test_loading_process_exits_and_releases_its_real_single_instance_lock(tmp_pa
         loading_window._v2_cloud_workers = [worker]
         if sys.argv[3] == 'ramp_login':
             from costflow.integrations.ramp_refresh import RampDataRefreshWorker
+            import costflow.integrations.ramp_refresh as ramp_module
             from costflow.services.browser_runtime import launch_persistent
+            actual_playwright = ramp_module.sync_playwright
+            @contextlib.contextmanager
+            def observed_playwright():
+                phase('playwright_enter_begin')
+                with actual_playwright() as driver:
+                    phase('playwright_enter_ready')
+                    yield driver
+                phase('playwright_exit_ready')
+            ramp_module.sync_playwright = observed_playwright
             worker = RampDataRefreshWorker(sys.argv[2], defer_import=True)
             window._v2_cloud_workers = []
             window.source_refresh_workers = {'ramp': worker}
@@ -234,22 +245,37 @@ def test_loading_process_exits_and_releases_its_real_single_instance_lock(tmp_pa
         phase('worker_start_requested')
         worker.start()
         poll = QTimer()
+        close_started = None
         def close_when_loading():
+            global close_started
             if accepted.is_set():
                 poll.stop()
+                setup_watchdog.stop()
+                close_started = time.monotonic()
+                close_watchdog.start(3000)
                 phase('window_close_begin')
                 window.close()
                 phase('window_close_returned')
         poll.timeout.connect(close_when_loading)
         poll.start(25)
-        def watchdog_expired():
-            phase('watchdog_expired', last_phase=phase_state['current'],
+        def watchdog_expired(stage):
+            phase('watchdog_expired', stage=stage, last_phase=phase_state['current'],
                   accepted=accepted.is_set(), close_requested=bool(getattr(window, '_v2_close_requested', False)))
+            faulthandler.dump_traceback(all_threads=True)
             os._exit(7)
-        QTimer.singleShot(12000, watchdog_expired)
+        # Browser/driver initialization is setup, not the shutdown terminal.
+        # Both phases fail closed; shutdown has its own stricter three-second SLA.
+        setup_watchdog = QTimer()
+        setup_watchdog.setSingleShot(True)
+        setup_watchdog.timeout.connect(lambda: watchdog_expired('setup'))
+        setup_watchdog.start(20000)
+        close_watchdog = QTimer()
+        close_watchdog.setSingleShot(True)
+        close_watchdog.timeout.connect(lambda: watchdog_expired('close'))
         phase('app_loop_begin')
         result = app.exec()
         phase('app_loop_exited', result=result)
+        assert close_started is not None and time.monotonic() - close_started < 3
         from PyQt6 import sip
         assert accepted.is_set() and (sip.isdeleted(worker) or not worker.isRunning())
         release.set()
@@ -265,7 +291,7 @@ def test_loading_process_exits_and_releases_its_real_single_instance_lock(tmp_pa
     log_path = tmp_path / "closing-process.log"
     with log_path.open("w", encoding="utf-8") as log:
         result = subprocess.run([sys.executable, "-c", script, app_id, str(tmp_path), loading_mode], env=env,
-                                stdout=log, stderr=log, text=True, timeout=20, check=False)
+                                stdout=log, stderr=log, text=True, timeout=35, check=False)
     output = log_path.read_text(encoding="utf-8", errors="replace")
     assert result.returncode == 0, output
     assert "LOADING_PROCESS_CLOSED" in output

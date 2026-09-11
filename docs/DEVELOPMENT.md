@@ -2395,7 +2395,16 @@ order:
   are allowed. A partial DSN pair fails before execution.
 
 `powershell -File scripts/check.ps1` remains the only composite full-repo gate;
-the same marker partition and runner are used by `.github/workflows/ci.yml`.
+the same marker partition and runner are used by `.github/workflows/ci.yml`. CI runs the composite Gate
+on Windows with real DPAPI, a real headless browser and a disposable loopback
+PostgreSQL cluster. A separate Linux job runs lane C against PostgreSQL 15.8
+with zero skipped integration nodes. Both jobs retain their failed evidence.
+The empty loopback databases receive the retained synthetic baseline and actual
+migrations before public-schema probes run. CI uses the composite Gate's existing
+advisory formatting-debt policy; maintained checks and source-delta Ruff still block.
+Browser lifecycle acceptance gives driver/login preparation a bounded setup
+phase and starts its independent three-second shutdown deadline only when the
+real login wait has been reached; setup timeouts still fail with thread stacks.
 
 R0 Qt reliability uses `scripts/r0_qt_reliability.py` as a separate,
 non-composite fresh-process sampler. It binds the exact signed-GUI Ramp modal
