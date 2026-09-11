@@ -60,10 +60,13 @@ def test_coverage_migration_is_lossless_and_can_restore_legacy_arrays(postgres_d
 
 @pytest.mark.parametrize("postgres_dsn", ["056"], indirect=True)
 @pytest.mark.parametrize("bad_ledger", [False, True])
-def test_formal_upgrade_057_058_readback_retry_and_current_data_recovery(postgres_dsn, bad_ledger):
+def test_formal_current_upgrade_readback_retry_and_current_data_recovery(postgres_dsn, bad_ledger):
     admin_dsn = make_conninfo(os.environ[_ADMIN_DSN_ENV], options=conninfo_to_dict(postgres_dsn)["options"])
     with psycopg.connect(admin_dsn, autocommit=True) as conn:
         schema = conn.execute("select current_schema()").fetchone()[0]
+        # The generic API fixture grants UPDATE broadly; retain the real 036
+        # snapshot ACL before validating the current upgrade's security readback.
+        conn.execute("revoke update on business_project_rollup_snapshot_rows from costflow_business")
 
         def scoped(statement):
             return statement.replace("public.", f'"{schema}".').replace("'public'", f"'{schema}'")
@@ -80,7 +83,9 @@ def test_formal_upgrade_057_058_readback_retry_and_current_data_recovery(postgre
                      "values('local','upgrade-coverage',1,'cost_code','test','{}','{}',%s,%s)",
                      ('a' * 64, Jsonb(['before-upgrade'])))
         contracts = deploy._migration_contracts(deploy.release_226_tail.RELEASE_VERSION)
-        assert contracts[-1]['version'] == '058'
+        assert tuple(item['version'] for item in contracts) == tuple(
+            f'{number:03d}' for number in range(45, 61)
+        )
         if bad_ledger:
             conn.execute("update phase9_shadow_migrations set sha256=%s where migration_version='056'", ('0' * 64,))
             with pytest.raises(psycopg.errors.RaiseException, match='installed migration ledger identity mismatch'):
