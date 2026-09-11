@@ -40,42 +40,45 @@ def test_scope_suggestions_manual_edit_undo_redo_and_validation(postgres_dsn):
 
 async def _edits(dsn):
     repository = PostgresBusinessRepository(dsn)
-    user = UserContext(user_id="supplier-editor", role="super_admin")
-    await _seed(repository)
-    await _commit(repository, user, "vendor_master", "trade-supplier", revision=0,
-                  payload={"field_key": "vendor_scope_of_work", "new_value": "Plumbing; Electrical"})
-    row = await _row(repository)
-    assert row["scope_cost_codes"] == "22-00-0000; 26-00-0000"
-    assert not row["scope_codes_manual"]
-    # The asynchronous cache stamp must not make the user's retained edit stale.
-    from business_api.supplier_scope_codes import refresh_automatic_supplier_codes
+    try:
+        user = UserContext(user_id="supplier-editor", role="super_admin")
+        await _seed(repository)
+        await _commit(repository, user, "vendor_master", "trade-supplier", revision=0,
+                      payload={"field_key": "vendor_scope_of_work", "new_value": "Plumbing; Electrical"})
+        row = await _row(repository)
+        assert row["scope_cost_codes"] == "22-00-0000; 26-00-0000"
+        assert not row["scope_codes_manual"]
+        # The asynchronous cache stamp must not make the user's retained edit stale.
+        from business_api.supplier_scope_codes import refresh_automatic_supplier_codes
 
-    async with repository._pool.connection() as conn:
-        async with conn.cursor() as cur:
-            await refresh_automatic_supplier_codes(cur)
-    await _commit(repository, user, "vendor_master", "trade-supplier", revision=row["revision"],
-                  payload={"field_key": "vendor_scope_cost_codes", "new_value": "26–00–0000"})
-    row = await _row(repository)
-    assert row["scope_cost_codes"] == "26-00-0000" and row["scope_codes_manual"]
-    history = await repository.edit_history(user=user)
-    edit_id = history["undo"][0]["action_id"]
-    await _move(repository, user, direction="undo", target=edit_id, revision=history["revision"])
-    row = await _row(repository)
-    assert row["scope_cost_codes"] == "22-00-0000; 26-00-0000" and not row["scope_codes_manual"]
-    history = await repository.edit_history(user=user)
-    await _move(repository, user, direction="redo", target=edit_id, revision=history["revision"])
-    row = await _row(repository)
-    assert row["scope_cost_codes"] == "26-00-0000" and row["scope_codes_manual"]
-    await _commit(repository, user, "vendor_master", "trade-supplier", revision=row["revision"],
-                  payload={"field_key": "vendor_scope_of_work", "new_value": "Plumbing"})
-    row = await _row(repository)
-    assert row["scope_cost_codes"] == "26-00-0000" and row["scope_codes_manual"]
-    history = await repository.edit_history(user=user)
-    with pytest.raises(MutationRejected, match="cost_code_not_in_dictionary"):
+        async with repository._pool.connection() as conn:
+            async with conn.cursor() as cur:
+                await refresh_automatic_supplier_codes(cur)
         await _commit(repository, user, "vendor_master", "trade-supplier", revision=row["revision"],
-                      payload={"field_key": "vendor_scope_cost_codes", "new_value": "22-00-9999"})
-    assert await _row(repository) == row
-    assert await repository.edit_history(user=user) == history
+                      payload={"field_key": "vendor_scope_cost_codes", "new_value": "26–00–0000"})
+        row = await _row(repository)
+        assert row["scope_cost_codes"] == "26-00-0000" and row["scope_codes_manual"]
+        history = await repository.edit_history(user=user)
+        edit_id = history["undo"][0]["action_id"]
+        await _move(repository, user, direction="undo", target=edit_id, revision=history["revision"])
+        row = await _row(repository)
+        assert row["scope_cost_codes"] == "22-00-0000; 26-00-0000" and not row["scope_codes_manual"]
+        history = await repository.edit_history(user=user)
+        await _move(repository, user, direction="redo", target=edit_id, revision=history["revision"])
+        row = await _row(repository)
+        assert row["scope_cost_codes"] == "26-00-0000" and row["scope_codes_manual"]
+        await _commit(repository, user, "vendor_master", "trade-supplier", revision=row["revision"],
+                      payload={"field_key": "vendor_scope_of_work", "new_value": "Plumbing"})
+        row = await _row(repository)
+        assert row["scope_cost_codes"] == "26-00-0000" and row["scope_codes_manual"]
+        history = await repository.edit_history(user=user)
+        with pytest.raises(MutationRejected, match="cost_code_not_in_dictionary"):
+            await _commit(repository, user, "vendor_master", "trade-supplier", revision=row["revision"],
+                          payload={"field_key": "vendor_scope_cost_codes", "new_value": "22-00-9999"})
+        assert await _row(repository) == row
+        assert await repository.edit_history(user=user) == history
+    finally:
+        await repository._pool.close()
 
 
 def test_unchanged_supplier_scope_is_not_recognized_again(postgres_dsn, monkeypatch):
@@ -86,31 +89,34 @@ async def _cache(dsn, monkeypatch):
     from business_api import supplier_scope_codes as module
 
     repository = PostgresBusinessRepository(dsn)
-    await _seed(repository)
-    observed = []
-    original = module.suggest_supplier_codes
+    try:
+        await _seed(repository)
+        observed = []
+        original = module.suggest_supplier_codes
 
-    def recognize(scope, index):
-        observed.append(scope)
-        return original(scope, index)
+        def recognize(scope, index):
+            observed.append(scope)
+            return original(scope, index)
 
-    monkeypatch.setattr(module, "suggest_supplier_codes", recognize)
-    async with repository._pool.connection() as conn:
-        async with conn.cursor() as cur:
-            await cur.execute("update cloud_vendor_master set scope_of_work='Plumbing',revision=revision+1 where vendor_id='trade-supplier'")
-            await module.refresh_automatic_supplier_codes(cur)
-            first_count = len(observed)
-            assert first_count > 0
-            await module.refresh_automatic_supplier_codes(cur)
-            assert len(observed) == first_count
-            await cur.execute("select scope_cost_codes,scope_codes_manual from cloud_vendor_master where vendor_id='trade-supplier'")
-            assert await cur.fetchone() == {"scope_cost_codes": "22-00-0000", "scope_codes_manual": False}
-            await cur.execute("select revision from cloud_vendor_master where vendor_id='trade-supplier'")
-            assert (await cur.fetchone())["revision"] == 2
-            await cur.execute("select revision from business_revisions where entity_key='vendor_master:trade-supplier'")
-            assert (await cur.fetchone())["revision"] == 2
-            await cur.execute("select count(*) as n from business_mutations where user_id='system:supplier-scope'")
-            assert (await cur.fetchone())["n"] == 1
+        monkeypatch.setattr(module, "suggest_supplier_codes", recognize)
+        async with repository._pool.connection() as conn:
+            async with conn.cursor() as cur:
+                await cur.execute("update cloud_vendor_master set scope_of_work='Plumbing',revision=revision+1 where vendor_id='trade-supplier'")
+                await module.refresh_automatic_supplier_codes(cur)
+                first_count = len(observed)
+                assert first_count > 0
+                await module.refresh_automatic_supplier_codes(cur)
+                assert len(observed) == first_count
+                await cur.execute("select scope_cost_codes,scope_codes_manual from cloud_vendor_master where vendor_id='trade-supplier'")
+                assert await cur.fetchone() == {"scope_cost_codes": "22-00-0000", "scope_codes_manual": False}
+                await cur.execute("select revision from cloud_vendor_master where vendor_id='trade-supplier'")
+                assert (await cur.fetchone())["revision"] == 2
+                await cur.execute("select revision from business_revisions where entity_key='vendor_master:trade-supplier'")
+                assert (await cur.fetchone())["revision"] == 2
+                await cur.execute("select count(*) as n from business_mutations where user_id='system:supplier-scope'")
+                assert (await cur.fetchone())["n"] == 1
+    finally:
+        await repository._pool.close()
 
 
 def test_supplier_import_preserves_manual_defaults_and_rejects_batch_before_writes(postgres_dsn):
@@ -119,24 +125,27 @@ def test_supplier_import_preserves_manual_defaults_and_rejects_batch_before_writ
 
 async def _imports(dsn):
     repository = PostgresBusinessRepository(dsn)
-    await _seed(repository)
-    with pytest.raises(ValueError, match="supplier_import_row_9"):
-        await repository.validate_supplier_import([{"vendor_name": "Invalid supplier", "scope_cost_codes": "22-00-9999", "source_row": 9}])
-    async with repository._pool.connection() as conn:
-        async with conn.cursor() as cur:
-            await _apply_vendor_master(cur, [{"vendor_id": "trade-supplier", "vendor_name": "Trade supplier",
-                                             "scope_of_work": "Plumbing", "scope_cost_codes": "26-00-0000;22-00-0000"}])
-            await _apply_vendor_master(cur, [{"vendor_id": "trade-supplier", "vendor_name": "Trade supplier",
-                                             "scope_of_work": "Electrical"}])
-            await cur.execute("select scope_cost_codes,scope_codes_manual from cloud_vendor_master where vendor_id='trade-supplier'")
-            assert await cur.fetchone() == {"scope_cost_codes": "26-00-0000; 22-00-0000", "scope_codes_manual": True}
-            with pytest.raises(ValueError, match="supplier_import_row_9"):
-                await _apply_vendor_master(cur, [
-                    {"vendor_id": "new-valid", "vendor_name": "Valid supplier", "scope_of_work": "Plumbing"},
-                    {"vendor_id": "new-invalid", "vendor_name": "Invalid supplier", "scope_cost_codes": "22-00-9999", "source_row": 9},
-                ])
-            await cur.execute("select count(*) as n from cloud_vendor_master where vendor_id in ('new-valid','new-invalid')")
-            assert (await cur.fetchone())["n"] == 0
+    try:
+        await _seed(repository)
+        with pytest.raises(ValueError, match="supplier_import_row_9"):
+            await repository.validate_supplier_import([{"vendor_name": "Invalid supplier", "scope_cost_codes": "22-00-9999", "source_row": 9}])
+        async with repository._pool.connection() as conn:
+            async with conn.cursor() as cur:
+                await _apply_vendor_master(cur, [{"vendor_id": "trade-supplier", "vendor_name": "Trade supplier",
+                                                 "scope_of_work": "Plumbing", "scope_cost_codes": "26-00-0000;22-00-0000"}])
+                await _apply_vendor_master(cur, [{"vendor_id": "trade-supplier", "vendor_name": "Trade supplier",
+                                                 "scope_of_work": "Electrical"}])
+                await cur.execute("select scope_cost_codes,scope_codes_manual from cloud_vendor_master where vendor_id='trade-supplier'")
+                assert await cur.fetchone() == {"scope_cost_codes": "26-00-0000; 22-00-0000", "scope_codes_manual": True}
+                with pytest.raises(ValueError, match="supplier_import_row_9"):
+                    await _apply_vendor_master(cur, [
+                        {"vendor_id": "new-valid", "vendor_name": "Valid supplier", "scope_of_work": "Plumbing"},
+                        {"vendor_id": "new-invalid", "vendor_name": "Invalid supplier", "scope_cost_codes": "22-00-9999", "source_row": 9},
+                    ])
+                await cur.execute("select count(*) as n from cloud_vendor_master where vendor_id in ('new-valid','new-invalid')")
+                assert (await cur.fetchone())["n"] == 0
+    finally:
+        await repository._pool.close()
 
 
 def test_supplier_import_keeps_uid_by_name_or_number_and_edit_revision(postgres_dsn):
@@ -145,24 +154,27 @@ def test_supplier_import_keeps_uid_by_name_or_number_and_edit_revision(postgres_
 
 async def _identities(dsn):
     repository = PostgresBusinessRepository(dsn)
-    await _seed(repository)
-    async with repository._pool.connection() as conn:
-        async with conn.cursor() as cur:
-            await cur.execute("update cloud_vendor_master set vendor_number='S001',revision=revision+1 where vendor_id='trade-supplier'")
-            await _apply_vendor_master(cur, [{"vendor_name": "Trade supplier", "scope_cost_codes": "22-00-0000"}])
-            await _apply_vendor_master(cur, [{"vendor_number": "S001", "vendor_name": "Trade supplier revised", "scope_cost_codes": "26-00-0000"}])
-            await cur.execute("select vendor_id,vendor_number,vendor_name,scope_cost_codes,revision "
-                              "from cloud_vendor_master where vendor_number='S001'")
-            rows = await cur.fetchall()
-            assert len(rows) == 1
-            row = rows[0]
-            assert (row["vendor_id"], row["vendor_name"], row["scope_cost_codes"]) == ("trade-supplier", "Trade supplier revised", "26-00-0000")
-            await cur.execute("select revision from business_revisions where entity_key='vendor_master:trade-supplier'")
-            assert (await cur.fetchone())["revision"] == row["revision"]
-    user = UserContext(user_id="supplier-editor", role="super_admin")
-    await _commit(repository, user, "vendor_master", "trade-supplier", revision=row["revision"],
-                  payload={"field_key": "vendor_scope_cost_codes", "new_value": "22-00-0000"})
-    assert (await _row(repository))["scope_cost_codes"] == "22-00-0000"
+    try:
+        await _seed(repository)
+        async with repository._pool.connection() as conn:
+            async with conn.cursor() as cur:
+                await cur.execute("update cloud_vendor_master set vendor_number='S001',revision=revision+1 where vendor_id='trade-supplier'")
+                await _apply_vendor_master(cur, [{"vendor_name": "Trade supplier", "scope_cost_codes": "22-00-0000"}])
+                await _apply_vendor_master(cur, [{"vendor_number": "S001", "vendor_name": "Trade supplier revised", "scope_cost_codes": "26-00-0000"}])
+                await cur.execute("select vendor_id,vendor_number,vendor_name,scope_cost_codes,revision "
+                                  "from cloud_vendor_master where vendor_number='S001'")
+                rows = await cur.fetchall()
+                assert len(rows) == 1
+                row = rows[0]
+                assert (row["vendor_id"], row["vendor_name"], row["scope_cost_codes"]) == ("trade-supplier", "Trade supplier revised", "26-00-0000")
+                await cur.execute("select revision from business_revisions where entity_key='vendor_master:trade-supplier'")
+                assert (await cur.fetchone())["revision"] == row["revision"]
+        user = UserContext(user_id="supplier-editor", role="super_admin")
+        await _commit(repository, user, "vendor_master", "trade-supplier", revision=row["revision"],
+                      payload={"field_key": "vendor_scope_cost_codes", "new_value": "22-00-0000"})
+        assert (await _row(repository))["scope_cost_codes"] == "22-00-0000"
+    finally:
+        await repository._pool.close()
 
 
 def test_supplier_scope_only_alias_does_not_rename_standard_name(postgres_dsn):
@@ -171,16 +183,19 @@ def test_supplier_scope_only_alias_does_not_rename_standard_name(postgres_dsn):
 
 async def _alias_import(dsn):
     repository = PostgresBusinessRepository(dsn)
-    await _seed(repository)
-    async with repository._pool.connection() as conn:
-        async with conn.cursor() as cur:
-            await cur.execute("update cloud_vendor_master set vendor_name='E Rivas Plumbing, Inc.',revision=revision+1 where vendor_id='trade-supplier'")
-            await _apply_vendor_master(cur, [{"vendor_name": "E.Rivas plumb", "scope_of_work": "Plumbing"}])
-            await cur.execute("select vendor_id,vendor_name,scope_cost_codes,raw_json from cloud_vendor_master where vendor_id='trade-supplier'")
-            row = await cur.fetchone()
-            assert row["vendor_name"] == "E Rivas Plumbing, Inc."
-            assert row["scope_cost_codes"] == "22-00-0000"
-            assert row["raw_json"]["vendor_name"] == "E.Rivas plumb"
+    try:
+        await _seed(repository)
+        async with repository._pool.connection() as conn:
+            async with conn.cursor() as cur:
+                await cur.execute("update cloud_vendor_master set vendor_name='E Rivas Plumbing, Inc.',revision=revision+1 where vendor_id='trade-supplier'")
+                await _apply_vendor_master(cur, [{"vendor_name": "E.Rivas plumb", "scope_of_work": "Plumbing"}])
+                await cur.execute("select vendor_id,vendor_name,scope_cost_codes,raw_json from cloud_vendor_master where vendor_id='trade-supplier'")
+                row = await cur.fetchone()
+                assert row["vendor_name"] == "E Rivas Plumbing, Inc."
+                assert row["scope_cost_codes"] == "22-00-0000"
+                assert row["raw_json"]["vendor_name"] == "E.Rivas plumb"
+    finally:
+        await repository._pool.close()
 
 
 def test_refresh_supplements_once_preserves_rename_and_can_restore_deleted_supplier(postgres_dsn):
@@ -193,47 +208,50 @@ async def _supplement(dsn):
     from tests.test_project_analysis_outputs_postgres import _seed as seed_flows
 
     repository = PostgresBusinessRepository(dsn)
-    await seed_flows(repository)
-    async with repository._pool.connection() as conn:
-        async with conn.cursor() as cur:
-            await cur.execute("update source_transactions set payee='New Plumber' where record_key='published-1'")
-            await cur.execute("update source_transactions set payee='New Electrician' where record_key='published-2'")
-            changes = await supplement_refresh_suppliers(cur, {"job_id": "refresh-one"}, source_key="ramp")
-            assert len(changes) == 2  # One source splits twice; two payees share a flow number.
-            assert await supplement_refresh_suppliers(cur, {"job_id": "refresh-two"}, source_key="ramp") == []
-            await cur.execute("select * from cloud_vendor_master where vendor_name='New Plumber'")
-            supplier = await cur.fetchone()
-            assert supplier["is_supplemental"] and not supplier["vendor_number"]
-            await cur.execute("select count(*) as n from business_mutations where user_id='system:supplier-refresh'")
-            assert (await cur.fetchone())["n"] == 2
-            from business_api.vendor_supplier_jobs import (
-                VENDOR_RECOGNITION_SCHEMA_VERSION,
-                rebuild_vendor_resolution,
-            )
+    try:
+        await seed_flows(repository)
+        async with repository._pool.connection() as conn:
+            async with conn.cursor() as cur:
+                await cur.execute("update source_transactions set payee='New Plumber' where record_key='published-1'")
+                await cur.execute("update source_transactions set payee='New Electrician' where record_key='published-2'")
+                changes = await supplement_refresh_suppliers(cur, {"job_id": "refresh-one"}, source_key="ramp")
+                assert len(changes) == 2  # One source splits twice; two payees share a flow number.
+                assert await supplement_refresh_suppliers(cur, {"job_id": "refresh-two"}, source_key="ramp") == []
+                await cur.execute("select * from cloud_vendor_master where vendor_name='New Plumber'")
+                supplier = await cur.fetchone()
+                assert supplier["is_supplemental"] and not supplier["vendor_number"]
+                await cur.execute("select count(*) as n from business_mutations where user_id='system:supplier-refresh'")
+                assert (await cur.fetchone())["n"] == 2
+                from business_api.vendor_supplier_jobs import (
+                    VENDOR_RECOGNITION_SCHEMA_VERSION,
+                    rebuild_vendor_resolution,
+                )
 
-            result = await rebuild_vendor_resolution(cur, {"job_id": "recognition-upgrade", "request_scope": {"bootstrap": True}})
-            assert result.row_count == 2
-            await cur.execute("select recognized_vendor_id,recognition_schema_version from business_vendor_resolution_rows")
-            resolved = await cur.fetchall()
-            assert {row["recognized_vendor_id"] for row in resolved} == set(changes)
-            assert {row["recognition_schema_version"] for row in resolved} == {VENDOR_RECOGNITION_SCHEMA_VERSION}
-    user = UserContext(user_id="supplier-editor", role="super_admin")
-    await _commit(repository, user, "vendor_master", supplier["vendor_id"], revision=1,
-                  payload={"field_key": "supplier_name", "new_value": "Canonical Plumbing"})
-    async with repository._pool.connection() as conn:
-        async with conn.cursor() as cur:
-            assert await supplement_refresh_suppliers(cur, {"job_id": "refresh-renamed"}, source_key="ramp") == []
-            await cur.execute("select * from cloud_vendor_master where vendor_id=%s", (supplier["vendor_id"],))
-            renamed = await cur.fetchone()
-            assert supplier_resolver([renamed]).resolve("New Plumber").vendor_id == supplier["vendor_id"]
-            # Tombstone as the delete writer does; refresh must retain the user's edited name.
-            await cur.execute("update cloud_vendor_master set is_deleted=1,revision=revision+1 where vendor_id=%s", (supplier["vendor_id"],))
-            restored = await supplement_refresh_suppliers(cur, {"job_id": "refresh-deleted"}, source_key="ramp")
-            assert restored == [supplier["vendor_id"]]
-            await cur.execute("select vendor_name,is_deleted,revision from cloud_vendor_master where vendor_id=%s", (supplier["vendor_id"],))
-            assert await cur.fetchone() == {"vendor_name": "Canonical Plumbing", "is_deleted": 0, "revision": 4}
-            await cur.execute("select count(*) as n from cloud_vendor_master where is_supplemental")
-            assert (await cur.fetchone())["n"] == 2
+                result = await rebuild_vendor_resolution(cur, {"job_id": "recognition-upgrade", "request_scope": {"bootstrap": True}})
+                assert result.row_count == 2
+                await cur.execute("select recognized_vendor_id,recognition_schema_version from business_vendor_resolution_rows")
+                resolved = await cur.fetchall()
+                assert {row["recognized_vendor_id"] for row in resolved} == set(changes)
+                assert {row["recognition_schema_version"] for row in resolved} == {VENDOR_RECOGNITION_SCHEMA_VERSION}
+        user = UserContext(user_id="supplier-editor", role="super_admin")
+        await _commit(repository, user, "vendor_master", supplier["vendor_id"], revision=1,
+                      payload={"field_key": "supplier_name", "new_value": "Canonical Plumbing"})
+        async with repository._pool.connection() as conn:
+            async with conn.cursor() as cur:
+                assert await supplement_refresh_suppliers(cur, {"job_id": "refresh-renamed"}, source_key="ramp") == []
+                await cur.execute("select * from cloud_vendor_master where vendor_id=%s", (supplier["vendor_id"],))
+                renamed = await cur.fetchone()
+                assert supplier_resolver([renamed]).resolve("New Plumber").vendor_id == supplier["vendor_id"]
+                # Tombstone as the delete writer does; refresh must retain the user's edited name.
+                await cur.execute("update cloud_vendor_master set is_deleted=1,revision=revision+1 where vendor_id=%s", (supplier["vendor_id"],))
+                restored = await supplement_refresh_suppliers(cur, {"job_id": "refresh-deleted"}, source_key="ramp")
+                assert restored == [supplier["vendor_id"]]
+                await cur.execute("select vendor_name,is_deleted,revision from cloud_vendor_master where vendor_id=%s", (supplier["vendor_id"],))
+                assert await cur.fetchone() == {"vendor_name": "Canonical Plumbing", "is_deleted": 0, "revision": 4}
+                await cur.execute("select count(*) as n from cloud_vendor_master where is_supplemental")
+                assert (await cur.fetchone())["n"] == 2
+    finally:
+        await repository._pool.close()
 
 
 def test_supplier_import_rejects_same_new_number_for_two_names_before_writing(postgres_dsn):
@@ -242,13 +260,16 @@ def test_supplier_import_rejects_same_new_number_for_two_names_before_writing(po
 
 async def _duplicate_number(dsn):
     repository = PostgresBusinessRepository(dsn)
-    async with repository._pool.connection() as conn:
-        async with conn.cursor() as cur:
-            with pytest.raises(ValueError, match="supplier_number_ambiguous"):
-                await _apply_vendor_master(cur, [{"vendor_number": "S001", "vendor_name": "New A"},
-                                               {"vendor_number": "S001", "vendor_name": "New B"}])
-            await cur.execute("select count(*) as n from cloud_vendor_master where vendor_number='S001'")
-            assert (await cur.fetchone())["n"] == 0
+    try:
+        async with repository._pool.connection() as conn:
+            async with conn.cursor() as cur:
+                with pytest.raises(ValueError, match="supplier_number_ambiguous"):
+                    await _apply_vendor_master(cur, [{"vendor_number": "S001", "vendor_name": "New A"},
+                                                   {"vendor_number": "S001", "vendor_name": "New B"}])
+                await cur.execute("select count(*) as n from cloud_vendor_master where vendor_number='S001'")
+                assert (await cur.fetchone())["n"] == 0
+    finally:
+        await repository._pool.close()
 
 
 def test_refresh_payee_selection_preserves_leaf_manual_scope_and_supplier_audit(postgres_dsn, monkeypatch):

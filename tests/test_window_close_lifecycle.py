@@ -122,6 +122,49 @@ def test_detached_close_hides_only_child_while_its_request_finishes(loaded_windo
         assert _wait_until(qapp, lambda: not owner._v2_independent_views)
 
 
+@pytest.mark.parametrize("outcome", ["success", "cancelled", "failed"])
+def test_ramp_refresh_closes_owned_contexts_before_stopping_driver(qapp, tmp_path, monkeypatch, outcome):
+    from contextlib import contextmanager
+
+    from costflow.integrations import ramp_refresh
+    from costflow.integrations.lark_refresh import SourceRefreshCancelled
+
+    events = []
+    worker = ramp_refresh.RampDataRefreshWorker(str(tmp_path), defer_import=True)
+
+    class BrowserContext:
+        def __init__(self, name):
+            self.name = name
+
+        def close(self):
+            events.append(self.name)
+
+    @contextmanager
+    def driver():
+        try:
+            yield object()
+        finally:
+            events.append("driver_exit")
+
+    def trigger(_driver):
+        worker.ramp_context = BrowserContext("ramp_close")
+        worker.lark_link_context = BrowserContext("lark_close")
+        if outcome == "cancelled":
+            raise SourceRefreshCancelled("cancelled while waiting for login")
+        if outcome == "failed":
+            raise RuntimeError("browser operation failed")
+        return 0
+
+    monkeypatch.setattr(ramp_refresh, "sync_playwright", driver)
+    monkeypatch.setattr(worker, "trigger_ramp_export", trigger)
+    monkeypatch.setattr(worker, "poll_ramp_download_link", lambda *_: "test-link")
+    monkeypatch.setattr(worker, "download_ramp_file", lambda *_: str(tmp_path / "download.zip"))
+    worker.run()
+
+    assert events == ["lark_close", "ramp_close", "driver_exit"]
+    assert worker.ramp_context is None and worker.lark_link_context is None
+
+
 @pytest.mark.parametrize("loading_mode", [
     "owner",
     "independent",
@@ -221,12 +264,13 @@ def test_loading_process_exits_and_releases_its_real_single_instance_lock(tmp_pa
             window.source_refresh_workers = {'ramp': worker}
             def launch(playwright, **kwargs):
                 phase('browser_launch_begin')
-                context = launch_persistent(playwright, user_data_dir=worker.profile_dir, headless=True)
+                kwargs['headless'] = True
+                context = launch_persistent(playwright, **kwargs)
                 phase('browser_launch_ready')
                 context.route('**/*', lambda route: route.fulfill(
                     status=200, content_type='text/html', body='<html><body>Local login fixture</body></html>'))
                 return context
-            worker.launch_ramp_browser_context = launch
+            ramp_module.launch_persistent = launch
             def open_login(context, page):
                 phase('login_navigation_begin')
                 page.goto('https://costflow.test/login')

@@ -1163,66 +1163,69 @@ def test_existing_row_revision_bootstraps_real_postgres_occ_guard(postgres_dsn) 
         admin = await AsyncConnection.connect(_scoped_admin_dsn(postgres_dsn), row_factory=dict_row)
         repository = PostgresBusinessRepository(postgres_dsn)
         try:
-            async with admin.cursor() as cur:
-                await cur.execute(
-                    """insert into cloud_project_master(
+            try:
+                async with admin.cursor() as cur:
+                    await cur.execute(
+                        """insert into cloud_project_master(
                       org_id,project_id,project_name,project_number,raw_json,revision,is_deleted
                     ) values('local',%s,%s,%s,'{}',4,0)""",
-                    (project_id, f"Existing profile {token}", project_id),
-                )
-                await cur.execute(
-                    """insert into cloud_project_profile(
+                        (project_id, f"Existing profile {token}", project_id),
+                    )
+                    await cur.execute(
+                        """insert into cloud_project_profile(
                       org_id,project_id,latest_progress,revision,is_deleted
                     ) values('local',%s,'Before',3,0)""",
-                    (project_id,),
-                )
-                await cur.execute(
-                    "delete from business_revisions where entity_key=%s",
-                    (entity_key,),
-                )
-            await admin.commit()
+                        (project_id,),
+                    )
+                    await cur.execute(
+                        "delete from business_revisions where entity_key=%s",
+                        (entity_key,),
+                    )
+                await admin.commit()
 
-            response = await repository.commit_mutation(
-                MutationDryRunRequest(
-                    operation="upsert",
-                    entity_type="project_profile",
-                    entity_id=project_id,
-                    field_key="latest_progress",
-                    revision_scope="row",
-                    expected_revision=3,
-                    base_revision=3,
-                    payload={"field_key": "latest_progress", "new_value": "After"},
-                    client_mutation_id=mutation_id,
-                    idempotency_key=mutation_id,
-                ),
-                user=UserContext(
-                    user_id=f"pg-existing-profile-user-{token}",
-                    role="admin",
-                    project_ids=[project_id],
-                ),
-                impact=ImpactGraph().resolve("upsert", "project_profile"),
-                operation_id=f"pg-existing-profile-operation-{token}",
-                diagnostics_id=f"pg-existing-profile-diagnostics-{token}",
-            )
+                response = await repository.commit_mutation(
+                    MutationDryRunRequest(
+                        operation="upsert",
+                        entity_type="project_profile",
+                        entity_id=project_id,
+                        field_key="latest_progress",
+                        revision_scope="row",
+                        expected_revision=3,
+                        base_revision=3,
+                        payload={"field_key": "latest_progress", "new_value": "After"},
+                        client_mutation_id=mutation_id,
+                        idempotency_key=mutation_id,
+                    ),
+                    user=UserContext(
+                        user_id=f"pg-existing-profile-user-{token}",
+                        role="admin",
+                        project_ids=[project_id],
+                    ),
+                    impact=ImpactGraph().resolve("upsert", "project_profile"),
+                    operation_id=f"pg-existing-profile-operation-{token}",
+                    diagnostics_id=f"pg-existing-profile-diagnostics-{token}",
+                )
 
-            assert response.revision == 4
-            assert response.authoritative["latest_progress"] == "After"
-            async with admin.cursor() as cur:
-                await cur.execute(
-                    """select pp.latest_progress,pp.revision,r.revision as business_revision
+                assert response.revision == 4
+                assert response.authoritative["latest_progress"] == "After"
+                async with admin.cursor() as cur:
+                    await cur.execute(
+                        """select pp.latest_progress,pp.revision,r.revision as business_revision
                     from cloud_project_profile pp
                     join business_revisions r on r.entity_key=%s
                     where pp.org_id='local' and pp.project_id=%s""",
-                    (entity_key, project_id),
-                )
-                assert dict(await cur.fetchone()) == {
-                    "latest_progress": "After",
-                    "revision": 4,
-                    "business_revision": 4,
-                }
+                        (entity_key, project_id),
+                    )
+                    assert dict(await cur.fetchone()) == {
+                        "latest_progress": "After",
+                        "revision": 4,
+                        "business_revision": 4,
+                    }
+            finally:
+                await admin.rollback()
+                await admin.close()
         finally:
-            await admin.rollback()
-            await admin.close()
+            await repository._pool.close()
 
     asyncio.run(scenario())
 
@@ -1599,100 +1602,103 @@ def test_source_import_incremental_keeps_missing_rows_and_explicit_snapshot_tomb
 
     async def scenario() -> None:
         repository = PostgresBusinessRepository(postgres_dsn)
-        user = UserContext(user_id="pg-user", role="editor")
-        run_id = uuid.uuid4().hex
-        source_key = f"pg-source-{run_id}"
-        impact = ImpactRule(
-            operation="import",
-            entity_type="source_rows",
-            direct_tables=["source_transactions"],
-            read_models=["flow_projection"],
-            compute_jobs=[],
-            cache_scopes=["source"],
-        )
-        first = SourceImportRequest(
-            source_kind="source_rows",
-            source_key=source_key,
-            base_revision=0,
-            client_import_id=f"pg-import-1-{run_id}",
-            idempotency_key=f"pg-import-1-{run_id}",
-            rows=[{"record_key": "row-1"}, {"record_key": "row-2"}],
-        )
-        second = SourceImportRequest(
-            source_kind="source_rows",
-            source_key=source_key,
-            base_revision=1,
-            client_import_id=f"pg-import-2-{run_id}",
-            idempotency_key=f"pg-import-2-{run_id}",
-            rows=[{"record_key": "row-2", "status": "updated"}],
-        )
-        third = SourceImportRequest(
-            source_kind="source_rows",
-            source_key=source_key,
-            base_revision=2,
-            client_import_id=f"pg-import-3-{run_id}",
-            idempotency_key=f"pg-import-3-{run_id}",
-            rows=[{"record_key": "row-2", "status": "snapshot"}],
-            import_mode="snapshot",
-        )
-        await repository.import_source(
-            first,
-            user=user,
-            impact=impact,
-            operation_id="pg-source-op-1",
-            diagnostics_id="pg-source-diag-1",
-        )
-        await repository.import_source(
-            second,
-            user=user,
-            impact=impact,
-            operation_id="pg-source-op-2",
-            diagnostics_id="pg-source-diag-2",
-        )
-        conn = await AsyncConnection.connect(postgres_dsn, row_factory=dict_row)
         try:
-            async with conn.cursor() as cur:
-                await cur.execute(
-                    """select record_key,revision,is_deleted from source_transactions
+            user = UserContext(user_id="pg-user", role="editor")
+            run_id = uuid.uuid4().hex
+            source_key = f"pg-source-{run_id}"
+            impact = ImpactRule(
+                operation="import",
+                entity_type="source_rows",
+                direct_tables=["source_transactions"],
+                read_models=["flow_projection"],
+                compute_jobs=[],
+                cache_scopes=["source"],
+            )
+            first = SourceImportRequest(
+                source_kind="source_rows",
+                source_key=source_key,
+                base_revision=0,
+                client_import_id=f"pg-import-1-{run_id}",
+                idempotency_key=f"pg-import-1-{run_id}",
+                rows=[{"record_key": "row-1"}, {"record_key": "row-2"}],
+            )
+            second = SourceImportRequest(
+                source_kind="source_rows",
+                source_key=source_key,
+                base_revision=1,
+                client_import_id=f"pg-import-2-{run_id}",
+                idempotency_key=f"pg-import-2-{run_id}",
+                rows=[{"record_key": "row-2", "status": "updated"}],
+            )
+            third = SourceImportRequest(
+                source_kind="source_rows",
+                source_key=source_key,
+                base_revision=2,
+                client_import_id=f"pg-import-3-{run_id}",
+                idempotency_key=f"pg-import-3-{run_id}",
+                rows=[{"record_key": "row-2", "status": "snapshot"}],
+                import_mode="snapshot",
+            )
+            await repository.import_source(
+                first,
+                user=user,
+                impact=impact,
+                operation_id="pg-source-op-1",
+                diagnostics_id="pg-source-diag-1",
+            )
+            await repository.import_source(
+                second,
+                user=user,
+                impact=impact,
+                operation_id="pg-source-op-2",
+                diagnostics_id="pg-source-diag-2",
+            )
+            conn = await AsyncConnection.connect(postgres_dsn, row_factory=dict_row)
+            try:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """select record_key,revision,is_deleted from source_transactions
                     where source_key=%s order by record_key""",
-                    (source_key,),
-                )
-                assert [dict(row) for row in await cur.fetchall()] == [
-                    {"record_key": "row-1", "revision": 1, "is_deleted": 0},
-                    {"record_key": "row-2", "revision": 2, "is_deleted": 0},
-                ]
-        finally:
-            await conn.close()
-        await repository.import_source(
-            third,
-            user=user,
-            impact=impact,
-            operation_id="pg-source-op-3",
-            diagnostics_id="pg-source-diag-3",
-        )
-        conn = await AsyncConnection.connect(postgres_dsn, row_factory=dict_row)
-        try:
-            async with conn.cursor() as cur:
-                await cur.execute(
-                    """select record_key,revision,is_deleted from source_transactions
+                        (source_key,),
+                    )
+                    assert [dict(row) for row in await cur.fetchall()] == [
+                        {"record_key": "row-1", "revision": 1, "is_deleted": 0},
+                        {"record_key": "row-2", "revision": 2, "is_deleted": 0},
+                    ]
+            finally:
+                await conn.close()
+            await repository.import_source(
+                third,
+                user=user,
+                impact=impact,
+                operation_id="pg-source-op-3",
+                diagnostics_id="pg-source-diag-3",
+            )
+            conn = await AsyncConnection.connect(postgres_dsn, row_factory=dict_row)
+            try:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """select record_key,revision,is_deleted from source_transactions
                     where source_key=%s order by record_key""",
-                    (source_key,),
-                )
-                rows = [dict(row) for row in await cur.fetchall()]
-                assert rows == [
-                    {"record_key": "row-1", "revision": 3, "is_deleted": 1},
-                    {"record_key": "row-2", "revision": 3, "is_deleted": 0},
-                ]
-                await cur.execute(
-                    """select count(*) as count from cloud_source_import_versions
+                        (source_key,),
+                    )
+                    rows = [dict(row) for row in await cur.fetchall()]
+                    assert rows == [
+                        {"record_key": "row-1", "revision": 3, "is_deleted": 1},
+                        {"record_key": "row-2", "revision": 3, "is_deleted": 0},
+                    ]
+                    await cur.execute(
+                        """select count(*) as count from cloud_source_import_versions
                     where org_id='local' and source_key=%s
                       and coalesce(is_deleted,0)=0""",
-                    (source_key,),
-                )
-                assert int((await cur.fetchone())["count"]) == 3
+                        (source_key,),
+                    )
+                    assert int((await cur.fetchone())["count"]) == 3
+            finally:
+                await conn.rollback()
+                await conn.close()
         finally:
-            await conn.rollback()
-            await conn.close()
+            await repository._pool.close()
 
     asyncio.run(scenario())
 

@@ -116,28 +116,31 @@ def test_master_delete_restore_and_reused_name_conflict(postgres_dsn, entity, id
 
 async def _master_delete(dsn, entity, identity, field, new_name):
     repository = PostgresBusinessRepository(dsn)
-    user = UserContext(user_id="alice", role="super_admin", project_ids=["project-1"])
-    await _commit(repository, user, entity, identity, payload={"field_key": field, "new_value": new_name})
-    if entity == "project_master":
-        await _project_state(repository, identity, revision=1)
-    await _commit(repository, user, entity, identity, operation="delete", revision=1)
-    if entity == "project_master":
-        await _project_state(repository, identity, revision=2)
-    history = await repository.edit_history(user=user)
-    target = history["undo"][0]["action_id"]
-    await _move(repository, user, direction="undo", target=target, revision=history["revision"])
-    if entity == "project_master":
-        assert not (await _project_state(repository, identity, revision=3))["is_deleted"]
-    history = await repository.edit_history(user=user)
-    await _move(repository, user, direction="redo", target=target, revision=history["revision"])
-    if entity == "project_master":
-        assert (await _project_state(repository, identity, revision=4))["is_deleted"]
-    other = user.model_copy(update={"user_id": "bob"})
-    await _commit(repository, other, entity, "replacement-master", payload={"field_key": field, "new_value": new_name})
-    history = await repository.edit_history(user=user)
-    with pytest.raises(MutationRejected, match="already"):
+    try:
+        user = UserContext(user_id="alice", role="super_admin", project_ids=["project-1"])
+        await _commit(repository, user, entity, identity, payload={"field_key": field, "new_value": new_name})
+        if entity == "project_master":
+            await _project_state(repository, identity, revision=1)
+        await _commit(repository, user, entity, identity, operation="delete", revision=1)
+        if entity == "project_master":
+            await _project_state(repository, identity, revision=2)
+        history = await repository.edit_history(user=user)
+        target = history["undo"][0]["action_id"]
         await _move(repository, user, direction="undo", target=target, revision=history["revision"])
-    assert await repository.edit_history(user=user) == history
+        if entity == "project_master":
+            assert not (await _project_state(repository, identity, revision=3))["is_deleted"]
+        history = await repository.edit_history(user=user)
+        await _move(repository, user, direction="redo", target=target, revision=history["revision"])
+        if entity == "project_master":
+            assert (await _project_state(repository, identity, revision=4))["is_deleted"]
+        other = user.model_copy(update={"user_id": "bob"})
+        await _commit(repository, other, entity, "replacement-master", payload={"field_key": field, "new_value": new_name})
+        history = await repository.edit_history(user=user)
+        with pytest.raises(MutationRejected, match="already"):
+            await _move(repository, user, direction="undo", target=target, revision=history["revision"])
+        assert await repository.edit_history(user=user) == history
+    finally:
+        await repository._pool.close()
 
 
 async def _project_state(repository, identity, *, revision):

@@ -155,23 +155,29 @@ class RampDataRefreshWorker(LarkDataRefreshWorker):
             os.makedirs(self.backup_dir, exist_ok=True)
 
             with sync_playwright() as p:
-                self.emit_stage_progress("triggering_ramp_export", 5)
-                trigger_time = self.trigger_ramp_export(p)
-                while True:
-                    self._check_cancelled()
-                    self.emit_stage_progress("waiting_for_mail_link", 35)
-                    download_link = self.poll_ramp_download_link(p, trigger_time)
-                    self.emit_stage_progress("downloading_ramp_file", 58)
-                    try:
-                        self.downloaded_zip_path = self.download_ramp_file(p, download_link)
-                        break
-                    except urllib.error.HTTPError as e:
-                        if e.code != 404:
-                            raise
-                        self.unavailable_ramp_links.add(download_link)
-                        self.emit_progress(
-                            "Ramp 链接表最新链接已失效（404），继续等待新的下载链接出现..."
-                        )
+                try:
+                    self.emit_stage_progress("triggering_ramp_export", 5)
+                    trigger_time = self.trigger_ramp_export(p)
+                    while True:
+                        self._check_cancelled()
+                        self.emit_stage_progress("waiting_for_mail_link", 35)
+                        download_link = self.poll_ramp_download_link(p, trigger_time)
+                        self.emit_stage_progress("downloading_ramp_file", 58)
+                        try:
+                            self.downloaded_zip_path = self.download_ramp_file(p, download_link)
+                            break
+                        except urllib.error.HTTPError as e:
+                            if e.code != 404:
+                                raise
+                            self.unavailable_ramp_links.add(download_link)
+                            self.emit_progress(
+                                "Ramp 链接表最新链接已失效（404），继续等待新的下载链接出现..."
+                            )
+                finally:
+                    # Persistent browsers must flush and exit while their driver
+                    # can still process close requests, including cancellation.
+                    self.close_lark_link_context()
+                    self.close_ramp_context()
 
             artifact_path = self.downloaded_zip_path
             if self.defer_import:

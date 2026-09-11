@@ -128,42 +128,45 @@ def test_five_project_rollups_with_ramp_inputs_do_not_serialize(postgres_dsn):
         from psycopg.types.json import Jsonb
 
         repository = PostgresBusinessRepository(postgres_dsn)
-        async with repository._pool.connection() as conn:
-            async with conn.cursor() as cur:
-                for index in range(5):
-                    await cur.execute("insert into cloud_project_master(org_id,project_id,project_name) values('local',%s,%s)",
-                                      (f"parallel-{index}", f"Parallel {index}"))
-                    await cur.execute("insert into source_transactions(source_key,record_key,payee,amount) values('ramp',%s,'Recipient','100')",
-                                      (f"parallel-{index}",))
-                    await cur.execute("""insert into business_flow_projection_leaf_rows(org_id,source_key,record_key,record_id,
-                        row_id,level,sort_order,is_leaf,recognized_project_id,split_amount,output_revision)
-                        values('local','ramp',%s,%s,%s,0,0,true,%s,100,1)""",
-                        (f"parallel-{index}", 9000 + index, f"parallel-{index}", f"parallel-{index}"))
-                    await cur.execute("""insert into business_financial_ledgers(org_id,project_id,version_id,rule_version,
-                        ledger_lines,flow_content_hash,updated_by) values('local',%s,'test',%s,%s,'test','test')""",
-                        (f"parallel-{index}", RULE_VERSION, Jsonb([asdict(PaymentLine(uuid.uuid4().hex,
-                            "Payments", 2, "-100", payee="Recipient", ledger_type="Ramp"))])))
-        release, entered = asyncio.Event(), [asyncio.Event() for _ in range(5)]
-
-        async def project(index):
+        try:
             async with repository._pool.connection() as conn:
                 async with conn.cursor() as cur:
-                    await cur.execute("set local lock_timeout='2s'")
-                    guard = await lock_projection_scope(cur, {
-                        "job_type": "recalculate_project_rollups", "project_ids": [f"parallel-{index}"],
-                        "request_scope": {"source_records": [], "candidate_change": False}})
-                    assert guard.scope.write_keys == (f"project:parallel-{index}",)
-                    assert guard.scope.ramp  # Real ledger reads share the Ramp candidate domain.
-                    entered[index].set()
-                    await release.wait()
-                    await validate_projection_scope(cur, guard)
+                    for index in range(5):
+                        await cur.execute("insert into cloud_project_master(org_id,project_id,project_name) values('local',%s,%s)",
+                                          (f"parallel-{index}", f"Parallel {index}"))
+                        await cur.execute("insert into source_transactions(source_key,record_key,payee,amount) values('ramp',%s,'Recipient','100')",
+                                          (f"parallel-{index}",))
+                        await cur.execute("""insert into business_flow_projection_leaf_rows(org_id,source_key,record_key,record_id,
+                        row_id,level,sort_order,is_leaf,recognized_project_id,split_amount,output_revision)
+                        values('local','ramp',%s,%s,%s,0,0,true,%s,100,1)""",
+                            (f"parallel-{index}", 9000 + index, f"parallel-{index}", f"parallel-{index}"))
+                        await cur.execute("""insert into business_financial_ledgers(org_id,project_id,version_id,rule_version,
+                        ledger_lines,flow_content_hash,updated_by) values('local',%s,'test',%s,%s,'test','test')""",
+                            (f"parallel-{index}", RULE_VERSION, Jsonb([asdict(PaymentLine(uuid.uuid4().hex,
+                                "Payments", 2, "-100", payee="Recipient", ledger_type="Ramp"))])))
+            release, entered = asyncio.Event(), [asyncio.Event() for _ in range(5)]
 
-        tasks = [asyncio.create_task(project(index)) for index in range(5)]
-        try:
-            await asyncio.wait_for(asyncio.gather(*(event.wait() for event in entered)), 3)
+            async def project(index):
+                async with repository._pool.connection() as conn:
+                    async with conn.cursor() as cur:
+                        await cur.execute("set local lock_timeout='2s'")
+                        guard = await lock_projection_scope(cur, {
+                            "job_type": "recalculate_project_rollups", "project_ids": [f"parallel-{index}"],
+                            "request_scope": {"source_records": [], "candidate_change": False}})
+                        assert guard.scope.write_keys == (f"project:parallel-{index}",)
+                        assert guard.scope.ramp  # Real ledger reads share the Ramp candidate domain.
+                        entered[index].set()
+                        await release.wait()
+                        await validate_projection_scope(cur, guard)
+
+            tasks = [asyncio.create_task(project(index)) for index in range(5)]
+            try:
+                await asyncio.wait_for(asyncio.gather(*(event.wait() for event in entered)), 3)
+            finally:
+                release.set()
+                await asyncio.gather(*tasks)
         finally:
-            release.set()
-            await asyncio.gather(*tasks)
+            await repository._pool.close()
 
     _run_async(scenario())
 
@@ -174,27 +177,30 @@ def test_changed_candidate_locks_referencing_ledger_project_before_publish(postg
         from psycopg.types.json import Jsonb
 
         repository = PostgresBusinessRepository(postgres_dsn)
-        source = "ramp" if ramp else "speed_lark"
-        async with repository._pool.connection() as conn:
-            async with conn.cursor() as cur:
-                await cur.execute("insert into cloud_project_master(org_id,project_id,project_name) values('local','project-2','Project 2')")
-                await cur.execute("""insert into source_transactions(source_key,record_key,request_no,payee,amount)
+        try:
+            source = "ramp" if ramp else "speed_lark"
+            async with repository._pool.connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute("insert into cloud_project_master(org_id,project_id,project_name) values('local','project-2','Project 2')")
+                    await cur.execute("""insert into source_transactions(source_key,record_key,request_no,payee,amount)
                     values(%s,'foreign','KNOWN-001','Recipient','100')""", (source,))
-                await cur.execute("""insert into business_flow_projection_leaf_rows(org_id,source_key,record_key,record_id,
+                    await cur.execute("""insert into business_flow_projection_leaf_rows(org_id,source_key,record_key,record_id,
                     row_id,level,sort_order,is_leaf,recognized_project_id,split_amount,output_revision)
                     values('local',%s,'foreign',901,'foreign',0,0,true,'project-2',100,1)""", (source,))
-                await cur.execute("""insert into business_financial_ledgers(org_id,project_id,version_id,rule_version,
+                    await cur.execute("""insert into business_financial_ledgers(org_id,project_id,version_id,rule_version,
                     ledger_lines,flow_content_hash,updated_by) values('local','project-1','test',%s,%s,'test','test')""",
-                    (RULE_VERSION, Jsonb([asdict(PaymentLine(uuid.uuid4().hex, "Payments", 2, "-100",
-                        flow_no="" if ramp else "KNOWN-001", payee="Recipient", ledger_type="Ramp" if ramp else "Bank"))])))
-        async with repository._pool.connection() as conn:
-            async with conn.cursor() as cur:
-                guard = await lock_projection_scope(cur, {"job_type": "recalculate_project_rollups",
-                    "project_ids": ["project-2"], "request_scope": {"candidate_change": True,
-                    "source_records": [{"source_key": source, "record_key": "foreign"}]}})
-                assert guard.project_ids == ("project-1", "project-2")
-                assert guard.scope.ramp is ramp
-                await validate_projection_scope(cur, guard)
+                        (RULE_VERSION, Jsonb([asdict(PaymentLine(uuid.uuid4().hex, "Payments", 2, "-100",
+                            flow_no="" if ramp else "KNOWN-001", payee="Recipient", ledger_type="Ramp" if ramp else "Bank"))])))
+            async with repository._pool.connection() as conn:
+                async with conn.cursor() as cur:
+                    guard = await lock_projection_scope(cur, {"job_type": "recalculate_project_rollups",
+                        "project_ids": ["project-2"], "request_scope": {"candidate_change": True,
+                        "source_records": [{"source_key": source, "record_key": "foreign"}]}})
+                    assert guard.project_ids == ("project-1", "project-2")
+                    assert guard.scope.ramp is ramp
+                    await validate_projection_scope(cur, guard)
+        finally:
+            await repository._pool.close()
 
     _run_async(scenario())
 
@@ -202,41 +208,44 @@ def test_changed_candidate_locks_referencing_ledger_project_before_publish(postg
 def test_missing_flow_candidate_blocks_same_number_but_not_unrelated_project(postgres_dsn):
     async def scenario():
         repository = PostgresBusinessRepository(postgres_dsn)
-        reader = DependencyScope(project_ids=("project-1",), flow_numbers=("ABSENT-001",), candidate_write=True)
-        entered, release, writer_done = asyncio.Event(), asyncio.Event(), asyncio.Event()
-        captured = []
-
-        async def read_missing():
-            async with repository._pool.connection() as conn:
-                async with conn.cursor() as cur:
-                    captured.append(await acquire_scope(cur, reader, write=False))
-                    entered.set()
-                    await release.wait()
-
-        async def write_candidate():
-            await entered.wait()
-            async with repository._pool.connection() as conn:
-                async with conn.cursor() as cur:
-                    await acquire_scope(cur, DependencyScope(project_ids=("project-2",),
-                        flow_numbers=("ABSENT-001",), candidate_write=True))
-                    writer_done.set()
-
-        reading, writing = asyncio.create_task(read_missing()), asyncio.create_task(write_candidate())
         try:
-            await entered.wait()
+            reader = DependencyScope(project_ids=("project-1",), flow_numbers=("ABSENT-001",), candidate_write=True)
+            entered, release, writer_done = asyncio.Event(), asyncio.Event(), asyncio.Event()
+            captured = []
+
+            async def read_missing():
+                async with repository._pool.connection() as conn:
+                    async with conn.cursor() as cur:
+                        captured.append(await acquire_scope(cur, reader, write=False))
+                        entered.set()
+                        await release.wait()
+
+            async def write_candidate():
+                await entered.wait()
+                async with repository._pool.connection() as conn:
+                    async with conn.cursor() as cur:
+                        await acquire_scope(cur, DependencyScope(project_ids=("project-2",),
+                            flow_numbers=("ABSENT-001",), candidate_write=True))
+                        writer_done.set()
+
+            reading, writing = asyncio.create_task(read_missing()), asyncio.create_task(write_candidate())
+            try:
+                await entered.wait()
+                async with repository._pool.connection() as conn:
+                    async with conn.cursor() as cur:
+                        await cur.execute("set local lock_timeout='500ms'")
+                        await acquire_scope(cur, DependencyScope(project_ids=("project-3",),
+                            flow_numbers=("DIFFERENT",), candidate_write=True))
+                assert not writer_done.is_set()
+            finally:
+                release.set()
+                await asyncio.gather(reading, writing)
             async with repository._pool.connection() as conn:
                 async with conn.cursor() as cur:
-                    await cur.execute("set local lock_timeout='500ms'")
-                    await acquire_scope(cur, DependencyScope(project_ids=("project-3",),
-                        flow_numbers=("DIFFERENT",), candidate_write=True))
-            assert not writer_done.is_set()
+                    with pytest.raises(MutationRejected, match="Accounting inputs changed"):
+                        await acquire_scope(cur, reader, expected_versions=captured[0].versions)
         finally:
-            release.set()
-            await asyncio.gather(reading, writing)
-        async with repository._pool.connection() as conn:
-            async with conn.cursor() as cur:
-                with pytest.raises(MutationRejected, match="Accounting inputs changed"):
-                    await acquire_scope(cur, reader, expected_versions=captured[0].versions)
+            await repository._pool.close()
 
     _run_async(scenario())
 
@@ -244,17 +253,20 @@ def test_missing_flow_candidate_blocks_same_number_but_not_unrelated_project(pos
 def test_guard_is_not_reused_after_transaction_or_on_another_connection(postgres_dsn):
     async def scenario():
         repository = PostgresBusinessRepository(postgres_dsn)
-        job = {"job_type": "recalculate_project_rollups", "project_ids": ["project-1"]}
-        async with repository._pool.connection() as conn:
-            async with conn.cursor() as cur:
-                original = await lock_projection_scope(cur, job)
-        async with repository._pool.connection() as conn:
-            async with conn.cursor() as cur:
-                with pytest.raises(MutationRejected, match="Inputs changed"):
-                    await validate_projection_scope(cur, original)
-                current = await lock_projection_scope(cur, job)
-                assert current.transaction_id != original.transaction_id
-                await validate_projection_scope(cur, current)
+        try:
+            job = {"job_type": "recalculate_project_rollups", "project_ids": ["project-1"]}
+            async with repository._pool.connection() as conn:
+                async with conn.cursor() as cur:
+                    original = await lock_projection_scope(cur, job)
+            async with repository._pool.connection() as conn:
+                async with conn.cursor() as cur:
+                    with pytest.raises(MutationRejected, match="Inputs changed"):
+                        await validate_projection_scope(cur, original)
+                    current = await lock_projection_scope(cur, job)
+                    assert current.transaction_id != original.transaction_id
+                    await validate_projection_scope(cur, current)
+        finally:
+            await repository._pool.close()
 
     _run_async(scenario())
 
@@ -315,50 +327,53 @@ def test_ledger_pure_prepare_releases_project_transaction_and_rejects_changed_in
         import business_api.financial_ledger_accounting as accounting
 
         repository = PostgresBusinessRepository(postgres_dsn)
-        async with repository._pool.connection() as conn:
-            async with conn.cursor() as cur:
-                await cur.execute("insert into cloud_project_master(org_id,project_id,project_name) values('local','project-2','Project 2')")
-        user = UserContext(user_id="scope-ledger", role="super_admin", project_ids=["project-1"])
-        request = {"project_id": "project-1", "rule_version": RULE_VERSION, "currency": "USD",
-                   "currency_confirmed": True, "mode": "complete", "lines": [asdict(PaymentLine(
-                       uuid.uuid4().hex, "Payments", 2, "-100", flow_no="UNKNOWN", payee="Recipient",
-                       payment_date="2026-09-01"))]}
-        preview = await repository.preview_financial_ledger(request, user=user)
-        assert not preview["blocked"]
-        body = MutationDryRunRequest(operation="upsert", entity_type="financial_ledger", entity_id="project-1",
-            client_mutation_id=uuid.uuid4().hex, payload={**preview["request"], "preview_hash": preview["preview_hash"]})
-        entered, release = threading.Event(), threading.Event()
-        original = accounting.compare_ledger
-
-        def paused(*args, **kwargs):
-            entered.set()
-            assert release.wait(5)
-            return original(*args, **kwargs)
-
-        monkeypatch.setattr(accounting, "compare_ledger", paused)
-        pending = asyncio.create_task(repository.commit_mutation(body, user=user,
-            impact=ImpactGraph().resolve("upsert", "financial_ledger"), operation_id="ledger-pending", diagnostics_id="ledger-pending"))
         try:
-            assert await asyncio.to_thread(entered.wait, 2)
-            edit = MutationDryRunRequest(operation="upsert", entity_type="project_profile", entity_id=edited_project,
-                client_mutation_id=uuid.uuid4().hex, payload={"field_key": "project_type", "new_value": "Residential"})
-            response = await asyncio.wait_for(repository.commit_mutation(edit, user=user,
-                impact=ImpactGraph().resolve("upsert", "project_profile"), operation_id="manual-edit", diagnostics_id="manual-edit"), 2)
-            assert response.authoritative["invalidation"] == {"global": False, "project_ids": [edited_project]}
+            async with repository._pool.connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute("insert into cloud_project_master(org_id,project_id,project_name) values('local','project-2','Project 2')")
+            user = UserContext(user_id="scope-ledger", role="super_admin", project_ids=["project-1"])
+            request = {"project_id": "project-1", "rule_version": RULE_VERSION, "currency": "USD",
+                       "currency_confirmed": True, "mode": "complete", "lines": [asdict(PaymentLine(
+                           uuid.uuid4().hex, "Payments", 2, "-100", flow_no="UNKNOWN", payee="Recipient",
+                           payment_date="2026-09-01"))]}
+            preview = await repository.preview_financial_ledger(request, user=user)
+            assert not preview["blocked"]
+            body = MutationDryRunRequest(operation="upsert", entity_type="financial_ledger", entity_id="project-1",
+                client_mutation_id=uuid.uuid4().hex, payload={**preview["request"], "preview_hash": preview["preview_hash"]})
+            entered, release = threading.Event(), threading.Event()
+            original = accounting.compare_ledger
+
+            def paused(*args, **kwargs):
+                entered.set()
+                assert release.wait(5)
+                return original(*args, **kwargs)
+
+            monkeypatch.setattr(accounting, "compare_ledger", paused)
+            pending = asyncio.create_task(repository.commit_mutation(body, user=user,
+                impact=ImpactGraph().resolve("upsert", "financial_ledger"), operation_id="ledger-pending", diagnostics_id="ledger-pending"))
+            try:
+                assert await asyncio.to_thread(entered.wait, 2)
+                edit = MutationDryRunRequest(operation="upsert", entity_type="project_profile", entity_id=edited_project,
+                    client_mutation_id=uuid.uuid4().hex, payload={"field_key": "project_type", "new_value": "Residential"})
+                response = await asyncio.wait_for(repository.commit_mutation(edit, user=user,
+                    impact=ImpactGraph().resolve("upsert", "project_profile"), operation_id="manual-edit", diagnostics_id="manual-edit"), 2)
+                assert response.authoritative["invalidation"] == {"global": False, "project_ids": [edited_project]}
+            finally:
+                release.set()
+            if edited_project == "project-1":
+                with pytest.raises(MutationRejected) as stale:
+                    await pending
+                assert stale.value.code == "ledger_preview_stale"
+            else:
+                assert (await pending).ok
+            async with repository._pool.connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute("select count(*) count from business_financial_ledgers")
+                    assert (await cur.fetchone())["count"] == int(edited_project == "project-2")
+                    await cur.execute("select count(*) count from cloud_off_process_cost")
+                    assert (await cur.fetchone())["count"] == int(edited_project == "project-2")
         finally:
-            release.set()
-        if edited_project == "project-1":
-            with pytest.raises(MutationRejected) as stale:
-                await pending
-            assert stale.value.code == "ledger_preview_stale"
-        else:
-            assert (await pending).ok
-        async with repository._pool.connection() as conn:
-            async with conn.cursor() as cur:
-                await cur.execute("select count(*) count from business_financial_ledgers")
-                assert (await cur.fetchone())["count"] == int(edited_project == "project-2")
-                await cur.execute("select count(*) count from cloud_off_process_cost")
-                assert (await cur.fetchone())["count"] == int(edited_project == "project-2")
+            await repository._pool.close()
 
     _run_async(scenario())
 
@@ -366,16 +381,19 @@ def test_ledger_pure_prepare_releases_project_transaction_and_rejects_changed_in
 def test_large_exact_dependency_set_uses_bounded_postgres_lock_memory(postgres_dsn):
     async def scenario():
         repository = PostgresBusinessRepository(postgres_dsn)
-        async with repository._pool.connection() as conn:
-            async with conn.cursor() as cur:
-                scope = DependencyScope(project_ids=("project-1",),
-                    source_records=tuple(("speed_lark", f"record-{index}") for index in range(40000)),
-                    flow_numbers=tuple(f"FLOW-{index}" for index in range(20000)))
-                guard = await acquire_scope(cur, scope, write=False)
-                assert len(guard.versions) == 60003  # Exact absence tokens remain independent.
-                await cur.execute("select count(*) count from pg_locks where pid=pg_backend_pid() and locktype='advisory'")
-                assert (await cur.fetchone())["count"] <= 515
-                await validate_projection_scope(cur, guard)
+        try:
+            async with repository._pool.connection() as conn:
+                async with conn.cursor() as cur:
+                    scope = DependencyScope(project_ids=("project-1",),
+                        source_records=tuple(("speed_lark", f"record-{index}") for index in range(40000)),
+                        flow_numbers=tuple(f"FLOW-{index}" for index in range(20000)))
+                    guard = await acquire_scope(cur, scope, write=False)
+                    assert len(guard.versions) == 60003  # Exact absence tokens remain independent.
+                    await cur.execute("select count(*) count from pg_locks where pid=pg_backend_pid() and locktype='advisory'")
+                    assert (await cur.fetchone())["count"] <= 515
+                    await validate_projection_scope(cur, guard)
+        finally:
+            await repository._pool.close()
 
     _run_async(scenario())
 
@@ -392,46 +410,49 @@ def test_job_creator_observes_expanded_terminal_scope_without_new_edit_permissio
                 return UserContext(user_id=token, role="editor", project_ids=["project-1"])
 
         repository = PostgresBusinessRepository(postgres_dsn)
-        checker = FakeSessionChecker()
-        app = create_app(_settings(), auth_backend=Auth(), repository=repository, session_checker=checker)
-        headers = {"Authorization": "Bearer creator-b", "X-CostFlow-Client-Version": "2.3.0",
-                   "X-CostFlow-Actor-Session-Id": "creator-session"}
-        start = {"job_type": "recalculate_project_rollups", "project_ids": ["project-1"],
-                 "idempotency_key": "created-on-b"}
-        async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://test") as client:
-            for key, value in (("mutation_entity_type", "project_master"), ("dependency_global", "true"),
-                               ("candidate_change", "true"), ("financial_change", "false"),
-                               ("requires_supplier_rollup", "false")):
-                forged = await client.post("/jobs", headers=headers,
-                    json={**start, "idempotency_key": f"forged-{key}", "scope": {key: value}})
-                assert forged.status_code == 400 and forged.json()["code"] == "invalid_compute_scope"
-            created = await client.post("/jobs", headers=headers, json=start)
-            assert created.status_code == 200, created.text
-            job_id = created.json()["job_id"]
-            async with repository._pool.connection() as conn:
-                async with conn.cursor() as cur:
-                    # Same persisted terminal shape as worker scope expansion.
-                    await cur.execute("""update business_compute_jobs set status='succeeded',output_revision=1,
+        try:
+            checker = FakeSessionChecker()
+            app = create_app(_settings(), auth_backend=Auth(), repository=repository, session_checker=checker)
+            headers = {"Authorization": "Bearer creator-b", "X-CostFlow-Client-Version": "2.3.0",
+                       "X-CostFlow-Actor-Session-Id": "creator-session"}
+            start = {"job_type": "recalculate_project_rollups", "project_ids": ["project-1"],
+                     "idempotency_key": "created-on-b"}
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://test") as client:
+                for key, value in (("mutation_entity_type", "project_master"), ("dependency_global", "true"),
+                                   ("candidate_change", "true"), ("financial_change", "false"),
+                                   ("requires_supplier_rollup", "false")):
+                    forged = await client.post("/jobs", headers=headers,
+                        json={**start, "idempotency_key": f"forged-{key}", "scope": {key: value}})
+                    assert forged.status_code == 400 and forged.json()["code"] == "invalid_compute_scope"
+                created = await client.post("/jobs", headers=headers, json=start)
+                assert created.status_code == 200, created.text
+                job_id = created.json()["job_id"]
+                async with repository._pool.connection() as conn:
+                    async with conn.cursor() as cur:
+                        # Same persisted terminal shape as worker scope expansion.
+                        await cur.execute("""update business_compute_jobs set status='succeeded',output_revision=1,
                         project_ids='["project-1","foreign-a"]'::jsonb,
                         request_scope='{"dependency_global":false}'::jsonb where job_id=%s""", (job_id,))
-            terminal = await client.get(f"/jobs/{job_id}", headers=headers)
-            assert terminal.status_code == 200, terminal.text
-            assert terminal.json()["status"] == "succeeded"
-            assert terminal.json()["project_ids"] == ["project-1"]
-            assert terminal.json()["invalidation"] == {"global": False, "project_ids": ["project-1"]}
-            jobs = (await client.get("/jobs", headers=headers)).json()["items"]
-            assert next(job for job in jobs if job["job_id"] == job_id)["project_ids"] == ["project-1"]
-            replay = await client.post("/jobs", headers=headers, json=start)
-            assert replay.status_code == 200 and replay.json()["project_ids"] == ["project-1"]
-            stranger = {**headers, "Authorization": "Bearer another-b"}
-            assert (await client.get(f"/jobs/{job_id}", headers=stranger)).status_code == 404
-            assert (await client.post(f"/jobs/{job_id}/cancel", headers=stranger)).status_code in {403, 404}
-            denied = await client.post("/mutations", headers={**headers, "Idempotency-Key": "foreign-edit"}, json={
-                "operation": "upsert", "entity_type": "project_profile", "entity_id": "foreign-a",
-                "client_mutation_id": "foreign-edit", "payload": {"field_key": "project_type", "new_value": "Denied"}})
-            assert denied.status_code == 403
-            assert ("creator-b", "creator-session") in checker.calls
-            checker.revoked = True
-            assert (await client.get(f"/jobs/{job_id}", headers=headers)).status_code == 401
+                terminal = await client.get(f"/jobs/{job_id}", headers=headers)
+                assert terminal.status_code == 200, terminal.text
+                assert terminal.json()["status"] == "succeeded"
+                assert terminal.json()["project_ids"] == ["project-1"]
+                assert terminal.json()["invalidation"] == {"global": False, "project_ids": ["project-1"]}
+                jobs = (await client.get("/jobs", headers=headers)).json()["items"]
+                assert next(job for job in jobs if job["job_id"] == job_id)["project_ids"] == ["project-1"]
+                replay = await client.post("/jobs", headers=headers, json=start)
+                assert replay.status_code == 200 and replay.json()["project_ids"] == ["project-1"]
+                stranger = {**headers, "Authorization": "Bearer another-b"}
+                assert (await client.get(f"/jobs/{job_id}", headers=stranger)).status_code == 404
+                assert (await client.post(f"/jobs/{job_id}/cancel", headers=stranger)).status_code in {403, 404}
+                denied = await client.post("/mutations", headers={**headers, "Idempotency-Key": "foreign-edit"}, json={
+                    "operation": "upsert", "entity_type": "project_profile", "entity_id": "foreign-a",
+                    "client_mutation_id": "foreign-edit", "payload": {"field_key": "project_type", "new_value": "Denied"}})
+                assert denied.status_code == 403
+                assert ("creator-b", "creator-session") in checker.calls
+                checker.revoked = True
+                assert (await client.get(f"/jobs/{job_id}", headers=headers)).status_code == 401
+        finally:
+            await repository._pool.close()
 
     _run_async(scenario())

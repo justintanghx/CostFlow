@@ -19,16 +19,20 @@ postgres_dsn = _postgres_dsn
 
 async def _fixture(dsn):
     repository = PostgresBusinessRepository(dsn)
-    user = UserContext(user_id="alice", role="super_admin", project_ids=["project-1"])
-    async with repository._pool.connection() as conn:
-        async with conn.cursor() as cur:
-            await cur.execute("update cloud_project_master set project_name='History project' where project_id='project-1'")
-            await cur.execute("insert into cloud_contract_ledger(id,org_id,project_id,contract_no,contract_name,contract_amount,raw_json) "
-                              "values('contract-1','local','project-1','C001','Demolition',51000,'{\"source\":\"retained\"}')")
-            await cur.execute("insert into cloud_contract_ledger_lines(id,org_id,contract_id,project_id,split_amount,is_deleted) "
-                              "values('line-1','local','contract-1','project-1',30000,0),"
-                              "('line-2','local','contract-1','project-1',21000,1)")
-    return repository, user
+    try:
+        user = UserContext(user_id="alice", role="super_admin", project_ids=["project-1"])
+        async with repository._pool.connection() as conn:
+            async with conn.cursor() as cur:
+                await cur.execute("update cloud_project_master set project_name='History project' where project_id='project-1'")
+                await cur.execute("insert into cloud_contract_ledger(id,org_id,project_id,contract_no,contract_name,contract_amount,raw_json) "
+                                  "values('contract-1','local','project-1','C001','Demolition',51000,'{\"source\":\"retained\"}')")
+                await cur.execute("insert into cloud_contract_ledger_lines(id,org_id,contract_id,project_id,split_amount,is_deleted) "
+                                  "values('line-1','local','contract-1','project-1',30000,0),"
+                                  "('line-2','local','contract-1','project-1',21000,1)")
+        return repository, user
+    except BaseException:
+        await repository._pool.close()
+        raise
 
 
 async def _state(repository):
@@ -44,37 +48,40 @@ def test_contract_delete_restores_prior_line_tombstones_and_continues_undo(postg
 
 async def _cascade(dsn):
     repository, user = await _fixture(dsn)
-    await _commit(repository, user, "contract_ledger_line", "line-1", revision=1,
-                  payload={"project_id": "project-1", "field_key": "split_amount", "new_value": 31000})
-    await _commit(repository, user, "contract_ledger", "contract-1", operation="delete", revision=1,
-                  payload={"project_id": "project-1"})
-    history = await repository.edit_history(user=user)
-    target = history["undo"][0]["action_id"]
-    assert "C001" in history["undo"][0]["description"]["zh"]
-    for _ in range(2):
-        await _move(repository, user, direction="undo", target=target, revision=history["revision"])
-        assert [row["is_deleted"] for row in await _state(repository)] == [0, 1]
-        history = await repository.edit_history(user=user)
-        await _move(repository, user, direction="redo", target=target, revision=history["revision"])
-        assert [row["is_deleted"] for row in await _state(repository)] == [1, 1]
-        history = await repository.edit_history(user=user)
-    await _move(repository, user, direction="undo", target=history["undo"][-1]["action_id"], revision=history["revision"])
-    async with repository._pool.connection() as conn:
-        async with conn.cursor() as cur:
-            await cur.execute("select split_amount from cloud_contract_ledger_lines where id='line-1'")
-            assert (await cur.fetchone())["split_amount"] == 30000
-    assert [row["is_deleted"] for row in await _state(repository)] == [0, 1]
-    provider = PostgresReadModelProvider(dsn)
     try:
-        surface = await asyncio.to_thread(provider.contract_ledger, project_ids=("project-1",))
-    finally:
-        provider.close()
-    line = next(row for row in surface["lines"] if row["id"] == "line-1")
-    with pytest.raises(RevisionConflict):
-        await _commit(repository, user, "contract_ledger_line", "line-1", revision=2,
+        await _commit(repository, user, "contract_ledger_line", "line-1", revision=1,
+                      payload={"project_id": "project-1", "field_key": "split_amount", "new_value": 31000})
+        await _commit(repository, user, "contract_ledger", "contract-1", operation="delete", revision=1,
+                      payload={"project_id": "project-1"})
+        history = await repository.edit_history(user=user)
+        target = history["undo"][0]["action_id"]
+        assert "C001" in history["undo"][0]["description"]["zh"]
+        for _ in range(2):
+            await _move(repository, user, direction="undo", target=target, revision=history["revision"])
+            assert [row["is_deleted"] for row in await _state(repository)] == [0, 1]
+            history = await repository.edit_history(user=user)
+            await _move(repository, user, direction="redo", target=target, revision=history["revision"])
+            assert [row["is_deleted"] for row in await _state(repository)] == [1, 1]
+            history = await repository.edit_history(user=user)
+        await _move(repository, user, direction="undo", target=history["undo"][-1]["action_id"], revision=history["revision"])
+        async with repository._pool.connection() as conn:
+            async with conn.cursor() as cur:
+                await cur.execute("select split_amount from cloud_contract_ledger_lines where id='line-1'")
+                assert (await cur.fetchone())["split_amount"] == 30000
+        assert [row["is_deleted"] for row in await _state(repository)] == [0, 1]
+        provider = PostgresReadModelProvider(dsn)
+        try:
+            surface = await asyncio.to_thread(provider.contract_ledger, project_ids=("project-1",))
+        finally:
+            provider.close()
+        line = next(row for row in surface["lines"] if row["id"] == "line-1")
+        with pytest.raises(RevisionConflict):
+            await _commit(repository, user, "contract_ledger_line", "line-1", revision=2,
+                          payload={"project_id": "project-1", "field_key": "split_amount", "new_value": 31001})
+        await _commit(repository, user, "contract_ledger_line", "line-1", revision=line["revision"],
                       payload={"project_id": "project-1", "field_key": "split_amount", "new_value": 31001})
-    await _commit(repository, user, "contract_ledger_line", "line-1", revision=line["revision"],
-                  payload={"project_id": "project-1", "field_key": "split_amount", "new_value": 31001})
+    finally:
+        await repository._pool.close()
 
 
 def test_contract_cascade_conflicts_with_a_later_child_edit(postgres_dsn):
@@ -83,17 +90,20 @@ def test_contract_cascade_conflicts_with_a_later_child_edit(postgres_dsn):
 
 async def _conflict(dsn):
     repository, user = await _fixture(dsn)
-    await _commit(repository, user, "contract_ledger", "contract-1", operation="delete", revision=1,
-                  payload={"project_id": "project-1"})
-    # A server import or another writer changes a retained child while deleted.
-    async with repository._pool.connection() as conn:
-        async with conn.cursor() as cur:
-            await cur.execute("update cloud_contract_ledger_lines set split_amount=32000,revision=revision+1 where id='line-1'")
-    history = await repository.edit_history(user=user)
-    with pytest.raises(MutationRejected, match="changed"):
-        await _move(repository, user, direction="undo", target=history["undo"][0]["action_id"], revision=history["revision"])
-    assert await repository.edit_history(user=user) == history
-    assert all(row["is_deleted"] for row in await _state(repository))
+    try:
+        await _commit(repository, user, "contract_ledger", "contract-1", operation="delete", revision=1,
+                      payload={"project_id": "project-1"})
+        # A server import or another writer changes a retained child while deleted.
+        async with repository._pool.connection() as conn:
+            async with conn.cursor() as cur:
+                await cur.execute("update cloud_contract_ledger_lines set split_amount=32000,revision=revision+1 where id='line-1'")
+        history = await repository.edit_history(user=user)
+        with pytest.raises(MutationRejected, match="changed"):
+            await _move(repository, user, direction="undo", target=history["undo"][0]["action_id"], revision=history["revision"])
+        assert await repository.edit_history(user=user) == history
+        assert all(row["is_deleted"] for row in await _state(repository))
+    finally:
+        await repository._pool.close()
 
 
 def test_contract_and_line_creation_are_one_replayable_batch(postgres_dsn):
@@ -102,30 +112,33 @@ def test_contract_and_line_creation_are_one_replayable_batch(postgres_dsn):
 
 async def _creation(dsn):
     repository, user = await _fixture(dsn)
-    batch = MutationBatchRequest(idempotency_key=uuid.uuid4().hex, commands=[
-        MutationDryRunRequest(operation="upsert", entity_type="contract_ledger", entity_id="new-contract", expected_revision=0,
-                              client_mutation_id=uuid.uuid4().hex, payload={"project_id": "project-1", "contract_name": "Build",
-                                                                          "contract_no": "C002", "raw_json": {"source": "manual"}}),
-        MutationDryRunRequest(operation="upsert", entity_type="contract_ledger_line", entity_id="new-line", expected_revision=0,
-                              client_mutation_id=uuid.uuid4().hex, payload={"project_id": "project-1", "contract_id": "new-contract",
-                                                                          "split_amount": 2000}),
-    ])
-    result = await repository.commit_mutation_batch(batch, user=user, operation_id="create-contract", diagnostics_id="test")
-    history = result["history"]
-    target = history["undo"][0]["action_id"]
-    assert len(history["undo"]) == 1 and history["undo"][0]["edit_count"] == 2
-    for _ in range(2):
-        await _move(repository, user, direction="undo", target=target, revision=history["revision"])
-        history = await repository.edit_history(user=user)
-        await _move(repository, user, direction="redo", target=target, revision=history["revision"])
-        history = await repository.edit_history(user=user)
-        async with repository._pool.connection() as conn:
-            async with conn.cursor() as cur:
-                await cur.execute("select is_deleted,raw_json from cloud_contract_ledger where id='new-contract'")
-                row = await cur.fetchone()
-                assert row["is_deleted"] == 0 and "manual" in row["raw_json"]
-                await cur.execute("select is_deleted,split_amount from cloud_contract_ledger_lines where id='new-line'")
-                assert dict(await cur.fetchone()) == {"is_deleted": 0, "split_amount": 2000}
+    try:
+        batch = MutationBatchRequest(idempotency_key=uuid.uuid4().hex, commands=[
+            MutationDryRunRequest(operation="upsert", entity_type="contract_ledger", entity_id="new-contract", expected_revision=0,
+                                  client_mutation_id=uuid.uuid4().hex, payload={"project_id": "project-1", "contract_name": "Build",
+                                                                              "contract_no": "C002", "raw_json": {"source": "manual"}}),
+            MutationDryRunRequest(operation="upsert", entity_type="contract_ledger_line", entity_id="new-line", expected_revision=0,
+                                  client_mutation_id=uuid.uuid4().hex, payload={"project_id": "project-1", "contract_id": "new-contract",
+                                                                              "split_amount": 2000}),
+        ])
+        result = await repository.commit_mutation_batch(batch, user=user, operation_id="create-contract", diagnostics_id="test")
+        history = result["history"]
+        target = history["undo"][0]["action_id"]
+        assert len(history["undo"]) == 1 and history["undo"][0]["edit_count"] == 2
+        for _ in range(2):
+            await _move(repository, user, direction="undo", target=target, revision=history["revision"])
+            history = await repository.edit_history(user=user)
+            await _move(repository, user, direction="redo", target=target, revision=history["revision"])
+            history = await repository.edit_history(user=user)
+            async with repository._pool.connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute("select is_deleted,raw_json from cloud_contract_ledger where id='new-contract'")
+                    row = await cur.fetchone()
+                    assert row["is_deleted"] == 0 and "manual" in row["raw_json"]
+                    await cur.execute("select is_deleted,split_amount from cloud_contract_ledger_lines where id='new-line'")
+                    assert dict(await cur.fetchone()) == {"is_deleted": 0, "split_amount": 2000}
+    finally:
+        await repository._pool.close()
 
 
 def test_sibling_splits_have_independent_contracts_and_atomic_history(postgres_dsn):
@@ -134,43 +147,46 @@ def test_sibling_splits_have_independent_contracts_and_atomic_history(postgres_d
 
 async def _assignments(dsn):
     repository, user = await _fixture(dsn)
-    async with repository._pool.connection() as conn:
-        async with conn.cursor() as cur:
-            await cur.execute("insert into cloud_contract_ledger(id,org_id,project_id,contract_no,contract_name) "
-                              "values('contract-2','local','project-1','C002','Electrical')")
-            await cur.execute("insert into source_transactions(source_key,record_key,request_no,payee,amount) "
-                              "values('speed','contract-flow','F001','Recipient',200)")
-            for index in range(2):
-                await cur.execute("""insert into business_flow_projection_leaf_rows(
+    try:
+        async with repository._pool.connection() as conn:
+            async with conn.cursor() as cur:
+                await cur.execute("insert into cloud_contract_ledger(id,org_id,project_id,contract_no,contract_name) "
+                                  "values('contract-2','local','project-1','C002','Electrical')")
+                await cur.execute("insert into source_transactions(source_key,record_key,request_no,payee,amount) "
+                                  "values('speed','contract-flow','F001','Recipient',200)")
+                for index in range(2):
+                    await cur.execute("""insert into business_flow_projection_leaf_rows(
                     org_id,source_key,record_key,record_id,row_id,level,sort_order,is_leaf,
                     recognized_project_id,split_amount,output_revision)
                     values('local','speed','contract-flow',910,%s,0,%s,true,'project-1',100,1)""",
-                                  (f"assignment-{index}", index))
-    commands = [MutationDryRunRequest(operation="upsert", entity_type="contract_row_override", entity_id=f"assignment-{index}",
-        expected_revision=0, client_mutation_id=uuid.uuid4().hex,
-        payload={"project_id": "project-1", "field_key": "contract_ids", "new_value": [f"contract-{index + 1}"]})
-        for index in range(2)]
-    result = await repository.commit_mutation_batch(MutationBatchRequest(idempotency_key=uuid.uuid4().hex, commands=commands),
-                                                    user=user, operation_id="assign-contracts", diagnostics_id="test")
-    history = result["history"]
-    target = history["undo"][0]["action_id"]
-    assert "Demolition" in history["undo"][0]["description"]["en"]
-    assert "Electrical" in history["undo"][0]["description"]["en"]
-    async with repository._pool.connection() as conn:
-        async with conn.cursor() as cur:
-            await cur.execute("select contract_ids_json from cloud_contract_row_overrides order by row_id")
-            assert [row["contract_ids_json"] for row in await cur.fetchall()] == ['["contract-1"]', '["contract-2"]']
-    await _move(repository, user, direction="undo", target=target, revision=history["revision"])
-    history = await repository.edit_history(user=user)
-    await _commit(repository, user.model_copy(update={"user_id": "bob"}), "contract_ledger", "contract-2",
-                  operation="delete", revision=1, payload={"project_id": "project-1"})
-    with pytest.raises(MutationRejected, match="active contracts"):
-        await _move(repository, user, direction="redo", target=target, revision=history["revision"])
-    assert await repository.edit_history(user=user) == history
-    async with repository._pool.connection() as conn:
-        async with conn.cursor() as cur:
-            await cur.execute("select is_deleted from cloud_contract_row_overrides")
-            assert all(row["is_deleted"] for row in await cur.fetchall())
+                                      (f"assignment-{index}", index))
+        commands = [MutationDryRunRequest(operation="upsert", entity_type="contract_row_override", entity_id=f"assignment-{index}",
+            expected_revision=0, client_mutation_id=uuid.uuid4().hex,
+            payload={"project_id": "project-1", "field_key": "contract_ids", "new_value": [f"contract-{index + 1}"]})
+            for index in range(2)]
+        result = await repository.commit_mutation_batch(MutationBatchRequest(idempotency_key=uuid.uuid4().hex, commands=commands),
+                                                        user=user, operation_id="assign-contracts", diagnostics_id="test")
+        history = result["history"]
+        target = history["undo"][0]["action_id"]
+        assert "Demolition" in history["undo"][0]["description"]["en"]
+        assert "Electrical" in history["undo"][0]["description"]["en"]
+        async with repository._pool.connection() as conn:
+            async with conn.cursor() as cur:
+                await cur.execute("select contract_ids_json from cloud_contract_row_overrides order by row_id")
+                assert [row["contract_ids_json"] for row in await cur.fetchall()] == ['["contract-1"]', '["contract-2"]']
+        await _move(repository, user, direction="undo", target=target, revision=history["revision"])
+        history = await repository.edit_history(user=user)
+        await _commit(repository, user.model_copy(update={"user_id": "bob"}), "contract_ledger", "contract-2",
+                      operation="delete", revision=1, payload={"project_id": "project-1"})
+        with pytest.raises(MutationRejected, match="active contracts"):
+            await _move(repository, user, direction="redo", target=target, revision=history["revision"])
+        assert await repository.edit_history(user=user) == history
+        async with repository._pool.connection() as conn:
+            async with conn.cursor() as cur:
+                await cur.execute("select is_deleted from cloud_contract_row_overrides")
+                assert all(row["is_deleted"] for row in await cur.fetchall())
+    finally:
+        await repository._pool.close()
 
 
 def test_contract_project_change_recomputes_and_notifies_both_projects(postgres_dsn):
@@ -179,28 +195,31 @@ def test_contract_project_change_recomputes_and_notifies_both_projects(postgres_
 
 async def _project_change(dsn):
     repository, user = await _fixture(dsn)
-    async with repository._pool.connection() as conn:
-        async with conn.cursor() as cur:
-            await cur.execute("insert into cloud_project_master(org_id,project_id,project_name) values('local','project-2','New project')")
-    result = await _commit(repository, user, "contract_ledger_line", "line-1", revision=1,
-                           payload={"project_id": "project-1", "field_key": "project_id", "new_value": "New project"})
-    assert all(set(job.project_ids) == {"project-1", "project-2"} for job in result.queued_jobs)
-    async with repository._pool.connection() as conn:
-        async with conn.cursor() as cur:
-            await cur.execute("select scope_key,authoritative_result from business_change_events where audit_id=%s order by scope_key", (result.audit_id,))
-            events = await cur.fetchall()
-            assert [event["scope_key"] for event in events] == ["project-1", "project-2"]
-            for event in events:
-                assert set(event["authoritative_result"]) == {"id", "revision", "is_deleted", "invalidation"}
-                assert event["authoritative_result"]["invalidation"] == {
-                    "global": False, "project_ids": [event["scope_key"]]}
-    history = await repository.edit_history(user=user)
-    assert history["undo"][0]["project_ids"] == ["project-1", "project-2"]
-    await _move(repository, user, direction="undo", target=history["undo"][0]["action_id"], revision=history["revision"])
-    async with repository._pool.connection() as conn:
-        async with conn.cursor() as cur:
-            await cur.execute("select project_id from cloud_contract_ledger_lines where id='line-1'")
-            assert (await cur.fetchone())["project_id"] == "project-1"
+    try:
+        async with repository._pool.connection() as conn:
+            async with conn.cursor() as cur:
+                await cur.execute("insert into cloud_project_master(org_id,project_id,project_name) values('local','project-2','New project')")
+        result = await _commit(repository, user, "contract_ledger_line", "line-1", revision=1,
+                               payload={"project_id": "project-1", "field_key": "project_id", "new_value": "New project"})
+        assert all(set(job.project_ids) == {"project-1", "project-2"} for job in result.queued_jobs)
+        async with repository._pool.connection() as conn:
+            async with conn.cursor() as cur:
+                await cur.execute("select scope_key,authoritative_result from business_change_events where audit_id=%s order by scope_key", (result.audit_id,))
+                events = await cur.fetchall()
+                assert [event["scope_key"] for event in events] == ["project-1", "project-2"]
+                for event in events:
+                    assert set(event["authoritative_result"]) == {"id", "revision", "is_deleted", "invalidation"}
+                    assert event["authoritative_result"]["invalidation"] == {
+                        "global": False, "project_ids": [event["scope_key"]]}
+        history = await repository.edit_history(user=user)
+        assert history["undo"][0]["project_ids"] == ["project-1", "project-2"]
+        await _move(repository, user, direction="undo", target=history["undo"][0]["action_id"], revision=history["revision"])
+        async with repository._pool.connection() as conn:
+            async with conn.cursor() as cur:
+                await cur.execute("select project_id from cloud_contract_ledger_lines where id='line-1'")
+                assert (await cur.fetchone())["project_id"] == "project-1"
+    finally:
+        await repository._pool.close()
 
 
 @pytest.mark.parametrize("contract_first", [True, False])
@@ -277,31 +296,34 @@ def test_assignment_history_survives_project_projection_publishing_between_edits
 
 async def _empty_links(dsn):
     repository, user = await _fixture(dsn)
-    async with repository._pool.connection() as conn:
-        async with conn.cursor() as cur:
-            await cur.execute("update cloud_contract_ledger set preview_url='',download_url='',revision=revision+1 where id='contract-1'")
-    await _commit(repository, user, "contract_ledger", "contract-1", revision=2, payload={
-        "project_id": "project-1", "contract_name": "Demolition", "contract_amount": 51000,
-        "preview_url": "https://example.invalid/preview", "download_url": "https://example.invalid/download"})
-    for _ in range(2):
-        history = await repository.edit_history(user=user)
-        await _move(repository, user, direction="undo", target=history["undo"][0]["action_id"], revision=history["revision"])
+    try:
         async with repository._pool.connection() as conn:
             async with conn.cursor() as cur:
-                await cur.execute("select preview_url,download_url,vendor_name,raw_json from cloud_contract_ledger where id='contract-1'")
-                row = await cur.fetchone()
-                assert row["preview_url"] == row["download_url"] == "" and row["vendor_name"] is None
-                assert "retained" in row["raw_json"]
-        history = await repository.edit_history(user=user)
-        await _move(repository, user, direction="redo", target=history["redo"][0]["action_id"], revision=history["revision"])
-    provider = PostgresReadModelProvider(dsn)
-    try:
-        surface = await asyncio.to_thread(provider.contract_ledger, project_ids=("project-1",))
+                await cur.execute("update cloud_contract_ledger set preview_url='',download_url='',revision=revision+1 where id='contract-1'")
+        await _commit(repository, user, "contract_ledger", "contract-1", revision=2, payload={
+            "project_id": "project-1", "contract_name": "Demolition", "contract_amount": 51000,
+            "preview_url": "https://example.invalid/preview", "download_url": "https://example.invalid/download"})
+        for _ in range(2):
+            history = await repository.edit_history(user=user)
+            await _move(repository, user, direction="undo", target=history["undo"][0]["action_id"], revision=history["revision"])
+            async with repository._pool.connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute("select preview_url,download_url,vendor_name,raw_json from cloud_contract_ledger where id='contract-1'")
+                    row = await cur.fetchone()
+                    assert row["preview_url"] == row["download_url"] == "" and row["vendor_name"] is None
+                    assert "retained" in row["raw_json"]
+            history = await repository.edit_history(user=user)
+            await _move(repository, user, direction="redo", target=history["redo"][0]["action_id"], revision=history["revision"])
+        provider = PostgresReadModelProvider(dsn)
+        try:
+            surface = await asyncio.to_thread(provider.contract_ledger, project_ids=("project-1",))
+        finally:
+            provider.close()
+        header = next(row for row in surface["contracts"] if row["id"] == "contract-1")
+        await _commit(repository, user, "contract_ledger", "contract-1", revision=header["revision"],
+                      payload={"project_id": "project-1", "field_key": "remark", "new_value": "Edit after redo"})
     finally:
-        provider.close()
-    header = next(row for row in surface["contracts"] if row["id"] == "contract-1")
-    await _commit(repository, user, "contract_ledger", "contract-1", revision=header["revision"],
-                  payload={"project_id": "project-1", "field_key": "remark", "new_value": "Edit after redo"})
+        await repository._pool.close()
 
 
 def test_contract_import_serializes_with_opposite_project_edits_and_invalidates_old_versions(postgres_dsn, monkeypatch):
@@ -314,77 +336,80 @@ async def _import_interleaving(dsn, monkeypatch):
     from business_api.impact import ImpactGraph
 
     repository, user = await _fixture(dsn)
-    importer = user.model_copy(update={"user_id": "importer"})
-    async with repository._pool.connection() as conn:
-        async with conn.cursor() as cur:
-            await cur.execute("insert into cloud_project_master(org_id,project_id,project_name) values('local','project-2','New project')")
-    rows = [{"project_name": name, "contract_name": "Imported", "contract_amount": 123, "remark": "Import"}
-            for name in ("New project", "History project")]
-
-    async def importing():
-        return await apply_business_file_import(repository,
-            ParsedImportFile(import_type="contract_ledger", entity_type="contract_ledger", rows=rows),
-            user=importer, impact=ImpactGraph().resolve("import", "contract_ledger"),
-            operation_id=uuid.uuid4().hex, diagnostics_id=uuid.uuid4().hex, idempotency_key=uuid.uuid4().hex)
-
-    assert (await importing())["rows_imported"] == 2
-    async with repository._pool.connection() as conn:
-        async with conn.cursor() as cur:
-            await cur.execute("select id,project_id from cloud_contract_ledger where contract_name='Imported' order by project_id")
-            contracts = await cur.fetchall()
-    imported_locked, edit_started, release = asyncio.Event(), asyncio.Event(), asyncio.Event()
-    original = accounting.lock_accounting_mutation_scopes
-    pids = {}
-
-    async def interleave(cur, bodies, actor, **kwargs):
-        await cur.execute("select pg_backend_pid() as pid")
-        pids[actor.user_id] = (await cur.fetchone())["pid"]
-        if actor.user_id == user.user_id:
-            edit_started.set()
-        result = await original(cur, bodies, actor, **kwargs)
-        if actor.user_id == importer.user_id:
-            imported_locked.set()
-            await release.wait()
-        return result
-
-    monkeypatch.setattr(accounting, "lock_accounting_mutation_scopes", interleave)
-    monkeypatch.setattr("business_api.mutation_batches.lock_accounting_mutation_scopes", interleave)
-    commands = [MutationDryRunRequest(operation="upsert", entity_type="contract_ledger", entity_id=contract["id"],
-        expected_revision=1, client_mutation_id=uuid.uuid4().hex,
-        payload={"field_key": "project_id", "project_id": contract["project_id"],
-                 "new_value": "  NEW PROJECT  " if index == 0 else " history PROJECT "})
-        for index, contract in enumerate(contracts)]
-
-    async def editing():
-        return await repository.commit_mutation_batch(MutationBatchRequest(idempotency_key=uuid.uuid4().hex, commands=commands),
-            user=user, operation_id=uuid.uuid4().hex, diagnostics_id=uuid.uuid4().hex)
-
-    import_task, edit_task = asyncio.create_task(importing()), None
     try:
-        async with asyncio.timeout(6):
-            await imported_locked.wait()
-            edit_task = asyncio.create_task(editing())
-            await edit_started.wait()
-            async with repository._pool.connection() as observer:
-                async with observer.cursor() as cur:
-                    while True:
-                        await cur.execute("select pg_blocking_pids(%s) as blockers", (pids[user.user_id],))
-                        if pids[importer.user_id] in (await cur.fetchone())["blockers"]:
-                            break
-                        await asyncio.sleep(0.01)
+        importer = user.model_copy(update={"user_id": "importer"})
+        async with repository._pool.connection() as conn:
+            async with conn.cursor() as cur:
+                await cur.execute("insert into cloud_project_master(org_id,project_id,project_name) values('local','project-2','New project')")
+        rows = [{"project_name": name, "contract_name": "Imported", "contract_amount": 123, "remark": "Import"}
+                for name in ("New project", "History project")]
+
+        async def importing():
+            return await apply_business_file_import(repository,
+                ParsedImportFile(import_type="contract_ledger", entity_type="contract_ledger", rows=rows),
+                user=importer, impact=ImpactGraph().resolve("import", "contract_ledger"),
+                operation_id=uuid.uuid4().hex, diagnostics_id=uuid.uuid4().hex, idempotency_key=uuid.uuid4().hex)
+
+        assert (await importing())["rows_imported"] == 2
+        async with repository._pool.connection() as conn:
+            async with conn.cursor() as cur:
+                await cur.execute("select id,project_id from cloud_contract_ledger where contract_name='Imported' order by project_id")
+                contracts = await cur.fetchall()
+        imported_locked, edit_started, release = asyncio.Event(), asyncio.Event(), asyncio.Event()
+        original = accounting.lock_accounting_mutation_scopes
+        pids = {}
+
+        async def interleave(cur, bodies, actor, **kwargs):
+            await cur.execute("select pg_backend_pid() as pid")
+            pids[actor.user_id] = (await cur.fetchone())["pid"]
+            if actor.user_id == user.user_id:
+                edit_started.set()
+            result = await original(cur, bodies, actor, **kwargs)
+            if actor.user_id == importer.user_id:
+                imported_locked.set()
+                await release.wait()
+            return result
+
+        monkeypatch.setattr(accounting, "lock_accounting_mutation_scopes", interleave)
+        monkeypatch.setattr("business_api.mutation_batches.lock_accounting_mutation_scopes", interleave)
+        commands = [MutationDryRunRequest(operation="upsert", entity_type="contract_ledger", entity_id=contract["id"],
+            expected_revision=1, client_mutation_id=uuid.uuid4().hex,
+            payload={"field_key": "project_id", "project_id": contract["project_id"],
+                     "new_value": "  NEW PROJECT  " if index == 0 else " history PROJECT "})
+            for index, contract in enumerate(contracts)]
+
+        async def editing():
+            return await repository.commit_mutation_batch(MutationBatchRequest(idempotency_key=uuid.uuid4().hex, commands=commands),
+                user=user, operation_id=uuid.uuid4().hex, diagnostics_id=uuid.uuid4().hex)
+
+        import_task, edit_task = asyncio.create_task(importing()), None
+        try:
+            async with asyncio.timeout(6):
+                await imported_locked.wait()
+                edit_task = asyncio.create_task(editing())
+                await edit_started.wait()
+                async with repository._pool.connection() as observer:
+                    async with observer.cursor() as cur:
+                        while True:
+                            await cur.execute("select pg_blocking_pids(%s) as blockers", (pids[user.user_id],))
+                            if pids[importer.user_id] in (await cur.fetchone())["blockers"]:
+                                break
+                            await asyncio.sleep(0.01)
+                release.set()
+                assert (await import_task)["rows_imported"] == 2
+                with pytest.raises(RevisionConflict):
+                    await edit_task
+        finally:
             release.set()
-            assert (await import_task)["rows_imported"] == 2
-            with pytest.raises(RevisionConflict):
-                await edit_task
+            tasks = [task for task in (import_task, edit_task) if task is not None]
+            for task in tasks:
+                if not task.done():
+                    task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+        commands = [command.model_copy(update={"expected_revision": 2}) for command in commands]
+        result = await editing()
+        assert all(set(job["project_ids"]) == {"project-1", "project-2"} for response in result["mutations"]
+                   for job in response["queued_jobs"])
+        assert (await repository.edit_history(user=user))["undo"][0]["project_ids"] == ["project-1", "project-2"]
     finally:
-        release.set()
-        tasks = [task for task in (import_task, edit_task) if task is not None]
-        for task in tasks:
-            if not task.done():
-                task.cancel()
-        await asyncio.gather(*tasks, return_exceptions=True)
-    commands = [command.model_copy(update={"expected_revision": 2}) for command in commands]
-    result = await editing()
-    assert all(set(job["project_ids"]) == {"project-1", "project-2"} for response in result["mutations"]
-               for job in response["queued_jobs"])
-    assert (await repository.edit_history(user=user))["undo"][0]["project_ids"] == ["project-1", "project-2"]
+        await repository._pool.close()
