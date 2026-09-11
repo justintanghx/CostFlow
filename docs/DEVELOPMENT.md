@@ -2395,10 +2395,15 @@ order:
   are allowed. A partial DSN pair fails before execution.
 
 `powershell -File scripts/check.ps1` remains the only composite full-repo gate;
-the same marker partition and runner are used by `.github/workflows/ci.yml`. CI runs the composite Gate
-on Windows with real DPAPI, a real headless browser and a disposable loopback
-PostgreSQL cluster. A separate Linux job runs lane C against PostgreSQL 15.8
-with zero skipped integration nodes. Both jobs retain their failed evidence.
+the same marker partition is used by `.github/workflows/ci.yml`. Hosted CI runs
+all A/B tests and C's desktop/API tests on Windows with real DPAPI, a real
+headless browser and disposable loopback PostgreSQL. The C database-recovery
+module runs on Linux with its fixed Docker image. Both C partitions require
+zero skipped nodes; their collected and executed identities must cover the
+entire C lane exactly once on the same candidate commit/tree. PR checks use the
+actual head commit. These platform checks are not a composite Gate receipt;
+release still requires unchanged `check.ps1` on the final candidate with all
+tests, real PostgreSQL 15 and Docker recovery. Failed evidence is retained.
 The empty loopback databases receive the retained synthetic baseline and actual
 migrations before public-schema probes run. CI uses the composite Gate's existing
 advisory formatting-debt policy; maintained checks and source-delta Ruff still block.
