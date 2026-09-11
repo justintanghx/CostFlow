@@ -831,7 +831,7 @@ def test_projection_worker_bootstrap_enqueues_missing_required_outputs_once() ->
                 "contract_rollup_missing": True,
             }
         ],
-        fetchalls=[[], [{"project_id": "project-1"}]],
+        fetchalls=[[], [], [{"project_id": "project-1"}]],
     )
 
     queued = asyncio.run(ensure_required_projection_bootstrap_jobs(cursor))
@@ -844,11 +844,11 @@ def test_projection_worker_bootstrap_enqueues_missing_required_outputs_once() ->
     assert "business_flow_projection_rows" not in sql
     assert "business_flow_projection_leaf_rows flow" in sql
     assert "count(distinct flow.record_key)" in sql
-    assert "flow_missing_count<>0" in sql
+    assert "flow_missing_count<>empty_source_count" in sql
     assert "flow_extra_count<>0" in sql
     assert "flow_stale_count<>0" in sql
     assert "active_source_count<>active_leaf_count" in sql
-    assert "leaf_missing_count<>0" in sql
+    assert "leaf_missing_count<>empty_source_count" in sql
     assert "leaf_extra_count<>0" in sql
     assert "leaf_stale_count<>0" in sql
     assert "business_vendor_resolution_outputs" in sql
@@ -881,6 +881,7 @@ def test_projection_worker_bootstrap_repairs_source_and_full_dependent_chain() -
             }
         ],
         fetchalls=[
+            [],
             [
                 {
                     "source_key": "speed_lark",

@@ -3,6 +3,9 @@
 import asyncio
 import uuid
 
+import pytest
+
+from business_api.compute_projection_jobs import ensure_required_projection_bootstrap_jobs
 from business_api.impact import ImpactGraph
 from business_api.models import MutationDryRunRequest, SourceImportRequest, UserContext
 from business_api.postgres_read_models import PostgresReadModelProvider
@@ -15,7 +18,9 @@ from tests.test_projection_project_concurrency_postgres import _queue_job
 postgres_dsn = _postgres_dsn
 
 
-def test_final_leaf_delete_restore_and_invalid_zero_proofs(postgres_dsn):
+@pytest.mark.parametrize("publication_mode", ["eager", "deferred_v1"])
+def test_final_leaf_delete_restore_and_invalid_zero_proofs(postgres_dsn, monkeypatch, publication_mode):
+    monkeypatch.setenv("BUSINESS_PROJECT_PUBLICATION_MODE", publication_mode)
     async def scenario():
         repository = PostgresBusinessRepository(postgres_dsn)
         user = UserContext(user_id="empty-flow", role="super_admin")
@@ -79,6 +84,12 @@ def test_final_leaf_delete_restore_and_invalid_zero_proofs(postgres_dsn):
             assert len(await read("select row_id from business_flow_projection_leaf_rows where is_leaf")) == 1
             assert await read("select * from source_transactions order by record_key") == originals
 
+            # The idle worker must not turn a successful last-leaf deletion
+            # into endless global rebuilds and permanently pending views.
+            async with repository._pool.connection() as conn, conn.cursor() as cur:
+                assert await ensure_required_projection_bootstrap_jobs(cur) == ()
+                assert await ensure_required_projection_bootstrap_jobs(cur) == ()
+
             # Unchanged import may repair the vendor master without scheduling
             # FLOW. Its coverage gate must reuse the same proven zero result.
             async with repository._pool.connection() as conn:
@@ -115,6 +126,13 @@ def test_final_leaf_delete_restore_and_invalid_zero_proofs(postgres_dsn):
                     result = await _coverage(cur, source_records=(("speed_lark", target["record_key"]),))
                     assert not result["complete"], label
                     assert "leaf.missing_or_stale_rows" in result["missing_counts"], (label, result)
+                    queued = await ensure_required_projection_bootstrap_jobs(cur)
+                    if label == "failed output":
+                        # Its retryable job already owns repair; do not queue
+                        # a competing operation while that job is active.
+                        assert queued == (), label
+                    else:
+                        assert "rebuild_split_rows" in queued, label
                     await cur.execute("rollback to savepoint invalid_zero_output")
                 await cur.execute("savepoint pending_new_projection")
                 await _queue_job(conn, "empty-late-flow", ["project-1"], status="dead")
@@ -127,6 +145,7 @@ def test_final_leaf_delete_restore_and_invalid_zero_proofs(postgres_dsn):
                 await cur.execute("savepoint genuinely_missing_sibling")
                 await cur.execute("delete from business_flow_projection_leaf_rows where row_id=%s", (leaves[1]["row_id"],))
                 assert not (await _coverage(cur))["complete"], "A different source's deletion cannot cover a missing sibling source"
+                assert "rebuild_split_rows" in await ensure_required_projection_bootstrap_jobs(cur)
                 await cur.execute("rollback to savepoint genuinely_missing_sibling")
             changed = body.model_copy(update={"base_revision": 1, "client_import_id": uuid.uuid4().hex,
                 "import_mode": "incremental", "rows": [{**body.rows[0], "amount": "64", "flow_split_amount": "64"}]})

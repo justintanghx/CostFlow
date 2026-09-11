@@ -520,10 +520,15 @@ async def ensure_required_projection_bootstrap_jobs(cur: Any) -> tuple[str, ...]
     row exists.  A transaction advisory lock plus active-job deferral keeps
     concurrent worker starts from producing competing repair chains.
     """
+    from collections import Counter
+
+    from psycopg.types.json import Jsonb
+
     from costflow.services.project_facts import SCHEMA_VERSION as PROJECT_FACTS_SCHEMA_VERSION
     from costflow.services.runtime_presentation import PRESENTATION_CONTRACT_VERSION
 
-    from .project_analysis_outputs import PROJECT_ANALYSIS_VIEWS
+    from .empty_flow_coverage import proven_empty_sources
+    from .project_analysis_outputs import PROJECT_ANALYSIS_VIEWS, _build_with_transaction_reader
     from .supplier_retirement import ensure_supplier_retirement
 
     await ensure_supplier_retirement(cur)
@@ -531,10 +536,21 @@ async def ensure_required_projection_bootstrap_jobs(cur: Any) -> tuple[str, ...]
         "select pg_advisory_xact_lock(%s)",
         (REQUIRED_PROJECTION_BOOTSTRAP_LOCK,),
     )
+    # A current, successful publication may contain zero leaves after the
+    # user deletes the last leaf. Reuse the reader's complete input proof;
+    # a tombstone or a different source's proof cannot cover a missing row.
+    empty_sources = await _build_with_transaction_reader(cur, lambda fetchall:
+        proven_empty_sources(fetchall, org_id="local"))
+    empty_counts = Counter(source_key for source_key, _record_key in empty_sources)
     await cur.execute(
         """
-        with source_state as (
+        with proven_empty as (
+          select key as source_key,value::bigint as row_count
+          from jsonb_each_text(%s::jsonb)
+        ), source_state as (
           select manifest.source_key,manifest.source_batch_id,manifest.row_count,
+            coalesce((select row_count from proven_empty empty
+              where empty.source_key=manifest.source_key),0) as empty_source_count,
             (select count(*) from source_transactions source
              where source.org_id='local'
                and source.source_key=manifest.source_key
@@ -609,16 +625,17 @@ async def ensure_required_projection_bootstrap_jobs(cur: Any) -> tuple[str, ...]
         where (
              active_row_count<>row_count
           or fingerprint_row_count<>row_count
-          or flow_row_count<>row_count
+          or flow_row_count+empty_source_count<>row_count
           or fingerprint_batch_id is distinct from source_batch_id
           or flow_batch_id is distinct from source_batch_id
           or fingerprint_missing_count<>0
-          or flow_missing_count<>0
+          or flow_missing_count<>empty_source_count
           or flow_extra_count<>0
           or flow_stale_count<>0
         )
         order by source_key
-        """
+        """,
+        (Jsonb(dict(empty_counts)),),
     )
     repair_sources = [dict(row) for row in await cur.fetchall()]
     foundational_types = (
@@ -652,6 +669,7 @@ async def ensure_required_projection_bootstrap_jobs(cur: Any) -> tuple[str, ...]
           from business_projection_revisions
         ), coverage as (
           select
+            %s::bigint as empty_source_count,
             (select count(*) from source_transactions source
              where source.org_id='local' and coalesce(source.is_deleted,0)=0)
               as active_source_count,
@@ -768,8 +786,8 @@ async def ensure_required_projection_bootstrap_jobs(cur: Any) -> tuple[str, ...]
               and (job.status in ('queued','leased','running')
                 or (job.status='failed' and job.attempts < job.max_attempts))
           ) as foundational_job_active,
-          active_source_count<>active_leaf_count
-            or leaf_missing_count<>0
+          active_source_count<>active_leaf_count+empty_source_count
+            or leaf_missing_count<>empty_source_count
             or leaf_extra_count<>0
             or leaf_stale_count<>0
             or active_leaf_count<>vendor_row_count
@@ -789,6 +807,7 @@ async def ensure_required_projection_bootstrap_jobs(cur: Any) -> tuple[str, ...]
         from coverage
         """.replace("__PROJECT_INPUTS_UNSEALED__", unsealed_inputs_sql),
         (
+            len(empty_sources),
             VENDOR_RECOGNITION_SCHEMA_VERSION,
             COST_CODE_FINANCIAL_FACT_SCHEMA_VERSION,
             PROJECT_ANALYSIS_SCHEMA_VERSION,
@@ -823,8 +842,6 @@ async def ensure_required_projection_bootstrap_jobs(cur: Any) -> tuple[str, ...]
         order by project_id"""
     )
     project_ids = [str(row.get("project_id") or "").strip() for row in await cur.fetchall()]
-
-    from psycopg.types.json import Jsonb
 
     operation_id = f"projection-bootstrap-{uuid.uuid4().hex}"
     audit_id = uuid.uuid4().hex
