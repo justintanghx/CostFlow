@@ -698,61 +698,67 @@ def test_project_profile_roundtrip_and_logout_are_cloud_authoritative(postgres_d
 
 async def _assert_project_profile_roundtrip_and_logout(postgres_dsn: str) -> None:
     repository = PostgresBusinessRepository(postgres_dsn)
-    user = UserContext(user_id="user-1", role="editor", project_ids=["project-1"])
-    body = MutationDryRunRequest(
-        operation="upsert",
-        entity_type="project_profile",
-        entity_id="project-1",
-        base_revision=0,
-        payload={"field_key": "project_type", "new_value": "Residential"},
-        client_mutation_id="mutation-1",
-        actor_session_id="session-1",
-        idempotency_key="mutation-1",
-    )
-    response = await repository.commit_mutation(
-        body,
-        user=user,
-        impact=ImpactGraph().resolve("upsert", "project_profile"),
-        operation_id="operation-1",
-        diagnostics_id="diagnostics-1",
-    )
-    assert response.revision == 1
-    assert response.authoritative["project_id"] == "project-1"
-    assert response.authoritative["project_type"] == "Residential"
-    assert response.authoritative["authoritative_revision"] == 1
+    try:
+        user = UserContext(user_id="user-1", role="editor", project_ids=["project-1"])
+        body = MutationDryRunRequest(
+            operation="upsert",
+            entity_type="project_profile",
+            entity_id="project-1",
+            base_revision=0,
+            payload={"field_key": "project_type", "new_value": "Residential"},
+            client_mutation_id="mutation-1",
+            actor_session_id="session-1",
+            idempotency_key="mutation-1",
+        )
+        response = await repository.commit_mutation(
+            body,
+            user=user,
+            impact=ImpactGraph().resolve("upsert", "project_profile"),
+            operation_id="operation-1",
+            diagnostics_id="diagnostics-1",
+        )
+        assert response.revision == 1
+        assert response.authoritative["project_id"] == "project-1"
+        assert response.authoritative["project_type"] == "Residential"
+        assert response.authoritative["authoritative_revision"] == 1
 
-    second_body = body.model_copy(
-        update={
-            "base_revision": 1,
-            "payload": {"field_key": "project_type", "new_value": "Commercial"},
-            "client_mutation_id": "mutation-2",
-            "idempotency_key": "mutation-2",
-        }
-    )
-    second_response = await repository.commit_mutation(
-        second_body,
-        user=user,
-        impact=ImpactGraph().resolve("upsert", "project_profile"),
-        operation_id="operation-2",
-        diagnostics_id="diagnostics-2",
-    )
-    assert second_response.authoritative["project_type"] == "Commercial"
+        second_body = body.model_copy(
+            update={
+                "base_revision": 1,
+                "payload": {"field_key": "project_type", "new_value": "Commercial"},
+                "client_mutation_id": "mutation-2",
+                "idempotency_key": "mutation-2",
+            }
+        )
+        second_response = await repository.commit_mutation(
+            second_body,
+            user=user,
+            impact=ImpactGraph().resolve("upsert", "project_profile"),
+            operation_id="operation-2",
+            diagnostics_id="diagnostics-2",
+        )
+        assert second_response.authoritative["project_type"] == "Commercial"
 
-    replay = await repository.commit_mutation(
-        body,
-        user=user,
-        impact=ImpactGraph().resolve("upsert", "project_profile"),
-        operation_id="operation-replay",
-        diagnostics_id="diagnostics-replay",
-    )
-    assert replay.audit_id == response.audit_id
-    assert replay.authoritative == response.authoritative
+        replay = await repository.commit_mutation(
+            body,
+            user=user,
+            impact=ImpactGraph().resolve("upsert", "project_profile"),
+            operation_id="operation-replay",
+            diagnostics_id="diagnostics-replay",
+        )
+        assert replay.audit_id == response.audit_id
+        assert replay.authoritative == response.authoritative
 
-    checker = PostgresSessionChecker(postgres_dsn)
-    await checker.require_active(user=user, session_id="session-1")
-    await checker.end_session(user=user, session_id="session-1")
-    with pytest.raises(SessionCheckError, match="revoked"):
-        await checker.require_active(user=user, session_id="session-1")
+        checker = PostgresSessionChecker(postgres_dsn)
+        try:
+            await checker.require_active(user=user, session_id="session-1")
+            await checker.end_session(user=user, session_id="session-1")
+            with pytest.raises(SessionCheckError, match="revoked"):
+                await checker.require_active(user=user, session_id="session-1")
+        finally:
+            await checker._pool.close()
+    finally:
+        await repository._pool.close()
 
 
 @pytest.mark.parametrize("field_key", ["unincurred", "incurred_manual"])
@@ -1090,13 +1096,16 @@ async def _assert_postgres_login_lockout(postgres_dsn: str) -> None:
         escalation_after_locks=2,
         window_seconds=60,
     )
-    decisions = await asyncio.gather(
-        *(store.record_failure(username="alice", ip_address="127.0.0.1") for _ in range(2))
-    )
-    assert any(decision.locked for decision in decisions)
-    assert sorted(decision.failure_count for decision in decisions) == [1, 2]
-    assert sorted(decision.remaining_attempts for decision in decisions) == [0, 1]
-    assert (await store.check_lock(username="alice", ip_address="127.0.0.1")).locked
+    try:
+        decisions = await asyncio.gather(
+            *(store.record_failure(username="alice", ip_address="127.0.0.1") for _ in range(2))
+        )
+        assert any(decision.locked for decision in decisions)
+        assert sorted(decision.failure_count for decision in decisions) == [1, 2]
+        assert sorted(decision.remaining_attempts for decision in decisions) == [0, 1]
+        assert (await store.check_lock(username="alice", ip_address="127.0.0.1")).locked
+    finally:
+        await store._pool.close()
 
 
 def test_postgres_password_change_clears_force_revokes_other_sessions_and_audits(
@@ -1122,80 +1131,83 @@ async def _assert_postgres_password_change_security(postgres_dsn: str) -> None:
         escalation_after_locks=2,
         window_seconds=60,
     )
-    restore_force = await store.begin_password_change(
-        user_id="user-1",
-        current_session_id="session-1",
-        token_force_password_change=True,
-        operation_id="password-operation",
-        diagnostics_id="password-diagnostics",
-    )
-    assert restore_force is True
-    async with await AsyncConnection.connect(postgres_dsn, row_factory=dict_row) as conn:
-        async with conn.cursor() as cur:
-            await cur.execute(
-                "select force_password_change from business_user_security where user_id = 'user-1'"
-            )
-            begun_security = await cur.fetchone()
-            await cur.execute(
-                "select revoked_at from cloud_sessions where session_id = 'session-other'"
-            )
-            begun_other_session = await cur.fetchone()
-            await cur.execute(
-                "select event_type from business_auth_audit "
-                "where user_id = 'user-1' order by audit_id"
-            )
-            begun_audit = [row["event_type"] for row in await cur.fetchall()]
-    assert begun_security == {"force_password_change": True}
-    assert begun_other_session is not None and begun_other_session["revoked_at"] is not None
-    assert begun_audit == ["password_change_started"]
+    try:
+        restore_force = await store.begin_password_change(
+            user_id="user-1",
+            current_session_id="session-1",
+            token_force_password_change=True,
+            operation_id="password-operation",
+            diagnostics_id="password-diagnostics",
+        )
+        assert restore_force is True
+        async with await AsyncConnection.connect(postgres_dsn, row_factory=dict_row) as conn:
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    "select force_password_change from business_user_security where user_id = 'user-1'"
+                )
+                begun_security = await cur.fetchone()
+                await cur.execute(
+                    "select revoked_at from cloud_sessions where session_id = 'session-other'"
+                )
+                begun_other_session = await cur.fetchone()
+                await cur.execute(
+                    "select event_type from business_auth_audit "
+                    "where user_id = 'user-1' order by audit_id"
+                )
+                begun_audit = [row["event_type"] for row in await cur.fetchall()]
+        assert begun_security == {"force_password_change": True}
+        assert begun_other_session is not None and begun_other_session["revoked_at"] is not None
+        assert begun_audit == ["password_change_started"]
 
-    await store.complete_password_change(
-        user_id="user-1",
-        current_session_id="session-1",
-        operation_id="password-operation",
-        diagnostics_id="password-diagnostics",
-    )
-    async with await AsyncConnection.connect(postgres_dsn, row_factory=dict_row) as conn:
-        async with conn.cursor() as cur:
-            await cur.execute(
-                "select force_password_change from business_user_security where user_id = 'user-1'"
-            )
-            security = await cur.fetchone()
-            await cur.execute(
-                "select event_type from business_auth_audit "
-                "where user_id = 'user-1' order by audit_id"
-            )
-            audit = [row["event_type"] for row in await cur.fetchall()]
-    assert security == {"force_password_change": False}
-    assert audit == ["password_change_started", "password_changed"]
+        await store.complete_password_change(
+            user_id="user-1",
+            current_session_id="session-1",
+            operation_id="password-operation",
+            diagnostics_id="password-diagnostics",
+        )
+        async with await AsyncConnection.connect(postgres_dsn, row_factory=dict_row) as conn:
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    "select force_password_change from business_user_security where user_id = 'user-1'"
+                )
+                security = await cur.fetchone()
+                await cur.execute(
+                    "select event_type from business_auth_audit "
+                    "where user_id = 'user-1' order by audit_id"
+                )
+                audit = [row["event_type"] for row in await cur.fetchall()]
+        assert security == {"force_password_change": False}
+        assert audit == ["password_change_started", "password_changed"]
 
-    restore_force = await store.begin_password_change(
-        user_id="user-2",
-        current_session_id="session-2",
-        token_force_password_change=False,
-        operation_id="password-operation-rejected",
-        diagnostics_id="password-diagnostics-rejected",
-    )
-    assert restore_force is False
-    await store.abort_password_change(
-        user_id="user-2",
-        restore_force_password_change=restore_force,
-        operation_id="password-operation-rejected",
-        diagnostics_id="password-diagnostics-rejected",
-    )
-    async with await AsyncConnection.connect(postgres_dsn, row_factory=dict_row) as conn:
-        async with conn.cursor() as cur:
-            await cur.execute(
-                "select force_password_change from business_user_security where user_id = 'user-2'"
-            )
-            aborted_security = await cur.fetchone()
-            await cur.execute(
-                "select event_type from business_auth_audit "
-                "where user_id = 'user-2' order by audit_id"
-            )
-            aborted_audit = [row["event_type"] for row in await cur.fetchall()]
-    assert aborted_security == {"force_password_change": False}
-    assert aborted_audit == ["password_change_started", "password_change_rejected"]
+        restore_force = await store.begin_password_change(
+            user_id="user-2",
+            current_session_id="session-2",
+            token_force_password_change=False,
+            operation_id="password-operation-rejected",
+            diagnostics_id="password-diagnostics-rejected",
+        )
+        assert restore_force is False
+        await store.abort_password_change(
+            user_id="user-2",
+            restore_force_password_change=restore_force,
+            operation_id="password-operation-rejected",
+            diagnostics_id="password-diagnostics-rejected",
+        )
+        async with await AsyncConnection.connect(postgres_dsn, row_factory=dict_row) as conn:
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    "select force_password_change from business_user_security where user_id = 'user-2'"
+                )
+                aborted_security = await cur.fetchone()
+                await cur.execute(
+                    "select event_type from business_auth_audit "
+                    "where user_id = 'user-2' order by audit_id"
+                )
+                aborted_audit = [row["event_type"] for row in await cur.fetchall()]
+        assert aborted_security == {"force_password_change": False}
+        assert aborted_audit == ["password_change_started", "password_change_rejected"]
+    finally:
+        await store._pool.close()
 
 
 def test_postgres_master_mutations_are_typed_idempotent_and_fail_closed(postgres_dsn: str) -> None:
@@ -1208,298 +1220,304 @@ def test_postgres_budget_override_and_custom_payloads_are_typed(postgres_dsn: st
 
 async def _assert_postgres_budget_custom(postgres_dsn: str) -> None:
     repository = PostgresBusinessRepository(postgres_dsn)
-    admin = UserContext(user_id="admin-1", role="admin")
-    for index, (entity_type, entity_id, payload) in enumerate(
-        (
+    try:
+        admin = UserContext(user_id="admin-1", role="admin")
+        for index, (entity_type, entity_id, payload) in enumerate(
             (
-                "project_cost_override",
-                "project-1:override_pending_cost_note",
-                {
-                    "project_id": "project-1",
-                    "field_key": "override_pending_cost_note",
-                    "new_value": "review note",
-                },
-            ),
-            (
-                "custom_column",
-                "project_info:custom_note",
-                {"view_key": "project_info", "column_key": "custom_note", "label": "Note"},
-            ),
-            (
-                "custom_cell_value",
-                "project_info:project-1:custom_note",
-                {
-                    "view_key": "project_info",
-                    "row_key": "project-1",
-                    "column_key": "custom_note",
-                    "project_id": "project-1",
-                    "new_value": "hello",
-                },
-            ),
-            (
-                "project_budget_version",
-                "project-1",
-                {"project_id": "project-1", "version": {"version_id": "v1", "is_current": True}},
-            ),
-        )
-    ):
-        body = MutationDryRunRequest(
+                (
+                    "project_cost_override",
+                    "project-1:override_pending_cost_note",
+                    {
+                        "project_id": "project-1",
+                        "field_key": "override_pending_cost_note",
+                        "new_value": "review note",
+                    },
+                ),
+                (
+                    "custom_column",
+                    "project_info:custom_note",
+                    {"view_key": "project_info", "column_key": "custom_note", "label": "Note"},
+                ),
+                (
+                    "custom_cell_value",
+                    "project_info:project-1:custom_note",
+                    {
+                        "view_key": "project_info",
+                        "row_key": "project-1",
+                        "column_key": "custom_note",
+                        "project_id": "project-1",
+                        "new_value": "hello",
+                    },
+                ),
+                (
+                    "project_budget_version",
+                    "project-1",
+                    {"project_id": "project-1", "version": {"version_id": "v1", "is_current": True}},
+                ),
+            )
+        ):
+            body = MutationDryRunRequest(
+                operation="upsert",
+                entity_type=entity_type,
+                entity_id=entity_id,
+                base_revision=0,
+                payload=payload,
+                client_mutation_id=f"g3b-{index}",
+                idempotency_key=f"g3b-{index}",
+            )
+            assert (
+                await repository.commit_mutation(
+                    body,
+                    user=admin,
+                    impact=ImpactGraph().resolve("upsert", entity_type),
+                    operation_id=f"op-{index}",
+                    diagnostics_id=f"diag-{index}",
+                )
+            ).authoritative
+
+        version_two = MutationDryRunRequest(
             operation="upsert",
-            entity_type=entity_type,
-            entity_id=entity_id,
-            base_revision=0,
-            payload=payload,
-            client_mutation_id=f"g3b-{index}",
-            idempotency_key=f"g3b-{index}",
-        )
-        assert (
-            await repository.commit_mutation(
-                body,
-                user=admin,
-                impact=ImpactGraph().resolve("upsert", entity_type),
-                operation_id=f"op-{index}",
-                diagnostics_id=f"diag-{index}",
-            )
-        ).authoritative
-
-    version_two = MutationDryRunRequest(
-        operation="upsert",
-        entity_type="project_budget_version",
-        entity_id="project-1",
-        base_revision=1,
-        payload={
-            "project_id": "project-1",
-            "version": {
-                "version_id": "v2",
-                "imported_at": "2026-07-11T09:00:00Z",
-                "imported_by": "admin-1",
-                "budget_amount": 0,
-                "source_file_name": "budget.xlsx",
-                "source_sheet_name": "Sheet1",
-                "header_row_number": 0,
-                "summary_row_index": -1,
-                "summary_row_manual": False,
-                "original_columns": ["Cost Code", "Amount"],
-                "snapshot": [{"cost_code": "01", "amount": 0}],
-                "column_label_map": {"amount": "Amount"},
-                "recognized": {"01": True},
-                "tab_alias": "Primary",
+            entity_type="project_budget_version",
+            entity_id="project-1",
+            base_revision=1,
+            payload={
+                "project_id": "project-1",
+                "version": {
+                    "version_id": "v2",
+                    "imported_at": "2026-07-11T09:00:00Z",
+                    "imported_by": "admin-1",
+                    "budget_amount": 0,
+                    "source_file_name": "budget.xlsx",
+                    "source_sheet_name": "Sheet1",
+                    "header_row_number": 0,
+                    "summary_row_index": -1,
+                    "summary_row_manual": False,
+                    "original_columns": ["Cost Code", "Amount"],
+                    "snapshot": [{"cost_code": "01", "amount": 0}],
+                    "column_label_map": {"amount": "Amount"},
+                    "recognized": {"01": True},
+                    "tab_alias": "Primary",
+                },
             },
-        },
-        client_mutation_id="g3b-budget-v2",
-        idempotency_key="g3b-budget-v2",
-    )
-    version_two_response = await repository.commit_mutation(
-        version_two,
-        user=admin,
-        impact=ImpactGraph().resolve("upsert", "project_budget_version"),
-        operation_id="op-budget-v2",
-        diagnostics_id="diag-budget-v2",
-    )
-    assert version_two_response.authoritative["version_id"] == "v2"
-    assert version_two_response.authoritative["is_current"] == 1
-    assert version_two_response.authoritative["budget_amount"] == 0
-    assert version_two_response.authoritative["summary_row_manual"] == 0
-    assert version_two_response.authoritative["budget_tab"]["tab_alias"] == "Primary"
+            client_mutation_id="g3b-budget-v2",
+            idempotency_key="g3b-budget-v2",
+        )
+        version_two_response = await repository.commit_mutation(
+            version_two,
+            user=admin,
+            impact=ImpactGraph().resolve("upsert", "project_budget_version"),
+            operation_id="op-budget-v2",
+            diagnostics_id="diag-budget-v2",
+        )
+        assert version_two_response.authoritative["version_id"] == "v2"
+        assert version_two_response.authoritative["is_current"] == 1
+        assert version_two_response.authoritative["budget_amount"] == 0
+        assert version_two_response.authoritative["summary_row_manual"] == 0
+        assert version_two_response.authoritative["budget_tab"]["tab_alias"] == "Primary"
 
-    from psycopg import AsyncConnection
-    from psycopg.rows import dict_row
+        from psycopg import AsyncConnection
+        from psycopg.rows import dict_row
 
-    async with await AsyncConnection.connect(postgres_dsn, row_factory=dict_row) as conn:
-        async with conn.cursor() as cur:
-            await cur.execute(
-                """select version_id, is_current from cloud_project_budget_versions
+        async with await AsyncConnection.connect(postgres_dsn, row_factory=dict_row) as conn:
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    """select version_id, is_current from cloud_project_budget_versions
                 where org_id='local' and project_id='project-1' order by version_id"""
-            )
-            assert await cur.fetchall() == [
-                {"version_id": "v1", "is_current": 0},
-                {"version_id": "v2", "is_current": 1},
-            ]
+                )
+                assert await cur.fetchall() == [
+                    {"version_id": "v1", "is_current": 0},
+                    {"version_id": "v2", "is_current": 1},
+                ]
 
-    set_current = MutationDryRunRequest(
-        operation="set_current",
-        entity_type="project_budget_version",
-        entity_id="project-1",
-        base_revision=2,
-        payload={"project_id": "project-1", "version_id": "v1"},
-        client_mutation_id="g3b-budget-current-v1",
-        idempotency_key="g3b-budget-current-v1",
-    )
-    current_response = await repository.commit_mutation(
-        set_current,
-        user=admin,
-        impact=ImpactGraph().resolve("set_current", "project_budget_version"),
-        operation_id="op-budget-current-v1",
-        diagnostics_id="diag-budget-current-v1",
-    )
-    assert current_response.authoritative["version_id"] == "v1"
-    assert current_response.authoritative["is_current"] == 1
+        set_current = MutationDryRunRequest(
+            operation="set_current",
+            entity_type="project_budget_version",
+            entity_id="project-1",
+            base_revision=2,
+            payload={"project_id": "project-1", "version_id": "v1"},
+            client_mutation_id="g3b-budget-current-v1",
+            idempotency_key="g3b-budget-current-v1",
+        )
+        current_response = await repository.commit_mutation(
+            set_current,
+            user=admin,
+            impact=ImpactGraph().resolve("set_current", "project_budget_version"),
+            operation_id="op-budget-current-v1",
+            diagnostics_id="diag-budget-current-v1",
+        )
+        assert current_response.authoritative["version_id"] == "v1"
+        assert current_response.authoritative["is_current"] == 1
 
-    soft_delete = MutationDryRunRequest(
-        operation="soft_delete",
-        entity_type="project_budget_version",
-        entity_id="project-1",
-        base_revision=3,
-        payload={"project_id": "project-1"},
-        client_mutation_id="g3b-budget-delete",
-        idempotency_key="g3b-budget-delete",
-    )
-    deleted_response = await repository.commit_mutation(
-        soft_delete,
-        user=admin,
-        impact=ImpactGraph().resolve("soft_delete", "project_budget_version"),
-        operation_id="op-budget-delete",
-        diagnostics_id="diag-budget-delete",
-    )
-    assert deleted_response.authoritative["budget_tab"]["is_deleted"] == 1
-    assert deleted_response.authoritative["budget_tab"]["deleted_at"] is not None
+        soft_delete = MutationDryRunRequest(
+            operation="soft_delete",
+            entity_type="project_budget_version",
+            entity_id="project-1",
+            base_revision=3,
+            payload={"project_id": "project-1"},
+            client_mutation_id="g3b-budget-delete",
+            idempotency_key="g3b-budget-delete",
+        )
+        deleted_response = await repository.commit_mutation(
+            soft_delete,
+            user=admin,
+            impact=ImpactGraph().resolve("soft_delete", "project_budget_version"),
+            operation_id="op-budget-delete",
+            diagnostics_id="diag-budget-delete",
+        )
+        assert deleted_response.authoritative["budget_tab"]["is_deleted"] == 1
+        assert deleted_response.authoritative["budget_tab"]["deleted_at"] is not None
 
-    restore = MutationDryRunRequest(
-        operation="restore",
-        entity_type="project_budget_version",
-        entity_id="project-1",
-        base_revision=4,
-        payload={"project_id": "project-1"},
-        client_mutation_id="g3b-budget-restore",
-        idempotency_key="g3b-budget-restore",
-    )
-    restored_response = await repository.commit_mutation(
-        restore,
-        user=admin,
-        impact=ImpactGraph().resolve("restore", "project_budget_version"),
-        operation_id="op-budget-restore",
-        diagnostics_id="diag-budget-restore",
-    )
-    assert restored_response.authoritative["budget_tab"]["is_deleted"] == 0
-    assert restored_response.authoritative["budget_tab"]["deleted_at"] is None
-    assert (
-        await repository.commit_mutation(
+        restore = MutationDryRunRequest(
+            operation="restore",
+            entity_type="project_budget_version",
+            entity_id="project-1",
+            base_revision=4,
+            payload={"project_id": "project-1"},
+            client_mutation_id="g3b-budget-restore",
+            idempotency_key="g3b-budget-restore",
+        )
+        restored_response = await repository.commit_mutation(
             restore,
             user=admin,
             impact=ImpactGraph().resolve("restore", "project_budget_version"),
-            operation_id="op-budget-restore-replay",
-            diagnostics_id="diag-budget-restore-replay",
+            operation_id="op-budget-restore",
+            diagnostics_id="diag-budget-restore",
         )
-    ) == restored_response
+        assert restored_response.authoritative["budget_tab"]["is_deleted"] == 0
+        assert restored_response.authoritative["budget_tab"]["deleted_at"] is None
+        assert (
+            await repository.commit_mutation(
+                restore,
+                user=admin,
+                impact=ImpactGraph().resolve("restore", "project_budget_version"),
+                operation_id="op-budget-restore-replay",
+                diagnostics_id="diag-budget-restore-replay",
+            )
+        ) == restored_response
+    finally:
+        await repository._pool.close()
 
 
 async def _assert_postgres_master_mutations(postgres_dsn: str) -> None:
     repository = PostgresBusinessRepository(postgres_dsn)
-    admin = UserContext(user_id="admin-1", role="admin")
-    project = MutationDryRunRequest(
-        operation="upsert",
-        entity_type="project_master",
-        entity_id="project-1",
-        base_revision=0,
-        payload={"field_key": "project_info_project_name", "new_value": "Alpha"},
-        client_mutation_id="project-master-1",
-        idempotency_key="project-master-1",
-    )
-    first = await repository.commit_mutation(
-        project,
-        user=admin,
-        impact=ImpactGraph().resolve("upsert", "project_master"),
-        operation_id="op-p",
-        diagnostics_id="diag-p",
-    )
-    assert first.authoritative["project_name"] == "Alpha"
-    assert (
-        await repository.commit_mutation(
+    try:
+        admin = UserContext(user_id="admin-1", role="admin")
+        project = MutationDryRunRequest(
+            operation="upsert",
+            entity_type="project_master",
+            entity_id="project-1",
+            base_revision=0,
+            payload={"field_key": "project_info_project_name", "new_value": "Alpha"},
+            client_mutation_id="project-master-1",
+            idempotency_key="project-master-1",
+        )
+        first = await repository.commit_mutation(
             project,
             user=admin,
             impact=ImpactGraph().resolve("upsert", "project_master"),
-            operation_id="op-replay",
-            diagnostics_id="diag-replay",
+            operation_id="op-p",
+            diagnostics_id="diag-p",
         )
-    ).authoritative == first.authoritative
-    vendor = MutationDryRunRequest(
-        operation="upsert",
-        entity_type="vendor_master",
-        entity_id="vendor-1",
-        base_revision=0,
-        payload={"field_key": "supplier_name", "new_value": "Acme Prime"},
-        client_mutation_id="vendor-master-1",
-        idempotency_key="vendor-master-1",
-    )
-    vendor_response = await repository.commit_mutation(
-        vendor,
-        user=admin,
-        impact=ImpactGraph().resolve("upsert", "vendor_master"),
-        operation_id="op-v",
-        diagnostics_id="diag-v",
-    )
-    assert vendor_response.authoritative["vendor_name"] == "Acme Prime"
-    assert all(job.request_scope == {"candidate_change": True, "mutation_entity_type": "vendor_master",
-                                     "dependency_global": True, "financial_change": True,
-                                     "requires_supplier_rollup": True} for job in vendor_response.queued_jobs)
-    stale = vendor.model_copy(
-        update={
-            "idempotency_key": "vendor-master-stale",
-            "client_mutation_id": "vendor-master-stale",
-        }
-    )
-    with pytest.raises(RevisionConflict):
-        await repository.commit_mutation(
-            stale,
+        assert first.authoritative["project_name"] == "Alpha"
+        assert (
+            await repository.commit_mutation(
+                project,
+                user=admin,
+                impact=ImpactGraph().resolve("upsert", "project_master"),
+                operation_id="op-replay",
+                diagnostics_id="diag-replay",
+            )
+        ).authoritative == first.authoritative
+        vendor = MutationDryRunRequest(
+            operation="upsert",
+            entity_type="vendor_master",
+            entity_id="vendor-1",
+            base_revision=0,
+            payload={"field_key": "supplier_name", "new_value": "Acme Prime"},
+            client_mutation_id="vendor-master-1",
+            idempotency_key="vendor-master-1",
+        )
+        vendor_response = await repository.commit_mutation(
+            vendor,
             user=admin,
             impact=ImpactGraph().resolve("upsert", "vendor_master"),
-            operation_id="op-stale",
-            diagnostics_id="diag-stale",
+            operation_id="op-v",
+            diagnostics_id="diag-v",
         )
-    off_process = vendor.model_copy(
-        update={
-            "entity_type": "off_process_cost",
-            "entity_id": "off-process-1",
-            "base_revision": 0,
-            "payload": {
-                "row_id": "off-process-1",
-                "project_id": "project-1",
-                "project_name": "Alpha",
-                "cost_code": "01",
-                "amount": "125.50",
-                "cost_item": "Permit",
-                "include_in_dynamic": "Yes",
-            },
-            "idempotency_key": "off-process-1",
-            "client_mutation_id": "off-process-1",
-        }
-    )
-    off_process_response = await repository.commit_mutation(
-        off_process,
-        user=admin,
-        impact=ImpactGraph().resolve("upsert", "off_process_cost"),
-        operation_id="op-off-process",
-        diagnostics_id="diag-off-process",
-    )
-    assert off_process_response.revision == 1
-    assert off_process_response.authoritative["id"] == "off-process-1"
-    assert off_process_response.authoritative["amount"] == "125.50"
-    assert off_process_response.event_sequence is not None
-    assert off_process_response.content_hash
-    assert (
-        await repository.commit_mutation(
+        assert vendor_response.authoritative["vendor_name"] == "Acme Prime"
+        assert all(job.request_scope == {"candidate_change": True, "mutation_entity_type": "vendor_master",
+                                         "dependency_global": True, "financial_change": True,
+                                         "requires_supplier_rollup": True} for job in vendor_response.queued_jobs)
+        stale = vendor.model_copy(
+            update={
+                "idempotency_key": "vendor-master-stale",
+                "client_mutation_id": "vendor-master-stale",
+            }
+        )
+        with pytest.raises(RevisionConflict):
+            await repository.commit_mutation(
+                stale,
+                user=admin,
+                impact=ImpactGraph().resolve("upsert", "vendor_master"),
+                operation_id="op-stale",
+                diagnostics_id="diag-stale",
+            )
+        off_process = vendor.model_copy(
+            update={
+                "entity_type": "off_process_cost",
+                "entity_id": "off-process-1",
+                "base_revision": 0,
+                "payload": {
+                    "row_id": "off-process-1",
+                    "project_id": "project-1",
+                    "project_name": "Alpha",
+                    "cost_code": "01",
+                    "amount": "125.50",
+                    "cost_item": "Permit",
+                    "include_in_dynamic": "Yes",
+                },
+                "idempotency_key": "off-process-1",
+                "client_mutation_id": "off-process-1",
+            }
+        )
+        off_process_response = await repository.commit_mutation(
             off_process,
             user=admin,
             impact=ImpactGraph().resolve("upsert", "off_process_cost"),
-            operation_id="op-off-process-replay",
-            diagnostics_id="diag-off-process-replay",
+            operation_id="op-off-process",
+            diagnostics_id="diag-off-process",
         )
-        == off_process_response
-    )
-
-    from psycopg import AsyncConnection
-    from psycopg.rows import dict_row
-
-    async with await AsyncConnection.connect(postgres_dsn, row_factory=dict_row) as conn:
-        async with conn.cursor() as cur:
-            await cur.execute(
-                """select entity_type,revision,authoritative_result
-                from business_mutations where audit_id=%s""",
-                (off_process_response.audit_id,),
+        assert off_process_response.revision == 1
+        assert off_process_response.authoritative["id"] == "off-process-1"
+        assert off_process_response.authoritative["amount"] == "125.50"
+        assert off_process_response.event_sequence is not None
+        assert off_process_response.content_hash
+        assert (
+            await repository.commit_mutation(
+                off_process,
+                user=admin,
+                impact=ImpactGraph().resolve("upsert", "off_process_cost"),
+                operation_id="op-off-process-replay",
+                diagnostics_id="diag-off-process-replay",
             )
-            audit = await cur.fetchone()
-    assert audit == {
-        "entity_type": "off_process_cost",
-        "revision": 1,
-        "authoritative_result": off_process_response.authoritative,
-    }
+            == off_process_response
+        )
+
+        from psycopg import AsyncConnection
+        from psycopg.rows import dict_row
+
+        async with await AsyncConnection.connect(postgres_dsn, row_factory=dict_row) as conn:
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    """select entity_type,revision,authoritative_result
+                from business_mutations where audit_id=%s""",
+                    (off_process_response.audit_id,),
+                )
+                audit = await cur.fetchone()
+        assert audit == {
+            "entity_type": "off_process_cost",
+            "revision": 1,
+            "authoritative_result": off_process_response.authoritative,
+        }
+    finally:
+        await repository._pool.close()
