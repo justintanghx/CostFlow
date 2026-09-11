@@ -2397,7 +2397,11 @@ order:
 `powershell -File scripts/check.ps1` remains the only composite full-repo gate;
 the same marker partition is used by `.github/workflows/ci.yml`. Hosted CI runs
 all A/B tests and C's desktop/API tests on Windows with real DPAPI, a real
-headless browser and disposable loopback PostgreSQL. The C database-recovery
+headless browser and disposable loopback PostgreSQL. Hosted shell-contract tests
+use the runner's actual Git Bash via `COSTFLOW_TEST_BASH`; the local default
+remains WSL. CI verifies Bash and its Python command before running tests, and
+installs the real COS SDK required by the retained release-transport contracts.
+The C database-recovery
 module runs on Linux with its fixed Docker image. Both C partitions require
 zero skipped nodes; their collected and executed identities must cover the
 entire C lane exactly once on the same candidate commit/tree. PR checks use the

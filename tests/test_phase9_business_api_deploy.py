@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import os
 import shlex
 import subprocess
 import sys
@@ -23,6 +24,18 @@ from phase9_business_api_deploy import (  # noqa: E402
     _mask_sensitive_diff,
     _upsert_env_lines,
 )
+
+
+def _real_bash_command(*arguments: str) -> list[str]:
+    # Hosted Windows has Git Bash but no initialized WSL distribution.
+    # Keep the operated WSL path locally unless an actual shell is specified.
+    configured = os.environ.get("COSTFLOW_TEST_BASH", "")
+    if configured:
+        assert Path(configured).is_file(), "Configured real Bash executable is missing"
+        return [configured, *arguments]
+    prefix = ["wsl.exe", "-e", "bash"] if sys.platform == "win32" else ["bash"]
+    return [*prefix, *arguments]
+
 
 CURRENT_IMAGE = "sha256:" + "a" * 64
 ROLLBACK_IMAGE = "sha256:" + "b" * 64
@@ -1455,11 +1468,7 @@ if bash -c {shlex.quote(command)}; then
     exit 88
 fi
 """
-    shell_command = (
-        ["wsl.exe", "-e", "bash", "-c", script]
-        if sys.platform == "win32"
-        else ["bash", "-c", script]
-    )
+    shell_command = _real_bash_command("-c", script)
     try:
         completed = subprocess.run(
             shell_command,
@@ -2705,10 +2714,7 @@ sudo() {
     DOCKER_AUTH=yes "$@"
 }
 """ + command
-            shell_command = (
-                ["wsl.exe", "-e", "bash", "-s"]
-                if sys.platform == "win32" else ["bash", "-s"]
-            )
+            shell_command = _real_bash_command("-s")
             completed = subprocess.run(
                 shell_command, input=script.encode("utf-8"), check=False,
                 capture_output=True, timeout=30,
@@ -4032,7 +4038,7 @@ docker() {{
 {command}
 printf '%s\\n' cleanup-ready
 """
-    shell = ["wsl.exe", "-e", "bash", "-s"] if sys.platform == "win32" else ["bash", "-s"]
+    shell = _real_bash_command("-s")
     completed = subprocess.run(shell, input=script.encode(), capture_output=True, check=False, timeout=30)
     output = completed.stdout.decode("utf-8", errors="replace").splitlines()
     stderr = completed.stderr.decode("utf-8", errors="replace")

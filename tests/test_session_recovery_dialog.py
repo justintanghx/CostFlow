@@ -59,7 +59,10 @@ def test_sdk_refresh_rejections_reach_the_existing_session_boundary(
 ):
     import base64
 
-    from supabase_auth.errors import AuthApiError
+    try:
+        from supabase_auth.errors import AuthApiError
+    except ImportError:
+        from gotrue.errors import AuthApiError
 
     cloud = active_client
     payload = base64.urlsafe_b64encode(json.dumps({"sub": "user", "exp": int(time.time()) - 5}).encode()).decode().rstrip("=")
@@ -127,7 +130,10 @@ def test_sdk_refresh_rejections_reach_the_existing_session_boundary(
 def test_rejected_refresh_from_superseded_login_does_not_clear_new_login(active_client, sdk_entry):
     import base64
 
-    from supabase_auth.errors import AuthApiError
+    try:
+        from supabase_auth.errors import AuthApiError
+    except ImportError:
+        from gotrue.errors import AuthApiError
 
     cloud = active_client
     payload = base64.urlsafe_b64encode(json.dumps({"sub": "user", "exp": int(time.time()) - 5}).encode()).decode().rstrip("=")

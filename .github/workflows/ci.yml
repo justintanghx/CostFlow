@@ -13,6 +13,7 @@ jobs:
     env:
       QT_QPA_PLATFORM: offscreen
       PYTHONFAULTHANDLER: "1"
+      COSTFLOW_TEST_BASH: C:\Program Files\Git\bin\bash.exe
       COSTFLOW_TEST_POSTGRES_DSN: postgresql://costflow_business@127.0.0.1:55439/costflow_shadow
       COSTFLOW_TEST_POSTGRES_ADMIN_DSN: postgresql://postgres@127.0.0.1:55439/costflow_shadow
     steps:
@@ -29,6 +30,13 @@ jobs:
           pip install -r requirements-dev.txt -r business_api/requirements.txt
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -m playwright install chromium
+      - name: Verify real Bash and retained SDK dependencies
+        run: |
+          & $env:COSTFLOW_TEST_BASH --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & $env:COSTFLOW_TEST_BASH -c 'command -v bash && command -v python3 && python3 -c "import json"'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -c "import qcloud_cos; from supabase import create_client"
       - name: Start disposable loopback PostgreSQL
         shell: pwsh
         run: |
