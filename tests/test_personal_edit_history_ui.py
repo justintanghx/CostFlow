@@ -14,6 +14,35 @@ from costflow.services.edit_history_protocol import verified_history
 from costflow.views.undo_history_menu import UndoHistoryMenu
 
 
+@pytest.mark.parametrize("deleted_owner", ["window", "history", "worker"])
+def test_completed_history_callback_does_not_access_destroyed_owner(qtbot, tmp_path, deleted_owner):
+    from PyQt6 import sip
+
+    window = QWidget()
+    window.script_dir = lambda: tmp_path
+    window._v2_cloud_runtime = None
+    controller = PersonalEditHistory(window)
+    controller._run(None, lambda: {"history": {"revision": 1, "undo": [], "redo": []}})
+    worker = controller.worker
+    # Complete the real thread without delivering its queued GUI callback.
+    assert worker.wait(5000)
+    sip.delete({"window": window, "history": controller, "worker": worker}[deleted_owner])
+    # A queued Python closure can outlive its QObject parent. pytest-qt must
+    # observe no deleted-object exception when the pending signal is delivered.
+    try:
+        qtbot.wait(10)
+        if deleted_owner != "window":
+            assert window._v2_edit_history_worker is None
+        if deleted_owner == "worker":
+            assert controller.worker is None
+            controller._run(None, lambda: {"history": {"revision": 2, "undo": [], "redo": []}})
+            qtbot.waitUntil(lambda: controller.worker is None)
+            assert controller.history["revision"] == 2
+    finally:
+        if not sip.isdeleted(window):
+            sip.delete(window)
+
+
 def _history():
     return {"revision": 4, "undo": [
         {"action_id": str(index), "description": {"zh": f"项目 · 流程 {index} · 编辑", "en": f"Project · Flow {index} · Edit"}}

@@ -1675,35 +1675,35 @@ _One personal cloud history across projects and views, with a local draft stack.
 
 | Kind | Name | Line | Summary |
 | --- | --- | --- | --- |
-| class | `PersonalEditHistory` | 17 |  |
-| method | `PersonalEditHistory.__init__ `(private)`` | 23 |  |
-| method | `PersonalEditHistory._scope `(private)`` | 44 |  |
-| method | `PersonalEditHistory._available `(private)`` | 51 |  |
-| method | `PersonalEditHistory.reset` | 58 |  |
-| method | `PersonalEditHistory.request_refresh` | 69 |  |
-| method | `PersonalEditHistory.blocks_new_edits` | 72 | Check shared recovery state before dispatch, including during startup. |
-| method | `PersonalEditHistory._owns_active_forward_edit `(private)`` | 97 | Only this window may queue behind its own still-running request. |
-| method | `PersonalEditHistory.refresh` | 107 |  |
-| method | `PersonalEditHistory._run `(private)`` | 120 |  |
-| method | `PersonalEditHistory._hint `(private)`` | 217 |  |
-| method | `PersonalEditHistory._show_error `(private)`` | 222 |  |
-| method | `PersonalEditHistory._notify `(private)`` | 244 |  |
-| method | `PersonalEditHistory._local_index `(private)`` | 249 |  |
-| method | `PersonalEditHistory.setUndoLimit` | 253 |  |
-| method | `PersonalEditHistory.clear` | 256 |  |
-| method | `PersonalEditHistory.push` | 260 |  |
-| method | `PersonalEditHistory.command` | 265 |  |
-| method | `PersonalEditHistory.index` | 268 |  |
-| method | `PersonalEditHistory.count` | 271 |  |
-| method | `PersonalEditHistory.text` | 274 |  |
-| method | `PersonalEditHistory.canUndo` | 280 |  |
-| method | `PersonalEditHistory.canRedo` | 288 |  |
-| method | `PersonalEditHistory.history_items` | 294 |  |
-| method | `PersonalEditHistory.locate_action` | 307 |  |
-| method | `PersonalEditHistory._text_edit `(private)`` | 316 |  |
-| method | `PersonalEditHistory.undo` | 323 |  |
-| method | `PersonalEditHistory.redo` | 327 |  |
-| method | `PersonalEditHistory.setIndex` | 331 |  |
+| class | `PersonalEditHistory` | 18 |  |
+| method | `PersonalEditHistory.__init__ `(private)`` | 24 |  |
+| method | `PersonalEditHistory._scope `(private)`` | 45 |  |
+| method | `PersonalEditHistory._available `(private)`` | 52 |  |
+| method | `PersonalEditHistory.reset` | 59 |  |
+| method | `PersonalEditHistory.request_refresh` | 70 |  |
+| method | `PersonalEditHistory.blocks_new_edits` | 73 | Check shared recovery state before dispatch, including during startup. |
+| method | `PersonalEditHistory._owns_active_forward_edit `(private)`` | 98 | Only this window may queue behind its own still-running request. |
+| method | `PersonalEditHistory.refresh` | 108 |  |
+| method | `PersonalEditHistory._run `(private)`` | 121 |  |
+| method | `PersonalEditHistory._hint `(private)`` | 231 |  |
+| method | `PersonalEditHistory._show_error `(private)`` | 236 |  |
+| method | `PersonalEditHistory._notify `(private)`` | 258 |  |
+| method | `PersonalEditHistory._local_index `(private)`` | 263 |  |
+| method | `PersonalEditHistory.setUndoLimit` | 267 |  |
+| method | `PersonalEditHistory.clear` | 270 |  |
+| method | `PersonalEditHistory.push` | 274 |  |
+| method | `PersonalEditHistory.command` | 279 |  |
+| method | `PersonalEditHistory.index` | 282 |  |
+| method | `PersonalEditHistory.count` | 285 |  |
+| method | `PersonalEditHistory.text` | 288 |  |
+| method | `PersonalEditHistory.canUndo` | 294 |  |
+| method | `PersonalEditHistory.canRedo` | 302 |  |
+| method | `PersonalEditHistory.history_items` | 308 |  |
+| method | `PersonalEditHistory.locate_action` | 321 |  |
+| method | `PersonalEditHistory._text_edit `(private)`` | 330 |  |
+| method | `PersonalEditHistory.undo` | 337 |  |
+| method | `PersonalEditHistory.redo` | 341 |  |
+| method | `PersonalEditHistory.setIndex` | 345 |  |
 
 ### `costflow/app/controllers/edit_history_location.py`
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import uuid
 
+from PyQt6 import sip
 from PyQt6.QtCore import QObject, QTimer, pyqtSignal
 from PyQt6.QtGui import QUndoStack
 from PyQt6.QtWidgets import QApplication, QLineEdit, QMessageBox, QPlainTextEdit, QTextEdit
@@ -124,10 +125,23 @@ class PersonalEditHistory(QObject):
         self._notify()
 
         def finished():
+            # A queued Python closure can survive QObject parent destruction,
+            # even when the thread has already exited during window shutdown.
+            window_alive = not sip.isdeleted(self.window)
+            if window_alive and self.window.__dict__.get("_v2_edit_history_worker") is worker:
+                self.window._v2_edit_history_worker = None
+            if sip.isdeleted(self) or not window_alive:
+                if not sip.isdeleted(worker):
+                    worker.deleteLater()
+                return
             if self.worker is worker:
                 self.worker = None
-            if self.window.__dict__.get("_v2_edit_history_worker") is worker:
-                self.window._v2_edit_history_worker = None
+            if sip.isdeleted(worker):
+                self._notify()
+                if self.refresh_again:
+                    self.refresh_again = False
+                    self.request_refresh()
+                return
             valid = scope == self._scope() and not worker.isInterruptionRequested()
             if valid and worker.error is None and worker.result is not None:
                 self.identity = scope if worker.result.get("history") is not None else None
