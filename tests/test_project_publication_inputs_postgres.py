@@ -492,6 +492,9 @@ def test_independent_financial_version_schema_preserves_history_and_ownership(po
                 "update business_project_financial_versions set values='{}'::jsonb",
                 "delete from business_project_financial_versions",
                 "update business_project_financial_publications set financial_revision=2",
+                "update business_project_financial_presentations set values='{}'::jsonb",
+                "delete from business_project_financial_presentations",
+                "insert into business_project_financial_presentations values('foreign',repeat('a',64),'{}'::jsonb)",
                 "insert into business_project_financial_heads values('foreign','A',1)",
             ):
                 with pytest.raises(InsufficientPrivilege):
@@ -500,6 +503,11 @@ def test_independent_financial_version_schema_preserves_history_and_ownership(po
             with pytest.raises(ForeignKeyViolation):
                 async with conn.transaction():
                     await conn.execute("update business_project_financial_heads set financial_revision=2 where project_id='B'")
+            with pytest.raises(ForeignKeyViolation):
+                async with conn.transaction():
+                    await conn.execute("insert into business_project_financial_publications "
+                        "(org_id,output_revision,project_id,financial_revision,presentation_hash) "
+                        "values('local',3,'A',2,repeat('a',64))")
             assert (await (await conn.execute("select financial_revision from business_project_financial_heads "
                                              "where project_id='B'")).fetchone())["financial_revision"] == 1
 

@@ -32,9 +32,34 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 | P8 | In progress | Session, navigation, source timestamps, supplier directories, metrics |
 | P9 | Pending | Focused checks, production-equivalent rehearsal, final gate, immutable release |
 
-No production changes, final Gate, migrations or performance claims have been
+No production changes, final Gate, production migrations or performance claims have been
 made. Each status requires evidence; a passing pure helper test does not satisfy
 PostgreSQL, real UI, independent clients or the full-scale timing requirements.
+
+## Note-only financial version separation checkpoint, 2026-09-13
+
+- Migration 069 adds immutable, organization-isolated presentation objects and
+  small publication references. Financial version bodies omit only the known
+  project/subject note fields; the read adapter combines the exact historical
+  note object with the referenced financial version. Null references preserve
+  old publication reads. Unchanged presentation objects share their hash and
+  are not physically rewritten.
+- The publisher compares financial facts independently of note text and note
+  override revisions. Notes preserve financial versions/heads; a declared
+  note-only operation that changes financial facts fails rather than silently
+  publishing an inconsistent financial identity. Financial changes continue to
+  create their own project versions.
+- The real note API/worker/client/undo paths passed for flow, subject and project
+  notes. A real 100-edit project-note run preserved financial version rows and
+  retained all 100 historical texts. The final shared-object variant passed
+  18 focused PostgreSQL checks in 90.16 seconds, including unchanged object/head
+  xmin, financial-change behavior, batch rollback and legacy conversion. One
+  additional expanded schema check verified immutable presentation permissions,
+  organization isolation and missing-reference rejection. JUnit is recorded in
+  `.codex/financial-notes-qualification.xml`; Ruff passed.
+- Preparation and migration discovery checks passed (55 tests). Final Gate,
+  production deployment and P3 synchronous ACK/financial transaction work remain
+  open; this does not claim immediate authoritative editing is implemented.
 
 ## Financial publisher qualification checkpoint, 2026-09-13
 

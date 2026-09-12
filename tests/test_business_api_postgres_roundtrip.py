@@ -400,10 +400,10 @@ async def _assert_postgres_ramp_idempotent_receipt(postgres_dsn: str) -> None:
 
 @pytest.fixture
 def postgres_dsn(request):
-    migration_ceiling = getattr(request, "param", "068")
+    migration_ceiling = getattr(request, "param", "069")
     if migration_ceiling == "production_occ":
-        migration_ceiling = "068"
-    assert migration_ceiling in {"055", "056", "057", "058", "059", "060", "061", "062", "063", "064", "065", "066", "067", "068"}
+        migration_ceiling = "069"
+    assert migration_ceiling in {"055", "056", "057", "058", "059", "060", "061", "062", "063", "064", "065", "066", "067", "068", "069"}
     base_dsn = os.environ.get(_RUNTIME_DSN_ENV)
     if not base_dsn:
         pytest.skip(f"{_RUNTIME_DSN_ENV} is required for real PostgreSQL acceptance")
@@ -682,6 +682,8 @@ def postgres_dsn(request):
                 admin.execute(f'revoke update, delete on "{schema}".{table} from costflow_business')
         if migration_ceiling >= "068":
             admin.execute(f'revoke update, delete on "{schema}".business_project_financial_seals from costflow_business')
+        if migration_ceiling >= "069":
+            admin.execute(f'revoke update, delete on "{schema}".business_project_financial_presentations from costflow_business')
         admin.execute(
             f'grant usage, select on all sequences in schema "{schema}" to costflow_business'
         )

@@ -17,9 +17,12 @@ async def publish_versions(cur, *, job_id, prepared, seals, current_revision, ou
     prior = {}
     new_versions, new_seals = [], {}
     if prior_output and prior_output["storage_schema"] == "project_versions.v1":
-        await cur.execute("select publication.project_id,publication.financial_revision,publication.input_hash,version.values "
+        await cur.execute("select publication.project_id,publication.financial_revision,publication.input_hash,"
+            "business_project_financial_display(version.values,presentation.values) as values "
             "from business_project_financial_publications publication join business_project_financial_versions version "
-            "using(org_id,project_id,financial_revision) where publication.org_id=%s and output_revision=%s",
+            "using(org_id,project_id,financial_revision) left join business_project_financial_presentations presentation "
+            "on presentation.org_id=publication.org_id and presentation.content_hash=publication.presentation_hash "
+            "where publication.org_id=%s and output_revision=%s",
             (org_id, current_revision))
         prior = {row["project_id"]: dict(row) for row in await cur.fetchall()}
     elif current_revision:
@@ -48,8 +51,10 @@ async def publish_versions(cur, *, job_id, prepared, seals, current_revision, ou
     for project_id, computed in prepared.values_by_project.items():
         previous = prior.get(project_id)
         same = previous is not None and _business_values(previous["values"]) == _business_values(computed)
+        if not prepared.financial_changed and not same:
+            raise RuntimeError("note-only publication changed financial facts")
         revision = previous["financial_revision"] if same else output_revision
-        values = previous["values"] if same else {**computed, "financial_output_revision": revision}
+        values = {**computed, "financial_output_revision": revision}
         seal = (seals or {}).get(project_id)
         proof, input_hash = (seal["proof"], seal["hash"]) if seal else (None, None)
         _collect_seal(new_seals, proof, input_hash)
@@ -62,21 +67,28 @@ async def publish_versions(cur, *, job_id, prepared, seals, current_revision, ou
         "on conflict(org_id,input_hash) do nothing", [(org_id, digest, Jsonb(proof, dumps=lambda value, raw=raw: raw)) for digest, (proof, raw) in new_seals.items()], 3)
     await _insert_batches(cur, "insert into business_project_financial_versions "
         "(org_id,project_id,financial_revision,values,input_proof,input_hash,content_hash) values{values}",
-        [(org_id, entry["project_id"], entry["financial_revision"], Jsonb(entry["values"]),
+        [(org_id, entry["project_id"], entry["financial_revision"], Jsonb(_financial_body(entry["values"])),
           Jsonb(entry["input_proof"], dumps=lambda value, raw=new_seals[entry["input_hash"]][1]: raw)
           if entry.get("input_proof") is not None else None,
-          entry.get("input_hash"), canonical_content_hash(entry["values"])) for entry in new_versions], 7)
+          entry.get("input_hash"), canonical_content_hash(_financial_body(entry["values"]))) for entry in new_versions], 7)
     # Immutable mappings contain no financial body. Heads only change for
     # changed financial versions; proof-only publication uses its seal reference.
-    mappings, heads = [], []
+    mappings, heads, presentations = [], [], {}
     for project_id in sorted(merged):
         entry = merged[project_id]
-        mappings.append((org_id, output_revision, project_id, entry["financial_revision"], entry.get("input_hash")))
+        presentation = _presentation(entry["values"])
+        presentation_hash = canonical_content_hash(presentation)
+        presentations[presentation_hash] = presentation
+        mappings.append((org_id, output_revision, project_id, entry["financial_revision"], entry.get("input_hash"),
+                         presentation_hash))
         if (not prior_output or prior_output["storage_schema"] != "project_versions.v1"
                 or project_id not in prior or prior[project_id]["financial_revision"] != entry["financial_revision"]):
             heads.append((org_id, project_id, entry["financial_revision"]))
+    await _insert_batches(cur, "insert into business_project_financial_presentations(org_id,content_hash,values) values{values} "
+        "on conflict(org_id,content_hash) do nothing",
+        [(org_id, digest, Jsonb(value)) for digest, value in presentations.items()], 3)
     await _insert_batches(cur, "insert into business_project_financial_publications "
-        "(org_id,output_revision,project_id,financial_revision,input_hash) values{values}", mappings, 5)
+        "(org_id,output_revision,project_id,financial_revision,input_hash,presentation_hash) values{values}", mappings, 6)
     await _insert_batches(cur, "insert into business_project_financial_heads(org_id,project_id,financial_revision) values{values} "
         "on conflict(org_id,project_id) do update set financial_revision=excluded.financial_revision "
         "where business_project_financial_heads.financial_revision<>excluded.financial_revision", heads, 3)
@@ -96,7 +108,28 @@ async def publish_versions(cur, *, job_id, prepared, seals, current_revision, ou
 
 
 def _business_values(values):
-    return {key: value for key, value in values.items() if key != "financial_output_revision"}
+    return {key: value for key, value in _financial_body(values).items() if key != "financial_output_revision"}
+
+
+_NOTE_FIELDS = frozenset({"pending_remark", "pending_remark_override_value", "pending_remark_override_revision"})
+
+
+def _financial_body(values):
+    body = {key: value for key, value in values.items() if key != "summary_pending_cost_note"}
+    if isinstance(body.get("financial_by_cost_code"), list):
+        body["financial_by_cost_code"] = [
+            {key: value for key, value in fact.items() if key not in _NOTE_FIELDS}
+            for fact in body["financial_by_cost_code"]]
+    return body
+
+
+def _presentation(values):
+    return {
+        "summary": {key: values[key] for key in ("summary_pending_cost_note",) if key in values},
+        "cost_codes": {str(index): {key: value for key, value in fact.items() if key in _NOTE_FIELDS}
+                       for index, fact in enumerate(values.get("financial_by_cost_code", []))
+                       if any(key in fact for key in _NOTE_FIELDS)},
+    }
 
 
 def _collect_seal(seals, proof, digest):

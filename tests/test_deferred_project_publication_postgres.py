@@ -106,8 +106,8 @@ def test_many_project_seal_reuses_validated_inputs_and_batches_atomic_writes(pos
             validations.append(1)
         if "insert into business_project_financial_publications" in str(query) and "values(" in str(query):
             params = args[0]
-            assert len(params) % 5 == 0
-            batches.append(len(params) // 5)
+            assert len(params) % 6 == 0
+            batches.append(len(params) // 6)
             if fail_second_batch[0] and len(batches) == 2:
                 raise RuntimeError("test second financial batch write failure")
         return await original_execute(cur, query, *args, **kwargs)
@@ -1230,7 +1230,7 @@ def test_legacy_financial_conversion_validates_original_history(postgres_dsn, ve
     _run_async(scenario())
 
 
-@pytest.mark.parametrize("fault", [None, "versions", "publications", "outputs"])
+@pytest.mark.parametrize("fault", [None, "versions", "presentations", "publications", "outputs"])
 def test_real_publisher_reuses_peer_versions_and_keeps_history(postgres_dsn, monkeypatch, fault):
     monkeypatch.setenv("BUSINESS_PROJECT_PUBLICATION_MODE", DEFERRED_PUBLICATION_MODE)
 
@@ -1240,6 +1240,8 @@ def test_real_publisher_reuses_peer_versions_and_keeps_history(postgres_dsn, mon
             await _initial_financial(repository)
             initial = await _rows(repository, "select * from business_project_financial_versions order by project_id")
             assert len(initial) == 2
+            initial_history = await _rows(repository, "select project_id,values from business_project_financial_snapshot_read "
+                                          "where output_revision=1 order by project_id")
             peer = await _rows(repository, "select *,xmin::text as physical_revision from business_project_financial_heads "
                               "where project_id='deferred-peer'")
             async with repository._pool.connection() as conn:
@@ -1277,7 +1279,7 @@ def test_real_publisher_reuses_peer_versions_and_keeps_history(postgres_dsn, mon
             assert await _rows(repository, "select * from business_project_rollup_rows") == []
             historical = await _rows(repository, "select project_id,values from business_project_financial_snapshot_read "
                                      "where output_revision=1 order by project_id")
-            assert historical == [{"project_id": row["project_id"], "values": row["values"]} for row in initial]
+            assert historical == initial_history
             assert (await asyncio.to_thread(_status, postgres_dsn, "project-1"))["state"] == "ready"
         finally:
             await repository._pool.close()

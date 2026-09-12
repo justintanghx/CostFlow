@@ -1,7 +1,6 @@
 """Pure notes publish current text while preserving the prior financial identity."""
 
 import asyncio
-import json
 from copy import deepcopy
 
 import pytest
@@ -23,7 +22,7 @@ def guard(monkeypatch):
 
 
 @pytest.mark.parametrize("source_scoped", [False, True])
-def test_note_publication_refreshes_text_without_recalculating_amounts(monkeypatch, source_scoped):
+def test_note_preparation_refreshes_text_without_recalculating_amounts(monkeypatch, source_scoped):
     old = {
         "financial_by_cost_code_schema_version": rollups.COST_CODE_FINANCIAL_FACT_SCHEMA_VERSION,
         "financial_output_revision": 6,
@@ -63,12 +62,8 @@ def test_note_publication_refreshes_text_without_recalculating_amounts(monkeypat
     statements = "\n".join(sql for sql, _params in cur.calls)
     assert "job_type='recalculate_supplier_rollups'" not in statements
     assert ("select project_ids,request_scope from business_compute_jobs" in statements) is source_scoped
-    result = asyncio.run(rollups.publish_prepared_project_rollup(cur, job, prepared))
-    assert result.output_revision == 10
-    inserted = [params for sql, params in cur.calls
-                if "insert into business_project_rollup_snapshot_rows" in sql and "values(%s" in sql]
-    assert len(inserted) == 1
-    assert json.loads(inserted[0][3])["financial_output_revision"] == 6
+    # Persistence and historical note/financial identity are verified through
+    # the actual API, worker and PostgreSQL in test_note_publication_postgres.
 
 
 @pytest.mark.parametrize("prior", [[], [{"project_id": "project-a", "values": {}, "output_revision": 0}]])

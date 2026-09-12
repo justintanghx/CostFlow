@@ -81,6 +81,63 @@ async def _submit(client, headers, command):
     return response.json()
 
 
+def test_hundred_note_api_edits_preserve_financial_versions_and_history(postgres_dsn, monkeypatch):
+    import business_api.project_rollup_jobs as rollups
+
+    async def scenario():
+        repository, provider, app, headers = await _start(postgres_dsn)
+        async def stored_versions():
+            async with repository._pool.connection() as conn:
+                return await (await conn.execute("select *,xmin::text as physical_revision "
+                    "from business_project_financial_versions order by project_id,financial_revision")).fetchall()
+        initial = await stored_versions()
+        async with repository._pool.connection() as conn:
+            initial_presentations = await (await conn.execute("select *,xmin::text as physical_revision "
+                "from business_project_financial_presentations order by content_hash")).fetchall()
+            initial_heads = await (await conn.execute("select *,xmin::text as physical_revision "
+                "from business_project_financial_heads order by project_id")).fetchall()
+        async def forbidden(*args, **kwargs):
+            raise AssertionError("note edits must not recalculate financial facts")
+        monkeypatch.setattr(rollups, "_load_p1_project_financial_facts", forbidden)
+        try:
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://test") as client:
+                expected_history = {}
+                for index in range(100):
+                    note = f"Historical project note {index}"
+                    command = _command("project_cost_override", "project-1:override_pending_cost_note",
+                                       "override_pending_cost_note", note)
+                    command["expected_revision"] = index
+                    await _submit(client, headers, command)
+                    await _run_jobs(repository)
+                    async with repository._pool.connection() as conn:
+                        row = await (await conn.execute("select output_revision,values from business_project_financial_current_read "
+                            "where org_id='local' and project_id='project-1'")).fetchone()
+                    assert row["values"]["summary_pending_cost_note"] == note
+                    expected_history[row["output_revision"]] = note
+                assert len(expected_history) == 100
+                assert await stored_versions() == initial
+                async with repository._pool.connection() as conn:
+                    retained = await (await conn.execute("select *,xmin::text as physical_revision "
+                        "from business_project_financial_presentations where content_hash=any(%s::text[]) order by content_hash",
+                        ([row["content_hash"] for row in initial_presentations],))).fetchall()
+                    assert retained == initial_presentations
+                    assert (await (await conn.execute("select count(*) as count from business_project_financial_presentations"))
+                            .fetchone())["count"] == len(initial_presentations) + 100
+                    assert await (await conn.execute("select *,xmin::text as physical_revision "
+                        "from business_project_financial_heads order by project_id")).fetchall() == initial_heads
+                    history = await (await conn.execute("select output_revision,values from business_project_financial_snapshot_read "
+                        "where project_id='project-1' and output_revision=any(%s::bigint[])",
+                        (list(expected_history),))).fetchall()
+                assert {row["output_revision"]: row["values"]["summary_pending_cost_note"] for row in history} == expected_history
+                final, _ = await _snapshot(client, headers)
+                assert "Historical project note 99" in str(final["payload"]["scope"])
+        finally:
+            provider.close()
+            await repository._pool.close()
+
+    _run_async(scenario())
+
+
 @pytest.mark.parametrize("kind", ["flow", "subject", "project"])
 def test_note_api_worker_client_and_undo_preserve_financial_identity(postgres_dsn, monkeypatch, kind):
     async def scenario():
@@ -103,6 +160,9 @@ def test_note_api_worker_client_and_undo_preserve_financial_identity(postgres_ds
         try:
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://test") as client:
                 before, prior = await _snapshot(client, headers)
+                async with repository._pool.connection() as conn:
+                    original_versions = await (await conn.execute("select *,xmin::text as physical_revision "
+                        "from business_project_financial_versions order by project_id,financial_revision")).fetchall()
                 financial = prior["presentation"]["metadata"]["financial_contract"]
                 response = await _submit(client, headers, commands[kind])
                 jobs = response["queued_jobs"]
@@ -128,6 +188,9 @@ def test_note_api_worker_client_and_undo_preserve_financial_identity(postgres_ds
                 restored, restored_local = await _snapshot(client, headers)
                 assert restored_local["presentation"]["metadata"]["financial_contract"] == financial
                 assert "Visible note" not in str(restored["payload"]["scope"])
+                async with repository._pool.connection() as conn:
+                    assert await (await conn.execute("select *,xmin::text as physical_revision "
+                        "from business_project_financial_versions order by project_id,financial_revision")).fetchall() == original_versions
         finally:
             provider.close()
             await repository._pool.close()
