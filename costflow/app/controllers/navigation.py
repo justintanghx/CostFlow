@@ -437,6 +437,30 @@ class NavigationMixin:
 
     def _nav_narrow_view_chosen(self, view_mode: str, sub_mode: str) -> None:
         scope = getattr(self, "_nav_pending_scope", None)
+        self.__dict__.pop("_nav_pending_project_navigation", None)
+        if self._nav_cloud_authority_active() and view_mode != "metrics":
+            status, projects = self._nav_cloud_scope_resolution(scope)
+            if status == "catalog_unavailable":
+                self._nav_pending_project_navigation = (
+                    scope, getattr(self, "_nav_narrow_label", ""), view_mode, sub_mode)
+                self._nav_apply_scoped(scope, view_mode, sub_mode)
+                self._v2_request_navigation_project_catalog()
+                return
+            if not projects:
+                self._nav_apply_scoped(scope, view_mode, sub_mode)
+                return
+            if getattr(scope, "scope_type", "") == "project_id" and len(projects) == 1:
+                project_id = next(iter(projects))
+                catalog = self._nav_cloud_project_catalog
+                item = catalog[project_id]
+                scope_type, scope_key = "project_type", str(item.get("project_type") or "")
+                self._nav_branch = (scope_type, scope_key)
+                sec = self._nav_ensure_secondary()
+                sec.show_scope(scope_type, scope_key, sorted(
+                    ((pid, entry["project_name"]) for pid, entry in catalog.items()
+                     if str(entry.get(scope_type) or "") == scope_key),
+                    key=lambda pair: pair[1].casefold()))
+                sec.set_active_key(project_id)
         # 体验感#1: 记住当前末端级联状态, 供「再展开第一侧边栏直接回到此窄菜单」快速切同层级视角。
         sec = getattr(self, "_v2_second_sidebar", None)
         self._nav_active_cascade = {
@@ -457,6 +481,15 @@ class NavigationMixin:
         sb = getattr(self, "_v2_primary_sidebar", None)
         if sb is not None and hasattr(sb, "set_collapsed") and not sb.is_collapsed():
             sb.set_collapsed(True)
+
+    def _nav_resume_pending_project_navigation(self) -> None:
+        pending = self.__dict__.pop("_nav_pending_project_navigation", None)
+        if pending is None:
+            return
+        scope, label, mode, sub_mode = pending
+        self._nav_pending_scope = scope
+        self._nav_narrow_label = label
+        self._nav_narrow_view_chosen(mode, sub_mode)
 
     def _nav_restore_cascade(self) -> None:
         """体验感#1: 展开第一侧边栏时, 直接重开「当前末端」的第二侧栏+窄菜单(高亮当前选择),

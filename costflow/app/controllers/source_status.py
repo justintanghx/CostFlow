@@ -50,8 +50,27 @@ class SourceStatusMixin:
         from costflow.workers.cloud_runtime_worker import CloudScopeBundleWorker
 
         scope = CloudScope(identity[0], identity[1], "__org__", "source_metadata")
+        # A timestamp is historical metadata, not an editable business baseline.
+        # Restore the last verified account-scoped value before the online read;
+        # a failed refresh must not erase it from memory or the durable cache.
+        peek = getattr(runtime, "peek_verified_snapshot", None)
+        if callable(peek):
+            from costflow.services.cloud_view_authority import (
+                SnapshotValidationError,
+                validate_view_snapshot,
+            )
+
+            cached = peek(scope)
+            if cached is not None:
+                try:
+                    snapshot = validate_view_snapshot(cached, expected_scope=scope)
+                except SnapshotValidationError:
+                    snapshot = None  # The online read can replace an incompatible old cache.
+                if snapshot is not None and self._v2_snapshot_is_locally_complete(snapshot):
+                    for row in snapshot.rows:
+                        self._v2_accept_source_meta(row)
         if force:
-            runtime.discard_candidate(scope)
+            runtime.invalidate_snapshot(scope)
         generation = int(self.__dict__.get("_v2_source_status_generation") or 0) + 1
         self._v2_source_status_generation = generation
         worker = CloudScopeBundleWorker(
@@ -105,6 +124,8 @@ class SourceStatusMixin:
                 label.setToolTip(t("status.source.timestamp_unavailable"))
 
     def _v2_accept_source_meta(self, meta):
+        if isinstance(meta, dict) and isinstance(meta.get("values"), dict):
+            meta = meta["values"]
         if not isinstance(meta, dict) or meta.get("status") != "success":
             return
         key = str(meta.get("source_key") or "")

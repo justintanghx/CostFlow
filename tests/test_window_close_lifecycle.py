@@ -10,6 +10,24 @@ from PyQt6.QtGui import QCloseEvent
 pytestmark = pytest.mark.gate_b
 
 
+def test_session_ended_notice_closes_without_second_confirmation(main_window, qapp, monkeypatch):
+    from PyQt6.QtWidgets import QMessageBox
+
+    from costflow.views import close_confirmation
+    from tests.test_cloud_view_authority import _wait_until
+
+    notices = []
+    monkeypatch.setattr(QMessageBox, "critical", lambda *args: notices.append(args))
+    monkeypatch.setattr(close_confirmation, "confirm_application_close",
+        lambda *_: pytest.fail("session-ended close must not ask a second question"))
+    monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
+    main_window._v2_pending_session_loss = {"reason_code": "session_revoked", "diagnostics_id": "test"}
+    main_window._v2_flush_presence_warning()
+    assert len(notices) == 1
+    assert main_window._v2_close_confirmation_granted
+    assert _wait_until(qapp, lambda: not main_window.isVisible())
+
+
 def test_close_waits_for_supplier_preview_worker_parented_to_window(main_window, qapp):
     from costflow.workers.cloud_runtime_worker import CloudScopeBundleWorker
 

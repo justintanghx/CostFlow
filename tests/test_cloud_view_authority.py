@@ -12261,7 +12261,11 @@ def test_navigation_catalog_load_is_background_atomic_and_reopens_pending_picker
     )
     assert _wait_until(qapp, lambda: opened == [True])
 
-    assert runtime.scopes == [catalog_scope]
+    assert [scope for scope in runtime.scopes if scope.view_key != "source_metadata"] == [catalog_scope]
+    metadata_scopes = [scope for scope in runtime.scopes if scope.view_key == "source_metadata"]
+    assert len(metadata_scopes) == 1
+    assert (metadata_scopes[0].account_id, metadata_scopes[0].org_id, metadata_scopes[0].project_id) == (
+        "acct", "org", "__org__")
     assert window._v2_cloud_project_id == "current-project"
     assert window._v2_cloud_selected_project_ids == ("current-project",)
     assert window._v2_view_mode == ViewMode.FLOW

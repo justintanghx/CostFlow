@@ -65,6 +65,71 @@ def test_source_status_old_account_or_partial_results_never_publish(qapp):
     client.close()
 
 
+def test_source_status_accepts_verified_runtime_row_values(qapp):
+    client = StatusWindow()
+    meta = {"source_key": SOURCE_RAMP, "status": "success", "updated_at": 1788656400}
+    snapshot = SimpleNamespace(rows=({"row_key": SOURCE_RAMP, "values": meta},),
+        has_more=False, total_count=1)
+    identity = client._v2_source_status_identity()
+    client._v2_on_source_status_loaded(client._v2_source_status_generation, identity,
+        {"session_identity": (identity[0], "session"), "snapshots": (snapshot,)})
+    assert client.source_meta[SOURCE_RAMP]["updated_at"] == meta["updated_at"]
+    client._v2_on_source_status_failed(client._v2_source_status_generation, identity, RuntimeError("offline"))
+    assert client.source_meta[SOURCE_RAMP]["updated_at"] == meta["updated_at"]
+    client.close()
+
+
+def test_source_status_consumes_server_normalized_metadata(qapp):
+    from business_api.runtime_snapshots import normalize_runtime_snapshot
+
+    client = StatusWindow()
+    meta = {"source_key": SOURCE_RAMP, "status": "success", "updated_at": 1788656400,
+            "revision": 1, "cursor_key": SOURCE_RAMP}
+    payload = normalize_runtime_snapshot("source_metadata", {"rows": [meta],
+        "complete": True, "revision": "1", "has_more": False, "total_count": 1})
+    assert payload["state"] == "ready"
+    assert len(payload["rows"]) == 1
+    client._v2_accept_source_meta(payload["rows"][0])
+    assert client.source_meta[SOURCE_RAMP]["updated_at"] == meta["updated_at"]
+    client.close()
+
+
+def test_forced_timestamp_refresh_keeps_verified_value_when_offline(qapp):
+    from business_api.runtime_snapshots import normalize_runtime_snapshot
+    from costflow.services.cloud_runtime import CloudScope, canonical_snapshot_content_hash
+    from tests.test_cloud_view_authority import _Envelope, _Manifest, _wait_until
+
+    client = StatusWindow()
+    scope = CloudScope("user-1", "org-1", "__org__", "source_metadata")
+    meta = {"source_key": SOURCE_RAMP, "status": "success", "updated_at": 1788656400,
+            "revision": 1, "cursor_key": SOURCE_RAMP}
+    payload = normalize_runtime_snapshot("source_metadata", {"rows": [meta],
+        "complete": True, "revision": "1", "has_more": False, "total_count": 1})
+    envelope = _Envelope(_Manifest(scope, "1", canonical_snapshot_content_hash(payload), 1), payload)
+    invalidations, workers = [], []
+
+    def offline(_scope):
+        raise OSError("offline")
+
+    client._v2_cloud_runtime = SimpleNamespace(
+        peek_verified_snapshot=lambda requested: envelope if requested == scope else None,
+        invalidate_snapshot=invalidations.append,
+        ensure_session_ready=lambda: SimpleNamespace(active=True, user_id="user-1", session_id="session"),
+        load_authoritative_snapshot=offline)
+    client._v2_retain_cloud_worker = workers.append
+    try:
+        client._v2_request_source_status(force=True)
+        assert client.source_meta[SOURCE_RAMP]["updated_at"] == meta["updated_at"]
+        assert _wait_until(qapp, lambda: client._v2_source_status_worker is None)
+        assert client.source_meta[SOURCE_RAMP]["updated_at"] == meta["updated_at"]
+        assert invalidations == [scope]
+    finally:
+        for worker in workers:
+            worker.cancel()
+            assert worker.wait(3000)
+        client.close()
+
+
 def test_main_window_source_status_has_three_permanent_timestamps(main_window):
     assert not hasattr(main_window, "lbl_lark_refresh_status")
     assert not hasattr(main_window, "lbl_source_meta_status")

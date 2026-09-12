@@ -1306,6 +1306,32 @@ class GridMixin:
         self._v2_load_metrics_view()
 
     def _v2_pick_metrics_scope(self, dimension: str, title: str) -> None:
+        if self._nav_cloud_authority_active():
+            if not self.__dict__.get("_nav_cloud_project_catalog_revision"):
+                self._v2_pending_metrics_scope = (dimension, title)
+                self._v2_request_navigation_project_catalog()
+                return
+            catalog = self.__dict__.get("_nav_cloud_project_catalog") or {}
+            if dimension == "project_id":
+                candidates = sorted(((pid, item["project_name"]) for pid, item in catalog.items()),
+                                    key=lambda pair: pair[1].casefold())
+            else:
+                field = "project_type" if dimension == "project_type" else "cost_owner"
+                candidates = [(value, value) for value in sorted({
+                    str(item.get(field) or "").strip() for item in catalog.values()
+                    if str(item.get(field) or "").strip()})]
+            if not candidates:
+                QMessageBox.information(self, title, _ui_t("ui.controller.grid_controller.v2_pick_metrics_scope.message"))
+                return
+            chosen = self._v2_metrics_checklist_dialog(title, candidates)
+            if not chosen:
+                return
+            pids = (set(chosen) & set(catalog) if dimension == "project_id" else {
+                pid for pid, item in catalog.items() if str(item.get(field) or "").strip() in chosen})
+            self._v2_metrics_scope_pids = pids
+            self._v2_update_metrics_scope_button()
+            self._v2_load_metrics_view()
+            return
         db = getattr(self, "_costflow_db", None)
         if db is None:
             return

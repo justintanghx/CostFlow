@@ -4307,11 +4307,12 @@ def _validate_job_status(status: JobStatus, *, expected_job_id: str = "") -> Non
 def _response_payload(response) -> dict[str, Any]:
     try:
         payload = response.json()
-    except Exception:
-        try:
-            payload = json.loads(str(getattr(response, "text", "") or "{}"))
-        except Exception:
-            payload = {"message": str(getattr(response, "text", "") or "")}
+    except (ValueError, UnicodeError) as exc:
+        if 200 <= int(getattr(response, "status_code", 200)) < 300:
+            raise SnapshotVerificationError("cloud response contains invalid JSON") from exc
+        # Error responses are not business snapshots. Do not decode the entire
+        # response a second time (or put an unbounded HTML body into diagnostics).
+        payload = {"message": "cloud response contains invalid JSON"}
     result = dict(payload) if isinstance(payload, dict) else {"payload": payload}
     detail = result.get("detail")
     if isinstance(detail, dict):

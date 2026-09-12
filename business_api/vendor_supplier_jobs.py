@@ -436,25 +436,11 @@ async def rebuild_vendor_resolution(
 
     if source_records == ():
         await cur.execute(
-            """update business_vendor_resolution_rows
-            set output_revision=%s,updated_at=now()
-            where org_id=%s""",
-            (output_revision, ORG_ID),
-        )
-        await cur.execute(
-            """select count(*) as row_count,
-              coalesce(min(output_revision),%s) as min_output_revision,
-              coalesce(max(output_revision),%s) as max_output_revision
-            from business_vendor_resolution_rows where org_id=%s""",
-            (output_revision, output_revision, ORG_ID),
+            "select count(*) as row_count from business_vendor_resolution_rows where org_id=%s",
+            (ORG_ID,),
         )
         identity = await cur.fetchone() or {}
         row_count = int(identity.get("row_count") or 0)
-        if (
-            int(identity.get("min_output_revision") or 0) != output_revision
-            or int(identity.get("max_output_revision") or 0) != output_revision
-        ):
-            raise RuntimeError("scoped vendor resolution copy-forward identity mismatch")
         await cur.execute(VENDOR_RESOLUTION_COVERAGE_SQL, (ORG_ID,))
         coverage = validate_vendor_resolution_coverage(dict(await cur.fetchone() or {}))
         if row_count != coverage["active_identity_count"]:
@@ -527,26 +513,15 @@ async def rebuild_vendor_resolution(
         and any(row.flow_output_revision != required_flow_revision for row in resolved_rows)
     ):
         raise RuntimeError("vendor resolution observed mixed flow revisions in one operation")
+    # Output heads advance independently. Unchanged rows keep their actual
+    # generation and physical tuple; coverage below verifies their source and
+    # flow inputs instead of forcing every row to carry the head's revision.
     await cur.execute(
-        """update business_vendor_resolution_rows
-        set output_revision=%s,updated_at=now()
-        where org_id=%s""",
-        (output_revision, ORG_ID),
-    )
-    await cur.execute(
-        """select count(*) as row_count,
-          coalesce(min(output_revision),%s) as min_output_revision,
-          coalesce(max(output_revision),%s) as max_output_revision
-        from business_vendor_resolution_rows where org_id=%s""",
-        (output_revision, output_revision, ORG_ID),
+        "select count(*) as row_count from business_vendor_resolution_rows where org_id=%s",
+        (ORG_ID,),
     )
     identity = await cur.fetchone() or {}
     row_count = int(identity.get("row_count") or 0)
-    if (
-        int(identity.get("min_output_revision") or 0) != output_revision
-        or int(identity.get("max_output_revision") or 0) != output_revision
-    ):
-        raise RuntimeError("vendor resolution published mixed revisions")
     record_scoped_coverage = bool(
         source_records and job.get("project_ids") and not repairing_stale_scope
         and not maintain_master and not scope.get("bootstrap")

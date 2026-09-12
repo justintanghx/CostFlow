@@ -594,12 +594,7 @@ def test_vendor_resolution_preserves_user_override_and_recomputes_all_automatic_
         oracle.method,
         oracle.score,
     )
-    revision_copy_forward = next(
-        call
-        for call in cursor.calls
-        if call[0].startswith("update business_vendor_resolution_rows")
-    )
-    assert revision_copy_forward[1] == (5, "local")
+    assert not any(sql.startswith("update business_vendor_resolution_rows") for sql, _ in cursor.calls)
     assert any("with active_identities as" in sql for sql, _params in cursor.calls)
 
     stale_cursor = _VendorCursor(stale_record_indexes=(0, 4))

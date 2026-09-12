@@ -1857,6 +1857,8 @@ class AnalysisMixin(FinancialLedgerMixin, SupplierRecodeMixin, IndependentViewsM
     def _v2_on_toolbar_action(self, action_id: str, payload: dict):
         """Single fan-out for every TopToolbar emit. Keeps the main window
         free of one-off slots."""
+        if action_id.startswith("view.") and action_id != "view.open_independent":
+            self.__dict__.pop("_nav_pending_project_navigation", None)
         if action_id == "view.open_independent":
             self._v2_open_independent_view()
             return

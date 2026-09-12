@@ -74,24 +74,26 @@ def test_postgres_session_checker_accepts_session_within_absolute_age() -> None:
         )
     )
 
-    assert "login_at" in _Connection.cursor_instance.sql
+    assert "revoked_at" in _Connection.cursor_instance.sql
 
 
-def test_postgres_session_checker_rejects_session_over_seven_days() -> None:
+def test_postgres_session_checker_accepts_active_session_over_seven_days() -> None:
     checker = _checker(
         {"revoked_at": None, "login_at": datetime.now(UTC) - timedelta(days=8)},
     )
 
-    with pytest.raises(SessionCheckError) as exc:
-        _run(
-            checker.require_active(
-                user=UserContext(user_id="user-1"),
-                session_id="session-1",
-            )
+    _run(
+        checker.require_active(
+            user=UserContext(user_id="user-1"),
+            session_id="session-1",
         )
+    )
 
-    assert exc.value.code == "session_expired"
-    assert exc.value.message == "session exceeded the seven day absolute age limit"
+
+def test_old_revoked_session_is_still_rejected() -> None:
+    checker = _checker({"revoked_at": datetime.now(UTC), "login_at": "2000-01-01"})
+    with pytest.raises(SessionCheckError, match="revoked"):
+        _run(checker.require_active(user=UserContext(user_id="user-1"), session_id="session-1"))
 
 
 def test_postgres_session_checker_keeps_session_unknown_stable() -> None:

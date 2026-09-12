@@ -73,7 +73,7 @@ async def prepare_deferred_publication(cur, job):
 
     demand = job.get("job_type") == MATERIALIZE_PROJECT_FACTS_JOB
     snapshot = await capture_project_publication_snapshot(cur, job, write=not demand)
-    effective = {**job, "project_ids": [] if snapshot.scope.global_write else list(snapshot.scope.project_ids)}
+    effective = {**job, "project_ids": [] if snapshot.scope.global_write else list(snapshot.financial_project_ids)}
     if not await _project_publication_inputs_ready(cur, effective):
         raise ProjectPublicationInputsChanged("project publication awaits queued inputs")
     if demand:
@@ -275,7 +275,8 @@ async def _prepare_financial_publication(cur, job, snapshot):
     from .project_facts_publication import MAX_PREPARED_BYTES
     from .project_rollup_jobs import prepare_project_rollup_inputs
 
-    effective = {**job, "project_ids": list(snapshot.scope.project_ids)}
+    effective = {**job, "project_ids": (job.get("project_ids") or []) if snapshot.scope.global_write
+                 else list(snapshot.financial_project_ids)}
     prepared = await prepare_project_rollup_inputs(cur, effective, full_scope=snapshot.scope.global_write)
     if prepared.replay is not None:
         retained_bytes = await _build_with_transaction_reader(cur, lambda _fetchall:

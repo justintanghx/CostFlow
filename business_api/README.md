@@ -77,7 +77,8 @@ edits disabled until the online revision/hash binding is verified.
 Migration `031_cloud_runtime_authority.sql` closes the server side of the final
 cloud-only desktop runtime:
 
-- authenticated sessions have a server-enforced seven-day absolute age;
+- authenticated sessions remain active until revoked or ended; token validation
+  and refresh remain required, without a seven-day absolute session deadline;
 - `/runtime/snapshots` publishes one complete, revision-bound
   `cloud_ui_snapshot.v1` envelope instead of exposing a partial 500-row page.
   Organization scope covers all 14 desktop views, and project-budget rows and

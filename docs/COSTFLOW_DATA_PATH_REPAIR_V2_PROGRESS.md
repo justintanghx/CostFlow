@@ -1,0 +1,113 @@
+# CostFlow data path repair V2 execution
+
+Authority: user-approved V2 plan in the implementation conversation, 2026-09-12.
+Baseline: `c2f889cb7543e94df600895fc70ebdcd45969f2a`, tree
+`5c7123486c2e0d37c4718761c2080fbe5c4a514a`.
+Branch: `codex/costflow-data-path-repair-v2` in the primary checkout.
+Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
+
+## Invariants
+
+- Complete FLOW loading, never user-facing 200-row paging.
+- Raw source values immutable; manual recognized leaf overrides survive imports.
+- Financial writes follow actual changed leaves, not read/candidate closures.
+- An A-only leaf edit must leave other projects' amounts and versions unchanged.
+- Atomic authoritative financial commits, OCC, idempotency and independent-client convergence.
+- No performance acceptance by disabling projects, postponing authority, or upgrading hardware.
+- Source ledger signs: negative payment, positive refund. Foreign-project costs
+  require explicit confirmation; only current-project leaf allocations change.
+
+## Ordered work and evidence
+
+| Package | Status | Required terminal |
+| --- | --- | --- |
+| P0 | In progress | Scope/download RED; full-size measured counters |
+| P1 | In progress | Exact changed-output write scope; source diff protocol; no stamp-only UPDATE |
+| P2 | Pending | Shared proof references; independent immutable project versions; compatible readers |
+| P3 | Pending | Atomic financial edit and bounded authoritative ACK/SSE |
+| P4 | Decode guard only | One consistent FLOW scan; complete gzip NDJSON; one streaming decode |
+| P5 | Pending | Single row store, 256-bucket roots, local display changes |
+| P6 | Pending | Independent analysis_enabled; archive and restore manual content |
+| P7 | Pending | Candidate fetch, editable reconciliation, atomic accounting, formatted Excel |
+| P8 | In progress | Session, navigation, source timestamps, supplier directories, metrics |
+| P9 | Pending | Focused checks, production-equivalent rehearsal, final gate, immutable release |
+
+No production changes, final Gate, migrations or performance claims have been
+made. Each status requires evidence; a passing pure helper test does not satisfy
+PostgreSQL, real UI, independent clients or the full-scale timing requirements.
+
+## Implementation checkpoint, 2026-09-13
+
+- Added opt-in v2 write scopes, preserving read fences and all v1 in-flight
+  semantics. Deferred and eager publication use the explicit financial set;
+  directory drift and batch identity cannot authorize a v2 global write.
+  Public start-job requests reject the server-owned classification fields.
+  **Task producers are not switched to v2 yet**: source before/after leaf
+  differences and downstream scope propagation must be implemented first.
+- Removed both organization-wide vendor generation-stamping UPDATEs. Existing
+  identity/source/flow coverage validation remains. Two real source refresh
+  tests now compare untouched vendor contents, timestamps and `xmin`.
+- Removed seven-day absolute session expiry from Business API and Admin
+  heartbeat, retaining revoked/unknown checks. Mandatory session close reuses
+  the close coordinator without a second cancelable confirmation.
+- Project double-click now waits for a cold catalog and commits project,
+  cost-code view and secondary selection. New view actions cancel old navigation
+  intent; new account configuration clears the previous directory.
+- Metrics dimension selection reads the authorized cloud project directory.
+  `analysis_enabled` filtering remains blocked on implementing P6.
+- Source timestamps load on runtime configuration. Fixed server metadata row
+  identity and client nested `values` consumption. Forced refresh invalidates
+  freshness without deleting verified history; offline reads retain timestamps.
+- Download checked rows retain nested values through SelectionResolver; a RED
+  Home Depot -> Unknown Supplier test became GREEN after the bridge fix.
+- Invalid successful JSON and MemoryError no longer trigger a second full text
+  decode. Full streaming transport and memory architecture are not implemented.
+
+Focused evidence so far (individual runs overlap; do not sum as unique tests):
+
+| Check | Result |
+| --- | --- |
+| Sessions, Admin security, download selection | 41 passed |
+| Scope/publication files with real local PostgreSQL | 32 passed |
+| Supplier projection contracts | 16 passed |
+| Speed/Payment source refresh through actual jobs and financial readback | 2 passed; untouched vendor xmin preserved |
+| Source status, project navigation, close lifecycle | 24 passed before final cache/navigation follow-up |
+| Forced offline timestamp refresh with normalized server envelope | 1 passed |
+| Final focused timestamp/navigation/catalog follow-up | 11 passed |
+| Cold/warm real main-window project navigation and metrics picker | 4 passed |
+| MemoryError/invalid JSON decoder tests | 2 passed in focused selection |
+
+All changed Python files passed Ruff and compilation at this checkpoint. No
+full product Gate or timing acceptance has been run, and this is not a release
+candidate. The scope-version producer cutover remains intentionally disabled.
+
+Local PostgreSQL uses the already-existing `costflow-bugfix-release-pg-20260911`
+container, loopback port 55439, `costflow_shadow`, distinct runtime/admin roles
+and fixture-owned temporary schemas. No production database is used for tests.
+An initial credential-discovery probe found no password binding; the existing
+local trust-authentication binding then succeeded, without credential changes.
+An unrelated machine allocation failure prevented one PowerShell launch; no
+services/processes were killed. This machine has not been used for timing acceptance.
+
+Remaining: P0 full-size instrumentation; P1 producers/import diff and precise
+before/after output sets; P2-P7; forced JWT rejection/recovery scenarios; complete
+UI/independent-client acceptance; P9. Generated symbol docs and full Gate are
+deliberately pending final code shape, as required by the approved plan.
+
+## Acceptance thresholds
+
+At existing server resources, 40–50k leaves, 438 projects (108 and all enabled),
+RTT <=100 ms and throughput >=20 Mbps: local edit P95 <=50 ms; server edit
+P95 <=200 ms; confirmed display <=one RTT +300 ms; SSE apply P95 <=100 ms;
+200 changed rows / <=20 projects authoritative display <=5 s; complete FLOW
+<=15 s; memory reopen <=300 ms; local filter/sort P95 <=200 ms; ordinary
+request+ACK <=128 KiB; extra server/client memory <=256/384 MiB.
+Always retain total click-to-authority duration and real-network measurements.
+
+## Delivery restrictions
+
+Run focused checks per package, generated docs once after final code shape,
+retained full Gate once on final candidate. Production must not be the first
+migration/process/rollback test. Keep old protocol readers and rollback objects.
+Historical derived-data cleanup requires an exact reviewed reference manifest;
+logical deduplication is distinct from actual filesystem space reclamation.

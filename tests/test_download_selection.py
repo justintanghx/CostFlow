@@ -67,6 +67,33 @@ def _selection(row, supplier="ABC"):
     )
 
 
+def test_checked_entry_retains_recognized_supplier_for_destination(qapp, tmp_path):
+    from costflow.app.controllers.download_controller import DownloadMixin
+
+    grid = Grid()
+    grid.set_view_mode(ViewMode.FLOW)
+    row = _grid_row(1)
+    row.raw_cells.update(payee="Original Payee", recognized_vendor_name="Home Depot")
+    grid.set_rows([row])
+    grid.set_download_scope(("project", "revision"), complete=True)
+    grid.set_download_mode(True)
+    owner = SimpleNamespace(_v2_cloud_authority_active=lambda: False)
+    owner._v2_download_context_error = lambda context, **kw: DownloadMixin._v2_download_context_error(
+        owner, context, **kw)
+    try:
+        context, reason = DownloadMixin._v2_checked_download_context(owner, grid)
+        assert not reason
+        tasks, rejected = build_download_tasks(context.rows, SAVE_MODE_SUPPLIER, str(tmp_path))
+        assert not rejected
+        assert tasks[0]["supplier_folder"] == "Home Depot"
+        assert tasks[0]["payee"] == "Home Depot"
+        assert Path(tasks[0]["target_dirs"][0]).parent.name == "Home Depot"
+    finally:
+        grid.close()
+        grid.deleteLater()
+        qapp.processEvents()
+
+
 def test_download_checks_follow_filtered_details_not_viewport_or_sort(qapp, tmp_path):
     grid = Grid()
     grid.resize(850, 420)

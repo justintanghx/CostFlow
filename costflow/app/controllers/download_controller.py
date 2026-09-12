@@ -179,7 +179,11 @@ class DownloadMixin:
             values.update(row_id=row.row_id, record_id=row.record_id,
                           record_key=row.record_key or values.get("record_key", ""),
                           source_key=row.source_key or values.get("source_key", ""))
-            payloads.append(values)
+            payloads.append({
+                "row_id": row.row_id, "record_id": row.record_id,
+                "record_key": values["record_key"], "source_key": values["source_key"],
+                "values": values,
+            })
         context = SelectionResolver().resolve(
             view_key=grid.grid_model()._mode.value, rows=payloads,
             selected_cells=[(row.row_id, "flow_url") for row in rows],

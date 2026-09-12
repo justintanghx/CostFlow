@@ -341,6 +341,8 @@ async def _refresh(dsn, source_key):
         await finish(60)
         original = await read("select * from source_transactions order by record_key")
         original_leaves = await read("select * from business_flow_projection_leaf_rows order by record_key,row_id")
+        original_vendors = {row["record_key"]: row for row in await read(
+            "select *,xmin::text as physical_version from business_vendor_resolution_rows order by record_key")}
         manifest = await read("select * from business_source_snapshot_manifests")
         heads = await read("select * from business_project_analysis_heads")
         dependencies = await read("select * from business_dependency_revisions order by scope_key")
@@ -374,6 +376,10 @@ async def _refresh(dsn, source_key):
         expected_scope = [{"source_key": source_key, "record_key": rows[index]["record_key"]} for index in (0, 2)]
         assert all(job.request_scope["source_records"] == expected_scope for job in changed.queued_jobs if job.job_type != "rebuild_vendor_resolution")
         await finish(35)
+        untouched_vendor = (await read(
+            "select *,xmin::text as physical_version from business_vendor_resolution_rows where record_key=%s",
+            (rows[1]["record_key"],)))[0]
+        assert untouched_vendor == original_vendors[rows[1]["record_key"]]
         stored = {row["record_key"]: row for row in await read("select * from source_transactions")}
         assert stored[rows[1]["record_key"]] == original[1]
         assert stored[rows[0]["record_key"]]["amount"] == "15"

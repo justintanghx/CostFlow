@@ -24,6 +24,40 @@ from tests.test_business_api_postgres_roundtrip import postgres_dsn as _postgres
 postgres_dsn = _postgres_dsn
 
 
+def test_explicit_write_scope_preserves_read_fences_without_writing_foreign_projects():
+    scope = DependencyScope(project_ids=("A", "B", "C"),
+        source_records=(("speed", "shared"),), flow_numbers=("FLOW",),
+        write_project_ids=("A",), comparison_project_ids=("B",))
+    assert "project:C" in scope.keys
+    assert "record:speed:shared" in scope.keys
+    assert scope.write_keys == ("comparison:B", "project:A")
+    assert replace(scope, write_project_ids=(), comparison_project_ids=()).write_keys == ()
+    with pytest.raises(ValueError, match="fence"):
+        replace(scope, write_project_ids=("outside",))
+
+
+@pytest.mark.parametrize("projects", [[], ["A"]])
+def test_v2_batch_identity_never_grants_global_write(projects):
+    from business_api.dependency_scopes import projection_global_write, projection_write_projects
+
+    job = {"project_ids": projects, "source_batch_id": "import-batch", "request_scope": {
+        "scope_version": 2, "scope_kind": "records", "source_records": [],
+        "write_project_ids": projects, "comparison_project_ids": [], "global_reason": None}}
+    assert projection_write_projects(job) == tuple(projects)
+    assert not projection_global_write(job)
+    job["request_scope"]["scope_kind"] = "global"
+    with pytest.raises(ValueError, match="reason"):
+        projection_global_write(job)
+    job["request_scope"]["global_reason"] = "shared_rule_change"
+    assert projection_global_write(job)
+
+
+def test_legacy_batch_scope_is_not_reinterpreted():
+    from business_api.dependency_scopes import projection_global_write
+
+    assert projection_global_write({"project_ids": ["A"], "source_batch_id": "legacy"})
+
+
 @pytest.mark.parametrize("candidate_write,comparison_write", [(False, False), (False, True), (True, False)])
 def test_scope_caches_exact_keys_after_freezing_caller_containers(candidate_write, comparison_write):
     projects = ["B", "A", "A"]

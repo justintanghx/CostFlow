@@ -44,6 +44,10 @@ class DependencyScope:
     ramp: bool = False
     candidate_write: bool = False
     comparison_write: bool = False
+    # None preserves in-flight v1 semantics. Explicit empty tuples mean no
+    # financial/comparison writes, even when a broad read fence is required.
+    write_project_ids: tuple[str, ...] | None = None
+    comparison_project_ids: tuple[str, ...] | None = None
     _keys: tuple[str, ...] = field(init=False, repr=False, compare=False, hash=False)
     _write_keys: tuple[str, ...] = field(init=False, repr=False, compare=False, hash=False)
 
@@ -53,6 +57,13 @@ class DependencyScope:
         object.__setattr__(self, "project_ids", tuple(self.project_ids))
         object.__setattr__(self, "source_records", tuple(tuple(record) for record in self.source_records))
         object.__setattr__(self, "flow_numbers", tuple(self.flow_numbers))
+        for name in ("write_project_ids", "comparison_project_ids"):
+            values = getattr(self, name)
+            if values is not None:
+                values = tuple(sorted(set(values)))
+                if not set(values) <= set(self.project_ids):
+                    raise ValueError("write projects must be covered by the dependency fence")
+                object.__setattr__(self, name, values)
         keys = tuple(sorted({*(f"project:{p}" for p in self.project_ids),
                              *(f"comparison:{p}" for p in self.project_ids),
                              *(f"record:{s}:{r}" for s, r in self.source_records),
@@ -62,6 +73,12 @@ class DependencyScope:
         object.__setattr__(self, "_write_keys", keys if self.candidate_write else tuple(sorted({
             *(f"project:{p}" for p in self.project_ids),
             *(f"comparison:{p}" for p in self.project_ids if self.comparison_write)})))
+        if self.write_project_ids is not None:
+            writes = {f"project:{p}" for p in self.write_project_ids}
+            writes.update(f"comparison:{p}" for p in (self.comparison_project_ids or ()))
+            if self.candidate_write:
+                writes.update(key for key in keys if not key.startswith(("project:", "comparison:")))
+            object.__setattr__(self, "_write_keys", tuple(sorted(writes)))
 
     @property
     def keys(self):
@@ -221,9 +238,51 @@ async def _expand_scope(cur, *, org_id="local", projects=(), records=(), numbers
                            tuple(sorted(numbers)), ramp, candidate_write, comparison_write)
 
 
+_GLOBAL_SCOPE_REASONS = frozenset({"bootstrap", "shared_rule_change", "explicit_repair"})
+
+
+def projection_write_projects(job: Mapping) -> tuple[str, ...] | None:
+    """Validate server-owned v2 scope; None alone selects legacy semantics."""
+    request = job.get("request_scope") or {}
+    if not isinstance(request, Mapping):
+        raise ValueError("projection request scope must be an object")
+    if "scope_version" not in request:
+        return None
+    if type(request["scope_version"]) is not int or request["scope_version"] != 2:
+        raise ValueError("unsupported projection scope version")
+    kind = request.get("scope_kind")
+    if kind not in {"records", "projects", "global"}:
+        raise ValueError("invalid projection scope kind")
+    reason = request.get("global_reason")
+    if (kind == "global" and reason not in _GLOBAL_SCOPE_REASONS
+            or kind != "global" and reason is not None):
+        raise ValueError("global projection requires an explicit server reason")
+    for key in ("write_project_ids", "comparison_project_ids"):
+        values = request.get(key)
+        if (not isinstance(values, list)
+                or any(not isinstance(value, str) or not value.strip() for value in values)):
+            raise ValueError("projection project set is malformed")
+    projects = tuple(sorted(set(request["write_project_ids"])))
+    if tuple(sorted(set(job.get("project_ids") or ()))) != projects:
+        raise ValueError("financial write scope differs from persisted project ids")
+    return projects
+
+
+def _explicit_projection_scope(scope, job):
+    writes = projection_write_projects(job)
+    if writes is None or scope.global_write:
+        return scope
+    comparison = tuple(sorted(set(job["request_scope"]["comparison_project_ids"])))
+    return replace(scope,
+        project_ids=tuple(sorted(set(scope.project_ids) | set(writes) | set(comparison))),
+        write_project_ids=writes, comparison_project_ids=comparison)
+
+
 def projection_global_write(job: Mapping):
     from .flow_leaf_projection import source_record_scope
 
+    if projection_write_projects(job) is not None:
+        return job["request_scope"]["scope_kind"] == "global"
     projects = tuple(str(p) for p in (job.get("project_ids") or ()) if p)
     records = source_record_scope(dict(job))
     # This field is stamped from the typed mutation by the repository. It is
@@ -260,7 +319,8 @@ async def projection_scope(cur, job: Mapping):
     projects = tuple(str(p) for p in (job.get("project_ids") or ()) if p)
     records = source_record_scope(dict(job))
     global_write = projection_global_write(job)
-    if not global_write and job.get("job_type", "recalculate_project_rollups") == "recalculate_project_rollups":
+    if (projection_write_projects(job) is None and not global_write
+            and job.get("job_type", "recalculate_project_rollups") == "recalculate_project_rollups"):
         # A manual retry may have no original mutation metadata. Persisted
         # directory drift still requires the shared master publication fence.
         identity = await candidate_directory_hash(cur)
@@ -272,11 +332,12 @@ async def projection_scope(cur, job: Mapping):
     # Master/global source repair may not yet know which projects it will create.
     candidate_write = (job.get("job_type") in {"rebuild_split_rows", "rebuild_project_resolution", "rebuild_vendor_resolution"}
                        and (job.get("request_scope") or {}).get("candidate_change", True))
-    return await _expand_scope(cur, projects=projects, records=records or (), global_write=global_write,
+    scope = await _expand_scope(cur, projects=projects, records=records or (), global_write=global_write,
                                candidate_write=candidate_write,
                                expand_ledgers=bool((job.get("request_scope") or {}).get("candidate_change", candidate_write)),
                                expand_project_candidates=(records is None and bool(
                                    (job.get("request_scope") or {}).get("candidate_change", False))))
+    return _explicit_projection_scope(scope, job)
 
 
 async def lock_projection_scope(cur, job: Mapping):
@@ -291,7 +352,7 @@ async def lock_projection_scope(cur, job: Mapping):
         raise _rejected(409, "project_scope_changed", "Project ownership changed; retry the projection")
     if isinstance(job, dict):
         job["_dependency_guard"] = guard
-        if not scope.global_write:
+        if not scope.global_write and projection_write_projects(job) is None:
             job["project_ids"] = list(scope.project_ids)
     return guard
 

@@ -16,8 +16,10 @@ from .dependency_scopes import (
     DependencyScope,
     ScopeGuard,
     _expand_scope,
+    _explicit_projection_scope,
     acquire_scope,
     projection_global_write,
+    projection_write_projects,
     validate_projection_scope,
 )
 from .read_models import ReadModelUnavailable
@@ -39,6 +41,11 @@ class ProjectPublicationInputSnapshot:
     write: bool
     project_scopes: dict[str, DependencyScope]
 
+    @property
+    def financial_project_ids(self):
+        return (self.scope.project_ids if self.scope.write_project_ids is None
+                else self.scope.write_project_ids)
+
     def retained_inputs(self):
         """Serialized-representation accounting; no copy of the financial tree."""
         return {**vars(self), "scope": vars(self.scope),
@@ -46,7 +53,7 @@ class ProjectPublicationInputSnapshot:
 
 
 async def _financial_baseline(cur, org_id, projects, *, snapshot=None):
-    if snapshot is not None and (snapshot.scope.org_id != org_id or snapshot.scope.project_ids != tuple(projects)):
+    if snapshot is not None and (snapshot.scope.org_id != org_id or snapshot.financial_project_ids != tuple(projects)):
         raise ReadModelUnavailable("prepared financial baseline has a different project scope")
     await cur.execute("select output_revision from business_project_rollup_outputs "
                       "order by output_revision desc limit 1")
@@ -68,7 +75,9 @@ async def _snapshot_scope(cur, job, *, org_id, selected, write, global_write, ca
 
     if not global_write:
         records = (source_record_scope(dict(job)) or ()) if write else ()
-        return await _requested_scope(cur, org_id, selected, records, write, captured_scopes=captured_scopes)
+        scope = await _requested_scope(cur, org_id, selected, records, write, captured_scopes=captured_scopes,
+                                       exact_write=projection_write_projects(job) is not None)
+        return _explicit_projection_scope(scope, job)
     await cur.execute("select project_id from cloud_project_master where org_id=%s "
                       "and coalesce(is_deleted,0)=0 order by project_id", (org_id,))
     projects = tuple(row["project_id"] for row in await cur.fetchall())
@@ -103,7 +112,8 @@ async def capture_project_publication_snapshot(cur, job, *, write):
     selected = _projects(job.get("project_ids") or ())
     if not write and len(selected) != 1:
         raise ReadModelUnavailable("project materialization requires one explicit project")
-    global_write = write and (projection_global_write(job) or await _global_repair_required(cur, org_id))
+    global_write = write and (projection_global_write(job) or (
+        projection_write_projects(job) is None and await _global_repair_required(cur, org_id)))
     project_scopes = {}
     scope = await _snapshot_scope(cur, job, org_id=org_id, selected=selected, write=write,
                                   global_write=global_write, captured_scopes=project_scopes)
@@ -111,7 +121,8 @@ async def capture_project_publication_snapshot(cur, job, *, write):
     await cur.execute("select scope_key,revision from business_dependency_revisions "
                       "where org_id=%s and scope_key=any(%s::text[])", (org_id, list(keys)))
     versions = _version_rows(await cur.fetchall(), set(keys))
-    revision, baseline = await _financial_baseline(cur, org_id, scope.project_ids)
+    financial_projects = scope.project_ids if scope.write_project_ids is None else scope.write_project_ids
+    revision, baseline = await _financial_baseline(cur, org_id, financial_projects)
     return ProjectPublicationInputSnapshot(scope, tuple((key, versions[key]) for key in keys),
                                             selected, revision, baseline, write, project_scopes)
 
@@ -128,13 +139,14 @@ async def lock_project_publication_snapshot(cur, job, snapshot):
         if exc.code in {"ledger_preview_stale", "dependency_scope_expanded"}:
             raise ProjectPublicationInputsChanged("project inputs changed after preparation") from exc
         raise
-    if snapshot.write and not snapshot.scope.global_write and await _global_repair_required(cur, snapshot.scope.org_id):
+    if (snapshot.write and projection_write_projects(job) is None and not snapshot.scope.global_write
+            and await _global_repair_required(cur, snapshot.scope.org_id)):
         raise ProjectPublicationInputsChanged("project publication now requires global financial repair")
     current = await _snapshot_scope(cur, job, org_id=snapshot.scope.org_id, selected=snapshot.requested_projects,
                                    write=snapshot.write, global_write=snapshot.scope.global_write)
     if current != snapshot.scope:
         raise ProjectPublicationInputsChanged("project input scope changed after preparation")
-    _revision, baseline = await _financial_baseline(cur, snapshot.scope.org_id, snapshot.scope.project_ids,
+    _revision, baseline = await _financial_baseline(cur, snapshot.scope.org_id, snapshot.financial_project_ids,
                                                    snapshot=snapshot)
     if baseline != snapshot.financial_baseline:
         raise ProjectPublicationInputsChanged("project financial baseline changed after preparation")
@@ -142,7 +154,7 @@ async def lock_project_publication_snapshot(cur, job, snapshot):
     # prepared project's baseline remains unchanged; the publisher merges it.
     job["_dependency_guard"] = guard
     if snapshot.write and not snapshot.scope.global_write:
-        job["project_ids"] = list(snapshot.scope.project_ids)
+        job["project_ids"] = list(snapshot.financial_project_ids)
     return guard
 _GLOBAL_FINANCIAL_REPAIR_SQL = """with latest as materialized (
     select output_revision from business_project_rollup_outputs order by output_revision desc limit 1
@@ -270,13 +282,15 @@ def _batch_scopes(inputs, org_id, projects, *, expand_projects=False):
     return scopes
 
 
-async def _requested_scope(cur, org_id, selected, records, write, *, captured_scopes=None):
+async def _requested_scope(cur, org_id, selected, records, write, *, captured_scopes=None, exact_write=False):
     # Removed/unassigned source records may have no current project but still
     # own a number/Ramp domain referenced by a saved foreign ledger.
     record_scope = await _expand_scope(cur, org_id=org_id, projects=selected, records=records,
         expand_ledgers=True, expand_project_candidates=True) if records else None
-    projects = tuple(sorted(set(selected) | (set(record_scope.project_ids) if record_scope else set())))
-    scopes = _batch_scopes(await _scope_inputs(cur, org_id), org_id, projects, expand_projects=write)
+    projects = selected if exact_write else tuple(sorted(
+        set(selected) | (set(record_scope.project_ids) if record_scope else set())))
+    scopes = _batch_scopes(await _scope_inputs(cur, org_id), org_id, projects,
+                           expand_projects=write and not exact_write)
     if captured_scopes is not None:
         captured_scopes.update(scopes)
     return _combined_scope((*scopes.values(), *((record_scope,) if record_scope else ())),
@@ -303,18 +317,21 @@ async def lock_project_publication_inputs(cur, job, *, write=False):
     selected = _projects(job.get("project_ids") or ())
     if not write and len(selected) != 1:
         raise ReadModelUnavailable("project materialization requires one explicit project")
-    repair_global = write and await _global_repair_required(cur, org_id)
+    exact = projection_write_projects(job) is not None
+    repair_global = write and not exact and await _global_repair_required(cur, org_id)
     if write and (projection_global_write(job) or repair_global):
         guard = await acquire_scope(cur, DependencyScope(org_id=org_id, global_write=True,
                                                         project_ids=selected), write=True)
     else:
         records = source_record_scope(dict(job)) or () if write else ()
-        scope = await _requested_scope(cur, org_id, selected, records, write)
+        scope = _explicit_projection_scope(await _requested_scope(
+            cur, org_id, selected, records, write, exact_write=exact), job)
         guard = await acquire_scope(cur, scope, write=write)
-        current = await _requested_scope(cur, org_id, selected, records, write)
-        if current != scope or write and await _global_repair_required(cur, org_id):
+        current = _explicit_projection_scope(await _requested_scope(
+            cur, org_id, selected, records, write, exact_write=exact), job)
+        if current != scope or write and not exact and await _global_repair_required(cur, org_id):
             raise MutationRejected(409, "project_scope_changed", "Project inputs changed; retry the complete operation")
-        if write:
+        if write and not exact:
             job["project_ids"] = list(scope.project_ids)
     job["_dependency_guard"] = guard
     return guard

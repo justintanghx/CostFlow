@@ -609,6 +609,10 @@ def _normalize_row(
             if display_field not in values and canonical_field in values:
                 values[display_field] = values[canonical_field]
     row_key = _row_key(view_key, row, values)
+    if view_key == "source_metadata":
+        # Metadata is one row per source, not a flow transaction. Bind the
+        # existing source key to its own stable record identity for transport.
+        row["record_key"] = row_key
     presentation, values = normalize_runtime_presentation_row(
         view_key,
         row_key=row_key,
@@ -688,6 +692,7 @@ def _row_key(view_key: str, row: Mapping[str, Any], values: Mapping[str, Any]) -
         "project_info": ("row_key", "project_id"),
         "project_master": ("row_key", "project_uid", "project_id"),
         "vendor_master": ("row_key", "vendor_uid", "vendor_id"),
+        "source_metadata": ("source_key",),
 
     }.get(view_key, ("row_key", "id", "record_key"))
     for key in candidates:

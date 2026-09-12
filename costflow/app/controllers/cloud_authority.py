@@ -446,6 +446,8 @@ class CloudAuthorityMixin:
             () if clean_project_id == "__org__" else (clean_project_id,)
         )
         self._v2_cloud_project_catalog_ids = frozenset()
+        self._nav_cloud_project_catalog = {}
+        self._nav_cloud_project_catalog_revision = ""
         self._v2_cloud_authorized_project_ids = authorized
         self._v2_cloud_scope_factory = scope_factory
         self._v2_cloud_mutation_factory = mutation_factory
@@ -520,6 +522,9 @@ class CloudAuthorityMixin:
         )
         if callable(prefetch_permissions):
             prefetch_permissions(force=True)
+        request_source_status = getattr(self, "_v2_request_source_status", None)
+        if callable(request_source_status):
+            request_source_status()
 
     def _v2_set_cloud_project_scope(self, project_id: str) -> None:
         """Apply an explicit project selection and reload.
@@ -1282,6 +1287,9 @@ class CloudAuthorityMixin:
                     ),
                 )
             finally:
+                # The session-ended notice already explains this mandatory close.
+                # A second cancelable exit dialog can strand a cleared workspace.
+                self._v2_close_confirmation_granted = True
                 self.close()
             return
         presence_warning = self.__dict__.pop("_v2_pending_presence_warning", None)
@@ -1542,6 +1550,8 @@ class CloudAuthorityMixin:
         self._v2_navigation_catalog_worker = None
         self._v2_navigation_catalog_request = None
         self.__dict__.pop("_v2_pending_summary_filter_dialog", None)
+        self.__dict__.pop("_nav_pending_project_navigation", None)
+        self.__dict__.pop("_v2_pending_metrics_scope", None)
         return generation
 
     def _v2_request_navigation_project_catalog(self, *, force: bool = False) -> bool:
@@ -1684,6 +1694,12 @@ class CloudAuthorityMixin:
             open_dialog = getattr(self, "_v2_open_summary_display_filter_dialog", None)
             if callable(open_dialog):
                 QTimer.singleShot(0, open_dialog)
+        resume_navigation = getattr(self, "_nav_resume_pending_project_navigation", None)
+        if callable(resume_navigation):
+            resume_navigation()
+        pending_metrics = self.__dict__.pop("_v2_pending_metrics_scope", None)
+        if pending_metrics is not None:
+            self._v2_pick_metrics_scope(*pending_metrics)
         refresh_scoped = getattr(
             self,
             "_v2_refresh_scoped_workbench_authority",

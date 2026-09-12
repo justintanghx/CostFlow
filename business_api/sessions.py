@@ -3,27 +3,9 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import UTC, datetime, timedelta
 
 from .models import UserContext
 from .postgres_pool import AsyncPostgresPool
-
-SESSION_MAX_ABSOLUTE_AGE = timedelta(days=7)
-
-
-def _session_login_time(value: object) -> datetime | None:
-    if isinstance(value, datetime):
-        parsed = value
-    elif value:
-        try:
-            parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
-        except ValueError:
-            return None
-    else:
-        return None
-    if parsed.tzinfo is None:
-        parsed = parsed.replace(tzinfo=UTC)
-    return parsed.astimezone(UTC)
 
 
 class SessionCheckError(Exception):
@@ -75,7 +57,7 @@ class PostgresSessionChecker(SessionChecker):
             async with conn.cursor() as cur:
                 await cur.execute(
                     """
-                    select revoked_at, login_at
+                    select revoked_at
                     from cloud_sessions
                     where session_id = %s and user_id = %s
                     limit 1
@@ -89,12 +71,6 @@ class PostgresSessionChecker(SessionChecker):
             raise SessionCheckError(
                 "session_revoked",
                 "session was revoked by an administrator",
-            )
-        login_at = _session_login_time(row.get("login_at"))
-        if login_at is None or datetime.now(UTC) - login_at > SESSION_MAX_ABSOLUTE_AGE:
-            raise SessionCheckError(
-                "session_expired",
-                "session exceeded the seven day absolute age limit",
             )
 
     async def end_session(self, *, user: UserContext, session_id: str) -> None:

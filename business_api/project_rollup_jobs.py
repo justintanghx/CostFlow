@@ -73,6 +73,11 @@ async def prepare_project_rollup_inputs(cur: Any, job: dict[str, Any], *, full_s
     """
     job_id = str(job.get("job_id") or "").strip()
     project_ids = () if full_scope else _project_ids(job)
+    from .dependency_scopes import projection_write_projects
+
+    exact_projects = projection_write_projects(job)
+    if not full_scope and exact_projects == ():
+        return PreparedProjectRollup(project_ids=(), values_by_project={}, copy_forward=True)
     scoped_source_records = source_record_scope(job)
     await checkpoint_job(job, stage="project_rollups", current=0, total=1)
     await cur.execute(

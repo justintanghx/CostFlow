@@ -20,6 +20,36 @@ from tests.test_business_api_postgres_roundtrip import postgres_dsn as _postgres
 postgres_dsn = _postgres_dsn
 
 
+def test_v2_unique_a_edit_keeps_shared_graph_as_reads_only(monkeypatch):
+    from collections import defaultdict
+
+    from business_api.dependency_scopes import _explicit_projection_scope
+
+    r0, r1, r2 = (("speed", key) for key in ("r0", "r1", "r2"))
+    graph = (defaultdict(set, {"A": {r0, r1}, "B": {r1, r2}, "C": {r2}}),
+        defaultdict(set, {r0: {"A"}, r1: {"A", "B"}, r2: {"B", "C"}}),
+        {r0: "N0", r1: "N1", r2: "N2"}, defaultdict(set), set(), defaultdict(set))
+
+    async def scope_inputs(_cur, _org):
+        return graph
+
+    monkeypatch.setattr(inputs, "_scope_inputs", scope_inputs)
+    legacy = inputs._combined_scope(inputs._batch_scopes(
+        graph, "local", ("A",), expand_projects=True).values(), "local")
+    assert legacy.project_ids == ("A", "B", "C")
+    job = {"project_ids": ["A"], "request_scope": {"scope_version": 2,
+        "scope_kind": "projects", "write_project_ids": ["A"],
+        "comparison_project_ids": [], "global_reason": None}}
+    captured = {}
+    scope = asyncio.run(inputs._requested_scope(None, "local", ("A",), (), True,
+        exact_write=True, captured_scopes=captured))
+    scope = _explicit_projection_scope(scope, job)
+    assert scope.write_keys == ("project:A",)
+    assert "project:B" in scope.keys
+    assert set(captured) == {"A"}
+    assert r2 not in scope.source_records
+
+
 async def _seed(cur):
     for project in ("A", "B", "C", "D", "L1", "L2", "R"):
         await cur.execute("insert into cloud_project_master(org_id,project_id,project_name) values('local',%s,%s)",
@@ -61,6 +91,33 @@ async def _seal_input_vectors(cur):
         await cur.execute("""insert into business_project_rollup_snapshot_rows(
             output_revision,org_id,project_id,values,input_proof,input_hash)
             values(1,'local',%s,'{}',%s,%s)""", (project, Jsonb(proof), canonical_content_hash(proof)))
+
+
+def test_v2_publication_guard_does_not_advance_foreign_dependency_versions(postgres_dsn):
+    async def scenario():
+        async with await AsyncConnection.connect(postgres_dsn, row_factory=dict_row) as connection:
+            async with connection.cursor() as cur:
+                await _seed(cur)
+                await _seal_input_vectors(cur)
+            await connection.commit()
+            job = {"project_ids": ["A"], "request_scope": {"scope_version": 2,
+                "scope_kind": "projects", "write_project_ids": ["A"],
+                "comparison_project_ids": [], "source_records": [], "global_reason": None}}
+            async with connection.cursor() as cur:
+                snapshot = await inputs.capture_project_publication_snapshot(cur, job, write=True)
+                assert snapshot.financial_project_ids == ("A",)
+                assert "B" in snapshot.scope.project_ids
+            await connection.commit()
+            async with connection.cursor() as cur:
+                guard = await inputs.lock_project_publication_snapshot(cur, job, snapshot)
+                assert guard.scope.write_keys == ("project:A",)
+                assert job["project_ids"] == ["A"]
+                before = dict(snapshot.versions)
+                after = dict(guard.versions)
+                assert after["project:A"] == before["project:A"] + 1
+                assert all(after[key] == value for key, value in before.items() if key != "project:A")
+            await connection.rollback()
+    _run_async(scenario())
 
 
 def test_batched_input_closure_matches_original_reader_and_retains_absence(postgres_dsn):

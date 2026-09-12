@@ -660,8 +660,8 @@ accepting an adjacent event. PostgreSQL notification waits use bounded native
 `notifies(timeout=..., stop_after=1)` intervals, and cancellation finishes the
 active interval, stops before the original heartbeat timeout, and then returns
 the shared pool lease, so a closed SSE client cannot hand an `ACTIVE`
-connection to the next mutation or retain scarce pool capacity. Sessions have a
-server-side seven-day absolute age,
+connection to the next mutation or retain scarce pool capacity. Sessions retain
+token validation and explicit revocation, without an absolute login-age timeout,
 and every async database component shares one bounded PostgreSQL pool with
 pool-wait metrics. Full flow-leaf rebuilds partition the stable source order
   across at most four spawn-isolated compute processes and retain the established

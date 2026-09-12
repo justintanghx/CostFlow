@@ -9,6 +9,29 @@ from collections.abc import Iterable
 import pytest
 
 
+@pytest.mark.parametrize("error", [MemoryError("allocation"), ValueError("invalid JSON")])
+def test_response_decoder_never_retries_through_text(error):
+    from costflow.services.cloud_runtime import SnapshotVerificationError, _response_payload
+
+    class Response:
+        status_code = 200
+        calls = 0
+
+        def json(self):
+            self.calls += 1
+            raise error
+
+        @property
+        def text(self):
+            raise AssertionError("second complete decode")
+
+    response = Response()
+    expected = MemoryError if isinstance(error, MemoryError) else SnapshotVerificationError
+    with pytest.raises(expected):
+        _response_payload(response)
+    assert response.calls == 1
+
+
 def test_httpx_cloud_runtime_ignores_machine_proxy_environment(monkeypatch):
     from costflow.services.cloud_runtime import HttpxCloudRuntimeAdapter, SessionReady
 

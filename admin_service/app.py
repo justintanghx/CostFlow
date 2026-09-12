@@ -842,7 +842,6 @@ async def reject_account_request(
 
 SESSION_ONLINE_SECONDS = 180  # last_seen within this window = "online"
 SESSION_LIST_WINDOW_SECONDS = 1800  # only list sessions seen within this window
-SESSION_MAX_ABSOLUTE_AGE_SECONDS = 7 * 24 * 60 * 60
 SESSIONS_TABLE = "cloud_sessions"
 
 
@@ -850,24 +849,6 @@ def _utcnow():
     from datetime import UTC, datetime
 
     return datetime.now(UTC)
-
-
-def _session_exceeded_absolute_age(login_at: object, *, now=None) -> bool:
-    """Fail closed when an existing session is older than seven days."""
-    from datetime import UTC, datetime, timedelta
-
-    if not login_at:
-        return True
-    try:
-        parsed = datetime.fromisoformat(str(login_at).replace("Z", "+00:00"))
-    except ValueError:
-        return True
-    if parsed.tzinfo is None:
-        parsed = parsed.replace(tzinfo=UTC)
-    current = now or _utcnow()
-    return current - parsed.astimezone(UTC) > timedelta(
-        seconds=SESSION_MAX_ABSOLUTE_AGE_SECONDS
-    )
 
 
 async def require_user(authorization: str | None = Header(default=None)) -> dict:
@@ -970,14 +951,6 @@ async def session_heartbeat(body: HeartbeatBody, caller: dict = Depends(require_
                     detail={
                         "code": "session_revoked",
                         "message": "session was revoked by an administrator",
-                    },
-                )
-            if rows and _session_exceeded_absolute_age(rows[0].get("login_at"), now=now):
-                raise HTTPException(
-                    status_code=401,
-                    detail={
-                        "code": "session_expired",
-                        "message": "session exceeded the seven day absolute age limit",
                     },
                 )
             up = await cli.post(

@@ -256,7 +256,7 @@ def test_session_heartbeat_returns_explicit_active_ready_contract(monkeypatch) -
     assert response.json()["project_ids"] == ["project-1"]
 
 
-def test_session_heartbeat_rejects_absolute_age_over_seven_days(monkeypatch) -> None:
+def test_session_heartbeat_accepts_active_session_over_seven_days(monkeypatch) -> None:
     from admin_service import app as admin_app
 
     _HeartbeatRestClient.existing_payload = [
@@ -284,11 +284,7 @@ def test_session_heartbeat_rejects_absolute_age_over_seven_days(monkeypatch) -> 
     finally:
         admin_app.app.dependency_overrides.clear()
 
-    assert response.status_code == 401
-    assert response.json()["detail"] == {
-        "code": "session_expired",
-        "message": "session exceeded the seven day absolute age limit",
-    }
+    assert response.status_code == 200
 
 
 def test_force_offline_revokes_session_instead_of_deleting(monkeypatch) -> None:

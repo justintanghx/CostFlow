@@ -3218,7 +3218,8 @@ class PostgresBusinessRepository:
         if clean_job_type not in KNOWN_JOB_TYPES:
             raise MutationRejected(400, "unknown_job_type", "compute job type is not registered")
         if {"mutation_entity_type", "dependency_global", "candidate_change", "financial_change",
-            "requires_supplier_rollup"} & body.scope.keys():
+            "requires_supplier_rollup", "scope_version", "scope_kind", "write_project_ids",
+            "comparison_project_ids", "global_reason"} & body.scope.keys():
             raise MutationRejected(400, "invalid_compute_scope", "dependency classification is server-owned")
         project_ids = _trusted_compute_job_project_ids(body, user)
         if clean_job_type == APPLY_AI_COST_ANALYSIS_JOB_TYPE:
