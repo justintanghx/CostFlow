@@ -1560,6 +1560,10 @@ EXTENDED_STRINGS: dict[str, dict[str, str]] = {
         "zh": "确认导入预览",
         "en": "Confirm Import Preview",
     },
+    "import.preview.delta_summary": {
+        "zh": "{label} 导入预览\n记录：{rows}\n模式：{import_mode}\n内容未变：{exact_existing}\n需上传并核对：{upload_rows}\n缺失并将移除：{retired}\n导入编号：{run_id}",
+        "en": "{label} import preview\nRecords: {rows}\nMode: {import_mode}\nUnchanged content: {exact_existing}\nUpload and verify: {upload_rows}\nMissing records to remove: {retired}\nImport ID: {run_id}",
+    },
     "import.preview.summary": {
         "zh": (
             "{label} 已上传并生成可恢复的服务器预览。\n\n"

@@ -250,6 +250,17 @@ Always retain total click-to-authority duration and real-network measurements.
   Wrong-source and other-user lookups return 404. All 21 adapter tests passed;
   Ruff passed. Real Qt entry acceptance and in-flight recovery concurrency still
   need dedicated verification; complete-scale byte/latency targets are unproven.
+- Qt follow-up: real source parser, QThread lifecycle, actual preview dialog
+  confirmation click, HTTP and PostgreSQL passed in one scenario. It verifies
+  off-GUI parsing, no commit or cache invalidation before acceptance, and one
+  invalidation after confirmed persistence. Eight focused Qt/lifecycle checks
+  passed, including the retained raw-preview recovery and unchanged-source
+  timestamp path. This does not yet prove every MainWindow view's authoritative
+  repaint or the in-flight recovery race.
+- Delta preview now has its own bilingual summary: unchanged, required upload
+  and missing-record counts. It no longer claims an entire file has already
+  been uploaded or shows uncomputed new/amount-change counts as zero. Existing
+  Ramp preview remains unchanged. Ruff/diff checks passed.
 - This is not completed two-phase upload. Ramp path,
   shared client hash normalization and removal of the legacy full manifest
   serialization remain required before P1 acceptance.

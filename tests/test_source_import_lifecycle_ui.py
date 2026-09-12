@@ -7,6 +7,68 @@ import pytest
 
 from costflow.services.raw_file_import_client import RawImportFailed
 from costflow.views.source_import_preview_dialog import SourceImportPreviewDialog
+from tests.test_business_api_postgres_roundtrip import postgres_dsn as _postgres_dsn
+
+postgres_dsn = _postgres_dsn
+
+
+def test_delta_qt_worker_uses_real_workbook_http_and_postgres(postgres_dsn, tmp_path, qapp, qtbot):
+    from costflow.services.business_api_source_imports import BusinessApiSourceImportLifecycle
+    from costflow.workers.business_api_source_import_worker import BusinessApiSourceImportWorker
+    from tests.test_source_refresh_postgres import (
+        test_source_inventory_http_requires_permission_and_valid_identity,
+    )
+
+    ui_thread = threading.get_ident()
+
+    def run_worker(delta, calls):
+        parsed_threads = []
+        preview_method = delta.preview
+
+        def observed_preview(**kwargs):
+            parsed_threads.append(threading.get_ident())
+            return preview_method(**kwargs)
+
+        delta.preview = observed_preview
+        invalidations, previews, results, errors = [], [], [], []
+        lifecycle = BusinessApiSourceImportLifecycle(delta, invalidate_caches=lambda: invalidations.append(True))
+        worker = BusinessApiSourceImportWorker(lifecycle)
+
+        def decide(preview):
+            from PyQt6.QtCore import Qt
+            from PyQt6.QtWidgets import QDialog, QDialogButtonBox
+
+            from costflow.app.controllers.refresh import format_source_import_preview
+
+            assert threading.get_ident() == ui_thread
+            assert calls == ["/source/inventory"] and invalidations == []
+            dialog = SourceImportPreviewDialog(None, "Import", format_source_import_preview("Payment", preview))
+            qtbot.addWidget(dialog)
+            dialog.show()
+            confirm = next(button for button in dialog.buttons.buttons()
+                           if dialog.buttons.buttonRole(button) == QDialogButtonBox.ButtonRole.AcceptRole)
+            qtbot.mouseClick(confirm, Qt.MouseButton.LeftButton)
+            assert dialog.result() == QDialog.DialogCode.Accepted
+            previews.append(preview)
+            worker.confirm_preview()
+
+        worker.preview_ready.connect(decide)
+        worker.confirmed.connect(results.append)
+        worker.failed.connect(errors.append)
+        worker.start()
+        try:
+            qtbot.waitUntil(lambda: not worker.isRunning(), timeout=20000)
+            qapp.processEvents()
+            assert errors == [] and len(results) == len(previews) == 1
+            assert parsed_threads and all(value != ui_thread for value in parsed_threads)
+            assert invalidations == [True]
+            return previews[0], results[0]
+        finally:
+            if worker.isRunning():
+                worker.cancel()
+            worker.wait(5000)
+
+    test_source_inventory_http_requires_permission_and_valid_identity(postgres_dsn, tmp_path, worker_runner=run_worker)
 
 
 class _Lifecycle:
@@ -1408,7 +1470,7 @@ def test_manual_source_button_runs_preview_confirm_off_ui_thread_then_refreshes(
         assert window._manual_import_refreshed is False
 
 
-def test_flow_source_lifecycle_invalidates_caches_only_after_confirm(tmp_path, monkeypatch) -> None:
+def test_legacy_flow_source_lifecycle_invalidates_caches_only_after_confirm(tmp_path, monkeypatch) -> None:
     from costflow.services.business_api_source_imports import (
         BusinessApiFlowSourceImportAdapter,
     )
@@ -1419,6 +1481,9 @@ def test_flow_source_lifecycle_invalidates_caches_only_after_confirm(tmp_path, m
     requests = []
 
     class FakeRawClient:
+        def resume(self, request, **kwargs):
+            return self.upload(request, **kwargs)
+
         def upload(self, request, **_kwargs):
             requests.append(request)
             events.append("preview")
@@ -1470,6 +1535,11 @@ def test_flow_source_lifecycle_invalidates_caches_only_after_confirm(tmp_path, m
         cloud,
         org_id="org-cloud",
     )
+    # An existing raw-file preview must resume through its original protocol.
+    slot = adapter._identity_slot(import_type="source_speed_lark", file_path=str(path),
+                                  import_mode="incremental", form_key="")
+    adapter._save_pending_identity(slot, {"idempotency_key": "source_speed_lark-legacy",
+                                         "base_revision": 3, "protocol": "raw_file"})
     lifecycle = adapter.begin_import(
         source_key="speed_lark",
         file_path=str(path),

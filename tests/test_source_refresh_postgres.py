@@ -37,7 +37,7 @@ def test_desktop_source_delta_hash_matches_authoritative_normalization(extra):
         source_content_hash({**row, "currency": "EUR"}, "speed_lark")
 
 
-def test_source_inventory_http_requires_permission_and_valid_identity(postgres_dsn, tmp_path):
+def test_source_inventory_http_requires_permission_and_valid_identity(postgres_dsn, tmp_path, worker_runner=None):
     import selectors
 
     from fastapi.testclient import TestClient
@@ -115,10 +115,14 @@ def test_source_inventory_http_requires_permission_and_valid_identity(postgres_d
             actor_session_id="inventory-session", idempotency_key="desktop-delta-payment", base_revision=0,
             client_version="2.3.2", import_mode="snapshot")
         worker = SourceDeltaWorker(raw_client, raw_request, source_key="payment_lark")
-        preview = worker.preview()
-        assert preview["status"] == "awaiting_confirmation" and calls == ["/source/inventory"]
+        if worker_runner is None:
+            preview = worker.preview()
+            assert calls == ["/source/inventory"]
+            terminal = worker.confirm()
+        else:
+            preview, terminal = worker_runner(worker, calls)
+        assert preview["status"] == "awaiting_confirmation"
         assert preview["report"]["delta_upload_rows"] == 1
-        terminal = worker.confirm()
         assert terminal["status"] == "succeeded" and terminal["rows_imported"] == 1
         resumed = SourceDeltaWorker(raw_client, raw_request, source_key="payment_lark", resume_existing=True)
         assert resumed.preview() == terminal

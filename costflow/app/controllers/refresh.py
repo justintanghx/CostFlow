@@ -160,13 +160,14 @@ def format_source_import_preview(label: str, preview: dict) -> str:
     retired = counts.get("retire", reconciliation.get("missing_rows", 0))
     confirm_allowed = reconciliation.get("confirm_allowed", True) is True
     lines = [
-        t("import.preview.summary").format(
+        t("import.preview.delta_summary" if "delta_upload_rows" in report else "import.preview.summary").format(
             label=label,
             rows=int(rows or 0),
             rows_skipped=int(rows_skipped or 0),
             import_mode=import_mode_text,
             form_key=form_text,
             exact_existing=int(exact_existing or 0),
+            upload_rows=int(report.get("delta_upload_rows") or 0),
             new_rows=int(new_rows or 0),
             amount_changes=int(counts.get("amount_only_change") or 0),
             retired=int(retired or 0),
