@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
+import threading
 from datetime import UTC, datetime
 
 from costflow.schema import record_id_for_key
@@ -78,3 +80,83 @@ def build_source_inventory(rows, *, source_key, base_revision, import_mode):
     return {"protocol": "source.delta.v1", "source_key": source_key,
             "base_revision": base_revision, "import_mode": import_mode,
             "items": [{"record_key": key, "content_hash": selected[key]} for key in sorted(selected)]}
+
+
+class SourceDeltaWorker:
+    """Use the existing worker lifecycle and authenticated raw-client transport."""
+
+    def __init__(self, client, request, *, source_key, resume_existing=False):
+        self.client, self.request, self.source_key = client, request, source_key
+        self.resume_existing = resume_existing
+        self.cancelled = threading.Event()
+        self.commit_body = None
+        self.result = None
+
+    def cancel(self):
+        self.cancelled.set()
+        self.client.cancel_active()
+
+    def _check_cancelled(self):
+        from .raw_file_import_client import ImportCancelled
+
+        if self.cancelled.is_set():
+            raise ImportCancelled("source delta import cancelled")
+
+    def _post(self, path, body):
+        from .raw_file_import_client import _json_body
+
+        return self.client._send_json(self.request, path=path, body=_json_body(body))
+
+    def preview(self, *, progress=None):
+        from costflow.integrations.source_ingestion import transform_artifact_to_flow_rows
+
+        from .raw_file_import_client import RawImportFailed
+
+        self._check_cancelled()
+        if self.resume_existing:
+            try:
+                self.result = self._post("/source/delta/result", {
+                    "source_key": self.source_key, "idempotency_key": self.request.idempotency_key})
+            except RawImportFailed as exc:
+                if exc.status != 404 or exc.code != "source_delta_not_found":
+                    raise
+            else:
+                return {**self.result, "status": "succeeded"}
+        rows = [normalized_source_row(row) for row in
+                transform_artifact_to_flow_rows(self.source_key, self.request.file_path)]
+        self._check_cancelled()
+        inventory = build_source_inventory(rows, source_key=self.source_key,
+            base_revision=self.request.base_revision, import_mode=self.request.import_mode)
+        checked = self._post("/source/inventory", inventory)
+        self._check_cancelled()
+        needed = set(checked["upload_record_keys"])
+        if not needed.issubset({row["record_key"] for row in rows}):
+            raise ValueError("source inventory requested an unknown record")
+        self.commit_body = {"source_kind": "source_rows", "source_key": self.source_key,
+            "base_revision": self.request.base_revision, "client_import_id": self.request.idempotency_key,
+            "actor_session_id": self.request.actor_session_id, "idempotency_key": self.request.idempotency_key,
+            "source_detail": os.path.basename(self.request.file_path), "import_mode": self.request.import_mode,
+            "rows": [row for row in rows if row["record_key"] in needed], "inventory": inventory,
+            "inventory_hash": checked["inventory_hash"], "removed_record_keys": checked["removed_record_keys"]}
+        if progress:
+            progress(len(rows), len(rows))
+        return {"status": "awaiting_confirmation", "run_id": self.request.idempotency_key,
+            "report": {"rows": len(rows), "import_mode": self.request.import_mode,
+                "delta_upload_rows": len(needed), "identity_reconciliation": {
+                    "counts": {"exact_existing": checked["unchanged_count"], "retire": len(checked["removed_record_keys"])},
+                    "missing_record_keys": checked["removed_record_keys"], "confirm_allowed": True}}}
+
+    def confirm(self, *, ramp_resolutions=None):
+        self._check_cancelled()
+        if ramp_resolutions:
+            raise ValueError("Ramp reconciliation requires its dedicated source lifecycle")
+        if self.result is None:
+            if self.commit_body is None:
+                raise ValueError("source delta requires a confirmed preview")
+            self.result = self._post("/source/delta", self.commit_body)
+        return {**self.result, "status": "succeeded"}
+
+    def cancel_preview(self):
+        self.cancelled.set()
+        self.commit_body = None
+        return {"status": "cancelled"}

@@ -3039,6 +3039,20 @@ class PostgresBusinessRepository:
                 )
         return response
 
+    async def source_delta_result(self, body, *, user):
+        conn = await self._pool.acquire()
+        async with conn:
+            async with conn.cursor() as cur:
+                # Wait for an in-flight attempt with this identity to commit or
+                # roll back before reporting that no result exists.
+                await self._lock_mutation_idempotency_key(cur, body.idempotency_key)
+                row = await self._mutation_by_idempotency_key(cur, body.idempotency_key)
+                if (row is None or user.org_id != "local" or row["user_id"] != user.user_id
+                    or row["entity_type"] != "source_rows" or row["entity_id"] != body.source_key
+                    or row["operation"] != "import"):
+                    return None
+                return await self._source_import_response_from_row(cur, row)
+
     async def commit_source_delta(self, body, *, user, impact, operation_id, diagnostics_id):
         from .models import SourceDeltaCommitRequest
 

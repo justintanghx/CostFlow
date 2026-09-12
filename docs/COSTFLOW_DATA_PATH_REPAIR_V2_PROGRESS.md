@@ -234,12 +234,23 @@ Always retain total click-to-authority duration and real-network measurements.
   USD, whitespace, Unicode, provenance, explicit raw JSON, malformed/non-object
   raw JSON, row parsing and stable identities. Duplicate identities and foreign
   currency are rejected. Focused parity tests and Ruff passed.
-- The desktop currently uploads raw files and resumes server-held previews.
-  Switching it requires retaining that preview/cancel workflow and recovering
-  uncertain commits by the same identity across restart; simply replacing the
-  upload call would lose this behavior. The new encoder is not yet selected by
-  the real import entry and no upload-volume improvement is claimed.
-- This is not completed two-phase upload. Client lifecycle integration, Ramp path,
+- Speed/Payment begin_import now selects SourceDeltaWorker for new imports.
+  It parses with the existing source_ingestion transformer, requests inventory,
+  retains only required bodies for confirmation, and uses the existing Qt
+  lifecycle/cache-invalidating terminal. Existing pending raw imports retain
+  their original resume path; pending identities store their selected protocol.
+- Added authenticated /source/delta/result, restricted to the submitting user
+  and source. It takes the same idempotency lock before reading, avoiding a
+  false not-found while an uncertain prior transaction is in flight. Desktop
+  resume checks this result before parsing/uploading again. No source body is
+  exposed by the lookup.
+- A real Payment workbook through the desktop worker, existing HTTP transport,
+  FastAPI and PostgreSQL passed preview-without-commit, confirmation, exact
+  terminal recovery, unchanged-body suppression and cancel-without-commit.
+  Wrong-source and other-user lookups return 404. All 21 adapter tests passed;
+  Ruff passed. Real Qt entry acceptance and in-flight recovery concurrency still
+  need dedicated verification; complete-scale byte/latency targets are unproven.
+- This is not completed two-phase upload. Ramp path,
   shared client hash normalization and removal of the legacy full manifest
   serialization remain required before P1 acceptance.
 

@@ -380,7 +380,9 @@ def test_lark_adapter_uses_complete_source_import_budget(
 def test_source_adapter_reuses_unknown_preview_identity_until_terminal(
     tmp_path, monkeypatch
 ) -> None:
+    from costflow.integrations import source_ingestion
     from costflow.services import business_api_source_imports as module
+    from costflow.services import source_delta
     from costflow.services.raw_file_import_client import RawImportFailed
 
     path = tmp_path / "speed.xlsx"
@@ -389,16 +391,18 @@ def test_source_adapter_reuses_unknown_preview_identity_until_terminal(
     resume_flags = []
 
     class _RawClient:
-        def upload(self, request, **_kwargs):
+        def _send_json(self, request, **_kwargs):
             requests.append(request)
             raise RawImportFailed("response lost", code="network_error", retryable=True)
 
-    class _Worker(module.RawFileImportWorker):
-        def __init__(self, client, request, *, resume_existing=False):
-            super().__init__(client, request, resume_existing=resume_existing)
+    class _Worker(source_delta.SourceDeltaWorker):
+        def __init__(self, client, request, *, source_key, resume_existing=False):
+            super().__init__(client, request, source_key=source_key, resume_existing=resume_existing)
             resume_flags.append(resume_existing)
 
-    monkeypatch.setattr(module, "RawFileImportWorker", _Worker)
+    monkeypatch.setattr(source_delta, "SourceDeltaWorker", _Worker)
+    monkeypatch.setattr(source_ingestion, "transform_artifact_to_flow_rows",
+                        lambda *_args: [{"record_key": "row-1", "amount": "10"}])
     monkeypatch.setattr(
         module,
         "build_raw_file_import_client_from_cloud",
@@ -418,7 +422,7 @@ def test_source_adapter_reuses_unknown_preview_identity_until_terminal(
     second = adapter.begin_import(source_key="speed_lark", file_path=str(path))
 
     assert resume_flags == [False, True]
-    assert first._worker._request.idempotency_key == second._worker._request.idempotency_key
+    assert first._worker.request.idempotency_key == second._worker.request.idempotency_key
 
 
 @pytest.mark.parametrize(

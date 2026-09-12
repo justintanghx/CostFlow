@@ -37,7 +37,7 @@ def test_desktop_source_delta_hash_matches_authoritative_normalization(extra):
         source_content_hash({**row, "currency": "EUR"}, "speed_lark")
 
 
-def test_source_inventory_http_requires_permission_and_valid_identity(postgres_dsn):
+def test_source_inventory_http_requires_permission_and_valid_identity(postgres_dsn, tmp_path):
     import selectors
 
     from fastapi.testclient import TestClient
@@ -48,7 +48,8 @@ def test_source_inventory_http_requires_permission_and_valid_identity(postgres_d
 
     class Auth(_Auth):
         async def user_from_bearer(self, token):
-            return UserContext(user_id="inventory-user", role="super_admin" if token == "admin" else "viewer")
+            return UserContext(user_id="other-user" if token == "other-admin" else "inventory-user",
+                role="super_admin" if token in {"admin", "other-admin"} else "viewer")
 
     repository = PostgresBusinessRepository(postgres_dsn)
     app = create_app(Settings(api_version="0.1.0", min_client_version="2.2.0",
@@ -79,6 +80,60 @@ def test_source_inventory_http_requires_permission_and_valid_identity(postgres_d
         assert committed.json()["rows_imported"] == 1 and committed.json()["revision"] == 1
         replay = client.post("/source/delta", json=commit_body, headers=write_headers)
         assert replay.status_code == 200 and replay.json() == committed.json()
+        identity = {"source_key": "speed_lark", "idempotency_key": "http-source-delta"}
+        recovered = client.post("/source/delta/result", json=identity, headers=headers)
+        assert recovered.status_code == 200 and recovered.json() == committed.json()
+        assert client.post("/source/delta/result", json={**identity, "source_key": "payment_lark"}, headers=headers).status_code == 404
+        assert client.post("/source/delta/result", json=identity,
+            headers={**headers, "Authorization": "Bearer other-admin"}).status_code == 404
+        from urllib.parse import urlsplit
+
+        from openpyxl import Workbook
+
+        from costflow.services.raw_file_import_client import RawFileImportClient, RawImportRequest
+        from costflow.services.source_delta import SourceDeltaWorker
+
+        path = tmp_path / "delta-payment.xlsx"
+        workbook = Workbook()
+        workbook.active.title = "Payment Request 2026"
+        prefix = "Payment Details (Project Expense - Hard Cost)"
+        workbook.active.append(["Request No.", "Status", "Level", "Confirm Total Amount", prefix + "-Project",
+                               prefix + "-Cost Code", prefix + "-Reason for payment", prefix + "-Amount"])
+        workbook.active.append(["delta-payment-1", "Approved", "Project Expense (Hard Cost)", "10",
+                               "Project One", "01-01-0010", "Materials", "10"])
+        workbook.save(path)
+        calls = []
+
+        def transport(method, url, request_headers, chunks, timeout):
+            route = urlsplit(url).path
+            calls.append(route)
+            response = client.request(method, route, headers=request_headers, content=b"".join(chunks))
+            return response.status_code, response.content
+
+        raw_client = RawFileImportClient(base_url="http://testserver", token_provider=lambda: "admin", transport=transport)
+        raw_request = RawImportRequest(import_type="source_payment_lark", file_path=str(path), org_id="local",
+            actor_session_id="inventory-session", idempotency_key="desktop-delta-payment", base_revision=0,
+            client_version="2.3.2", import_mode="snapshot")
+        worker = SourceDeltaWorker(raw_client, raw_request, source_key="payment_lark")
+        preview = worker.preview()
+        assert preview["status"] == "awaiting_confirmation" and calls == ["/source/inventory"]
+        assert preview["report"]["delta_upload_rows"] == 1
+        terminal = worker.confirm()
+        assert terminal["status"] == "succeeded" and terminal["rows_imported"] == 1
+        resumed = SourceDeltaWorker(raw_client, raw_request, source_key="payment_lark", resume_existing=True)
+        assert resumed.preview() == terminal
+        assert calls == ["/source/inventory", "/source/delta", "/source/delta/result"]
+        from dataclasses import replace
+
+        from costflow.services.raw_file_import_client import ImportCancelled
+
+        cancelled = SourceDeltaWorker(raw_client, replace(raw_request,
+            idempotency_key="cancelled-delta", base_revision=terminal["revision"]), source_key="payment_lark")
+        assert cancelled.preview()["report"]["delta_upload_rows"] == 0
+        assert cancelled.cancel_preview()["status"] == "cancelled"
+        with pytest.raises(ImportCancelled):
+            cancelled.confirm()
+        assert calls.count("/source/delta") == 1
 
 
 def test_financial_leaf_input_difference_ignores_receipt_and_numeric_representation():

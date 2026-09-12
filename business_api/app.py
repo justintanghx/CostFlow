@@ -70,6 +70,7 @@ from .models import (
     RuntimeSnapshotEnvelope,
     RuntimeSnapshotManifest,
     SourceDeltaCommitRequest,
+    SourceDeltaResultRequest,
     SourceImportRequest,
     SourceImportResponse,
     SourceInventoryRequest,
@@ -2928,6 +2929,20 @@ def create_app(
         except RevisionConflict as exc:
             raise HTTPException(status_code=409, detail={"code": "revision_conflict",
                 "current_revision": exc.current_revision}) from exc
+
+    @app.post("/source/delta/result", response_model=SourceImportResponse)
+    async def read_source_delta_result(
+        body: SourceDeltaResultRequest, user: UserContext = Depends(_require_user),
+    ) -> SourceImportResponse:
+        repository = app.state.repository
+        await _require_business_permission(repository, user, action=ACTION_IMPORT_SOURCE_DATA, project_ids=[])
+        read = getattr(repository, "source_delta_result", None)
+        if not callable(read):
+            raise HTTPException(501, detail={"code": "source_delta_unavailable"})
+        result = await read(body, user=user)
+        if result is None:
+            raise HTTPException(404, detail={"code": "source_delta_not_found"})
+        return result
 
     @app.post("/source/delta", response_model=SourceImportResponse)
     async def commit_source_delta(

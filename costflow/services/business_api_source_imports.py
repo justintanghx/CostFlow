@@ -307,19 +307,24 @@ class BusinessApiFlowSourceImportAdapter:
             timeout_seconds=operation_timeout,
             confirm_timeout_seconds=operation_timeout,
         )
+        use_delta = clean_source_key != SOURCE_RAMP and (
+            not pending_key or pending.get("protocol") == "source.delta.v1")
         if not pending_key:
             self._save_pending_identity(
                 identity_slot,
                 {
                     "idempotency_key": request.idempotency_key,
                     "base_revision": request.base_revision,
+                    "protocol": "source.delta.v1" if use_delta else "raw_file",
                 },
             )
-        raw_worker = RawFileImportWorker(
-            raw_client,
-            request,
-            resume_existing=bool(pending_key),
-        )
+        if use_delta:
+            from .source_delta import SourceDeltaWorker
+
+            raw_worker = SourceDeltaWorker(raw_client, request, source_key=clean_source_key,
+                                          resume_existing=bool(pending_key))
+        else:
+            raw_worker = RawFileImportWorker(raw_client, request, resume_existing=bool(pending_key))
         return BusinessApiSourceImportLifecycle(
             raw_worker,
             invalidate_caches=self._invalidate_caches,

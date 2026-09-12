@@ -270,6 +270,12 @@ class SourceInventoryResponse(BaseModel):
     unchanged_count: int
 
 
+class SourceDeltaResultRequest(BaseModel):
+    model_config = {"extra": "forbid"}
+    source_key: str = Field(min_length=1, max_length=128)
+    idempotency_key: str = Field(min_length=1, max_length=256)
+
+
 class SourceDeltaCommitRequest(SourceImportRequest):
     model_config = {"extra": "forbid"}
     rows: list[dict[str, Any]] = Field(default_factory=list, max_length=100000)
