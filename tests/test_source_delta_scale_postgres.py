@@ -1,4 +1,4 @@
-"""Full input-count checks for delta transport; not performance qualification."""
+"""Full input-count and financial-scope checks; not production timing qualification."""
 
 import json
 import uuid
@@ -22,6 +22,7 @@ postgres_dsn = _postgres_dsn
 def test_25208_source_inventory_uploads_only_200_changed_bodies(postgres_dsn, monkeypatch, record_property):
     from psycopg import AsyncCursor
 
+    monkeypatch.setenv("BUSINESS_PROJECT_PUBLICATION_MODE", "deferred_v1")
     async def scenario():
         repository = PostgresBusinessRepository(postgres_dsn)
         user = UserContext(user_id="delta-scale", role="super_admin")
@@ -31,20 +32,39 @@ def test_25208_source_inventory_uploads_only_200_changed_bodies(postgres_dsn, mo
                  "flow_type": "Speed Lark", "desc_project": f"Scale Project {index % 438:03d}",
                  "sw_project_addr": f"Scale Project {index % 438:03d}", "sw_cost_code": "01-01-0010"}
                 for index in range(25208)]
-        # The changed records span exactly twelve source project names. This
-        # test does not claim financial write scopes before projection runs.
+        # All 438 projects have real costs. Only twelve own changed records.
         for index in range(200):
             rows[index]["desc_project"] = rows[index]["sw_project_addr"] = f"Scale Project {index % 12:03d}"
         try:
+            async with repository._pool.connection() as conn:
+                await conn.execute("update cloud_project_master set project_id='scale-000',project_name='Scale Project 000' "
+                                   "where org_id='local' and project_id='project-1'")
+                await conn.execute("insert into cloud_project_master(org_id,project_id,project_name) "
+                    "select 'local','scale-'||lpad(n::text,3,'0'),'Scale Project '||lpad(n::text,3,'0') "
+                    "from generate_series(1,437) n")
+                await conn.execute("insert into cloud_cost_code_dict(org_id,code,description,level) values "
+                    "('local','01-00-0000','General',1),('local','01-01-0010','Original',3)")
+                await conn.execute("insert into business_contract_rollup_outputs(output_revision,job_id,job_type,row_count) "
+                    "values(1,'scale-contracts','recalculate_contract_rollups',0)")
             initial = SourceImportRequest(source_kind="source_rows", source_key="speed_lark", base_revision=0,
                 client_import_id=uuid.uuid4().hex, import_mode="snapshot", rows=rows)
             started = perf_counter()
             first = await repository.import_source(initial, user=user, impact=impact,
                 operation_id=initial.client_import_id, diagnostics_id="scale-seed")
             record_property("initial_source_import_ms", (perf_counter() - started) * 1000)
+            started = perf_counter()
+            baseline = await repository.run_queued_compute_jobs(max_jobs=5)
+            record_property("initial_financial_publication_ms", (perf_counter() - started) * 1000)
+            assert baseline.completed == 5 and baseline.failed == 0, baseline.model_dump()
             async with repository._pool.connection() as conn:
                 untouched_before = await (await conn.execute("select record_key,xmin::text as version "
                     "from source_transactions where record_key>='scale:00200' order by record_key")).fetchall()
+                before_heads = await (await conn.execute("select *,xmin::text as physical_version from "
+                    "business_project_financial_heads order by project_id")).fetchall()
+                assert len(before_heads) == 438
+                before_proofs = await (await conn.execute("select project_id,input_hash from business_project_financial_snapshot_read "
+                    "where output_revision=(select max(output_revision) from business_project_rollup_outputs) order by project_id")).fetchall()
+                global_before = await (await conn.execute("select revision from business_dependency_revisions where scope_key='global'")).fetchall()
             incoming = [{**row, "amount": "101", "flow_split_amount": "101"} if index < 200 else row
                         for index, row in enumerate(rows)]
             inventory = SourceInventoryRequest.model_validate(build_source_inventory(incoming,
@@ -58,14 +78,19 @@ def test_25208_source_inventory_uploads_only_200_changed_bodies(postgres_dsn, mo
                 base_revision=first.revision, client_import_id=uuid.uuid4().hex, import_mode="snapshot",
                 rows=incoming[:200], inventory=inventory, inventory_hash=checked.inventory_hash)
             assert len(json.dumps(commit.model_dump()).encode()) < len(json.dumps(initial.model_dump()).encode())
-            body_reads = []
+            body_reads, sql_times = [], {}
             execute = AsyncCursor.execute
 
             async def observe(cur, sql, params=None, **kwargs):
                 normalized = " ".join(str(sql).lower().split())
                 if normalized.startswith("select") and "raw_json" in normalized and "from source_transactions" in normalized:
                     body_reads.append(params)
-                return await execute(cur, sql, params, **kwargs)
+                query_started = perf_counter()
+                result = await execute(cur, sql, params, **kwargs)
+                stats = sql_times.setdefault(normalized, [0, 0.0])
+                stats[0] += 1
+                stats[1] += (perf_counter() - query_started) * 1000
+                return result
 
             monkeypatch.setattr(AsyncCursor, "execute", observe)
             started = perf_counter()
@@ -82,10 +107,44 @@ def test_25208_source_inventory_uploads_only_200_changed_bodies(postgres_dsn, mo
                 counts = await (await conn.execute("select count(*) as total,count(*) filter(where amount='101') as changed "
                                                   "from source_transactions where is_deleted=0")).fetchone()
                 assert dict(counts) == {"total": 25208, "changed": 200}
-                stored = await (await conn.execute("select payload from business_mutations where operation_id=%s",
+                stored = await (await conn.execute("select payload,octet_length(payload::text) as audit_bytes from business_mutations where operation_id=%s",
                                                   (commit.client_import_id,))).fetchone()
                 assert len(stored["payload"]["rows"]) == 200
                 assert stored["payload"]["source_change_counts"]["source_changed_rows"] == 200
+                assert "items" not in stored["payload"]["inventory"]
+                assert stored["payload"]["inventory"]["item_count"] == 25208
+                assert len(json.dumps(stored["payload"]["inventory"]).encode()) < 1024
+                record_property("delta_audit_payload_logical_bytes", stored["audit_bytes"])
+            # The source transaction alone is not the business terminal.
+            result = await repository.run_queued_compute_jobs(max_jobs=5)
+            record_property("delta_through_financial_publication_ms", (perf_counter() - started) * 1000)
+            assert result.completed == 5 and result.failed == 0, result.model_dump()
+            record_property("delta_sql_statement_count", sum(stats[0] for stats in sql_times.values()))
+            record_property("delta_slowest_sql", json.dumps([
+                {"statement": statement[:1000], "calls": stats[0], "elapsed_ms": round(stats[1], 3)}
+                for statement, stats in sorted(sql_times.items(), key=lambda pair: pair[1][1], reverse=True)[:15]]))
+            expected = {f"scale-{index:03d}" for index in range(12)}
+            async with repository._pool.connection() as conn:
+                timings = await (await conn.execute("select job_type,extract(epoch from finished_at-started_at)*1000 as elapsed_ms "
+                    "from business_compute_jobs where operation_id=%s order by started_at", (commit.client_import_id,))).fetchall()
+                for row in timings:
+                    record_property("delta_job_" + row["job_type"] + "_ms", float(row["elapsed_ms"]))
+                job = await (await conn.execute("select project_ids,request_scope from business_compute_jobs "
+                    "where operation_id=%s and job_type='recalculate_project_rollups'", (commit.client_import_id,))).fetchone()
+                assert set(job["project_ids"]) == expected
+                assert job["request_scope"]["scope_version"] == 2
+                after_heads = await (await conn.execute("select *,xmin::text as physical_version from "
+                    "business_project_financial_heads order by project_id")).fetchall()
+                assert {after["project_id"] for before, after in zip(before_heads, after_heads, strict=True)
+                        if before != after} == expected
+                after_proofs = await (await conn.execute("select project_id,input_hash from business_project_financial_snapshot_read "
+                    "where output_revision=(select max(output_revision) from business_project_rollup_outputs) order by project_id")).fetchall()
+                assert {after["project_id"] for before, after in zip(before_proofs, after_proofs, strict=True)
+                        if before != after} == expected
+                assert (await (await conn.execute("select count(*) as n from business_project_financial_versions")).fetchone())["n"] == 450
+                assert (await (await conn.execute("select sum((values->>'summary_dynamic_cost')::numeric) as cost "
+                    "from business_project_financial_current_read")).fetchone())["cost"] == 25208 * 100 + 200
+                assert await (await conn.execute("select revision from business_dependency_revisions where scope_key='global'")).fetchall() == global_before
         finally:
             await repository._pool.close()
 

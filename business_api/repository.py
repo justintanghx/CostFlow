@@ -333,7 +333,24 @@ _SOURCE_IMPORT_RESPONSE_SNAPSHOT_VERSION = 1
 
 
 def _source_import_request_payload(body: SourceImportRequest) -> dict[str, object]:
-    return dict(body.model_dump(mode="python"))
+    return _compact_source_inventory(dict(body.model_dump(mode="python")))
+
+
+def _compact_source_inventory(payload: dict[str, object]) -> dict[str, object]:
+    """Bind delta replay to the server-hashed manifest without storing it twice.
+
+    Changed source bodies remain in the audit. Unchanged manifest identities
+    already belong to the versioned source inventory and are not business edits.
+    The same normalization accepts historical audits containing the full list.
+    """
+    inventory = payload.get("inventory")
+    if isinstance(inventory, Mapping) and isinstance(inventory.get("items"), list):
+        items = inventory["items"]
+        encoded = json.dumps(items, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
+        payload = {**payload, "inventory": {key: value for key, value in inventory.items() if key != "items"}}
+        payload["inventory"].update(item_count=len(items), items_hash_schema="sha256.canonical_json.v1",
+                                    items_hash=hashlib.sha256(encoded.encode("utf-8")).hexdigest())
+    return payload
 
 
 def _source_import_payload_with_response(
@@ -379,7 +396,7 @@ def _stored_source_import_request_payload(payload: object) -> dict[str, object]:
     clean = dict(payload) if isinstance(payload, Mapping) else {}
     for key in _SOURCE_IMPORT_RESULT_PAYLOAD_KEYS:
         clean.pop(key, None)
-    return clean
+    return _compact_source_inventory(clean)
 
 
 class ReportSnapshotNotFound(Exception):

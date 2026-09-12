@@ -86,11 +86,14 @@ async def publish_financial_leaf_baseline(cur, *, org_id, source_key, source_rec
     baseline_complete = before.missing_leaf_count == 0
     before = before.rows
     predicate, params = _scope(source_key, source_records, alias="fact")
-    await cur.execute(f"""with {canonical_flow_cost_facts_cte()}
+    query_params = (org_id, *params)
+    if source_records is not None:
+        query_params = (*query_params, *query_params)
+    await cur.execute(f"""with {canonical_flow_cost_facts_cte(record_scoped=source_records is not None)}
         select fact.row_id,fact.source_key,fact.record_key,fact.project_id,fact.cost_code,
           fact.split_amount,fact.include_in_dynamic,fact.leaf_vendor_id,fact.leaf_vendor_name,
           fact.payee,fact.allocation_line_id
-        from canonical_flow_cost_facts fact where {predicate} order by fact.row_id""", (org_id, *params))
+        from canonical_flow_cost_facts fact where {predicate} order by fact.row_id""", query_params)
     after, writes = {}, []
     for row in await cur.fetchall():
         row_id = row["row_id"]
@@ -152,7 +155,10 @@ async def publish_resolved_financial_leaf_outputs(cur, *, org_id, source_key, so
     before = {row["row_id"]: {"project_id": row["project_id"], "financial_hash": row["financial_hash"]}
               for row in await cur.fetchall()}
     predicate, params = _scope(source_key, source_records, alias="fact")
-    await cur.execute(f"""with {canonical_flow_cost_facts_cte()}
+    query_params = (org_id, *params)
+    if source_records is not None:
+        query_params = (*query_params, *query_params)
+    await cur.execute(f"""with {canonical_flow_cost_facts_cte(record_scoped=source_records is not None)}
         select fact.row_id,fact.project_id,fact.cost_code,fact.split_amount,fact.include_in_dynamic,
           case when vendor.vendor_id is not null then 'master:'||vendor.vendor_id
             when nullif(btrim(coalesce(nullif(fact.leaf_vendor_name,''),resolution.raw_payee)), '') is not null
@@ -169,7 +175,7 @@ async def publish_resolved_financial_leaf_outputs(cur, *, org_id, source_key, so
           and override.row_id=fact.row_id and coalesce(override.is_deleted,0)=0
         left join business_contract_attribution_rows attribution on attribution.org_id=fact.org_id
           and attribution.row_id=fact.row_id and attribution.project_id=fact.project_id
-        where fact.include_in_dynamic='yes' and {predicate} order by fact.row_id""", (org_id, *params))
+        where fact.include_in_dynamic='yes' and {predicate} order by fact.row_id""", query_params)
     after = {}
     for row in await cur.fetchall():
         if row["row_id"] in after:

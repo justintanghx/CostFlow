@@ -80,6 +80,26 @@ def test_source_inventory_http_requires_permission_and_valid_identity(postgres_d
         assert committed.json()["rows_imported"] == 1 and committed.json()["revision"] == 1
         replay = client.post("/source/delta", json=commit_body, headers=write_headers)
         assert replay.status_code == 200 and replay.json() == committed.json()
+        # A supplied inventory_hash cannot hide a changed manifest on replay.
+        altered_inventory = {**body, "items": [{"record_key": "different-source", "content_hash": body["items"][0]["content_hash"]}]}
+        assert client.post("/source/delta", json={**commit_body, "inventory": altered_inventory},
+                           headers=write_headers).status_code == 409
+        from psycopg import Connection
+        from psycopg.types.json import Jsonb
+
+        from business_api.models import SourceDeltaCommitRequest
+
+        with Connection.connect(postgres_dsn) as conn:
+            audit_payload = conn.execute("select payload from business_mutations where operation_id=%s",
+                                         (committed.json()["operation_id"],)).fetchone()[0]
+            assert "items" not in audit_payload["inventory"]
+            assert audit_payload["inventory"]["item_count"] == 1
+            # Old audit rows retained the complete validated request manifest.
+            audit_payload["inventory"] = SourceDeltaCommitRequest.model_validate(commit_body).inventory.model_dump()
+            conn.execute("update business_mutations set payload=%s where operation_id=%s",
+                         (Jsonb(audit_payload), committed.json()["operation_id"]))
+        legacy_replay = client.post("/source/delta", json=commit_body, headers=write_headers)
+        assert legacy_replay.status_code == 200 and legacy_replay.json() == committed.json()
         identity = {"source_key": "speed_lark", "idempotency_key": "http-source-delta"}
         recovered = client.post("/source/delta/result", json=identity, headers=headers)
         assert recovered.status_code == 200 and recovered.json() == committed.json()
@@ -549,7 +569,7 @@ def test_single_leaf_edit_produces_and_publishes_only_its_financial_project(
                 operation_id=request.client_import_id, diagnostics_id="exact-import")
             initial = await repository.run_queued_compute_jobs(max_jobs=5)
             assert initial.completed == 5, initial.model_dump()
-            before = await read("select project_id,values,input_proof,input_hash from business_project_rollup_snapshot_rows "
+            before = await read("select project_id,values,input_proof,input_hash from business_project_financial_snapshot_read "
                                 "where project_id=any(%s::text[]) and output_revision=(select max(output_revision) from business_project_rollup_outputs) order by project_id", (untouched,))
             target = (await read("select * from business_flow_projection_leaf_rows "
                                 "where record_key=%s and recognized_project_id='A' and is_leaf", (f"exact:{record}",)))[0]
@@ -600,7 +620,7 @@ def test_single_leaf_edit_produces_and_publishes_only_its_financial_project(
                 assert await asyncio.to_thread(pending_state) == "pending"
             completed = await repository.run_queued_compute_jobs(max_jobs=10)
             assert completed.failed == 0 and completed.completed > 0, completed.model_dump()
-            assert await read("select project_id,values,input_proof,input_hash from business_project_rollup_snapshot_rows "
+            assert await read("select project_id,values,input_proof,input_hash from business_project_financial_snapshot_read "
                               "where project_id=any(%s::text[]) and output_revision=(select max(output_revision) from business_project_rollup_outputs) order by project_id", (untouched,)) == before
             persisted = await read("select project_ids from business_compute_jobs where operation_id=%s "
                                    "and job_type in ('recalculate_supplier_rollups','recalculate_project_rollups')", (operation_id,))
@@ -1470,7 +1490,7 @@ def test_ramp_change_queues_only_resolved_financial_project(postgres_dsn, monkey
             result = await repository.run_queued_compute_jobs(max_jobs=5)
             assert result.completed == 5, result.model_dump()
             async with repository._pool.connection() as conn:
-                before = await (await conn.execute("select values,input_proof,input_hash from business_project_rollup_snapshot_rows "
+                before = await (await conn.execute("select values,input_proof,input_hash from business_project_financial_snapshot_read "
                     "where project_id='B' order by output_revision desc limit 1")).fetchone()
                 assert before is not None
                 global_before = await (await conn.execute("select revision from business_dependency_revisions where scope_key='global'")).fetchall()
@@ -1492,7 +1512,7 @@ def test_ramp_change_queues_only_resolved_financial_project(postgres_dsn, monkey
                 assert {row["job_type"]: row["project_ids"] for row in jobs} == {
                     "fingerprint_source_rows": [], "rebuild_split_rows": [], "rebuild_vendor_resolution": ["A"],
                     "recalculate_supplier_rollups": ["A"], "recalculate_project_rollups": ["A"]}
-                after = await (await conn.execute("select values,input_proof,input_hash from business_project_rollup_snapshot_rows "
+                after = await (await conn.execute("select values,input_proof,input_hash from business_project_financial_snapshot_read "
                     "where project_id='B' order by output_revision desc limit 1")).fetchone()
                 assert after == before
                 leaves = await (await conn.execute("select recognized_project_id,split_amount "

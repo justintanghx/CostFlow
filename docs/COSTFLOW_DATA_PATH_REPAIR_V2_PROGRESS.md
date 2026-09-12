@@ -36,6 +36,39 @@ No production changes, final Gate, production migrations or performance claims h
 made. Each status requires evidence; a passing pure helper test does not satisfy
 PostgreSQL, real UI, independent clients or the full-scale timing requirements.
 
+## Full source-to-financial scale checkpoint, 2026-09-13
+
+- The existing 25,208-row source test now seeds 438 actual cost projects, runs
+  initial authoritative projections, commits exactly 200 changed records and
+  waits for all five dependent jobs. Exactly 12 financial heads/proofs change;
+  426 peer heads retain their physical versions. There are 450 immutable
+  financial versions after the update, and total cost rises by exactly 200.
+  Source bodies for the other 25,008 records remain physically unchanged.
+- Full-chain measurement exposed 452 SQL statements and two expensive canonical
+  leaf joins. Record-scoped canonical inputs now materialize only the selected
+  leaves before joining sources and overrides; the financial rules are shared
+  unchanged. The measured fixture chain fell from 8,816 ms to 6,318 ms. This is
+  still above 5 seconds and is not UI/P95/production performance acceptance.
+- Delta import audit previously retained the complete identity/hash inventory
+  in both mutation writes. It now stores a server-computed manifest summary and
+  the actual changed bodies. Replay hashes the supplied manifest itself; a
+  caller cannot hide changed identities behind the same claimed inventory hash.
+  Real HTTP tests verify normal replay, altered-manifest rejection, response
+  recovery and compatibility with an old full-inventory audit.
+- The final compact-audit full-scale check passed: audit logical JSON is
+  124,080 bytes, source commit 1,167 ms, whole fixture update chain 6,407 ms.
+  Financial publication remains the largest job at 2,652 ms. SQL count/timing
+  and job wall-clock intervals are recorded through existing JUnit properties.
+  The fixture chain includes intermediate source readback assertions, and its
+  SQL count includes those probes; it is not a clean UI latency measurement.
+  These observations do not waive the 5-second end-to-end requirement. Initial
+  full seed/import computation is reported separately rather than excluded from
+  the test's total duration.
+- Twelve focused real PostgreSQL edit/source/Ramp paths also passed, including
+  A-only writes, moves, additions/deletions, provenance-only changes and retained
+  peer financial seals. Two canonical-lineage checks and Ruff passed. Legacy
+  physical financial reads in these tests now use the actual compatible view.
+
 ## Note-only financial version separation checkpoint, 2026-09-13
 
 - Migration 069 adds immutable, organization-isolated presentation objects and
