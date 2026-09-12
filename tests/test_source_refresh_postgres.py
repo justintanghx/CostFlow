@@ -42,6 +42,21 @@ def test_source_inventory_http_requires_permission_and_valid_identity(postgres_d
         assert client.post("/source/inventory", json={**body, "items": body["items"] * 2}, headers=headers).status_code == 422
         assert client.post("/source/inventory", json=body,
             headers={**headers, "Authorization": "Bearer viewer"}).status_code == 403
+        from business_api.source_import_changes import source_content_hash
+
+        request = SourceImportRequest(source_kind="source_rows", source_key="speed_lark", base_revision=0,
+            import_mode="incremental", rows=[{"record_key": "new-source", "amount": "10", "payee": "Acme"}])
+        body["items"][0]["content_hash"] = source_content_hash(request.rows[0], "speed_lark")
+        verified = client.post("/source/inventory", json=body, headers=headers).json()
+        commit_body = {**request.model_dump(), "inventory": body, "inventory_hash": verified["inventory_hash"],
+                       "removed_record_keys": [], "client_import_id": "http-source-delta"}
+        write_headers = {**headers, "X-CostFlow-Actor-Session-Id": "inventory-session", "Idempotency-Key": "http-source-delta"}
+        assert client.post("/source/delta", json={**commit_body, "rows": []}, headers=write_headers).status_code == 400
+        committed = client.post("/source/delta", json=commit_body, headers=write_headers)
+        assert committed.status_code == 200, committed.text
+        assert committed.json()["rows_imported"] == 1 and committed.json()["revision"] == 1
+        replay = client.post("/source/delta", json=commit_body, headers=write_headers)
+        assert replay.status_code == 200 and replay.json() == committed.json()
 
 
 def test_financial_leaf_input_difference_ignores_receipt_and_numeric_representation():
@@ -392,8 +407,9 @@ def test_fingerprint_batches_keep_hash_scope_replay_and_cancel_rollback(postgres
 
 
 @pytest.mark.parametrize("source_key", ["speed_lark", "payment_lark"])
-def test_unchanged_refresh_is_metadata_only_and_changed_snapshot_is_scoped(postgres_dsn, source_key):
-    _run_async(_refresh(postgres_dsn, source_key))
+@pytest.mark.parametrize("delta", [False, True])
+def test_unchanged_refresh_is_metadata_only_and_changed_snapshot_is_scoped(postgres_dsn, source_key, delta):
+    _run_async(_refresh(postgres_dsn, source_key, delta=delta))
 
 
 @pytest.mark.parametrize("record,field,value", [
@@ -585,7 +601,7 @@ def test_single_leaf_edit_produces_and_publishes_only_its_financial_project(
     _run_async(scenario())
 
 
-async def _refresh(dsn, source_key):
+async def _refresh(dsn, source_key, *, delta=False):
     repository = PostgresBusinessRepository(dsn)
     user = UserContext(user_id="alice", role="super_admin")
     rows = [{"record_key": f"{source_key}:request:{key}", "request_no": f"20260906{index:02}",
@@ -598,6 +614,31 @@ async def _refresh(dsn, source_key):
     async def commit(rows, revision, *, mode="snapshot", request=None):
         body = request or SourceImportRequest(source_kind="source_rows", source_key=source_key,
             base_revision=revision, client_import_id=uuid.uuid4().hex, import_mode=mode, rows=rows)
+        if delta and request is None:
+            from business_api.models import (
+                SourceDeltaCommitRequest,
+                SourceInventoryItem,
+                SourceInventoryRequest,
+            )
+            from business_api.source_import_changes import source_content_hash
+
+            inventory = SourceInventoryRequest(source_key=source_key, base_revision=revision, import_mode=mode,
+                items=[SourceInventoryItem(record_key=row["record_key"], content_hash=source_content_hash(row, source_key))
+                       for row in body.rows])
+            checked = await repository.compare_source_inventory(inventory, user=user)
+            needed = set(checked.upload_record_keys)
+            body = SourceDeltaCommitRequest(**{**body.model_dump(), "rows": [row for row in body.rows if row["record_key"] in needed]},
+                inventory=inventory, inventory_hash=checked.inventory_hash, removed_record_keys=checked.removed_record_keys)
+            if revision == 0:
+                for invalid in ({"inventory_hash": "0" * 64}, {"rows": body.rows[:-1]},
+                                {"rows": [{**body.rows[0], "amount": "999"}, *body.rows[1:]]},
+                                {"removed_record_keys": ["forged-deletion"]}):
+                    with pytest.raises(ValueError, match="source delta"):
+                        await repository.commit_source_delta(body.model_copy(update=invalid), user=user,
+                            impact=ImpactGraph().resolve("import", "source_rows"),
+                            operation_id=body.client_import_id, diagnostics_id="invalid-delta")
+                assert await read("select record_key from source_transactions") == []
+                assert await read("select audit_id from business_mutations") == []
         result = await repository.import_source(body, user=user, impact=ImpactGraph().resolve("import", "source_rows"),
             operation_id=body.client_import_id, diagnostics_id="refresh-test")
         return result, body

@@ -252,6 +252,26 @@ async def plan_source_import_changes(cur, body) -> SourceImportChanges:
                                content_changed, provenance_only)
 
 
+async def plan_source_delta_changes(cur, body, *, org_id):
+    from dataclasses import replace
+
+    checked = await compare_source_inventory(cur, body.inventory, org_id=org_id)
+    if checked.inventory_hash != body.inventory_hash:
+        raise ValueError("source delta inventory hash mismatch")
+    supplied = [str(row.get("record_key") or "") for row in body.rows]
+    if len(supplied) != len(set(supplied)) or sorted(supplied) != checked.upload_record_keys:
+        raise ValueError("source delta must contain exactly the required record bodies")
+    if sorted(body.removed_record_keys) != checked.removed_record_keys:
+        raise ValueError("source delta deletion set mismatch")
+    expected = {item.record_key: item.content_hash for item in body.inventory.items}
+    if any(source_content_hash(row, body.source_key) != expected[row["record_key"]] for row in body.rows):
+        raise ValueError("source delta record content hash mismatch")
+    # Only supplied bodies need old/new comparison. Snapshot deletions have
+    # already been derived from the complete, validated inventory above.
+    changes = await plan_source_import_changes(cur, body.model_copy(update={"import_mode": "incremental"}))
+    return replace(changes, removed_keys=checked.removed_record_keys, accepted_count=len(body.inventory.items))
+
+
 async def supports_resolved_source_scope(cur, *, org_id, source_key, record_keys):
     """Old heads/baselines must be resealed before precise source producers start."""
     from .canonical_cost_facts import canonical_flow_cost_facts_cte

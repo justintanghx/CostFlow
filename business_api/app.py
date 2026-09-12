@@ -69,7 +69,9 @@ from .models import (
     RuntimeProjectionManifest,
     RuntimeSnapshotEnvelope,
     RuntimeSnapshotManifest,
+    SourceDeltaCommitRequest,
     SourceImportRequest,
+    SourceImportResponse,
     SourceInventoryRequest,
     SourceInventoryResponse,
     SourceRevisionResponse,
@@ -2926,6 +2928,32 @@ def create_app(
         except RevisionConflict as exc:
             raise HTTPException(status_code=409, detail={"code": "revision_conflict",
                 "current_revision": exc.current_revision}) from exc
+
+    @app.post("/source/delta", response_model=SourceImportResponse)
+    async def commit_source_delta(
+        body: SourceDeltaCommitRequest, request: Request,
+        user: UserContext = Depends(_require_user),
+    ) -> SourceImportResponse:
+        repository = app.state.repository
+        await _require_business_permission(repository, user, action=ACTION_IMPORT_SOURCE_DATA, project_ids=[])
+        session_id = request.headers.get("X-CostFlow-Actor-Session-Id", "").strip()
+        if not session_id or (body.actor_session_id and body.actor_session_id != session_id):
+            raise HTTPException(400, detail={"code": "actor_session_id_mismatch"})
+        _apply_source_import_write_contract(body, actor_session_id=session_id,
+            idempotency_key=request.headers.get("Idempotency-Key", ""))
+        commit = getattr(repository, "commit_source_delta", None)
+        if not callable(commit):
+            raise HTTPException(501, detail={"code": "source_delta_unavailable"})
+        operation_id, diagnostics_id = _ids(request)
+        try:
+            return await commit(body, user=user, impact=app.state.impact_graph.resolve("import", "source_rows"),
+                operation_id=operation_id, diagnostics_id=diagnostics_id)
+        except RevisionConflict as exc:
+            raise HTTPException(409, detail={"code": "revision_conflict", "current_revision": exc.current_revision}) from exc
+        except MutationRejected as exc:
+            raise HTTPException(exc.status_code, detail={"code": exc.code, "message": exc.message}) from exc
+        except ValueError as exc:
+            raise HTTPException(400, detail={"code": "invalid_source_delta", "message": str(exc)}) from exc
 
     @app.get("/source/revisions", response_model=SourceRevisionResponse)
     async def read_source_revision(

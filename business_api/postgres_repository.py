@@ -2462,6 +2462,10 @@ class PostgresBusinessRepository:
         if source_kind != "source_rows":
             raise UnknownImpact
         if source_key == SOURCE_RAMP:
+            from .models import SourceDeltaCommitRequest
+
+            if isinstance(body, SourceDeltaCommitRequest):
+                raise ValueError("Ramp delta imports require the identity reconciliation commit path")
             return await self._import_ramp_source(
                 body,
                 user=user,
@@ -2522,8 +2526,14 @@ class PostgresBusinessRepository:
                         entity_key=entity_key,
                         expected_revision=int(body.base_revision),
                     )
-                changes = await plan_source_import_changes(cur, body)
-                payload["source_change_counts"] = changes.observation(input_rows=len(body.rows))
+                from .models import SourceDeltaCommitRequest
+                from .source_import_changes import plan_source_delta_changes
+
+                delta_import = isinstance(body, SourceDeltaCommitRequest)
+                changes = (await plan_source_delta_changes(cur, body, org_id=user.org_id) if delta_import
+                           else await plan_source_import_changes(cur, body))
+                payload["source_change_counts"] = changes.observation(
+                    input_rows=len(body.inventory.items) if delta_import else len(body.rows))
                 business_changed = changes.business_changed
                 from .source_import_changes import supports_resolved_source_scope
 
@@ -3028,6 +3038,14 @@ class PostgresBusinessRepository:
                     (Jsonb(payload), audit_id),
                 )
         return response
+
+    async def commit_source_delta(self, body, *, user, impact, operation_id, diagnostics_id):
+        from .models import SourceDeltaCommitRequest
+
+        if not isinstance(body, SourceDeltaCommitRequest):
+            raise ValueError("source delta commit requires a validated inventory")
+        return await self.import_source(body, user=user, impact=impact,
+            operation_id=operation_id, diagnostics_id=diagnostics_id)
 
     async def compare_source_inventory(self, body, *, user):
         from .source_import_changes import compare_source_inventory

@@ -270,6 +270,22 @@ class SourceInventoryResponse(BaseModel):
     unchanged_count: int
 
 
+class SourceDeltaCommitRequest(SourceImportRequest):
+    model_config = {"extra": "forbid"}
+    rows: list[dict[str, Any]] = Field(default_factory=list, max_length=100000)
+    inventory: SourceInventoryRequest
+    inventory_hash: str = Field(pattern=r"^[0-9a-f]{64}$")
+    removed_record_keys: list[str] = Field(default_factory=list, max_length=100000)
+
+    @model_validator(mode="after")
+    def validate_inventory_binding(self):
+        if (self.source_key, self.base_revision, self.import_mode) != (
+            self.inventory.source_key, self.inventory.base_revision, self.inventory.import_mode
+        ):
+            raise ValueError("source delta inventory scope does not match the commit")
+        return self
+
+
 class SourceRevisionResponse(BaseModel):
     ok: Literal[True] = True
     source_kind: Literal["source_rows", "file_import"]

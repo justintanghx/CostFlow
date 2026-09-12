@@ -216,8 +216,19 @@ Always retain total click-to-authority duration and real-network measurements.
   plus PostgreSQL check passed for upload requirements, stale revision 409,
   duplicate identity 422 and viewer permission 403. No business writes occur
   in inventory comparison. Unsupported repository adapters return explicit 501.
-- This is not completed two-phase upload. The changed-body commit protocol,
-  client integration, Ramp path,
+- Added POST /source/delta and SourceDeltaCommitRequest. The existing source
+  transaction revalidates inventory under its source lock, requires exactly
+  the missing/changed bodies, verifies each normalized hash and the explicit
+  deletion set, then invokes the existing change/persistence/publication path.
+  Snapshot identity count is retained independently of uploaded body count.
+  Idempotent replay precedes revalidation so an uncertain successful request
+  returns its original result rather than failing against the new revision.
+- Three focused real PostgreSQL/HTTP tests passed: Speed/Payment delta import
+  lifecycle and final financial readback, unchanged/partial/full changes,
+  deletion, invalid inventory/body/deletion rejection with no source or audit
+  writes, HTTP missing-body rejection and successful idempotent replay. Ruff
+  and diff checks passed. This does not certify end-to-end performance.
+- This is not completed two-phase upload. Client integration, Ramp path,
   shared client hash normalization and removal of the legacy full manifest
   serialization remain required before P1 acceptance.
 
