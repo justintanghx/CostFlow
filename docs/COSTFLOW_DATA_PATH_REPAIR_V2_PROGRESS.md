@@ -36,6 +36,31 @@ No production changes, final Gate, production migrations or performance claims h
 made. Each status requires evidence; a passing pure helper test does not satisfy
 PostgreSQL, real UI, independent clients or the full-scale timing requirements.
 
+## Scalar leaf derivation checkpoint, 2026-09-13
+
+- P3 trace confirmed scalar mutations still update `split_rows`, leaving the
+  projected leaf to a later source-tree rebuild. Added the pure
+  `project_manual_leaf_update` entry for deriving one existing leaf inside the
+  eventual authoritative edit transaction. It rejects changed source/row/tree
+  identity, changed raw project/code, non-leaves, non-manual rows and stale
+  output revisions. Permissions and OCC remain the caller's responsibility.
+- Extracted `_merge_manual_leaf` directly from the existing tree merger; both
+  scalar and full-tree paths now use the same amount and recognition-provenance
+  rules. No sibling redistribution or automatic recognition rerun is needed
+  for the scalar derivation. Existing deletion/topology handling remains in the
+  full-tree path.
+- All 75 tests in `tests/test_leaf_flow_projection_jobs.py` passed (5.32s),
+  including direct/full equivalence for amount, cost code and project edits,
+  unchanged sibling results and rejected identity/structure changes. Artifact:
+  `.codex/scalar-leaf-projection.xml`; Ruff and whitespace checks passed.
+- Four real PostgreSQL rebuild cases passed (11.99s), covering retained partial
+  parents across Speed/Payment/Ramp and a moved child surviving its old parent's
+  deletion. Artifact: `.codex/scalar-shared-merge-postgres.xml`.
+- This entry is not yet wired to mutation commit. Financial patch publication,
+  proof/revision binding, outbox and bounded ACK/SSE must commit together before
+  the route can replace its queued rebuild. P3 remains incomplete; no user-visible
+  synchronous-completion claim, final Gate or production action is made.
+
 ## Project financial input SQL checkpoint, 2026-09-13
 
 - `load_project_financial_inputs` now materializes the requested project leaf

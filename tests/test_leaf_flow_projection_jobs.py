@@ -1604,6 +1604,35 @@ def test_level_zero_manual_leaf_survives_fresh_projection_baseline(
     assert merged == [manual]
 
 
+@pytest.mark.parametrize("changes", [
+    {"split_amount": 3500},
+    {"recognized_cost_code": "01-00-0020", "recognized_cost_code_desc": "Framing Material",
+     "recognized_cost_code_state": "user"},
+    {"recognized_project_id": "P2", "recognized_project_name": "Project Two", "recognized_project_state": "user"},
+])
+def test_scalar_manual_leaf_matches_tree_rules_without_changing_siblings(changes):
+    from business_api.flow_leaf_projection import project_manual_leaf_update
+
+    source = _source_row()
+    rows = _automatic_projection_rows(source, _oracle_rows(source), output_revision=7, project_identities={})
+    current = next(row for row in rows if row.is_leaf)
+    manual = replace(current, is_user_modified=True, **changes)
+    before = list(rows)
+    direct = project_manual_leaf_update(current, manual, output_revision=8)
+    full = _merge_manual_projection_rows(rows, [manual])
+    assert direct == replace(next(row for row in full if row.row_id == current.row_id), output_revision=8)
+    assert rows == before
+    assert {row.row_id: row for row in full if row.row_id != current.row_id} == {
+        row.row_id: row for row in before if row.row_id != current.row_id}
+    for invalid in (replace(manual, row_id="other"), replace(manual, parent_row_id="other"),
+                    replace(manual, source_key="other"), replace(manual, is_leaf=False),
+                    replace(manual, cost_code="raw-change"), replace(manual, is_user_modified=False)):
+        with pytest.raises(ValueError, match="identity and structure"):
+            project_manual_leaf_update(current, invalid, output_revision=8)
+    with pytest.raises(ValueError, match="newer output revision"):
+        project_manual_leaf_update(current, manual, output_revision=7)
+
+
 def test_manual_tree_keeps_blank_record_key_siblings_of_named_modified_row() -> None:
     source = _source_row()
     record_id = record_id_for_key(source["record_key"])

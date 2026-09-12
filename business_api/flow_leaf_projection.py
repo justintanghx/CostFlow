@@ -2177,6 +2177,69 @@ def _deleted_manual_row_ids(rows):
     return {_text(row.get("row_id")) for packed in rows
             if _int((row := _unpack_manual_projection_row(packed)).get("is_deleted"))}
 
+def project_manual_leaf_update(current: FlowLeafProjectionRow, manual: FlowLeafProjectionRow,
+                               *, output_revision: int) -> FlowLeafProjectionRow:
+    """Derive one locked, validated scalar edit without rebuilding its siblings.
+
+    The caller owns permissions, OCC and the surrounding financial transaction.
+    Structure changes must use the full tree path; this entry cannot create,
+    delete or reparent rows or change their source identity.
+    """
+    identity = ("org_id", "source_key", "record_key", "record_id", "row_id",
+                "parent_row_id", "level", "sort_order", "project_name", "cost_code")
+    if (not current.is_leaf or not manual.is_leaf or not manual.is_user_modified
+            or any(getattr(current, key) != getattr(manual, key) for key in identity)):
+        raise ValueError("scalar leaf edit requires the same active leaf identity and structure")
+    if type(output_revision) is not int or output_revision <= current.output_revision:
+        raise ValueError("scalar leaf edit requires a newer output revision")
+    return replace(_merge_manual_leaf(current, manual), output_revision=output_revision)
+
+
+def _merge_manual_leaf(automatic: FlowLeafProjectionRow, manual: FlowLeafProjectionRow) -> FlowLeafProjectionRow:
+    # ``is_user_modified`` is deliberately row-scoped because it also
+    # protects user-entered topology and split amounts.  It is not
+    # recognition provenance: editing only an amount must still allow a
+    # later project/cost master refresh to update automatic recognition.
+    project_is_manual = manual.recognized_project_state in {
+        "user",
+        "manual_override",
+    }
+    cost_code_is_manual = manual.recognized_cost_code_state == "user"
+    return replace(
+        manual,
+        split_amount=manual.split_amount if manual.is_user_modified else automatic.split_amount,
+        recognized_project_id=(
+            manual.recognized_project_id
+            if project_is_manual
+            else automatic.recognized_project_id
+        ),
+        recognized_project_state=(
+            manual.recognized_project_state
+            if project_is_manual
+            else automatic.recognized_project_state
+        ),
+        recognized_project_name=(
+            manual.recognized_project_name
+            if project_is_manual
+            else automatic.recognized_project_name
+        ),
+        recognized_cost_code=(
+            manual.recognized_cost_code
+            if cost_code_is_manual
+            else automatic.recognized_cost_code
+        ),
+        recognized_cost_code_state=(
+            manual.recognized_cost_code_state
+            if cost_code_is_manual
+            else automatic.recognized_cost_code_state
+        ),
+        recognized_cost_code_desc=(
+            manual.recognized_cost_code_desc
+            if cost_code_is_manual
+            else automatic.recognized_cost_code_desc
+        ),
+    )
+
 
 def _merge_manual_projection_rows(
     automatic_rows: list[FlowLeafProjectionRow],
@@ -2221,49 +2284,7 @@ def _merge_manual_projection_rows(
         automatic = automatic_by_id.get(manual.row_id)
         if automatic is None:
             continue
-        # ``is_user_modified`` is deliberately row-scoped because it also
-        # protects user-entered topology and split amounts.  It is not
-        # recognition provenance: editing only an amount must still allow a
-        # later project/cost master refresh to update automatic recognition.
-        project_is_manual = manual.recognized_project_state in {
-            "user",
-            "manual_override",
-        }
-        cost_code_is_manual = manual.recognized_cost_code_state == "user"
-        merged[manual.row_id] = replace(
-            manual,
-            split_amount=manual.split_amount if manual.is_user_modified else automatic.split_amount,
-            recognized_project_id=(
-                manual.recognized_project_id
-                if project_is_manual
-                else automatic.recognized_project_id
-            ),
-            recognized_project_state=(
-                manual.recognized_project_state
-                if project_is_manual
-                else automatic.recognized_project_state
-            ),
-            recognized_project_name=(
-                manual.recognized_project_name
-                if project_is_manual
-                else automatic.recognized_project_name
-            ),
-            recognized_cost_code=(
-                manual.recognized_cost_code
-                if cost_code_is_manual
-                else automatic.recognized_cost_code
-            ),
-            recognized_cost_code_state=(
-                manual.recognized_cost_code_state
-                if cost_code_is_manual
-                else automatic.recognized_cost_code_state
-            ),
-            recognized_cost_code_desc=(
-                manual.recognized_cost_code_desc
-                if cost_code_is_manual
-                else automatic.recognized_cost_code_desc
-            ),
-        )
+        merged[manual.row_id] = _merge_manual_leaf(automatic, manual)
     # Leaf membership belongs to the final tree. A retained parent can look
     # like a leaf in the partial manual input before automatic children return.
     # Preserve its identity/amount while preventing it from contributing again.
