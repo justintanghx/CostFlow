@@ -769,7 +769,10 @@ async def _refresh(dsn, source_key, *, delta=False):
         assert partial.removed_record_keys == [] and partial.inventory_hash != delta.inventory_hash
         with pytest.raises(RevisionConflict):
             await repository.compare_source_inventory(inventory.model_copy(update={"base_revision": 0}), user=user)
-        from business_api.source_import_changes import plan_source_import_changes
+        from business_api.source_import_changes import (
+            plan_source_import_changes,
+            source_content_root,
+        )
 
         class ContentReadCursor:
             def __init__(self, cursor):
@@ -790,6 +793,11 @@ async def _refresh(dsn, source_key, *, delta=False):
                 observed = ContentReadCursor(cur)
                 assert not (await plan_source_import_changes(observed, check_body)).business_changed
                 assert observed.body_queries == [], "Trusted unchanged hashes must avoid reading source bodies"
+                root, root_count = await source_content_root(observed, org_id="local", source_key=source_key)
+                assert root_count == 3 and observed.body_queries == []
+                await cur.execute("select content_hash,hash_schema from business_source_snapshot_manifests where source_key=%s",
+                                  (source_key,))
+                assert dict(await cur.fetchone()) == {"content_hash": root, "hash_schema": "source.content.root.v1"}
             with pytest.raises(RuntimeError, match="rollback hash probe"):
                 async with conn.transaction():
                     await conn.execute("update source_transactions set amount='999' where record_key=%s",
@@ -798,6 +806,10 @@ async def _refresh(dsn, source_key, *, delta=False):
                         observed = ContentReadCursor(cur)
                         changes = await plan_source_import_changes(observed, check_body)
                         assert [row["record_key"] for row in changes.changed_rows] == [rows[0]["record_key"]]
+                        assert observed.body_queries == [(source_key, [rows[0]["record_key"]])]
+                        observed.body_queries.clear()
+                        changed_root, changed_count = await source_content_root(observed, org_id="local", source_key=source_key)
+                        assert changed_root != root and changed_count == root_count
                         assert observed.body_queries == [(source_key, [rows[0]["record_key"]])]
                     raise RuntimeError("rollback hash probe")
         original = await read("select * from source_transactions order by record_key")

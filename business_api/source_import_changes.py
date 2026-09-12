@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from dataclasses import dataclass
 
@@ -68,6 +69,37 @@ async def persist_source_content_fingerprints(cur, *, source_key, record_keys):
                   is distinct from (excluded.content_hash,excluded.source_xmin)""",
                 (source_key, [row["record_key"] for row in rows],
                  [source_content_hash(dict(row), source_key) for row in rows], [row["source_xmin"] for row in rows]))
+
+
+async def source_content_root(cur, *, org_id, source_key):
+    """Hash compact identities; only legacy/stale fingerprints need source bodies."""
+    await cur.execute("""select source.record_key from source_transactions source
+        left join business_source_content_fingerprints hash on hash.org_id=source.org_id
+          and hash.source_key=source.source_key and hash.record_key=source.record_key
+        where source.org_id=%s and source.source_key=%s and coalesce(source.is_deleted,0)=0
+          and (hash.source_xmin is distinct from source.xmin::text
+            or hash.schema_version is distinct from 'source.content.v1') order by source.record_key""",
+        (org_id, source_key))
+    missing = [row["record_key"] for row in await cur.fetchall()]
+    await persist_source_content_fingerprints(cur, source_key=source_key, record_keys=missing)
+    await cur.execute("""select source.record_key,hash.content_hash from source_transactions source
+        left join business_source_content_fingerprints hash on hash.org_id=source.org_id
+          and hash.source_key=source.source_key and hash.record_key=source.record_key
+          and hash.source_xmin=source.xmin::text and hash.schema_version='source.content.v1'
+        where source.org_id=%s and source.source_key=%s and coalesce(source.is_deleted,0)=0
+        order by source.record_key""", (org_id, source_key))
+    digest = hashlib.sha256()
+    def frame(value):
+        digest.update(json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode("utf-8") + b"\n")
+    frame(["source.content.root.v1", org_id, source_key])
+    count = 0
+    for row in await cur.fetchall():
+        if row["content_hash"] is None:
+            raise ValueError("source content root lacks a current record fingerprint")
+        frame([row["record_key"], row["content_hash"]])
+        count += 1
+    frame(["end", count])
+    return digest.hexdigest(), count
 
 FLOW_TRANSACTION_COLUMNS = (
     "record_key",

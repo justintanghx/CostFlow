@@ -261,9 +261,20 @@ Always retain total click-to-authority duration and real-network measurements.
   and missing-record counts. It no longer claims an entire file has already
   been uploaded or shows uncomputed new/amount-change counts as zero. Existing
   Ramp preview remains unchanged. Ruff/diff checks passed.
-- This is not completed two-phase upload. Ramp path,
-  shared client hash normalization and removal of the legacy full manifest
-  serialization remain required before P1 acceptance.
+- Source manifest publication now hashes compact record identity/content pairs
+  under source.content.root.v1 rather than fetching and serializing all source
+  bodies. The framed hash binds organization, source, ordered pairs and final
+  count. Missing/stale fingerprints are repaired by bounded reads of only the
+  relevant records. Migration 064 adds an explicit hash_schema marker without
+  rewriting old manifest hashes. Source read cursors and events carry the new
+  schema identity; legacy manifest canonicalization remains unchanged.
+- Four real PostgreSQL import variants (legacy/delta, Speed/Payment) and ten
+  source read checks passed. Assertions verify zero body reads for a current
+  root and exactly one body read after one source row is changed; the root
+  changes and probe writes roll back. Ruff/diff checks passed. These are
+  functional checks, not the required 25,208-row performance measurement.
+- Ramp delta integration, complete-scale qualification and remaining source
+  scope/cutover requirements are still open before P1 acceptance.
 
 ### Resolved source delta checkpoint
 

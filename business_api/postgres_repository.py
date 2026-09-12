@@ -2853,32 +2853,28 @@ class PostgresBusinessRepository:
                     ),
                 )
                 if business_changed:
-                    from .source_import_changes import persist_source_content_fingerprints
+                    from .source_import_changes import (
+                        persist_source_content_fingerprints,
+                        source_content_root,
+                    )
 
                     await persist_source_content_fingerprints(cur, source_key=source_key,
                         record_keys=[str(item["record_key"]).strip() for item in changes.changed_rows])
-                    await cur.execute(
-                        f"""select {', '.join(FLOW_TRANSACTION_COLUMNS)},source_batch_id
-                        from source_transactions where source_key=%s
-                          and coalesce(is_deleted,0)=0
-                        order by source_key,record_key""",
-                        (source_key,),
-                    )
-                    authoritative_rows = [dict(item) for item in await cur.fetchall()]
-                    source_content_hash = _authoritative_content_hash(authoritative_rows)
+                    source_content_hash, source_row_count = await source_content_root(
+                        cur, org_id=user.org_id, source_key=source_key)
                     await cur.execute(
                         """insert into business_source_snapshot_manifests(
-                            source_key,revision,content_hash,row_count,source_batch_id,generated_at
-                        ) values (%s,%s,%s,%s,%s,now())
+                            source_key,revision,content_hash,row_count,source_batch_id,hash_schema,generated_at
+                        ) values (%s,%s,%s,%s,%s,'source.content.root.v1',now())
                         on conflict(source_key) do update set
                             revision=excluded.revision,content_hash=excluded.content_hash,
                             row_count=excluded.row_count,source_batch_id=excluded.source_batch_id,
-                            generated_at=excluded.generated_at""",
+                            hash_schema=excluded.hash_schema,generated_at=excluded.generated_at""",
                         (
                             source_key,
                             next_revision,
                             source_content_hash,
-                            len(authoritative_rows),
+                            source_row_count,
                             source_batch_id,
                         ),
                     )
@@ -2894,7 +2890,8 @@ class PostgresBusinessRepository:
                                 {
                                     "source_key": source_key,
                                     "source_batch_id": source_batch_id,
-                                    "row_count": len(authoritative_rows),
+                                    "row_count": source_row_count,
+                                    "hash_schema": "source.content.root.v1",
                                     "content_hash": source_content_hash,
                                 }
                             ),
@@ -2926,7 +2923,8 @@ class PostgresBusinessRepository:
                             "source_meta": _source_success_values(source_meta, source_meta_revision),
                             "source_key": source_key,
                             "source_batch_id": source_batch_id,
-                            "row_count": len(authoritative_rows),
+                            "row_count": source_row_count,
+                            "hash_schema": "source.content.root.v1",
                             "content_hash": source_content_hash,
                         },
                         content_hash=source_content_hash,

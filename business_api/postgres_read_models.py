@@ -1315,7 +1315,7 @@ class PostgresReadModelProvider:
             manifest_params = (list(clean_source_keys),)
         manifest_rows = self._fetchall(
             f"""
-            select source_key,revision,content_hash,row_count,source_batch_id,generated_at
+            select source_key,revision,content_hash,row_count,source_batch_id,generated_at,hash_schema
             from business_source_snapshot_manifests
             {manifest_where}
             order by source_key
@@ -1338,6 +1338,7 @@ class PostgresReadModelProvider:
                     "content_hash": _text(row.get("content_hash")),
                     "row_count": _int(row.get("row_count")),
                     "source_batch_id": _text(row.get("source_batch_id")),
+                    **({"hash_schema": row["hash_schema"]} if row.get("hash_schema", "legacy") != "legacy" else {}),
                 }
                 for row in manifest_rows
             ],
@@ -1424,6 +1425,7 @@ class PostgresReadModelProvider:
             )
         payload = {
             "schema_version": "source_transactions.v2",
+            "source_hash_schemas": {row["source_key"]: row.get("hash_schema", "legacy") for row in manifest_rows},
             "base_currency": BASE_CURRENCY,
             "rows": [_row_dict(row) for row in page_rows],
             "limit": clean_limit,
