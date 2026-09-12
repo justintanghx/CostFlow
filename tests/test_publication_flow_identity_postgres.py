@@ -140,6 +140,10 @@ def test_complete_flow_one_detail_query_matches_legacy_pages(postgres_dsn, proje
                     "('foreign','published-2-0','[\"private-contract\"]',99)")
                 await conn.execute("insert into cloud_contract_row_overrides(org_id,row_id,contract_ids_json,revision) "
                     "values('local','published-1-1','[\"manual\"]',12)")
+                await conn.execute("update source_transactions set sw_cost_code=case "
+                    "when record_key='published-1' then '01-01-0010 Labor | missing' "
+                    "when record_key='published-2' then '' else '001-0110' end, "
+                    "desc_cost_code='01-01-0000' where source_key='ramp'")
                 for key, reference, payload in (
                     ("h1", "published-1-0", {"row_id": "published-1-0", "record_id": "901", "old_value": "a", "new_value": "b"}),
                     ("h2", "published-1", {"old_value": "a", "new_value": "b"}),
@@ -165,6 +169,9 @@ def test_complete_flow_one_detail_query_matches_legacy_pages(postgres_dsn, proje
                     assert rows[row_id]["contract_ids"] == contracts
                     assert rows[row_id]["contract_override_revision"] == revision
                 assert "private-contract" not in str(complete)
+                assert rows["published-1-0"]["sw_cost_code"] == "01-01-0010 Labor | missing"
+                assert rows["published-2-0"]["sw_cost_code"] == "01-01-0000 Labor"
+                assert rows["complete-1"]["sw_cost_code"] == "01-01-0010 Labor"
                 assert rows["published-1-0"]["adjustment_log"] == "a → b\na → b"
                 assert rows["published-1-1"]["adjustment_log"] == "a → b\na → b\nc → d"
                 assert rows["published-2-0"]["adjustment_log"] == "x → y"
@@ -179,6 +186,9 @@ def test_complete_flow_one_detail_query_matches_legacy_pages(postgres_dsn, proje
                     if node.get("Relation Name") == "business_adjustment_history" or node.get("CTE Name") == "flow_history_keys":
                         scans.append(node)
                 assert scans and all(node["Actual Loops"] <= 1 for node in scans), scans
+                token_scans = [node for node in nodes if node.get("Node Type") == "Function Scan"
+                               and node.get("Alias") == "source_code"]
+                assert len(token_scans) == 1 and token_scans[0]["Actual Loops"] == 3, token_scans
             assert not any("attribution_lookup" in sql or "attribution_map" in sql for sql in provider.queries)
             assert sum("as canonical_content_row" in sql for sql in provider.queries) == 1
             assert not any(") canonical_rows order by" in sql for sql in provider.queries)

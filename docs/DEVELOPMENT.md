@@ -3160,3 +3160,8 @@ per leaf, so multiple matching identities do not duplicate an entry and equal-te
 independent history records remain visible. Bounded/exact compatibility reads retain
 their existing history lookup. PostgreSQL execution-plan tests guard against repeated
 scans of the expanded history set.
+
+Complete FLOW also shares source-code dictionary displays by distinct organization
+and source text within the read transaction. Compatibility reads use the same parser
+SQL directly. This preserves source-field precedence and unknown-code display while
+avoiding per-leaf token expansion for repeated source text.

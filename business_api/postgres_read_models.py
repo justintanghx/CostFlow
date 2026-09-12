@@ -2151,6 +2151,133 @@ class PostgresReadModelProvider:
                 ) adjustment on true
                 """
             )
+            source_code_input = "coalesce(nullif(source.sw_cost_code, ''), source.desc_cost_code, '')"
+            source_code_input_sql = "source.code_text" if complete_scan else source_code_input
+            source_code_org_sql = "source.org_id" if complete_scan else "leaf.org_id"
+            source_code_join_sql = f"""
+                left join lateral (
+                  select
+                    string_agg(
+                      concat_ws(
+                        ' ',
+                        coalesce(
+                          dictionary.code,
+                          nullif(btrim(source_code.token), '')
+                        ),
+                        nullif(dictionary.description, '')
+                      ),
+                      ' | ' order by source_code.ordinal
+                    ) as display,
+                    string_agg(
+                      coalesce(dictionary.description, ''),
+                      ' | ' order by source_code.ordinal
+                    ) as description,
+                    bool_and(
+                      nullif(btrim(dictionary.description), '') is not null
+                    ) as all_matched
+                  from unnest(
+                    regexp_split_to_array(
+                      translate(
+                        {source_code_input_sql},
+                        chr(10) || chr(13),
+                        '||'
+                      ),
+                      '[[:space:]]*[|;,；，]+[[:space:]]*'
+                    )
+                  ) with ordinality as source_code(token, ordinal)
+                  left join lateral (
+                    select case
+                      when btrim(source_code.token) ~
+                           '^[0-9]{{3}}[[:space:]]*-[[:space:]]*[0-9]{{4}}([^0-9]|$)'
+                      then concat(
+                        lpad(
+                          ((regexp_match(
+                            btrim(source_code.token),
+                            '^([0-9]{{3}})[[:space:]]*-[[:space:]]*([0-9]{{2}})([0-9]{{2}})'
+                          ))[1])::integer::text,
+                          2,
+                          '0'
+                        ),
+                        '-',
+                        lpad(
+                          ((regexp_match(
+                            btrim(source_code.token),
+                            '^([0-9]{{3}})[[:space:]]*-[[:space:]]*([0-9]{{2}})([0-9]{{2}})'
+                          ))[2])::integer::text,
+                          2,
+                          '0'
+                        ),
+                        '-',
+                        lpad(
+                          ((regexp_match(
+                            btrim(source_code.token),
+                            '^([0-9]{{3}})[[:space:]]*-[[:space:]]*([0-9]{{2}})([0-9]{{2}})'
+                          ))[3])::integer::text,
+                          4,
+                          '0'
+                        )
+                      )
+                      when btrim(source_code.token) ~
+                           '^[0-9]{{1,2}}[[:space:]]*-[[:space:]]*[0-9]{{1,2}}[[:space:]]*-[[:space:]]*[0-9]{{1,4}}([^0-9]|$)'
+                      then concat(
+                        lpad(
+                          ((regexp_match(
+                            btrim(source_code.token),
+                            '^([0-9]{{1,2}})[[:space:]]*-[[:space:]]*([0-9]{{1,2}})[[:space:]]*-[[:space:]]*([0-9]{{1,4}})'
+                          ))[1])::integer::text,
+                          2,
+                          '0'
+                        ),
+                        '-',
+                        lpad(
+                          ((regexp_match(
+                            btrim(source_code.token),
+                            '^([0-9]{{1,2}})[[:space:]]*-[[:space:]]*([0-9]{{1,2}})[[:space:]]*-[[:space:]]*([0-9]{{1,4}})'
+                          ))[2])::integer::text,
+                          2,
+                          '0'
+                        ),
+                        '-',
+                        lpad(
+                          ((regexp_match(
+                            btrim(source_code.token),
+                            '^([0-9]{{1,2}})[[:space:]]*-[[:space:]]*([0-9]{{1,2}})[[:space:]]*-[[:space:]]*([0-9]{{1,4}})'
+                          ))[3])::integer::text,
+                          4,
+                          '0'
+                        )
+                      )
+                      else btrim(source_code.token)
+                    end as normalized_code
+                  ) source_code_identity on true
+                  left join cloud_cost_code_dict dictionary
+                    on dictionary.org_id={source_code_org_sql}
+                   and dictionary.code=source_code_identity.normalized_code
+                   and coalesce(dictionary.is_deleted,0)=0
+                  where nullif(btrim(source_code.token), '') is not null
+                ) flow_code_dictionary on true
+            """
+            if complete_scan:
+                scope_cte_sql += f""",
+                flow_code_inputs as materialized (
+                  select distinct leaf.org_id, {source_code_input} as code_text
+                  {detail_from_sql}
+                  join source_transactions source
+                    on source.source_key=leaf.source_key and source.record_key=leaf.record_key
+                   and coalesce(source.is_deleted,0)=0
+                  where leaf.org_id=%s and leaf.is_leaf=true
+                ), flow_code_displays as materialized (
+                  select source.org_id, source.code_text, flow_code_dictionary.*
+                  from flow_code_inputs source
+                  {source_code_join_sql}
+                )
+                """
+                detail_params = (*detail_params[:-1], self._org_id, detail_params[-1])
+                source_code_join_sql = f"""
+                left join flow_code_displays flow_code_dictionary
+                  on flow_code_dictionary.org_id=leaf.org_id
+                 and flow_code_dictionary.code_text={source_code_input}
+                """
             detail_query = f"""
                 {scope_cte_sql}
                 select {recognized_project_sql} as recognized_project_id,
@@ -2276,111 +2403,7 @@ class PostgresReadModelProvider:
                 left join business_vendor_resolution_rows vendor
                   on vendor.org_id=leaf.org_id and vendor.source_key=leaf.source_key
                  and vendor.record_key=leaf.record_key
-                left join lateral (
-                  select
-                    string_agg(
-                      concat_ws(
-                        ' ',
-                        coalesce(
-                          dictionary.code,
-                          nullif(btrim(source_code.token), '')
-                        ),
-                        nullif(dictionary.description, '')
-                      ),
-                      ' | ' order by source_code.ordinal
-                    ) as display,
-                    string_agg(
-                      coalesce(dictionary.description, ''),
-                      ' | ' order by source_code.ordinal
-                    ) as description,
-                    bool_and(
-                      nullif(btrim(dictionary.description), '') is not null
-                    ) as all_matched
-                  from unnest(
-                    regexp_split_to_array(
-                      translate(
-                        coalesce(
-                          nullif(source.sw_cost_code, ''),
-                          source.desc_cost_code,
-                          ''
-                        ),
-                        chr(10) || chr(13),
-                        '||'
-                      ),
-                      '[[:space:]]*[|;,；，]+[[:space:]]*'
-                    )
-                  ) with ordinality as source_code(token, ordinal)
-                  left join lateral (
-                    select case
-                      when btrim(source_code.token) ~
-                           '^[0-9]{{3}}[[:space:]]*-[[:space:]]*[0-9]{{4}}([^0-9]|$)'
-                      then concat(
-                        lpad(
-                          ((regexp_match(
-                            btrim(source_code.token),
-                            '^([0-9]{{3}})[[:space:]]*-[[:space:]]*([0-9]{{2}})([0-9]{{2}})'
-                          ))[1])::integer::text,
-                          2,
-                          '0'
-                        ),
-                        '-',
-                        lpad(
-                          ((regexp_match(
-                            btrim(source_code.token),
-                            '^([0-9]{{3}})[[:space:]]*-[[:space:]]*([0-9]{{2}})([0-9]{{2}})'
-                          ))[2])::integer::text,
-                          2,
-                          '0'
-                        ),
-                        '-',
-                        lpad(
-                          ((regexp_match(
-                            btrim(source_code.token),
-                            '^([0-9]{{3}})[[:space:]]*-[[:space:]]*([0-9]{{2}})([0-9]{{2}})'
-                          ))[3])::integer::text,
-                          4,
-                          '0'
-                        )
-                      )
-                      when btrim(source_code.token) ~
-                           '^[0-9]{{1,2}}[[:space:]]*-[[:space:]]*[0-9]{{1,2}}[[:space:]]*-[[:space:]]*[0-9]{{1,4}}([^0-9]|$)'
-                      then concat(
-                        lpad(
-                          ((regexp_match(
-                            btrim(source_code.token),
-                            '^([0-9]{{1,2}})[[:space:]]*-[[:space:]]*([0-9]{{1,2}})[[:space:]]*-[[:space:]]*([0-9]{{1,4}})'
-                          ))[1])::integer::text,
-                          2,
-                          '0'
-                        ),
-                        '-',
-                        lpad(
-                          ((regexp_match(
-                            btrim(source_code.token),
-                            '^([0-9]{{1,2}})[[:space:]]*-[[:space:]]*([0-9]{{1,2}})[[:space:]]*-[[:space:]]*([0-9]{{1,4}})'
-                          ))[2])::integer::text,
-                          2,
-                          '0'
-                        ),
-                        '-',
-                        lpad(
-                          ((regexp_match(
-                            btrim(source_code.token),
-                            '^([0-9]{{1,2}})[[:space:]]*-[[:space:]]*([0-9]{{1,2}})[[:space:]]*-[[:space:]]*([0-9]{{1,4}})'
-                          ))[3])::integer::text,
-                          4,
-                          '0'
-                        )
-                      )
-                      else btrim(source_code.token)
-                    end as normalized_code
-                  ) source_code_identity on true
-                  left join cloud_cost_code_dict dictionary
-                    on dictionary.org_id=leaf.org_id
-                   and dictionary.code=source_code_identity.normalized_code
-                   and coalesce(dictionary.is_deleted,0)=0
-                  where nullif(btrim(source_code.token), '') is not null
-                ) flow_code_dictionary on true
+                {source_code_join_sql}
                 left join cloud_cost_code_dict recognized_code_dictionary
                   on recognized_code_dictionary.org_id=leaf.org_id
                  and recognized_code_dictionary.code=leaf.recognized_cost_code

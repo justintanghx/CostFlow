@@ -36,6 +36,26 @@ No production changes, final Gate, production migrations or performance claims h
 made. Each status requires evidence; a passing pure helper test does not satisfy
 PostgreSQL, real UI, independent clients or the full-scale timing requirements.
 
+## Complete FLOW source-code text sharing checkpoint, 2026-09-13
+
+- The complete query collects distinct `(org_id, source code text)` inputs and
+  materializes their parsed dictionary displays once. Leaves join these displays
+  instead of repeatedly splitting and looking up the same source text.
+- Both complete and compatibility paths use the same SQL parser: short-code
+  normalization, separators/order, unknown text and source-field precedence retain
+  existing semantics. The query does not write source fields or recognized codes.
+- Real PostgreSQL EXPLAIN ANALYZE with 1,013 leaves and three distinct source texts
+  proves the token expansion function executes three times. Org/project/empty
+  scopes match legacy detail rows, complete hash, footer and rollups. Explicit
+  examples cover short format, mixed known/unknown codes and description fallback.
+- Final PostgreSQL: 3 passed in 30.95 s, `.codex/flow-code-text-final.xml`.
+  Read-model regression: 12 passed in 5.83 s,
+  `.codex/flow-code-text-read-regression.xml`; Ruff/whitespace passed.
+- This shares parsing by complete source text; a token reused across different
+  texts can still be looked up more than once. Cross-text token sharing, sibling
+  grouping, streaming bundle and full-scale memory/latency qualification remain
+  pending along with the other outstanding V2 packages. No final Gate/deployment.
+
 ## Complete FLOW history batch checkpoint, 2026-09-13
 
 - Complete scans expand history identities and authorized leaf identities once in
