@@ -41,6 +41,17 @@ class ScalarEditPreparation:
     job: dict
 
 
+def scalar_edit_enabled(body):
+    """Staged server rollout; old clients/protocols remain available at cutover."""
+    import os
+
+    from .postgres_mutations import _descriptor_field_key
+
+    return (os.environ.get("BUSINESS_SCALAR_EDIT_MODE") == "atomic_v1"
+            and body.entity_type == "split_row" and body.operation == "update"
+            and _descriptor_field_key(body) in _FIELDS)
+
+
 async def prepare_scalar_edit(cur, body, user, *, operation_id):
     """Capture server authority before the existing typed mutation is applied.
 

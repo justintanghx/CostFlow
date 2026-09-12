@@ -79,6 +79,103 @@ async def _initial_financial(repository):
     assert await _rows(repository, "select project_id from business_project_runtime_snapshots") == []
 
 
+@pytest.mark.parametrize(("field", "value", "expected_cost", "changed_projects", "outbox_failure"), [
+    ("split_amount", "35.75", 130.75, ["project-1"], False),
+    ("split_amount", "35.75", 130.75, ["project-1"], True),
+    ("recognized_cost_code", "01-01-0000", 120, ["project-1"], False),
+    ("recognized_vendor_name", "Recipient B", 120, [], False),
+    ("include_in_dynamic", "no", 95, ["project-1"], False),
+    ("remark", "Scalar note", 120, [], False),
+    ("attributed_contract", "", 120, [], False),
+    ("recognized_project_name", "Independent project", 95, ["deferred-peer", "project-1"], False),
+])
+def test_atomic_scalar_repository_commit_and_idempotent_retry(
+        postgres_dsn, monkeypatch, field, value, expected_cost, changed_projects, outbox_failure):
+    import json
+
+    import business_api.postgres_repository as repository_module
+    from business_api.flow_financial_changes import (
+        FinancialLeafBaseline,
+        publish_financial_leaf_baseline,
+        publish_resolved_financial_leaf_outputs,
+    )
+    from business_api.impact import ImpactGraph
+    from business_api.models import MutationDryRunRequest
+
+    monkeypatch.setenv("BUSINESS_PROJECT_PUBLICATION_MODE", DEFERRED_PUBLICATION_MODE)
+    monkeypatch.setenv("BUSINESS_SCALAR_EDIT_MODE", "atomic_v1")
+
+    async def scenario():
+        repository = PostgresBusinessRepository(postgres_dsn)
+        try:
+            await _initial_financial(repository)
+            async with repository._pool.connection() as conn:
+                async with conn.cursor() as cur:
+                    await publish_financial_leaf_baseline(cur, org_id="local", source_key="", source_records=None,
+                        before=FinancialLeafBaseline({}, 0))
+                    await publish_resolved_financial_leaf_outputs(cur, org_id="local", source_key="", source_records=None)
+            before = await _rows(repository, "select project_id,financial_revision from business_project_financial_heads order by project_id")
+            peers_before = await _rows(repository, "select row_id,split_amount,xmin::text as physical "
+                "from business_flow_projection_leaf_rows where row_id<>'published-1-0' order by row_id")
+            body = MutationDryRunRequest(operation="update", entity_type="split_row", entity_id="published-1-0",
+                client_mutation_id=uuid.uuid4().hex, expected_revision=1,
+                payload={"project_id": "project-1", "field_key": field, "new_value": value,
+                         **({"expected_assignment_revision": 0} if field == "attributed_contract" else {})})
+            kwargs = {"user": UserContext(user_id="test", role="super_admin"),
+                      "impact": ImpactGraph().resolve("update", "split_row"),
+                      "operation_id": uuid.uuid4().hex, "diagnostics_id": "scalar-repository-test"}
+            if outbox_failure:
+                async def reject_event(*args, **kwargs):
+                    raise RuntimeError("injected scalar outbox failure")
+                monkeypatch.setattr(repository_module, "_append_change_event", reject_event)
+                with pytest.raises(RuntimeError, match="injected scalar outbox failure"):
+                    await repository.commit_mutation(body, **kwargs)
+                assert await _rows(repository, "select project_id,financial_revision from business_project_financial_heads order by project_id") == before
+                assert await _rows(repository, "select row_id from split_rows where row_id='published-1-0'") == []
+                assert await _rows(repository, "select output_revision from business_flow_projection_outputs where output_revision>1") == []
+                assert await _rows(repository, "select audit_id from business_mutations where entity_type='split_row'") == []
+            else:
+                result = await repository.commit_mutation(body, **kwargs)
+                assert result.queued_jobs == [] and result.event_sequence > 0
+                assert result.authoritative["financial_commit"]["changed_project_ids"] == changed_projects
+                assert result.authoritative["financial_commit"]["flow_revision"] == 2
+                assert len(json.dumps(result.model_dump(mode="json")).encode()) < 128 * 1024
+                replay = await repository.commit_mutation(body, **{**kwargs, "operation_id": uuid.uuid4().hex})
+                assert replay.authoritative == result.authoritative and replay.event_sequence == result.event_sequence
+                assert replay.audit_id == result.audit_id and replay.queued_jobs == []
+                assert len(await _rows(repository, "select audit_id from business_mutations where entity_type='split_row'")) == 1
+                assert len(await _rows(repository, "select event_id from business_change_events where entity_type='split_row'")) == (2 if field == "recognized_project_name" else 1)
+                assert len(await _rows(repository, "select output_revision from business_flow_projection_outputs where output_revision>1")) == 1
+                current = (await _rows(repository, "select values from business_project_financial_current_read where project_id='project-1'"))[0]["values"]
+                assert current["summary_incurred_cost"] == expected_cost
+                if field == "recognized_project_name":
+                    peer = (await _rows(repository, "select values from business_project_financial_current_read where project_id='deferred-peer'"))[0]["values"]
+                    assert peer["summary_incurred_cost"] == 25
+                assert _status(postgres_dsn)["state"] == "ready"
+                if field == "split_amount":
+                    from business_api.repository import MutationRejected, RevisionConflict
+
+                    heads = await _rows(repository, "select project_id,financial_revision from business_project_financial_heads order by project_id")
+                    stale = body.model_copy(update={"client_mutation_id": uuid.uuid4().hex, "expected_revision": 0})
+                    with pytest.raises(RevisionConflict):
+                        await repository.commit_mutation(stale, **{**kwargs, "operation_id": uuid.uuid4().hex})
+                    denied = body.model_copy(update={"client_mutation_id": uuid.uuid4().hex, "expected_revision": result.revision})
+                    with pytest.raises(MutationRejected) as rejection:
+                        await repository.commit_mutation(denied, **{**kwargs, "operation_id": uuid.uuid4().hex,
+                            "user": UserContext(user_id="foreign-reader", role="user", project_ids=["deferred-peer"])})
+                    assert rejection.value.status_code == 403
+                    assert await _rows(repository, "select project_id,financial_revision from business_project_financial_heads order by project_id") == heads
+                    assert len(await _rows(repository, "select audit_id from business_mutations where entity_type='split_row'")) == 1
+                    assert _status(postgres_dsn)["state"] == "ready"
+            assert await _rows(repository, "select row_id,split_amount,xmin::text as physical "
+                "from business_flow_projection_leaf_rows where row_id<>'published-1-0' order by row_id") == peers_before
+            assert (await _rows(repository, "select amount from source_transactions where record_key='published-1'"))[0]["amount"] == "50"
+        finally:
+            await repository._pool.close()
+
+    _run_async(scenario())
+
+
 @pytest.mark.parametrize(("field", "value"), [("split_amount", "25"), ("split_amount", "35.75"),
                                               ("recognized_cost_code", "01-01-0010")])
 def test_scalar_edit_preparation_reads_authority_and_dedupes_unchanged_cost(postgres_dsn, monkeypatch, field, value):

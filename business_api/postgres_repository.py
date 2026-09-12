@@ -1107,6 +1107,11 @@ class PostgresBusinessRepository:
         if existing is not None:
             _assert_idempotent_replay_matches(existing, body, user=user)
             return await self._mutation_response_from_row(cur, existing)
+        from .financial_edit import prepare_scalar_edit, scalar_edit_enabled
+
+        scalar_edit = None
+        if restore is None and history_actions is None and scalar_edit_enabled(body):
+            scalar_edit = await prepare_scalar_edit(cur, body, user, operation_id=operation_id)
         from .financial_ledger_accounting import lock_accounting_mutation_scope
 
         if prepared_accounting is not None:
@@ -1215,6 +1220,17 @@ class PostgresBusinessRepository:
         authoritative = _normalize_authoritative_snapshot(
             await read_authoritative_mutation(cur, body, user=user)
         )
+        if scalar_edit is not None:
+            from .financial_edit import publish_scalar_edit
+
+            await cur.execute("select revision from split_rows where org_id=%s and row_id=%s",
+                              (user.org_id, body.entity_id))
+            manual = await cur.fetchone()
+            publication = await publish_scalar_edit(cur, scalar_edit, expected_manual_revision=manual["revision"])
+            authoritative["financial_commit"] = _normalize_authoritative_snapshot({
+                "operation_id": operation_id, "flow_revision": publication["flow_revision"],
+                "financial_revision": publication["financial_revision"],
+                "changed_project_ids": list(publication["changed_project_ids"]), "leaf": publication["leaf"]})
         held_scope = getattr(cur.connection, "_costflow_dependency_scope", None)
         if held_scope:
             from .permissions import ADMIN_ROLES
@@ -1407,6 +1423,8 @@ class PostgresBusinessRepository:
             project_ids = sorted(set(project_ids) | contract_projects)
         source_key, source_batch_id = _job_source_scope(body)
         compute_jobs = impact.compute_jobs
+        if scalar_edit is not None:
+            compute_jobs = []  # Required FLOW/financial authority already committed with this mutation.
         if body.entity_type == "financial_ledger" and not authoritative.get("financial_changed"):
             from .ledger_projection import comparison_published_or_pending
 

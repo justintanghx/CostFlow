@@ -275,6 +275,19 @@ cancelling materialization jobs. An old database clone cannot replace post-reope
 user writes. A rollback must preserve leaf overrides and accepted edits; an older
 server that cannot interpret these fields is not a valid post-reopen rollback.
 
+The staged V2 server option `BUSINESS_SCALAR_EDIT_MODE=atomic_v1` connects forward
+single-leaf updates to synchronous FLOW and financial publication inside the
+existing mutation transaction. It requires current sealed financial and leaf
+baselines under `BUSINESS_PROJECT_PUBLICATION_MODE=deferred_v1`. The transaction
+retains permissions, OCC, history, audit, idempotency and durable events; no
+required computation jobs are queued for a successful scalar commit. The saved
+response includes `authoritative.financial_commit` with the committed generation
+and leaf identity. This is a rollout seam, not the final desktop delta protocol:
+SSE still sends scoped invalidations, and batch/history paths retain their existing
+behavior. Leave the option unset until client delta integration and the V2
+production-equivalent qualification/cutover are complete. No production switch
+is implied by this documentation or a passing repository transaction test.
+
 The project publication barrier checks historical terminal jobs once per shared
 coverage identity. Active or failed jobs and uncovered dead/cancelled jobs still
 block their applicable project or global dependency scope; legacy inline coverage

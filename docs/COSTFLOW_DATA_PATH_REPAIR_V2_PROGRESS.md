@@ -24,7 +24,7 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 | P0 | In progress | Scope/download RED; full-size measured counters |
 | P1 | In progress | Exact changed-output write scope; source diff protocol; no stamp-only UPDATE |
 | P2 | Shared proofs and version publisher implemented; qualification in progress | Shared proof references; independent immutable project versions; compatible readers |
-| P3 | Shared pure calculation extracted; transaction integration pending | Atomic financial edit and bounded authoritative ACK/SSE |
+| P3 | Forward single-edit repository transaction connected behind staged configuration; ACK/SSE/client integration pending | Atomic financial edit and bounded authoritative ACK/SSE |
 | P4 | Decode guard only | One consistent FLOW scan; complete gzip NDJSON; one streaming decode |
 | P5 | Pending | Single row store, 256-bucket roots, local display changes |
 | P6 | Pending | Independent analysis_enabled; archive and restore manual content |
@@ -35,6 +35,31 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 No production changes, final Gate, production migrations or performance claims have been
 made. Each status requires evidence; a passing pure helper test does not satisfy
 PostgreSQL, real UI, independent clients or the full-scale timing requirements.
+
+## Staged scalar repository entry checkpoint, 2026-09-13
+
+- `BUSINESS_SCALAR_EDIT_MODE=atomic_v1` now connects forward single-leaf updates
+  through the existing `commit_mutation` entry: idempotent replay first, prepared
+  dependency guard before row locks, existing OCC/typed/history writes, scalar
+  FLOW and financial publication, then retained audit and durable change events.
+  The successful scalar path queues no required rebuild jobs. Its persisted
+  `authoritative.financial_commit` carries the committed generations and leaf;
+  retries return the identical authoritative receipt without a second cost.
+- Real repository cases cover amount, code, supplier, dynamic inclusion, note,
+  contract clearing and A-to-B project movement. Clearing retains the existing
+  assignment-revision requirement. Movement changes only A/B financial amounts.
+  Stale revisions and unauthorized project requests fail without further writes.
+  Injected event-write failure rolls back manual, FLOW, financial and audit writes.
+  The measured fixture ACK is below 128 KiB; this is not the full performance
+  acceptance or independent-client delta qualification.
+- Eight repository cases passed in 27.04s before the additional peer/raw-value
+  assertions. The final nine cases passed in 31.29s (including the retained
+  default-path contract regression): `.codex/scalar-repository-final.xml`. Contract OCC
+  evidence is `.codex/scalar-repository-contract.xml`. Ruff and diff checks pass.
+- The production configuration is unchanged. The switch is documented in
+  DEVELOPMENT.md; SSE still emits scoped invalidations, desktop delta consumption
+  is pending, and batch/history paths retain their existing implementation.
+  P3 remains incomplete. No final Gate, production migration, signing or release.
 
 ## Scalar edit transaction orchestration checkpoint, 2026-09-13
 
