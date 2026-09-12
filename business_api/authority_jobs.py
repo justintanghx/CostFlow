@@ -661,7 +661,7 @@ async def capture_cost_report_snapshot(
     total_projects = max(1, len(project_ids))
     for index, project_id in enumerate(project_ids, start=1):
         await cur.execute(
-            """select values,output_revision from business_project_rollup_rows
+            """select values,output_revision from business_project_financial_current_read
             where org_id=%s and project_id=%s order by output_revision desc limit 1""",
             (ORG_ID, project_id),
         )

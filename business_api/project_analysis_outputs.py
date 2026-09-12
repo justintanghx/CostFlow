@@ -234,7 +234,7 @@ async def rebuild_project_analysis(cur, job):
     for project_id in active:
         financial_values = prepared_rollup.values_by_project.get(project_id)
         if financial_values is None:
-            await cur.execute("select values from business_project_rollup_rows where org_id='local' and project_id=%s",
+            await cur.execute("select values from business_project_financial_current_read where org_id='local' and project_id=%s",
                               (project_id,))
             previous = await cur.fetchone()
             if previous is None:
@@ -618,7 +618,7 @@ async def publish_project_analysis(cur, *, org_id: str, project_id: str, revisio
             source_coverage = await _build_with_transaction_reader(cur, lambda fetchall:
                 PostgresReadModelProvider("", org_id=org_id, query_runner=fetchall,
                                           query_runner_trust_jsonb=True).source_projection_coverage())
-        await cur.execute("select values from business_project_rollup_rows where org_id=%s and project_id=%s",
+        await cur.execute("select values from business_project_financial_current_read where org_id=%s and project_id=%s",
                           (org_id, project_id))
         financial = await cur.fetchone()
         if financial is None:

@@ -318,7 +318,7 @@ async def supports_resolved_source_scope(cur, *, org_id, source_key, record_keys
         select max(output_revision) as revision from business_project_rollup_outputs
       ), {canonical_flow_cost_facts_cte()}
       select (select revision is not null from latest)
-        and not exists(select 1 from business_project_rollup_snapshot_rows snapshot,latest
+        and not exists(select 1 from business_project_financial_snapshot_read snapshot,latest
           where snapshot.org_id=%s and snapshot.output_revision=latest.revision
             and snapshot.input_proof#>>'{{inputs,rules}}' is distinct from 'costflow.project-financial-inputs.v2')
         and not exists(select 1 from canonical_flow_cost_facts fact

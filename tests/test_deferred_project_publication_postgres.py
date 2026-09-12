@@ -100,7 +100,7 @@ def test_many_project_seal_reuses_validated_inputs_and_batches_atomic_writes(pos
         return await original_inputs(*args, **kwargs)
 
     async def observed_execute(cur, query, *args, **kwargs):
-        if "select project_id,values,input_hash from business_project_rollup_snapshot_rows" in str(query):
+        if "select project_id,values,input_hash from business_project_financial_snapshot_read" in str(query):
             baseline_reads.append(1)
         if "select txid_current() as transaction_id,not exists(" in str(query):
             validations.append(1)

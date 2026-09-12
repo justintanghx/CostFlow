@@ -36,6 +36,26 @@ No production changes, final Gate, migrations or performance claims have been
 made. Each status requires evidence; a passing pure helper test does not satisfy
 PostgreSQL, real UI, independent clients or the full-scale timing requirements.
 
+## Financial version read adapter checkpoint, 2026-09-13
+
+- Migration 067 adds an explicit output storage schema and invoker-security
+  current/history views. New publication mappings resolve immutable project
+  versions; unconverted outputs continue to read their original snapshots.
+  An empty new publication cannot accidentally fall back to old current rows.
+- Business read models, financial/analysis/widget projections, input proofs,
+  source-scope admission, ledger comparison inputs, publication readiness and
+  prepare-time financial inputs now read the compatible layer. Legacy physical
+  table references remain inside the old writer only, pending its replacement.
+- Fourteen input/scope checks passed. The expanded storage test separately
+  verifies current A=120/B=200, mapped history A=100 and untouched legacy
+  history A=90 in the same database. It preserves identity and permission checks.
+- Thirty-six deferred publication/API cases passed; the 438-project batch
+  publication/rollback case also passed after changing preparation reads. Ruff
+  and diff checks passed.
+- No writer dual-write or historical copying is introduced. The old publisher
+  still writes old snapshots; eliminating that copying is the next required
+  integration. No production migration or final Gate has run.
+
 ## Independent financial version schema checkpoint, 2026-09-13
 
 - Added migration 066 with immutable per-project financial versions, current

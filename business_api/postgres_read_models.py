@@ -562,7 +562,7 @@ class PostgresReadModelProvider:
                   as current_vendor_count,
                 (select count(*) from business_supplier_rollup_rows
                   where org_id=%s) as supplier_row_count,
-                (select count(*) from business_project_rollup_rows
+                (select count(*) from business_project_financial_current_read
                   where org_id=%s) as project_row_count,
                 revisions.vendor_revision,revisions.supplier_revision,
                 revisions.project_revision,
@@ -1131,7 +1131,7 @@ class PostgresReadModelProvider:
                        snapshot.project_id,
                        snapshot.values - 'financial_by_cost_code' as values
                 from latest
-                left join business_project_rollup_snapshot_rows snapshot
+                left join business_project_financial_snapshot_read snapshot
                   on snapshot.output_revision=latest.output_revision
                  and snapshot.org_id=%s
                 order by snapshot.project_id
@@ -3742,7 +3742,7 @@ class PostgresReadModelProvider:
             select project_id,
                    coalesce(nullif(values->>'summary_dynamic_cost', ''), '0')::numeric
                      as dynamic_cost
-            from business_project_rollup_rows
+            from business_project_financial_current_read
             where org_id = %s
               {project_filter}
             """,

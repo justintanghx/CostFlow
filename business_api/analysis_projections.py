@@ -1180,7 +1180,7 @@ def _load_cost_scope(
         fetchall(
             """
             select project_id,values,output_revision
-            from business_project_rollup_rows
+            from business_project_financial_current_read
             where org_id=%s and project_id=any(%s)
               and output_revision=%s
             order by project_id
@@ -1835,7 +1835,7 @@ def _metric_rows(
                rollup.values->>'summary_dynamic_cost' as dynamic_cost,
                rollup.values->>'summary_budget_unit_metric' as budget_unit_metric,
                rollup.values->>'summary_dynamic_unit_metric' as dynamic_unit_metric
-        from business_project_rollup_rows rollup
+        from business_project_financial_current_read rollup
         join cloud_project_master project
           on project.org_id=rollup.org_id
          and project.project_id=rollup.project_id
@@ -2110,7 +2110,7 @@ def _load_payment_source_rows(
           and coalesce(project.is_deleted,0)=0
         left join cloud_cost_code_dict dict on dict.org_id=fact.org_id and dict.code=fact.cost_code
           and coalesce(dict.is_deleted,0)=0
-        left join business_project_rollup_rows rollup on rollup.org_id=fact.org_id and rollup.project_id=fact.project_id
+        left join business_project_financial_current_read rollup on rollup.org_id=fact.org_id and rollup.project_id=fact.project_id
         where fact.project_id=any(%s)
           and fact.include_in_dynamic='yes'
           and (%s::text[] = '{{}}'::text[] or fact.record_key=any(%s))

@@ -64,7 +64,7 @@ async def _financial_baseline(cur, org_id, projects, *, snapshot=None):
         # Rows of an already committed F are immutable. An unrelated F advance
         # still takes the complete values/hash comparison below.
         return revision, snapshot.financial_baseline
-    await cur.execute("select project_id,values,input_hash from business_project_rollup_snapshot_rows "
+    await cur.execute("select project_id,values,input_hash from business_project_financial_snapshot_read "
                       "where org_id=%s and output_revision=%s and project_id=any(%s::text[]) order by project_id",
                       (org_id, revision, list(projects)))
     return revision, {row["project_id"]: {"values": row["values"], "input_hash": row["input_hash"]}
@@ -164,7 +164,7 @@ _GLOBAL_FINANCIAL_REPAIR_SQL = """with latest as materialized (
       where org_id=%s and scope_key='global'),0)::text as revision
   ) select not exists(select 1 from latest) or exists(
     select 1 from cloud_project_master project cross join current_global
-    left join latest on true left join business_project_rollup_snapshot_rows snapshot
+    left join latest on true left join business_project_financial_snapshot_read snapshot
       on snapshot.org_id=project.org_id and snapshot.project_id=project.project_id
       and snapshot.output_revision=latest.output_revision
     where project.org_id=%s and coalesce(project.is_deleted,0)=0

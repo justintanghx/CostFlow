@@ -474,6 +474,20 @@ def test_independent_financial_version_schema_preserves_history_and_ownership(po
                 (1, "A", 100), (1, "B", 200), (2, "A", 120), (2, "B", 200)]
             assert (await (await conn.execute("select count(*) as n from business_project_financial_versions "
                                              "where project_id='B'")).fetchone())["n"] == 1
+            await conn.execute("insert into business_project_rollup_outputs "
+                "(output_revision,job_id,job_type,row_count,storage_schema) values "
+                "(1,'v1','recalculate_project_rollups',2,'project_versions.v1'),"
+                "(2,'v2','recalculate_project_rollups',2,'project_versions.v1')")
+            await conn.execute("insert into business_project_rollup_snapshot_rows "
+                "(output_revision,org_id,project_id,values) values(42,'local','A','{\"dynamic_cost\":90}'::jsonb)")
+            current = await (await conn.execute("select project_id,values from business_project_financial_current_read "
+                                              "order by project_id")).fetchall()
+            assert [(row["project_id"], row["values"]["dynamic_cost"]) for row in current] == [("A", 120), ("B", 200)]
+            historical = await (await conn.execute("select values from business_project_financial_snapshot_read "
+                "where output_revision=42 and project_id='A'")).fetchone()
+            assert historical["values"]["dynamic_cost"] == 90
+            assert (await (await conn.execute("select values from business_project_financial_snapshot_read "
+                "where output_revision=1 and project_id='A'")).fetchone())["values"]["dynamic_cost"] == 100
             for query in (
                 "update business_project_financial_versions set values='{}'::jsonb",
                 "delete from business_project_financial_versions",

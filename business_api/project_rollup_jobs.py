@@ -282,12 +282,12 @@ async def _prepare_project_note_refresh(cur: Any, project_ids: tuple[str, ...]) 
         raise FinancialAuthorityError("note refresh requires scoped prior financial authority")
     await cur.execute(
         """select current.project_id,current.values,current.output_revision
-        from business_project_rollup_rows current
+        from business_project_financial_current_read current
         join cloud_project_master project on project.org_id=current.org_id
           and project.project_id=current.project_id and coalesce(project.is_deleted,0)=0
         join business_projection_revisions counter on counter.projection_key='project_rollup'
           and counter.revision=current.output_revision
-        join business_project_rollup_snapshot_rows snapshot on snapshot.org_id=current.org_id
+        join business_project_financial_snapshot_read snapshot on snapshot.org_id=current.org_id
           and snapshot.project_id=current.project_id and snapshot.output_revision=current.output_revision
           and snapshot.values=current.values
         where current.org_id=%s and current.project_id=any(%s::text[]) order by current.project_id""",

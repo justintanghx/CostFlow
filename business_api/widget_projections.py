@@ -89,7 +89,7 @@ def payment_fact_payload(
                 """select project_id,
                           max(coalesce(nullif(values->>'summary_incurred_cost','')::numeric,0))
                             as incurred_total
-                   from business_project_rollup_rows
+                   from business_project_financial_current_read
                    where org_id=%s and project_id=any(%s::text[])
                    group by project_id""",
                 (org_id, list(projects)),
@@ -437,7 +437,7 @@ def _p1_financial_amounts(
         """select project_id,values,output_revision
         from (
           select distinct on (project_id) project_id,values,output_revision
-          from business_project_rollup_rows
+          from business_project_financial_current_read
           where org_id=%s and project_id=any(%s::text[])
           order by project_id,output_revision desc
         ) latest

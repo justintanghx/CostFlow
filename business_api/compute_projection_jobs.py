@@ -666,7 +666,7 @@ async def ensure_required_projection_bootstrap_jobs(cur: Any) -> tuple[str, ...]
     )
     deferred = deferred_publication_enabled()
     unsealed_inputs_sql = ("""(select count(*) from cloud_project_master project
-      left join business_project_rollup_snapshot_rows snapshot on snapshot.org_id=project.org_id
+      left join business_project_financial_snapshot_read snapshot on snapshot.org_id=project.org_id
         and snapshot.project_id=project.project_id and snapshot.output_revision=revisions.project_revision
       where project.org_id='local' and coalesce(project.is_deleted,0)=0 and
         (snapshot.input_proof is null or snapshot.input_hash is null
@@ -748,9 +748,9 @@ async def ensure_required_projection_bootstrap_jobs(cur: Any) -> tuple[str, ...]
                and resolution.recognition_schema_version=%s) as current_vendor_count,
             (select count(*) from business_supplier_rollup_rows
              where org_id='local') as supplier_row_count,
-            (select count(*) from business_project_rollup_rows
+            (select count(*) from business_project_financial_current_read
              where org_id='local') as project_row_count,
-            (select count(*) from business_project_rollup_rows
+            (select count(*) from business_project_financial_current_read
              where org_id='local'
                and coalesce(values->>'financial_by_cost_code_schema_version','')<>%s)
               as project_financial_schema_mismatch_count,

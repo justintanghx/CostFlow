@@ -119,7 +119,7 @@ def read_project_input_statuses(fetchall, *, org_id, project_ids):
           offset 0
         ) uncovered where global_financial or project_ids ? project.project_id or directory) as blocked
       from cloud_project_master project left join latest on true
-      left join business_project_rollup_snapshot_rows snapshot
+      left join business_project_financial_snapshot_read snapshot
         on snapshot.org_id=project.org_id and snapshot.project_id=project.project_id
         and snapshot.output_revision=latest.output_revision
       left join business_project_terminal_coverage shared_coverage

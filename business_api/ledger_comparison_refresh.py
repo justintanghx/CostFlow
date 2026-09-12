@@ -110,7 +110,7 @@ async def refresh_ledger_comparisons(cur, job, *, input_generation=None, org_id=
         if not isinstance(plan, PreparedFinancialPublication):
             raise ReadModelUnavailable("ledger publication has no prepared financial inputs")
         original_versions = dict(plan.snapshot.versions)
-        await cur.execute("select project_id,input_proof,input_hash from business_project_rollup_snapshot_rows "
+        await cur.execute("select project_id,input_proof,input_hash from business_project_financial_snapshot_read "
                           "where org_id=%s and project_id=any(%s::text[]) and output_revision="
                           "(select max(output_revision) from business_project_rollup_outputs)", (org_id, projects))
         cached = {}
