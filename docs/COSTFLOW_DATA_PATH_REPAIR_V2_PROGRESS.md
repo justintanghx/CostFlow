@@ -36,6 +36,29 @@ No production changes, final Gate, production migrations or performance claims h
 made. Each status requires evidence; a passing pure helper test does not satisfy
 PostgreSQL, real UI, independent clients or the full-scale timing requirements.
 
+## Project financial input SQL checkpoint, 2026-09-13
+
+- `load_project_financial_inputs` now materializes the requested project leaf
+  scope before canonical source/override joins. Off-process payment aggregation
+  joins the selected projects' active parent costs before grouping, retaining
+  refunds and excluding deleted payments. The shared financial algorithm is
+  unchanged; no additional recognized/raw field write path was introduced.
+- 58 pure contract/financial authority checks passed. Five existing real
+  PostgreSQL contract checks and the full source scale case passed in
+  `.codex/project-financial-read-scope.xml`. The new shared-record case initially
+  omitted confirmed project state from its fixture and correctly received no
+  valid peer flow; the fixture was corrected and passed separately in
+  `.codex/shared-project-financial-inputs.xml` (6.14s). It proves separately
+  loaded projects equal combined calculations, payments/refunds/deletions are
+  isolated, and the source amount and peer leaf amount are not rewritten.
+- Full 25,208/200/12/438 fixture: 4,750ms delta chain, 1,043ms source commit,
+  1,335ms financial job, 386 observed SQL calls including probes, exactly 12
+  changed financial projects and 426 unchanged peers. This remains a single
+  local sample, not desktop/network/P95 qualification. Ruff/whitespace passed.
+- P3 transaction integration, affected-fact patching and authoritative ACK/SSE
+  remain outstanding. No final Gate, schema migration, production action or
+  release was performed.
+
 ## Shared pure financial calculation checkpoint, 2026-09-13
 
 - P3 prerequisite: split the existing authoritative financial loader into

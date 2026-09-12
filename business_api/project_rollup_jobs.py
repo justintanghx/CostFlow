@@ -473,7 +473,7 @@ async def load_project_financial_inputs(cur: Any, project_ids: tuple[str, ...]) 
 
     await cur.execute(
         f"""
-        with {canonical_flow_cost_facts_cte()}
+        with {canonical_flow_cost_facts_cte(project_scoped=True)}
         select fact.project_id,fact.cost_code,
                coalesce(override.contract_ids_json,
                         attribution.contract_ids_json,'[]') as contract_ids_json,
@@ -491,7 +491,7 @@ async def load_project_financial_inputs(cur: Any, project_ids: tuple[str, ...]) 
                  coalesce(override.contract_ids_json,attribution.contract_ids_json,'[]')
         order by project_id,cost_code
         """,
-        (ORG_ID, list(project_ids)),
+        (ORG_ID, list(project_ids), ORG_ID, list(project_ids)),
     )
     flow_rows = [dict(row) for row in await cur.fetchall()]
 
@@ -506,10 +506,13 @@ async def load_project_financial_inputs(cur: Any, project_ids: tuple[str, ...]) 
                count(*) as row_count
         from cloud_off_process_cost parent
         left join (
-          select off_process_cost_id,sum(amount) as paid_amount
-          from cloud_off_process_payments
-          where org_id=%s and coalesce(is_deleted,0)=0
-          group by off_process_cost_id
+          select payment.off_process_cost_id,sum(payment.amount) as paid_amount
+          from cloud_off_process_payments payment
+          join cloud_off_process_cost scope
+            on scope.org_id=payment.org_id and scope.off_process_cost_id=payment.off_process_cost_id
+          where payment.org_id=%s and coalesce(payment.is_deleted,0)=0
+            and scope.project_id=any(%s::text[]) and coalesce(scope.is_deleted,0)=0
+          group by payment.off_process_cost_id
         ) payments on payments.off_process_cost_id=parent.off_process_cost_id
         where parent.org_id=%s and parent.project_id=any(%s::text[])
           and coalesce(parent.is_deleted,0)=0
@@ -520,7 +523,7 @@ async def load_project_financial_inputs(cur: Any, project_ids: tuple[str, ...]) 
                  coalesce(nullif(parent.raw_json,'')::jsonb->'contract_ids','[]'::jsonb)
         order by parent.project_id,cost_code
         """,
-        (ORG_ID, ORG_ID, list(project_ids)),
+        (ORG_ID, list(project_ids), ORG_ID, list(project_ids)),
     )
     off_process_rows = [dict(row) for row in await cur.fetchall()]
 

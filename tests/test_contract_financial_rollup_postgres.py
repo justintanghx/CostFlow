@@ -21,6 +21,49 @@ from tests.test_project_analysis_outputs_postgres import _seed
 postgres_dsn = _postgres_dsn
 
 
+def test_project_input_reads_keep_shared_flow_and_payments_scoped(postgres_dsn):
+    async def scenario():
+        repository = PostgresBusinessRepository(postgres_dsn)
+        try:
+            await _seed(repository)
+            async with repository._pool.connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute("insert into cloud_project_master(org_id,project_id,project_name) "
+                                      "values('local','peer','Peer')")
+                    await cur.execute("""insert into business_flow_projection_leaf_rows(
+                        org_id,source_key,record_key,record_id,row_id,level,sort_order,is_leaf,
+                        recognized_project_id,recognized_project_state,recognized_cost_code,split_amount,output_revision)
+                        select org_id,source_key,record_key,record_id,'peer-row',0,0,true,
+                            'peer',recognized_project_state,recognized_cost_code,6000,output_revision
+                        from business_flow_projection_leaf_rows where row_id='published-1-0'""")
+                    await cur.execute("""insert into cloud_off_process_cost(id,org_id,project_id,cost_code,
+                        amount,include_in_dynamic) values('peer-cost','local','peer','01-01-0010','700','yes')
+                        returning off_process_cost_id""")
+                    parent_id = (await cur.fetchone())["off_process_cost_id"]
+                    await cur.execute("""insert into cloud_off_process_payments(org_id,off_process_cost_id,
+                        amount,idempotency_key,is_deleted) values
+                        ('local',%s,80,'payment',0),('local',%s,-10,'refund',0),('local',%s,999,'deleted',1)""",
+                        (parent_id, parent_id, parent_id))
+                    combined = compute_project_financial_facts(
+                        await load_project_financial_inputs(cur, ("project-1", "peer")))
+                    for project, incurred, paid in (("project-1", 120, 85), ("peer", 6700, 6070)):
+                        captured = await load_project_financial_inputs(cur, (project,))
+                        assert {row["project_id"] for row in captured.flow_rows} == {project}
+                        assert {row["project_id"] for row in captured.off_process_rows} == {project}
+                        result = compute_project_financial_facts(captured)[0][project]
+                        assert result == combined[0][project]
+                        assert result.incurred == Decimal(incurred) and result.paid == Decimal(paid)
+                    # Loading/calculating an A scope never redistributes the
+                    # shared source amount or writes the peer's recognized leaf.
+                    assert (await (await cur.execute("select amount from source_transactions "
+                        "where source_key='ramp' and record_key='published-1'")).fetchone())["amount"] == '50'
+                    assert (await (await cur.execute("select split_amount from business_flow_projection_leaf_rows "
+                        "where row_id='peer-row'")).fetchone())["split_amount"] == 6000
+        finally:
+            await repository._pool.close()
+    _run_async(scenario())
+
+
 @pytest.mark.parametrize("save_mode", ["create", "edit"])
 @pytest.mark.parametrize("amount", [8000, 12000])
 def test_unknown_allocation_saves_and_contributes_without_header_fill(postgres_dsn, save_mode, amount):
