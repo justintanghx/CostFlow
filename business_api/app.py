@@ -70,6 +70,8 @@ from .models import (
     RuntimeSnapshotEnvelope,
     RuntimeSnapshotManifest,
     SourceImportRequest,
+    SourceInventoryRequest,
+    SourceInventoryResponse,
     SourceRevisionResponse,
     TokenResponse,
     UserContext,
@@ -2909,6 +2911,21 @@ def create_app(
                 status_code=exc.status_code,
                 detail={"code": exc.code, "message": exc.message},
             ) from exc
+
+    @app.post("/source/inventory", response_model=SourceInventoryResponse)
+    async def compare_source_inventory(
+        body: SourceInventoryRequest, user: UserContext = Depends(_require_user),
+    ) -> SourceInventoryResponse:
+        repository = app.state.repository
+        await _require_business_permission(repository, user, action=ACTION_IMPORT_SOURCE_DATA, project_ids=[])
+        compare = getattr(repository, "compare_source_inventory", None)
+        if not callable(compare):
+            raise HTTPException(status_code=501, detail={"code": "source_delta_unavailable"})
+        try:
+            return await compare(body, user=user)
+        except RevisionConflict as exc:
+            raise HTTPException(status_code=409, detail={"code": "revision_conflict",
+                "current_revision": exc.current_revision}) from exc
 
     @app.get("/source/revisions", response_model=SourceRevisionResponse)
     async def read_source_revision(

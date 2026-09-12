@@ -204,8 +204,20 @@ Always retain total click-to-authority duration and real-network measurements.
   that unchanged comparisons perform zero source-body queries and a directly
   changed source forces exactly its own body read. Probe mutations rolled back.
   Ruff/diff checks passed. Migration tested only in local fixture schemas.
-- This is the server-side prerequisite, not completed two-phase upload. The
-  inventory API, changed-body commit protocol, client integration, Ramp path,
+- Added authenticated POST /source/inventory with strict source.delta.v1
+  identity/hash contracts. A repeatable-read repository transaction checks the
+  base revision and trusted hashes, returns needed record bodies and snapshot
+  deletion candidates, and binds organization/source/mode/revision/sorted
+  inventory into its hash. Partial imports never infer deletion. Missing or
+  invalidated fingerprints always require an upload; an arbitrary client hash
+  is never proof that the corresponding content exists.
+- Two real source import checks passed with inventory matching, false hashes,
+  new identities, snapshot/partial differences and stale revisions. A real HTTP
+  plus PostgreSQL check passed for upload requirements, stale revision 409,
+  duplicate identity 422 and viewer permission 403. No business writes occur
+  in inventory comparison. Unsupported repository adapters return explicit 501.
+- This is not completed two-phase upload. The changed-body commit protocol,
+  client integration, Ramp path,
   shared client hash normalization and removal of the legacy full manifest
   serialization remain required before P1 acceptance.
 

@@ -236,6 +236,40 @@ class SourceImportRequest(BaseModel):
         return self
 
 
+class SourceInventoryItem(BaseModel):
+    model_config = {"extra": "forbid"}
+    record_key: str = Field(min_length=1, max_length=2048)
+    content_hash: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
+class SourceInventoryRequest(BaseModel):
+    model_config = {"extra": "forbid"}
+    protocol: Literal["source.delta.v1"] = "source.delta.v1"
+    source_key: str = Field(min_length=1, max_length=128)
+    base_revision: int = Field(ge=0)
+    import_mode: Literal["incremental", "snapshot"]
+    items: list[SourceInventoryItem] = Field(max_length=100000)
+
+    @model_validator(mode="after")
+    def validate_identity_set(self):
+        keys = [item.record_key for item in self.items]
+        if self.source_key != self.source_key.strip() or any(key != key.strip() or not key for key in keys):
+            raise ValueError("source inventory identities must be nonblank and normalized")
+        if len(keys) != len(set(keys)):
+            raise ValueError("source inventory has duplicate record identities")
+        return self
+
+
+class SourceInventoryResponse(BaseModel):
+    protocol: Literal["source.delta.v1"] = "source.delta.v1"
+    source_key: str
+    base_revision: int
+    inventory_hash: str
+    upload_record_keys: list[str]
+    removed_record_keys: list[str]
+    unchanged_count: int
+
+
 class SourceRevisionResponse(BaseModel):
     ok: Literal[True] = True
     source_kind: Literal["source_rows", "file_import"]

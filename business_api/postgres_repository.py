@@ -3029,6 +3029,15 @@ class PostgresBusinessRepository:
                 )
         return response
 
+    async def compare_source_inventory(self, body, *, user):
+        from .source_import_changes import compare_source_inventory
+
+        conn = await self._pool.acquire()
+        async with conn:
+            async with conn.cursor() as cur:
+                await cur.execute("set transaction isolation level repeatable read read only")
+                return await compare_source_inventory(cur, body, org_id=user.org_id)
+
     async def source_revision(self, *, source_kind: str, source_key: str) -> int:
 
         entity_key = f"{str(source_kind or '').strip()}:{str(source_key or '').strip()}"

@@ -15,6 +15,42 @@ def source_content_hash(row, source_key):
                                    "values": source_business_values(row, source_key)})
 
 
+async def compare_source_inventory(cur, body, *, org_id):
+    from .change_events import canonical_content_hash
+    from .models import SourceInventoryResponse
+    from .repository import RevisionConflict
+
+    entity_key = f"source_rows:{body.source_key}"
+    await cur.execute("select revision from business_revisions where entity_key=%s", (entity_key,))
+    current = await cur.fetchone()
+    revision = int(current["revision"]) if current else 0
+    if revision != body.base_revision:
+        raise RevisionConflict(revision, entity_key=entity_key, expected_revision=body.base_revision)
+    incoming = {item.record_key: item.content_hash for item in body.items}
+    keys, matched = sorted(incoming), set()
+    for offset in range(0, len(keys), 512):
+        await cur.execute("""select source.record_key,hash.content_hash
+            from source_transactions source join business_source_content_fingerprints hash
+              on hash.org_id=source.org_id and hash.source_key=source.source_key
+              and hash.record_key=source.record_key and hash.source_xmin=source.xmin::text
+            where source.org_id=%s and source.source_key=%s and source.record_key=any(%s::text[])
+              and coalesce(source.is_deleted,0)=0 and hash.schema_version='source.content.v1'""",
+            (org_id, body.source_key, keys[offset:offset + 512]))
+        matched.update(row["record_key"] for row in await cur.fetchall()
+                       if row["content_hash"] == incoming[row["record_key"]])
+    removed = []
+    if body.import_mode == "snapshot":
+        await cur.execute("select record_key from source_transactions where org_id=%s and source_key=%s "
+                          "and coalesce(is_deleted,0)=0 order by record_key", (org_id, body.source_key))
+        removed = [row["record_key"] for row in await cur.fetchall() if row["record_key"] not in incoming]
+    identity = {"protocol": body.protocol, "org_id": org_id, "source_key": body.source_key,
+                "base_revision": revision, "import_mode": body.import_mode,
+                "items": [[key, incoming[key]] for key in keys]}
+    return SourceInventoryResponse(source_key=body.source_key, base_revision=revision,
+        inventory_hash=canonical_content_hash(identity), upload_record_keys=sorted(set(keys) - matched),
+        removed_record_keys=removed, unchanged_count=len(matched))
+
+
 async def persist_source_content_fingerprints(cur, *, source_key, record_keys):
     for offset in range(0, len(record_keys), 512):
         await cur.execute(f"select {', '.join(FLOW_TRANSACTION_COLUMNS)},xmin::text as source_xmin "

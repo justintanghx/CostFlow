@@ -15,6 +15,35 @@ from tests.test_business_api_postgres_roundtrip import postgres_dsn as _postgres
 postgres_dsn = _postgres_dsn
 
 
+def test_source_inventory_http_requires_permission_and_valid_identity(postgres_dsn):
+    import selectors
+
+    from fastapi.testclient import TestClient
+
+    from business_api.app import create_app
+    from business_api.config import Settings
+    from tests.test_business_api_runtime_events import _Auth
+
+    class Auth(_Auth):
+        async def user_from_bearer(self, token):
+            return UserContext(user_id="inventory-user", role="super_admin" if token == "admin" else "viewer")
+
+    repository = PostgresBusinessRepository(postgres_dsn)
+    app = create_app(Settings(api_version="0.1.0", min_client_version="2.2.0",
+        supabase_url="http://kong:8000", supabase_anon_key="anon"), auth_backend=Auth(), repository=repository)
+    body = {"source_key": "speed_lark", "base_revision": 0, "import_mode": "incremental",
+            "items": [{"record_key": "new-source", "content_hash": "a" * 64}]}
+    with TestClient(app, backend_options={"loop_factory": lambda: asyncio.SelectorEventLoop(selectors.SelectSelector())}) as client:
+        headers = {"Authorization": "Bearer admin", "X-CostFlow-Client-Version": "2.3.2"}
+        result = client.post("/source/inventory", json=body, headers=headers)
+        assert result.status_code == 200, result.text
+        assert result.json()["upload_record_keys"] == ["new-source"]
+        assert client.post("/source/inventory", json={**body, "base_revision": 1}, headers=headers).status_code == 409
+        assert client.post("/source/inventory", json={**body, "items": body["items"] * 2}, headers=headers).status_code == 422
+        assert client.post("/source/inventory", json=body,
+            headers={**headers, "Authorization": "Bearer viewer"}).status_code == 403
+
+
 def test_financial_leaf_input_difference_ignores_receipt_and_numeric_representation():
     from business_api.flow_financial_changes import _financial_hash, financial_leaf_difference
 
@@ -598,6 +627,26 @@ async def _refresh(dsn, source_key):
                                "values(1,'contracts','recalculate_contract_rollups',0)")
         first, _ = await commit(rows, 0)
         await finish(60)
+        from business_api.models import SourceInventoryItem, SourceInventoryRequest
+        from business_api.source_import_changes import source_content_hash
+
+        normalized = SourceImportRequest(source_kind="source_rows", source_key=source_key,
+            base_revision=first.revision, rows=rows)
+        inventory = SourceInventoryRequest(source_key=source_key, base_revision=first.revision,
+            import_mode="snapshot", items=[SourceInventoryItem(record_key=row["record_key"],
+                content_hash=source_content_hash(row, source_key)) for row in normalized.rows])
+        matched = await repository.compare_source_inventory(inventory, user=user)
+        assert matched.upload_record_keys == [] and matched.removed_record_keys == [] and matched.unchanged_count == 3
+        changed_inventory = inventory.model_copy(update={"items": [inventory.items[0].model_copy(
+            update={"content_hash": "0" * 64}), SourceInventoryItem(record_key="new-key", content_hash="1" * 64)]})
+        delta = await repository.compare_source_inventory(changed_inventory, user=user)
+        assert delta.upload_record_keys == sorted([rows[0]["record_key"], "new-key"])
+        assert delta.removed_record_keys == sorted([row["record_key"] for row in rows[1:]])
+        partial = await repository.compare_source_inventory(changed_inventory.model_copy(
+            update={"import_mode": "incremental"}), user=user)
+        assert partial.removed_record_keys == [] and partial.inventory_hash != delta.inventory_hash
+        with pytest.raises(RevisionConflict):
+            await repository.compare_source_inventory(inventory.model_copy(update={"base_revision": 0}), user=user)
         from business_api.source_import_changes import plan_source_import_changes
 
         class ContentReadCursor:
