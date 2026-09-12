@@ -36,6 +36,31 @@ No production changes, final Gate, production migrations or performance claims h
 made. Each status requires evidence; a passing pure helper test does not satisfy
 PostgreSQL, real UI, independent clients or the full-scale timing requirements.
 
+## Scoped project input reader checkpoint, 2026-09-13
+
+- Project publication now selects source identities belonging to its requested
+  projects before reading their full old/manual ownership memberships. V2 exact
+  publications, project materialization and selected proof capture use this path;
+  legacy expanding writes and explicit global work retain their full graph.
+  Tombstones and parents remain included. All ledger candidates still participate
+  in the existing absent-number/Ramp closure and concurrency validation.
+- Real PostgreSQL parity checks compare each scoped project vector against both
+  the full membership reader and original dependency resolver; unrelated record
+  memberships are absent, including for an empty project selection. Waiting-lock
+  ownership and global-version changes still reject the attempt. Observer wrappers
+  were updated to forward the new keyword argument without replacing real SQL.
+- `tests/test_project_publication_inputs_postgres.py` and
+  `tests/test_source_delta_scale_postgres.py`: 15 passed in 102.99s, recorded in
+  `.codex/project-input-selection-scale.xml`; Ruff and whitespace checks passed.
+  The 25,208/200/12/438 case preserves 426 peer financial versions and proofs.
+  Delta fixture chain 4,838ms, source commit 1,096ms, financial job 1,598ms,
+  388 observed SQL statements including probes; audit payload remains 124,080 bytes.
+- This single local fixture sample is below 5s but does not qualify desktop
+  display, network, P95 or production performance. P3 synchronous edit authority,
+  P4/P5 complete transport and client storage, P6/P7 business behavior and P9
+  production-equivalent acceptance remain required. No production or schema
+  changes, final Gate or release were performed in this checkpoint.
+
 ## Dependency membership query checkpoint, 2026-09-13
 
 - `_expand_scope` filters organization/project and exact source-record identities

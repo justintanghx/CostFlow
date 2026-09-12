@@ -30,7 +30,8 @@ def test_v2_unique_a_edit_keeps_shared_graph_as_reads_only(monkeypatch):
         defaultdict(set, {r0: {"A"}, r1: {"A", "B"}, r2: {"B", "C"}}),
         {r0: "N0", r1: "N1", r2: "N2"}, defaultdict(set), set(), defaultdict(set))
 
-    async def scope_inputs(_cur, _org):
+    async def scope_inputs(_cur, _org, *, projects=None):
+        assert projects == ("A",)
         return graph
 
     monkeypatch.setattr(inputs, "_scope_inputs", scope_inputs)
@@ -128,6 +129,11 @@ def test_batched_input_closure_matches_original_reader_and_retains_absence(postg
                 graph = await inputs._scope_inputs(cur, "local")
                 for project in ("A", "B", "C", "D", "L1", "R"):
                     actual = inputs._project_scope(graph, "local", project)
+                    scoped = await inputs._scope_inputs(cur, "local", projects=(project,))
+                    assert inputs._project_scope(scoped, "local", project) == actual
+                    # All co-owners and absent-flow ledger dependencies survive;
+                    # unrelated source records never cross the SQL boundary.
+                    assert set(scoped[2]) == set(graph[0][project])
                     original = await _expand_scope(cur, org_id="local", projects=(project,),
                         records=tuple(graph[0][project]), expand_ledgers=True, expand_project_candidates=True)
                     assert actual == original
@@ -137,6 +143,8 @@ def test_batched_input_closure_matches_original_reader_and_retains_absence(postg
                 assert scope.flow_numbers == ("ABSENT", "NUMBER-A", "NUMBER-B")
                 assert inputs._project_scope(graph, "local", "R").ramp
                 assert inputs._project_scope(graph, "local", "D").keys == ("comparison:D", "project:D")
+                empty = await inputs._scope_inputs(cur, "local", projects=())
+                assert not empty[0] and not empty[1] and not empty[2]
             await connection.rollback()
     _run_async(scenario())
 
@@ -321,8 +329,8 @@ def test_scope_change_while_waiting_requires_a_new_complete_attempt(postgres_dsn
         observed = asyncio.Event()
         original = inputs._scope_inputs
 
-        async def observed_inputs(cur, org_id):
-            result = await original(cur, org_id)
+        async def observed_inputs(cur, org_id, **kwargs):
+            result = await original(cur, org_id, **kwargs)
             observed.set()
             return result
 
@@ -419,8 +427,8 @@ def test_global_generation_change_while_waiting_retries_without_lock_upgrade(pos
         original = inputs._scope_inputs
         lock_modes = []
 
-        async def observed_inputs(cur, org_id):
-            result = await original(cur, org_id)
+        async def observed_inputs(cur, org_id, **kwargs):
+            result = await original(cur, org_id, **kwargs)
             observed.set()
             return result
 

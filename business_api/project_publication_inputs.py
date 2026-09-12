@@ -200,22 +200,42 @@ def _projects(values):
     return tuple(sorted(set(values)))
 
 
-async def _scope_inputs(cur, org_id):
+async def _scope_inputs(cur, org_id, *, projects=None):
     # This is the same membership union as dependency_scopes._expand_scope.
     # Read it once for the entire financial batch, never once per project. Keep
     # parents and tombstones: old ownership and manual rows also protect moves.
-    await cur.execute("""with membership as materialized (
+    selected_sql = ""
+    leaf_join = split_join = ""
+    params = []
+    if projects is not None:
+        # Read every owner of the selected projects' records, but not those
+        # owners' other records. Ledger closure below still sees all candidates.
+        selected_sql = """selected_records as materialized (
+            select source_key,record_key from business_flow_projection_leaf_rows
+              where org_id=%s and recognized_project_id=any(%s::text[])
+            union select source.source_key,split.record_key
+              from split_rows split join source_transactions source
+                on source.org_id=split.org_id and source.record_key=split.record_key
+              where split.org_id=%s and split.recognized_project_id=any(%s::text[])
+          ), """
+        params.extend((org_id, list(projects), org_id, list(projects)))
+        leaf_join = """ join selected_records selected
+            using(source_key,record_key) """
+        split_join = """ join selected_records selected
+            on selected.source_key=source.source_key and selected.record_key=split.record_key """
+    params.extend((org_id, org_id, org_id))
+    await cur.execute("with " + selected_sql + """membership as materialized (
         select source_key,record_key,recognized_project_id project_id
-        from business_flow_projection_leaf_rows where org_id=%s
+        from business_flow_projection_leaf_rows """ + leaf_join + """ where org_id=%s
         union select source.source_key,split.record_key,split.recognized_project_id
           from split_rows split join source_transactions source
             on source.org_id=split.org_id and source.record_key=split.record_key
-          where split.org_id=%s
+          """ + split_join + """ where split.org_id=%s
       ) select member.source_key,member.record_key,member.project_id,source.request_no
         from membership member left join source_transactions source
           on source.org_id=%s and source.source_key=member.source_key
           and source.record_key=member.record_key
-        order by member.source_key,member.record_key,member.project_id""", (org_id, org_id, org_id))
+        order by member.source_key,member.record_key,member.project_id""", params)
     records_by_project, projects_by_record, numbers_by_record = defaultdict(set), defaultdict(set), {}
     for row in await cur.fetchall():
         record = (row["source_key"], row["record_key"])
@@ -293,7 +313,8 @@ async def _requested_scope(cur, org_id, selected, records, write, *, captured_sc
         expand_ledgers=True, expand_project_candidates=True) if records else None
     projects = selected if exact_write else tuple(sorted(
         set(selected) | (set(record_scope.project_ids) if record_scope else set())))
-    scopes = _batch_scopes(await _scope_inputs(cur, org_id), org_id, projects,
+    scopes = _batch_scopes(await _scope_inputs(cur, org_id,
+        projects=projects if exact_write or not write else None), org_id, projects,
                            expand_projects=write and not exact_write)
     if captured_scopes is not None:
         captured_scopes.update(scopes)
@@ -359,7 +380,7 @@ async def capture_project_input_proofs(cur, *, org_id, project_ids, guard, snaps
     if not selected:
         return {}
     if snapshot is None:
-        scopes = _batch_scopes(await _scope_inputs(cur, org_id), org_id, selected)
+        scopes = _batch_scopes(await _scope_inputs(cur, org_id, projects=selected), org_id, selected)
     else:
         if (not isinstance(snapshot, ProjectPublicationInputSnapshot) or snapshot.scope != guard.scope
                 or not set(selected) <= snapshot.project_scopes.keys()):
