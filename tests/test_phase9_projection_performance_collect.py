@@ -49,7 +49,7 @@ def test_main_persists_sanitized_failure_and_database_readback(
 
 def _valid_machine_payload() -> tuple[dict[str, object], dict[str, str], dict[str, object]]:
     binding = {
-        "release_version": "2.2.2",
+        "release_version": mod.RELEASE_VERSION,
         "commit": "a" * 40,
         "tree": "b" * 40,
         "source_archive_path": "C:/tmp/source.tar",
@@ -101,7 +101,7 @@ def _valid_machine_payload() -> tuple[dict[str, object], dict[str, str], dict[st
     payload = {
         "schema": mod.SCHEMA,
         "evidence_type": mod.EVIDENCE_TYPE,
-        "release_version": "2.2.2",
+        "release_version": mod.RELEASE_VERSION,
         "binding": binding,
         "business_evidence": business_evidence,
         "prepared_input_manifest": {
@@ -821,8 +821,14 @@ def test_run_observation_records_checkpoint_offsets_and_process_cpu(
     cpu = iter((10, 20))
 
     class Cursor:
+        reads = 0
+
         async def execute(self, *_args: object, **_kwargs: object) -> None:
             return None
+
+        async def fetchone(self):
+            self.reads += 1
+            return {"rows_read": self.reads * 11, "rows_written": self.reads * 2}
 
     class Result:
         output_revision = 1
@@ -848,6 +854,12 @@ def test_run_observation_records_checkpoint_offsets_and_process_cpu(
 
     assert (elapsed, rows, lines) == (300, 2, [])
     assert observation == {
+        "operation_id": "performance-observed",
+        "sql_statement_count": 0,
+        "sql_statement_ms": 0.0,
+        "rows_read": 11,
+        "rows_written": 2,
+        "rows_read_semantics": "postgres_transaction_table_tuple_visits",
         "wall_nanoseconds": 300,
         "process_cpu_nanoseconds": 10,
         "checkpoints": [
@@ -865,3 +877,34 @@ def test_run_observation_records_checkpoint_offsets_and_process_cpu(
             },
         ],
     }
+
+
+def test_sql_observer_counts_batches_without_retaining_query_or_parameters():
+    from contextlib import asynccontextmanager
+
+    class Cursor:
+        connection = object()
+
+        async def execute(self, *args, **kwargs):
+            pass
+
+        async def executemany(self, query, values):
+            for _ in values:
+                pass
+
+        @asynccontextmanager
+        async def copy(self, query):
+            yield object()
+
+    async def scenario():
+        raw = Cursor()
+        observed = mod._RunSqlObserver(raw)
+        assert await observed.execute("select %s", ("private",)) is observed
+        await observed.executemany("insert", ((value,) for value in range(3)))
+        async with observed.copy("copy"):
+            pass
+        assert observed.connection is raw.connection
+        assert observed.statement_count == 5
+        assert observed.statement_ms >= 0
+        assert "private" not in repr(vars(observed))
+    asyncio.run(scenario())

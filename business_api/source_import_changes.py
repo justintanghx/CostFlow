@@ -81,6 +81,7 @@ def _flow_raw_json_payload(raw_json: object, fallback_row: dict[str, object]) ->
 
 
 _RECEIPT_FIELDS = frozenset({"imported_at", "updated_at", "source_artifact_path", "source_batch_id"})
+_LOCATION_FIELDS = frozenset({"source_sheet", "source_row"})
 
 
 def source_business_values(row: dict, source_key: str) -> dict:
@@ -104,6 +105,22 @@ class SourceImportChanges:
     changed_rows: list[dict]
     removed_keys: list[str]
     accepted_count: int
+    added_count: int = 0
+    restored_count: int = 0
+    content_changed_count: int = 0
+    provenance_only_count: int = 0
+
+    def observation(self, *, input_rows: int) -> dict[str, int]:
+        """Source differences are not a claim about changed financial output."""
+        return {
+            "input_rows": input_rows,
+            "source_changed_rows": len(self.changed_rows) + len(self.removed_keys),
+            "added_rows": self.added_count,
+            "restored_rows": self.restored_count,
+            "removed_rows": len(self.removed_keys),
+            "content_changed_rows": self.content_changed_count,
+            "provenance_only_rows": self.provenance_only_count,
+        }
 
     @property
     def business_changed(self) -> bool:
@@ -122,6 +139,7 @@ async def plan_source_import_changes(cur, body) -> SourceImportChanges:
             accepted += 1
     keys = list(incoming)
     changed = []
+    added = restored = content_changed = provenance_only = 0
     for offset in range(0, len(keys), 512):
         batch = keys[offset:offset + 512]
         await cur.execute(f"select {', '.join(FLOW_TRANSACTION_COLUMNS)},is_deleted "
@@ -130,11 +148,31 @@ async def plan_source_import_changes(cur, body) -> SourceImportChanges:
         current = {row["record_key"]: dict(row) for row in await cur.fetchall()}
         for key in batch:
             old = current.get(key)
-            if old is None or old.get("is_deleted") or source_business_values(old, source_key) != source_business_values(incoming[key], source_key):
-                changed.append(incoming[key])
+            new_row = incoming[key]
+            if old is None:
+                added += 1
+            elif old.get("is_deleted"):
+                restored += 1
+            else:
+                before = source_business_values(old, source_key)
+                after = source_business_values(new_row, source_key)
+                if before == after:
+                    continue
+                # Strip only known location keys for this diagnostic comparison.
+                # Unknown raw fields and source record identity remain significant.
+                for values in (before, after):
+                    for field in _LOCATION_FIELDS:
+                        values.pop(field, None)
+                        values["raw_json"].pop(field, None)
+                if before == after:
+                    provenance_only += 1
+                else:
+                    content_changed += 1
+            changed.append(new_row)
     removed = []
     if body.import_mode == "snapshot":
         await cur.execute("select record_key from source_transactions where source_key=%s "
                           "and coalesce(is_deleted,0)=0 order by record_key", (source_key,))
         removed = [row["record_key"] for row in await cur.fetchall() if row["record_key"] not in incoming]
-    return SourceImportChanges(changed, removed, accepted)
+    return SourceImportChanges(changed, removed, accepted, added, restored,
+                               content_changed, provenance_only)

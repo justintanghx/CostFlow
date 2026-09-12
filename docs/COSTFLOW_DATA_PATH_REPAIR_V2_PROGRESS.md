@@ -96,6 +96,29 @@ deliberately pending final code shape, as required by the approved plan.
 
 ## Acceptance thresholds
 
+### Source counters and admission follow-up
+
+- Existing projection collector now binds each measured run to an operation ID,
+  counts executed cursor statements (including batches/COPY), and reports
+  transaction-local PostgreSQL table tuple visits and physical writes. These are
+  not stock table counts. No SQL parameters or business bodies are recorded.
+- Source import audit separates input, added, restored, removed, content-changed
+  and provenance-only rows. The provenance category strips only known sheet/row
+  keys for comparison; it does not yet suppress financial jobs. Result counters
+  are excluded from request identity so idempotent replay remains unchanged.
+- Worker admission, global queue priority and runtime publication waits now
+  distinguish v2 empty write sets from legacy global scopes. Shared source
+  records still conflict. The publication recheck no longer substitutes a v2
+  read-lock project closure for its financial write set.
+- Real PostgreSQL category/tuple-counter check: 1 passed. Speed/Payment import,
+  persisted counters and idempotent replay: 2 passed. Real admission plus focused
+  claim contracts: 10 passed. Collector focused module: 32 passed. Its historical
+  fixture had hardcoded release 2.2.2; corrected the fixture to the configured
+  release identity, retaining the strict production validator. Ruff/diff checks
+  passed. These are functional checks, not performance qualification.
+- Producer cutover, persisted old/new authoritative leaf differences and the
+  full P0 trace remain pending. No production changes or final Gate performed.
+
 At existing server resources, 40–50k leaves, 438 projects (108 and all enabled),
 RTT <=100 ms and throughput >=20 Mbps: local edit P95 <=50 ms; server edit
 P95 <=200 ms; confirmed display <=one RTT +300 ms; SSE apply P95 <=100 ms;

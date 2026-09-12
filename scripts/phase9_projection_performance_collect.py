@@ -26,6 +26,7 @@ import sys
 import tempfile
 import time
 from collections.abc import Iterable, Mapping
+from contextlib import asynccontextmanager
 from dataclasses import asdict, dataclass
 from decimal import Decimal, InvalidOperation
 from fractions import Fraction
@@ -147,6 +148,60 @@ class _RunCheckpointObserver:
 
     async def finalize_cancelled(self, _job: dict[str, Any]) -> None:
         return None
+
+
+class _RunSqlObserver:
+    """Observe this collector's existing cursor without copying rows or SQL text."""
+
+    def __init__(self, cursor):
+        self._cursor = cursor
+        self.statement_count = 0
+        self.statement_ms = 0.0
+
+    def __getattr__(self, name):
+        return getattr(self._cursor, name)
+
+    async def execute(self, *args, **kwargs):
+        self.statement_count += 1
+        started = time.perf_counter_ns()
+        try:
+            await self._cursor.execute(*args, **kwargs)
+        finally:
+            self.statement_ms += (time.perf_counter_ns() - started) / 1_000_000
+        return self
+
+    async def executemany(self, query, params_seq, **kwargs):
+        def counted():
+            for params in params_seq:
+                self.statement_count += 1
+                yield params
+
+        started = time.perf_counter_ns()
+        try:
+            await self._cursor.executemany(query, counted(), **kwargs)
+        finally:
+            self.statement_ms += (time.perf_counter_ns() - started) / 1_000_000
+        return self
+
+    @asynccontextmanager
+    async def copy(self, *args, **kwargs):
+        self.statement_count += 1
+        started = time.perf_counter_ns()
+        try:
+            async with self._cursor.copy(*args, **kwargs) as writer:
+                yield writer
+        finally:
+            self.statement_ms += (time.perf_counter_ns() - started) / 1_000_000
+
+
+async def _transaction_tuple_counts(cur):
+    # Transaction-local table statistics count actual work, including repeated
+    # scans. A SELECT count(*) result or a table's stock size is not rows read.
+    await cur.execute("""select coalesce(sum(seq_tup_read+idx_tup_fetch),0)::bigint as rows_read,
+        coalesce(sum(n_tup_ins+n_tup_upd+n_tup_del),0)::bigint as rows_written
+        from pg_stat_xact_user_tables""")
+    row = await cur.fetchone()
+    return {key: int(row[key]) for key in ("rows_read", "rows_written")}
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -709,15 +764,18 @@ async def _run_once(
     collect_hash: bool,
 ) -> tuple[int, int, list[str], dict[str, Any]]:
     await cur.execute(f"savepoint {savepoint}")
+    tuple_counts_before = await _transaction_tuple_counts(cur)
     started = time.perf_counter_ns()
     process_cpu_started = time.process_time_ns()
     observer = _RunCheckpointObserver(started_nanoseconds=started)
+    sql_observer = _RunSqlObserver(cur)
     token = bind_job_runtime_control(observer)
     try:
         result = await rebuild_flow_projection(
-            cur,
+            sql_observer,
             {
                 "job_id": f"performance-{savepoint}",
+                "operation_id": f"performance-{savepoint}",
                 "job_type": "rebuild_split_rows",
                 "source_key": "",
                 "source_batch_id": "performance-measurement",
@@ -727,6 +785,7 @@ async def _run_once(
         reset_job_runtime_control(token)
     elapsed = time.perf_counter_ns() - started
     process_cpu_elapsed = time.process_time_ns() - process_cpu_started
+    tuple_counts_after = await _transaction_tuple_counts(cur)
     lines = (
         await _projection_lines(
             cur,
@@ -745,6 +804,12 @@ async def _run_once(
             "wall_nanoseconds": elapsed,
             "process_cpu_nanoseconds": process_cpu_elapsed,
             "checkpoints": observer.checkpoints,
+            "operation_id": f"performance-{savepoint}",
+            "sql_statement_count": sql_observer.statement_count,
+            "sql_statement_ms": sql_observer.statement_ms,
+            "rows_read": tuple_counts_after["rows_read"] - tuple_counts_before["rows_read"],
+            "rows_written": tuple_counts_after["rows_written"] - tuple_counts_before["rows_written"],
+            "rows_read_semantics": "postgres_transaction_table_tuple_visits",
         },
     )
 

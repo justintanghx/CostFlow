@@ -15,6 +15,58 @@ from tests.test_business_api_postgres_roundtrip import postgres_dsn as _postgres
 postgres_dsn = _postgres_dsn
 
 
+def test_source_change_categories_and_transaction_work_counts(postgres_dsn):
+    from business_api.source_import_changes import plan_source_import_changes
+    from scripts.phase9_projection_performance_collect import (
+        _RunSqlObserver,
+        _transaction_tuple_counts,
+    )
+
+    async def scenario():
+        repository = PostgresBusinessRepository(postgres_dsn)
+        try:
+            async with repository._pool.connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute("insert into source_transactions(source_key,record_key,amount,"
+                        "source_sheet,source_row,is_deleted,raw_json) values "
+                        "('count-source','content','10','old',1,0,'{}'),"
+                        "('count-source','location','10','old',1,0,'{}'),"
+                        "('count-source','restored','10','old',1,1,'{}'),"
+                        "('count-source','removed','10','old',1,0,'{}'),"
+                        "('count-source','same','10','old',1,0,'{}')")
+                    rows = [{"record_key": key, "amount": amount, "source_sheet": sheet,
+                             "source_row": 1, "raw_json": {}}
+                            for key, amount, sheet in (
+                                ("content", "20", "old"), ("location", "10", "new"),
+                                ("restored", "10", "old"), ("same", "10", "old"),
+                                ("added", "10", "old"))]
+                    body = SourceImportRequest(source_kind="source_rows", source_key="count-source",
+                        base_revision=0, client_import_id=uuid.uuid4().hex,
+                        import_mode="snapshot", rows=rows)
+                    before = await _transaction_tuple_counts(cur)
+                    observed = _RunSqlObserver(cur)
+                    changes = await plan_source_import_changes(observed, body)
+                    after = await _transaction_tuple_counts(cur)
+                    assert changes.observation(input_rows=len(rows)) == {
+                        "input_rows": 5, "source_changed_rows": 5, "added_rows": 1,
+                        "restored_rows": 1, "removed_rows": 1, "content_changed_rows": 1,
+                        "provenance_only_rows": 1,
+                    }
+                    assert changes.removed_keys == ["removed"]
+                    assert observed.statement_count == 2
+                    assert after["rows_read"] > before["rows_read"]
+                    assert after["rows_written"] == before["rows_written"]
+                    await observed.execute("update source_transactions set amount='30' "
+                        "where source_key='count-source' and record_key='content'")
+                    written = await _transaction_tuple_counts(cur)
+                    assert written["rows_written"] - after["rows_written"] == 1
+                    assert observed.statement_count == 3
+        finally:
+            await repository._pool.close()
+
+    _run_async(scenario())
+
+
 @pytest.mark.parametrize(("source_batch", "leaf_batches", "rejected"), [
     (None, [None, None], False), ("", ["", ""], False), ("new", ["new", "new"], False),
     ("new", ["new", "old"], True), (None, [""], True), ("", [None], True),
@@ -354,6 +406,11 @@ async def _refresh(dsn, source_key):
         assert second.receipt_status == "audit_only" and second.rows_imported == 3
         assert second.revision == first.revision == 1
         assert second.source_meta.updated_at > first.source_meta.updated_at
+        counts = (await read("select payload->'source_change_counts' as counts from business_mutations "
+                             "where operation_id=%s", (request.client_import_id,)))[0]["counts"]
+        assert counts == {"input_rows": 3, "source_changed_rows": 0, "added_rows": 0,
+                          "restored_rows": 0, "removed_rows": 0, "content_changed_rows": 0,
+                          "provenance_only_rows": 0}
         assert await read("select * from source_transactions order by record_key") == original
         assert await read("select * from business_source_snapshot_manifests") == manifest
         assert await read("select * from business_project_analysis_heads") == heads

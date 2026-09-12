@@ -2515,6 +2515,7 @@ class PostgresBusinessRepository:
                         expected_revision=int(body.base_revision),
                     )
                 changes = await plan_source_import_changes(cur, body)
+                payload["source_change_counts"] = changes.observation(input_rows=len(body.rows))
                 business_changed = changes.business_changed
                 if business_changed:
                     await lock_global_scope(cur, org_id=user.org_id)

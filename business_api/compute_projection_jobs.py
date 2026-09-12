@@ -158,10 +158,19 @@ def _compute_worker_concurrency() -> int:
     return max(1, min(2, int(os.environ.get("BUSINESS_COMPUTE_CONCURRENCY", "2"))))
 
 
+def _compute_job_global_scope_sql(alias: str) -> str:
+    """Only legacy empty scopes imply global; v2 carries an explicit reason."""
+    if not alias.isidentifier():
+        raise ValueError("job SQL alias must be an identifier")
+    return f"""(case when {alias}.request_scope->'scope_version'='2'::jsonb
+      then {alias}.request_scope->>'scope_kind'='global'
+      else {alias}.project_ids='[]'::jsonb end)"""
+
+
 def _compute_job_scopes_overlap_sql(left: str, right: str) -> str:
-    """An unknown/global scope conflicts with every project; records may move."""
+    """Preserve old admission semantics and compare explicit v2 write sets."""
     return f"""(
-      {left}.project_ids='[]'::jsonb or {right}.project_ids='[]'::jsonb
+      {_compute_job_global_scope_sql(left)} or {_compute_job_global_scope_sql(right)}
       or exists(select 1 from jsonb_array_elements_text({left}.project_ids) project
                 where {right}.project_ids ? project)
       or exists(select 1
@@ -196,7 +205,12 @@ async def _project_publication_inputs_ready(cur: Any, job: Mapping[str, Any]) ->
     # scope through shared records/ledgers. Recheck that actual scope, not only
     # the row that was visible to the earlier admission transaction.
     guard = job.get("_dependency_guard")
-    projects = ([] if guard.scope.global_write else list(guard.scope.project_ids)) if isinstance(guard, ScopeGuard) else (job.get("project_ids") or [])
+    if isinstance(guard, ScopeGuard):
+        financial_projects = (guard.scope.project_ids if guard.scope.write_project_ids is None
+                              else guard.scope.write_project_ids)
+        projects = [] if guard.scope.global_write else list(financial_projects)
+    else:
+        projects = job.get("project_ids") or []
     await cur.execute(
         f"select {_project_publication_inputs_ready_sql('publisher')} as publication_inputs_ready "
         "from (select %s::text as job_type,%s::jsonb as project_ids,%s::jsonb as request_scope) publisher",
@@ -1003,7 +1017,7 @@ async def claim_compute_job(
             )
             and not exists (
               select 1 from business_compute_jobs global_job
-              where global_job.project_ids='[]'::jsonb
+              where {_compute_job_global_scope_sql("global_job")}
                 and global_job.job_type<>'publish_runtime_transfer'
                 and {_project_publication_inputs_ready_sql("global_job")}
                 and global_job.status in ('queued','failed')
@@ -1027,9 +1041,7 @@ async def claim_compute_job(
                 'rebuild_vendor_resolution','recalculate_supplier_rollups','recalculate_contract_rollups',
                 'scan_cost_code_projection_changes','recalculate_project_rollups')
                 and inputs.status in ('queued','failed','leased','running')
-                and (candidate_job.project_ids='[]'::jsonb or inputs.project_ids='[]'::jsonb
-                  or exists(select 1 from jsonb_array_elements_text(inputs.project_ids) project
-                            where candidate_job.project_ids ? project))))
+                and {_compute_job_scopes_overlap_sql("inputs", "candidate_job")}))
             {target_clause}
             and (
               (

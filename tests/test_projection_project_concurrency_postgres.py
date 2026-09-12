@@ -301,6 +301,39 @@ def test_publication_input_wait_uses_project_and_record_scope(postgres_dsn, shar
     _run_async(scenario())
 
 
+@pytest.mark.parametrize("scope_kind,shared_record,blocked", [
+    ("records", False, False), ("records", True, True), ("global", False, True),
+    ("legacy", False, True),
+])
+def test_v2_empty_write_set_is_not_global_admission_scope(
+    postgres_dsn, scope_kind, shared_record, blocked,  # noqa: F811
+):
+    async def scenario():
+        async with await AsyncConnection.connect(postgres_dsn, row_factory=dict_row) as connection:
+            record = {"source_key": "speed_lark", "record_key": "scope-record"}
+            scope = {} if scope_kind == "legacy" else {
+                "scope_version": 2, "scope_kind": scope_kind,
+                "write_project_ids": [], "comparison_project_ids": [],
+                "source_records": [record] if shared_record else [],
+                "global_reason": "explicit_repair" if scope_kind == "global" else None,
+            }
+            await _queue_job(connection, "input-empty", [], age=2,
+                             job_type="rebuild_split_rows", request_scope=scope)
+            await _queue_job(connection, "publication-a", ["project-a"], age=1,
+                             request_scope={"scope_version": 2, "scope_kind": "projects",
+                                 "write_project_ids": ["project-a"], "comparison_project_ids": [],
+                                 "source_records": [record], "global_reason": None})
+            await connection.commit()
+            async with connection.cursor() as cur:
+                selected = await claim_compute_job(cur, worker_id="scope-worker",
+                                                   target_job_id="publication-a")
+            assert (selected is None) is blocked
+            if selected:
+                assert selected["job_id"] == "publication-a"
+
+    _run_async(scenario())
+
+
 @pytest.mark.parametrize("deferral_race", ["wait", "cancel", "expired", "reclaimed"])
 @pytest.mark.parametrize("publication_job_type", ["recalculate_project_rollups", "materialize_project_facts"])
 def test_publication_rechecks_later_inputs_after_claim_before_input_gate(postgres_dsn, monkeypatch, deferral_race, publication_job_type):  # noqa: F811
