@@ -36,6 +36,27 @@ No production changes, final Gate, migrations or performance claims have been
 made. Each status requires evidence; a passing pure helper test does not satisfy
 PostgreSQL, real UI, independent clients or the full-scale timing requirements.
 
+## Ramp financial scope checkpoint, 2026-09-13
+
+- Ramp confirmed imports now use v2 record scopes when current financial
+  baselines support resolved output comparison. Changed action identities,
+  old ownership and incoming recognition determine read/comparison fences;
+  the resolved leaf difference determines financial write projects.
+- Existing reconciliation preview binding, manual rebase, legacy identity
+  actions, raw audit handling and idempotency remain in the original import
+  transaction. Unsupported old baselines retain the existing compatibility
+  path; Ramp body upload/whole-source receipt reads still require optimization.
+- Real PostgreSQL import and compute checks passed for A amount change and A
+  retirement: only A receives financial jobs, B keeps values/proof/hash, no
+  global dependency revision changes, and final leaf amounts/deletions match.
+- Unchanged Ramp timestamp and idempotent replay checks passed (two further
+  real PostgreSQL paths). Four existing confirmation/replay/legacy adapter
+  checks passed. Ruff and diff checks passed. Initial new test assertions were
+  corrected to distinguish source jobs from financial jobs and use the actual
+  split_amount schema field; no product acceptance assertion was suppressed.
+- No production changes, generated-doc pass or final Gate. P1 remains open
+  for cutover, full 438-project qualification and remaining source paths.
+
 ## Full source inventory checkpoint, 2026-09-13
 
 - Added real PostgreSQL coverage with 25,208 source records and 200 changed

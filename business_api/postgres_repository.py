@@ -1991,7 +1991,30 @@ class PostgresBusinessRepository:
                 plan["actions"] = actions
 
                 business_changed = bool(plan.get("business_changed"))
-                if business_changed:
+                from .source_import_changes import (
+                    incoming_project_candidates,
+                    supports_resolved_source_scope,
+                )
+
+                changed_actions = [action for action in actions if action.get("kind") != "exact_existing"]
+                scoped_keys = sorted({str(action.get(key) or "") for action in changed_actions
+                                      for key in ("record_key", "legacy_record_key")} - {""})
+                source_scope_v2 = business_changed and await supports_resolved_source_scope(
+                    cur, org_id=user.org_id, source_key=SOURCE_RAMP, record_keys=scoped_keys)
+                comparison_projects = []
+                if source_scope_v2:
+                    from .dependency_scopes import _expand_scope
+
+                    changed_inputs = [dict(incoming_rows[int(action["input_index"])],
+                                           record_key=str(action["record_key"]))
+                                      for action in changed_actions if action.get("input_index") is not None]
+                    incoming_projects = await incoming_project_candidates(
+                        cur, source_key=SOURCE_RAMP, rows=changed_inputs)
+                    scope = await _expand_scope(cur, org_id=user.org_id,
+                        records=tuple((SOURCE_RAMP, key) for key in scoped_keys),
+                        projects=incoming_projects, ramp=True, expand_ledgers=True)
+                    comparison_projects = list(scope.project_ids)
+                elif business_changed:
                     await lock_global_scope(cur, org_id=user.org_id)
                 receipt_status = (
                     RAMP_RECEIPT_APPLIED
@@ -2365,8 +2388,17 @@ class PostgresBusinessRepository:
                         authoritative={**authoritative, "source_meta": _source_success_values(source_meta, source_meta_revision)},
                         content_hash=source_content_hash,
                     )
+                    request_scope = None
+                    if source_scope_v2:
+                        request_scope = {
+                            "scope_version": 2, "scope_kind": "records", "global_reason": None,
+                            "source_records": [{"source_key": SOURCE_RAMP, "record_key": key}
+                                               for key in sorted(set(affected_record_keys))],
+                            "write_project_ids": [], "comparison_project_ids": comparison_projects,
+                            "financial_scope_pending": True,
+                        }
                     for job_type in impact.compute_jobs:
-                        job_request_scope = _source_import_job_request_scope(job_type)
+                        job_request_scope = _source_import_job_request_scope(job_type, request_scope)
                         job = QueuedJob(
                             job_id=uuid.uuid4().hex,
                             job_type=job_type,

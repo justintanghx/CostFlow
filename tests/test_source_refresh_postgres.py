@@ -1413,3 +1413,70 @@ def test_vendor_repair_rejects_unconsumed_or_incomplete_flow_before_output_write
             await repository._pool.close()
 
     _run_async(scenario())
+
+
+@pytest.mark.parametrize("change_kind", ["amount", "retire"])
+def test_ramp_change_queues_only_resolved_financial_project(postgres_dsn, monkeypatch, change_kind):
+    from tests.test_postgres_ramp_reconciliation import _bind_request, _request, _row
+
+    monkeypatch.setenv("BUSINESS_PROJECT_PUBLICATION_MODE", "deferred_v1")
+
+    async def scenario():
+        repository = PostgresBusinessRepository(postgres_dsn)
+        user = UserContext(user_id="ramp-scope", role="super_admin")
+        impact = ImpactGraph().resolve("import", "source_rows")
+        try:
+            async with repository._pool.connection() as conn:
+                await conn.execute("insert into cloud_project_master(org_id,project_id,project_name) values "
+                                   "('local','A','Project One'),('local','B','Project Two')")
+                await conn.execute("insert into cloud_cost_code_dict(org_id,code,description,level) values "
+                                   "('local','01-00-0000','General',1),('local','01-01-0010','Original',3)")
+                await conn.execute("insert into business_contract_rollup_outputs(output_revision,job_id,job_type,row_count) "
+                                   "values(1,'ramp-contracts','recalculate_contract_rollups',0)")
+            rows = []
+            for index, project in enumerate(("Project One", "Project Two"), 1):
+                row = _row(parent=str(index) * 64, fingerprint=str(index + 2) * 64)
+                row.update(desc_project=project, sw_project_addr=project, sw_cost_code="01-01-0010",
+                           payee="Vendor", flow_type="Ramp", status="Approved", flow_split_amount="10")
+                row["canonical_fields"]["project"] = project
+                rows.append(row)
+            initial = await _bind_request(repository, _request(rows=rows, base_revision=0, key=uuid.uuid4().hex))
+            imported = await repository.import_source(initial, user=user, impact=impact,
+                operation_id=initial.client_import_id, diagnostics_id="ramp-seed")
+            result = await repository.run_queued_compute_jobs(max_jobs=5)
+            assert result.completed == 5, result.model_dump()
+            async with repository._pool.connection() as conn:
+                before = await (await conn.execute("select values,input_proof,input_hash from business_project_rollup_snapshot_rows "
+                    "where project_id='B' order by output_revision desc limit 1")).fetchone()
+                assert before is not None
+                global_before = await (await conn.execute("select revision from business_dependency_revisions where scope_key='global'")).fetchall()
+            changed = {**rows[0], "amount": "12", "flow_split_amount": "12",
+                       "canonical_content_hash": "e" * 64,
+                       "canonical_fields": {**rows[0]["canonical_fields"], "amount": "12"}}
+            request = await _bind_request(repository, _request(rows=[changed, rows[1]] if change_kind == "amount" else [rows[1]],
+                base_revision=imported.revision, key=uuid.uuid4().hex))
+            response = await repository.import_source(request, user=user, impact=impact,
+                operation_id=request.client_import_id, diagnostics_id="ramp-change")
+            assert response.queued_jobs
+            assert all(job.request_scope.get("scope_version") == 2 for job in response.queued_jobs)
+            assert all(len(job.request_scope["source_records"]) == 1 for job in response.queued_jobs)
+            result = await repository.run_queued_compute_jobs(max_jobs=5)
+            assert result.completed == 5, result.model_dump()
+            async with repository._pool.connection() as conn:
+                jobs = await (await conn.execute("select job_type,project_ids from business_compute_jobs where operation_id=%s",
+                                                (request.client_import_id,))).fetchall()
+                assert {row["job_type"]: row["project_ids"] for row in jobs} == {
+                    "fingerprint_source_rows": [], "rebuild_split_rows": [], "rebuild_vendor_resolution": ["A"],
+                    "recalculate_supplier_rollups": ["A"], "recalculate_project_rollups": ["A"]}
+                after = await (await conn.execute("select values,input_proof,input_hash from business_project_rollup_snapshot_rows "
+                    "where project_id='B' order by output_revision desc limit 1")).fetchone()
+                assert after == before
+                leaves = await (await conn.execute("select recognized_project_id,split_amount "
+                    "from business_flow_projection_leaf_rows where is_leaf order by recognized_project_id")).fetchall()
+                assert [(row["recognized_project_id"], float(row["split_amount"])) for row in leaves] == (
+                    [("A", 12), ("B", 10)] if change_kind == "amount" else [("B", 10)])
+                assert await (await conn.execute("select revision from business_dependency_revisions where scope_key='global'")).fetchall() == global_before
+        finally:
+            await repository._pool.close()
+
+    _run_async(scenario())
