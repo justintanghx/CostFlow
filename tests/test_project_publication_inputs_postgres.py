@@ -452,3 +452,41 @@ def test_global_generation_change_while_waiting_retries_without_lock_upgrade(pos
                 await asyncio.wait_for(task, 5)
         assert lock_modes == [False]
     _run_async(scenario())
+
+
+def test_independent_financial_version_schema_preserves_history_and_ownership(postgres_dsn):
+    from psycopg.errors import ForeignKeyViolation, InsufficientPrivilege
+
+    async def scenario():
+        async with await AsyncConnection.connect(postgres_dsn, row_factory=dict_row) as conn:
+            for project, revision, amount in (("A", 1, 100), ("B", 1, 200), ("A", 2, 120)):
+                values = {"dynamic_cost": amount}
+                await conn.execute("insert into business_project_financial_versions "
+                    "(org_id,project_id,financial_revision,values,content_hash) values('local',%s,%s,%s,%s)",
+                    (project, revision, Jsonb(values), canonical_content_hash(values)))
+            await conn.execute("insert into business_project_financial_heads values('local','A',2),('local','B',1)")
+            await conn.execute("insert into business_project_financial_publications values "
+                "('local',1,'A',1),('local',1,'B',1),('local',2,'A',2),('local',2,'B',1)")
+            history = await (await conn.execute("select publication.output_revision,publication.project_id,version.values "
+                "from business_project_financial_publications publication join business_project_financial_versions version "
+                "using(org_id,project_id,financial_revision) order by output_revision,project_id")).fetchall()
+            assert [(row["output_revision"], row["project_id"], row["values"]["dynamic_cost"]) for row in history] == [
+                (1, "A", 100), (1, "B", 200), (2, "A", 120), (2, "B", 200)]
+            assert (await (await conn.execute("select count(*) as n from business_project_financial_versions "
+                                             "where project_id='B'")).fetchone())["n"] == 1
+            for query in (
+                "update business_project_financial_versions set values='{}'::jsonb",
+                "delete from business_project_financial_versions",
+                "update business_project_financial_publications set financial_revision=2",
+                "insert into business_project_financial_heads values('foreign','A',1)",
+            ):
+                with pytest.raises(InsufficientPrivilege):
+                    async with conn.transaction():
+                        await conn.execute(query)
+            with pytest.raises(ForeignKeyViolation):
+                async with conn.transaction():
+                    await conn.execute("update business_project_financial_heads set financial_revision=2 where project_id='B'")
+            assert (await (await conn.execute("select financial_revision from business_project_financial_heads "
+                                             "where project_id='B'")).fetchone())["financial_revision"] == 1
+
+    _run_async(scenario())

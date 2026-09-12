@@ -36,6 +36,23 @@ No production changes, final Gate, migrations or performance claims have been
 made. Each status requires evidence; a passing pure helper test does not satisfy
 PostgreSQL, real UI, independent clients or the full-scale timing requirements.
 
+## Independent financial version schema checkpoint, 2026-09-13
+
+- Added migration 066 with immutable per-project financial versions, current
+  heads and small organization-publication project/version mappings. Foreign
+  keys bind both organization and project identity; application-role privileges
+  prohibit version/history updates, deletes and truncation. No historical
+  backfill or publication-path switch is performed by this migration.
+- A real PostgreSQL schema test proves A can advance while B reuses its version,
+  old mappings keep old values, foreign organization writes are rejected and a
+  head cannot point to another project's version. Fixture grants now preserve
+  the immutable table permissions instead of overriding them with blanket UPDATE.
+- The publisher and consumers still use the old snapshot tables. Replacing
+  copy-forward and organization-wide stamps remains required; these new tables
+  are not being populated in parallel and no storage saving is claimed yet.
+- Migration 066 ran only in a disposable test schema. No production mutation,
+  final Gate, generated-doc pass or release has occurred.
+
 ## Canonical project runtime storage checkpoint, 2026-09-13
 
 - Migration 065 permits compressed-only project runtime rows and requires at
