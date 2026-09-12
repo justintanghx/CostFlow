@@ -374,6 +374,9 @@ def test_unchanged_refresh_is_metadata_only_and_changed_snapshot_is_scoped(postg
     ("r0", "source_amount", "120"),
     ("r0", "source_sheet", "Moved sheet"),
     ("r0", "source_payee", " Acme "),
+    ("r0", "source_new", "120"),
+    ("r0", "source_delete", ""),
+    ("r0", "source_move", "Project Two"),
 ])
 def test_single_leaf_edit_produces_and_publishes_only_its_financial_project(
     postgres_dsn, monkeypatch, record, field, value,
@@ -385,7 +388,7 @@ def test_single_leaf_edit_produces_and_publishes_only_its_financial_project(
         repository = PostgresBusinessRepository(postgres_dsn)
         user = UserContext(user_id="exact-editor", role="super_admin")
         impact = ImpactGraph()
-        moved = field == "recognized_project_name"
+        moved = field in {"recognized_project_name", "source_move"}
         source_edit = field.startswith("source_")
         source_no_financial = field in {"source_sheet", "source_payee"}
         expected_projects = [] if source_no_financial else ["A", "B"] if moved else ["A"]
@@ -434,6 +437,13 @@ def test_single_leaf_edit_produces_and_publishes_only_its_financial_project(
                 change = ({"amount": value, "flow_split_amount": value} if field == "source_amount"
                           else {"source_sheet" if field == "source_sheet" else "payee": value})
                 changed_rows = [{**rows[0], **change}, *rows[1:]]
+                if field == "source_new":
+                    changed_rows = [*rows, {**rows[0], "record_key": "exact:new",
+                        "request_no": "202609139999", "amount": value, "flow_split_amount": value}]
+                elif field == "source_delete":
+                    changed_rows = rows[1:]
+                elif field == "source_move":
+                    changed_rows = [{**rows[0], "desc_project": value, "sw_project_addr": value}, *rows[1:]]
                 changed_request = SourceImportRequest(source_kind="source_rows", source_key="speed_lark",
                     base_revision=imported.revision, client_import_id=operation_id, import_mode="snapshot", rows=changed_rows)
                 response = await repository.import_source(changed_request, user=user, impact=impact.resolve("import", "source_rows"),
@@ -496,8 +506,20 @@ def test_single_leaf_edit_produces_and_publishes_only_its_financial_project(
                 assert await read("select revision from business_dependency_revisions where scope_key='global'") == global_before
             else:
                 assert await read("select * from source_transactions order by record_key") == source_before
-            updated = (await read("select recognized_project_name,recognized_cost_code,split_amount from business_flow_projection_leaf_rows "
-                                 "where row_id=%s", (target["row_id"],)))[0]
+            updated_rows = await read("select recognized_project_name,recognized_cost_code,split_amount from business_flow_projection_leaf_rows "
+                                     "where row_id=%s", (target["row_id"],))
+            if field == "source_delete":
+                assert updated_rows == []
+                assert await read("select row_id from business_flow_leaf_financial_fingerprints "
+                                  "where row_id=%s", (target["row_id"],)) == []
+            if field == "source_new":
+                new_leaf = await read("select recognized_project_id,split_amount from business_flow_projection_leaf_rows "
+                                     "where record_key='exact:new' and is_leaf")
+                assert len(new_leaf) == 1 and new_leaf[0]["recognized_project_id"] == "A"
+                assert new_leaf[0]["split_amount"] == 120
+            updated = updated_rows[0] if updated_rows else {}
+            if field == "source_move":
+                assert updated["recognized_project_name"] == value
             if field == "recognized_vendor_name":
                 supplier_rows = await read("select vendor_id,split_amount from business_supplier_rollup_rows "
                     "where project_id='A' and vendor_id='replacement-vendor'")
@@ -506,7 +528,7 @@ def test_single_leaf_edit_produces_and_publishes_only_its_financial_project(
                 from decimal import Decimal
 
                 assert Decimal(str(updated["split_amount"])) == Decimal(value)
-            elif not source_no_financial:
+            elif not source_edit:
                 assert updated[field] == value
             def read_other_projects():
                 from business_api.deferred_project_publication import read_project_input_statuses

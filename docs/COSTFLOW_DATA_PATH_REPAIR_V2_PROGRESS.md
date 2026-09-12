@@ -201,10 +201,21 @@ Always retain total click-to-authority duration and real-network measurements.
   drive the actual supplier rollup, rather than falling back to record identity.
 - Pending source scopes remain visibly pending while their financial set is
   unresolved. Comparison dependencies are separate from financial writes.
-- Compatibility boundary: new source identities, missing baselines and old
-  heads still use the legacy path. New-identity candidate derivation, full
-  producer cutover/resealing, delta upload and 200-row/438-project qualification
-  remain required. This checkpoint does not complete P1.
+- New source identities now use the same SplitEngine/retained-recognition
+  functions to derive incoming read/comparison candidates before the source
+  overwrite. These candidates never become financial write permissions; the
+  resolved output difference still selects actual financial projects. New flow
+  numbers and Ramp candidates also enter comparison invalidation. Authority
+  inputs and engine are loaded once per import, changed rows processed in
+  bounded chunks. Old/manual ownership remains in the read fence.
+- Compatibility boundary: missing baselines and old heads still use the legacy
+  path. Full producer cutover/resealing, delta upload and 200-row/438-project
+  qualification remain required. This checkpoint does not complete P1.
+- Eleven focused PostgreSQL paths passed with new-record and deletion coverage.
+  Unaffected projects stay ready even when the source's actual project fails;
+  that failure remains visible and its repair proof covers the affected project.
+  A further source A-to-B move check passed, preserving C's proof and physical
+  supplier rows. These functional fixture results are not performance evidence.
 - Focused deferred-publication PostgreSQL and supplier contracts: 40 passed.
   Seven real PostgreSQL leaf/source paths also passed, including the new
   pending-state assertion before source computation and unchanged peer proofs.

@@ -2534,11 +2534,16 @@ class PostgresBusinessRepository:
                 source_comparison_projects = []
                 if source_scope_v2:
                     from .dependency_scopes import _expand_scope
+                    from .source_import_changes import incoming_project_candidates
 
+                    incoming_projects = await incoming_project_candidates(
+                        cur, source_key=source_key, rows=changes.changed_rows)
                     old_scope = await _expand_scope(cur, org_id=user.org_id, records=tuple(
                         (source_key, key) for key in sorted(
                             {str(row["record_key"]).strip() for row in changes.changed_rows} | set(changes.removed_keys))),
-                        expand_ledgers=True)
+                        projects=incoming_projects,
+                        numbers=tuple(str(row.get("request_no") or "").strip() for row in changes.changed_rows),
+                        ramp=source_key == "ramp", expand_ledgers=True)
                     source_comparison_projects = list(old_scope.project_ids)
                 if business_changed and not source_scope_v2:
                     await lock_global_scope(cur, org_id=user.org_id)

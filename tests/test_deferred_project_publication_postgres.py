@@ -632,7 +632,8 @@ def test_source_refresh_supersedes_old_target_and_publishes_only_current_amount(
                 diagnostics_id="deferred-source-refresh")
             assert imported.queued_jobs
             assert (await asyncio.to_thread(_status, postgres_dsn))["state"] == "pending"
-            assert (await asyncio.to_thread(_status, postgres_dsn, "deferred-peer"))["state"] == "pending"
+            assert all(job.request_scope["scope_version"] == 2 for job in imported.queued_jobs)
+            assert (await asyncio.to_thread(_status, postgres_dsn, "deferred-peer"))["state"] == "ready"
             run = await repository.run_queued_compute_jobs(max_jobs=20)
             assert run.items and all(item.status == "succeeded" for item in run.items), run.model_dump()
             output = await _rows(repository, "select output_detail from business_compute_jobs where job_id=%s",
@@ -1022,7 +1023,8 @@ def test_successful_global_repair_covers_prior_failed_source_financial_scope(pos
             failed = await _rows(repository, "select status,source_batch_id,project_ids from business_compute_jobs where job_id=%s", (failed_id,))
             assert failed[0]["status"] == "dead" and failed[0]["source_batch_id"]
             assert failed[0]["project_ids"] == ["project-1"], "the persisted source scope must exclude the peer"
-            assert (await asyncio.to_thread(_status, postgres_dsn, "deferred-peer"))["state"] == "failed"
+            assert (await asyncio.to_thread(_status, postgres_dsn))["state"] == "failed"
+            assert (await asyncio.to_thread(_status, postgres_dsn, "deferred-peer"))["state"] == "ready"
             monkeypatch.setattr(outputs, "_financial_publication_metadata", metadata)
             async with repository._pool.connection() as conn:
                 await _queue_job(conn, uuid.uuid4().hex, [], request_scope={"publication_mode": DEFERRED_PUBLICATION_MODE})
@@ -1031,7 +1033,7 @@ def test_successful_global_repair_covers_prior_failed_source_financial_scope(pos
             for project in ("project-1", "deferred-peer"):
                 status = await asyncio.to_thread(_status, postgres_dsn, project)
                 assert status["state"] == "ready"
-                assert failed_id in status["input_proof"]["publication"]["included_terminal_jobs"]
+                assert (failed_id in status["input_proof"]["publication"]["included_terminal_jobs"]) == (project == "project-1")
             assert (await _rows(repository, "select status from business_compute_jobs where job_id=%s", (failed_id,))) == [{"status": "dead"}]
             assert await _rows(repository, "select project_id from business_project_analysis_heads") == []
         finally:

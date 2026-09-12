@@ -189,9 +189,6 @@ async def supports_resolved_source_scope(cur, *, org_id, source_key, record_keys
         select max(output_revision) as revision from business_project_rollup_outputs
       ), {canonical_flow_cost_facts_cte()}
       select (select revision is not null from latest)
-        and not exists(select 1 from unnest(%s::text[]) incoming(record_key)
-          where not exists(select 1 from source_transactions source
-            where source.source_key=%s and source.record_key=incoming.record_key))
         and not exists(select 1 from business_project_rollup_snapshot_rows snapshot,latest
           where snapshot.org_id=%s and snapshot.output_revision=latest.revision
             and snapshot.input_proof#>>'{{inputs,rules}}' is distinct from 'costflow.project-financial-inputs.v2')
@@ -200,5 +197,37 @@ async def supports_resolved_source_scope(cur, *, org_id, source_key, record_keys
             on baseline.org_id=fact.org_id and baseline.row_id=fact.row_id
           where fact.source_key=%s and fact.record_key=any(%s::text[])
             and fact.include_in_dynamic='yes' and baseline.output_hash is null) as supported""",
-        (org_id, list(record_keys), source_key, org_id, source_key, list(record_keys)))
+        (org_id, org_id, source_key, list(record_keys)))
     return bool((await cur.fetchone())["supported"])
+
+
+async def incoming_project_candidates(cur, *, source_key, rows):
+    """Read fences only: final financial ownership comes from resolved deltas."""
+    from .flow_leaf_projection import (
+        _contract_authority_rows,
+        _cost_code_rows,
+        _project_authority_rows,
+        _project_recognition_authority_from_rows,
+        _projection_engine_from_rows,
+        _run_inline_projection_chunk,
+        _vendor_authority_rows,
+    )
+
+    if not rows:
+        return ()
+    projects = await _project_authority_rows(cur)
+    _, identities = _project_recognition_authority_from_rows(projects)
+    codes = await _cost_code_rows(cur)
+    vendors = await _vendor_authority_rows(cur)
+    contracts = await _contract_authority_rows(cur)
+    engine, resolver = _projection_engine_from_rows(project_rows=projects,
+        cost_code_rows=codes, vendor_rows=vendors, contract_rows=contracts)
+    candidates = set()
+    for offset in range(0, len(rows), 128):
+        sources = [(index, source_business_values(row, source_key))
+                   for index, row in enumerate(rows[offset:offset + 128])]
+        projected = await _run_inline_projection_chunk(
+            (sources, projects, codes, vendors, contracts, identities, 0, engine, resolver))
+        candidates.update(row.recognized_project_id for _, leaves in projected
+                          for row in leaves if row.is_leaf and row.recognized_project_id)
+    return tuple(sorted(candidates))
