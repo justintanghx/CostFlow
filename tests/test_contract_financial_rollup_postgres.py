@@ -21,6 +21,38 @@ from tests.test_project_analysis_outputs_postgres import _seed
 postgres_dsn = _postgres_dsn
 
 
+def test_financial_input_organization_is_bound_with_same_project_id(postgres_dsn):
+    async def scenario():
+        repository = PostgresBusinessRepository(postgres_dsn)
+        try:
+            await _seed(repository)
+            async with repository._pool.connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute("""insert into source_transactions(org_id,source_key,record_key,
+                        request_no,amount,flow_type,status) values
+                        ('foreign','ramp','foreign-record','foreign-flow','250','Ramp','Approved')""")
+                    await cur.execute("""insert into business_flow_projection_leaf_rows(org_id,source_key,
+                        record_key,record_id,row_id,level,sort_order,is_leaf,recognized_project_id,
+                        recognized_project_state,recognized_cost_code,split_amount,output_revision)
+                        values('foreign','ramp','foreign-record',9901,'foreign-leaf',0,0,true,
+                        'project-1','confirmed','01-01-0010',250,1)""")
+                    await cur.execute("""insert into cloud_off_process_cost(id,org_id,project_id,
+                        cost_code,amount,include_in_dynamic) values
+                        ('foreign-cost','foreign','project-1','01-01-0010','30','yes')""")
+                    captured = await load_project_financial_inputs(cur, ("project-1",), org_id="local")
+                    assert captured.org_id == "local"
+                    result = compute_project_financial_facts(captured)[0]["project-1"]
+                    assert result.incurred == 120 and result.paid == 85
+                    # Financial RLS remains bound to this deployment's local
+                    # organization; do not calculate a partially visible peer.
+                    for projects in (("project-1",), ()):
+                        with pytest.raises(ValueError, match="not supported by this deployment"):
+                            await load_project_financial_inputs(cur, projects, org_id="foreign")
+        finally:
+            await repository._pool.close()
+    _run_async(scenario())
+
+
 def test_project_input_reads_keep_shared_flow_and_payments_scoped(postgres_dsn):
     from business_api.financial_edit import compute_financial_patch, derive_edit_impact
 

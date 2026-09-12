@@ -104,6 +104,8 @@ def test_financial_edit_patch_reuses_contract_rules_and_rejects_stale_inputs():
                                                          {**leaf, "split_amount": 12}, "split_amount"))
     with pytest.raises(ValueError, match="identity"):
         derive_edit_impact(leaf, {**leaf, "row_id": "other"}, "split_amount")
+    with pytest.raises(ValueError, match="another organization"):
+        compute_financial_patch(replace(inputs, org_id="foreign"), derive_edit_impact(leaf, leaf, "remark"))
 
 
 @pytest.mark.parametrize("field,changes", [

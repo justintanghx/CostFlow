@@ -75,6 +75,8 @@ def compute_financial_patch(inputs: ProjectFinancialInputs, impact: EditImpact) 
     This function performs no reads or writes. Its caller must capture the
     inputs and resolved leaf in the same protected database snapshot.
     """
+    if inputs.org_id != impact.before["org_id"] or inputs.org_id != impact.after["org_id"]:
+        raise ValueError("financial edit inputs belong to another organization")
     if not impact.financial_changed:
         return FinancialPatch(inputs, (), None)
     if not set(impact.project_ids) <= set(inputs.project_ids):

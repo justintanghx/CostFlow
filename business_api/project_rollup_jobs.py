@@ -66,6 +66,7 @@ class ProjectFinancialInputs:
     contract_rows: list[dict[str, Any]]
     override_rows: list[dict[str, Any]]
     legacy_budget_rows: list[dict[str, Any]]
+    org_id: str = ORG_ID
 
 
 async def prepare_project_rollup(cur: Any, job: dict[str, Any], *, full_scope: bool = False) -> PreparedProjectRollup:
@@ -451,11 +452,17 @@ async def _load_p1_project_financial_facts(
     return compute_project_financial_facts(await load_project_financial_inputs(cur, project_ids))
 
 
-async def load_project_financial_inputs(cur: Any, project_ids: tuple[str, ...]) -> ProjectFinancialInputs:
+async def load_project_financial_inputs(cur: Any, project_ids: tuple[str, ...], *, org_id: str = ORG_ID) -> ProjectFinancialInputs:
     """Capture database inputs; the calculation performs no external I/O."""
 
+    if not isinstance(org_id, str) or not org_id.strip():
+        raise ValueError("financial inputs require an organization")
+    # Current deployed financial table policies bind this database to local.
+    # Reject other organizations rather than calculate a partially visible set.
+    if org_id != ORG_ID:
+        raise ValueError("financial input organization is not supported by this deployment")
     if not project_ids:
-        return ProjectFinancialInputs((), [], [], [], [], [], [], [])
+        return ProjectFinancialInputs((), [], [], [], [], [], [], [], org_id=org_id)
 
     await cur.execute(
         """
@@ -467,7 +474,7 @@ async def load_project_financial_inputs(cur: Any, project_ids: tuple[str, ...]) 
           and is_current=1 and coalesce(is_deleted,0)=0
         order by project_id,version_id
         """,
-        (ORG_ID, list(project_ids)),
+        (org_id, list(project_ids)),
     )
     budget_versions = [dict(row) for row in await cur.fetchall()]
 
@@ -491,7 +498,7 @@ async def load_project_financial_inputs(cur: Any, project_ids: tuple[str, ...]) 
                  coalesce(override.contract_ids_json,attribution.contract_ids_json,'[]')
         order by project_id,cost_code
         """,
-        (ORG_ID, list(project_ids), ORG_ID, list(project_ids)),
+        (org_id, list(project_ids), org_id, list(project_ids)),
     )
     flow_rows = [dict(row) for row in await cur.fetchall()]
 
@@ -523,7 +530,7 @@ async def load_project_financial_inputs(cur: Any, project_ids: tuple[str, ...]) 
                  coalesce(nullif(parent.raw_json,'')::jsonb->'contract_ids','[]'::jsonb)
         order by parent.project_id,cost_code
         """,
-        (ORG_ID, list(project_ids), ORG_ID, list(project_ids)),
+        (org_id, list(project_ids), org_id, list(project_ids)),
     )
     off_process_rows = [dict(row) for row in await cur.fetchall()]
 
@@ -534,7 +541,7 @@ async def load_project_financial_inputs(cur: Any, project_ids: tuple[str, ...]) 
         where org_id=%s and coalesce(is_deleted,0)=0
         order by sort_index,code
         """,
-        (ORG_ID,),
+        (org_id,),
     )
     cost_code_rows = [dict(row) for row in await cur.fetchall()]
 
@@ -573,7 +580,7 @@ async def load_project_financial_inputs(cur: Any, project_ids: tuple[str, ...]) 
           )
         order by c.id,l.id
         """,
-        (ORG_ID, list(project_ids), list(project_ids)),
+        (org_id, list(project_ids), list(project_ids)),
     )
     contract_rows = [dict(row) for row in await cur.fetchall()]
     await cur.execute(
@@ -586,7 +593,7 @@ async def load_project_financial_inputs(cur: Any, project_ids: tuple[str, ...]) 
           and coalesce(is_deleted,0)=0
         order by project_id,cost_code,field_key
         """,
-        (ORG_ID, list(project_ids)),
+        (org_id, list(project_ids)),
     )
     override_rows = [dict(row) for row in await cur.fetchall()]
     await cur.execute(
@@ -600,10 +607,10 @@ async def load_project_financial_inputs(cur: Any, project_ids: tuple[str, ...]) 
         group by project_id,scope_cost_code
         order by project_id,scope_cost_code
         """,
-        (ORG_ID, list(project_ids)),
+        (org_id, list(project_ids)),
     )
     return ProjectFinancialInputs(project_ids, budget_versions, flow_rows, off_process_rows,
-        cost_code_rows, contract_rows, override_rows, [dict(row) for row in await cur.fetchall()])
+        cost_code_rows, contract_rows, override_rows, [dict(row) for row in await cur.fetchall()], org_id=org_id)
 
 
 def compute_project_financial_facts(inputs: ProjectFinancialInputs) -> tuple[

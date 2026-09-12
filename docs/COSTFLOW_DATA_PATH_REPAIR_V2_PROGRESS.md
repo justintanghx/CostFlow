@@ -36,6 +36,25 @@ No production changes, final Gate, production migrations or performance claims h
 made. Each status requires evidence; a passing pure helper test does not satisfy
 PostgreSQL, real UI, independent clients or the full-scale timing requirements.
 
+## Financial input organization binding checkpoint, 2026-09-13
+
+- `ProjectFinancialInputs` now carries its organization. The input loader takes
+  an explicit organization and binds every query to it. The current deployment's
+  financial RLS supports `local` only, so other organizations are rejected before
+  any input read, including empty scopes; no policy or role permissions changed.
+  `compute_financial_patch` rejects a before/after leaf from a different input
+  organization, including no-op notes.
+- Initial real-DB setup of a foreign payment correctly failed existing RLS.
+  The implementation deliberately rejects unsupported organizations rather than
+  treating partially visible financial data as complete. The final regression
+  seeds foreign source/leaf/cost records sharing project ID `project-1`, proves
+  local totals remain 120 incurred/85 paid and verifies explicit rejection of
+  foreign input requests. It passed in `.codex/financial-org-rejection.xml`.
+- 62 pure checks passed. Six existing PostgreSQL contract/patch checks passed in
+  the initial module run; the corrected organization case passed separately
+  (5.88s). Ruff and whitespace checks passed. No multi-organization support,
+  synchronous transaction completion, final Gate or production rollout is claimed.
+
 ## Exact financial contribution patch checkpoint, 2026-09-13
 
 - Added `financial_edit.derive_edit_impact` and `compute_financial_patch` for
