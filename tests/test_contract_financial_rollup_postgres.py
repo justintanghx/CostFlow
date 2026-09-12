@@ -22,6 +22,8 @@ postgres_dsn = _postgres_dsn
 
 
 def test_project_input_reads_keep_shared_flow_and_payments_scoped(postgres_dsn):
+    from business_api.financial_edit import compute_financial_patch, derive_edit_impact
+
     async def scenario():
         repository = PostgresBusinessRepository(postgres_dsn)
         try:
@@ -57,6 +59,28 @@ def test_project_input_reads_keep_shared_flow_and_payments_scoped(postgres_dsn):
                     # shared source amount or writes the peer's recognized leaf.
                     assert (await (await cur.execute("select amount from source_transactions "
                         "where source_key='ramp' and record_key='published-1'")).fetchone())["amount"] == '50'
+                    assert (await (await cur.execute("select split_amount from business_flow_projection_leaf_rows "
+                        "where row_id='peer-row'")).fetchone())["split_amount"] == 6000
+                    # Prepare the approved unequal-total example: only the A
+                    # leaf changes; neither source nor B is rebalanced.
+                    await cur.execute("update source_transactions set amount='10000' "
+                                      "where source_key='ramp' and record_key='published-1'")
+                    await cur.execute("update business_flow_projection_leaf_rows set split_amount=4000 "
+                                      "where row_id='published-1-0'")
+                    captured = await load_project_financial_inputs(cur, ("project-1", "peer"))
+                    leaf = {"org_id": "local", "source_key": "ramp", "record_key": "published-1",
+                            "row_id": "published-1-0", "project_id": "project-1", "cost_code": "01-01-0010",
+                            "contract_ids_json": "[]", "include_in_dynamic": "yes", "split_amount": 4000}
+                    patch = compute_financial_patch(captured,
+                        derive_edit_impact(leaf, {**leaf, "split_amount": 3500}, "split_amount"))
+                    assert patch.changed_project_ids == ("project-1",)
+                    await cur.execute("update business_flow_projection_leaf_rows set split_amount=3500 "
+                                      "where row_id='published-1-0'")
+                    fresh = await _load_p1_project_financial_facts(cur, ("project-1", "peer"))
+                    assert patch.result == fresh
+                    assert fresh[0]["peer"] == combined[0]["peer"]
+                    assert (await (await cur.execute("select amount from source_transactions "
+                        "where source_key='ramp' and record_key='published-1'")).fetchone())["amount"] == '10000'
                     assert (await (await cur.execute("select split_amount from business_flow_projection_leaf_rows "
                         "where row_id='peer-row'")).fetchone())["split_amount"] == 6000
         finally:

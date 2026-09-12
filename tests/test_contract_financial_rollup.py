@@ -79,6 +79,59 @@ def test_captured_inputs_recompute_contract_crossings_without_io_or_input_mutati
     assert len(cursor.sql) == query_count
 
 
+def test_financial_edit_patch_reuses_contract_rules_and_rejects_stale_inputs():
+    from business_api.financial_edit import compute_financial_patch, derive_edit_impact
+
+    inputs = asyncio.run(load_project_financial_inputs(
+        _FinancialCursor(contracts=[_contract("a", 100)], flows=[_flow(90, "a")]), ("project-1",)))
+    leaf = {"org_id": "local", "source_key": "speed", "record_key": "r1", "row_id": "leaf",
+            "project_id": "project-1", "cost_code": CODE, "contract_ids_json": '["a"]',
+            "include_in_dynamic": "yes", "split_amount": 90}
+    original = deepcopy(inputs)
+    for amount, expected in ((110, 110), (80, 100)):
+        after = {**leaf, "split_amount": amount}
+        patch = compute_financial_patch(inputs, derive_edit_impact(leaf, after, "split_amount"))
+        assert patch.result[0]["project-1"].incurred == Decimal(expected)
+        assert patch.changed_project_ids == ("project-1",)
+        inputs, leaf = patch.inputs, after
+    assert original.flow_rows == [_flow(90, "a")]
+    note = compute_financial_patch(inputs, derive_edit_impact(leaf, {**leaf, "remark": "note"}, "remark"))
+    assert note.result is None and note.inputs is inputs and not note.changed_project_ids
+    empty = replace(inputs, project_ids=(), flow_rows=[])
+    assert compute_financial_patch(empty, derive_edit_impact(leaf, leaf, "remark")).inputs is empty
+    with pytest.raises(ValueError, match="old leaf contribution"):
+        compute_financial_patch(inputs, derive_edit_impact({**leaf, "split_amount": 999},
+                                                         {**leaf, "split_amount": 12}, "split_amount"))
+    with pytest.raises(ValueError, match="identity"):
+        derive_edit_impact(leaf, {**leaf, "row_id": "other"}, "split_amount")
+
+
+@pytest.mark.parametrize("field,changes", [
+    ("recognized_project_name", {"project_id": "peer", "contract_ids_json": "[]"}),
+    ("recognized_cost_code", {"cost_code": "01-10-0020"}),
+    ("include_in_dynamic", {"include_in_dynamic": "no"}),
+])
+def test_leaf_patch_matches_fresh_inputs_for_group_and_membership_changes(field, changes):
+    from business_api.financial_edit import compute_financial_patch, derive_edit_impact
+
+    peer = {**_flow(6000), "project_id": "peer"}
+    inputs = asyncio.run(load_project_financial_inputs(_FinancialCursor(
+        contracts=[_contract("a", 100)], flows=[_flow(90, "a"), peer]), ("project-1", "peer")))
+    before = {"org_id": "local", "source_key": "speed", "record_key": "r1", "row_id": "leaf",
+              "project_id": "project-1", "cost_code": CODE, "contract_ids_json": '["a"]',
+              "include_in_dynamic": "yes", "split_amount": 90}
+    after = {**before, **changes}
+    original = deepcopy(inputs)
+    patch = compute_financial_patch(inputs, derive_edit_impact(before, after, field))
+    rows = [peer]
+    if after["include_in_dynamic"] == "yes":
+        rows.append({"project_id": after["project_id"], "cost_code": after["cost_code"],
+                     "contract_ids_json": after["contract_ids_json"], "paid_amount": 90, "row_count": 1})
+    assert patch.result == compute_project_financial_facts(replace(inputs, flow_rows=rows))
+    assert inputs == original
+    assert patch.changed_project_ids == (("peer", "project-1") if field == "recognized_project_name" else ("project-1",))
+
+
 def test_unassigned_flow_does_not_disappear_under_contract_commitment():
     facts = _load(contracts=[_contract("a", 1000)],
                   flows=[_flow(200, "a"), _flow(300)])

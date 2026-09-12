@@ -36,6 +36,32 @@ No production changes, final Gate, production migrations or performance claims h
 made. Each status requires evidence; a passing pure helper test does not satisfy
 PostgreSQL, real UI, independent clients or the full-scale timing requirements.
 
+## Exact financial contribution patch checkpoint, 2026-09-13
+
+- Added `financial_edit.derive_edit_impact` and `compute_financial_patch` for
+  server-resolved canonical before/after leaves. They replace only that leaf's
+  contribution in captured project/code/contract aggregates and call the shared
+  authoritative calculation. This retains contract maxima, budgets and manual
+  overrides without copying their formulas into a second cost algorithm.
+- Identity changes, unsupported fields, noncanonical membership/contract data,
+  missing old groups and inconsistent single-row residuals fail explicitly.
+  Snapshot/OCC protection remains essential: an aggregate alone cannot validate
+  every member of a multi-row group. A nonfinancial edit returns without a
+  calculation or requiring financial input reads. Inputs are not mutated.
+- 62 contract/authority checks passed; coverage includes contract crossings,
+  consecutive edits, note no-op, project/code relocation and dynamic exclusion,
+  each compared against freshly constructed input calculations. The no-financial
+  empty-input branch was subsequently checked in four focused patch cases.
+- Real PostgreSQL comparison passed in `.codex/financial-edit-patch-postgres.xml`
+  (6.16s): a captured A contribution 4,000 -> 3,500 produces the same financial
+  result as a fresh DB read, B remains 6,000 and source amount remains 10,000.
+  The fixture retains additional project costs; only the selected leaf changes.
+  Ruff and whitespace checks passed.
+- These pure entries are preparation for the atomic route, not an activated
+  synchronous mutation path. Typed write/leaf write/financial versions/proof/
+  outbox and bounded ACK/SSE still require one protected transaction. No latency
+  acceptance, final Gate, deployment or completion claim is made.
+
 ## Scalar leaf derivation checkpoint, 2026-09-13
 
 - P3 trace confirmed scalar mutations still update `split_rows`, leaving the
