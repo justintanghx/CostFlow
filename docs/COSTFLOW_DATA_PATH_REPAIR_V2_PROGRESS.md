@@ -79,7 +79,8 @@ Focused evidence so far (individual runs overlap; do not sum as unique tests):
 
 All changed Python files passed Ruff and compilation at this checkpoint. No
 full product Gate or timing acceptance has been run, and this is not a release
-candidate. The scope-version producer cutover remains intentionally disabled.
+candidate. At that checkpoint the scope-version producer cutover was disabled;
+the leaf-edit follow-up below supersedes that boundary for ordinary leaf edits.
 
 Local PostgreSQL uses the already-existing `costflow-bugfix-release-pg-20260911`
 container, loopback port 55439, `costflow_shadow`, distinct runtime/admin roles
@@ -95,6 +96,38 @@ UI/independent-client acceptance; P9. Generated symbol docs and full Gate are
 deliberately pending final code shape, as required by the approved plan.
 
 ## Acceptance thresholds
+
+### Ordinary leaf producer and financial proof follow-up
+
+- Ordinary leaf-value updates now produce v2 financial write sets from the
+  actual published/manual leaf ownership and authorized destination project.
+  Source sibling/read closures remain protected but cannot become financial
+  write projects. The FLOW worker preserves these explicit sets for downstream
+  jobs. Structure edits and source imports still need their output-diff cutover.
+- Leaf vendor and dynamic-membership changes now invalidate comparison inputs;
+  leaf remarks declare no financial change. Complete note repaint and zero
+  financial-version publication remain dependent on P2/P3.
+- A real deferred-publication test exposed a second stale-state cause: B's
+  old financial seal depended on `project:A` through a shared record. New
+  financial seals use the versioned `costflow.project-financial-inputs.v2`
+  input rule (own financial project + global rules); full read dependencies
+  remain validated before commit. Legacy proof validation is unchanged.
+  **Cutover must reseal current heads in the P2 migration rehearsal before
+  enabling these producers against old heads; historical proofs are not to be
+  rewritten. This checkpoint is not a deployable migration/cutover package.**
+- Real import -> edit -> queued workers -> authoritative reader tests passed:
+  A.r0 cost-code edit writes A; shared A/B amount edit writes A and preserves
+  B's amount; A-to-B reassignment writes A/B and preserves C. Unchanged projects'
+  financial values, proof/hash and ready state remain unchanged. Source values
+  remain byte/content equal in the database. The old full-snapshot copy-forward
+  physical storage remains P2 work; tests do not claim it has disappeared.
+- Focused dependency/publication/PostgreSQL files: 56 passed. New leaf paths:
+  3 passed; input-rule own/global invalidation and legacy compatibility passed
+  in a separate 3-test selection (overlap, not additive). Existing stale-source
+  materialization/interleaving paths: 3 passed. Ruff and diff checks passed.
+- No timing qualification, final Gate, schema migration, production write or
+  release performed. Still pending: source before/after output diff, source
+  upload protocol, P2 storage model and reseal/cutover, and P3-P9 terminals.
 
 ### Source counters and admission follow-up
 

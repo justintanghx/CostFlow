@@ -357,7 +357,7 @@ async def _publish_project_financial_inputs(cur, job, guard, plan):
         "included_terminal_jobs": publication_terminal_coverage(terminal_jobs, project),
     } for project in projects}
     proofs = await capture_project_input_proofs(cur, org_id="local", project_ids=projects, guard=guard,
-                                               snapshot=plan.snapshot, include_hash=False)
+                                               snapshot=plan.snapshot, include_hash=False, financial_only=True)
     if set(proofs) != set(projects):
         raise ReadModelUnavailable("financial publication has incomplete project input proofs")
     retained_bytes = plan.retained_bytes + _serialized_preparation_bytes(comparisons)

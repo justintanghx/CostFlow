@@ -12,6 +12,10 @@ from .models import ImpactManifest, ImpactRule
 
 def mutation_changes_financial_values(body) -> bool:
     """Only these typed text overrides are proven independent of all amounts."""
+    if body.entity_type == "split_row" and body.operation == "update":
+        from .postgres_mutations import _descriptor_field_key
+
+        return _descriptor_field_key(body) != "remark"
     if body.operation not in {"upsert", "delete", "restore"}:
         return True
     if body.entity_type == "cell_state":

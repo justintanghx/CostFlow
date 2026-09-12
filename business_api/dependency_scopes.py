@@ -367,6 +367,42 @@ async def lock_source_import_inputs(cur, *, org_id="local"):
                       (f"costflow-dependency:{org_id}:gate",))
 
 
+async def _leaf_value_write_projects(cur, bodies, user):
+    """Resolve leaf ownership, never a client project hint or sibling closure.
+
+    None retains structure/legacy semantics. Both persisted ownerships are
+    needed if a prior edit has not yet reached the projection publisher.
+    """
+    from .postgres_mutations import _descriptor_field_key, _project_identity_for_name
+
+    allowed = {"recognized_project_name", "recognized_cost_code", "split_amount",
+               "include_in_dynamic", "remark", "recognized_vendor_name", "attributed_contract"}
+    if not bodies or any(body.entity_type != "split_row" or body.operation != "update"
+                         or _descriptor_field_key(body) not in allowed for body in bodies):
+        return None
+    row_ids = sorted({body.entity_id for body in bodies})
+    await cur.execute("""select leaf.row_id,leaf.is_leaf,leaf.recognized_project_id,
+        manual.recognized_project_id as manual_project_id
+        from business_flow_projection_leaf_rows leaf
+        left join split_rows manual on manual.org_id=leaf.org_id and manual.row_id=leaf.row_id
+          and coalesce(manual.is_deleted,0)=0
+        where leaf.org_id=%s and leaf.row_id=any(%s::text[])""", (user.org_id, row_ids))
+    rows = {row["row_id"]: row for row in await cur.fetchall()}
+    if set(rows) != set(row_ids) or any(not row["is_leaf"] for row in rows.values()):
+        return None
+    projects = set()
+    for body in bodies:
+        if _descriptor_field_key(body) == "remark":
+            continue
+        row = rows[body.entity_id]
+        projects.update(value for value in (row["recognized_project_id"], row["manual_project_id"]) if value)
+        if _descriptor_field_key(body) == "recognized_project_name":
+            project_id, _ = await _project_identity_for_name(cur, str(body.payload.get("new_value") or ""), user)
+            if project_id:
+                projects.add(project_id)
+    return tuple(sorted(projects))
+
+
 async def mutation_scope(cur, bodies, user, *, extra_project_ids=()):
     from .financial_ledger_accounting import accounting_mutation_projects
     from .postgres_mutations import _cell_state_identity, _descriptor_field_key
@@ -409,6 +445,11 @@ async def mutation_scope(cur, bodies, user, *, extra_project_ids=()):
                                 numbers=numbers, ramp=ramp, global_write=global_write,
                                 candidate_write=candidate_write, expand_ledgers=candidate_write,
                                 comparison_write=comparison_write)
+    leaf_writes = await _leaf_value_write_projects(cur, bodies, user)
+    if leaf_writes is not None:
+        scope = replace(scope, project_ids=tuple(sorted(set(scope.project_ids) | set(leaf_writes))),
+                        write_project_ids=leaf_writes,
+                        comparison_project_ids=scope.project_ids if comparison_write else ())
     if bodies and all(
         (body.entity_type, body.operation, _descriptor_field_key(body)) in {
             ("split_row", "update", "recognized_cost_code"), ("cell_state", "upsert", "remark")}
@@ -428,7 +469,8 @@ def mutation_changes_candidates(body):
         return True
     if body.entity_type == "split_row":
         return body.operation in {"insert", "delete", "restore"} or _descriptor_field_key(body) in {
-            "split_amount", "recognized_project_id", "recognized_project_name"}
+            "split_amount", "recognized_project_id", "recognized_project_name",
+            "recognized_vendor_name", "include_in_dynamic"}
     if body.entity_type == "cell_state":
         return _descriptor_field_key(body) in {"include_in_dynamic", "payee", "amount", "request_no"}
     return False

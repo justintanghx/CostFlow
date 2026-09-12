@@ -8,7 +8,12 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
 
-from .dependency_scopes import ScopeGuard, lock_projection_scope, validate_projection_scope
+from .dependency_scopes import (
+    ScopeGuard,
+    lock_projection_scope,
+    projection_write_projects,
+    validate_projection_scope,
+)
 from .flow_leaf_projection import rebuild_flow_leaf_projection, source_record_scope
 from .job_control import checkpoint_job
 from .models import ComputeJobRunItem, ComputeJobRunResponse
@@ -68,6 +73,7 @@ async def claim_flow_job(
 async def rebuild_flow_projection(cur: Any, job: dict[str, Any]) -> FlowProjectionResult:
     """Persist recognized flow detail and project rollups in one transaction."""
     guard = await lock_projection_scope(cur, job)
+    exact_write_projects = projection_write_projects(job)
     source_key = str(job.get("source_key") or "").strip()
     source_records = source_record_scope(job)
     await checkpoint_job(job, stage="flow_projection_prepare", current=0, total=3)
@@ -100,7 +106,7 @@ async def rebuild_flow_projection(cur: Any, job: dict[str, Any]) -> FlowProjecti
         for project_id in raw_job_project_ids
         if str(project_id or "").strip()
     } if isinstance(raw_job_project_ids, list) else set()
-    if source_records is not None:
+    if source_records is not None and exact_write_projects is None:
         source_keys = [item[0] for item in source_records]
         record_keys = [item[1] for item in source_records]
         await cur.execute(
@@ -141,7 +147,7 @@ async def rebuild_flow_projection(cur: Any, job: dict[str, Any]) -> FlowProjecti
         output_revision=output_revision,
         job=job,
     )
-    if source_records is not None:
+    if source_records is not None and exact_write_projects is None:
         await cur.execute(
             """with scoped(source_key,record_key) as (
               select * from unnest(%s::text[], %s::text[])

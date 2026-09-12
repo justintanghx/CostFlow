@@ -222,6 +222,12 @@ def test_proofs_batch_check_only_inputs_and_reject_foreign_or_incomplete_guard(p
                 assert set(job["project_ids"]) == {"A", "B", "L1", "L2"}
                 proofs = await inputs.capture_project_input_proofs(cur, org_id="local", project_ids=job["project_ids"], guard=guard)
                 assert set(proofs) == set(job["project_ids"])
+                financial = await inputs.capture_project_input_proofs(cur, org_id="local", project_ids=("A",),
+                                                                      guard=guard, financial_only=True)
+                financial_proof = financial["A"]["proof"]
+                assert set(financial_proof["inputs"]["versions"]) == {"global", "project:A"}
+                assert "B" in financial_proof["inputs"]["scope"]["project_ids"]
+                assert financial_proof["inputs"]["rules"] == "costflow.project-financial-inputs.v2"
                 assert guard.scope.comparison_write
                 versions = (await cur.execute("select scope_key,revision from business_dependency_revisions where org_id='local'"))
                 rows = await versions.fetchall()
@@ -248,6 +254,17 @@ def test_proofs_batch_check_only_inputs_and_reject_foreign_or_incomplete_guard(p
                     inputs.project_input_proof_is_current(fetchall, org_id="local", project_id="A", proof=malformed)
                 with pytest.raises(ReadModelUnavailable, match="malformed"):
                     inputs.project_input_proof_is_current(fetchall, org_id="another", project_id="A", proof=by_project["A"])
+                # A comparison-only key cannot invalidate the financial seal;
+                # the own-project and shared-rule keys must still invalidate it.
+                assert inputs.project_input_proof_is_current(fetchall, org_id="local", project_id="A", proof=financial_proof)
+                for changed_key in ("project:A", "global"):
+                    changed = deepcopy(financial_proof)
+                    changed["inputs"]["versions"][changed_key] += 1
+                    assert not inputs.project_input_proof_is_current(fetchall, org_id="local", project_id="A", proof=changed)
+                malformed = deepcopy(financial_proof)
+                del malformed["inputs"]["versions"]["project:A"]
+                with pytest.raises(ReadModelUnavailable, match="malformed"):
+                    inputs.project_input_proof_is_current(fetchall, org_id="local", project_id="A", proof=malformed)
             await connection.rollback()
         async with await AsyncConnection.connect(postgres_dsn, row_factory=dict_row) as connection:
             async with connection.cursor() as cur:

@@ -349,6 +349,107 @@ def test_unchanged_refresh_is_metadata_only_and_changed_snapshot_is_scoped(postg
     _run_async(_refresh(postgres_dsn, source_key))
 
 
+@pytest.mark.parametrize("record,field,value", [
+    ("r0", "recognized_cost_code", "01-01-0020"), ("r1", "split_amount", "55"),
+    ("r0", "recognized_project_name", "Project Two"),
+])
+def test_single_leaf_edit_produces_and_publishes_only_its_financial_project(
+    postgres_dsn, monkeypatch, record, field, value,
+):
+    from business_api.models import MutationDryRunRequest
+
+    monkeypatch.setenv("BUSINESS_PROJECT_PUBLICATION_MODE", "deferred_v1")
+    async def scenario():
+        repository = PostgresBusinessRepository(postgres_dsn)
+        user = UserContext(user_id="exact-editor", role="super_admin")
+        impact = ImpactGraph()
+        moved = field == "recognized_project_name"
+        expected_projects = ["A", "B"] if moved else ["A"]
+        untouched = ["C"] if moved else ["B", "C"]
+
+        async def read(sql, params=()):
+            async with repository._pool.connection() as conn:
+                return [dict(row) for row in await (await conn.execute(sql, params)).fetchall()]
+
+        try:
+            async with repository._pool.connection() as conn:
+                await conn.execute("insert into cloud_project_master(org_id,project_id,project_name) values "
+                    "('local','A','Project One'),('local','B','Project Two'),('local','C','Project Three')")
+                await conn.execute("insert into cloud_cost_code_dict(org_id,code,description,level) values "
+                    "('local','01-00-0000','General',1),('local','01-01-0000','Labor',2),"
+                    "('local','01-01-0010','Original',3),('local','01-01-0020','Changed',3)")
+                await conn.execute("insert into business_contract_rollup_outputs(output_revision,job_id,job_type,row_count) "
+                    "values(1,'exact-contracts','recalculate_contract_rollups',0)")
+            rows = [{"record_key": f"exact:{key}", "request_no": f"20260913{index:04}",
+                     "amount": "100", "flow_split_amount": amounts, "payee": "Acme", "status": "Approved",
+                     "flow_type": "Speed Lark", "desc_project": projects,
+                     "sw_project_addr": projects, "sw_cost_code": "01-01-0010"}
+                    for index, (key, projects, amounts) in enumerate((
+                        ("r0", "Project One", "100"),
+                        ("r1", "Project One | Project Two", "60 | 40"),
+                        ("r2", "Project Two | Project Three", "60 | 40")), 1)]
+            request = SourceImportRequest(source_kind="source_rows", source_key="speed_lark",
+                base_revision=0, client_import_id=uuid.uuid4().hex, import_mode="snapshot", rows=rows)
+            await repository.import_source(request, user=user, impact=impact.resolve("import", "source_rows"),
+                operation_id=request.client_import_id, diagnostics_id="exact-import")
+            initial = await repository.run_queued_compute_jobs(max_jobs=5)
+            assert initial.completed == 5, initial.model_dump()
+            before = await read("select project_id,values,input_proof,input_hash from business_project_rollup_snapshot_rows "
+                                "where project_id=any(%s::text[]) and output_revision=(select max(output_revision) from business_project_rollup_outputs) order by project_id", (untouched,))
+            target = (await read("select * from business_flow_projection_leaf_rows "
+                                "where record_key=%s and recognized_project_id='A' and is_leaf", (f"exact:{record}",)))[0]
+            source_before = await read("select * from source_transactions order by record_key")
+            body = MutationDryRunRequest(operation="update", entity_type="split_row", entity_id=target["row_id"],
+                field_key=field, expected_revision=target["output_revision"], revision_scope="row",
+                client_mutation_id=uuid.uuid4().hex, payload={"row_id": target["row_id"],
+                    "field_key": field, "new_value": value})
+            response = await repository.commit_mutation(body, user=user, impact=impact.resolve("update", "split_row"),
+                operation_id=body.client_mutation_id, diagnostics_id="exact-edit")
+            assert response.queued_jobs
+            assert all(job.project_ids == expected_projects and job.request_scope["scope_version"] == 2
+                       for job in response.queued_jobs)
+            completed = await repository.run_queued_compute_jobs(max_jobs=10)
+            assert completed.failed == 0 and completed.completed > 0, completed.model_dump()
+            assert await read("select project_id,values,input_proof,input_hash from business_project_rollup_snapshot_rows "
+                              "where project_id=any(%s::text[]) and output_revision=(select max(output_revision) from business_project_rollup_outputs) order by project_id", (untouched,)) == before
+            persisted = await read("select project_ids from business_compute_jobs where operation_id=%s",
+                                   (body.client_mutation_id,))
+            assert persisted and all(row["project_ids"] == expected_projects for row in persisted)
+            assert await read("select * from source_transactions order by record_key") == source_before
+            updated = (await read("select recognized_project_name,recognized_cost_code,split_amount from business_flow_projection_leaf_rows "
+                                 "where row_id=%s", (target["row_id"],)))[0]
+            if field == "split_amount":
+                from decimal import Decimal
+
+                assert Decimal(str(updated[field])) == Decimal(value)
+            else:
+                assert updated[field] == value
+            def read_other_projects():
+                from business_api.deferred_project_publication import read_project_input_statuses
+                from business_api.postgres_read_models import PostgresReadModelProvider
+
+                provider = PostgresReadModelProvider(postgres_dsn)
+                try:
+                    states = read_project_input_statuses(provider._fetchall, org_id="local", project_ids=("B", "C"))
+                    current = {row["scope_key"]: row["revision"] for row in provider._fetchall(
+                        "select scope_key,revision from business_dependency_revisions where org_id=%s", ("local",))}
+                    differences = {project: {key: (value, current.get(key, 0))
+                        for key, value in state["input_proof"]["inputs"]["versions"].items()
+                        if value != current.get(key, 0)} for project, state in states.items()}
+                    assert {key: state["state"] for key, state in states.items()} == {"B": "ready", "C": "ready"}, differences
+                    return {project: provider.financial_summary(project_ids=(project,), scope_key=project)
+                            for project in ("B", "C")}
+                finally:
+                    provider.close()
+            summaries = await asyncio.to_thread(read_other_projects)
+            assert summaries["B"]["metrics"]["dynamic_cost"] == (200 if moved else 100)
+            assert summaries["C"]["metrics"]["dynamic_cost"] == 40
+        finally:
+            await repository._pool.close()
+
+    _run_async(scenario())
+
+
 async def _refresh(dsn, source_key):
     repository = PostgresBusinessRepository(dsn)
     user = UserContext(user_id="alice", role="super_admin")

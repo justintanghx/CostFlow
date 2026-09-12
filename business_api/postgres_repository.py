@@ -1378,6 +1378,13 @@ class PostgresBusinessRepository:
         if body.entity_type in {"contract_ledger", "contract_ledger_line"}:
             contract_projects.update(await contract_project_scope(cur, body, user))
         project_ids, request_scope = await _derive_mutation_job_scope(cur, body=body, authoritative=authoritative)
+        held_scope = getattr(cur.connection, "_costflow_dependency_scope", None)
+        if held_scope and held_scope[1].write_project_ids is not None:
+            exact = held_scope[1]
+            project_ids = list(exact.write_project_ids)
+            request_scope.update(scope_version=2, scope_kind="records", global_reason=None,
+                                 write_project_ids=project_ids,
+                                 comparison_project_ids=list(exact.comparison_project_ids or ()))
         from .dependency_scopes import mutation_changes_candidates
 
         request_scope["candidate_change"] = mutation_changes_candidates(body)

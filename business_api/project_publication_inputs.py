@@ -25,6 +25,7 @@ from .dependency_scopes import (
 from .read_models import ReadModelUnavailable
 
 _SCOPE_RULES = "costflow.project-publication-inputs.v1"
+_FINANCIAL_SCOPE_RULES = "costflow.project-financial-inputs.v2"
 
 
 class ProjectPublicationInputsChanged(Exception):
@@ -343,7 +344,8 @@ def _scope_payload(scope):
             "flow_numbers": list(scope.flow_numbers), "ramp": scope.ramp}
 
 
-async def capture_project_input_proofs(cur, *, org_id, project_ids, guard, snapshot=None, include_hash=True):
+async def capture_project_input_proofs(cur, *, org_id, project_ids, guard, snapshot=None, include_hash=True,
+                                      financial_only=False):
     """Seal input keys; a caller adding publication metadata can defer hashing."""
     from .repository import MutationRejected
 
@@ -376,9 +378,14 @@ async def capture_project_input_proofs(cur, *, org_id, project_ids, guard, snaps
         versions = dict(guard.versions)
     results = {}
     for project, scope in scopes.items():
+        # Candidate/read locks protect preparation, but their versions do not
+        # turn foreign costs into this project's financial inputs. Every
+        # financial writer advances the owning project (or legacy global) key.
+        proof_keys = ("global", f"project:{project}") if financial_only else ("global", *scope.keys)
         proof = {"schema_version": 1, "org_id": org_id, "project_id": project,
-                 "inputs": {"rules": _SCOPE_RULES, "scope": _scope_payload(scope),
-                            "versions": {key: versions[key] for key in ("global", *scope.keys)}}}
+                 "inputs": {"rules": _FINANCIAL_SCOPE_RULES if financial_only else _SCOPE_RULES,
+                            "scope": _scope_payload(scope),
+                            "versions": {key: versions[key] for key in proof_keys}}}
         results[project] = {"proof": proof}
         if include_hash:
             results[project]["hash"] = canonical_content_hash(proof)
@@ -404,7 +411,8 @@ def _proof_versions(proof, *, org_id, project_id):
                 or proof["project_id"] != project_id):
             raise ValueError
         inputs = proof["inputs"]
-        if not isinstance(inputs, dict) or set(inputs) != {"rules", "scope", "versions"} or inputs["rules"] != _SCOPE_RULES:
+        if (not isinstance(inputs, dict) or set(inputs) != {"rules", "scope", "versions"}
+                or inputs["rules"] not in {_SCOPE_RULES, _FINANCIAL_SCOPE_RULES}):
             raise ValueError
         payload = inputs["scope"]
         if not isinstance(payload, dict) or set(payload) != {"project_ids", "source_records", "flow_numbers", "ramp"}:
@@ -425,7 +433,9 @@ def _proof_versions(proof, *, org_id, project_id):
         if project_id not in projects or _scope_payload(scope) != payload:
             raise ValueError
         versions = inputs["versions"]
-        if (not isinstance(versions, dict) or set(versions) != {"global", *scope.keys}
+        expected_keys = ({"global", f"project:{project_id}"} if inputs["rules"] == _FINANCIAL_SCOPE_RULES
+                         else {"global", *scope.keys})
+        if (not isinstance(versions, dict) or set(versions) != expected_keys
                 or any(type(value) is not int or value < 0 for value in versions.values())):
             raise ValueError
         return versions
