@@ -36,6 +36,30 @@ No production changes, final Gate, migrations or performance claims have been
 made. Each status requires evidence; a passing pure helper test does not satisfy
 PostgreSQL, real UI, independent clients or the full-scale timing requirements.
 
+## Canonical project runtime storage checkpoint, 2026-09-13
+
+- Migration 065 permits compressed-only project runtime rows and requires at
+  least one stored body. Existing JSONB rows are unchanged. Migration collection
+  and PostgreSQL fixture ceilings now include 065; only disposable local test
+  schemas have executed it.
+- New runtime publication stores payload_gzip plus manifest, with payload NULL.
+  It no longer decompresses the publisher's encoded facts just to duplicate
+  them into JSONB. Metadata reads remain small; compressed transfers reuse the
+  stored body. Object/legacy view reads decode and verify the canonical facts
+  only when required, and legacy JSONB remains readable.
+- Eleven publication/API checks passed. Dedicated legacy/new storage tests also
+  passed through the actual HTTP fact and derived-view readers. The expanded
+  compatibility fixture supplies both required authorized projects; its initial
+  missing peer failure did not indicate a storage reader defect.
+- Twenty-eight runtime/project-analysis checks passed; the two corrected
+  storage compatibility cases passed separately. Ruff and diff checks passed.
+- Existing tests that inspected or corrupted JSONB now inspect or corrupt the
+  persisted gzip body, preserving monetary and integrity assertions. Bootstrap
+  repair coverage keeps its legacy empty-gzip case with a JSONB fallback.
+- Historical deduplication, physical space reclamation, migration/recovery
+  rehearsal and independent project versions remain pending. No production
+  migration, full Gate, generated-doc pass or release was performed.
+
 ## Shared financial terminal proofs checkpoint, 2026-09-13
 
 - New financial input seals use schema_version 2 and reference the existing

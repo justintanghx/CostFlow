@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import gzip
+import zlib
 
 from costflow.services.cloud_runtime import canonical_snapshot_content_hash
 from costflow.services.runtime_presentation import PRESENTATION_CONTRACT_VERSION
@@ -89,17 +90,13 @@ async def persist_project_facts(cur, *, org_id, project_id, revision, previous_r
                                  facts, digest, metadata, encoded, included_terminal_jobs=None, terminal_jobs=None):
     from psycopg.types.json import Jsonb
 
-    from .project_analysis_outputs import _build_with_transaction_reader
-
     if len(facts["leaves"]) > MAX_PROJECT_RUNTIME_ROWS:
         raise ReadModelUnavailable("project facts exceed their bounded leaf capacity")
     if terminal_jobs is None:
         terminal_jobs = await load_publication_terminal_jobs(cur)
     failed_jobs = publication_terminal_coverage(terminal_jobs, project_id, included_terminal_jobs)
-    # The publisher already encoded this exact validated fact tree. Reuse its
-    # JSON for PostgreSQL instead of traversing it again in the event-loop's
-    # parameter adapter. Retain these bytes only for this project's INSERT.
-    serialized = await _build_with_transaction_reader(cur, lambda _fetchall: gzip.decompress(encoded))
+    # Persist the publisher's canonical compressed body once. The manifest
+    # remains queryable without expanding the facts or carrying a JSONB copy.
     await cur.execute("insert into business_project_terminal_coverage(org_id,content_hash,job_ids) "
                       "values(%s,encode(sha256(convert_to(%s::jsonb::text,'UTF8')),'hex'),%s) "
                       "on conflict(org_id,content_hash) do nothing",
@@ -108,15 +105,15 @@ async def persist_project_facts(cur, *, org_id, project_id, revision, previous_r
                       "(org_id,project_id,revision,view_key,contract_version,payload,manifest,content_hash,terminal_coverage_hash,payload_gzip) "
                       "values(%s,%s,%s,'project_facts',%s,%s,%s,%s,encode(sha256(convert_to(%s::jsonb::text,'UTF8')),'hex'),%s)",
                       (org_id, project_id, revision, PRESENTATION_CONTRACT_VERSION,
-                       Jsonb(facts, dumps=lambda _facts: serialized), Jsonb(metadata), digest, Jsonb(failed_jobs), encoded))
+                       None, Jsonb(metadata), digest, Jsonb(failed_jobs), encoded))
     await cur.execute("delete from business_project_runtime_snapshots where org_id=%s and project_id=%s "
                       "and revision<>all(%s::bigint[])", (org_id, project_id, [revision, previous_revision]))
 
 
 def _published_rows(fetchall, *, org_id, project_ids, full=False, encoded=False, input_target=None):
     column = "snapshot.payload" if full else "snapshot.manifest"
-    transfer = ",snapshot.payload_gzip" if encoded else ""
-    selected_transfer = ",selected.payload_gzip" if encoded else ""
+    transfer = ",snapshot.payload_gzip" if encoded or full else ""
+    selected_transfer = ",selected.payload_gzip" if encoded or full else ""
     if input_target is not None:
         if not isinstance(input_target, str) or len(input_target) != 64 or len(project_ids) != 1:
             raise ReadModelUnavailable("project input target is malformed")
@@ -243,6 +240,14 @@ def read_project_runtime(fetchall, *, org_id, project_id, view_key, metadata_onl
     if len(rows) != 1 or rows[0]["schema_version"] != SCHEMA_VERSION:
         _raise_unpublished_scope(fetchall, org_id=org_id, project_ids=(project_id,), rows=rows)
     row = rows[0]
+    if row["payload"] is None and (legacy_view or (not metadata_only and not encoded)):
+        from costflow.services.project_facts import decode_project_facts
+
+        try:
+            row = {**row, "payload": decode_project_facts(gzip.decompress(row["payload_gzip"]),
+                expected_hash=str(row["content_hash"]), expected_org_id=org_id, expected_project_id=project_id)[0]}
+        except (KeyError, TypeError, ValueError, OSError, EOFError, zlib.error) as exc:
+            raise ReadModelUnavailable("project stored facts are malformed") from exc
     if (not isinstance(row["payload"], dict) or len(str(row["content_hash"])) != 64
             or (not legacy_view and (metadata_only or encoded) and not row["payload"].get("projection_revision"))):
         raise ReadModelUnavailable("project desktop manifest is malformed")

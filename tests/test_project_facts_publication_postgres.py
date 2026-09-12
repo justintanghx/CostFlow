@@ -1,5 +1,7 @@
 """A project publishes facts once; every client view uses that same generation."""
 
+import gzip
+import json
 import uuid
 
 from business_api.postgres_repository import PostgresBusinessRepository
@@ -25,13 +27,14 @@ def test_project_publication_stores_one_shared_fact_bundle(postgres_dsn):
                                       "values('local','peer-project','Unrelated project')")
                     await rebuild_project_analysis(cur, {"job_id": uuid.uuid4().hex,
                                                          "project_ids": ["project-1"]})
-                    await cur.execute("select view_key,payload,content_hash from business_project_runtime_snapshots "
+                    await cur.execute("select view_key,payload,payload_gzip,content_hash from business_project_runtime_snapshots "
                                       "where project_id='project-1'")
                     rows = await cur.fetchall()
                     assert len(rows) == 1, "five presentations must not duplicate project facts in storage"
                     row = rows[0]
                     assert row["view_key"] == "project_facts"
-                    facts = row["payload"]
+                    assert row["payload"] is None, "canonical facts must not retain a duplicate JSONB body"
+                    facts = json.loads(gzip.decompress(row["payload_gzip"]))
                     assert facts["schema_version"] == "project_facts.v2"
                     assert row["content_hash"] == project_facts_content_hash(facts)
                     # Two real workflows (one split twice) plus one independent

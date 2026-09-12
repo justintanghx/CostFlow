@@ -1,6 +1,8 @@
 """Cold requests share committed facts; clients alone materialize project views."""
 
 import asyncio
+import gzip
+import json
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
@@ -36,7 +38,7 @@ def test_bootstrap_recheck_accepts_published_facts_and_repairs_missing_bundle(po
                     assert await ensure_required_projection_bootstrap_jobs(cur) == ()
                     for mutation in (
                         "delete from business_project_runtime_snapshots where view_key='project_facts'",
-                        "update business_project_runtime_snapshots set payload_gzip=''::bytea where view_key='project_facts'",
+                        "update business_project_runtime_snapshots set payload='{}'::jsonb,payload_gzip=''::bytea where view_key='project_facts'",
                         "update business_project_runtime_snapshots set content_hash=repeat('0',64) where view_key='project_facts'",
                         "update business_project_runtime_snapshots set contract_version='obsolete' where view_key='project_facts'",
                         "update business_project_runtime_snapshots set manifest=jsonb_set(manifest,'{total_count}','1') where view_key='project_facts'",
@@ -188,8 +190,8 @@ def test_directory_change_reuses_many_project_facts_and_publishes_matching_clien
                     await cur.execute("update business_flow_projection_outputs set detail_rows=82,rollup_rows=82,leaf_rows=83")
                     await _seal_source_inputs(cur)
                     await rebuild_project_analysis(cur, {"job_id": uuid.uuid4().hex, "project_ids": []})
-                    await cur.execute("select project_id,payload from business_project_runtime_snapshots")
-                    before = {row["project_id"]: row["payload"] for row in await cur.fetchall()}
+                    await cur.execute("select project_id,payload_gzip from business_project_runtime_snapshots")
+                    before = {row["project_id"]: json.loads(gzip.decompress(row["payload_gzip"])) for row in await cur.fetchall()}
             monkeypatch.setattr(publication, "encode_project_facts", measured_encode)
             monkeypatch.setattr(publication, "encode_published_payload", measured_directory)
             monkeypatch.setattr(publication, "preencode_project_json", measured_preencode)
@@ -210,8 +212,8 @@ def test_directory_change_reuses_many_project_facts_and_publishes_matching_clien
                     "on snapshot.org_id=head.org_id and snapshot.project_id=head.project_id and snapshot.revision=head.revision")).fetchall()
             assert len(rows) == len(projects)
             for row in rows:
-                payload = row["payload"]
-                assert json.loads(gzip.decompress(row["payload_gzip"])) == payload
+                assert row["payload"] is None
+                payload = json.loads(gzip.decompress(row["payload_gzip"]))
                 assert project_facts_content_hash(payload) == row["content_hash"]
                 if row["project_id"] != "project-1":
                     previous = before[row["project_id"]]
@@ -349,8 +351,8 @@ async def _candidate_failed_cost(dsn, terminal):
         async with conn.cursor() as cur:
             await cur.execute("insert into cloud_project_master(org_id,project_id,project_name) values('local','project-2','Other old')")
             await rebuild_project_analysis(cur, {"job_id": uuid.uuid4().hex, "project_ids": []})
-            await cur.execute("select snapshot.payload->'scope'->'facts' as financial from business_project_analysis_heads head join business_project_runtime_snapshots snapshot on snapshot.org_id=head.org_id and snapshot.project_id=head.project_id and snapshot.revision=head.revision where head.project_id='project-1' and snapshot.view_key='project_facts'")
-            before = (await cur.fetchone())["financial"]
+            await cur.execute("select snapshot.payload_gzip as financial from business_project_analysis_heads head join business_project_runtime_snapshots snapshot on snapshot.org_id=head.org_id and snapshot.project_id=head.project_id and snapshot.revision=head.revision where head.project_id='project-1' and snapshot.view_key='project_facts'")
+            before = json.loads(gzip.decompress((await cur.fetchone())["financial"]))["scope"]["facts"]
     user = UserContext(user_id="editor", role="super_admin")
     command = MutationDryRunRequest(operation="upsert", entity_type="cost_code_override",
         entity_id="project-1:01-00-0000:unincurred", client_mutation_id=uuid.uuid4().hex,
@@ -373,11 +375,11 @@ async def _candidate_failed_cost(dsn, terminal):
     await asyncio.to_thread(_api, dsn, pending=True)
     async with repository._pool.connection() as conn:
         async with conn.cursor() as cur:
-            await cur.execute("select snapshot.payload->'scope'->'facts' as financial from business_project_analysis_heads head join business_project_runtime_snapshots snapshot on snapshot.org_id=head.org_id and snapshot.project_id=head.project_id and snapshot.revision=head.revision where head.project_id='project-1' and snapshot.view_key='project_facts'")
-            assert (await cur.fetchone())["financial"] == before
+            await cur.execute("select snapshot.payload_gzip as financial from business_project_analysis_heads head join business_project_runtime_snapshots snapshot on snapshot.org_id=head.org_id and snapshot.project_id=head.project_id and snapshot.revision=head.revision where head.project_id='project-1' and snapshot.view_key='project_facts'")
+            assert json.loads(gzip.decompress((await cur.fetchone())["financial"]))["scope"]["facts"] == before
             await rebuild_project_analysis(cur, {"job_id": uuid.uuid4().hex, "project_ids": ["project-1"]})
-            await cur.execute("select snapshot.payload->'scope'->'facts' as financial from business_project_analysis_heads head join business_project_runtime_snapshots snapshot on snapshot.org_id=head.org_id and snapshot.project_id=head.project_id and snapshot.revision=head.revision where head.project_id='project-1' and snapshot.view_key='project_facts'")
-            assert (await cur.fetchone())["financial"] != before
+            await cur.execute("select snapshot.payload_gzip as financial from business_project_analysis_heads head join business_project_runtime_snapshots snapshot on snapshot.org_id=head.org_id and snapshot.project_id=head.project_id and snapshot.revision=head.revision where head.project_id='project-1' and snapshot.view_key='project_facts'")
+            assert json.loads(gzip.decompress((await cur.fetchone())["financial"]))["scope"]["facts"] != before
             await cur.execute("select status from business_compute_jobs where job_id=%s", (failed_id,))
             assert (await cur.fetchone())["status"] == terminal
     await asyncio.to_thread(_api, dsn, expected_projects={"Other new", "Published project"})
@@ -399,8 +401,8 @@ async def _candidate_failed_master(dsn, terminal):
         async with conn.cursor() as cur:
             await cur.execute("insert into cloud_project_master(org_id,project_id,project_name) values('local','project-2','Other old')")
             await rebuild_project_analysis(cur, {"job_id": uuid.uuid4().hex, "project_ids": []})
-            await cur.execute("select snapshot.payload->'scope'->'facts' as financial from business_project_analysis_heads head join business_project_runtime_snapshots snapshot on snapshot.org_id=head.org_id and snapshot.project_id=head.project_id and snapshot.revision=head.revision where head.project_id='project-1' and snapshot.view_key='project_facts'")
-            before = (await cur.fetchone())["financial"]
+            await cur.execute("select snapshot.payload_gzip as financial from business_project_analysis_heads head join business_project_runtime_snapshots snapshot on snapshot.org_id=head.org_id and snapshot.project_id=head.project_id and snapshot.revision=head.revision where head.project_id='project-1' and snapshot.view_key='project_facts'")
+            before = json.loads(gzip.decompress((await cur.fetchone())["financial"]))["scope"]["facts"]
     result = await _commit(repository, UserContext(user_id="editor", role="super_admin"), "project_master", "project-2",
                            payload={"field_key": "project_info_project_name", "new_value": "Other new"})
     run = await repository.run_queued_compute_jobs(max_jobs=3)
@@ -413,8 +415,8 @@ async def _candidate_failed_master(dsn, terminal):
     async with repository._pool.connection() as conn:
         async with conn.cursor() as cur:
             await rebuild_project_analysis(cur, {"job_id": uuid.uuid4().hex, "project_ids": ["project-2"]})
-            await cur.execute("select snapshot.payload->'scope'->'facts' as financial from business_project_analysis_heads head join business_project_runtime_snapshots snapshot on snapshot.org_id=head.org_id and snapshot.project_id=head.project_id and snapshot.revision=head.revision where head.project_id='project-1' and snapshot.view_key='project_facts'")
-            assert (await cur.fetchone())["financial"] == before
+            await cur.execute("select snapshot.payload_gzip as financial from business_project_analysis_heads head join business_project_runtime_snapshots snapshot on snapshot.org_id=head.org_id and snapshot.project_id=head.project_id and snapshot.revision=head.revision where head.project_id='project-1' and snapshot.view_key='project_facts'")
+            assert json.loads(gzip.decompress((await cur.fetchone())["financial"]))["scope"]["facts"] == before
             await cur.execute("select status from business_compute_jobs where job_id=%s", (failed_id,))
             assert (await cur.fetchone())["status"] == terminal
     await asyncio.to_thread(_api, dsn, expected_projects={"Other new", "Published project"})
@@ -432,8 +434,8 @@ async def _candidate_change(dsn, monkeypatch, operation):
         async with conn.cursor() as cur:
             await cur.execute("insert into cloud_project_master(org_id,project_id,project_name) values('local','project-2','Other old')")
             await rebuild_project_analysis(cur, {"job_id": uuid.uuid4().hex, "project_ids": []})
-            await cur.execute("select snapshot.payload->'scope'->'facts' as financial from business_project_analysis_heads head join business_project_runtime_snapshots snapshot on snapshot.org_id=head.org_id and snapshot.project_id=head.project_id and snapshot.revision=head.revision where head.project_id='project-1' and snapshot.view_key='project_facts'")
-            before = (await cur.fetchone())["financial"]
+            await cur.execute("select snapshot.payload_gzip as financial from business_project_analysis_heads head join business_project_runtime_snapshots snapshot on snapshot.org_id=head.org_id and snapshot.project_id=head.project_id and snapshot.revision=head.revision where head.project_id='project-1' and snapshot.view_key='project_facts'")
+            before = json.loads(gzip.decompress((await cur.fetchone())["financial"]))["scope"]["facts"]
     await asyncio.to_thread(_api, dsn, expected_projects={"Other old", "Published project"})
     original = analysis_projections._load_cost_scope
 
@@ -459,8 +461,8 @@ async def _candidate_change(dsn, monkeypatch, operation):
     await asyncio.to_thread(_api, dsn, expected_projects=expected)
     async with repository._pool.connection() as conn:
         async with conn.cursor() as cur:
-            await cur.execute("select snapshot.payload->'scope'->'facts' as financial from business_project_analysis_heads head join business_project_runtime_snapshots snapshot on snapshot.org_id=head.org_id and snapshot.project_id=head.project_id and snapshot.revision=head.revision where head.project_id='project-1' and snapshot.view_key='project_facts'")
-            assert (await cur.fetchone())["financial"] == before
+            await cur.execute("select snapshot.payload_gzip as financial from business_project_analysis_heads head join business_project_runtime_snapshots snapshot on snapshot.org_id=head.org_id and snapshot.project_id=head.project_id and snapshot.revision=head.revision where head.project_id='project-1' and snapshot.view_key='project_facts'")
+            assert json.loads(gzip.decompress((await cur.fetchone())["financial"]))["scope"]["facts"] == before
     await repository._pool.close()
 
 

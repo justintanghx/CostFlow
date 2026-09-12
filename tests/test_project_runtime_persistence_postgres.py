@@ -1,8 +1,10 @@
-"""Persist exactly the publication JSON without a second object-tree encoding."""
+"""Persist one canonical body without a second JSONB representation."""
 
 import gzip
 import json
 import uuid
+
+import pytest
 
 from business_api.postgres_repository import PostgresBusinessRepository
 from business_api.project_analysis_outputs import rebuild_project_analysis
@@ -14,7 +16,9 @@ from tests.test_project_analysis_outputs_postgres import _seed
 postgres_dsn = _postgres_dsn
 
 
-def test_persisted_json_and_gzip_share_the_encoded_publication(postgres_dsn, monkeypatch):
+@pytest.mark.parametrize("legacy", [False, True])
+def test_canonical_storage_and_legacy_reader(postgres_dsn, monkeypatch, legacy):
+    from psycopg import AsyncCursor
     from psycopg.types.json import Jsonb, _JsonDumper
 
     original = _JsonDumper.dump
@@ -27,7 +31,7 @@ def test_persisted_json_and_gzip_share_the_encoded_publication(postgres_dsn, mon
             and value.obj.get("schema_version") == "project_facts.v2"
             and "leaves" in value.obj
         ):
-            assert value.dumps is not None, (
+            assert legacy, (
                 "publication traversed its complete facts again for PostgreSQL"
             )
             publications.append(value.obj["project_id"])
@@ -35,14 +39,26 @@ def test_persisted_json_and_gzip_share_the_encoded_publication(postgres_dsn, mon
 
     monkeypatch.setattr(_JsonDumper, "dump", guarded_dump)
 
+    execute = AsyncCursor.execute
+
+    async def legacy_insert(cur, query, params=None, **kwargs):
+        if legacy and str(query).startswith("insert into business_project_runtime_snapshots"):
+            params = list(params)
+            params[4] = Jsonb(json.loads(gzip.decompress(params[8])))
+        return await execute(cur, query, params, **kwargs)
+
+    monkeypatch.setattr(AsyncCursor, "execute", legacy_insert)
+
     async def scenario():
         repository = PostgresBusinessRepository(postgres_dsn)
         try:
             await _seed(repository)
             async with repository._pool.connection() as conn:
                 async with conn.cursor() as cur:
+                    await cur.execute("insert into cloud_project_master(org_id,project_id,project_name) "
+                                      "values('local','peer-project','Peer')")
                     await rebuild_project_analysis(
-                        cur, {"job_id": uuid.uuid4().hex, "project_ids": ["project-1"]}
+                        cur, {"job_id": uuid.uuid4().hex, "project_ids": []}
                     )
                 rows = await (
                     await conn.execute(
@@ -50,10 +66,13 @@ def test_persisted_json_and_gzip_share_the_encoded_publication(postgres_dsn, mon
                         "where project_id='project-1' and view_key='project_facts'"
                     )
                 ).fetchall()
-            assert len(rows) == 1 and publications == ["project-1"]
+            assert len(rows) == 1 and sorted(publications) == (["peer-project", "project-1"] if legacy else [])
             row = rows[0]
-            assert json.loads(gzip.decompress(row["payload_gzip"])) == row["payload"]
-            assert project_facts_content_hash(row["payload"]) == row["content_hash"]
+            facts = json.loads(gzip.decompress(row["payload_gzip"]))
+            assert row["payload"] == (facts if legacy else None)
+            assert project_facts_content_hash(facts) == row["content_hash"]
+            from tests.test_project_facts_publication_postgres import _http_fact_reads
+            await __import__("asyncio").to_thread(_http_fact_reads, postgres_dsn)
         finally:
             await repository._pool.close()
 

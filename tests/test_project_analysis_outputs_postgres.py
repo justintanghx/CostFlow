@@ -1,6 +1,8 @@
 """Shared project publication and bounded readers against real PostgreSQL."""
 
 import asyncio
+import gzip
+import json
 import uuid
 
 import pytest
@@ -52,13 +54,13 @@ def test_bulk_publication_reads_shared_directories_once(postgres_dsn, monkeypatc
                     await cur.execute("select count(*) as count from business_project_analysis_heads "
                                       "where project_id in ('project-1','bulk-empty')")
                     assert (await cur.fetchone())["count"] == 2
-                    await cur.execute("select project_id,revision,payload from business_project_runtime_snapshots")
+                    await cur.execute("select project_id,revision,payload_gzip from business_project_runtime_snapshots")
                     snapshots = await cur.fetchall()
-                    choices = {row["project_id"]: {entry["id"] for entry in row["payload"]["presentation_context"]
+                    choices = {row["project_id"]: {entry["id"] for entry in json.loads(gzip.decompress(row["payload_gzip"]))["presentation_context"]
                                ["candidate_sources"]["contract_ledger"]["entries"]} for row in snapshots}
                     assert choices == {"project-1": {"bulk-a"}, "bulk-empty": {"bulk-b"}}
                     for row in snapshots:
-                        identity = row["payload"]["presentation_context"]["native"]["scope_status_summary"]
+                        identity = json.loads(gzip.decompress(row["payload_gzip"]))["presentation_context"]["native"]["scope_status_summary"]
                         assert identity["flow_count"] == (2 if row["project_id"] == "project-1" else 0)
                         assert identity["flow_projection_revision"] == str(row["revision"])
         finally:
@@ -230,11 +232,13 @@ async def _stored_publication(repository):
     """Inspect persisted data while the public reader correctly reports pending."""
     async with repository._pool.connection() as conn:
         async with conn.cursor() as cur:
-            await cur.execute("select head.revision,head.manifest,snapshot.payload->'scope'->'facts' as facts "
+            await cur.execute("select head.revision,head.manifest,snapshot.payload_gzip as facts "
                               "from business_project_analysis_heads head join business_project_runtime_snapshots snapshot "
                               "using(org_id,project_id,revision) where head.project_id='project-1' "
                               "and snapshot.view_key='project_facts'")
-            return dict(await cur.fetchone())
+            row = dict(await cur.fetchone())
+            row["facts"] = json.loads(gzip.decompress(row["facts"]))["scope"]["facts"]
+            return row
 
 
 def test_project_publishes_subject_supplier_fee_and_payment_once_with_atomic_failure(postgres_dsn):
@@ -519,9 +523,13 @@ async def _publication(dsn):
         await asyncio.to_thread(_read, dsn, view_key="supplier", cursor=first["next_cursor"])
     async with repository._pool.connection() as conn:
         async with conn.cursor() as cur:
-            await cur.execute("update business_project_runtime_snapshots set payload=jsonb_set(payload,'{leaves,0,split_amount}','999'::jsonb) "
-                              "where view_key='project_facts' and revision=(select revision from business_project_analysis_heads "
-                              "where project_id='project-1')")
+            await cur.execute("select payload_gzip from business_project_runtime_snapshots "
+                "where project_id='project-1' and revision=(select revision from business_project_analysis_heads where project_id='project-1')")
+            tampered = json.loads(gzip.decompress((await cur.fetchone())["payload_gzip"]))
+            tampered["leaves"][0]["split_amount"] = 999
+            await cur.execute("update business_project_runtime_snapshots set payload_gzip=%s "
+                "where project_id='project-1' and revision=(select revision from business_project_analysis_heads where project_id='project-1')",
+                (gzip.compress(json.dumps(tampered).encode()),))
     with pytest.raises(ReadModelUnavailable, match="hash.*manifest"):
         await asyncio.to_thread(_read, dsn, view_key="supplier")
     async with repository._pool.connection() as conn:
