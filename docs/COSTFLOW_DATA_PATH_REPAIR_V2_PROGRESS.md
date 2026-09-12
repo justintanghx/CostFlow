@@ -36,6 +36,28 @@ No production changes, final Gate, production migrations or performance claims h
 made. Each status requires evidence; a passing pure helper test does not satisfy
 PostgreSQL, real UI, independent clients or the full-scale timing requirements.
 
+## Dependency membership query checkpoint, 2026-09-13
+
+- `_expand_scope` filters organization/project and exact source-record identities
+  inside four membership branches before their union. The final distinct retains
+  the existing membership semantics; manual ownership, parents/tombstones, sorted
+  locks, candidate closure and post-lock revision checks remain unchanged.
+- Real PostgreSQL regression covers record versus project selection, old/manual
+  ownership, no unintended recursive membership expansion, and empty scope.
+  The dependency module plus full source scale case passed: 22 tests, 109.28s;
+  Ruff and diff whitespace checks passed. An initial new-test expectation wrongly
+  expanded project-only selection to another owner and was corrected to the
+  existing contract; no product behavior was changed to satisfy it.
+- `.codex/scope-pushdown-scale.xml`: 25,208 inputs, 200 changed bodies, all 438
+  cost projects present, exactly 12 financial updates and 426 unchanged peers.
+  Eleven membership queries took 229ms combined (previous sample 487ms).
+  Source commit 1,069ms; financial job 1,964ms; fixture chain 5,187ms;
+  391 observed SQL statements including probes, audit payload 124,080 bytes.
+- This is one local fixture sample, not P95 or desktop/network qualification.
+  The 5s source-to-authoritative-display target remains unpassed. No production
+  change, migration, full Gate or release was performed. P3–P7 and final
+  production-equivalent qualification remain outstanding.
+
 ## Financial reference integrity checkpoint, 2026-09-13
 
 - Migration 070 explicitly distinguishes historical `project_values.v1` roots

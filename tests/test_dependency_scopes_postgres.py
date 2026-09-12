@@ -24,6 +24,46 @@ from tests.test_business_api_postgres_roundtrip import postgres_dsn as _postgres
 postgres_dsn = _postgres_dsn
 
 
+@pytest.mark.parametrize("by_project", [False, True])
+def test_scope_membership_keeps_project_and_record_branches_exact(postgres_dsn, by_project):
+    async def scenario():
+        from business_api.dependency_scopes import _expand_scope
+
+        repository = PostgresBusinessRepository(postgres_dsn)
+        try:
+            async with repository._pool.connection() as conn:
+                async with conn.cursor() as cur:
+                    for index, (record, project) in enumerate((("moved", "A"), ("peer", "B"), ("unrelated", "C"))):
+                        await cur.execute("insert into source_transactions(source_key,record_key,request_no) "
+                                          "values('speed',%s,%s)", (record, record.upper()))
+                        await cur.execute("""insert into business_flow_projection_leaf_rows(
+                            org_id,source_key,record_key,record_id,row_id,level,sort_order,is_leaf,
+                            recognized_project_id,output_revision)
+                            values('local','speed',%s,%s,%s,0,0,true,%s,1)""",
+                            (record, 9800 + index, record, project))
+                    # A pending manual move must retain both ownership fences, even
+                    # for a tombstoned split. B's unrelated record must not recurse to C.
+                    await cur.execute("""insert into split_rows(row_id,record_id,record_key,level,
+                        sort_order,recognized_project_id,is_deleted) values
+                        ('manual-moved',9800,'moved',0,0,'B',1),
+                        ('manual-peer',9801,'peer',0,0,'C',0),
+                        ('manual-only',9802,'unrelated',0,0,'A',0)""")
+                    scope = await _expand_scope(cur, projects=("A",) if by_project else (),
+                        records=() if by_project else (("speed", "moved"),),
+                        expand_project_candidates=True)
+                    # Project selection reads A's memberships; record selection
+                    # reads every old/manual owner of that exact source record.
+                    assert scope.project_ids == (("A",) if by_project else ("A", "B"))
+                    assert scope.flow_numbers == (("MOVED", "UNRELATED") if by_project else ("MOVED",))
+                    assert scope.source_records == (() if by_project else (("speed", "moved"),))
+                    empty = await _expand_scope(cur)
+                    assert not empty.project_ids and not empty.flow_numbers and not empty.global_write
+        finally:
+            await repository._pool.close()
+
+    _run_async(scenario())
+
+
 def test_explicit_write_scope_preserves_read_fences_without_writing_foreign_projects():
     scope = DependencyScope(project_ids=("A", "B", "C"),
         source_records=(("speed", "shared"),), flow_numbers=("FLOW",),

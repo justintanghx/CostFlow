@@ -189,16 +189,30 @@ async def _expand_scope(cur, *, org_id="local", projects=(), records=(), numbers
     record_keys = [item[1] for item in records]
     await cur.execute("""with selected(source_key,record_key) as (
         select * from unnest(%s::text[],%s::text[])), inputs as (
-        select org_id,source_key,record_key,recognized_project_id project_id from business_flow_projection_leaf_rows
-        union select split.org_id,source.source_key,split.record_key,split.recognized_project_id
+        select leaf.org_id,leaf.source_key,leaf.record_key,leaf.recognized_project_id project_id
+          from business_flow_projection_leaf_rows leaf
+          where leaf.org_id=%s and leaf.recognized_project_id=any(%s::text[])
+        union all
+        select leaf.org_id,leaf.source_key,leaf.record_key,leaf.recognized_project_id
+          from selected join business_flow_projection_leaf_rows leaf
+            on leaf.source_key=selected.source_key and leaf.record_key=selected.record_key
+          where leaf.org_id=%s
+        union all
+        select split.org_id,source.source_key,split.record_key,split.recognized_project_id
           from split_rows split join source_transactions source
-            on source.org_id=split.org_id and source.record_key=split.record_key)
+            on source.org_id=split.org_id and source.record_key=split.record_key
+          where split.org_id=%s and split.recognized_project_id=any(%s::text[])
+        union all
+        select split.org_id,source.source_key,split.record_key,split.recognized_project_id
+          from selected join source_transactions source
+            on source.source_key=selected.source_key and source.record_key=selected.record_key
+          join split_rows split on split.org_id=source.org_id and split.record_key=source.record_key
+          where source.org_id=%s)
         select distinct input.source_key,input.record_key,input.project_id,source.request_no
         from inputs input left join source_transactions source on source.org_id=input.org_id
           and source.source_key=input.source_key and source.record_key=input.record_key
-        where input.org_id=%s and (input.project_id=any(%s::text[]) or exists(
-          select 1 from selected where selected.source_key=input.source_key and selected.record_key=input.record_key))""",
-        (source_keys, record_keys, org_id, sorted(projects)))
+        """, (source_keys, record_keys, org_id, sorted(projects), org_id,
+              org_id, sorted(projects), org_id))
     for row in await cur.fetchall():
         if row["project_id"]:
             projects.add(str(row["project_id"]))
