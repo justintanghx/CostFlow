@@ -1121,12 +1121,12 @@ class PostgresReadModelProvider:
             rows = self._fetchall(
                 """
                 with latest as (
-                  select output_revision,row_count,content_hash,created_at
+                  select output_revision,row_count,content_hash,content_hash_schema,created_at
                   from business_project_rollup_outputs
                   order by output_revision desc
                   limit 1
                 )
-                select latest.output_revision,latest.row_count,latest.content_hash,
+                select latest.output_revision,latest.row_count,latest.content_hash,latest.content_hash_schema,
                        latest.created_at as generated_at,
                        snapshot.project_id,
                        snapshot.values - 'financial_by_cost_code' as values
@@ -1141,7 +1141,7 @@ class PostgresReadModelProvider:
         except Exception as exc:
             if _is_projection_schema_unavailable(exc):
                 raise ReadModelUnavailable(
-                    "project rollup snapshot migration 036 is unavailable"
+                    "project financial snapshot schema is unavailable"
                 ) from exc
             raise
         if not rows:
@@ -1171,6 +1171,7 @@ class PostgresReadModelProvider:
             "output_revision": output_revision,
             "generated_at": generated_at,
             "content_hash": expected_hash,
+            "content_hash_schema": manifest.get("content_hash_schema", "project_values.v1"),
             "rows": snapshot_rows,
         }
 

@@ -78,13 +78,15 @@ def test_25208_source_inventory_uploads_only_200_changed_bodies(postgres_dsn, mo
                 base_revision=first.revision, client_import_id=uuid.uuid4().hex, import_mode="snapshot",
                 rows=incoming[:200], inventory=inventory, inventory_hash=checked.inventory_hash)
             assert len(json.dumps(commit.model_dump()).encode()) < len(json.dumps(initial.model_dump()).encode())
-            body_reads, sql_times = [], {}
+            body_reads, sql_times, publisher_body_scopes = [], {}, []
             execute = AsyncCursor.execute
 
             async def observe(cur, sql, params=None, **kwargs):
                 normalized = " ".join(str(sql).lower().split())
                 if normalized.startswith("select") and "raw_json" in normalized and "from source_transactions" in normalized:
                     body_reads.append(params)
+                if "version.values as base_values" in normalized:
+                    publisher_body_scopes.append(set(params[2]))
                 query_started = perf_counter()
                 result = await execute(cur, sql, params, **kwargs)
                 stats = sql_times.setdefault(normalized, [0, 0.0])
@@ -126,6 +128,8 @@ def test_25208_source_inventory_uploads_only_200_changed_bodies(postgres_dsn, mo
                 {"statement": statement[:1000], "calls": stats[0], "elapsed_ms": round(stats[1], 3)}
                 for statement, stats in sorted(sql_times.items(), key=lambda pair: pair[1][1], reverse=True)[:15]]))
             expected = {f"scale-{index:03d}" for index in range(12)}
+            assert publisher_body_scopes == [expected]
+            record_property("delta_publisher_body_project_count", len(expected))
             async with repository._pool.connection() as conn:
                 timings = await (await conn.execute("select job_type,extract(epoch from finished_at-started_at)*1000 as elapsed_ms "
                     "from business_compute_jobs where operation_id=%s order by started_at", (commit.client_import_id,))).fetchall()

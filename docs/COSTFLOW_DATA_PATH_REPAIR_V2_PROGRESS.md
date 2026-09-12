@@ -36,6 +36,29 @@ No production changes, final Gate, production migrations or performance claims h
 made. Each status requires evidence; a passing pure helper test does not satisfy
 PostgreSQL, real UI, independent clients or the full-scale timing requirements.
 
+## Financial reference integrity checkpoint, 2026-09-13
+
+- Migration 070 explicitly distinguishes historical `project_values.v1` roots
+  from new `project_refs.v1` roots. The new root binds each sorted project ID,
+  independent financial revision, immutable financial body hash and historical
+  presentation hash. Old roots retain their original bytes and verification.
+- Publication reads the small complete reference map, verifies its count/root,
+  and loads financial/presentation bodies only for computed projects. Loaded
+  bodies are independently hashed before use. Unchanged projects retain their
+  version and presentation references without decoding or re-encoding bodies.
+- Nine publisher/legacy conversion variants passed; 17 focused publisher/API
+  checks passed, including 438-project batching and old-root transition. Two
+  additional real-SQL read-corruption cases rejected financial/presentation
+  body mismatches without writing a new financial output. Migration discovery
+  tests (50) and Ruff passed.
+- The full source scale test verified exactly 12 publisher body projects and
+  unchanged peer heads/proofs. Local fixture chain: 5,800 ms; financial job:
+  2,230 ms (previously about 2,654 ms). It still does not meet the 5-second end
+  state and does not measure UI, network or P95. The 100-note edit test and
+  all three note API/undo paths also passed with the new reference roots.
+- No production migration, cleanup, deployment or final Gate has run. P3-P7
+  implementation and remaining full-scale/user-entry qualification remain open.
+
 ## Lease polling write reduction checkpoint, 2026-09-13
 
 - Cancellation still reads fresh status and ownership on every existing 50 ms

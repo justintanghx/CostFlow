@@ -154,8 +154,12 @@ def test_many_project_seal_reuses_validated_inputs_and_batches_atomic_writes(pos
             old_bytes = shared[0]["bytes"] * len(rows)
             new_bytes = shared[0]["bytes"] + sum(len(json.dumps(row["input_proof"]["publication"]["terminal_coverage_hash"])) for row in rows)
             assert new_bytes <= old_bytes * 0.05
-            assert canonical_content_hash([{"project_id": row["project_id"], "values": row["values"]}
-                                           for row in rows]) == output["content_hash"]
+            refs = await _rows(repository, "select publication.project_id,publication.financial_revision,"
+                "version.content_hash as financial_hash,publication.presentation_hash "
+                "from business_project_financial_publications publication join business_project_financial_versions version "
+                "using(org_id,project_id,financial_revision) where output_revision=%s order by publication.project_id",
+                (output["output_revision"],))
+            assert canonical_content_hash({"schema": "project_refs.v1", "projects": refs}) == output["content_hash"]
             assert all(canonical_content_hash(row["input_proof"]) == row["input_hash"] for row in rows)
             assert await _rows(repository, "select project_id from business_project_analysis_heads") == []
             assert len(scope_reads) == 2, "reuse RR project closures after the required final scope recheck"
@@ -1230,6 +1234,72 @@ def test_legacy_financial_conversion_validates_original_history(postgres_dsn, ve
     _run_async(scenario())
 
 
+@pytest.mark.parametrize("old_root", [False, True])
+def test_financial_reference_root_rejects_corruption_and_reads_old_root(postgres_dsn, monkeypatch, old_root):
+    from business_api.change_events import canonical_content_hash
+
+    monkeypatch.setenv("BUSINESS_PROJECT_PUBLICATION_MODE", DEFERRED_PUBLICATION_MODE)
+    async def scenario():
+        repository = PostgresBusinessRepository(postgres_dsn)
+        try:
+            await _initial_financial(repository)
+            historical = await _rows(repository, "select project_id,values from business_project_financial_snapshot_read "
+                                     "where output_revision=1 order by project_id")
+            versions = await _rows(repository, "select * from business_project_financial_versions order by project_id")
+            async with repository._pool.connection() as conn:
+                await conn.execute("update business_project_rollup_outputs set content_hash_schema=%s,content_hash=%s "
+                    "where output_revision=1", ("project_values.v1" if old_root else "project_refs.v1",
+                    canonical_content_hash(historical) if old_root else "0" * 64))
+                await _queue_job(conn, "root-transition", [], request_scope={"publication_mode": DEFERRED_PUBLICATION_MODE})
+            result = await repository.run_queued_compute_jobs(max_jobs=1)
+            assert result.completed == int(old_root) and result.failed == int(not old_root), result.model_dump()
+            assert await _rows(repository, "select * from business_project_financial_versions order by project_id") == versions
+            assert await _rows(repository, "select project_id,values from business_project_financial_snapshot_read "
+                "where output_revision=1 order by project_id") == historical
+            if old_root:
+                assert (await _rows(repository, "select content_hash_schema from business_project_rollup_outputs "
+                                               "where output_revision=2")) == [{"content_hash_schema": "project_refs.v1"}]
+            else:
+                assert await _rows(repository, "select output_revision from business_project_rollup_outputs") == [{"output_revision": 1}]
+        finally:
+            await repository._pool.close()
+    _run_async(scenario())
+
+
+@pytest.mark.parametrize("component", ["financial", "presentation"])
+def test_financial_reference_reader_verifies_selected_bodies(postgres_dsn, monkeypatch, component):
+    from psycopg import AsyncCursor
+
+    monkeypatch.setenv("BUSINESS_PROJECT_PUBLICATION_MODE", DEFERRED_PUBLICATION_MODE)
+    async def scenario():
+        repository = PostgresBusinessRepository(postgres_dsn)
+        try:
+            await _initial_financial(repository)
+            before = await _rows(repository, "select * from business_project_financial_versions order by project_id")
+            async with repository._pool.connection() as conn:
+                await _queue_job(conn, "body-integrity", ["project-1"], request_scope={"publication_mode": DEFERRED_PUBLICATION_MODE})
+            execute = AsyncCursor.execute
+            injected = []
+            async def corrupt_read(cur, query, *args, **kwargs):
+                if "version.values as base_values" in str(query):
+                    # Simulate corrupted read bytes using real SQL, without
+                    # granting UPDATE on immutable financial/presentation rows.
+                    original = "version.values as base_values" if component == "financial" else "presentation.values as presentation_values"
+                    expression, alias = original.split(" as ")
+                    query = str(query).replace(original, expression + " || '{\"unverified\":true}'::jsonb as " + alias)
+                    injected.append(True)
+                return await execute(cur, query, *args, **kwargs)
+            monkeypatch.setattr(AsyncCursor, "execute", corrupt_read)
+            result = await repository.run_queued_compute_jobs(max_jobs=1)
+            assert injected and result.failed == 1 and result.completed == 0, result.model_dump()
+            assert "body hash mismatch" in result.items[0].detail
+            assert await _rows(repository, "select * from business_project_financial_versions order by project_id") == before
+            assert await _rows(repository, "select output_revision from business_project_rollup_outputs") == [{"output_revision": 1}]
+        finally:
+            await repository._pool.close()
+    _run_async(scenario())
+
+
 @pytest.mark.parametrize("fault", [None, "versions", "presentations", "publications", "outputs"])
 def test_real_publisher_reuses_peer_versions_and_keeps_history(postgres_dsn, monkeypatch, fault):
     monkeypatch.setenv("BUSINESS_PROJECT_PUBLICATION_MODE", DEFERRED_PUBLICATION_MODE)
@@ -1253,16 +1323,17 @@ def test_real_publisher_reuses_peer_versions_and_keeps_history(postgres_dsn, mon
             assert changed.queued_jobs
             before_maps = await _rows(repository, "select * from business_project_financial_publications order by output_revision,project_id")
             before_outputs = await _rows(repository, "select * from business_project_rollup_outputs order by output_revision")
-            if fault:
-                from psycopg import AsyncCursor
+            from psycopg import AsyncCursor
 
-                execute = AsyncCursor.execute
-                table = "business_project_rollup_outputs" if fault == "outputs" else "business_project_financial_" + fault
-                async def fail_write(cur, query, *args, **kwargs):
-                    if str(query).startswith("insert into " + table):
-                        raise RuntimeError("injected financial storage failure")
-                    return await execute(cur, query, *args, **kwargs)
-                monkeypatch.setattr(AsyncCursor, "execute", fail_write)
+            execute, body_scopes = AsyncCursor.execute, []
+            table = "business_project_rollup_outputs" if fault == "outputs" else "business_project_financial_" + (fault or "")
+            async def fail_write(cur, query, *args, **kwargs):
+                if "version.values as base_values" in str(query):
+                    body_scopes.append(args[0][2])
+                if fault and str(query).startswith("insert into " + table):
+                    raise RuntimeError("injected financial storage failure")
+                return await execute(cur, query, *args, **kwargs)
+            monkeypatch.setattr(AsyncCursor, "execute", fail_write)
             result = await repository.run_queued_compute_jobs(max_jobs=10)
             if fault:
                 assert result.failed > 0, result.model_dump()
@@ -1271,6 +1342,7 @@ def test_real_publisher_reuses_peer_versions_and_keeps_history(postgres_dsn, mon
                 assert await _rows(repository, "select * from business_project_rollup_outputs order by output_revision") == before_outputs
                 return
             assert result.failed == 0 and result.completed > 0, result.model_dump()
+            assert body_scopes == [["project-1"]], "peer bodies must not be decoded for a scoped publication"
             versions = await _rows(repository, "select * from business_project_financial_versions order by project_id,financial_revision")
             assert len(versions) == 3
             assert await _rows(repository, "select *,xmin::text as physical_revision from business_project_financial_heads "
