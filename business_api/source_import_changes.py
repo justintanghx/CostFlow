@@ -28,22 +28,20 @@ async def compare_source_inventory(cur, body, *, org_id):
     if revision != body.base_revision:
         raise RevisionConflict(revision, entity_key=entity_key, expected_revision=body.base_revision)
     incoming = {item.record_key: item.content_hash for item in body.items}
-    keys, matched = sorted(incoming), set()
-    for offset in range(0, len(keys), 512):
-        await cur.execute("""select source.record_key,hash.content_hash
-            from source_transactions source join business_source_content_fingerprints hash
-              on hash.org_id=source.org_id and hash.source_key=source.source_key
-              and hash.record_key=source.record_key and hash.source_xmin=source.xmin::text
-            where source.org_id=%s and source.source_key=%s and source.record_key=any(%s::text[])
-              and coalesce(source.is_deleted,0)=0 and hash.schema_version='source.content.v1'""",
-            (org_id, body.source_key, keys[offset:offset + 512]))
-        matched.update(row["record_key"] for row in await cur.fetchall()
-                       if row["content_hash"] == incoming[row["record_key"]])
-    removed = []
-    if body.import_mode == "snapshot":
-        await cur.execute("select record_key from source_transactions where org_id=%s and source_key=%s "
-                          "and coalesce(is_deleted,0)=0 order by record_key", (org_id, body.source_key))
-        removed = [row["record_key"] for row in await cur.fetchall() if row["record_key"] not in incoming]
+    keys = sorted(incoming)
+    # Inventory already covers the source identity set. Two narrow reads avoid
+    # repeating the source/fingerprint join for every 512 manifest entries.
+    await cur.execute("""select record_key,xmin::text as source_xmin from source_transactions
+        where org_id=%s and source_key=%s and coalesce(is_deleted,0)=0""", (org_id, body.source_key))
+    current_rows = {row["record_key"]: row["source_xmin"] for row in await cur.fetchall()}
+    await cur.execute("""select record_key,content_hash,source_xmin from business_source_content_fingerprints
+        where org_id=%s and source_key=%s and schema_version='source.content.v1'""", (org_id, body.source_key))
+    matched = {row["record_key"] for row in await cur.fetchall()
+               if row["record_key"] in incoming
+               and row["record_key"] in current_rows
+               and row["source_xmin"] == current_rows[row["record_key"]]
+               and row["content_hash"] == incoming[row["record_key"]]}
+    removed = sorted(set(current_rows) - incoming.keys()) if body.import_mode == "snapshot" else []
     identity = {"protocol": body.protocol, "org_id": org_id, "source_key": body.source_key,
                 "base_revision": revision, "import_mode": body.import_mode,
                 "items": [[key, incoming[key]] for key in keys]}
@@ -73,30 +71,35 @@ async def persist_source_content_fingerprints(cur, *, source_key, record_keys):
 
 async def source_content_root(cur, *, org_id, source_key):
     """Hash compact identities; only legacy/stale fingerprints need source bodies."""
-    await cur.execute("""select source.record_key from source_transactions source
-        left join business_source_content_fingerprints hash on hash.org_id=source.org_id
-          and hash.source_key=source.source_key and hash.record_key=source.record_key
-        where source.org_id=%s and source.source_key=%s and coalesce(source.is_deleted,0)=0
-          and (hash.source_xmin is distinct from source.xmin::text
-            or hash.schema_version is distinct from 'source.content.v1') order by source.record_key""",
+    # Read compact inventories independently. A source/fingerprint join can
+    # choose a repeated full scan after a large import with stale statistics.
+    # The enclosing source transaction owns the source write fence/snapshot.
+    await cur.execute("""select record_key,xmin::text as source_xmin from source_transactions
+        where org_id=%s and source_key=%s and coalesce(is_deleted,0)=0 order by record_key""",
         (org_id, source_key))
-    missing = [row["record_key"] for row in await cur.fetchall()]
+    sources = await cur.fetchall()
+    await cur.execute("""select record_key,content_hash,source_xmin from business_source_content_fingerprints
+        where org_id=%s and source_key=%s and schema_version='source.content.v1'""", (org_id, source_key))
+    hashes = {row["record_key"]: row for row in await cur.fetchall()}
+    missing = [row["record_key"] for row in sources
+               if row["record_key"] not in hashes
+               or hashes[row["record_key"]]["source_xmin"] != row["source_xmin"]]
     await persist_source_content_fingerprints(cur, source_key=source_key, record_keys=missing)
-    await cur.execute("""select source.record_key,hash.content_hash from source_transactions source
-        left join business_source_content_fingerprints hash on hash.org_id=source.org_id
-          and hash.source_key=source.source_key and hash.record_key=source.record_key
-          and hash.source_xmin=source.xmin::text and hash.schema_version='source.content.v1'
-        where source.org_id=%s and source.source_key=%s and coalesce(source.is_deleted,0)=0
-        order by source.record_key""", (org_id, source_key))
+    for offset in range(0, len(missing), 512):
+        await cur.execute("""select record_key,content_hash,source_xmin from business_source_content_fingerprints
+            where org_id=%s and source_key=%s and schema_version='source.content.v1'
+              and record_key=any(%s::text[])""", (org_id, source_key, missing[offset:offset + 512]))
+        hashes.update((row["record_key"], row) for row in await cur.fetchall())
     digest = hashlib.sha256()
     def frame(value):
         digest.update(json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode("utf-8") + b"\n")
     frame(["source.content.root.v1", org_id, source_key])
     count = 0
-    for row in await cur.fetchall():
-        if row["content_hash"] is None:
+    for row in sources:
+        fingerprint = hashes.get(row["record_key"])
+        if fingerprint is None or fingerprint["source_xmin"] != row["source_xmin"]:
             raise ValueError("source content root lacks a current record fingerprint")
-        frame([row["record_key"], row["content_hash"]])
+        frame([row["record_key"], fingerprint["content_hash"]])
         count += 1
     frame(["end", count])
     return digest.hexdigest(), count

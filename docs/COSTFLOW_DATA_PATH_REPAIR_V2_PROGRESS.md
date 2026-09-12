@@ -36,6 +36,33 @@ No production changes, final Gate, migrations or performance claims have been
 made. Each status requires evidence; a passing pure helper test does not satisfy
 PostgreSQL, real UI, independent clients or the full-scale timing requirements.
 
+## Full source inventory checkpoint, 2026-09-13
+
+- Added real PostgreSQL coverage with 25,208 source records and 200 changed
+  bodies. All 25,008 unchanged source rows retain their physical xmin; the
+  persisted audit carries only 200 bodies. Delta processing reads bodies only
+  for the 200 changed identities (before comparison and persisted fingerprints).
+- The first run passed in 432.08 seconds but exposed long-running source/root
+  joins. Replacing root joins with independent compact identity/fingerprint
+  reads reduced the same fixture to 50.18 seconds. Root framing and digest
+  semantics remain unchanged, and stale fingerprints still require body repair.
+- A separate timed run (59.73 seconds including fixture setup/teardown) measured
+  initial import 28,120 ms, inventory check 22,282 ms and delta commit 1,649 ms.
+  This isolated another bottleneck: inventory checks repeated a join for every
+  512 identities. Inventory now reads the two compact source inventories once,
+  preserving source xmin, content hash and full/partial deletion validation.
+- After both changes, five focused PostgreSQL paths passed in 58.68 seconds.
+  The scale case measured initial import 26,677 ms, inventory 316 ms, and
+  delta commit 2,318 ms. Timings are emitted through existing pytest JUnit
+  properties; no parallel benchmark framework was introduced.
+- These are local diagnostic measurements, not P9 qualification. The fixture
+  has no financial baseline or drained compute jobs and does not prove twelve
+  financial write projects, 438 enabled projects, or authoritative UI completion.
+  Low machine free memory also prevents treating it as a performance baseline.
+- Four Speed/Payment full/delta paths passed with root equality, no unchanged
+  body reads, stale fingerprint repair and rollback. Final full Gate, generated
+  documentation, production migration and release remain pending.
+
 ## Implementation checkpoint, 2026-09-13
 
 - Added opt-in v2 write scopes, preserving read fences and all v1 in-flight

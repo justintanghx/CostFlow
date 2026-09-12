@@ -776,9 +776,10 @@ async def _refresh(dsn, source_key, *, delta=False):
 
         class ContentReadCursor:
             def __init__(self, cursor):
-                self.cursor, self.body_queries = cursor, []
+                self.cursor, self.body_queries, self.queries = cursor, [], []
 
             async def execute(self, sql, params=()):
+                self.queries.append(sql)
                 if "raw_json" in sql and "from source_transactions" in sql:
                     self.body_queries.append(params)
                 return await self.cursor.execute(sql, params)
@@ -793,7 +794,10 @@ async def _refresh(dsn, source_key, *, delta=False):
                 observed = ContentReadCursor(cur)
                 assert not (await plan_source_import_changes(observed, check_body)).business_changed
                 assert observed.body_queries == [], "Trusted unchanged hashes must avoid reading source bodies"
+                observed.queries.clear()
                 root, root_count = await source_content_root(observed, org_id="local", source_key=source_key)
+                assert len(observed.queries) == 2
+                assert all("join" not in sql.lower() for sql in observed.queries)
                 assert root_count == 3 and observed.body_queries == []
                 await cur.execute("select content_hash,hash_schema from business_source_snapshot_manifests where source_key=%s",
                                   (source_key,))
