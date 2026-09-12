@@ -3153,3 +3153,10 @@ encoding, single-store desktop integration and full-size qualification remain pe
 FLOW contract attribution uses the existing `(org_id, row_id)` primary key join;
 readers no longer aggregate the entire organization's attribution rows into JSON.
 Manual assignment precedence and absent-assignment revision zero are preserved.
+
+Complete FLOW history logs use materialized history keys and authorized leaf keys
+before joining and aggregating. Match deduplication uses the history primary key
+per leaf, so multiple matching identities do not duplicate an entry and equal-text
+independent history records remain visible. Bounded/exact compatibility reads retain
+their existing history lookup. PostgreSQL execution-plan tests guard against repeated
+scans of the expanded history set.

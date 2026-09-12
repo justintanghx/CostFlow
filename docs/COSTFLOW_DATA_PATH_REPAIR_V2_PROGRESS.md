@@ -36,6 +36,31 @@ No production changes, final Gate, production migrations or performance claims h
 made. Each status requires evidence; a passing pure helper test does not satisfy
 PostgreSQL, real UI, independent clients or the full-scale timing requirements.
 
+## Complete FLOW history batch checkpoint, 2026-09-13
+
+- Complete scans expand history identities and authorized leaf identities once in
+  materialized CTEs, join them by typed identity, deduplicate by history primary
+  key per leaf and aggregate in the existing timestamp/source-key order. The full
+  detail query joins the resulting logs. Legacy bounded/exact reads retain their
+  existing history semantics.
+- Real PostgreSQL fixture: 1,013 leaves, 10,004 history records; overlap between
+  reference/row/record matches does not duplicate an entry, separate histories with
+  equal text remain separate, shared-record history reaches both leaves, and
+  unrelated history does not leak into rows. Organization/project/empty scopes
+  match legacy rows, hashes, footer and rollups on the same complete fixture.
+- EXPLAIN ANALYZE asserts both the base history relation and expanded history CTE
+  are scanned at most once. Initial SQL still rescanned the CTE 1,013 times;
+  materializing the leaf keys before joining fixed that measured defect. One slow
+  isolated fixture query was cancelled after verifying its task schema/connection;
+  no production query was touched. An attempted fixture-only deletion of unrelated
+  history was denied by existing permissions and removed; final tests retain all
+  10,004 history records and do not weaken immutable-history permissions.
+- Final PostgreSQL checks: 3 passed in 28.36 s,
+  `.codex/flow-history-batch-final2.xml`. Read-model regression: 12 passed in 5.65 s,
+  `.codex/flow-history-read-regression.xml`. Ruff/whitespace passed.
+- No full-scale P4 qualification, final Gate, migration or deployment. Streaming
+  encoding, source-token batching and all outstanding plan packages remain active.
+
 ## FLOW contract attribution join checkpoint, 2026-09-13
 
 - Removed the organization-wide `jsonb_object_agg` attribution CTE from both

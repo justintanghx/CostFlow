@@ -116,6 +116,9 @@ def test_complete_flow_one_detail_query_matches_legacy_pages(postgres_dsn, proje
     class CountedProvider(PostgresReadModelProvider):
         def _fetchall(self, sql, params):
             self.queries.append(sql)
+            if "flow_history_keys as materialized" in sql:
+                self.complete_query = (sql, params)
+                self._read_context.connection.execute("set local statement_timeout='15s'")
             return super()._fetchall(sql, params)
 
     async def scenario():
@@ -137,6 +140,17 @@ def test_complete_flow_one_detail_query_matches_legacy_pages(postgres_dsn, proje
                     "('foreign','published-2-0','[\"private-contract\"]',99)")
                 await conn.execute("insert into cloud_contract_row_overrides(org_id,row_id,contract_ids_json,revision) "
                     "values('local','published-1-1','[\"manual\"]',12)")
+                for key, reference, payload in (
+                    ("h1", "published-1-0", {"row_id": "published-1-0", "record_id": "901", "old_value": "a", "new_value": "b"}),
+                    ("h2", "published-1", {"old_value": "a", "new_value": "b"}),
+                    ("h3", "902", {"old_value": "x", "new_value": "y"}),
+                    ("h4", "unrelated", {"row_id": "published-1-1", "old_value": "c", "new_value": "d"}),
+                ):
+                    import json
+                    await conn.execute("insert into business_adjustment_history(source_key,source_name,reference_key,payload,migrated_at) "
+                        "values(%s,'fixture',%s,%s::jsonb,'2026-09-13T00:00:00Z')", (key, reference, json.dumps(payload)))
+                await conn.execute("insert into business_adjustment_history(source_key,source_name,reference_key,payload) "
+                    "select 'unrelated-'||n,'fixture','unrelated-'||n,'{}'::jsonb from generate_series(1,10000) n")
             complete = await asyncio.to_thread(provider.read_complete_flow_projection_at_event,
                 project_ids=projects, event_sequence=7)
             assert not complete["has_more"] and not complete["next_cursor"]
@@ -151,6 +165,20 @@ def test_complete_flow_one_detail_query_matches_legacy_pages(postgres_dsn, proje
                     assert rows[row_id]["contract_ids"] == contracts
                     assert rows[row_id]["contract_override_revision"] == revision
                 assert "private-contract" not in str(complete)
+                assert rows["published-1-0"]["adjustment_log"] == "a → b\na → b"
+                assert rows["published-1-1"]["adjustment_log"] == "a → b\na → b\nc → d"
+                assert rows["published-2-0"]["adjustment_log"] == "x → y"
+                async with repository._pool.connection() as conn:
+                    query, params = provider.complete_query
+                    plan_row = await (await conn.execute("explain (analyze, format json) " + query, params)).fetchone()
+                plan = next(iter(plan_row.values()))[0]["Plan"]
+                nodes = [plan]
+                scans = []
+                for node in nodes:
+                    nodes.extend(node.get("Plans", []))
+                    if node.get("Relation Name") == "business_adjustment_history" or node.get("CTE Name") == "flow_history_keys":
+                        scans.append(node)
+                assert scans and all(node["Actual Loops"] <= 1 for node in scans), scans
             assert not any("attribution_lookup" in sql or "attribution_map" in sql for sql in provider.queries)
             assert sum("as canonical_content_row" in sql for sql in provider.queries) == 1
             assert not any(") canonical_rows order by" in sql for sql in provider.queries)

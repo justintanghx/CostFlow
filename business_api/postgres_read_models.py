@@ -2089,10 +2089,67 @@ class PostgresReadModelProvider:
                 from business_flow_projection_leaf_rows leaf
                 """
                 detail_params = (self._org_id,)
+            if complete_scan:
+                # Expand each history once, then hash-join its typed identities to
+                # the authorized leaves. DISTINCT is by history identity, not log
+                # text: one history may match several keys on the same leaf.
+                history_ctes = f"""
+                flow_history_keys as materialized (
+                  select history.source_key, history.migrated_at,
+                         concat_ws(' → ', history.payload->>'old_value',
+                                   history.payload->>'new_value') as entry,
+                         history_key.kind, history_key.identity
+                  from business_adjustment_history history
+                  cross join lateral (values
+                    ('reference', history.reference_key),
+                    ('row', history.payload->>'row_id'),
+                    ('record', history.payload->>'record_id')
+                  ) history_key(kind, identity)
+                ), flow_history_targets as materialized (
+                  select leaf.org_id,leaf.row_id,leaf_key.kind,leaf_key.identity
+                  {detail_from_sql}
+                  cross join lateral (values
+                    ('reference', leaf.row_id), ('reference', leaf.record_key),
+                    ('reference', leaf.record_id::text), ('row', leaf.row_id),
+                    ('record', leaf.record_id::text)
+                  ) leaf_key(kind, identity)
+                  where leaf.org_id=%s and leaf.is_leaf=true
+                ), flow_history_matches as (
+                  select distinct target.org_id, target.row_id, history.source_key,
+                         history.migrated_at, history.entry
+                  from flow_history_targets target
+                  join flow_history_keys history
+                    on history.kind=target.kind and history.identity=target.identity
+                ), flow_history_logs as materialized (
+                  select org_id,row_id,
+                         string_agg(entry, E'\\n' order by migrated_at,source_key) as adjustment_log
+                  from flow_history_matches group by org_id,row_id
+                )
+                """
+                scope_cte_sql = (scope_cte_sql.rstrip() + "," if scope_cte_sql else "with ") + history_ctes
+                detail_params = (*detail_params[:-1], self._org_id, detail_params[-1])
             canonical_content_row_sql = _flow_canonical_row_sql(
                 recognized_project_sql,
                 split_amount_sql=split_amount_sql,
                 recognized_project_name_sql=recognized_project_name_sql,
+            )
+            adjustment_join_sql = (
+                "left join flow_history_logs adjustment "
+                "on adjustment.org_id=leaf.org_id and adjustment.row_id=leaf.row_id"
+                if complete_scan else """
+                left join lateral (
+                  select string_agg(
+                    concat_ws(' → ', history.payload->>'old_value', history.payload->>'new_value'),
+                    E'\n' order by history.migrated_at, history.source_key
+                  ) as adjustment_log
+                  from business_adjustment_history history
+                  where history.reference_key in (
+                    leaf.row_id, leaf.record_key, leaf.record_id::text
+                  )
+                     or history.payload->>'row_id'=leaf.row_id
+                     or history.payload->>'record_id'=leaf.record_id::text
+                ) adjustment on true
+                """
             )
             detail_query = f"""
                 {scope_cte_sql}
@@ -2357,18 +2414,7 @@ class PostgresReadModelProvider:
                      'flow_amount_override:' || leaf.record_id::text
                 left join business_contract_attribution_rows attribution
                   on attribution.org_id=leaf.org_id and attribution.row_id=leaf.row_id
-                left join lateral (
-                  select string_agg(
-                    concat_ws(' → ', history.payload->>'old_value', history.payload->>'new_value'),
-                    E'\n' order by history.migrated_at, history.source_key
-                  ) as adjustment_log
-                  from business_adjustment_history history
-                  where history.reference_key in (
-                    leaf.row_id, leaf.record_key, leaf.record_id::text
-                  )
-                     or history.payload->>'row_id'=leaf.row_id
-                     or history.payload->>'record_id'=leaf.record_id::text
-                ) adjustment on true
+                {adjustment_join_sql}
                 where leaf.org_id=%s and leaf.is_leaf=true
             """
             if exact_record is not None:
