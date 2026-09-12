@@ -57,7 +57,6 @@ def test_global_flow_copy_revision_is_atomic_without_rewriting_the_leaf_set(post
     from psycopg import AsyncCursor
     from psycopg.errors import LockNotAvailable
 
-    from business_api.job_control import ComputeJobCancelled
     from business_api.postgres_repository import PostgresBusinessRepository
 
     async def scenario():
@@ -110,7 +109,10 @@ def test_global_flow_copy_revision_is_atomic_without_rewriting_the_leaf_set(post
                 async with await AsyncConnection.connect(postgres_dsn) as observer:
                     await observer.execute("update business_compute_jobs set cancel_requested_at=clock_timestamp() "
                                            "where job_id=%s", (job_id,))
-                raise ComputeJobCancelled("cancel after real global COPY")
+                # Let the real monitor observe the committed cancellation and
+                # interrupt this still-open output transaction.
+                await asyncio.sleep(2)
+                pytest.fail("durable cancellation did not interrupt global COPY publication")
             if outcome == "error":
                 raise RuntimeError("failure after real global COPY")
             return count
@@ -228,6 +230,58 @@ async def _queue_job(connection, job_id, projects, *, status="queued", age=0,
         "now()-(%s*interval '1 second'),now()-interval '1 minute',now()+interval '1 minute',%s)",
         (job_id, job_id, job_id, job_id, job_type, Jsonb(projects), status, age, Jsonb(request_scope or {})),
     )
+
+
+@pytest.mark.parametrize("change", ["cancel", "reclaim", "renew"])
+def test_cancellation_poll_reads_fresh_state_without_rewriting_lease(postgres_dsn, monkeypatch, change):  # noqa: F811
+    import business_api.job_control as control_module
+    from business_api.models import UserContext
+    from business_api.postgres_repository import PostgresBusinessRepository
+
+    clock = [1000.0]
+    monkeypatch.setattr(control_module, "monotonic", lambda: clock[0])
+
+    async def scenario():
+        repository = PostgresBusinessRepository(postgres_dsn)
+        control = control_module.PostgresJobRuntimeControl(repository._pool, lease_seconds=60)
+        job = {"job_id": "poll-lease", "lease_token": "first-lease"}
+        async def state():
+            async with repository._pool.connection() as conn:
+                return await (await conn.execute("select xmin::text as physical_version,status,heartbeat_at,"
+                    "lease_expires_at,lease_token from business_compute_jobs where job_id='poll-lease'")).fetchone()
+        try:
+            async with repository._pool.connection() as conn:
+                await _queue_job(conn, job["job_id"], ["project-1"], status="running")
+                await conn.execute("update business_compute_jobs set lease_token=%s where job_id=%s",
+                                   (job["lease_token"], job["job_id"]))
+            assert await control.checkpoint(job, stage="working", current=0, total=100) is False
+            before = await state()
+            for _ in range(100):
+                clock[0] += 0.05
+                assert await control.observe_cancellation(job) is False
+            assert await state() == before
+            if change == "cancel":
+                await repository.cancel_compute_job(job["job_id"], user=UserContext(user_id="test-user", role="super_admin"))
+                assert await control.observe_cancellation(job) is True
+                assert (await state())["status"] == "running", "terminal cancellation follows domain rollback"
+                await control.finalize_cancelled(job)
+                assert (await state())["status"] == "cancelled"
+            elif change == "reclaim":
+                async with repository._pool.connection() as conn:
+                    await conn.execute("update business_compute_jobs set lease_token='replacement' where job_id='poll-lease'")
+                with pytest.raises(RuntimeError, match="lease was lost"):
+                    await control.observe_cancellation(job)
+                assert await control.observe_cancellation({**job, "lease_token": "replacement"}) is False
+            else:
+                clock[0] = 1021.0
+                assert await control.observe_cancellation(job) is False
+                after = await state()
+                assert after["physical_version"] != before["physical_version"]
+                assert after["lease_expires_at"] > before["lease_expires_at"]
+        finally:
+            await repository._pool.close()
+
+    _run_async(scenario())
 
 
 @pytest.mark.parametrize("projects", [["project-1"], []], ids=["scoped", "older-global"])

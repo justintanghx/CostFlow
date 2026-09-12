@@ -120,6 +120,8 @@ def test_25208_source_inventory_uploads_only_200_changed_bodies(postgres_dsn, mo
             record_property("delta_through_financial_publication_ms", (perf_counter() - started) * 1000)
             assert result.completed == 5 and result.failed == 0, result.model_dump()
             record_property("delta_sql_statement_count", sum(stats[0] for stats in sql_times.values()))
+            record_property("delta_lease_renew_statements", sum(stats[0] for statement, stats in sql_times.items()
+                if statement.startswith("update business_compute_jobs set heartbeat_at=now()")))
             record_property("delta_slowest_sql", json.dumps([
                 {"statement": statement[:1000], "calls": stats[0], "elapsed_ms": round(stats[1], 3)}
                 for statement, stats in sorted(sql_times.items(), key=lambda pair: pair[1][1], reverse=True)[:15]]))

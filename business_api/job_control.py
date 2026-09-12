@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from contextvars import ContextVar, Token
+from time import monotonic
 from typing import Any, Protocol
 
 
@@ -69,6 +70,7 @@ class PostgresJobRuntimeControl:
         self._lease_seconds = max(1, int(lease_seconds))
         self._cancel_requested_jobs: set[tuple[str, str]] = set()
         self._finalized_jobs: set[tuple[str, str]] = set()
+        self._renew_after: dict[tuple[str, str], float] = {}
 
     @staticmethod
     def _identity(job: dict[str, Any]) -> tuple[str, str]:
@@ -88,6 +90,7 @@ class PostgresJobRuntimeControl:
         identity = self._identity(job)
         if identity in self._cancel_requested_jobs or identity in self._finalized_jobs:
             return True
+        renewal_started = monotonic()
         connection = await self._pool.acquire()
         async with connection as conn:
             async with conn.cursor() as cur:
@@ -113,6 +116,7 @@ class PostgresJobRuntimeControl:
             await conn.commit()
         if row is None:
             raise RuntimeError("compute job lease was lost before progress checkpoint")
+        self._renew_after[identity] = renewal_started + self._lease_seconds / 3
         cancelled = row.get("cancel_requested_at") is not None
         if cancelled:
             self._cancel_requested_jobs.add(identity)
@@ -123,20 +127,31 @@ class PostgresJobRuntimeControl:
         identity = self._identity(job)
         if identity in self._cancel_requested_jobs or identity in self._finalized_jobs:
             return True
+        renewal_started = monotonic()
+        renew = renewal_started >= self._renew_after.get(identity, 0)
         connection = await self._pool.acquire()
         async with connection as conn:
             async with conn.cursor() as cur:
-                await cur.execute(
-                    """
-                    update business_compute_jobs
-                    set heartbeat_at=now(),
-                        lease_expires_at=now() + (%s * interval '1 second')
-                    where job_id=%s and status in ('leased','running')
-                      and lease_token=%s
-                    returning status,cancel_requested_at,lease_token
-                    """,
-                    (self._lease_seconds, *identity),
-                )
+                if renew:
+                    await cur.execute(
+                        """
+                        update business_compute_jobs
+                        set heartbeat_at=now(),
+                            lease_expires_at=now() + (%s * interval '1 second')
+                        where job_id=%s and status in ('leased','running')
+                          and lease_token=%s
+                        returning status,cancel_requested_at,lease_token
+                        """,
+                        (self._lease_seconds, *identity),
+                    )
+                else:
+                    # Cancellation and lease ownership are read on every tick;
+                    # only the physical renewal is spaced within the lease.
+                    await cur.execute(
+                        "select status,cancel_requested_at,lease_token from business_compute_jobs "
+                        "where job_id=%s and status in ('leased','running') and lease_token=%s",
+                        identity,
+                    )
                 current = await cur.fetchone()
             await conn.commit()
         if current is not None and current.get("cancel_requested_at") is not None:
@@ -148,6 +163,8 @@ class PostgresJobRuntimeControl:
             and str(current.get("lease_token") or "") == identity[1]
             and current.get("cancel_requested_at") is None
         ):
+            if renew:
+                self._renew_after[identity] = renewal_started + self._lease_seconds / 3
             return False
         raise RuntimeError("compute job lease was lost while observing cancellation")
 

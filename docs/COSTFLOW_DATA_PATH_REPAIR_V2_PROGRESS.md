@@ -36,6 +36,28 @@ No production changes, final Gate, production migrations or performance claims h
 made. Each status requires evidence; a passing pure helper test does not satisfy
 PostgreSQL, real UI, independent clients or the full-scale timing requirements.
 
+## Lease polling write reduction checkpoint, 2026-09-13
+
+- Cancellation still reads fresh status and ownership on every existing 50 ms
+  tick. Dedicated heartbeat UPDATEs now run only when one third of the lease
+  has elapsed; progress checkpoints also renew the lease. Deadlines are keyed
+  by job plus lease token and measured from the start of renewal work, so slow
+  responses do not extend the assumed protection interval.
+- Real PostgreSQL tests prove 100 polls retain the job's xmin, new cancellation
+  is visible before renewal, a replacement lease is rejected immediately, and
+  renewal updates its expiry. The global COPY cancellation test now waits for
+  the actual monitor to interrupt an open output transaction and verifies full
+  rollback, rather than raising cancellation itself.
+- Seven focused PostgreSQL cancellation/ownership/publication cases and 27
+  unit checks passed. Outdated unit cursor responses were adapted to the real
+  financial baseline read; invalid guards still cannot reserve or mutate.
+- The full 25,208/200/12/438 scale case passed again. Dedicated polling renewal
+  UPDATE count was zero during the short delta jobs (stage checkpoints retained
+  renewals), versus 88 in the earlier scoped run. Observed fixture chain was
+  5,973 ms, with financial publication still 2,654 ms. This single local fixture
+  is above the 5-second requirement and is not production/P95/UI acceptance.
+- Ruff passed. Final Gate, deployment and the rest of V2 remain open.
+
 ## Full source-to-financial scale checkpoint, 2026-09-13
 
 - The existing 25,208-row source test now seeds 438 actual cost projects, runs

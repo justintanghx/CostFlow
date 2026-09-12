@@ -190,7 +190,8 @@ def test_only_a_validated_local_global_guard_reserves_before_recognition(monkeyp
     monkeypatch.setattr(flow_projection_jobs, "lock_projection_scope", lock)
     monkeypatch.setattr(flow_projection_jobs, "validate_projection_scope", validate)
     monkeypatch.setattr(flow_projection_jobs, "rebuild_flow_leaf_projection", project)
-    cursor = _Cursor([{"revision": 4}, {"detail_rows": 0, "rollup_rows": 0}])
+    baseline = [{"missing_leaf_count": 0}] if scope_kind != "untyped" else []
+    cursor = _Cursor([*baseline, {"revision": 4}, {"detail_rows": 0, "rollup_rows": 0}])
     result = asyncio.run(rebuild_flow_projection(cursor, _job()))
     assert result.output_revision == 5
     if scope_kind == "global-local":
@@ -217,11 +218,12 @@ def test_global_flow_guard_failure_precedes_counter_reservation(monkeypatch):
 
     monkeypatch.setattr(flow_projection_jobs, "lock_projection_scope", lock)
     monkeypatch.setattr(flow_projection_jobs, "validate_projection_scope", validate)
-    cursor = _Cursor()
+    cursor = _Cursor([{"missing_leaf_count": 0}])
     with pytest.raises(RuntimeError, match="invalid global guard"):
         asyncio.run(rebuild_flow_projection(cursor, _job()))
-    assert not any("business_projection_revisions" in sql or "business_flow_projection_leaf_rows" in sql
-                   for sql, _ in cursor.calls)
+    assert not any("business_projection_revisions" in sql for sql, _ in cursor.calls)
+    assert not any(sql.lower().startswith(("insert ", "update ", "delete ", "copy "))
+                   for sql, _ in cursor.calls), "baseline reads must not mutate before guard validation"
 
 
 def test_success_requires_persisted_output_revision() -> None:
