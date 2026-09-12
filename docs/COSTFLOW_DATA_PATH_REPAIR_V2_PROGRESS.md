@@ -24,7 +24,7 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 | P0 | In progress | Scope/download RED; full-size measured counters |
 | P1 | In progress | Exact changed-output write scope; source diff protocol; no stamp-only UPDATE |
 | P2 | Shared proofs and version publisher implemented; qualification in progress | Shared proof references; independent immutable project versions; compatible readers |
-| P3 | Pending | Atomic financial edit and bounded authoritative ACK/SSE |
+| P3 | Shared pure calculation extracted; transaction integration pending | Atomic financial edit and bounded authoritative ACK/SSE |
 | P4 | Decode guard only | One consistent FLOW scan; complete gzip NDJSON; one streaming decode |
 | P5 | Pending | Single row store, 256-bucket roots, local display changes |
 | P6 | Pending | Independent analysis_enabled; archive and restore manual content |
@@ -35,6 +35,30 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 No production changes, final Gate, production migrations or performance claims have been
 made. Each status requires evidence; a passing pure helper test does not satisfy
 PostgreSQL, real UI, independent clients or the full-scale timing requirements.
+
+## Shared pure financial calculation checkpoint, 2026-09-13
+
+- P3 prerequisite: split the existing authoritative financial loader into
+  `load_project_financial_inputs` and `compute_project_financial_facts`, with
+  `ProjectFinancialInputs` carrying captured budget versions, canonical flow
+  aggregates, off-process facts, dictionary, contracts and manual overrides.
+  Existing publication/report consumers invoke the extracted calculation through
+  their original loader. The amount/contract/budget/manual-lock algorithm is
+  moved intact, not duplicated or approximated; the compute entry has no cursor,
+  network, worker or subprocess calls.
+- 58 focused contract and financial-authority checks passed. The captured-input
+  regression verifies commitment 100 and linked actual 90 -> 110 -> 80 yield
+  incurred 100 -> 110 -> 100, deterministic replay and unchanged input data.
+- Five real PostgreSQL contract tests passed (`.codex/financial-input-separation.xml`).
+  Extended the persisted contract/budget/typed-edit case to compute after leaving
+  the read transaction, compare with the original loader result and verify that
+  captured real inputs remain unchanged. This extended case passed separately
+  (`.codex/captured-financial-inputs.xml`). Ruff and whitespace checks passed.
+- This exposes the shared domain calculation required by synchronous edits; it
+  does not yet move the mutation route's authority into its transaction. Impact
+  derivation, affected-fact loading/patching, atomic financial publication and
+  ACK/SSE application remain P3 work. No latency claim, final Gate, production
+  mutation or release is made for this extraction.
 
 ## Scoped project input reader checkpoint, 2026-09-13
 

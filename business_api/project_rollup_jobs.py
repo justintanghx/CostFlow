@@ -56,6 +56,18 @@ class PreparedProjectRollup:
     financial_changed: bool = True
 
 
+@dataclass(frozen=True)
+class ProjectFinancialInputs:
+    project_ids: tuple[str, ...]
+    budget_versions: list[dict[str, Any]]
+    flow_rows: list[dict[str, Any]]
+    off_process_rows: list[dict[str, Any]]
+    cost_code_rows: list[dict[str, Any]]
+    contract_rows: list[dict[str, Any]]
+    override_rows: list[dict[str, Any]]
+    legacy_budget_rows: list[dict[str, Any]]
+
+
 async def prepare_project_rollup(cur: Any, job: dict[str, Any], *, full_scope: bool = False) -> PreparedProjectRollup:
     """Calculate project facts before taking the final publication counter lock."""
     guard = await lock_projection_scope(cur, job)
@@ -435,10 +447,15 @@ async def _load_p1_project_financial_facts(
     dict[tuple[str, str], int],
     dict[str, Any],
 ]:
-    """Load one set-based P1 fact set for rollups and report snapshots."""
+    """Use the same pure financial calculation for publications and edits."""
+    return compute_project_financial_facts(await load_project_financial_inputs(cur, project_ids))
+
+
+async def load_project_financial_inputs(cur: Any, project_ids: tuple[str, ...]) -> ProjectFinancialInputs:
+    """Capture database inputs; the calculation performs no external I/O."""
 
     if not project_ids:
-        return {}, {}, {}, {}
+        return ProjectFinancialInputs((), [], [], [], [], [], [], [])
 
     await cur.execute(
         """
@@ -452,10 +469,7 @@ async def _load_p1_project_financial_facts(
         """,
         (ORG_ID, list(project_ids)),
     )
-    current_budgets = require_single_current_budget_versions(
-        project_ids,
-        [dict(row) for row in await cur.fetchall()],
-    )
+    budget_versions = [dict(row) for row in await cur.fetchall()]
 
     await cur.execute(
         f"""
@@ -559,12 +573,6 @@ async def _load_p1_project_financial_facts(
         (ORG_ID, list(project_ids), list(project_ids)),
     )
     contract_rows = [dict(row) for row in await cur.fetchall()]
-    from costflow.services.contract_ledger_split import (
-        reconcile_effective_contract_line_amounts,
-    )
-
-    contract_rows = reconcile_effective_contract_line_amounts(contract_rows)
-
     await cur.execute(
         """
         select project_id,cost_code,field_key,override_value,revision
@@ -577,12 +585,7 @@ async def _load_p1_project_financial_facts(
         """,
         (ORG_ID, list(project_ids)),
     )
-    overrides_by_project = _cost_code_overrides_by_project(
-        project_ids,
-        [dict(row) for row in await cur.fetchall()],
-    )
-
-    cost_code_index = _cost_code_index(cost_code_rows)
+    override_rows = [dict(row) for row in await cur.fetchall()]
     await cur.execute(
         """
         select project_id,scope_cost_code,
@@ -596,10 +599,25 @@ async def _load_p1_project_financial_facts(
         """,
         (ORG_ID, list(project_ids)),
     )
-    legacy_budget_rows = _legacy_budget_rows_by_project(
-        [dict(row) for row in await cur.fetchall()],
-        cost_code_index,
-    )
+    return ProjectFinancialInputs(project_ids, budget_versions, flow_rows, off_process_rows,
+        cost_code_rows, contract_rows, override_rows, [dict(row) for row in await cur.fetchall()])
+
+
+def compute_project_financial_facts(inputs: ProjectFinancialInputs) -> tuple[
+    dict[str, P1ProjectFinancialFacts], dict[str, str], dict[tuple[str, str], int], dict[str, Any],
+]:
+    """Calculate authoritative money, contracts and manual locks from captured inputs."""
+    from costflow.services.contract_ledger_split import reconcile_effective_contract_line_amounts
+
+    project_ids = inputs.project_ids
+    if not project_ids:
+        return {}, {}, {}, {}
+    current_budgets = require_single_current_budget_versions(project_ids, inputs.budget_versions)
+    flow_rows, off_process_rows, cost_code_rows = inputs.flow_rows, inputs.off_process_rows, inputs.cost_code_rows
+    contract_rows = reconcile_effective_contract_line_amounts(inputs.contract_rows)
+    overrides_by_project = _cost_code_overrides_by_project(project_ids, inputs.override_rows)
+    cost_code_index = _cost_code_index(cost_code_rows)
+    legacy_budget_rows = _legacy_budget_rows_by_project(inputs.legacy_budget_rows, cost_code_index)
     budget_rows, budget_allocations = _budget_rows_by_project(
         current_budgets.values(), cost_code_index
     )

@@ -3,11 +3,16 @@
 import asyncio
 import json
 from copy import deepcopy
+from dataclasses import replace
 from decimal import Decimal
 
 import pytest
 
-from business_api.project_rollup_jobs import _load_p1_project_financial_facts
+from business_api.project_rollup_jobs import (
+    _load_p1_project_financial_facts,
+    compute_project_financial_facts,
+    load_project_financial_inputs,
+)
 
 CODE = "01-10-0010"
 
@@ -55,6 +60,23 @@ def _load(**kwargs):
     facts, _, _, _ = asyncio.run(_load_p1_project_financial_facts(cursor, ("project-1",)))
     assert not cursor.batches
     return facts["project-1"]
+
+
+def test_captured_inputs_recompute_contract_crossings_without_io_or_input_mutation():
+    cursor = _FinancialCursor(contracts=[_contract("a", 100)], flows=[_flow(90, "a")])
+    inputs = asyncio.run(load_project_financial_inputs(cursor, ("project-1",)))
+    captured = deepcopy(inputs)
+    query_count = len(cursor.sql)
+    assert not cursor.batches
+    for amount, expected in ((90, 100), (110, 110), (80, 100)):
+        edited = replace(inputs, flow_rows=[_flow(amount, "a")])
+        before = deepcopy(edited)
+        first = compute_project_financial_facts(edited)
+        assert first[0]["project-1"].incurred == Decimal(expected)
+        assert first == compute_project_financial_facts(edited)
+        assert edited == before
+    assert inputs == captured
+    assert len(cursor.sql) == query_count
 
 
 def test_unassigned_flow_does_not_disappear_under_contract_commitment():

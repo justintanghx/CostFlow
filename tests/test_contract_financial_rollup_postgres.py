@@ -1,13 +1,18 @@
 """Contract-aware source facts survive real PostgreSQL and typed row edits."""
 
 import json
+from copy import deepcopy
 from decimal import Decimal
 
 import pytest
 
 from business_api.models import UserContext
 from business_api.postgres_repository import PostgresBusinessRepository
-from business_api.project_rollup_jobs import _load_p1_project_financial_facts
+from business_api.project_rollup_jobs import (
+    _load_p1_project_financial_facts,
+    compute_project_financial_facts,
+    load_project_financial_inputs,
+)
 from tests.test_business_api_postgres_roundtrip import _run_async
 from tests.test_business_api_postgres_roundtrip import postgres_dsn as _postgres_dsn
 from tests.test_master_edit_history_postgres import _commit
@@ -111,7 +116,15 @@ async def _scenario(dsn):
         async def assert_facts(incurred):
             async with repository._pool.connection() as conn:
                 async with conn.cursor() as cur:
-                    facts, _, _, allocations = await _load_p1_project_financial_facts(cur, ("project-1",))
+                    captured = await load_project_financial_inputs(cur, ("project-1",))
+                    existing_path = await _load_p1_project_financial_facts(cur, ("project-1",))
+            before = deepcopy(captured)
+            # No transaction/cursor is available to this calculation. Real
+            # budgets, contract relations and manual rows remain replayable.
+            result = compute_project_financial_facts(captured)
+            assert result == existing_path
+            assert captured == before
+            facts, _, _, allocations = result
             diagnostics = allocations["project-1"].diagnostics
             assert diagnostics["calculated_total"] == 2000
             assert diagnostics["rows"][0]["version_id"] == "contract-budget"
