@@ -690,41 +690,17 @@ async def recalculate_supplier_rollups(
                 "scoped supplier rollup without affected projects requires a prior output"
             )
         await cur.execute(
-            """update business_supplier_rollup_rows
-            set output_revision=%s,vendor_resolution_revision=%s,updated_at=now()
-            where org_id=%s""",
-            (output_revision, vendor_resolution_revision, ORG_ID),
-        )
-        await cur.execute(
             """select count(*) as row_count,
-              coalesce(min(output_revision),%s) as min_output_revision,
-              coalesce(max(output_revision),%s) as max_output_revision,
-              coalesce(min(vendor_resolution_revision),%s)
-                as min_vendor_resolution_revision,
-              coalesce(max(vendor_resolution_revision),%s)
-                as max_vendor_resolution_revision,
               coalesce(max(leaf_output_revision),0) as leaf_output_revision
             from business_supplier_rollup_rows where org_id=%s""",
-            (
-                output_revision,
-                output_revision,
-                vendor_resolution_revision,
-                vendor_resolution_revision,
-                ORG_ID,
-            ),
+            (ORG_ID,),
         )
         identity = await cur.fetchone() or {}
         row_count = int(identity.get("row_count") or 0)
-        if (
-            row_count != int(prior_output.get("row_count") or 0)
-            or int(identity.get("min_output_revision") or 0) != output_revision
-            or int(identity.get("max_output_revision") or 0) != output_revision
-            or int(identity.get("min_vendor_resolution_revision") or 0)
-            != vendor_resolution_revision
-            or int(identity.get("max_vendor_resolution_revision") or 0)
-            != vendor_resolution_revision
-        ):
+        if row_count != int(prior_output.get("row_count") or 0):
             raise RuntimeError("scoped supplier rollup copy-forward identity mismatch")
+        await _validate_supplier_row_versions(cur, output_revision=output_revision,
+                                             vendor_resolution_revision=vendor_resolution_revision)
         leaf_output_revision = int(identity.get("leaf_output_revision") or 0)
         await _persist_supplier_rollup_output(
             cur,
@@ -750,12 +726,6 @@ async def recalculate_supplier_rollups(
             """,
             (ORG_ID, list(project_ids)),
         )
-        await cur.execute(
-            """update business_supplier_rollup_rows
-            set output_revision=%s,vendor_resolution_revision=%s,updated_at=now()
-            where org_id=%s""",
-            (output_revision, vendor_resolution_revision, ORG_ID),
-        )
     else:
         await cur.execute(
             "delete from business_supplier_rollup_rows where org_id=%s",
@@ -780,31 +750,14 @@ async def recalculate_supplier_rollups(
 
     await cur.execute(
         """select count(*) as row_count,
-          coalesce(min(output_revision),%s) as min_output_revision,
-          coalesce(max(output_revision),%s) as max_output_revision,
-          coalesce(min(vendor_resolution_revision),%s)
-            as min_vendor_resolution_revision,
-          coalesce(max(vendor_resolution_revision),%s)
-            as max_vendor_resolution_revision,
           coalesce(max(leaf_output_revision),0) as leaf_output_revision
         from business_supplier_rollup_rows where org_id=%s""",
-        (
-            output_revision,
-            output_revision,
-            vendor_resolution_revision,
-            vendor_resolution_revision,
-            ORG_ID,
-        ),
+        (ORG_ID,),
     )
     identity = await cur.fetchone() or {}
     row_count = int(identity.get("row_count") or 0)
-    if (
-        int(identity.get("min_output_revision") or 0) != output_revision
-        or int(identity.get("max_output_revision") or 0) != output_revision
-        or int(identity.get("min_vendor_resolution_revision") or 0) != vendor_resolution_revision
-        or int(identity.get("max_vendor_resolution_revision") or 0) != vendor_resolution_revision
-    ):
-        raise RuntimeError("supplier rollup published mixed revisions")
+    await _validate_supplier_row_versions(cur, output_revision=output_revision,
+                                         vendor_resolution_revision=vendor_resolution_revision)
     leaf_output_revision = int(identity.get("leaf_output_revision") or 0)
 
     await _persist_supplier_rollup_output(
@@ -822,6 +775,27 @@ async def recalculate_supplier_rollups(
         vendor_resolution_revision=vendor_resolution_revision,
         leaf_output_revision=leaf_output_revision,
     )
+
+
+async def _validate_supplier_row_versions(cur, *, output_revision, vendor_resolution_revision):
+    # Unchanged rows retain their real derivation versions. Each older version
+    # must have a persisted publication covering that row's project; a newer
+    # head is not permission to certify unbound or future rows.
+    await cur.execute("""select count(*) as invalid_supplier_versions
+        from business_supplier_rollup_rows row
+        where row.org_id=%s and (
+          row.output_revision<=0 or row.output_revision>%s
+          or row.vendor_resolution_revision<=0 or row.vendor_resolution_revision>%s
+          or (row.output_revision<>%s and not exists (
+            select 1 from business_supplier_rollup_outputs output
+            where output.output_revision=row.output_revision
+              and output.vendor_resolution_revision=row.vendor_resolution_revision
+              and (row.project_id='' or output.project_ids='[]'::jsonb
+                or output.project_ids ? row.project_id))))""",
+        (ORG_ID, output_revision, vendor_resolution_revision, output_revision))
+    result = await cur.fetchone()
+    if result is None or int(result["invalid_supplier_versions"]):
+        raise RuntimeError("supplier rollup contains unbound row versions")
 
 
 async def _persist_vendor_resolution_output(

@@ -210,9 +210,15 @@ Always retain total click-to-authority duration and real-network measurements.
   pending-state assertion before source computation and unchanged peer proofs.
   Initial failures exposed the new-identity admission boundary and incomplete
   fake-cursor support; both were corrected without suppressing failure checks.
-- Inspection also found supplier-rollup stamp-only organization UPDATEs still
-  present. Removing them requires changing their mixed-revision validation;
-  this remains open and must include physical-row identity assertions.
+- Supplier-rollup stamp-only organization UPDATEs have now been removed. Each
+  unchanged row retains its derivation versions, bound to a persisted output
+  with the matching vendor revision and project coverage. Empty financial
+  scopes publish the small head without changing any supplier row.
+- Ten focused checks passed, including seven real PostgreSQL paths asserting
+  unchanged peer rows, timestamps and xmin. A further real PostgreSQL check
+  rejected both future row versions and wrong-project publication bindings;
+  injected changes rolled back. After removing obsolete min/max scans, four
+  focused checks passed again. Ruff passed; final performance remains unmeasured.
 - Migration 062 has only run in fixture-owned local PostgreSQL schemas. No
   production write, final Gate, generated-doc pass or performance claim.
 

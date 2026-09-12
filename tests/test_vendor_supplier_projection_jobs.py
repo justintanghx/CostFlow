@@ -252,7 +252,9 @@ class _SupplierCursor(DependencyCursor):
         if dependency is not None:
             self._rows = dependency
             return
-        if (
+        if "invalid_supplier_versions" in normalized:
+            self._rows = [{"invalid_supplier_versions": 0}]
+        elif (
             "from business_supplier_rollup_outputs" in normalized
             and "where output_revision" in normalized
         ):
@@ -769,7 +771,7 @@ def test_supplier_rollup_includes_zero_master_and_leaf_unmatched_totals() -> Non
         "select project_ids,request_scope from business_compute_jobs" in sql
         for sql, _params in cursor.calls
     )
-    assert any(
+    assert not any(
         "update business_supplier_rollup_rows" in sql and "vendor_resolution_revision" in sql
         for sql, _params in cursor.calls
     )
@@ -785,7 +787,7 @@ def test_supplier_rollup_includes_zero_master_and_leaf_unmatched_totals() -> Non
     no_project_sql = "\n".join(sql for sql, _params in no_project_cursor.calls)
     assert "from cloud_vendor_master" not in no_project_sql
     assert "where output_revision=%s" in no_project_sql
-    assert "update business_supplier_rollup_rows" in no_project_sql
+    assert "update business_supplier_rollup_rows" not in no_project_sql
 
 
 def test_vendor_and_supplier_jobs_replay_their_typed_manifests_without_writes() -> None:

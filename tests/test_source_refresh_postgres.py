@@ -425,6 +425,9 @@ def test_single_leaf_edit_produces_and_publishes_only_its_financial_project(
             target = (await read("select * from business_flow_projection_leaf_rows "
                                 "where record_key=%s and recognized_project_id='A' and is_leaf", (f"exact:{record}",)))[0]
             source_before = await read("select * from source_transactions order by record_key")
+            supplier_before = await read("select *,xmin::text as physical_revision "
+                "from business_supplier_rollup_rows where project_id=any(%s::text[]) "
+                "order by project_id,group_key", (untouched,))
             operation_id = uuid.uuid4().hex
             if source_edit:
                 global_before = await read("select revision from business_dependency_revisions where scope_key='global'")
@@ -466,6 +469,29 @@ def test_single_leaf_edit_produces_and_publishes_only_its_financial_project(
             persisted = await read("select project_ids from business_compute_jobs where operation_id=%s "
                                    "and job_type in ('recalculate_supplier_rollups','recalculate_project_rollups')", (operation_id,))
             assert persisted and all(row["project_ids"] == expected_projects for row in persisted)
+            assert await read("select *,xmin::text as physical_revision "
+                "from business_supplier_rollup_rows where project_id=any(%s::text[]) "
+                "order by project_id,group_key", (untouched,)) == supplier_before
+            if field == "recognized_cost_code":
+                from business_api.vendor_supplier_jobs import _validate_supplier_row_versions
+
+                # Retained rows are valid only with their original publication
+                # binding; mixed versions must not mean accepting arbitrary data.
+                async with repository._pool.connection() as conn:
+                    head = await (await conn.execute("select output_revision,vendor_resolution_revision "
+                        "from business_supplier_rollup_outputs order by output_revision desc limit 1")).fetchone()
+                    for corruption in ("future", "wrong-project"):
+                        with pytest.raises(RuntimeError, match="unbound row versions"):
+                            async with conn.transaction():
+                                if corruption == "future":
+                                    await conn.execute("update business_supplier_rollup_rows "
+                                        "set output_revision=%s where project_id='C'", (head["output_revision"] + 1,))
+                                else:
+                                    await conn.execute("update business_supplier_rollup_outputs "
+                                        "set project_ids='[\"A\"]'::jsonb where output_revision in "
+                                        "(select output_revision from business_supplier_rollup_rows where project_id='C')")
+                                async with conn.cursor() as cur:
+                                    await _validate_supplier_row_versions(cur, **head)
             if source_edit:
                 assert await read("select revision from business_dependency_revisions where scope_key='global'") == global_before
             else:
