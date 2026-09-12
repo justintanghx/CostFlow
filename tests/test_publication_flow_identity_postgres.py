@@ -131,10 +131,27 @@ def test_complete_flow_one_detail_query_matches_legacy_pages(postgres_dsn, proje
                     "row_id,level,sort_order,is_leaf,recognized_project_id,split_amount,output_revision) "
                     "select 'local','ramp','complete-'||n,10000+n,'complete-'||n,0,0,true,'project-1',1,1 "
                     "from generate_series(1,1010) n")
+                await conn.execute("insert into business_contract_attribution_rows(org_id,row_id,contract_ids_json,output_revision) "
+                    "values('local','published-1-0','[\"auto\"]',9),"
+                    "('local','published-1-1','[\"automatic-replaced\"]',9),"
+                    "('foreign','published-2-0','[\"private-contract\"]',99)")
+                await conn.execute("insert into cloud_contract_row_overrides(org_id,row_id,contract_ids_json,revision) "
+                    "values('local','published-1-1','[\"manual\"]',12)")
             complete = await asyncio.to_thread(provider.read_complete_flow_projection_at_event,
                 project_ids=projects, event_sequence=7)
             assert not complete["has_more"] and not complete["next_cursor"]
             assert len(complete["details"]) == (0 if projects == ("empty-project",) else 1013)
+            if complete["details"]:
+                rows = {row["row_id"]: row for row in complete["details"]}
+                for row_id, contracts, revision in (
+                    ("published-1-0", ["auto"], 9),
+                    ("published-1-1", ["manual"], 12),
+                    ("published-2-0", [], 0),
+                ):
+                    assert rows[row_id]["contract_ids"] == contracts
+                    assert rows[row_id]["contract_override_revision"] == revision
+                assert "private-contract" not in str(complete)
+            assert not any("attribution_lookup" in sql or "attribution_map" in sql for sql in provider.queries)
             assert sum("as canonical_content_row" in sql for sql in provider.queries) == 1
             assert not any(") canonical_rows order by" in sql for sql in provider.queries)
             pages = []

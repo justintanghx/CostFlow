@@ -2048,14 +2048,6 @@ class PostgresReadModelProvider:
                          sum(selected_split_amount) as scoped_split_amount
                   from selected_scope_rows
                   group by org_id,source_key,record_key,row_id
-                ), attribution_lookup as materialized (
-                  select coalesce(
-                    jsonb_object_agg(
-                      row_id,jsonb_build_array(contract_ids_json,output_revision)
-                    ), '{{}}'::jsonb
-                  ) as rows
-                  from business_contract_attribution_rows
-                  where org_id=%s
                 )
                 """
                 # Project-scoped Flow is only a filtered presentation of the
@@ -2080,20 +2072,9 @@ class PostgresReadModelProvider:
                     self._org_id,
                     list(clean_project_ids),
                     self._org_id,
-                    self._org_id,
                 )
             else:
-                scope_cte_sql = """
-                with attribution_lookup as materialized (
-                  select coalesce(
-                    jsonb_object_agg(
-                      row_id,jsonb_build_array(contract_ids_json,output_revision)
-                    ), '{}'::jsonb
-                  ) as rows
-                  from business_contract_attribution_rows
-                  where org_id=%s
-                )
-                """
+                scope_cte_sql = ""
                 # Organization-wide Total Flow is already leaf-scoped.  Each
                 # split leaf owns its recognized project identity; borrowing
                 # the minimum project id from sibling leaves corrupts
@@ -2107,7 +2088,7 @@ class PostgresReadModelProvider:
                 detail_from_sql = """
                 from business_flow_projection_leaf_rows leaf
                 """
-                detail_params = (self._org_id, self._org_id)
+                detail_params = (self._org_id,)
             canonical_content_row_sql = _flow_canonical_row_sql(
                 recognized_project_sql,
                 split_amount_sql=split_amount_sql,
@@ -2232,7 +2213,6 @@ class PostgresReadModelProvider:
                        {canonical_content_row_sql}
                           as canonical_content_row
                 {detail_from_sql}
-                cross join attribution_lookup attribution_map
                 join source_transactions source
                   on source.source_key=leaf.source_key and source.record_key=leaf.record_key
                  and coalesce(source.is_deleted,0)=0
@@ -2375,12 +2355,8 @@ class PostgresReadModelProvider:
                 left join business_revisions flow_amount_override_revision
                   on flow_amount_override_revision.entity_key=
                      'flow_amount_override:' || leaf.record_id::text
-                left join lateral (
-                  select attribution_map.rows->leaf.row_id->>0 as contract_ids_json,
-                         coalesce(
-                           (attribution_map.rows->leaf.row_id->>1)::bigint, 0
-                         ) as output_revision
-                ) attribution on true
+                left join business_contract_attribution_rows attribution
+                  on attribution.org_id=leaf.org_id and attribution.row_id=leaf.row_id
                 left join lateral (
                   select string_agg(
                     concat_ws(' → ', history.payload->>'old_value', history.payload->>'new_value'),

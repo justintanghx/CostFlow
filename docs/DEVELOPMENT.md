@@ -3149,3 +3149,7 @@ complex detail scan is needed. Bounded readers remain for legacy protocol caller
 The builder still verifies count/content identity and size before normalization.
 This implementation retains JSON materialization; gzip NDJSON, streaming cursor
 encoding, single-store desktop integration and full-size qualification remain pending.
+
+FLOW contract attribution uses the existing `(org_id, row_id)` primary key join;
+readers no longer aggregate the entire organization's attribution rows into JSON.
+Manual assignment precedence and absent-assignment revision zero are preserved.

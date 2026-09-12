@@ -36,6 +36,24 @@ No production changes, final Gate, production migrations or performance claims h
 made. Each status requires evidence; a passing pure helper test does not satisfy
 PostgreSQL, real UI, independent clients or the full-scale timing requirements.
 
+## FLOW contract attribution join checkpoint, 2026-09-13
+
+- Removed the organization-wide `jsonb_object_agg` attribution CTE from both
+  organization and project FLOW queries. Each leaf joins the persisted attribution
+  directly on `(org_id, row_id)`, covered by the existing primary key in migration
+  039. No schema change or production mutation is required for this code change.
+- Manual nondeleted assignment overrides still take precedence. Missing attribution
+  still yields empty contracts and revision zero. A foreign organization row with
+  the same row ID cannot provide assignment data.
+- Real PostgreSQL complete/read parity tests now assert automatic assignment,
+  manual precedence, missing assignment, foreign-organization isolation and absence
+  of the aggregate lookup. Unit keyset-query fixtures now locate cursor parameters
+  from the cursor clause rather than assuming the removed CTE's parameter count.
+- Focused result: 16 passed in 17.62 s,
+  `.codex/flow-attribution-read-final.xml`. Ruff and whitespace checks passed.
+- Full-scale performance, stream encoding, token/history batching, desktop storage,
+  remaining packages and final qualification remain pending. No full Gate/deployment.
+
 ## Complete FLOW database read checkpoint, 2026-09-13
 
 - Complete runtime construction now prefers the dedicated PostgreSQL complete reader.

@@ -179,7 +179,7 @@ class _ProjectionRunner:
                 return rows[: int(params[-2])]
             if "canonical_rows order by" in normalized:
                 return rows
-            if len(params) == 4 and normalized.endswith("leaf.source_key asc"):
+            if normalized.endswith("leaf.source_key asc"):
                 rows.sort(key=lambda row: row["split_amount"], reverse=True)
                 return rows
             if "count(*) over() as query_total_count" in normalized:
@@ -194,8 +194,8 @@ class _ProjectionRunner:
                 return [dict(row, query_total_count=total_count) for row in rows]
             if len(params) == 3:
                 return rows
-            if len(params) == 10:
-                key = tuple(params[4:9])
+            if "leaf.source_key) > (%s,%s,%s,%s,%s)" in normalized:
+                key = tuple(params[-6:-1])
                 rows = [
                     row
                     for row in rows
