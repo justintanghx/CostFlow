@@ -214,6 +214,25 @@ async def rebuild_flow_projection(cur: Any, job: dict[str, Any]) -> FlowProjecti
     counts = dict(await cur.fetchone() or {})
     detail_rows = int(counts.get("detail_rows") or 0)
     rollup_rows = int(counts.get("rollup_rows") or 0)
+    await _publish_flow_output(cur, output_revision=output_revision, source_key=source_key,
+        source_batch_id=str(job.get("source_batch_id") or ""), detail_rows=detail_rows,
+        rollup_rows=rollup_rows, leaf_rows=leaf_rows)
+    from .empty_flow_coverage import capture_empty_sources
+
+    empty_sources = await capture_empty_sources(cur, job)
+    if financial_before is not None:
+        from .flow_financial_changes import publish_financial_leaf_baseline
+
+        difference = await publish_financial_leaf_baseline(cur, org_id=guard.scope.org_id,
+            source_key=source_key, source_records=source_records, before=financial_before)
+        # This input delta is not yet final vendor/contract output scope.
+        job["_financial_leaf_input_difference"] = difference
+    return FlowProjectionResult(output_revision, detail_rows, rollup_rows, leaf_rows, empty_sources)
+
+
+async def _publish_flow_output(cur, *, output_revision, source_key, source_batch_id,
+                               detail_rows, rollup_rows, leaf_rows):
+    """Publish the generation reserved by _next_flow_revision in this transaction."""
     await cur.execute(
         """insert into business_projection_revisions(projection_key,revision,updated_at)
         values('flow',%s,now()) on conflict(projection_key) do update
@@ -227,23 +246,58 @@ async def rebuild_flow_projection(cur: Any, job: dict[str, Any]) -> FlowProjecti
         (
             output_revision,
             source_key,
-            str(job.get("source_batch_id") or ""),
+            source_batch_id,
             detail_rows,
             rollup_rows,
             leaf_rows,
         ),
     )
-    from .empty_flow_coverage import capture_empty_sources
 
-    empty_sources = await capture_empty_sources(cur, job)
-    if financial_before is not None:
-        from .flow_financial_changes import publish_financial_leaf_baseline
 
-        difference = await publish_financial_leaf_baseline(cur, org_id=guard.scope.org_id,
-            source_key=source_key, source_records=source_records, before=financial_before)
-        # This input delta is not yet final vendor/contract output scope.
-        job["_financial_leaf_input_difference"] = difference
-    return FlowProjectionResult(output_revision, detail_rows, rollup_rows, leaf_rows, empty_sources)
+async def publish_scalar_flow_edit(cur, *, before, field, expected_manual_revision, guard):
+    """Publish one typed leaf edit and its exact source-difference baselines.
+
+    Financial versions and the outbox must be committed in this same caller
+    transaction. No worker is queued and no sibling leaf is rebuilt.
+    """
+    from .financial_edit import write_projected_leaf_edit
+    from .flow_financial_changes import (
+        publish_financial_leaf_baseline,
+        publish_resolved_financial_leaf_outputs,
+        read_financial_leaf_baseline,
+    )
+
+    org_id = before["org_id"]
+    records = ((before["source_key"], before["record_key"]),)
+    held = getattr(cur.connection, "_costflow_dependency_scope", None)
+    if (org_id != "local" or not isinstance(guard, ScopeGuard) or not held or not held[2]
+            or guard.scope.org_id != org_id
+            or not guard.scope.global_write and records[0] not in guard.scope.source_records):
+        raise ValueError("scalar FLOW publication requires the deployment record write guard")
+    await validate_projection_scope(cur, guard)
+    baseline = await read_financial_leaf_baseline(cur, org_id=org_id, source_key="", source_records=records)
+    if baseline.missing_leaf_count:
+        raise ValueError("scalar FLOW publication requires complete financial leaf baselines")
+    output_revision = await _next_flow_revision(cur)
+    after = await write_projected_leaf_edit(cur, before=before, field=field,
+        expected_manual_revision=expected_manual_revision, output_revision=output_revision, guard=guard)
+    inputs = await publish_financial_leaf_baseline(cur, org_id=org_id, source_key="",
+        source_records=records, before=baseline)
+    outputs = await publish_resolved_financial_leaf_outputs(cur, org_id=org_id,
+        source_key="", source_records=records)
+    if (set(inputs.changed_leaf_ids) | set(outputs.changed_leaf_ids)) - {before["row_id"]}:
+        raise ValueError("scalar FLOW publication found a changed sibling baseline")
+    await cur.execute("select source_batch_id from source_transactions "
+        "where org_id=%s and source_key=%s and record_key=%s and coalesce(is_deleted,0)=0",
+        (org_id, *records[0]))
+    source = await cur.fetchone()
+    if source is None:
+        raise ValueError("scalar FLOW publication source is unavailable")
+    # These counts describe the rows in this generation, as in the full writer.
+    await _publish_flow_output(cur, output_revision=output_revision, source_key=records[0][0],
+        source_batch_id=str(source["source_batch_id"] or ""), detail_rows=1, rollup_rows=1, leaf_rows=1)
+    await validate_projection_scope(cur, guard)
+    return after, FlowProjectionResult(output_revision, 1, 1, 1)
 
 
 async def _next_flow_revision(cur: Any) -> int:

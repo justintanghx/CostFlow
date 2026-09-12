@@ -79,8 +79,8 @@ async def _initial_financial(repository):
     assert await _rows(repository, "select project_id from business_project_runtime_snapshots") == []
 
 
-@pytest.mark.parametrize("fail_after_publication", [False, True])
-def test_scalar_patch_uses_atomic_financial_seals(postgres_dsn, monkeypatch, fail_after_publication):
+@pytest.mark.parametrize("failure_stage", [None, "financial", "missing_baseline", "sibling_baseline"])
+def test_scalar_patch_uses_atomic_financial_seals(postgres_dsn, monkeypatch, failure_stage):
     from decimal import Decimal
 
     from business_api.financial_edit import (
@@ -89,8 +89,13 @@ def test_scalar_patch_uses_atomic_financial_seals(postgres_dsn, monkeypatch, fai
         financial_patch_values,
         load_financial_inputs,
         read_financial_edit_leaf,
-        write_projected_leaf_edit,
     )
+    from business_api.flow_financial_changes import (
+        FinancialLeafBaseline,
+        publish_financial_leaf_baseline,
+        publish_resolved_financial_leaf_outputs,
+    )
+    from business_api.flow_projection_jobs import publish_scalar_flow_edit
     from business_api.models import MutationDryRunRequest
     from business_api.postgres_mutations import apply_split_row_mutation
     from business_api.project_analysis_outputs import (
@@ -104,11 +109,20 @@ def test_scalar_patch_uses_atomic_financial_seals(postgres_dsn, monkeypatch, fai
     from business_api.project_rollup_jobs import PreparedProjectRollup
 
     monkeypatch.setenv("BUSINESS_PROJECT_PUBLICATION_MODE", DEFERRED_PUBLICATION_MODE)
+    fail_after_publication = failure_stage is not None
 
     async def scenario():
         repository = PostgresBusinessRepository(postgres_dsn)
         try:
             await _initial_financial(repository)
+            async with repository._pool.connection() as conn:
+                async with conn.cursor() as cur:
+                    await publish_financial_leaf_baseline(cur, org_id="local", source_key="", source_records=None,
+                        before=FinancialLeafBaseline({}, 0))
+                    await publish_resolved_financial_leaf_outputs(cur, org_id="local", source_key="", source_records=None)
+            fingerprints_before = await _rows(repository, "select *,xmin::text as physical from "
+                "business_flow_leaf_financial_fingerprints order by row_id")
+            flow_before = await _rows(repository, "select * from business_flow_projection_outputs order by output_revision")
             heads_before = await _rows(repository, "select project_id,financial_revision,xmin::text as physical "
                                        "from business_project_financial_heads order by project_id")
             output_before = await _rows(repository, "select * from business_project_rollup_outputs order by output_revision")
@@ -130,8 +144,14 @@ def test_scalar_patch_uses_atomic_financial_seals(postgres_dsn, monkeypatch, fai
                             payload={"project_id": "project-1", "field_key": "split_amount", "new_value": "35.75"})
                         await apply_split_row_mutation(cur, body, UserContext(user_id="test", role="super_admin"))
                         manual = await (await cur.execute("select revision from split_rows where row_id='published-1-0'")).fetchone()
-                        after = await write_projected_leaf_edit(cur, before=before, field="split_amount",
-                            expected_manual_revision=manual["revision"], output_revision=2, guard=guard)
+                        if failure_stage == "missing_baseline":
+                            await cur.execute("delete from business_flow_leaf_financial_fingerprints where row_id='published-1-0'")
+                        elif failure_stage == "sibling_baseline":
+                            await cur.execute("update business_flow_leaf_financial_fingerprints set financial_hash=%s "
+                                              "where row_id='published-1-1'", ("a" * 64,))
+                        after, flow = await publish_scalar_flow_edit(cur, before=before, field="split_amount",
+                            expected_manual_revision=manual["revision"], guard=guard)
+                        assert flow.output_revision == 2 and flow.leaf_rows == 1
                         patch = compute_financial_patch(captured, derive_edit_impact(before, after, "split_amount"))
                         previous = {project: entry["values"] for project, entry in snapshot.financial_baseline.items()}
                         values = financial_patch_values(previous, patch, source_tokens_by_project={
@@ -146,10 +166,15 @@ def test_scalar_patch_uses_atomic_financial_seals(postgres_dsn, monkeypatch, fai
                         plan = await prepare_financial_publication_from_values(cur, snapshot, prepared)
                         result = await _publish_project_financial_inputs(cur, job, guard, plan)
                         assert result.output_revision == output_before[-1]["output_revision"] + 1
-                        if fail_after_publication:
+                        if failure_stage == "financial":
                             raise RuntimeError("injected after financial publication")
             except RuntimeError as exc:
-                assert fail_after_publication and str(exc) == "injected after financial publication"
+                assert failure_stage == "financial" and str(exc) == "injected after financial publication"
+            except ValueError as exc:
+                assert str(exc) == {
+                    "missing_baseline": "scalar FLOW publication requires complete financial leaf baselines",
+                    "sibling_baseline": "scalar FLOW publication found a changed sibling baseline",
+                }[failure_stage]
             heads_after = await _rows(repository, "select project_id,financial_revision,xmin::text as physical "
                                       "from business_project_financial_heads order by project_id")
             assert [head for head in heads_after if head["project_id"] == "deferred-peer"] == [
@@ -161,6 +186,7 @@ def test_scalar_patch_uses_atomic_financial_seals(postgres_dsn, monkeypatch, fai
                 assert await _rows(repository, "select * from business_project_rollup_outputs order by output_revision") == output_before
                 assert leaf == {"split_amount": Decimal(25), "output_revision": 1}
                 assert await _rows(repository, "select row_id from split_rows where row_id='published-1-0'") == []
+                assert await _rows(repository, "select * from business_flow_projection_outputs order by output_revision") == flow_before
             else:
                 assert leaf == {"split_amount": Decimal("35.75"), "output_revision": 2}
                 current = (await _rows(repository, "select values,input_proof,input_hash from business_project_financial_snapshot_read "
@@ -171,6 +197,16 @@ def test_scalar_patch_uses_atomic_financial_seals(postgres_dsn, monkeypatch, fai
                 from business_api.change_events import canonical_content_hash
                 assert canonical_content_hash(current["input_proof"]) == current["input_hash"]
                 assert _status(postgres_dsn)["state"] == "ready"
+                assert (await _rows(repository, "select revision from business_projection_revisions where projection_key='flow'"))[0]["revision"] == 2
+                assert (await _rows(repository, "select leaf_rows from business_flow_projection_outputs where output_revision=2"))[0]["leaf_rows"] == 1
+            fingerprints_after = await _rows(repository, "select *,xmin::text as physical from "
+                "business_flow_leaf_financial_fingerprints order by row_id")
+            for old, current in zip(fingerprints_before, fingerprints_after, strict=True):
+                if fail_after_publication or old["row_id"] != "published-1-0":
+                    assert old == current
+                else:
+                    assert old["financial_hash"] != current["financial_hash"]
+                    assert old["output_hash"] != current["output_hash"]
             assert (await _rows(repository, "select amount from source_transactions where record_key='published-1'"))[0]["amount"] == "50"
         finally:
             await repository._pool.close()

@@ -36,6 +36,32 @@ No production changes, final Gate, production migrations or performance claims h
 made. Each status requires evidence; a passing pure helper test does not satisfy
 PostgreSQL, real UI, independent clients or the full-scale timing requirements.
 
+## Scalar FLOW and financial generation checkpoint, 2026-09-13
+
+- Added `publish_scalar_flow_edit` to join scalar typed/leaf edits to the
+  existing FLOW counter and output publication. The full worker and scalar
+  transaction share `_publish_flow_output`; one edited leaf publishes a one-row
+  generation without rebuilding or rebinding sibling leaves.
+- The scalar path reads the exact record's stored financial input baseline,
+  updates it and its resolved output hash with the existing source-difference
+  functions, and rejects missing baselines or differences on sibling identities.
+  It requires this deployment's record writer guard. This prevents a later source
+  import from comparing against an obsolete pre-edit fingerprint.
+- Extended the real typed/leaf/financial transaction test to use this FLOW
+  publisher. Both FLOW and financial generations commit together; post-financial
+  failure rolls back FLOW output, typed rows, leaf changes and fingerprints.
+  Corrupt/missing baseline cases roll back. Unchanged fingerprints retain both
+  content and physical tuple versions. The active project's sealed financial
+  status remains ready after the successful generation.
+- 21 real PostgreSQL cases passed in 54.55s, including the retained deletion/
+  restore FLOW worker regressions and four scalar transaction cases
+  (`.codex/scalar-flow-real-regression.xml`). All 75 leaf projection tests passed
+  in 6.12s (`.codex/scalar-flow-shared-writer.xml`); Ruff and diff checks passed.
+- The production mutation route and outbox/ACK/SSE are still pending. These
+  tests establish an internal joint publication transaction, not a finished
+  desktop edit path or P95 qualification. No final Gate, generated docs,
+  production writes or release took place.
+
 ## Scalar financial publication transaction checkpoint, 2026-09-13
 
 - Full financial preparation now delegates its coverage/identity/metadata and
