@@ -76,6 +76,23 @@ def test_explicit_write_scope_preserves_read_fences_without_writing_foreign_proj
         replace(scope, write_project_ids=("outside",))
 
 
+def test_publication_read_expansion_preserves_exact_record_writes():
+    mutation = DependencyScope(project_ids=("A",), source_records=(("speed", "edited"),),
+        flow_numbers=("EDITED",), candidate_write=True, write_project_ids=("A",),
+        comparison_project_ids=("A",))
+    reads = DependencyScope(project_ids=("A", "B"),
+        source_records=(("speed", "peer"),), flow_numbers=("PEER",), ramp=True)
+    expanded = mutation.with_read_dependencies(reads)
+    assert set(expanded.keys) == set(mutation.keys) | set(reads.keys)
+    assert expanded.write_keys == mutation.write_keys
+    assert expanded.with_read_dependencies(reads) == expanded
+    for key in ("record:speed:missing", "project:B"):
+        with pytest.raises(ValueError, match="candidate fence"):
+            replace(expanded, write_dependency_keys=(key,))
+    with pytest.raises(ValueError, match="same-organization"):
+        mutation.with_read_dependencies(replace(reads, org_id="foreign"))
+
+
 @pytest.mark.parametrize("projects", [[], ["A"]])
 def test_v2_batch_identity_never_grants_global_write(projects):
     from business_api.dependency_scopes import projection_global_write, projection_write_projects
@@ -120,7 +137,7 @@ def test_scope_caches_exact_keys_after_freezing_caller_containers(candidate_writ
     assert scope == expected and hash(scope) == prior_hash == hash(expected)
     assert scope.keys == keys and scope.write_keys == writes
     assert scope.keys is scope.keys and scope.write_keys is scope.write_keys
-    assert "_keys" not in repr(scope) and "_write_keys" not in repr(scope)
+    assert ", _keys=" not in repr(scope) and ", _write_keys=" not in repr(scope)
 
 
 @pytest.mark.parametrize("global_first", [True, False])

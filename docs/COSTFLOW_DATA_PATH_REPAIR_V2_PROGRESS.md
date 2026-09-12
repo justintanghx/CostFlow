@@ -36,6 +36,35 @@ No production changes, final Gate, production migrations or performance claims h
 made. Each status requires evidence; a passing pure helper test does not satisfy
 PostgreSQL, real UI, independent clients or the full-scale timing requirements.
 
+## Mutation and publication read-fence checkpoint, 2026-09-13
+
+- Publication preparation needs additional project source/candidate reads. The
+  previous `candidate_write` representation would promote these additional
+  read keys to dependency writes. Added optional internal
+  `write_dependency_keys` and `DependencyScope.with_read_dependencies` to retain
+  the mutation's exact write keys while expanding its read fence. Existing jobs
+  keep the prior None semantics; project/comparison writes remain separate.
+- Publication snapshots can bind an internally derived `_edit_mutation_scope`.
+  Preparation and final acquisition both derive the same expanded fence and
+  retain the existing version and financial-baseline checks. Cross-organization,
+  out-of-fence and mismatched financial scopes are rejected.
+- The scalar PostgreSQL transaction now derives its scope from an actual typed
+  mutation, acquires the publication fence, and invokes the existing accounting
+  mutation lock entry before typed/leaf/FLOW/financial writes. The nested lock
+  does not expand the scope or advance versions again. Database assertions
+  verify exactly the original write keys change, each by one; additional read
+  keys do not change. Existing atomic rollback assertions remain intact.
+- Focused dependency/scalar run: 23 passed and 3 repr assertions initially
+  failed because the new public name contains `_keys`. The assertions now check
+  exact private cache field names; all 3 plus the new scope contract passed
+  (4 passed, 4.15s). Thus all 26 selected cases passed across these runs.
+  Evidence: `.codex/scalar-mutation-dependency-regression.xml` and
+  `.codex/scalar-scope-contracts.xml`. Ruff and whitespace checks passed.
+- Actual mutation API dispatch, authoritative ACK/SSE and client consumption
+  remain unfinished. This checkpoint establishes the compatible lock sequence
+  needed for that dispatch; it is not an API or performance completion claim.
+  No production writes, final Gate, generated documentation or release.
+
 ## Scalar FLOW and financial generation checkpoint, 2026-09-13
 
 - Added `publish_scalar_flow_edit` to join scalar typed/leaf edits to the

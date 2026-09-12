@@ -83,6 +83,7 @@ async def _initial_financial(repository):
 def test_scalar_patch_uses_atomic_financial_seals(postgres_dsn, monkeypatch, failure_stage):
     from decimal import Decimal
 
+    from business_api.dependency_scopes import mutation_scope
     from business_api.financial_edit import (
         compute_financial_patch,
         derive_edit_impact,
@@ -90,6 +91,7 @@ def test_scalar_patch_uses_atomic_financial_seals(postgres_dsn, monkeypatch, fai
         load_financial_inputs,
         read_financial_edit_leaf,
     )
+    from business_api.financial_ledger_accounting import lock_accounting_mutation_scope
     from business_api.flow_financial_changes import (
         FinancialLeafBaseline,
         publish_financial_leaf_baseline,
@@ -134,15 +136,28 @@ def test_scalar_patch_uses_atomic_financial_seals(postgres_dsn, monkeypatch, fai
             try:
                 async with repository._pool.connection() as conn:
                     async with conn.cursor() as cur:
+                        user = UserContext(user_id="test", role="super_admin")
+                        body = MutationDryRunRequest(operation="update", entity_type="split_row", entity_id="published-1-0",
+                            client_mutation_id=job["job_id"], expected_revision=1,
+                            payload={"project_id": "project-1", "field_key": "split_amount", "new_value": "35.75"})
+                        edit_scope = await mutation_scope(cur, (body,), user)
+                        job["_edit_mutation_scope"] = edit_scope
+                        versions_before = {row["scope_key"]: row["revision"] for row in await (await cur.execute(
+                            "select scope_key,revision from business_dependency_revisions where org_id='local'")).fetchall()}
                         snapshot = await capture_project_publication_snapshot(cur, job, write=True)
                         guard = await lock_project_publication_snapshot(cur, job, snapshot)
+                        assert set(edit_scope.keys) <= set(guard.scope.keys)
+                        assert guard.scope.write_keys == edit_scope.write_keys
+                        await lock_accounting_mutation_scope(cur, body, user)
+                        versions_after = {row["scope_key"]: row["revision"] for row in await (await cur.execute(
+                            "select scope_key,revision from business_dependency_revisions where org_id='local'")).fetchall()}
+                        assert {key for key in versions_before.keys() | versions_after.keys()
+                                if versions_before.get(key, 0) != versions_after.get(key, 0)} == set(edit_scope.write_keys)
+                        assert all(versions_after[key] == versions_before.get(key, 0) + 1 for key in edit_scope.write_keys)
                         before = await read_financial_edit_leaf(cur, org_id="local", row_id="published-1-0")
                         impact = derive_edit_impact(before, {**before, "split_amount": Decimal("35.75")}, "split_amount")
                         captured = await load_financial_inputs(cur, impact, guard=guard)
-                        body = MutationDryRunRequest(operation="update", entity_type="split_row", entity_id="published-1-0",
-                            client_mutation_id=job["job_id"], expected_revision=before["output_revision"],
-                            payload={"project_id": "project-1", "field_key": "split_amount", "new_value": "35.75"})
-                        await apply_split_row_mutation(cur, body, UserContext(user_id="test", role="super_admin"))
+                        await apply_split_row_mutation(cur, body, user)
                         manual = await (await cur.execute("select revision from split_rows where row_id='published-1-0'")).fetchone()
                         if failure_stage == "missing_baseline":
                             await cur.execute("delete from business_flow_leaf_financial_fingerprints where row_id='published-1-0'")

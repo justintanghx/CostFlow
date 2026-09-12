@@ -78,7 +78,14 @@ async def _snapshot_scope(cur, job, *, org_id, selected, write, global_write, ca
         records = (source_record_scope(dict(job)) or ()) if write else ()
         scope = await _requested_scope(cur, org_id, selected, records, write, captured_scopes=captured_scopes,
                                        exact_write=projection_write_projects(job) is not None)
-        return _explicit_projection_scope(scope, job)
+        scope = _explicit_projection_scope(scope, job)
+        mutation_scope = job.get("_edit_mutation_scope")
+        if mutation_scope is not None:
+            if (not isinstance(mutation_scope, DependencyScope)
+                    or mutation_scope.write_project_ids != scope.write_project_ids):
+                raise ReadModelUnavailable("edit publication scope differs from its financial mutation")
+            scope = mutation_scope.with_read_dependencies(scope)
+        return scope
     await cur.execute("select project_id from cloud_project_master where org_id=%s "
                       "and coalesce(is_deleted,0)=0 order by project_id", (org_id,))
     projects = tuple(row["project_id"] for row in await cur.fetchall())

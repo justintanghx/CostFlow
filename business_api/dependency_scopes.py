@@ -48,6 +48,9 @@ class DependencyScope:
     # financial/comparison writes, even when a broad read fence is required.
     write_project_ids: tuple[str, ...] | None = None
     comparison_project_ids: tuple[str, ...] | None = None
+    # Internal publication reads may include records/candidates this mutation
+    # does not modify. None retains the existing task protocol's semantics.
+    write_dependency_keys: tuple[str, ...] | None = None
     _keys: tuple[str, ...] = field(init=False, repr=False, compare=False, hash=False)
     _write_keys: tuple[str, ...] = field(init=False, repr=False, compare=False, hash=False)
 
@@ -79,6 +82,28 @@ class DependencyScope:
             if self.candidate_write:
                 writes.update(key for key in keys if not key.startswith(("project:", "comparison:")))
             object.__setattr__(self, "_write_keys", tuple(sorted(writes)))
+        if self.write_dependency_keys is not None:
+            dependencies = tuple(sorted(set(self.write_dependency_keys)))
+            if (self.write_project_ids is None or not set(dependencies) <= set(keys)
+                    or any(key.startswith(("project:", "comparison:")) for key in dependencies)
+                    or dependencies and not self.candidate_write):
+                raise ValueError("explicit dependency writes must be covered by the candidate fence")
+            object.__setattr__(self, "write_dependency_keys", dependencies)
+            projects = {key for key in self._write_keys if key.startswith(("project:", "comparison:"))}
+            object.__setattr__(self, "_write_keys", tuple(sorted(projects | set(dependencies))))
+
+    def with_read_dependencies(self, reads):
+        """Expand a scalar mutation's publication fence without expanding writes."""
+        if (not isinstance(reads, DependencyScope) or reads.org_id != self.org_id
+                or self.global_write or reads.global_write or self.write_project_ids is None):
+            raise ValueError("publication reads require an explicit same-organization mutation scope")
+        return replace(self,
+            project_ids=tuple(sorted(set(self.project_ids) | set(reads.project_ids))),
+            source_records=tuple(sorted(set(self.source_records) | set(reads.source_records))),
+            flow_numbers=tuple(sorted(set(self.flow_numbers) | set(reads.flow_numbers))),
+            ramp=self.ramp or reads.ramp,
+            write_dependency_keys=tuple(key for key in self.write_keys
+                                        if not key.startswith(("project:", "comparison:"))))
 
     @property
     def keys(self):
