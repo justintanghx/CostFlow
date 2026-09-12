@@ -31,6 +31,97 @@ class FinancialPatch:
     result: tuple | None
 
 
+@dataclass(frozen=True)
+class ScalarEditPreparation:
+    field: str
+    before: dict
+    inputs: ProjectFinancialInputs
+    snapshot: object
+    guard: object
+    job: dict
+
+
+async def prepare_scalar_edit(cur, body, user, *, operation_id):
+    """Capture server authority before the existing typed mutation is applied.
+
+    The repository still owns request authorization, OCC, idempotency, history,
+    audit and commit. Call before its row locks, in that same transaction.
+    """
+    from .deferred_project_publication import read_project_input_statuses
+    from .dependency_scopes import mutation_changes_candidates, mutation_scope
+    from .postgres_mutations import _descriptor_field_key
+    from .project_analysis_outputs import _build_with_transaction_reader
+    from .project_publication_inputs import (
+        capture_project_publication_snapshot,
+        lock_project_publication_snapshot,
+    )
+    from .read_models import ReadModelUnavailable
+
+    field = _descriptor_field_key(body)
+    if (body.entity_type != "split_row" or body.operation != "update" or field not in _FIELDS
+            or user.org_id != "local" or not operation_id):
+        raise ValueError("scalar preparation requires a supported deployment leaf edit")
+    scope = await mutation_scope(cur, (body,), user)
+    if scope.global_write or scope.write_project_ids is None:
+        raise ValueError("scalar preparation requires resolved leaf ownership")
+    projects = scope.write_project_ids
+    job = {"job_id": "scalar:" + operation_id, "operation_id": operation_id,
+        "job_type": "recalculate_project_rollups", "project_ids": list(projects),
+        "_edit_mutation_scope": scope, "request_scope": {
+            "scope_version": 2, "scope_kind": "records", "global_reason": None,
+            "source_records": [{"source_key": source, "record_key": record} for source, record in scope.source_records],
+            "write_project_ids": list(projects), "comparison_project_ids": list(scope.comparison_project_ids or ()),
+            "candidate_change": mutation_changes_candidates(body), "requires_supplier_rollup": False}}
+    snapshot = await capture_project_publication_snapshot(cur, job, write=True)
+    statuses = await _build_with_transaction_reader(cur, lambda fetchall:
+        read_project_input_statuses(fetchall, org_id=user.org_id, project_ids=projects)) if projects else {}
+    for project in projects:
+        if statuses[project]["state"] != "ready" or project not in snapshot.financial_baseline:
+            raise ReadModelUnavailable("scalar edit requires a current sealed financial baseline")
+    guard = await lock_project_publication_snapshot(cur, job, snapshot)
+    before = await read_financial_edit_leaf(cur, org_id=user.org_id, row_id=body.entity_id)
+    inputs = await load_project_financial_inputs(cur, projects, org_id=user.org_id)
+    return ScalarEditPreparation(field, before, inputs, snapshot, guard, job)
+
+
+async def publish_scalar_edit(cur, prepared: ScalarEditPreparation, *, expected_manual_revision):
+    """Finish FLOW and financial authority after the repository's typed write.
+
+    Returns server data for the committed delta; the caller must persist its
+    audit/outbox and commit before reporting success or delivering any event.
+    """
+    from .flow_projection_jobs import publish_scalar_flow_edit
+    from .project_analysis_outputs import (
+        _publish_project_financial_inputs,
+        prepare_financial_publication_from_values,
+    )
+    from .project_rollup_jobs import PreparedProjectRollup, _load_summary_source_project_tokens
+
+    after, flow = await publish_scalar_flow_edit(cur, before=prepared.before, field=prepared.field,
+        expected_manual_revision=expected_manual_revision, guard=prepared.guard)
+    patch = compute_financial_patch(prepared.inputs, derive_edit_impact(prepared.before, after, prepared.field))
+    prior = {project: entry["values"] for project, entry in prepared.snapshot.financial_baseline.items()}
+    tokens = await _load_summary_source_project_tokens(cur, patch.changed_project_ids)
+    changed = financial_patch_values(prior, patch,
+        source_tokens_by_project={project: tokens.get(project, ()) for project in patch.changed_project_ids})
+    projects = prepared.snapshot.financial_project_ids
+    revision = prepared.snapshot.financial_revision
+    values = {**prior, **changed}
+    if projects:
+        # A no-op amount/code change may advance its input version but must not
+        # allocate a new immutable financial body. The shared publisher dedupes
+        # equal bodies while sealing the new exact dependency vector.
+        financial = PreparedProjectRollup(projects, values, financial_changed=bool(patch.changed_project_ids))
+        plan = await prepare_financial_publication_from_values(cur, prepared.snapshot, financial)
+        result = await _publish_project_financial_inputs(cur, prepared.job, prepared.guard, plan)
+        revision = result.output_revision
+        await cur.execute("select project_id,values from business_project_financial_current_read "
+                          "where org_id=%s and project_id=any(%s::text[])", (prepared.before["org_id"], list(projects)))
+        values = {row["project_id"]: row["values"] for row in await cur.fetchall()}
+    return {"leaf": after, "flow_revision": flow.output_revision, "financial_revision": revision,
+            "changed_project_ids": patch.changed_project_ids, "financial_values": values}
+
+
 def financial_patch_values(prior_values: dict, patch: FinancialPatch, *, source_tokens_by_project: dict) -> dict:
     """Render only changed projects with the full publisher's financial fields.
 

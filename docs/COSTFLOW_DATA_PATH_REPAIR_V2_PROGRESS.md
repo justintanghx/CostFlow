@@ -36,6 +36,31 @@ No production changes, final Gate, production migrations or performance claims h
 made. Each status requires evidence; a passing pure helper test does not satisfy
 PostgreSQL, real UI, independent clients or the full-scale timing requirements.
 
+## Scalar edit transaction orchestration checkpoint, 2026-09-13
+
+- Added `prepare_scalar_edit` and `publish_scalar_edit` around the established
+  domain and publisher seams. Preparation derives scope from the typed request,
+  verifies current sealed baselines with the shared batched status reader,
+  locks publication inputs and captures the authoritative old leaf and financial
+  inputs. No client-provided old value or predicted new leaf is trusted.
+- The caller applies its existing typed mutation between preparation and
+  publication. Publication derives the actual after leaf, publishes FLOW and
+  source fingerprints, calculates the shared financial patch and publishes
+  financial proofs/versions in that same transaction. Current source tokens are
+  read for changed projects; returned financial values are read back from the
+  published generation, including the publisher-assigned financial version.
+- Same-value edits reseal any advanced input vector without allocating a new
+  immutable financial body. A stale/unsealed baseline is rejected before the
+  typed mutation. The repository still must own authorization, OCC, idempotency,
+  history, audit, outbox and transaction commit.
+- Seven focused real PostgreSQL cases passed in 22.28s: amount change, same
+  amount, same code and the four established scalar rollback/baseline cases
+  (`.codex/scalar-edit-orchestration.xml`). Additional preparation fence evidence
+  is in `.codex/scalar-edit-preparation-fences.xml`. Ruff and diff checks passed.
+- These entry points are ready for repository integration; the actual API
+  dispatch and ACK/SSE are not connected yet. This is not completion of P3 or
+  its latency acceptance. No production mutations, final Gate or release.
+
 ## Mutation and publication read-fence checkpoint, 2026-09-13
 
 - Publication preparation needs additional project source/candidate reads. The

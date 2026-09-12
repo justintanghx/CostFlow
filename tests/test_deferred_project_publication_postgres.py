@@ -79,6 +79,74 @@ async def _initial_financial(repository):
     assert await _rows(repository, "select project_id from business_project_runtime_snapshots") == []
 
 
+@pytest.mark.parametrize(("field", "value"), [("split_amount", "25"), ("split_amount", "35.75"),
+                                              ("recognized_cost_code", "01-01-0010")])
+def test_scalar_edit_preparation_reads_authority_and_dedupes_unchanged_cost(postgres_dsn, monkeypatch, field, value):
+    from business_api.financial_edit import prepare_scalar_edit, publish_scalar_edit
+    from business_api.financial_ledger_accounting import lock_accounting_mutation_scope
+    from business_api.flow_financial_changes import (
+        FinancialLeafBaseline,
+        publish_financial_leaf_baseline,
+        publish_resolved_financial_leaf_outputs,
+    )
+    from business_api.models import MutationDryRunRequest
+    from business_api.postgres_mutations import apply_split_row_mutation
+
+    monkeypatch.setenv("BUSINESS_PROJECT_PUBLICATION_MODE", DEFERRED_PUBLICATION_MODE)
+    changed_amount = field == "split_amount" and value == "35.75"
+
+    async def scenario():
+        repository = PostgresBusinessRepository(postgres_dsn)
+        try:
+            await _initial_financial(repository)
+            async with repository._pool.connection() as conn:
+                async with conn.cursor() as cur:
+                    await publish_financial_leaf_baseline(cur, org_id="local", source_key="", source_records=None,
+                        before=FinancialLeafBaseline({}, 0))
+                    await publish_resolved_financial_leaf_outputs(cur, org_id="local", source_key="", source_records=None)
+            heads = await _rows(repository, "select project_id,financial_revision from business_project_financial_heads order by project_id")
+            operation = uuid.uuid4().hex
+            user = UserContext(user_id="test", role="super_admin")
+            body = MutationDryRunRequest(operation="update", entity_type="split_row", entity_id="published-1-0",
+                client_mutation_id=operation, expected_revision=1,
+                payload={"project_id": "project-1", "field_key": field, "new_value": value})
+            async with repository._pool.connection() as conn:
+                async with conn.cursor() as cur:
+                    prepared = await prepare_scalar_edit(cur, body, user, operation_id=operation)
+                    assert prepared.before["split_amount"] == 25
+                    await lock_accounting_mutation_scope(cur, body, user)
+                    await apply_split_row_mutation(cur, body, user)
+                    manual = await (await cur.execute("select revision from split_rows where row_id='published-1-0'")).fetchone()
+                    result = await publish_scalar_edit(cur, prepared, expected_manual_revision=manual["revision"])
+                    assert result["flow_revision"] == 2
+                    assert result["financial_values"]["project-1"]["summary_incurred_cost"] == (130.75 if changed_amount else 120)
+            current = await _rows(repository, "select project_id,financial_revision from business_project_financial_heads order by project_id")
+            if not changed_amount:
+                assert current == heads and result["changed_project_ids"] == ()
+            else:
+                assert result["changed_project_ids"] == ("project-1",)
+                assert current[0] == heads[0]  # Independent deferred-peer.
+            published = (await _rows(repository, "select values from business_project_financial_current_read where project_id='project-1'"))[0]["values"]
+            assert result["financial_values"]["project-1"] == published
+            assert _status(postgres_dsn)["state"] == "ready"
+            if changed_amount:
+                from business_api.read_models import ReadModelUnavailable
+
+                async with repository._pool.connection() as conn:
+                    await conn.execute("update business_dependency_revisions set revision=revision+1 "
+                                       "where org_id='local' and scope_key='project:project-1'")
+                outputs = await _rows(repository, "select output_revision from business_project_rollup_outputs order by output_revision")
+                with pytest.raises(ReadModelUnavailable, match="current sealed financial baseline"):
+                    async with repository._pool.connection() as conn:
+                        async with conn.cursor() as cur:
+                            await prepare_scalar_edit(cur, body, user, operation_id=uuid.uuid4().hex)
+                assert await _rows(repository, "select output_revision from business_project_rollup_outputs order by output_revision") == outputs
+        finally:
+            await repository._pool.close()
+
+    _run_async(scenario())
+
+
 @pytest.mark.parametrize("failure_stage", [None, "financial", "missing_baseline", "sibling_baseline"])
 def test_scalar_patch_uses_atomic_financial_seals(postgres_dsn, monkeypatch, failure_stage):
     from decimal import Decimal
