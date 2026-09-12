@@ -36,6 +36,26 @@ No production changes, final Gate, production migrations or performance claims h
 made. Each status requires evidence; a passing pure helper test does not satisfy
 PostgreSQL, real UI, independent clients or the full-scale timing requirements.
 
+## Guarded server leaf input checkpoint, 2026-09-13
+
+- `read_financial_edit_leaf` resolves a unique stable row ID to its source,
+  then reads canonical facts within that exact source scope. It captures project,
+  code, amount, dynamic membership, vendor/allocation identity and projected/manual
+  revisions. Contract attribution follows the same explicit-override-first join
+  as the full financial loader; an explicit empty association remains empty.
+- `load_financial_inputs` requires the existing matching transaction guard to
+  cover organization, affected projects and the source record. It validates the
+  guard and compares a fresh complete server leaf against the captured before
+  image before loading financial inputs. No client amount/scope hint replaces
+  the authoritative before image. This is read-only preparation, not publication.
+- Real PostgreSQL capture/patch/fresh-read comparison passed (6.45s), including
+  missing guard, changed leaf, missing row and explicit-empty contract precedence:
+  `.codex/financial-edit-capture.xml`. The 62 contract/financial-authority checks,
+  Ruff and whitespace checks also passed.
+- Still required: integrate typed mutation, direct leaf write, financial version
+  and proof publication, outbox and ACK/SSE in one transaction. No synchronous
+  user-path, performance, final Gate or production-release completion is claimed.
+
 ## Financial input organization binding checkpoint, 2026-09-13
 
 - `ProjectFinancialInputs` now carries its organization. The input loader takes

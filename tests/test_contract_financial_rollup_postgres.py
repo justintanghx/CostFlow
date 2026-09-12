@@ -21,6 +21,52 @@ from tests.test_project_analysis_outputs_postgres import _seed
 postgres_dsn = _postgres_dsn
 
 
+def test_edit_input_capture_requires_guard_and_current_server_leaf(postgres_dsn):
+    from business_api.dependency_scopes import DependencyScope, acquire_scope
+    from business_api.financial_edit import (
+        compute_financial_patch,
+        derive_edit_impact,
+        load_financial_inputs,
+        read_financial_edit_leaf,
+    )
+
+    async def scenario():
+        repository = PostgresBusinessRepository(postgres_dsn)
+        try:
+            await _seed(repository)
+            async with repository._pool.connection() as conn:
+                async with conn.cursor() as cur:
+                    guard = await acquire_scope(cur, DependencyScope(project_ids=("project-1",),
+                        source_records=(("ramp", "published-1"),)))
+                    before = await read_financial_edit_leaf(cur, org_id="local", row_id="published-1-0")
+                    assert before["split_amount"] == 25 and before["manual_revision"] == 0
+                    impact = derive_edit_impact(before, {**before, "split_amount": 31}, "split_amount")
+                    with pytest.raises(ValueError, match="complete dependency guard"):
+                        await load_financial_inputs(cur, impact, guard=None)
+                    captured = await load_financial_inputs(cur, impact, guard=guard)
+                    patch = compute_financial_patch(captured, impact)
+                    assert captured.project_ids == ("project-1",)
+                    await cur.execute("update business_flow_projection_leaf_rows set split_amount=31 "
+                                      "where row_id='published-1-0'")
+                    assert patch.result == await _load_p1_project_financial_facts(cur, ("project-1",))
+                    with pytest.raises(ValueError, match="changed before input capture"):
+                        await load_financial_inputs(cur, impact, guard=guard)
+                    with pytest.raises(ValueError, match="current leaf identity"):
+                        await read_financial_edit_leaf(cur, org_id="local", row_id="missing")
+                    await cur.execute("""insert into business_contract_attribution_rows(org_id,row_id,
+                        project_id,contract_ids_json,output_revision) values
+                        ('local','published-1-0','project-1','["automatic-contract"]',1)""")
+                    automatic = await read_financial_edit_leaf(cur, org_id="local", row_id="published-1-0")
+                    assert json.loads(automatic["contract_ids_json"]) == ["automatic-contract"]
+                    await cur.execute("""insert into cloud_contract_row_overrides(org_id,row_id,contract_ids_json)
+                        values('local','published-1-0','[]')""")
+                    overridden = await read_financial_edit_leaf(cur, org_id="local", row_id="published-1-0")
+                    assert json.loads(overridden["contract_ids_json"]) == []
+        finally:
+            await repository._pool.close()
+    _run_async(scenario())
+
+
 def test_financial_input_organization_is_bound_with_same_project_id(postgres_dsn):
     async def scenario():
         repository = PostgresBusinessRepository(postgres_dsn)

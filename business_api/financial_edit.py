@@ -7,7 +7,11 @@ from copy import deepcopy
 from dataclasses import dataclass, replace
 from decimal import Decimal
 
-from .project_rollup_jobs import ProjectFinancialInputs, compute_project_financial_facts
+from .project_rollup_jobs import (
+    ProjectFinancialInputs,
+    compute_project_financial_facts,
+    load_project_financial_inputs,
+)
 
 
 @dataclass(frozen=True)
@@ -28,6 +32,53 @@ class FinancialPatch:
 
 _FIELDS = frozenset({"recognized_cost_code", "recognized_project_name", "split_amount",
                      "include_in_dynamic", "recognized_vendor_name", "remark", "attributed_contract"})
+
+
+async def read_financial_edit_leaf(cur, *, org_id: str, row_id: str) -> dict:
+    """Resolve one published leaf, using the same contract precedence as rollups."""
+    from .canonical_cost_facts import canonical_flow_cost_facts_cte
+
+    await cur.execute("select source_key,record_key from business_flow_projection_leaf_rows "
+                      "where org_id=%s and row_id=%s and is_leaf=true", (org_id, row_id))
+    identities = await cur.fetchall()
+    if len(identities) != 1:
+        raise ValueError("financial edit requires one current leaf identity")
+    source = identities[0]
+    await cur.execute(f"""with {canonical_flow_cost_facts_cte(record_scoped=True)}
+        select fact.org_id,fact.source_key,fact.record_key,fact.row_id,fact.project_id,
+          fact.cost_code,fact.split_amount,fact.include_in_dynamic,fact.output_revision,
+          fact.leaf_vendor_id,fact.leaf_vendor_name,fact.allocation_line_id,
+          coalesce(manual.revision,0) as manual_revision,
+          coalesce(override.contract_ids_json,attribution.contract_ids_json,'[]') as contract_ids_json
+        from canonical_flow_cost_facts fact
+        left join split_rows manual on manual.org_id=fact.org_id and manual.row_id=fact.row_id
+          and coalesce(manual.is_deleted,0)=0
+        left join cloud_contract_row_overrides override on override.org_id=fact.org_id and override.row_id=fact.row_id
+          and coalesce(override.is_deleted,0)=0
+        left join business_contract_attribution_rows attribution
+          on attribution.org_id=fact.org_id and attribution.row_id=fact.row_id and attribution.project_id=fact.project_id
+        where fact.row_id=%s""", (org_id, [source["source_key"]], [source["record_key"]], org_id, row_id))
+    rows = await cur.fetchall()
+    if len(rows) != 1:
+        raise ValueError("financial edit leaf authority is unavailable or ambiguous")
+    return dict(rows[0])
+
+
+async def load_financial_inputs(cur, impact: EditImpact, *, guard) -> ProjectFinancialInputs:
+    """Bind captured aggregates and the old leaf to an existing transaction guard."""
+    from .dependency_scopes import ScopeGuard, validate_projection_scope
+
+    org_id = impact.before["org_id"]
+    record = impact.before["source_key"], impact.before["record_key"]
+    if (not isinstance(guard, ScopeGuard) or guard.scope.org_id != org_id
+            or not set(impact.project_ids) <= set(guard.scope.project_ids)
+            or not guard.scope.global_write and record not in guard.scope.source_records):
+        raise ValueError("financial edit inputs require the complete dependency guard")
+    await validate_projection_scope(cur, guard)
+    current = await read_financial_edit_leaf(cur, org_id=org_id, row_id=impact.before["row_id"])
+    if current != impact.before:
+        raise ValueError("financial edit leaf changed before input capture")
+    return await load_project_financial_inputs(cur, impact.project_ids if impact.financial_changed else (), org_id=org_id)
 
 
 def _amount(value):
