@@ -21,7 +21,7 @@ from tests.test_project_analysis_outputs_postgres import _seed
 postgres_dsn = _postgres_dsn
 
 
-@pytest.mark.parametrize("failure_stage", [None, "manual", "leaf"])
+@pytest.mark.parametrize("failure_stage", [None, "manual", "leaf", "stale_vendor"])
 def test_staged_leaf_write_and_typed_override_share_transaction(postgres_dsn, failure_stage):
     from business_api.dependency_scopes import DependencyScope, acquire_scope
     from business_api.financial_edit import read_financial_edit_leaf, write_projected_leaf_edit
@@ -35,12 +35,17 @@ def test_staged_leaf_write_and_typed_override_share_transaction(postgres_dsn, fa
             async with repository._pool.connection() as conn:
                 peers = await (await conn.execute("select row_id,split_amount,xmin::text as physical_version "
                     "from business_flow_projection_leaf_rows where row_id<>'published-1-0' order by row_id")).fetchall()
+                vendors = await (await conn.execute("select *,xmin::text as physical_version "
+                    "from business_vendor_resolution_rows order by source_key,record_key")).fetchall()
             try:
                 async with repository._pool.connection() as conn:
                     async with conn.cursor() as cur:
                         guard = await acquire_scope(cur, DependencyScope(project_ids=("project-1",),
                             source_records=(("ramp", "published-1"),)))
                         before = await read_financial_edit_leaf(cur, org_id="local", row_id="published-1-0")
+                        if failure_stage == "stale_vendor":
+                            await cur.execute("update business_vendor_resolution_rows set flow_output_revision=0 "
+                                              "where source_key='ramp' and record_key='published-1'")
                         body = MutationDryRunRequest(operation="update", entity_type="split_row", entity_id="published-1-0",
                             client_mutation_id="staged-edit", expected_revision=before["output_revision"],
                             payload={"project_id": "project-1", "field_key": "split_amount", "new_value": "35.75"})
@@ -58,6 +63,8 @@ def test_staged_leaf_write_and_typed_override_share_transaction(postgres_dsn, fa
                             raise RuntimeError("injected edit failure")
             except RuntimeError as exc:
                 assert str(exc) == "injected edit failure" and failure_stage is not None
+            except ValueError as exc:
+                assert failure_stage == "stale_vendor" and str(exc) == "scalar edit requires a current unchanged record supplier match"
             async with repository._pool.connection() as conn:
                 leaf = await (await conn.execute("select split_amount,output_revision from business_flow_projection_leaf_rows "
                     "where row_id='published-1-0'")).fetchone()
@@ -68,6 +75,17 @@ def test_staged_leaf_write_and_typed_override_share_transaction(postgres_dsn, fa
                 assert await (await conn.execute("select row_id,split_amount,xmin::text as physical_version "
                     "from business_flow_projection_leaf_rows where row_id<>'published-1-0' order by row_id")).fetchall() == peers
                 assert (await (await conn.execute("select amount from source_transactions where record_key='published-1'")).fetchone())["amount"] == "50"
+                current_vendors = await (await conn.execute("select *,xmin::text as physical_version "
+                    "from business_vendor_resolution_rows order by source_key,record_key")).fetchall()
+                for old, current in zip(vendors, current_vendors, strict=True):
+                    if failure_stage or old["record_key"] != "published-1":
+                        assert old == current
+                    else:
+                        assert current["flow_output_revision"] == 2
+                        assert {key: value for key, value in current.items() if key not in {
+                            "flow_output_revision", "updated_at", "physical_version"}} == {
+                            key: value for key, value in old.items() if key not in {
+                                "flow_output_revision", "updated_at", "physical_version"}}
         finally:
             await repository._pool.close()
     _run_async(scenario())

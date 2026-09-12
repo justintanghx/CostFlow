@@ -36,6 +36,36 @@ No production changes, final Gate, production migrations or performance claims h
 made. Each status requires evidence; a passing pure helper test does not satisfy
 PostgreSQL, real UI, independent clients or the full-scale timing requirements.
 
+## Scalar financial publication transaction checkpoint, 2026-09-13
+
+- Full financial preparation now delegates its coverage/identity/metadata and
+  retained-size checks to `prepare_financial_publication_from_values`. A scalar
+  patch can enter this same proof and immutable version publisher without
+  repeating full financial calculation. Protected scope is mandatory; foreign
+  projects and ambiguous empty scoped replacements are rejected.
+- The real transaction test initially failed with `vendor.current_rows=1`:
+  staging a new leaf generation left its record supplier match bound to the old
+  generation. Scalar staging now verifies the prior match, source batch, payee,
+  recognition schema and record guard, and advances only that record's required
+  leaf binding. Supplier identity/body/output generation and unrelated supplier
+  physical tuples remain unchanged. A stale match fails and rolls back rather
+  than being accepted as current.
+- Real typed amount edit 25 to 35.75, projected leaf update, financial proof and
+  version publication execute in one PostgreSQL transaction. Published cost is
+  130.75 and paid amount 95.75; financial status is ready. The independent peer's
+  financial head and physical version, and source amount 50, stay unchanged.
+  Failure after publication rolls back typed rows, leaves, financial heads and
+  outputs. Manual/leaf failure and stale supplier cases also verify rollback.
+- Six focused PostgreSQL cases passed in 17.36s; eight retained publication
+  checks (proof tampering, post-write fences, capacity and disjoint publication)
+  passed in 27.25s. Evidence: `.codex/scalar-financial-publisher.xml` and
+  `.codex/scalar-shared-publication-regression.xml`. These are test-suite elapsed
+  times, not edit performance measurements.
+- This is the internal transaction integration seam. The production mutation
+  route, FLOW head/outbox/ACK/SSE and client application are not connected yet;
+  P3 remains incomplete. No full Gate, generated docs, production mutation,
+  release or performance acceptance was performed.
+
 ## Financial patch publication values checkpoint, 2026-09-13
 
 - Extracted `project_financial_detail_values` from the current full publisher.

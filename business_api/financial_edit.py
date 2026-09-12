@@ -171,6 +171,9 @@ async def write_projected_leaf_edit(cur, *, before: dict, field: str, expected_m
         after.split_amount, output_revision, before["org_id"], *record, before["row_id"], before["output_revision"]))
     if not await cur.fetchone():
         raise ValueError("projected edit lost its before version")
+    from .vendor_supplier_jobs import advance_scalar_leaf_vendor_binding
+
+    await advance_scalar_leaf_vendor_binding(cur, before=before, output_revision=output_revision, guard=guard)
     return await read_financial_edit_leaf(cur, org_id=before["org_id"], row_id=before["row_id"])
 
 

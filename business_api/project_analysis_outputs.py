@@ -270,14 +270,33 @@ async def rebuild_project_analysis(cur, job):
 
 async def _prepare_financial_publication(cur, job, snapshot):
     """Perform the costly financial/coverage reads without holding a writer gate."""
-    from .dependency_scopes import candidate_directory_hash
-    from .postgres_read_models import PostgresReadModelProvider
-    from .project_facts_publication import MAX_PREPARED_BYTES
     from .project_rollup_jobs import prepare_project_rollup_inputs
 
     effective = {**job, "project_ids": (job.get("project_ids") or []) if snapshot.scope.global_write
                  else list(snapshot.financial_project_ids)}
     prepared = await prepare_project_rollup_inputs(cur, effective, full_scope=snapshot.scope.global_write)
+    return await prepare_financial_publication_from_values(cur, snapshot, prepared)
+
+
+async def prepare_financial_publication_from_values(cur, snapshot, prepared):
+    """Bind already calculated financial values to the shared publication proof.
+
+    Scalar edits and full preparation use the same coverage, identity, metadata
+    and capacity checks. The caller must retain the protected input snapshot;
+    this function neither acquires a writer guard nor commits a transaction.
+    """
+    from .dependency_scopes import candidate_directory_hash
+    from .postgres_read_models import PostgresReadModelProvider
+    from .project_facts_publication import MAX_PREPARED_BYTES
+    from .project_publication_inputs import ProjectPublicationInputSnapshot
+    from .project_rollup_jobs import PreparedProjectRollup
+
+    if (not isinstance(snapshot, ProjectPublicationInputSnapshot) or not snapshot.write
+            or not isinstance(prepared, PreparedProjectRollup)
+            or not set(prepared.values_by_project) <= set(snapshot.financial_project_ids)
+            or (not snapshot.scope.global_write and not prepared.project_ids
+                and not prepared.copy_forward and prepared.replay is None)):
+        raise ReadModelUnavailable("financial values exceed the protected publication scope")
     if prepared.replay is not None:
         retained_bytes = await _build_with_transaction_reader(cur, lambda _fetchall:
             _serialized_preparation_bytes(snapshot.retained_inputs()))

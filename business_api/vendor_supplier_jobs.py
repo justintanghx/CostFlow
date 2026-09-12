@@ -23,6 +23,53 @@ VENDOR_RECOGNITION_SCHEMA_VERSION = "vendor_names.v2"
 SUPPLIER_ROLLUP_JOB_TYPE = "recalculate_supplier_rollups"
 SUPPLIER_ROLLUP_KEY = "supplier_rollup"
 
+
+async def advance_scalar_leaf_vendor_binding(cur, *, before, output_revision, guard):
+    """Keep an unchanged record-level match bound to a scalar leaf generation.
+
+    Called immediately after a guarded leaf-only edit. Source payee, supplier
+    rules and record overrides are not edited here. A stale/missing match must
+    still fail; this cannot repair an uncomputed supplier identity.
+    """
+    from .dependency_scopes import ScopeGuard
+
+    held = getattr(cur.connection, "_costflow_dependency_scope", None)
+    record = before["source_key"], before["record_key"]
+    if (not isinstance(guard, ScopeGuard) or not held or not held[2]
+            or guard.scope.org_id != before["org_id"]
+            or not guard.scope.global_write and record not in guard.scope.source_records):
+        raise ValueError("scalar vendor binding requires the record write guard")
+    await validate_projection_scope(cur, guard)
+    await cur.execute("""select resolution.flow_output_revision,resolution.source_batch_id,
+        resolution.raw_payee,resolution.effective_match_key,resolution.recognition_schema_version,
+        source.source_batch_id as current_batch,coalesce(source.payee,'') as current_payee,
+        (select max(case when leaf.row_id=%s then %s else leaf.output_revision end)
+         from business_flow_projection_leaf_rows leaf where leaf.org_id=resolution.org_id
+           and leaf.source_key=resolution.source_key and leaf.record_key=resolution.record_key
+           and leaf.is_leaf=true) as before_revision,
+        (select max(leaf.output_revision) from business_flow_projection_leaf_rows leaf
+         where leaf.org_id=resolution.org_id and leaf.source_key=resolution.source_key
+           and leaf.record_key=resolution.record_key and leaf.is_leaf=true) as after_revision
+        from business_vendor_resolution_rows resolution join source_transactions source
+          on source.org_id=resolution.org_id and source.source_key=resolution.source_key
+          and source.record_key=resolution.record_key and coalesce(source.is_deleted,0)=0
+        where resolution.org_id=%s and resolution.source_key=%s and resolution.record_key=%s
+        for update of resolution""", (before["row_id"], before["output_revision"], before["org_id"], *record))
+    row = await cur.fetchone()
+    if (not row or row["flow_output_revision"] != row["before_revision"]
+            or row["source_batch_id"] != row["current_batch"]
+            or _text(row["raw_payee"]) != _text(row["current_payee"])
+            or row["effective_match_key"] is None
+            or row["recognition_schema_version"] != VENDOR_RECOGNITION_SCHEMA_VERSION
+            or row["after_revision"] != max(row["before_revision"], output_revision)):
+        raise ValueError("scalar edit requires a current unchanged record supplier match")
+    if row["before_revision"] != row["after_revision"]:
+        await cur.execute("""update business_vendor_resolution_rows
+            set flow_output_revision=%s,updated_at=now()
+            where org_id=%s and source_key=%s and record_key=%s""",
+            (row["after_revision"], before["org_id"], *record))
+
+
 def _vendor_resolution_coverage_sql(*, record_scoped: bool = False) -> str:
     # Count the whole organization for the retained publication protocol, but
     # freshness belongs to the records this operation actually rebuilt. Each

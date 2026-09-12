@@ -79,6 +79,105 @@ async def _initial_financial(repository):
     assert await _rows(repository, "select project_id from business_project_runtime_snapshots") == []
 
 
+@pytest.mark.parametrize("fail_after_publication", [False, True])
+def test_scalar_patch_uses_atomic_financial_seals(postgres_dsn, monkeypatch, fail_after_publication):
+    from decimal import Decimal
+
+    from business_api.financial_edit import (
+        compute_financial_patch,
+        derive_edit_impact,
+        financial_patch_values,
+        load_financial_inputs,
+        read_financial_edit_leaf,
+        write_projected_leaf_edit,
+    )
+    from business_api.models import MutationDryRunRequest
+    from business_api.postgres_mutations import apply_split_row_mutation
+    from business_api.project_analysis_outputs import (
+        _publish_project_financial_inputs,
+        prepare_financial_publication_from_values,
+    )
+    from business_api.project_publication_inputs import (
+        capture_project_publication_snapshot,
+        lock_project_publication_snapshot,
+    )
+    from business_api.project_rollup_jobs import PreparedProjectRollup
+
+    monkeypatch.setenv("BUSINESS_PROJECT_PUBLICATION_MODE", DEFERRED_PUBLICATION_MODE)
+
+    async def scenario():
+        repository = PostgresBusinessRepository(postgres_dsn)
+        try:
+            await _initial_financial(repository)
+            heads_before = await _rows(repository, "select project_id,financial_revision,xmin::text as physical "
+                                       "from business_project_financial_heads order by project_id")
+            output_before = await _rows(repository, "select * from business_project_rollup_outputs order by output_revision")
+            job = {"job_id": uuid.uuid4().hex, "job_type": "recalculate_project_rollups",
+                   "project_ids": ["project-1"], "request_scope": {
+                       "scope_version": 2, "scope_kind": "records", "global_reason": None,
+                       "source_records": [{"source_key": "ramp", "record_key": "published-1"}],
+                       "write_project_ids": ["project-1"], "comparison_project_ids": ["project-1"]}}
+            try:
+                async with repository._pool.connection() as conn:
+                    async with conn.cursor() as cur:
+                        snapshot = await capture_project_publication_snapshot(cur, job, write=True)
+                        guard = await lock_project_publication_snapshot(cur, job, snapshot)
+                        before = await read_financial_edit_leaf(cur, org_id="local", row_id="published-1-0")
+                        impact = derive_edit_impact(before, {**before, "split_amount": Decimal("35.75")}, "split_amount")
+                        captured = await load_financial_inputs(cur, impact, guard=guard)
+                        body = MutationDryRunRequest(operation="update", entity_type="split_row", entity_id="published-1-0",
+                            client_mutation_id=job["job_id"], expected_revision=before["output_revision"],
+                            payload={"project_id": "project-1", "field_key": "split_amount", "new_value": "35.75"})
+                        await apply_split_row_mutation(cur, body, UserContext(user_id="test", role="super_admin"))
+                        manual = await (await cur.execute("select revision from split_rows where row_id='published-1-0'")).fetchone()
+                        after = await write_projected_leaf_edit(cur, before=before, field="split_amount",
+                            expected_manual_revision=manual["revision"], output_revision=2, guard=guard)
+                        patch = compute_financial_patch(captured, derive_edit_impact(before, after, "split_amount"))
+                        previous = {project: entry["values"] for project, entry in snapshot.financial_baseline.items()}
+                        values = financial_patch_values(previous, patch, source_tokens_by_project={
+                            project: value["summary_source_project_tokens"] for project, value in previous.items()})
+                        prepared = PreparedProjectRollup(patch.changed_project_ids, values)
+                        from business_api.read_models import ReadModelUnavailable
+                        with pytest.raises(ReadModelUnavailable, match="protected publication scope"):
+                            await prepare_financial_publication_from_values(cur, snapshot,
+                                PreparedProjectRollup(("deferred-peer",), {"deferred-peer": {}}))
+                        with pytest.raises(ReadModelUnavailable, match="protected publication scope"):
+                            await prepare_financial_publication_from_values(cur, snapshot, PreparedProjectRollup((), {}))
+                        plan = await prepare_financial_publication_from_values(cur, snapshot, prepared)
+                        result = await _publish_project_financial_inputs(cur, job, guard, plan)
+                        assert result.output_revision == output_before[-1]["output_revision"] + 1
+                        if fail_after_publication:
+                            raise RuntimeError("injected after financial publication")
+            except RuntimeError as exc:
+                assert fail_after_publication and str(exc) == "injected after financial publication"
+            heads_after = await _rows(repository, "select project_id,financial_revision,xmin::text as physical "
+                                      "from business_project_financial_heads order by project_id")
+            assert [head for head in heads_after if head["project_id"] == "deferred-peer"] == [
+                head for head in heads_before if head["project_id"] == "deferred-peer"]
+            leaf = (await _rows(repository, "select split_amount,output_revision from business_flow_projection_leaf_rows "
+                               "where row_id='published-1-0'"))[0]
+            if fail_after_publication:
+                assert heads_after == heads_before
+                assert await _rows(repository, "select * from business_project_rollup_outputs order by output_revision") == output_before
+                assert leaf == {"split_amount": Decimal(25), "output_revision": 1}
+                assert await _rows(repository, "select row_id from split_rows where row_id='published-1-0'") == []
+            else:
+                assert leaf == {"split_amount": Decimal("35.75"), "output_revision": 2}
+                current = (await _rows(repository, "select values,input_proof,input_hash from business_project_financial_snapshot_read "
+                    "where project_id='project-1' and output_revision=(select max(output_revision) from business_project_rollup_outputs)"))[0]
+                assert current["values"]["summary_incurred_cost"] == 130.75
+                assert current["values"]["summary_paid_amount"] == 95.75
+                assert current["input_proof"]["schema_version"] == 2
+                from business_api.change_events import canonical_content_hash
+                assert canonical_content_hash(current["input_proof"]) == current["input_hash"]
+                assert _status(postgres_dsn)["state"] == "ready"
+            assert (await _rows(repository, "select amount from source_transactions where record_key='published-1'"))[0]["amount"] == "50"
+        finally:
+            await repository._pool.close()
+
+    _run_async(scenario())
+
+
 def test_many_project_seal_reuses_validated_inputs_and_batches_atomic_writes(postgres_dsn, monkeypatch):
     import json
 
