@@ -465,7 +465,7 @@ def test_independent_financial_version_schema_preserves_history_and_ownership(po
                     "(org_id,project_id,financial_revision,values,content_hash) values('local',%s,%s,%s,%s)",
                     (project, revision, Jsonb(values), canonical_content_hash(values)))
             await conn.execute("insert into business_project_financial_heads values('local','A',2),('local','B',1)")
-            await conn.execute("insert into business_project_financial_publications values "
+            await conn.execute("insert into business_project_financial_publications(org_id,output_revision,project_id,financial_revision) values "
                 "('local',1,'A',1),('local',1,'B',1),('local',2,'A',2),('local',2,'B',1)")
             history = await (await conn.execute("select publication.output_revision,publication.project_id,version.values "
                 "from business_project_financial_publications publication join business_project_financial_versions version "

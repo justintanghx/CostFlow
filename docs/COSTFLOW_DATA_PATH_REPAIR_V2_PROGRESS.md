@@ -36,6 +36,27 @@ No production changes, final Gate, migrations or performance claims have been
 made. Each status requires evidence; a passing pure helper test does not satisfy
 PostgreSQL, real UI, independent clients or the full-scale timing requirements.
 
+## Financial publisher switch checkpoint, 2026-09-13
+
+- Both financial publisher paths now use independent versions. Removed the old
+  copy-forward body INSERT and organization-wide current-row version UPDATE.
+  New publications insert compact project/version maps; unchanged heads receive
+  no writes. Version, seal, mapping and head INSERTs use bounded batches of 100.
+- Migration 068 separates immutable input seals from financial versions. A new
+  proof can bind unchanged financial values without creating another financial
+  version. History maps retain the seal valid at that publication. Latest old
+  output conversion is transactional; original historical snapshots remain.
+- Real publisher checks prove repeated no-op calculation retains two versions;
+  changing one project's financial input adds only its version, preserves the
+  peer head xmin and historical values, and leaves old physical snapshot/current
+  tables empty. Version, mapping and output fault injection all roll back the
+  financial publication. Four targeted variants passed.
+- Eleven actual API/project-facts/publisher cases passed on the switched writer.
+  Older tests inspecting legacy physical tables still need adaptation and the
+  new 438-project write path needs its own qualification. Bulk publication,
+  compatibility conversion and production-equivalent migration rehearsal remain
+  open; no final Gate or production mutation occurred.
+
 ## Financial version read adapter checkpoint, 2026-09-13
 
 - Migration 067 adds an explicit output storage schema and invoker-security

@@ -1170,3 +1170,58 @@ def test_financial_coverage_reference_validation_and_legacy_read(postgres_dsn, m
             await repository._pool.close()
 
     _run_async(scenario())
+
+
+@pytest.mark.parametrize("fault", [None, "versions", "publications", "outputs"])
+def test_real_publisher_reuses_peer_versions_and_keeps_history(postgres_dsn, monkeypatch, fault):
+    monkeypatch.setenv("BUSINESS_PROJECT_PUBLICATION_MODE", DEFERRED_PUBLICATION_MODE)
+
+    async def scenario():
+        repository = PostgresBusinessRepository(postgres_dsn)
+        try:
+            await _initial_financial(repository)
+            initial = await _rows(repository, "select * from business_project_financial_versions order by project_id")
+            assert len(initial) == 2
+            peer = await _rows(repository, "select *,xmin::text as physical_revision from business_project_financial_heads "
+                              "where project_id='deferred-peer'")
+            async with repository._pool.connection() as conn:
+                await _queue_job(conn, uuid.uuid4().hex, [], request_scope={"publication_mode": DEFERRED_PUBLICATION_MODE})
+            assert (await repository.run_queued_compute_jobs(max_jobs=1)).completed == 1
+            assert await _rows(repository, "select * from business_project_financial_versions order by project_id") == initial
+            changed = await _commit(repository, UserContext(user_id="version-editor", role="super_admin"),
+                "project_profile", "project-1", payload={"field_key": "main_living_area", "new_value": 100})
+            assert changed.queued_jobs
+            before_maps = await _rows(repository, "select * from business_project_financial_publications order by output_revision,project_id")
+            before_outputs = await _rows(repository, "select * from business_project_rollup_outputs order by output_revision")
+            if fault:
+                from psycopg import AsyncCursor
+
+                execute = AsyncCursor.execute
+                table = "business_project_rollup_outputs" if fault == "outputs" else "business_project_financial_" + fault
+                async def fail_write(cur, query, *args, **kwargs):
+                    if str(query).startswith("insert into " + table):
+                        raise RuntimeError("injected financial storage failure")
+                    return await execute(cur, query, *args, **kwargs)
+                monkeypatch.setattr(AsyncCursor, "execute", fail_write)
+            result = await repository.run_queued_compute_jobs(max_jobs=10)
+            if fault:
+                assert result.failed > 0, result.model_dump()
+                assert await _rows(repository, "select * from business_project_financial_versions order by project_id") == initial
+                assert await _rows(repository, "select * from business_project_financial_publications order by output_revision,project_id") == before_maps
+                assert await _rows(repository, "select * from business_project_rollup_outputs order by output_revision") == before_outputs
+                return
+            assert result.failed == 0 and result.completed > 0, result.model_dump()
+            versions = await _rows(repository, "select * from business_project_financial_versions order by project_id,financial_revision")
+            assert len(versions) == 3
+            assert await _rows(repository, "select *,xmin::text as physical_revision from business_project_financial_heads "
+                              "where project_id='deferred-peer'") == peer
+            assert await _rows(repository, "select * from business_project_rollup_snapshot_rows") == []
+            assert await _rows(repository, "select * from business_project_rollup_rows") == []
+            historical = await _rows(repository, "select project_id,values from business_project_financial_snapshot_read "
+                                     "where output_revision=1 order by project_id")
+            assert historical == [{"project_id": row["project_id"], "values": row["values"]} for row in initial]
+            assert (await asyncio.to_thread(_status, postgres_dsn, "project-1"))["state"] == "ready"
+        finally:
+            await repository._pool.close()
+
+    _run_async(scenario())
