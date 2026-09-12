@@ -2278,12 +2278,7 @@ class PostgresReadModelProvider:
                   on flow_code_dictionary.org_id=leaf.org_id
                  and flow_code_dictionary.code_text={source_code_input}
                 """
-            detail_query = f"""
-                {scope_cte_sql}
-                select {recognized_project_sql} as recognized_project_id,
-                       {cursor_project_sql} as cursor_project_id,
-                       leaf.source_key, leaf.record_key,
-                       leaf.record_id, leaf.row_id, leaf.parent_row_id, leaf.level,
+            record_sibling_columns = """
                        array(
                          select distinct sibling.recognized_project_id
                          from business_flow_projection_leaf_rows sibling
@@ -2299,7 +2294,43 @@ class PostgresReadModelProvider:
                          where sibling.org_id=leaf.org_id and sibling.source_key=leaf.source_key
                            and sibling.record_key=leaf.record_key and sibling.is_leaf=true
                          order by sibling.row_id
-                       ) as record_row_ids,
+                       ) as record_row_ids
+            """
+            record_sibling_join = ""
+            if complete_scan:
+                scope_cte_sql += f""",
+                flow_record_targets as materialized (
+                  select distinct leaf.org_id,leaf.source_key,leaf.record_key
+                  {detail_from_sql}
+                  where leaf.org_id=%s and leaf.is_leaf=true
+                ), flow_record_siblings as materialized (
+                  select sibling.org_id,sibling.source_key,sibling.record_key,
+                         array_agg(sibling.row_id order by sibling.row_id) as record_row_ids,
+                         coalesce(array_agg(distinct sibling.recognized_project_id
+                           order by sibling.recognized_project_id) filter
+                           (where nullif(btrim(sibling.recognized_project_id),'') is not null),
+                           array[]::text[]) as record_project_ids
+                  from flow_record_targets target
+                  join business_flow_projection_leaf_rows sibling
+                    on sibling.org_id=target.org_id and sibling.source_key=target.source_key
+                   and sibling.record_key=target.record_key and sibling.is_leaf=true
+                  group by sibling.org_id,sibling.source_key,sibling.record_key
+                )
+                """
+                detail_params = (*detail_params[:-1], self._org_id, detail_params[-1])
+                record_sibling_columns = "record_siblings.record_project_ids, record_siblings.record_row_ids"
+                record_sibling_join = """
+                left join flow_record_siblings record_siblings
+                  on record_siblings.org_id=leaf.org_id and record_siblings.source_key=leaf.source_key
+                 and record_siblings.record_key=leaf.record_key
+                """
+            detail_query = f"""
+                {scope_cte_sql}
+                select {recognized_project_sql} as recognized_project_id,
+                       {cursor_project_sql} as cursor_project_id,
+                       leaf.source_key, leaf.record_key,
+                       leaf.record_id, leaf.row_id, leaf.parent_row_id, leaf.level,
+                       {record_sibling_columns},
                        leaf.sort_order, leaf.is_leaf,
                        leaf.project_name as split_project_name,
                        leaf.cost_code as split_cost_code,
@@ -2397,6 +2428,7 @@ class PostgresReadModelProvider:
                        {canonical_content_row_sql}
                           as canonical_content_row
                 {detail_from_sql}
+                {record_sibling_join}
                 join source_transactions source
                   on source.source_key=leaf.source_key and source.record_key=leaf.record_key
                  and coalesce(source.is_deleted,0)=0

@@ -134,6 +134,10 @@ def test_complete_flow_one_detail_query_matches_legacy_pages(postgres_dsn, proje
                     "row_id,level,sort_order,is_leaf,recognized_project_id,split_amount,output_revision) "
                     "select 'local','ramp','complete-'||n,10000+n,'complete-'||n,0,0,true,'project-1',1,1 "
                     "from generate_series(1,1010) n")
+                await conn.execute("insert into business_flow_projection_leaf_rows(org_id,source_key,record_key,record_id,"
+                    "row_id,level,sort_order,is_leaf,recognized_project_id,split_amount,output_revision) values "
+                    "('local','ramp','published-1',901,'shared-other-project',0,3,true,'project-2',10,1),"
+                    "('foreign','ramp','published-1',901,'foreign-private-row',0,0,true,'private-project',10,1)")
                 await conn.execute("insert into business_contract_attribution_rows(org_id,row_id,contract_ids_json,output_revision) "
                     "values('local','published-1-0','[\"auto\"]',9),"
                     "('local','published-1-1','[\"automatic-replaced\"]',9),"
@@ -158,7 +162,7 @@ def test_complete_flow_one_detail_query_matches_legacy_pages(postgres_dsn, proje
             complete = await asyncio.to_thread(provider.read_complete_flow_projection_at_event,
                 project_ids=projects, event_sequence=7)
             assert not complete["has_more"] and not complete["next_cursor"]
-            assert len(complete["details"]) == (0 if projects == ("empty-project",) else 1013)
+            assert len(complete["details"]) == (0 if projects == ("empty-project",) else 1013 if projects else 1014)
             if complete["details"]:
                 rows = {row["row_id"]: row for row in complete["details"]}
                 for row_id, contracts, revision in (
@@ -169,6 +173,13 @@ def test_complete_flow_one_detail_query_matches_legacy_pages(postgres_dsn, proje
                     assert rows[row_id]["contract_ids"] == contracts
                     assert rows[row_id]["contract_override_revision"] == revision
                 assert "private-contract" not in str(complete)
+                assert "foreign-private-row" not in str(complete)
+                for row_id in ("published-1-0", "published-1-1"):
+                    assert rows[row_id]["record_row_ids"] == ["published-1-0", "published-1-1", "shared-other-project"]
+                    assert rows[row_id]["project_ids"] == ["project-1", "project-2"]
+                    assert rows[row_id]["recognized_project_id"] == "project-1"
+                if projects:
+                    assert "shared-other-project" not in rows
                 assert rows["published-1-0"]["sw_cost_code"] == "01-01-0010 Labor | missing"
                 assert rows["published-2-0"]["sw_cost_code"] == "01-01-0000 Labor"
                 assert rows["complete-1"]["sw_cost_code"] == "01-01-0010 Labor"
@@ -189,6 +200,9 @@ def test_complete_flow_one_detail_query_matches_legacy_pages(postgres_dsn, proje
                 token_scans = [node for node in nodes if node.get("Node Type") == "Function Scan"
                                and node.get("Alias") == "source_code"]
                 assert len(token_scans) == 1 and token_scans[0]["Actual Loops"] == 3, token_scans
+                sibling_groups = [node for node in nodes if node.get("Subplan Name") == "CTE flow_record_siblings"]
+                assert len(sibling_groups) == 1 and sibling_groups[0]["Actual Loops"] == 1, sibling_groups
+                assert sibling_groups[0]["Actual Rows"] == 1012
             assert not any("attribution_lookup" in sql or "attribution_map" in sql for sql in provider.queries)
             assert sum("as canonical_content_row" in sql for sql in provider.queries) == 1
             assert not any(") canonical_rows order by" in sql for sql in provider.queries)

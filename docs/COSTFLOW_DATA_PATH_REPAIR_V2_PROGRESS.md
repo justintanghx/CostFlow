@@ -36,6 +36,25 @@ No production changes, final Gate, production migrations or performance claims h
 made. Each status requires evidence; a passing pure helper test does not satisfy
 PostgreSQL, real UI, independent clients or the full-scale timing requirements.
 
+## Complete FLOW sibling aggregation checkpoint, 2026-09-13
+
+- Complete FLOW gathers unique authorized source-record identities and aggregates
+  sibling row/project arrays once per `(org_id, source_key, record_key)`. The main
+  detail query joins these aggregates instead of running two sibling subqueries
+  for every leaf. Bounded/exact compatibility readers retain their existing path.
+- Scope filtering still selects visible leaves, while same-record sibling identity
+  arrays retain their previous semantics. A leaf's recognized project is never
+  borrowed from its sibling, and foreign-organization identities remain excluded.
+- PostgreSQL fixture contains 1,014 organization leaves (1,013 project leaves),
+  1,012 source records, a cross-project split and a foreign-organization collision.
+  EXPLAIN ANALYZE asserts the sibling aggregation executes once with 1,012 groups.
+  Org/project/empty results match legacy rows, hashes, rollups and footer values.
+- Focused PostgreSQL: 3 passed in 32.12 s, `.codex/flow-sibling-final.xml`.
+  Read regression: 12 passed in 6.72 s, `.codex/flow-sibling-read-regression.xml`.
+  Ruff and whitespace checks passed; no final Gate or production changes.
+- Wire-level sibling sharing, streaming encoding, client single-store application
+  and full-size timing/memory qualification still remain to complete P4/P5.
+
 ## Complete FLOW source-code text sharing checkpoint, 2026-09-13
 
 - The complete query collects distinct `(org_id, source code text)` inputs and

@@ -3165,3 +3165,9 @@ Complete FLOW also shares source-code dictionary displays by distinct organizati
 and source text within the read transaction. Compatibility reads use the same parser
 SQL directly. This preserves source-field precedence and unknown-code display while
 avoiding per-leaf token expansion for repeated source text.
+
+Complete FLOW aggregates sibling identities once per organization/source/record and
+joins the shared result to leaves. Visible scope filtering and each leaf's recognized
+project stay independent from its same-record sibling identity arrays; foreign-org
+rows cannot enter those arrays. This removes repeated SQL aggregation; shared wire
+representation is a separate pending transport change.
