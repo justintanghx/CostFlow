@@ -407,7 +407,7 @@ def _version_rows(rows, keys):
 def _proof_versions(proof, *, org_id, project_id):
     try:
         if (not isinstance(proof, dict) or type(proof["schema_version"]) is not int
-                or proof["schema_version"] != 1 or proof["org_id"] != org_id
+                or proof["schema_version"] not in (1, 2) or proof["org_id"] != org_id
                 or proof["project_id"] != project_id):
             raise ValueError
         inputs = proof["inputs"]

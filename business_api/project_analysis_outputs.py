@@ -327,6 +327,7 @@ async def _publish_project_financial_inputs(cur, job, guard, plan):
     from .project_rollup_jobs import publish_prepared_project_rollup
     from .project_runtime_outputs import (
         load_publication_terminal_jobs,
+        persist_terminal_coverage,
         publication_terminal_coverage,
     )
 
@@ -353,10 +354,15 @@ async def _publish_project_financial_inputs(cur, job, guard, plan):
         comparisons[row["project_id"]].append({**row, **{
             key: str(row[key]) if row[key] is not None else None for key in ("ledger_amount", "flow_amount")}})
     del rows
+    coverage_refs = {}
+    for project in projects:
+        ids = tuple(publication_terminal_coverage(terminal_jobs, project))
+        if ids not in coverage_refs:
+            coverage_refs[ids] = await persist_terminal_coverage(cur, org_id="local", job_ids=ids)
     publication = {project: {**plan.publication[project],
         "ledger_comparison_hash": comparison_content_hash(comparisons[project]),
         "ledger_comparison_input_hash": job.get("_ledger_comparison_input_hashes", {}).get(project, ""),
-        "included_terminal_jobs": publication_terminal_coverage(terminal_jobs, project),
+        "terminal_coverage_hash": coverage_refs[tuple(publication_terminal_coverage(terminal_jobs, project))],
     } for project in projects}
     proofs = await capture_project_input_proofs(cur, org_id="local", project_ids=projects, guard=guard,
                                                snapshot=plan.snapshot, include_hash=False, financial_only=True)
@@ -366,7 +372,7 @@ async def _publish_project_financial_inputs(cur, job, guard, plan):
     if retained_bytes > MAX_PREPARED_BYTES:
         raise ReadModelUnavailable("financial input proofs exceed the bounded publication capacity")
     for project in projects:
-        proof = {**proofs[project]["proof"], "publication": publication[project]}
+        proof = {**proofs[project]["proof"], "schema_version": 2, "publication": publication[project]}
         encoded = json.dumps(proof, ensure_ascii=False, sort_keys=True,
                              separators=(",", ":"), allow_nan=False).encode("utf-8")
         retained_bytes += len(encoded)
@@ -465,10 +471,11 @@ async def _prepare_project_materialization(cur, job, snapshot):
         return PreparedProjectMaterialization(snapshot, org_id, project, existing["revision"], target, input_hash,
                                                existing=existing, retained_bytes=snapshot_bytes)
     publication = state["input_proof"].get("publication")
+    covered_terminal_jobs = state.get("included_terminal_jobs")
     if (not isinstance(publication, dict)
-            or not isinstance(publication.get("included_terminal_jobs"), list)
-            or len(publication["included_terminal_jobs"]) > 10000
-            or any(not isinstance(item, str) or not item for item in publication["included_terminal_jobs"])
+            or not isinstance(covered_terminal_jobs, list)
+            or len(covered_terminal_jobs) > 10000
+            or any(not isinstance(item, str) or not item for item in covered_terminal_jobs)
             or not isinstance(publication.get("metadata"), dict)
             or not isinstance(publication.get("flow_identity"), dict)
             or not isinstance(publication.get("source_coverage"), dict)
@@ -484,7 +491,7 @@ async def _prepare_project_materialization(cur, job, snapshot):
         prepared_metadata=publication.get("metadata"), financial_changed=False, candidate_inputs=candidates)
     if prepared["facts"]["scope"]["ledger_comparison_hash"] != publication.get("ledger_comparison_hash"):
         raise ReadModelUnavailable("project ledger comparison differs from its sealed financial inputs")
-    prepared["included_terminal_jobs"] = publication["included_terminal_jobs"]
+    prepared["included_terminal_jobs"] = covered_terminal_jobs
     await checkpoint_job(job, stage="project_facts", current=2, total=3)
     sized_bound = await _build_with_transaction_reader(cur, lambda _fetchall:
         bind_project_facts(prepared, revision=revision, directory=candidates.get("directory"),

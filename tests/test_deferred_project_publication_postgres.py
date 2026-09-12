@@ -113,7 +113,7 @@ def test_many_project_seal_reuses_validated_inputs_and_batches_atomic_writes(pos
         return await original_execute(cur, query, *args, **kwargs)
 
     def observed_dumps(value, *args, **kwargs):
-        if (measure_encodings[0] and isinstance(value, dict) and value.get("schema_version") == 1
+        if (measure_encodings[0] and isinstance(value, dict) and value.get("schema_version") in (1, 2)
                 and "inputs" in value and "project_id" in value):
             (proof_encodings if "publication" in value else base_encodings).append(value["project_id"])
         return original_dumps(value, *args, **kwargs)
@@ -128,7 +128,14 @@ def test_many_project_seal_reuses_validated_inputs_and_batches_atomic_writes(pos
             await _seed(repository)
             async with repository._pool.connection() as conn:
                 await conn.execute("insert into cloud_project_master(org_id,project_id,project_name) "
-                    "select 'local','batch-' || number,'Project ' || number from generate_series(1,202) number")
+                    "select 'local','batch-' || number,'Project ' || number from generate_series(1,437) number")
+                await conn.execute("insert into business_mutations(audit_id,operation_id,diagnostics_id,user_id,"
+                    "entity_key,operation,entity_type,base_revision,revision) "
+                    "select 'terminal-'||n,'terminal-'||n,'terminal-'||n,'test-user','terminal-'||n,"
+                    "'upsert','project_profile',0,1 from generate_series(1,2219) n")
+                await conn.execute("insert into business_compute_jobs(job_id,audit_id,operation_id,diagnostics_id,"
+                    "job_type,project_ids,status) select 'terminal-'||n,'terminal-'||n,'terminal-'||n,'terminal-'||n,"
+                    "'recalculate_project_rollups','[]'::jsonb,'dead' from generate_series(1,2219) n")
                 await _queue_job(conn, uuid.uuid4().hex, [], request_scope={"publication_mode": DEFERRED_PUBLICATION_MODE})
             run = await repository.run_queued_compute_jobs(max_jobs=1)
             measure_encodings[0] = False
@@ -138,14 +145,22 @@ def test_many_project_seal_reuses_validated_inputs_and_batches_atomic_writes(pos
             rows = await _rows(repository, "select project_id,values,input_proof,input_hash from "
                 "business_project_rollup_snapshot_rows where output_revision=%s order by project_id",
                 (output["output_revision"],))
-            assert len(rows) == output["row_count"] == 203
+            assert len(rows) == output["row_count"] == 438
+            refs = {row["input_proof"]["publication"]["terminal_coverage_hash"] for row in rows}
+            assert len(refs) == 1
+            shared = await _rows(repository, "select job_ids,octet_length(job_ids::text) as bytes from "
+                "business_project_terminal_coverage where content_hash=any(%s::text[])", (list(refs),))
+            assert len(shared) == 1 and len(shared[0]["job_ids"]) == 2219
+            old_bytes = shared[0]["bytes"] * len(rows)
+            new_bytes = shared[0]["bytes"] + sum(len(json.dumps(row["input_proof"]["publication"]["terminal_coverage_hash"])) for row in rows)
+            assert new_bytes <= old_bytes * 0.05
             assert canonical_content_hash([{"project_id": row["project_id"], "values": row["values"]}
                                            for row in rows]) == output["content_hash"]
             assert all(canonical_content_hash(row["input_proof"]) == row["input_hash"] for row in rows)
             assert await _rows(repository, "select project_id from business_project_analysis_heads") == []
             assert len(scope_reads) == 2, "reuse RR project closures after the required final scope recheck"
             assert len(baseline_reads) == 1, "same immutable F must reuse its verified financial baseline"
-            assert batches == [100, 100, 3]
+            assert batches == [100, 100, 100, 100, 38]
             assert len(validations) == 4, "retain entry, publisher, post-publish and worker full-vector checks"
             assert not base_encodings, "the incomplete proof hash is immediately invalidated by publication metadata"
             assert set(proof_encodings) == {row["project_id"] for row in rows}
@@ -194,7 +209,7 @@ def test_financial_publish_retains_independent_proof_and_post_write_fences(postg
             await change_vector(cur, job)
         elif fault == "proof-tamper":
             proof = next(iter(kwargs["input_proofs_by_project"].values()))["proof"]
-            proof["publication"]["included_terminal_jobs"].append("unverified-terminal")
+            proof["publication"]["terminal_coverage_hash"] = "0" * 64
             injected.append("proof")
         result = await original_publish(cur, job, prepared, **kwargs)
         if fault == "after-publisher":
@@ -1033,7 +1048,7 @@ def test_successful_global_repair_covers_prior_failed_source_financial_scope(pos
             for project in ("project-1", "deferred-peer"):
                 status = await asyncio.to_thread(_status, postgres_dsn, project)
                 assert status["state"] == "ready"
-                assert (failed_id in status["input_proof"]["publication"]["included_terminal_jobs"]) == (project == "project-1")
+                assert (failed_id in status["included_terminal_jobs"]) == (project == "project-1")
             assert (await _rows(repository, "select status from business_compute_jobs where job_id=%s", (failed_id,))) == [{"status": "dead"}]
             assert await _rows(repository, "select project_id from business_project_analysis_heads") == []
         finally:
@@ -1084,8 +1099,16 @@ def test_terminal_history_keeps_batch_status_reads_bounded(postgres_dsn, monkeyp
             states, blocks = await asyncio.to_thread(read_batch)
             assert set(states) == set(projects)
             assert all(row["state"] == "ready" for row in states.values())
-            assert all(set(history).issubset(row["input_proof"]["publication"]["included_terminal_jobs"])
+            assert all(set(history).issubset(row["included_terminal_jobs"])
                        for row in states.values())
+            refs = {row["input_proof"]["publication"]["terminal_coverage_hash"] for row in states.values()}
+            assert len(refs) == 1
+            assert len({id(row["included_terminal_jobs"]) for row in states.values()}) == 1
+            assert all("included_terminal_jobs" not in row["input_proof"]["publication"] for row in states.values())
+            async with repository._pool.connection() as conn:
+                shared = await (await conn.execute("select count(*) as count from business_project_terminal_coverage "
+                    "where content_hash=any(%s::text[])", (list(refs),))).fetchone()
+                assert shared["count"] == 1
             # This bounds actual database work, independently of wall-clock
             # speed and planner node names. The old query repeatedly fetched
             # each wide TOAST value despite every terminal job being covered.
@@ -1097,6 +1120,52 @@ def test_terminal_history_keeps_batch_status_reads_bounded(postgres_dsn, monkeyp
             assert (await asyncio.to_thread(_status, postgres_dsn, "project-1"))["state"] == "pending"
             assert (await asyncio.to_thread(_status, postgres_dsn, "deferred-peer"))["state"] == "failed"
             assert (await asyncio.to_thread(_status, postgres_dsn, projects[-1]))["state"] == "ready"
+        finally:
+            await repository._pool.close()
+
+    _run_async(scenario())
+
+
+@pytest.mark.parametrize("mode", ["missing", "corrupt", "legacy"])
+def test_financial_coverage_reference_validation_and_legacy_read(postgres_dsn, monkeypatch, mode):
+    from psycopg.types.json import Jsonb
+
+    from business_api.change_events import canonical_content_hash
+    from business_api.read_models import ReadModelUnavailable
+
+    monkeypatch.setenv("BUSINESS_PROJECT_PUBLICATION_MODE", DEFERRED_PUBLICATION_MODE)
+
+    async def scenario():
+        repository = PostgresBusinessRepository(postgres_dsn)
+        try:
+            await _initial_financial(repository)
+            async with repository._pool.connection() as conn:
+                row = await (await conn.execute("select input_proof from business_project_rollup_snapshot_rows "
+                    "where project_id='project-1' order by output_revision desc limit 1")).fetchone()
+                proof = row["input_proof"]
+                assert proof["schema_version"] == 2
+                ref = proof["publication"]["terminal_coverage_hash"]
+                if mode == "missing":
+                    proof["publication"]["terminal_coverage_hash"] = "0" * 64
+                    await conn.execute("update business_project_rollup_snapshot_rows set input_proof=%s,input_hash=%s "
+                        "where project_id='project-1'", (Jsonb(proof), canonical_content_hash(proof)))
+                elif mode == "corrupt":
+                    await conn.execute("update business_project_terminal_coverage set job_ids=jsonb_build_array('unverified') "
+                                       "where content_hash=%s", (ref,))
+                else:
+                    coverage = await (await conn.execute("select job_ids from business_project_terminal_coverage "
+                                                         "where content_hash=%s", (ref,))).fetchone()
+                    proof["schema_version"] = 1
+                    del proof["publication"]["terminal_coverage_hash"]
+                    proof["publication"]["included_terminal_jobs"] = coverage["job_ids"]
+                    await conn.execute("update business_project_rollup_snapshot_rows set input_proof=%s,input_hash=%s "
+                        "where project_id='project-1'", (Jsonb(proof), canonical_content_hash(proof)))
+            if mode == "legacy":
+                state = await asyncio.to_thread(_status, postgres_dsn, "project-1")
+                assert state["state"] == "ready" and state["input_proof"] == proof
+            else:
+                with pytest.raises(ReadModelUnavailable, match="coverage"):
+                    await asyncio.to_thread(_status, postgres_dsn, "project-1")
         finally:
             await repository._pool.close()
 

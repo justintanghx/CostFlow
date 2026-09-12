@@ -346,7 +346,7 @@ async def publish_prepared_project_rollup(cur: Any, job: dict[str, Any], prepare
         for project_id, sealed in input_proofs_by_project.items():
             proof = sealed.get("proof") if isinstance(sealed, dict) else None
             if (not isinstance(proof, dict) or proof.get("project_id") != project_id
-                    or proof.get("org_id") != ORG_ID or proof.get("schema_version") != 1
+                    or proof.get("org_id") != ORG_ID or proof.get("schema_version") not in (1, 2)
                     or canonical_content_hash(proof) != sealed.get("hash")):
                 raise RuntimeError("sealed project inputs have an invalid identity")
     await cur.execute(

@@ -23,7 +23,7 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 | --- | --- | --- |
 | P0 | In progress | Scope/download RED; full-size measured counters |
 | P1 | In progress | Exact changed-output write scope; source diff protocol; no stamp-only UPDATE |
-| P2 | Pending | Shared proof references; independent immutable project versions; compatible readers |
+| P2 | Shared terminal proofs implemented; versions pending | Shared proof references; independent immutable project versions; compatible readers |
 | P3 | Pending | Atomic financial edit and bounded authoritative ACK/SSE |
 | P4 | Decode guard only | One consistent FLOW scan; complete gzip NDJSON; one streaming decode |
 | P5 | Pending | Single row store, 256-bucket roots, local display changes |
@@ -35,6 +35,30 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 No production changes, final Gate, migrations or performance claims have been
 made. Each status requires evidence; a passing pure helper test does not satisfy
 PostgreSQL, real UI, independent clients or the full-scale timing requirements.
+
+## Shared financial terminal proofs checkpoint, 2026-09-13
+
+- New financial input seals use schema_version 2 and reference the existing
+  business_project_terminal_coverage set by terminal_coverage_hash. Identical
+  sets are inserted once per publication and conflict readback detects corrupt
+  contents without rewriting an existing shared row. Existing schema 1 seals
+  remain readable without altering their stored content or hash.
+- Batch status reads fetch and validate each distinct set once; returned status
+  separates resolved coverage from the immutable input proof. Materialization
+  consumes verified coverage. Input-version validation, worker admission and
+  rollup publication accept both proof versions. Pending and uncovered failed
+  jobs still block readiness.
+- Thirty-seven focused PostgreSQL/API/project-facts checks passed. Added missing
+  reference, corrupt set and legacy-read cases; tamper injection now changes the
+  reference while retaining independent proof/hash rejection. Existing atomic
+  failure and post-write fence assertions remain.
+- Expanded the actual financial publisher test to 438 projects and 2,219
+  terminal jobs: one shared set, all project proof hashes valid, five bounded
+  write batches, logical terminal-list storage reduction above 95%, and second
+  batch fault rolls the publication back. That expanded case passed separately.
+- This does not migrate historical proofs or reclaim physical disk. Independent
+  project financial versions, runtime canonical storage and remaining P2 work
+  are pending. No production changes or final Gate were performed.
 
 ## Supplier restoration scope checkpoint, 2026-09-13
 

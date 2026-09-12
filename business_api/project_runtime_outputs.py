@@ -44,6 +44,47 @@ def publication_terminal_coverage(terminal_jobs, project_id, included_terminal_j
     return failed_jobs
 
 
+async def persist_terminal_coverage(cur, *, org_id, job_ids):
+    """Reuse the existing PostgreSQL canonical set hash for financial proofs."""
+    from psycopg.types.json import Jsonb
+
+    ids = sorted(set(job_ids))
+    if len(ids) > 10000 or any(not isinstance(item, str) or not item for item in ids):
+        raise ReadModelUnavailable("project publication coverage is malformed")
+    await cur.execute("insert into business_project_terminal_coverage(org_id,content_hash,job_ids) "
+        "values(%s,encode(sha256(convert_to(%s::jsonb::text,'UTF8')),'hex'),%s) "
+        "on conflict(org_id,content_hash) do nothing "
+        "returning content_hash,job_ids", (org_id, Jsonb(ids), Jsonb(ids)))
+    row = await cur.fetchone()
+    if row is None:
+        await cur.execute("select content_hash,job_ids from business_project_terminal_coverage where org_id=%s "
+            "and content_hash=encode(sha256(convert_to(%s::jsonb::text,'UTF8')),'hex')", (org_id, Jsonb(ids)))
+        row = await cur.fetchone()
+    if row is None or row["job_ids"] != ids:
+        raise ReadModelUnavailable("project publication coverage hash collision or corruption")
+    return row["content_hash"]
+
+
+def read_terminal_coverages(fetchall, *, org_id, hashes):
+    """Read and verify each referenced set once within the caller's snapshot."""
+    if not hashes:
+        return {}
+    rows = fetchall("select content_hash,job_ids,content_hash="
+        "encode(sha256(convert_to(job_ids::text,'UTF8')),'hex') as valid "
+        "from business_project_terminal_coverage where org_id=%s and content_hash=any(%s::text[])",
+        (org_id, sorted(set(hashes))))
+    result = {}
+    for row in rows:
+        ids = row["job_ids"]
+        if (row["valid"] is not True or not isinstance(ids, list) or len(ids) > 10000
+                or any(not isinstance(item, str) or not item for item in ids) or ids != sorted(set(ids))):
+            raise ReadModelUnavailable("project publication coverage is corrupt")
+        result[row["content_hash"]] = ids
+    if set(result) != set(hashes):
+        raise ReadModelUnavailable("project publication coverage reference is missing")
+    return result
+
+
 async def persist_project_facts(cur, *, org_id, project_id, revision, previous_revision,
                                  facts, digest, metadata, encoded, included_terminal_jobs=None, terminal_jobs=None):
     from psycopg.types.json import Jsonb

@@ -122,10 +122,14 @@ def read_project_input_statuses(fetchall, *, org_id, project_ids):
       left join business_project_rollup_snapshot_rows snapshot
         on snapshot.org_id=project.org_id and snapshot.project_id=project.project_id
         and snapshot.output_revision=latest.output_revision
+      left join business_project_terminal_coverage shared_coverage
+        on shared_coverage.org_id=snapshot.org_id
+        and shared_coverage.content_hash=snapshot.input_proof->'publication'->>'terminal_coverage_hash'
       left join lateral (
         select coalesce(jsonb_object_agg(terminal.job_id,true)
           filter(where terminal.job_id is not null),'{{}}'::jsonb) as terminal_ids
         from jsonb_array_elements_text(case
+          when snapshot.input_proof->>'schema_version'='2' then coalesce(shared_coverage.job_ids,'[]'::jsonb)
           when jsonb_typeof(snapshot.input_proof->'publication'->'included_terminal_jobs')='array'
           then snapshot.input_proof->'publication'->'included_terminal_jobs' else '[]'::jsonb end) terminal(job_id)
       ) coverage on true
@@ -134,22 +138,35 @@ def read_project_input_statuses(fetchall, *, org_id, project_ids):
         (global_repair, sorted(_GLOBAL_MUTATIONS), org_id, list(selected)))
     if tuple(row["project_id"] for row in rows) != selected:
         raise ReadModelUnavailable("project financial scope is unavailable")
+    from .project_runtime_outputs import read_terminal_coverages
+
+    references = set()
+    for row in rows:
+        proof = row.get("input_proof")
+        if isinstance(proof, dict) and proof.get("schema_version") == 2:
+            publication = proof.get("publication")
+            ref = publication.get("terminal_coverage_hash") if isinstance(publication, dict) else None
+            if not isinstance(ref, str) or not _DIGEST.fullmatch(ref):
+                raise ReadModelUnavailable("project financial coverage reference is malformed")
+            references.add(ref)
+    shared = read_terminal_coverages(fetchall, org_id=org_id, hashes=references)
     statuses, proofs = {}, {}
     for row in rows:
         project = row["project_id"]
         proof, digest = row.get("input_proof"), row.get("input_hash")
         values = row.get("values")
         state = "failed" if row["blocked"] else "pending" if row["pending"] else "unsealed"
+        coverage = None
         if proof is not None or digest is not None:
-            if (not isinstance(proof, dict) or type(proof.get("schema_version")) is not int or proof["schema_version"] != 1
+            if (not isinstance(proof, dict) or type(proof.get("schema_version")) is not int or proof["schema_version"] not in (1, 2)
                     or proof.get("org_id") != org_id or proof.get("project_id") != project
                     or not isinstance(digest, str) or not _DIGEST.fullmatch(digest)
                     or canonical_content_hash(proof) != digest or not isinstance(values, dict)
-                    or not isinstance(proof.get("publication"), dict)
-                    or not isinstance(proof["publication"].get("included_terminal_jobs"), list)):
+                    or not isinstance(proof.get("publication"), dict)):
                 raise ReadModelUnavailable("project financial input seal is malformed")
-            coverage = proof["publication"]["included_terminal_jobs"]
-            if (len(coverage) > 10000 or any(not isinstance(job_id, str) or not job_id for job_id in coverage)
+            coverage = (shared[proof["publication"]["terminal_coverage_hash"]] if proof["schema_version"] == 2
+                        else proof["publication"].get("included_terminal_jobs"))
+            if (not isinstance(coverage, list) or len(coverage) > 10000 or any(not isinstance(job_id, str) or not job_id for job_id in coverage)
                     or coverage != sorted(set(coverage)) or int(row.get("output_revision") or 0) <= 0):
                 raise ReadModelUnavailable("project financial publication coverage is malformed")
             project_facts_target_key(org_id=org_id, project_id=project, input_hash=digest,
@@ -160,6 +177,7 @@ def read_project_input_statuses(fetchall, *, org_id, project_ids):
         statuses[project] = {
             "state": state, "financial_revision": int(row.get("output_revision") or 0),
             "financial_values": values, "input_proof": proof, "input_hash": digest,
+            "included_terminal_jobs": coverage,
         }
     current = project_input_proofs_are_current(fetchall, org_id=org_id, proofs_by_project=proofs) if proofs else {}
     if set(current) != set(proofs):

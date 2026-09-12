@@ -671,7 +671,7 @@ async def ensure_required_projection_bootstrap_jobs(cur: Any) -> tuple[str, ...]
       where project.org_id='local' and coalesce(project.is_deleted,0)=0 and
         (snapshot.input_proof is null or snapshot.input_hash is null
          or snapshot.input_hash !~ '^[0-9a-f]{64}$'
-         or snapshot.input_proof->>'schema_version' is distinct from '1'
+         or coalesce(snapshot.input_proof->>'schema_version','') not in ('1','2')
          or snapshot.input_proof->>'org_id' is distinct from project.org_id
          or snapshot.input_proof->>'project_id' is distinct from project.project_id))""" if deferred else "0")
     await cur.execute(
