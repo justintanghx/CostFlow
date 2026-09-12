@@ -735,10 +735,13 @@ async def _append_change_event(
                          "is_deleted": bool(authoritative.get("is_deleted"))}
         content_hash = _authoritative_content_hash(authoritative)
     if body.entity_type == "split_row":
-        # One flow can have leaves in several projects. Their subscribers need
-        # an invalidation signal, not another project's row contents.
+        # One flow can have leaves in several projects. Legacy invalidations
+        # and staged deltas must both be restricted to this event's project.
+        delta = authoritative.get("committed_delta")
         authoritative = {"row_id": body.entity_id, "revision": revision,
                          "is_deleted": bool(authoritative.get("is_deleted"))}
+        if isinstance(delta, dict) and scope_key in delta.get("projects", {}):
+            authoritative["committed_delta"] = {**delta, "projects": {scope_key: delta["projects"][scope_key]}}
         content_hash = _authoritative_content_hash(authoritative)
     if invalidation:
         visible_scope = scope_key if scope_key is not None else _event_scope_key(body)
@@ -1221,16 +1224,18 @@ class PostgresBusinessRepository:
             await read_authoritative_mutation(cur, body, user=user)
         )
         if scalar_edit is not None:
-            from .financial_edit import publish_scalar_edit
+            from .financial_edit import publish_scalar_edit, scalar_committed_delta
 
             await cur.execute("select revision from split_rows where org_id=%s and row_id=%s",
                               (user.org_id, body.entity_id))
             manual = await cur.fetchone()
             publication = await publish_scalar_edit(cur, scalar_edit, expected_manual_revision=manual["revision"])
+            authoritative["committed_delta"] = _normalize_authoritative_snapshot(
+                scalar_committed_delta(scalar_edit, publication, client_mutation_id=body.client_mutation_id))
             authoritative["financial_commit"] = _normalize_authoritative_snapshot({
                 "operation_id": operation_id, "flow_revision": publication["flow_revision"],
                 "financial_revision": publication["financial_revision"],
-                "changed_project_ids": list(publication["changed_project_ids"]), "leaf": publication["leaf"]})
+                "changed_project_ids": list(publication["changed_project_ids"])})
         held_scope = getattr(cur.connection, "_costflow_dependency_scope", None)
         if held_scope:
             from .permissions import ADMIN_ROLES
@@ -1411,6 +1416,8 @@ class PostgresBusinessRepository:
         request_scope["financial_change"] = mutation_changes_financial_values(body)
         request_scope["requires_supplier_rollup"] = "recalculate_supplier_rollups" in impact.compute_jobs
         publication_projects = contract_projects | (set(project_ids) if body.entity_type == "split_row" else set())
+        if scalar_edit is not None:
+            publication_projects = set(authoritative["committed_delta"]["projects"])
         event_sequence = 0
         for publication_scope in sorted(publication_projects) or [None]:
             event_sequence = await _append_change_event(

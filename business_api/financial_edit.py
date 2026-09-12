@@ -52,6 +52,45 @@ def scalar_edit_enabled(body):
             and _descriptor_field_key(body) in _FIELDS)
 
 
+def scalar_committed_delta(prepared, publication, *, client_mutation_id):
+    """Project-scoped business patches; no initiating user's permission grants.
+
+    Financial hashes identify these value bodies only. They are not FLOW bucket
+    roots, whose protocol/cache integration is a separate publication contract.
+    """
+    from .change_events import canonical_content_hash
+
+    before, after = prepared.before, publication["leaf"]
+    previous = {project: entry["values"] for project, entry in prepared.snapshot.financial_baseline.items()}
+    current = publication["financial_values"]
+    projects = {}
+    for project in sorted({before["project_id"], after["project_id"], *current}):
+        item = {"upserted_leaves": [after] if after["project_id"] == project else [],
+                "deleted_leaf_ids": [before["row_id"]] if before["project_id"] == project != after["project_id"] else [],
+                "edited_field": prepared.field,
+                "base_leaf_revision": before["output_revision"] if before["project_id"] == project else None,
+                "target_leaf_revision": after["output_revision"]}
+        if project in current:
+            old, new = previous[project], current[project]
+            old_facts = {row["cost_code"]: row for row in old["financial_by_cost_code"]}
+            new_facts = {row["cost_code"]: row for row in new["financial_by_cost_code"]}
+            item["financial"] = {
+                "base_revision": old["financial_output_revision"], "target_revision": new["financial_output_revision"],
+                "value_hash_schema": "project_values.v1",
+                "base_value_hash": canonical_content_hash(old), "target_value_hash": canonical_content_hash(new),
+                "changed_values": {key: value for key, value in new.items()
+                    if key != "financial_by_cost_code" and (key not in old or old[key] != value)},
+                "deleted_value_keys": sorted(old.keys() - new.keys()),
+                "upserted_cost_facts": [new_facts[code] for code in sorted(new_facts)
+                    if new_facts[code] != old_facts.get(code)],
+                "cost_fact_positions": {row["cost_code"]: index for index, row in enumerate(new["financial_by_cost_code"])
+                    if row != old_facts.get(row["cost_code"])},
+                "deleted_cost_codes": sorted(old_facts.keys() - new_facts.keys())}
+        projects[project] = item
+    return {"schema_version": "scalar_edit.v1", "operation_id": prepared.job["operation_id"],
+            "client_mutation_id": client_mutation_id, "projects": projects}
+
+
 async def prepare_scalar_edit(cur, body, user, *, operation_id):
     """Capture server authority before the existing typed mutation is applied.
 
@@ -186,8 +225,18 @@ async def read_financial_edit_leaf(cur, *, org_id: str, row_id: str) -> dict:
           fact.cost_code,fact.split_amount,fact.include_in_dynamic,fact.output_revision,
           fact.leaf_vendor_id,fact.leaf_vendor_name,fact.allocation_line_id,
           coalesce(manual.revision,0) as manual_revision,
+          coalesce(dictionary.description,fact.recognized_cost_code_desc,'') as cost_code_description,
+          fact.recognized_cost_code_state as cost_code_state,
+          fact.recognized_project_name as project_name,fact.is_user_modified,fact.warning_flags,fact.remark,
+          coalesce(fact.leaf_vendor_id,resolution.recognized_vendor_id,'') as supplier_id,
+          coalesce(fact.leaf_vendor_name,resolution.recognized_vendor_name,fact.payee,'') as supplier_name,
+          coalesce(manual.leaf_overrides_json,'{{}}') as leaf_overrides_json,
           coalesce(override.contract_ids_json,attribution.contract_ids_json,'[]') as contract_ids_json
         from canonical_flow_cost_facts fact
+        left join cloud_cost_code_dict dictionary on dictionary.org_id=fact.org_id and dictionary.code=fact.cost_code
+          and coalesce(dictionary.is_deleted,0)=0
+        left join business_vendor_resolution_rows resolution on resolution.org_id=fact.org_id
+          and resolution.source_key=fact.source_key and resolution.record_key=fact.record_key
         left join split_rows manual on manual.org_id=fact.org_id and manual.row_id=fact.row_id
           and coalesce(manual.is_deleted,0)=0
         left join cloud_contract_row_overrides override on override.org_id=fact.org_id and override.row_id=fact.row_id

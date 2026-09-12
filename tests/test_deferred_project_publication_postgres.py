@@ -117,6 +117,8 @@ def test_atomic_scalar_repository_commit_and_idempotent_retry(
             before = await _rows(repository, "select project_id,financial_revision from business_project_financial_heads order by project_id")
             peers_before = await _rows(repository, "select row_id,split_amount,xmin::text as physical "
                 "from business_flow_projection_leaf_rows where row_id<>'published-1-0' order by row_id")
+            values_before = {row["project_id"]: row["values"] for row in await _rows(repository,
+                "select project_id,values from business_project_financial_current_read")}
             body = MutationDryRunRequest(operation="update", entity_type="split_row", entity_id="published-1-0",
                 client_mutation_id=uuid.uuid4().hex, expected_revision=1,
                 payload={"project_id": "project-1", "field_key": field, "new_value": value,
@@ -152,6 +154,49 @@ def test_atomic_scalar_repository_commit_and_idempotent_retry(
                     peer = (await _rows(repository, "select values from business_project_financial_current_read where project_id='deferred-peer'"))[0]["values"]
                     assert peer["summary_incurred_cost"] == 25
                 assert _status(postgres_dsn)["state"] == "ready"
+                from business_api.change_events import (
+                    PostgresChangeEventStore,
+                    canonical_content_hash,
+                )
+
+                delta = result.authoritative["committed_delta"]
+                events = PostgresChangeEventStore(postgres_dsn, connection_pool=repository._pool)
+                for project, project_delta in delta["projects"].items():
+                    page = await events.list_events(scope_key=project)
+                    event = next(item for item in page.items if item.audit_id == result.audit_id)
+                    event_delta = event.authoritative["committed_delta"]
+                    assert event_delta == {**delta, "projects": {project: project_delta}}
+                    assert canonical_content_hash(event.authoritative) == event.content_hash
+                    assert event_delta["client_mutation_id"] == body.client_mutation_id
+                    if field == "recognized_project_name" and project == "project-1":
+                        assert project_delta["upserted_leaves"] == []
+                        assert project_delta["deleted_leaf_ids"] == [body.entity_id]
+                        assert "Independent project" not in json.dumps(event.authoritative)
+                        assert "deferred-peer" not in json.dumps(event.authoritative)
+                    if project_delta["upserted_leaves"]:
+                        leaf = project_delta["upserted_leaves"][0]
+                        assert leaf["project_id"] == project and leaf["cost_code_description"] == "Labor"
+                        assert leaf["is_user_modified"]
+                        assert project_delta["base_leaf_revision"] == (None if project == "deferred-peer" else 1)
+                        if field == "recognized_vendor_name":
+                            assert leaf["supplier_name"] == "Recipient B"
+                        if field == "remark":
+                            assert leaf["remark"] == "Scalar note"
+                    if "financial" in project_delta:
+                        patch = project_delta["financial"]
+                        reconstructed = json.loads(json.dumps(values_before[project]))
+                        assert canonical_content_hash(reconstructed) == patch["base_value_hash"]
+                        for key in patch["deleted_value_keys"]:
+                            del reconstructed[key]
+                        reconstructed.update(patch["changed_values"])
+                        removed = set(patch["deleted_cost_codes"]) | set(patch["cost_fact_positions"])
+                        facts = [row for row in reconstructed["financial_by_cost_code"] if row["cost_code"] not in removed]
+                        for row in sorted(patch["upserted_cost_facts"], key=lambda row: patch["cost_fact_positions"][row["cost_code"]]):
+                            facts.insert(patch["cost_fact_positions"][row["cost_code"]], row)
+                        reconstructed["financial_by_cost_code"] = facts
+                        published = (await _rows(repository, "select values from business_project_financial_current_read where project_id=%s", (project,)))[0]["values"]
+                        assert reconstructed == published
+                        assert canonical_content_hash(reconstructed) == patch["target_value_hash"]
                 if field == "split_amount":
                     from business_api.repository import MutationRejected, RevisionConflict
 

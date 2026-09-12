@@ -24,7 +24,7 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 | P0 | In progress | Scope/download RED; full-size measured counters |
 | P1 | In progress | Exact changed-output write scope; source diff protocol; no stamp-only UPDATE |
 | P2 | Shared proofs and version publisher implemented; qualification in progress | Shared proof references; independent immutable project versions; compatible readers |
-| P3 | Forward single-edit repository transaction connected behind staged configuration; ACK/SSE/client integration pending | Atomic financial edit and bounded authoritative ACK/SSE |
+| P3 | Staged single-edit repository and scoped response/event deltas connected; desktop/complete root protocol pending | Atomic financial edit and bounded authoritative ACK/SSE |
 | P4 | Decode guard only | One consistent FLOW scan; complete gzip NDJSON; one streaming decode |
 | P5 | Pending | Single row store, 256-bucket roots, local display changes |
 | P6 | Pending | Independent analysis_enabled; archive and restore manual content |
@@ -35,6 +35,31 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 No production changes, final Gate, production migrations or performance claims have been
 made. Each status requires evidence; a passing pure helper test does not satisfy
 PostgreSQL, real UI, independent clients or the full-scale timing requirements.
+
+## Scoped scalar response and event delta checkpoint, 2026-09-13
+
+- Added `scalar_edit.v1` committed deltas to the saved mutation response and
+  durable event path. Each project receives mutable leaf upserts/deletes and
+  changed financial values/cost facts with reconstruction positions and financial
+  body hashes. Unchanged full project bodies are not sent. The old metadata
+  receipt no longer duplicates the leaf body. Code descriptions, resolved supplier
+  display values, manual state, warnings and actual remarks are read from server
+  authority for the delta.
+- Events are projected to their actual owning scope, including note edits with
+  no financial write project. An A-to-B move gives A only removal and A's financial
+  changes; neither B's identity/name nor B's leaf is present. B receives an insert
+  with a null base leaf revision. Response and scoped event payloads agree after
+  the existing commit-ordered delivery mechanism and idempotent replay.
+- Real repository tests reconstruct each published financial body from its
+  prior body plus the delta and verify the target hash. Eight initial cases passed
+  in 27.54s (`.codex/scalar-scoped-delta.xml`); final enriched field checks are in
+  `.codex/scalar-scoped-delta-final.xml`. Eleven retained event-gap/input/staging
+  cases passed in 25.28s (`.codex/scalar-event-read-regression.xml`). The fixture
+  response remains below 128 KiB. These are not P95 measurements.
+- Financial-body hashes are explicitly separate from future FLOW bucket roots.
+  No desktop delta consumer, live two-client convergence or final performance
+  qualification is claimed. The production flag stays unchanged; no final Gate,
+  production write or release. DEVELOPMENT.md documents the staged protocol.
 
 ## Staged scalar repository entry checkpoint, 2026-09-13
 

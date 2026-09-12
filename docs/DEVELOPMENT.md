@@ -281,10 +281,17 @@ existing mutation transaction. It requires current sealed financial and leaf
 baselines under `BUSINESS_PROJECT_PUBLICATION_MODE=deferred_v1`. The transaction
 retains permissions, OCC, history, audit, idempotency and durable events; no
 required computation jobs are queued for a successful scalar commit. The saved
-response includes `authoritative.financial_commit` with the committed generation
-and leaf identity. This is a rollout seam, not the final desktop delta protocol:
-SSE still sends scoped invalidations, and batch/history paths retain their existing
-behavior. Leave the option unset until client delta integration and the V2
+response includes `authoritative.financial_commit` with the committed generations
+and `authoritative.committed_delta` using `scalar_edit.v1`. Durable project events
+carry only that project's delta: moves remove the old project's row and upsert
+the new project's row. Mutable leaf data includes code description, supplier,
+manual state and warnings; financial patches include changed values/cost facts,
+their positions and before/after financial-value hashes. These hashes are not
+FLOW bucket roots. A newly owned leaf has a null base leaf revision. Consumers
+must apply/dedupe per operation and project, since a move emits two scoped events.
+This is a staged protocol; desktop application and FLOW-root integration remain
+unfinished, and batch/history paths retain their existing behavior.
+Leave the option unset until client delta integration and the V2
 production-equivalent qualification/cutover are complete. No production switch
 is implied by this documentation or a passing repository transaction test.
 
