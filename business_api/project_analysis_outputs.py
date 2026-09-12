@@ -335,7 +335,9 @@ async def _publish_project_financial_inputs(cur, job, guard, plan):
         return prepared.replay
     ledger_projects = await refresh_ledger_comparisons(cur, job)
     projects = tuple(sorted(prepared.values_by_project))
-    if not set(ledger_projects) <= set(projects):
+    comparison_projects = (projects if guard.scope.comparison_project_ids is None
+                           else guard.scope.comparison_project_ids)
+    if not set(ledger_projects) <= set(comparison_projects):
         raise ReadModelUnavailable("financial preparation omits affected ledger inputs")
     terminal_jobs = await load_publication_terminal_jobs(cur, deferred=True)
     await cur.execute("select project_id,row_kind,row_id,status,ledger_amount,flow_amount,"

@@ -188,6 +188,34 @@ Always retain total click-to-authority duration and real-network measurements.
 
 ## Delivery restrictions
 
+### Resolved source delta checkpoint
+
+- Migration 062 retains the previously published supplier/contract/amount hash
+  separately from the current FLOW input hash. Deleted inputs keep that small
+  prior-output identity until vendor resolution compares the actual outputs.
+- Existing-record imports with sealed v2 financial inputs now queue an explicit
+  pending financial scope. Vendor resolution determines the actual changed
+  financial projects transactionally before supplier/project jobs are admitted.
+  Source location changes and normalized unchanged payees yield no financial
+  projects. Raw source values remain intact; leaf supplier overrides now also
+  drive the actual supplier rollup, rather than falling back to record identity.
+- Pending source scopes remain visibly pending while their financial set is
+  unresolved. Comparison dependencies are separate from financial writes.
+- Compatibility boundary: new source identities, missing baselines and old
+  heads still use the legacy path. New-identity candidate derivation, full
+  producer cutover/resealing, delta upload and 200-row/438-project qualification
+  remain required. This checkpoint does not complete P1.
+- Focused deferred-publication PostgreSQL and supplier contracts: 40 passed.
+  Seven real PostgreSQL leaf/source paths also passed, including the new
+  pending-state assertion before source computation and unchanged peer proofs.
+  Initial failures exposed the new-identity admission boundary and incomplete
+  fake-cursor support; both were corrected without suppressing failure checks.
+- Inspection also found supplier-rollup stamp-only organization UPDATEs still
+  present. Removing them requires changing their mixed-revision validation;
+  this remains open and must include physical-row identity assertions.
+- Migration 062 has only run in fixture-owned local PostgreSQL schemas. No
+  production write, final Gate, generated-doc pass or performance claim.
+
 Run focused checks per package, generated docs once after final code shape,
 retained full Gate once on final candidate. Production must not be the first
 migration/process/rollback test. Keep old protocol readers and rollback objects.

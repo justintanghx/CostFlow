@@ -987,7 +987,8 @@ def _source_import_job_request_scope(
     request_scope: Mapping[str, object] | None = None,
 ) -> dict[str, object]:
     """Keep global vendor coverage repairable across concurrent source scopes."""
-    if str(job_type or "").strip() == "rebuild_vendor_resolution":
+    if (str(job_type or "").strip() == "rebuild_vendor_resolution"
+            and (request_scope or {}).get("scope_version") != 2):
         return {"source_records": []}
     from .deferred_project_publication import publication_request_scope
 
@@ -2524,7 +2525,22 @@ class PostgresBusinessRepository:
                 changes = await plan_source_import_changes(cur, body)
                 payload["source_change_counts"] = changes.observation(input_rows=len(body.rows))
                 business_changed = changes.business_changed
-                if business_changed:
+                from .source_import_changes import supports_resolved_source_scope
+
+                source_scope_v2 = business_changed and await supports_resolved_source_scope(
+                    cur, org_id=user.org_id, source_key=source_key,
+                    record_keys=sorted({str(row["record_key"]).strip() for row in changes.changed_rows}
+                                       | set(changes.removed_keys)))
+                source_comparison_projects = []
+                if source_scope_v2:
+                    from .dependency_scopes import _expand_scope
+
+                    old_scope = await _expand_scope(cur, org_id=user.org_id, records=tuple(
+                        (source_key, key) for key in sorted(
+                            {str(row["record_key"]).strip() for row in changes.changed_rows} | set(changes.removed_keys))),
+                        expand_ledgers=True)
+                    source_comparison_projects = list(old_scope.project_ids)
+                if business_changed and not source_scope_v2:
                     await lock_global_scope(cur, org_id=user.org_id)
                 next_revision = current_revision + int(business_changed)
                 receipt_status = RAMP_RECEIPT_APPLIED if business_changed else RAMP_RECEIPT_AUDIT_ONLY
@@ -2904,6 +2920,9 @@ class PostgresBusinessRepository:
                         for record_key in scoped_record_keys
                     ]
                 }
+                if source_scope_v2:
+                    request_scope.update(scope_version=2, scope_kind="records", global_reason=None,
+                        write_project_ids=[], comparison_project_ids=source_comparison_projects, financial_scope_pending=True)
                 refresh_jobs = impact.compute_jobs if business_changed else ()
                 if not business_changed:
                     from .supplier_master import supplement_refresh_suppliers
@@ -3227,7 +3246,8 @@ class PostgresBusinessRepository:
             raise MutationRejected(400, "unknown_job_type", "compute job type is not registered")
         if {"mutation_entity_type", "dependency_global", "candidate_change", "financial_change",
             "requires_supplier_rollup", "scope_version", "scope_kind", "write_project_ids",
-            "comparison_project_ids", "global_reason"} & body.scope.keys():
+            "comparison_project_ids", "global_reason", "financial_scope_pending",
+            "financial_changed_leaf_rows"} & body.scope.keys():
             raise MutationRejected(400, "invalid_compute_scope", "dependency classification is server-owned")
         project_ids = _trusted_compute_job_project_ids(body, user)
         if clean_job_type == APPLY_AI_COST_ANALYSIS_JOB_TYPE:

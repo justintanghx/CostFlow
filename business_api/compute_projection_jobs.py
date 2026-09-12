@@ -211,10 +211,14 @@ async def _project_publication_inputs_ready(cur: Any, job: Mapping[str, Any]) ->
         projects = [] if guard.scope.global_write else list(financial_projects)
     else:
         projects = job.get("project_ids") or []
+    request_scope = dict(job.get("request_scope") or {})
+    if isinstance(guard, ScopeGuard):
+        request_scope["source_records"] = [
+            {"source_key": source, "record_key": record} for source, record in guard.scope.source_records]
     await cur.execute(
         f"select {_project_publication_inputs_ready_sql('publisher')} as publication_inputs_ready "
         "from (select %s::text as job_type,%s::jsonb as project_ids,%s::jsonb as request_scope) publisher",
-        (job["job_type"], Jsonb(projects), Jsonb(job.get("request_scope") or {})),
+        (job["job_type"], Jsonb(projects), Jsonb(request_scope)),
     )
     return bool((await cur.fetchone())["publication_inputs_ready"])
 
@@ -1001,6 +1005,8 @@ async def claim_compute_job(
           select candidate_job.job_id
           from business_compute_jobs candidate_job
           where {terminal_gate}
+            and (candidate_job.job_type not in ('recalculate_project_rollups','recalculate_supplier_rollups')
+              or candidate_job.request_scope->'financial_scope_pending' is distinct from 'true'::jsonb)
             and candidate_job.attempts < candidate_job.max_attempts
             and candidate_job.cancel_requested_at is null
             and (select count(*) from business_compute_jobs occupied

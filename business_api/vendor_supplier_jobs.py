@@ -254,7 +254,7 @@ async def rebuild_vendor_resolution(
     replay = await vendor_supplier_replay(cur, job_id=job_id, job_type=VENDOR_RESOLUTION_JOB_TYPE)
     if replay is not None:
         return replay
-    await lock_projection_scope(cur, job)
+    guard = await lock_projection_scope(cur, job)
     operation_id = _text(job.get("operation_id"))
     source_key = _text(job.get("source_key"))
     source_batch_id = _text(job.get("source_batch_id"))
@@ -457,6 +457,8 @@ async def rebuild_vendor_resolution(
             row_count=row_count,
             flow_output_revision=required_flow_revision,
         )
+        await _publish_resolved_leaf_difference(cur, job, guard, source_key=source_key,
+                                                source_records=source_records, repairing=repairing_stale_scope)
         return VendorResolutionResult(
             output_revision=output_revision,
             row_count=row_count,
@@ -552,11 +554,53 @@ async def rebuild_vendor_resolution(
         row_count=row_count,
         flow_output_revision=flow_output_revision,
     )
+    await _publish_resolved_leaf_difference(cur, job, guard, source_key=source_key,
+                                            source_records=source_records, repairing=repairing_stale_scope)
     return VendorResolutionResult(
         output_revision=output_revision,
         row_count=row_count,
         flow_output_revision=flow_output_revision,
     )
+
+
+async def _publish_resolved_leaf_difference(cur, job, guard, *, source_key, source_records, repairing):
+    from .dependency_scopes import ScopeGuard
+    from .flow_financial_changes import (
+        publish_financial_leaf_baseline,
+        publish_resolved_financial_leaf_outputs,
+        read_financial_leaf_baseline,
+    )
+
+    if not isinstance(guard, ScopeGuard):
+        return
+    # Legacy stale-repair scans may restore a shared supplier across sources.
+    # Explicit record-scoped jobs retain their bounded source identities.
+    if repairing:
+        source_key, source_records = "", None
+    baseline = await read_financial_leaf_baseline(cur, org_id=guard.scope.org_id,
+        source_key=source_key, source_records=source_records)
+    if baseline.missing_leaf_count:
+        await publish_financial_leaf_baseline(cur, org_id=guard.scope.org_id,
+            source_key=source_key, source_records=source_records, before=baseline)
+    job["_resolved_financial_leaf_difference"] = await publish_resolved_financial_leaf_outputs(
+        cur, org_id=guard.scope.org_id, source_key=source_key, source_records=source_records)
+    request = job.get("request_scope") or {}
+    if request.get("scope_version") == 2 and request.get("financial_scope_pending"):
+        from psycopg.types.json import Jsonb
+
+        difference = job["_resolved_financial_leaf_difference"]
+        projects = list(difference.candidate_project_ids)
+        comparisons = sorted(set(guard.scope.project_ids) | set(projects))
+        publication_scope = {"write_project_ids": projects, "comparison_project_ids": comparisons,
+                             "financial_scope_pending": False,
+                             "financial_changed_leaf_rows": len(difference.changed_leaf_ids)}
+        await cur.execute("""update business_compute_jobs set project_ids=%s,
+            request_scope=request_scope || %s::jsonb
+            where operation_id=%s and job_type in ('recalculate_supplier_rollups','recalculate_project_rollups')
+              and status not in ('succeeded','cancelled','dead')""",
+            (Jsonb(projects), Jsonb(publication_scope), job["operation_id"]))
+        job["project_ids"] = projects
+        job["request_scope"] = {**request, **publication_scope}
 
 
 async def recalculate_supplier_rollups(
@@ -949,8 +993,10 @@ async def _resolved_leaf_rows(
         select fact.project_id,fact.row_id,
                resolution.record_id,fact.split_amount,
                fact.output_revision as leaf_output_revision,
-               resolution.raw_payee,resolution.recognized_vendor_id,
-               resolution.vendor_number,resolution.recognized_vendor_name
+               coalesce(nullif(fact.leaf_vendor_name,''),resolution.raw_payee) as raw_payee,
+               coalesce(fact.leaf_vendor_id,resolution.recognized_vendor_id) as recognized_vendor_id,
+               resolution.vendor_number,
+               coalesce(fact.leaf_vendor_name,resolution.recognized_vendor_name) as recognized_vendor_name
         from canonical_flow_cost_facts fact
         join business_vendor_resolution_rows resolution
           on resolution.org_id=fact.org_id

@@ -59,7 +59,13 @@ class _VendorCursor(DependencyCursor):
         if dependency is not None:
             self._rows = dependency
             return
-        if "from business_vendor_resolution_outputs" in normalized:
+        if "missing_leaf_count" in normalized:
+            self._rows = [{"missing_leaf_count": 0}]
+        elif "business_flow_leaf_financial_fingerprints" in normalized:
+            self._rows = []
+        elif "from canonical_flow_cost_facts fact" in normalized:
+            self._rows = []
+        elif "from business_vendor_resolution_outputs" in normalized:
             self._rows = []
         elif (
             "from business_compute_jobs" in normalized

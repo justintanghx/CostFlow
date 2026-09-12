@@ -77,15 +77,21 @@ def read_project_input_statuses(fetchall, *, org_id, project_ids):
         select job.job_id,case when job.attempts>=job.max_attempts and
           (job.status in ('queued','failed') or
             (job.status in ('leased','running') and job.lease_expires_at<=clock_timestamp()))
-          then 'dead' else job.status end as status,job.project_ids,job.audit_id in (
+          then 'dead' else job.status end as status,
+          case when job.request_scope->'scope_version'='2'::jsonb
+            and job.request_scope->'financial_scope_pending'='true'::jsonb
+            then coalesce(job.request_scope->'comparison_project_ids','[]'::jsonb)
+            else job.project_ids end as project_ids,job.audit_id in (
           select audit_id from business_mutations where entity_type in
           ('project_master','vendor_master','cost_code_dict')) as directory,
-        ((%s::boolean and job.status in ('queued','leased','running','failed')
+        (case when job.request_scope->'scope_version'='2'::jsonb
+          then job.request_scope->>'scope_kind'='global'
+          else ((%s::boolean and job.status in ('queued','leased','running','failed')
             and job.request_scope->>'publication_mode'='deferred_v1')
           or coalesce(job.source_batch_id,'')<>''
           or job.request_scope->>'mutation_entity_type'=any(%s::text[])
           or (job.project_ids='[]'::jsonb
-            and coalesce(job.request_scope->'source_records','[]'::jsonb)='[]'::jsonb)) as global_financial,
+            and coalesce(job.request_scope->'source_records','[]'::jsonb)='[]'::jsonb)) end) as global_financial,
         case when job.status in ('queued','leased','running','failed') then
         exists(select 1 from business_compute_jobs dependency
           where dependency.operation_id=job.operation_id

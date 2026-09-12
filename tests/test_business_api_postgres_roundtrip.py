@@ -400,10 +400,10 @@ async def _assert_postgres_ramp_idempotent_receipt(postgres_dsn: str) -> None:
 
 @pytest.fixture
 def postgres_dsn(request):
-    migration_ceiling = getattr(request, "param", "061")
+    migration_ceiling = getattr(request, "param", "062")
     if migration_ceiling == "production_occ":
-        migration_ceiling = "061"
-    assert migration_ceiling in {"055", "056", "057", "058", "059", "060", "061"}
+        migration_ceiling = "062"
+    assert migration_ceiling in {"055", "056", "057", "058", "059", "060", "061", "062"}
     base_dsn = os.environ.get(_RUNTIME_DSN_ENV)
     if not base_dsn:
         pytest.skip(f"{_RUNTIME_DSN_ENV} is required for real PostgreSQL acceptance")
