@@ -169,6 +169,9 @@ _GLOBAL_FINANCIAL_REPAIR_SQL = """with latest as materialized (
       and snapshot.output_revision=latest.output_revision
     where project.org_id=%s and coalesce(project.is_deleted,0)=0
       and (snapshot.input_proof is null or snapshot.input_hash is null
+        or exists(select 1 from business_project_financial_publications publication
+          where publication.org_id=project.org_id and publication.project_id=project.project_id
+            and publication.output_revision=latest.output_revision and publication.input_hash is null)
         or snapshot.input_proof->'inputs'->'versions'->>'global'
           is distinct from current_global.revision)
   ) as required"""

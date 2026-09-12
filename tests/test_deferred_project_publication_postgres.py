@@ -104,10 +104,10 @@ def test_many_project_seal_reuses_validated_inputs_and_batches_atomic_writes(pos
             baseline_reads.append(1)
         if "select txid_current() as transaction_id,not exists(" in str(query):
             validations.append(1)
-        if "insert into business_project_rollup_snapshot_rows" in str(query) and "values(" in str(query):
+        if "insert into business_project_financial_publications" in str(query) and "values(" in str(query):
             params = args[0]
-            assert len(params) % 6 == 0
-            batches.append(len(params) // 6)
+            assert len(params) % 5 == 0
+            batches.append(len(params) // 5)
             if fail_second_batch[0] and len(batches) == 2:
                 raise RuntimeError("test second financial batch write failure")
         return await original_execute(cur, query, *args, **kwargs)
@@ -143,7 +143,7 @@ def test_many_project_seal_reuses_validated_inputs_and_batches_atomic_writes(pos
             output = (await _rows(repository, "select output_revision,row_count,content_hash from "
                                             "business_project_rollup_outputs order by output_revision desc limit 1"))[0]
             rows = await _rows(repository, "select project_id,values,input_proof,input_hash from "
-                "business_project_rollup_snapshot_rows where output_revision=%s order by project_id",
+                "business_project_financial_snapshot_read where output_revision=%s order by project_id",
                 (output["output_revision"],))
             assert len(rows) == output["row_count"] == 438
             refs = {row["input_proof"]["publication"]["terminal_coverage_hash"] for row in rows}
@@ -176,7 +176,7 @@ def test_many_project_seal_reuses_validated_inputs_and_batches_atomic_writes(pos
             assert batches == [100, 100]
             assert await _rows(repository, "select scope_key,revision from business_dependency_revisions order by scope_key") == previous
             assert await _rows(repository, "select project_id,values,input_proof,input_hash from "
-                "business_project_rollup_snapshot_rows order by project_id") == rows
+                "business_project_financial_snapshot_read order by project_id") == rows
             assert await _rows(repository, "select output_revision,row_count,content_hash from business_project_rollup_outputs") == [output]
             assert await _rows(repository, "select project_id from business_project_analysis_heads") == []
         finally:
@@ -226,7 +226,7 @@ def test_financial_publish_retains_independent_proof_and_post_write_fences(postg
         repository = PostgresBusinessRepository(postgres_dsn)
         try:
             await _initial_financial(repository)
-            previous_rows = await _rows(repository, "select to_jsonb(row) value from business_project_rollup_snapshot_rows row "
+            previous_rows = await _rows(repository, "select to_jsonb(row) value from business_project_financial_snapshot_read row "
                                                    "order by output_revision,project_id")
             previous_outputs = await _rows(repository, "select to_jsonb(row) value from business_project_rollup_outputs row "
                                                       "order by output_revision")
@@ -241,7 +241,7 @@ def test_financial_publish_retains_independent_proof_and_post_write_fences(postg
             assert len(injected) == 1
             error = str((await _rows(repository, "select last_error from business_compute_jobs where job_id=%s", (job_id,)))[0])
             assert ("invalid identity" if fault == "proof-tamper" else "Inputs changed") in error
-            assert await _rows(repository, "select to_jsonb(row) value from business_project_rollup_snapshot_rows row "
+            assert await _rows(repository, "select to_jsonb(row) value from business_project_financial_snapshot_read row "
                                           "order by output_revision,project_id") == previous_rows
             assert await _rows(repository, "select to_jsonb(row) value from business_project_rollup_outputs row "
                                           "order by output_revision") == previous_outputs
@@ -276,7 +276,7 @@ def test_financial_capacity_includes_retained_plan_and_final_proofs(postgres_dsn
         repository = PostgresBusinessRepository(postgres_dsn)
         try:
             await _initial_financial(repository)
-            previous = await _rows(repository, "select to_jsonb(row) value from business_project_rollup_snapshot_rows row "
+            previous = await _rows(repository, "select to_jsonb(row) value from business_project_financial_snapshot_read row "
                                                "order by output_revision,project_id")
             versions = await _rows(repository, "select scope_key,revision from business_dependency_revisions order by scope_key")
             limited_job[0] = uuid.uuid4().hex
@@ -287,7 +287,7 @@ def test_financial_capacity_includes_retained_plan_and_final_proofs(postgres_dsn
             assert checked
             assert "bounded publication capacity" in str((await _rows(repository,
                 "select last_error from business_compute_jobs where job_id=%s", (limited_job[0],)))[0])
-            assert await _rows(repository, "select to_jsonb(row) value from business_project_rollup_snapshot_rows row "
+            assert await _rows(repository, "select to_jsonb(row) value from business_project_financial_snapshot_read row "
                                           "order by output_revision,project_id") == previous
             assert await _rows(repository, "select scope_key,revision from business_dependency_revisions order by scope_key") == versions
         finally:
@@ -423,7 +423,7 @@ def test_unlocked_preparation_allows_code_ack_and_refunds_stale_publication(post
             assert seeded.completed == 5 and seeded.failed == 0, seeded.model_dump()
             outputs = await _rows(repository, "select to_jsonb(output) value from business_project_rollup_outputs output "
                                              "order by output_revision")
-            snapshots = await _rows(repository, "select to_jsonb(snapshot) value from business_project_rollup_snapshot_rows "
+            snapshots = await _rows(repository, "select to_jsonb(snapshot) value from business_project_financial_snapshot_read "
                                                "snapshot order by output_revision,project_id")
             source = await _rows(repository, "select to_jsonb(source) value from source_transactions source "
                                             "where record_key=%s", (record,))
@@ -476,7 +476,7 @@ def test_unlocked_preparation_allows_code_ack_and_refunds_stale_publication(post
             assert await _rows(repository, "select scope_key,revision from business_dependency_revisions order by scope_key") == versions
             assert await _rows(repository, "select to_jsonb(output) value from business_project_rollup_outputs output "
                                           "order by output_revision") == outputs
-            assert await _rows(repository, "select to_jsonb(snapshot) value from business_project_rollup_snapshot_rows "
+            assert await _rows(repository, "select to_jsonb(snapshot) value from business_project_financial_snapshot_read "
                                           "snapshot order by output_revision,project_id") == snapshots
             assert await _rows(repository, "select project_id from business_project_analysis_heads") == []
             assert await _rows(repository, "select project_id from business_project_runtime_snapshots") == []
@@ -886,8 +886,14 @@ def test_deferred_bootstrap_repairs_unsealed_inputs_without_requiring_fact_heads
                 async with conn.cursor() as cur:
                     assert await ensure_required_projection_bootstrap_jobs(cur) == ()
                     await cur.execute("savepoint unsealed_project")
-                    await cur.execute("update business_project_rollup_snapshot_rows set input_proof=null,input_hash=null "
-                                      "where output_revision=(select max(output_revision) from business_project_rollup_outputs)")
+                    # Reproduce an old unsealed publication without weakening
+                    # the new immutable version and seal table permissions.
+                    await cur.execute("insert into business_project_rollup_snapshot_rows "
+                        "(output_revision,org_id,project_id,values) "
+                        "select output_revision,org_id,project_id,values from business_project_financial_snapshot_read "
+                        "where output_revision=(select max(output_revision) from business_project_rollup_outputs)")
+                    await cur.execute("update business_project_rollup_outputs set storage_schema='legacy' "
+                        "where output_revision=(select max(output_revision) from business_project_rollup_outputs)")
                     assert await ensure_required_projection_bootstrap_jobs(cur) == ("recalculate_project_rollups",)
                     await cur.execute("rollback to savepoint unsealed_project")
                     assert await ensure_required_projection_bootstrap_jobs(cur) == ()
@@ -1128,9 +1134,9 @@ def test_terminal_history_keeps_batch_status_reads_bounded(postgres_dsn, monkeyp
 
 @pytest.mark.parametrize("mode", ["missing", "corrupt", "legacy"])
 def test_financial_coverage_reference_validation_and_legacy_read(postgres_dsn, monkeypatch, mode):
-    from psycopg.types.json import Jsonb
-
     from business_api.change_events import canonical_content_hash
+    from business_api.project_financial_versions import publish_versions
+    from business_api.project_rollup_jobs import PreparedProjectRollup
     from business_api.read_models import ReadModelUnavailable
 
     monkeypatch.setenv("BUSINESS_PROJECT_PUBLICATION_MODE", DEFERRED_PUBLICATION_MODE)
@@ -1140,15 +1146,13 @@ def test_financial_coverage_reference_validation_and_legacy_read(postgres_dsn, m
         try:
             await _initial_financial(repository)
             async with repository._pool.connection() as conn:
-                row = await (await conn.execute("select input_proof from business_project_rollup_snapshot_rows "
+                row = await (await conn.execute("select values,input_proof,output_revision from business_project_financial_snapshot_read "
                     "where project_id='project-1' order by output_revision desc limit 1")).fetchone()
                 proof = row["input_proof"]
                 assert proof["schema_version"] == 2
                 ref = proof["publication"]["terminal_coverage_hash"]
                 if mode == "missing":
                     proof["publication"]["terminal_coverage_hash"] = "0" * 64
-                    await conn.execute("update business_project_rollup_snapshot_rows set input_proof=%s,input_hash=%s "
-                        "where project_id='project-1'", (Jsonb(proof), canonical_content_hash(proof)))
                 elif mode == "corrupt":
                     await conn.execute("update business_project_terminal_coverage set job_ids=jsonb_build_array('unverified') "
                                        "where content_hash=%s", (ref,))
@@ -1158,14 +1162,68 @@ def test_financial_coverage_reference_validation_and_legacy_read(postgres_dsn, m
                     proof["schema_version"] = 1
                     del proof["publication"]["terminal_coverage_hash"]
                     proof["publication"]["included_terminal_jobs"] = coverage["job_ids"]
-                    await conn.execute("update business_project_rollup_snapshot_rows set input_proof=%s,input_hash=%s "
-                        "where project_id='project-1'", (Jsonb(proof), canonical_content_hash(proof)))
+                if mode != "corrupt":
+                    async with conn.cursor() as cur:
+                        await publish_versions(cur, job_id="coverage-reader-test", prepared=PreparedProjectRollup(
+                            project_ids=("project-1",), values_by_project={"project-1": row["values"]}),
+                            seals={"project-1": {"proof": proof, "hash": canonical_content_hash(proof)}},
+                            current_revision=row["output_revision"], output_revision=row["output_revision"] + 1)
             if mode == "legacy":
                 state = await asyncio.to_thread(_status, postgres_dsn, "project-1")
                 assert state["state"] == "ready" and state["input_proof"] == proof
             else:
                 with pytest.raises(ReadModelUnavailable, match="coverage"):
                     await asyncio.to_thread(_status, postgres_dsn, "project-1")
+        finally:
+            await repository._pool.close()
+
+    _run_async(scenario())
+
+
+@pytest.mark.parametrize("version_field", [False, True])
+@pytest.mark.parametrize("corrupt", [False, True])
+def test_legacy_financial_conversion_validates_original_history(postgres_dsn, version_field, corrupt):
+    from psycopg.types.json import Jsonb
+
+    from business_api.change_events import canonical_content_hash
+    from business_api.project_financial_versions import publish_versions
+    from business_api.project_rollup_jobs import PreparedProjectRollup
+
+    async def scenario():
+        repository = PostgresBusinessRepository(postgres_dsn)
+        try:
+            values = {key: {"summary_cost": cost, **({"financial_output_revision": 1} if version_field else {})}
+                      for key, cost in (("A", 100), ("B", 200))}
+            digest = canonical_content_hash([{"project_id": key, "values": value} for key, value in values.items()])
+            async with repository._pool.connection() as conn:
+                await conn.execute("insert into business_projection_revisions(projection_key,revision) "
+                                   "values('project_rollup',1) on conflict(projection_key) do update set revision=1")
+                await conn.execute("insert into business_project_rollup_outputs "
+                    "(output_revision,job_id,job_type,project_ids,row_count,content_hash) "
+                    "values(1,'legacy-version-test','recalculate_project_rollups','[\"A\",\"B\"]',2,%s)",
+                    ("0" * 64 if corrupt else digest,))
+                for key, value in values.items():
+                    await conn.execute("insert into business_project_rollup_snapshot_rows "
+                        "(output_revision,org_id,project_id,values) values(1,'local',%s,%s)", (key, Jsonb(value)))
+            prepared = PreparedProjectRollup(project_ids=("A",), values_by_project={"A": {"summary_cost": 110}})
+            async def publish():
+                async with repository._pool.connection() as conn:
+                    async with conn.cursor() as cur:
+                        return await publish_versions(cur, job_id="converted-version-test", prepared=prepared,
+                            seals=None, current_revision=1, output_revision=2)
+            if corrupt:
+                with pytest.raises(RuntimeError, match="baseline content hash mismatch"):
+                    await publish()
+                assert await _rows(repository, "select * from business_project_financial_versions") == []
+                assert await _rows(repository, "select * from business_project_financial_publications") == []
+            else:
+                assert await publish() == 2
+                latest = await _rows(repository, "select project_id,values from business_project_financial_current_read order by project_id")
+                assert latest == [{"project_id": "A", "values": {"summary_cost": 110, "financial_output_revision": 2}},
+                                  {"project_id": "B", "values": {"summary_cost": 200, "financial_output_revision": 1}}]
+            historical = await _rows(repository, "select project_id,values from business_project_financial_snapshot_read "
+                                     "where output_revision=1 order by project_id")
+            assert historical == [{"project_id": key, "values": value} for key, value in values.items()]
         finally:
             await repository._pool.close()
 

@@ -1,5 +1,8 @@
 """Atomic financial publication without copying unchanged project bodies."""
 
+import hashlib
+import json
+
 from psycopg.types.json import Jsonb
 
 from .change_events import canonical_content_hash
@@ -27,7 +30,6 @@ async def publish_versions(cur, *, job_id, prepared, seals, current_revision, ou
         for row in await cur.fetchall():
             entry = dict(row)
             entry["financial_revision"] = int(entry["values"].get("financial_output_revision") or current_revision)
-            entry["values"] = {**entry["values"], "financial_output_revision": entry["financial_revision"]}
             _collect_seal(new_seals, entry.get("input_proof"), entry.get("input_hash"))
             new_versions.append(entry)
             prior[entry["project_id"]] = entry
@@ -37,6 +39,11 @@ async def publish_versions(cur, *, job_id, prepared, seals, current_revision, ou
         identity = [{"project_id": key, "values": prior[key]["values"]} for key in sorted(prior)]
         if canonical_content_hash(identity) != prior_output["content_hash"]:
             raise RuntimeError("financial version baseline content hash mismatch")
+    # Validate historical bytes before adding the explicit independent version.
+    # Older snapshots legitimately lack this field; their stored hash remains
+    # authoritative and their immutable history must not be rewritten.
+    for entry in new_versions:
+        entry["values"] = {**entry["values"], "financial_output_revision": entry["financial_revision"]}
     merged = dict(prior) if prepared.project_ids or prepared.copy_forward else {}
     for project_id, computed in prepared.values_by_project.items():
         previous = prior.get(project_id)
@@ -52,11 +59,12 @@ async def publish_versions(cur, *, job_id, prepared, seals, current_revision, ou
             new_versions.append(entry)
         merged[project_id] = entry
     await _insert_batches(cur, "insert into business_project_financial_seals(org_id,input_hash,input_proof) values{values} "
-        "on conflict(org_id,input_hash) do nothing", [(org_id, digest, Jsonb(proof)) for digest, proof in new_seals.items()], 3)
+        "on conflict(org_id,input_hash) do nothing", [(org_id, digest, Jsonb(proof, dumps=lambda value, raw=raw: raw)) for digest, (proof, raw) in new_seals.items()], 3)
     await _insert_batches(cur, "insert into business_project_financial_versions "
         "(org_id,project_id,financial_revision,values,input_proof,input_hash,content_hash) values{values}",
         [(org_id, entry["project_id"], entry["financial_revision"], Jsonb(entry["values"]),
-          Jsonb(entry["input_proof"]) if entry.get("input_proof") is not None else None,
+          Jsonb(entry["input_proof"], dumps=lambda value, raw=new_seals[entry["input_hash"]][1]: raw)
+          if entry.get("input_proof") is not None else None,
           entry.get("input_hash"), canonical_content_hash(entry["values"])) for entry in new_versions], 7)
     # Immutable mappings contain no financial body. Heads only change for
     # changed financial versions; proof-only publication uses its seal reference.
@@ -94,9 +102,12 @@ def _business_values(values):
 def _collect_seal(seals, proof, digest):
     if proof is None and digest is None:
         return
-    if not isinstance(proof, dict) or canonical_content_hash(proof) != digest:
+    if not isinstance(proof, dict):
         raise RuntimeError("financial publication seal is invalid")
-    seals[digest] = proof
+    encoded = json.dumps(proof, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    if hashlib.sha256(encoded.encode("utf-8")).hexdigest() != digest:
+        raise RuntimeError("financial publication seal is invalid")
+    seals[digest] = (proof, encoded)
 
 
 async def _insert_batches(cur, query, rows, width):

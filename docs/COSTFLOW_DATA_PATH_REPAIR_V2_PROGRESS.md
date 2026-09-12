@@ -23,7 +23,7 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 | --- | --- | --- |
 | P0 | In progress | Scope/download RED; full-size measured counters |
 | P1 | In progress | Exact changed-output write scope; source diff protocol; no stamp-only UPDATE |
-| P2 | Shared terminal proofs implemented; versions pending | Shared proof references; independent immutable project versions; compatible readers |
+| P2 | Shared proofs and version publisher implemented; qualification in progress | Shared proof references; independent immutable project versions; compatible readers |
 | P3 | Pending | Atomic financial edit and bounded authoritative ACK/SSE |
 | P4 | Decode guard only | One consistent FLOW scan; complete gzip NDJSON; one streaming decode |
 | P5 | Pending | Single row store, 256-bucket roots, local display changes |
@@ -35,6 +35,36 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 No production changes, final Gate, migrations or performance claims have been
 made. Each status requires evidence; a passing pure helper test does not satisfy
 PostgreSQL, real UI, independent clients or the full-scale timing requirements.
+
+## Financial publisher qualification checkpoint, 2026-09-13
+
+- The 438-project / 2,219-terminal-job test now observes the new mapping writer:
+  batches are 100/100/100/100/38. Shared coverage remains one set; an injected
+  second-batch failure rolls back the complete publication. Proof JSON is
+  encoded once for independent validation and reused by database adapters.
+- Legacy conversion now verifies the original historical content hash before
+  adding independent version metadata. Four real database cases cover old
+  values with/without a version field and valid/corrupt hashes. Historical
+  values remain unchanged; corrupt inputs write no versions or mappings.
+- Rollback/concurrency tests now inspect the compatible history view instead
+  of vacuously comparing empty legacy tables. Corrupt/missing coverage and old
+  proof readers use actual new seals; bootstrap still exercises old unsealed
+  storage without relaxing immutable table privileges.
+- Status SQL postpones legacy empty-project-scope inspection until terminal
+  coverage filtering. The new read adapter initially exceeded the retained
+  5,000-block budget; this change passes that same budget. No wall-clock
+  performance qualification is claimed.
+- A legacy writer can publish without a fresh seal. Admission now checks the
+  mapping's explicit missing reference rather than trusting the version's old
+  fallback proof. The existing restart/global-repair compatibility test passes;
+  new v2 record scopes retain their separate exact-write contract.
+- The three focused publication/API/input PostgreSQL modules passed: 58 tests
+  in 180.94 seconds, with JUnit recorded under `.codex/`. Ruff and diff checks
+  passed. Tests were run serially because schema-isolated fixtures still share
+  database advisory-lock identities. Production migration, full Gate, P3-P7
+  implementation and end-to-end performance remain open. Note-only values still
+  require separation from financial version bodies before the 100-note-edit
+  version-count requirement is satisfied.
 
 ## Financial publisher switch checkpoint, 2026-09-13
 

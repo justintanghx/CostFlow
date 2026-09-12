@@ -89,9 +89,9 @@ def read_project_input_statuses(fetchall, *, org_id, project_ids):
           else ((%s::boolean and job.status in ('queued','leased','running','failed')
             and job.request_scope->>'publication_mode'='deferred_v1')
           or coalesce(job.source_batch_id,'')<>''
-          or job.request_scope->>'mutation_entity_type'=any(%s::text[])
-          or (job.project_ids='[]'::jsonb
-            and coalesce(job.request_scope->'source_records','[]'::jsonb)='[]'::jsonb)) end) as global_financial,
+          or job.request_scope->>'mutation_entity_type'=any(%s::text[])) end) as global_financial,
+        (job.request_scope->'scope_version' is distinct from '2'::jsonb
+          and coalesce(job.request_scope->'source_records','[]'::jsonb)='[]'::jsonb) as empty_scope_global,
         case when job.status in ('queued','leased','running','failed') then
         exists(select 1 from business_compute_jobs dependency
           where dependency.operation_id=job.operation_id
@@ -106,20 +106,26 @@ def read_project_input_statuses(fetchall, *, org_id, project_ids):
           and job.status in ('queued','leased','running','failed','dead','cancelled')
           and not {_coalesced_dependency_sql(require_success=False, dependency_alias='job')}
       ), pending_jobs as materialized (
-        select project_ids,global_financial,directory from jobs
+        select project_ids,global_financial or (empty_scope_global and project_ids='[]'::jsonb)
+          as global_financial,directory from jobs
         where status in ('queued','leased','running','failed') and not dependency_failed
+      ), snapshots as materialized (
+        select snapshot.* from business_project_financial_snapshot_read snapshot
+        join latest using(output_revision)
+        where snapshot.org_id=%s and snapshot.project_id=any(%s::text[])
       ) select project.project_id,latest.output_revision,snapshot.values,
         snapshot.input_proof,snapshot.input_hash,
         exists(select 1 from pending_jobs
           where global_financial or project_ids ? project.project_id or directory) as pending,
         exists(select 1 from (
-          select project_ids,global_financial,directory from jobs
+          select project_ids,global_financial,empty_scope_global,directory from jobs
           where (status in ('dead','cancelled') and not (coverage.terminal_ids ? job_id))
             or (status in ('queued','leased','running','failed') and dependency_failed)
           offset 0
-        ) uncovered where global_financial or project_ids ? project.project_id or directory) as blocked
+        ) uncovered where global_financial or (empty_scope_global and project_ids='[]'::jsonb)
+          or project_ids ? project.project_id or directory) as blocked
       from cloud_project_master project left join latest on true
-      left join business_project_financial_snapshot_read snapshot
+      left join snapshots snapshot
         on snapshot.org_id=project.org_id and snapshot.project_id=project.project_id
         and snapshot.output_revision=latest.output_revision
       left join business_project_terminal_coverage shared_coverage
@@ -135,7 +141,7 @@ def read_project_input_statuses(fetchall, *, org_id, project_ids):
       ) coverage on true
       where project.org_id=%s and project.project_id=any(%s::text[])
         and coalesce(project.is_deleted,0)=0 order by project.project_id""",
-        (global_repair, sorted(_GLOBAL_MUTATIONS), org_id, list(selected)))
+        (global_repair, sorted(_GLOBAL_MUTATIONS), org_id, list(selected), org_id, list(selected)))
     if tuple(row["project_id"] for row in rows) != selected:
         raise ReadModelUnavailable("project financial scope is unavailable")
     from .project_runtime_outputs import read_terminal_coverages
