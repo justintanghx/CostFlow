@@ -7,6 +7,32 @@ from dataclasses import dataclass
 
 from .source_identity import record_id_for_key
 
+
+def source_content_hash(row, source_key):
+    from .change_events import canonical_content_hash
+
+    return canonical_content_hash({"schema": "source.content.v1",
+                                   "values": source_business_values(row, source_key)})
+
+
+async def persist_source_content_fingerprints(cur, *, source_key, record_keys):
+    for offset in range(0, len(record_keys), 512):
+        await cur.execute(f"select {', '.join(FLOW_TRANSACTION_COLUMNS)},xmin::text as source_xmin "
+            "from source_transactions where source_key=%s and record_key=any(%s::text[]) "
+            "and coalesce(is_deleted,0)=0", (source_key, record_keys[offset:offset + 512]))
+        rows = await cur.fetchall()
+        if rows:
+            await cur.execute("""insert into business_source_content_fingerprints
+                (org_id,source_key,record_key,schema_version,content_hash,source_xmin)
+                select 'local',%s,record_key,'source.content.v1',content_hash,source_xmin
+                from unnest(%s::text[],%s::text[],%s::text[]) values(record_key,content_hash,source_xmin)
+                on conflict(org_id,source_key,record_key) do update
+                set content_hash=excluded.content_hash,source_xmin=excluded.source_xmin
+                where (business_source_content_fingerprints.content_hash,business_source_content_fingerprints.source_xmin)
+                  is distinct from (excluded.content_hash,excluded.source_xmin)""",
+                (source_key, [row["record_key"] for row in rows],
+                 [source_content_hash(dict(row), source_key) for row in rows], [row["source_xmin"] for row in rows]))
+
 FLOW_TRANSACTION_COLUMNS = (
     "record_key",
     "source_key",
@@ -142,6 +168,18 @@ async def plan_source_import_changes(cur, body) -> SourceImportChanges:
     added = restored = content_changed = provenance_only = 0
     for offset in range(0, len(keys), 512):
         batch = keys[offset:offset + 512]
+        await cur.execute("""select source.record_key,hash.content_hash
+            from source_transactions source
+            join business_source_content_fingerprints hash
+              on hash.org_id=source.org_id and hash.source_key=source.source_key
+              and hash.record_key=source.record_key and hash.source_xmin=source.xmin::text
+            where source.source_key=%s and source.record_key=any(%s::text[])
+              and coalesce(source.is_deleted,0)=0 and hash.schema_version='source.content.v1'""",
+            (source_key, batch))
+        trusted = {row["record_key"]: row["content_hash"] for row in await cur.fetchall()}
+        batch = [key for key in batch if trusted.get(key) != source_content_hash(incoming[key], source_key)]
+        if not batch:
+            continue
         await cur.execute(f"select {', '.join(FLOW_TRANSACTION_COLUMNS)},is_deleted "
                           "from source_transactions where source_key=%s and record_key=any(%s::text[])",
                           (source_key, batch))

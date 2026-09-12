@@ -2843,6 +2843,10 @@ class PostgresBusinessRepository:
                     ),
                 )
                 if business_changed:
+                    from .source_import_changes import persist_source_content_fingerprints
+
+                    await persist_source_content_fingerprints(cur, source_key=source_key,
+                        record_keys=[str(item["record_key"]).strip() for item in changes.changed_rows])
                     await cur.execute(
                         f"""select {', '.join(FLOW_TRANSACTION_COLUMNS)},source_batch_id
                         from source_transactions where source_key=%s

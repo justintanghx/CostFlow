@@ -188,6 +188,27 @@ Always retain total click-to-authority duration and real-network measurements.
 
 ## Delivery restrictions
 
+### Source transfer fingerprints
+
+- Migration 063 adds versioned per-record source content hashes, separate from
+  financial output and receipt identities. Successful non-Ramp source changes
+  publish these hashes in the same transaction. Unchanged hash rows are not
+  stamped merely to match a batch revision.
+- Source comparison now reads compact identity/hash records first and fetches
+  bodies only for missing or mismatching hashes. A stored hash is trusted only
+  when its recorded PostgreSQL xmin matches the current source row; writes via
+  other paths therefore invalidate the shortcut instead of silently hiding
+  changes. The hash includes source business and provenance fields using the
+  existing canonical normalization, excluding receipt-only fields.
+- Real Speed and Payment import paths passed (2 tests), including assertions
+  that unchanged comparisons perform zero source-body queries and a directly
+  changed source forces exactly its own body read. Probe mutations rolled back.
+  Ruff/diff checks passed. Migration tested only in local fixture schemas.
+- This is the server-side prerequisite, not completed two-phase upload. The
+  inventory API, changed-body commit protocol, client integration, Ramp path,
+  shared client hash normalization and removal of the legacy full manifest
+  serialization remain required before P1 acceptance.
+
 ### Resolved source delta checkpoint
 
 - Migration 062 retains the previously published supplier/contract/amount hash

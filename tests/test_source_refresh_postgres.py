@@ -598,6 +598,37 @@ async def _refresh(dsn, source_key):
                                "values(1,'contracts','recalculate_contract_rollups',0)")
         first, _ = await commit(rows, 0)
         await finish(60)
+        from business_api.source_import_changes import plan_source_import_changes
+
+        class ContentReadCursor:
+            def __init__(self, cursor):
+                self.cursor, self.body_queries = cursor, []
+
+            async def execute(self, sql, params=()):
+                if "raw_json" in sql and "from source_transactions" in sql:
+                    self.body_queries.append(params)
+                return await self.cursor.execute(sql, params)
+
+            def __getattr__(self, name):
+                return getattr(self.cursor, name)
+
+        check_body = SourceImportRequest(source_kind="source_rows", source_key=source_key,
+            base_revision=first.revision, rows=rows, import_mode="snapshot")
+        async with repository._pool.connection() as conn:
+            async with conn.cursor() as cur:
+                observed = ContentReadCursor(cur)
+                assert not (await plan_source_import_changes(observed, check_body)).business_changed
+                assert observed.body_queries == [], "Trusted unchanged hashes must avoid reading source bodies"
+            with pytest.raises(RuntimeError, match="rollback hash probe"):
+                async with conn.transaction():
+                    await conn.execute("update source_transactions set amount='999' where record_key=%s",
+                                       (rows[0]["record_key"],))
+                    async with conn.cursor() as cur:
+                        observed = ContentReadCursor(cur)
+                        changes = await plan_source_import_changes(observed, check_body)
+                        assert [row["record_key"] for row in changes.changed_rows] == [rows[0]["record_key"]]
+                        assert observed.body_queries == [(source_key, [rows[0]["record_key"]])]
+                    raise RuntimeError("rollback hash probe")
         original = await read("select * from source_transactions order by record_key")
         original_leaves = await read("select * from business_flow_projection_leaf_rows order by record_key,row_id")
         original_vendors = {row["record_key"]: row for row in await read(
