@@ -602,6 +602,26 @@ async def _runtime_complete_snapshot_payload(
             raise ReadModelUnavailable("flow snapshot page is malformed")
         merged = dict(page)
         merged["page_cursor"] = str(cursor or "").strip()
+    elif complete_flow and callable(
+        complete_reader := getattr(provider, "read_complete_flow_projection_at_event", None)
+    ):
+        merged = await run_in_threadpool(
+            lambda: complete_reader(
+                project_ids=() if implicit_org_scope else project_ids,
+                event_sequence=int(event_sequence),
+            )
+        )
+        if not isinstance(merged, dict) or merged.get("has_more") or merged.get("next_cursor"):
+            raise ReadModelUnavailable("complete FLOW reader returned an incomplete result")
+        from .runtime_snapshot_transfer import MAX_JSON_BYTES
+
+        encoded_size = await run_in_threadpool(
+            lambda: sum(len(chunk.encode("utf-8")) for chunk in
+                        json.JSONEncoder(default=str, ensure_ascii=False).iterencode(merged))
+        )
+        if encoded_size > MAX_JSON_BYTES:
+            raise ReadModelUnavailable("complete FLOW transfer exceeds its byte limit")
+        merged["page_cursor"] = ""
     else:
         pages: list[Any] = []
         input_bytes = 0

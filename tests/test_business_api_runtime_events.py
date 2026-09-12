@@ -2148,3 +2148,39 @@ def test_revision_conflict_response_keeps_cloud_value_modifier_and_time() -> Non
     assert stale.json()["current_value"] == "framing"
     assert stale.json()["modified_by"] == "u1"
     assert stale.json()["modified_at"]
+
+
+@pytest.mark.parametrize("fault", ["", "count", "hash", "more", "cursor", "bytes"])
+def test_complete_flow_direct_reader_retains_integrity_guards(monkeypatch, fault):
+    from costflow.services.cloud_runtime import canonical_flow_content_hash
+
+    class DirectProvider(_Provider):
+        calls = 0
+
+        def read_complete_flow_projection_at_event(self, *, project_ids, event_sequence):
+            self.calls += 1
+            assert project_ids == ("p1",) and event_sequence == 7
+            return {"details": [], "project_ids": list(project_ids), "source_complete": True,
+                "empty_authority_verified": True, "projection_revision": "1", "output_revision": "1",
+                "total_count": 1 if fault == "count" else 0, "logical_hash": "generation-1",
+                "full_content_hash": "wrong" if fault == "hash" else canonical_flow_content_hash([]),
+                "has_more": fault == "more", "next_cursor": "next" if fault == "cursor" else ""}
+
+        def flow_projection(self, **kwargs):
+            raise AssertionError("complete reader must not load pages")
+
+    provider = DirectProvider()
+    if fault == "bytes":
+        monkeypatch.setattr("business_api.runtime_snapshot_transfer.MAX_JSON_BYTES", 1)
+
+    def build():
+        return asyncio.run(_runtime_complete_snapshot_payload(provider, view_key="flow", scope_key="p1",
+            user=UserContext(user_id="u1", role="editor", project_ids=["p1"]),
+            complete_flow=True, event_sequence=7))
+
+    if fault:
+        with pytest.raises(ReadModelUnavailable):
+            build()
+    else:
+        assert build()["rows"] == []
+    assert provider.calls == 1

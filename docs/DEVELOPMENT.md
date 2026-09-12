@@ -3138,3 +3138,14 @@ for navigation. In short:
    remaining debt as required by [`AGENTS.md` §7](../AGENTS.md#7-completion-report).
 For cleanup, backup authority, server storage, or machine replacement, also
 follow [`STORAGE_LIFECYCLE_RUNBOOK.md`](STORAGE_LIFECYCLE_RUNBOOK.md).
+
+
+### V2 complete FLOW reader (incremental implementation)
+
+Complete runtime snapshots prefer `read_complete_flow_projection_at_event`, which
+reads all authorized detail rows in one repeatable-read transaction without a page
+loop. The same ordered rows feed the canonical inventory and footer; no second
+complex detail scan is needed. Bounded readers remain for legacy protocol callers.
+The builder still verifies count/content identity and size before normalization.
+This implementation retains JSON materialization; gzip NDJSON, streaming cursor
+encoding, single-store desktop integration and full-size qualification remain pending.

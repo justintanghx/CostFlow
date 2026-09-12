@@ -25,7 +25,7 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 | P1 | In progress | Exact changed-output write scope; source diff protocol; no stamp-only UPDATE |
 | P2 | Shared proofs and version publisher implemented; qualification in progress | Shared proof references; independent immutable project versions; compatible readers |
 | P3 | Staged single-edit repository and scoped response/event deltas connected; desktop/complete root protocol pending | Atomic financial edit and bounded authoritative ACK/SSE |
-| P4 | Decode guard only | One consistent FLOW scan; complete gzip NDJSON; one streaming decode |
+| P4 | Complete reader removes internal page loop and repeated inventory query; streaming protocol pending | One consistent FLOW scan; complete gzip NDJSON; one streaming decode |
 | P5 | Pending | Single row store, 256-bucket roots, local display changes |
 | P6 | Pending | Independent analysis_enabled; archive and restore manual content |
 | P7 | Pending | Candidate fetch, editable reconciliation, atomic accounting, formatted Excel |
@@ -35,6 +35,35 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 No production changes, final Gate, production migrations or performance claims have been
 made. Each status requires evidence; a passing pure helper test does not satisfy
 PostgreSQL, real UI, independent clients or the full-scale timing requirements.
+
+## Complete FLOW database read checkpoint, 2026-09-13
+
+- Complete runtime construction now prefers the dedicated PostgreSQL complete reader.
+  It uses one repeatable-read, read-only transaction and one unbounded detail query;
+  the existing bounded page readers remain compatibility interfaces.
+- The full-content inventory and footer reuse that query's ordered records instead
+  of issuing the same complex detail query again. This path bypasses stale shared
+  inventory caches, preserves scope/revision/count/hash validation and rejects any
+  incomplete reader result. JSON size checking uses encoder chunks rather than
+  allocating a second complete encoded body.
+- Real PostgreSQL tests cover organization, project and empty scopes with 1,013
+  rows, compare every row plus rollups/footer/hash against legacy reads, and assert
+  exactly one complex detail query and no separate inventory query. Builder tests
+  reject bad count/hash/cursor/completion/size and prohibit page fallback.
+- Focused result: 15 passed in 17.32 s, `.codex/complete-flow-single-read-final.xml`.
+  Initial two failures were missing published project heads in the legacy-mode
+  fixture; the final fixture explicitly selects the planned deferred publication
+  mode. No publication readiness assertions were removed from production code.
+- Transfer/runtime regression: 105 passed in 13.76 s,
+  `.codex/complete-flow-runtime-regression-final.xml`. The first run exposed an
+  older analysis test runner that recognized only the retired financial table;
+  it now recognizes the current read view while retaining the body assertions.
+- Still pending: streaming cursor/NDJSON encoder, SQL join and token improvements,
+  removal of normalized/Grid copies, 256-bucket protocol, full-size memory/timing.
+  This is not P4 performance acceptance or production deployment.
+- Client scalar delta work must first provide an exact canonical financial baseline:
+  existing compact project facts retain transformed summaries, not the complete
+  financial body covered by the new delta hash. Do not treat them as interchangeable.
 
 ## Scoped scalar response and event delta checkpoint, 2026-09-13
 

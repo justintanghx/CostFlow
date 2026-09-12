@@ -1089,7 +1089,9 @@ class _AnalysisRunner:
             row["project_revision_sum"] = len(project_ids) * 2
             return [row]
         if (
-            "from business_project_rollup_rows" in normalized
+            any(table in normalized for table in (
+                "from business_project_rollup_rows", "from business_project_financial_current_read",
+            ))
             and "select project_id,values,output_revision" in normalized
         ):
             project_ids = next(

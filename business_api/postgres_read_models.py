@@ -1891,6 +1891,15 @@ class PostgresReadModelProvider:
             event_sequence=event_sequence,
         )
 
+    def read_complete_flow_projection_at_event(
+        self, *, project_ids: tuple[str, ...], event_sequence: int = 0,
+    ) -> dict[str, Any]:
+        """Read the full authorized FLOW in one consistent database transaction."""
+        return self._flow_projection_transaction(
+            project_ids=project_ids, limit=1, cursor="", max_limit=1,
+            event_sequence=event_sequence, complete_scan=True,
+        )
+
     def _flow_projection_transaction(
         self,
         *,
@@ -1900,6 +1909,7 @@ class PostgresReadModelProvider:
         max_limit: int,
         event_sequence: int = 0,
         exact_record: tuple[str, str] | None = None,
+        complete_scan: bool = False,
     ) -> dict[str, Any]:
         if self._query_runner is not None:
             return self._flow_projection(
@@ -1909,6 +1919,7 @@ class PostgresReadModelProvider:
                 max_limit=max_limit,
                 event_sequence=event_sequence,
                 exact_record=exact_record,
+                complete_scan=complete_scan,
             )
         pool_wait_started = time.perf_counter()
         pool = self._connection_pool()
@@ -1927,6 +1938,7 @@ class PostgresReadModelProvider:
                         max_limit=max_limit,
                         event_sequence=event_sequence,
                         exact_record=exact_record,
+                        complete_scan=complete_scan,
                     )
                 finally:
                     self._read_context.connection = None
@@ -1941,7 +1953,10 @@ class PostgresReadModelProvider:
         max_limit: int,
         event_sequence: int = 0,
         exact_record: tuple[str, str] | None = None,
+        complete_scan: bool = False,
     ) -> dict[str, Any]:
+        if complete_scan and (cursor or exact_record is not None):
+            raise ValueError("complete FLOW scan cannot accept a cursor or record filter")
         clean_project_ids = tuple(
             sorted({_text(project_id) for project_id in project_ids if _text(project_id)})
         )
@@ -2476,7 +2491,7 @@ class PostgresReadModelProvider:
                 return payload
             unpaged_detail_query = detail_query
             params: tuple[Any, ...]
-            org_keyset_page = not clean_project_ids and flow_query is None
+            org_keyset_page = not complete_scan and not clean_project_ids and flow_query is None
             if org_keyset_page:
                 leaf_cursor_sql = ""
                 leaf_cursor_params: tuple[Any, ...] = ()
@@ -2561,10 +2576,10 @@ class PostgresReadModelProvider:
                     clean_limit + 1,
                 )
             else:
-                params = (*detail_params, clean_limit + 1)
+                params = detail_params if complete_scan else (*detail_params, clean_limit + 1)
             if flow_query is not None:
                 detail_query += order_sql + " limit %s offset %s"
-            elif org_keyset_page:
+            elif org_keyset_page or complete_scan:
                 detail_query += f"""
                     order by {cursor_project_sql}, leaf.record_id,
                              leaf.sort_order, leaf.row_id, leaf.source_key
@@ -2588,8 +2603,8 @@ class PostgresReadModelProvider:
                         offset=query_offset + len(details),
                     )
             else:
-                has_more = len(fetched) > clean_limit
-                details = [_flow_detail(row) for row in fetched[:clean_limit]]
+                has_more = not complete_scan and len(fetched) > clean_limit
+                details = [_flow_detail(row) for row in (fetched if complete_scan else fetched[:clean_limit])]
             if flow_query is None and has_more and details:
                 last = details[-1]
                 next_cursor = _encode_flow_cursor(
@@ -2607,7 +2622,7 @@ class PostgresReadModelProvider:
             with self._flow_base_cache_lock:
                 cached_base = (
                     self._flow_base_cache_payload
-                    if self._flow_base_cache_key == base_cache_key
+                    if not complete_scan and self._flow_base_cache_key == base_cache_key
                     else None
                 )
             if cached_base is not None and _int(cached_base.get("event_sequence")) != int(
@@ -2711,9 +2726,11 @@ class PostgresReadModelProvider:
                     content_inventory,
                     base_footer_totals,
                     encoded_inventory,
-                ) = self._flow_content_inventory(
-                    unpaged_detail_query,
-                    detail_params,
+                ) = (
+                    self._flow_inventory_from_rows(fetched)
+                    if complete_scan else self._flow_content_inventory(
+                        unpaged_detail_query, detail_params,
+                    )
                 )
                 if (
                     raw_rollups
@@ -4052,6 +4069,12 @@ class PostgresReadModelProvider:
             "sort_order,row_id,source_key"
         )
         rows = self._fetchall(ordered_query, params)
+        return self._flow_inventory_from_rows(rows)
+
+    @staticmethod
+    def _flow_inventory_from_rows(
+        rows: Sequence[Mapping[str, Any]],
+    ) -> tuple[int, str, tuple[tuple[str, int, str], ...], dict[str, float], tuple[bytes, ...]]:
         digest = hashlib.sha256()
         inventory: list[tuple[str, int, str]] = []
         encoded_inventory: list[bytes] = []

@@ -106,3 +106,51 @@ async def _assert_publication_flow_identities(dsn):
                 await validate_projection_scope(cur, guard)
     finally:
         await repository._pool.close()
+
+
+@pytest.mark.parametrize("projects", [(), ("project-1",), ("empty-project",)])
+def test_complete_flow_one_detail_query_matches_legacy_pages(postgres_dsn, projects, monkeypatch):
+    monkeypatch.setenv("BUSINESS_PROJECT_PUBLICATION_MODE", "deferred_v1")
+    import asyncio
+
+    class CountedProvider(PostgresReadModelProvider):
+        def _fetchall(self, sql, params):
+            self.queries.append(sql)
+            return super()._fetchall(sql, params)
+
+    async def scenario():
+        repository = PostgresBusinessRepository(postgres_dsn)
+        provider = CountedProvider(postgres_dsn)
+        provider.queries = []
+        try:
+            await _seed(repository)
+            async with repository._pool.connection() as conn:
+                await conn.execute("insert into source_transactions(source_key,record_key,amount,flow_type,status) "
+                    "select 'ramp','complete-'||n,'1','Ramp','Approved' from generate_series(1,1010) n")
+                await conn.execute("insert into business_flow_projection_leaf_rows(org_id,source_key,record_key,record_id,"
+                    "row_id,level,sort_order,is_leaf,recognized_project_id,split_amount,output_revision) "
+                    "select 'local','ramp','complete-'||n,10000+n,'complete-'||n,0,0,true,'project-1',1,1 "
+                    "from generate_series(1,1010) n")
+            complete = await asyncio.to_thread(provider.read_complete_flow_projection_at_event,
+                project_ids=projects, event_sequence=7)
+            assert not complete["has_more"] and not complete["next_cursor"]
+            assert len(complete["details"]) == (0 if projects == ("empty-project",) else 1013)
+            assert sum("as canonical_content_row" in sql for sql in provider.queries) == 1
+            assert not any(") canonical_rows order by" in sql for sql in provider.queries)
+            pages = []
+            cursor = ""
+            while True:
+                page = await asyncio.to_thread(provider.complete_flow_projection_at_event,
+                    project_ids=projects, event_sequence=7, limit=1000, cursor=cursor)
+                pages.extend(page["details"])
+                for key in ("full_content_hash", "total_count", "authoritative_footer", "logical_hash", "rollups"):
+                    assert page[key] == complete[key], key
+                if not page["has_more"]:
+                    break
+                cursor = page["next_cursor"]
+            assert pages == complete["details"]
+        finally:
+            provider.close()
+            await repository._pool.close()
+
+    _run_async(scenario())
