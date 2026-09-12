@@ -36,6 +36,28 @@ No production changes, final Gate, production migrations or performance claims h
 made. Each status requires evidence; a passing pure helper test does not satisfy
 PostgreSQL, real UI, independent clients or the full-scale timing requirements.
 
+## Transactional projected leaf staging checkpoint, 2026-09-13
+
+- Added `write_projected_leaf_edit`: validates the existing write dependency
+  guard, locks and checks the prior projected version and expected typed manual
+  revision, derives the leaf with shared scalar/tree rules, then updates only
+  that physical leaf. Amount transfer uses Decimal. Financial project writes
+  must be covered by the held scope (notes keep their nonfinancial scope).
+- Three real PostgreSQL cases call the existing `apply_split_row_mutation`,
+  including its first-edit automatic materialization and version checks, then
+  stage the projected leaf. Success, failure after typed write and failure after
+  leaf write passed; both tables roll back on failure. Unchanged projected peers
+  retain amounts and xmin, and raw source amount stays unchanged. A mismatched
+  manual revision is rejected before the leaf update.
+- `.codex/staged-leaf-edit-transaction.xml`: 3 passed in 9.77s. Initial test
+  requests were corrected to supply the required mutation ID and published base
+  revision; no request/OCC assertion was relaxed. Ruff/whitespace passed.
+- This is an internal staging function, not a successful endpoint: it does not
+  publish FLOW heads, financial versions, proofs or outbox events. The production
+  mutation route remains unchanged until those pieces commit atomically. First
+  edit still uses existing manual-tree materialization. P3/P9 completion and
+  performance, final Gate and production release are not claimed.
+
 ## Guarded server leaf input checkpoint, 2026-09-13
 
 - `read_financial_edit_leaf` resolves a unique stable row ID to its source,

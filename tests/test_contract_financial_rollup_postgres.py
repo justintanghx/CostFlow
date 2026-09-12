@@ -21,6 +21,58 @@ from tests.test_project_analysis_outputs_postgres import _seed
 postgres_dsn = _postgres_dsn
 
 
+@pytest.mark.parametrize("failure_stage", [None, "manual", "leaf"])
+def test_staged_leaf_write_and_typed_override_share_transaction(postgres_dsn, failure_stage):
+    from business_api.dependency_scopes import DependencyScope, acquire_scope
+    from business_api.financial_edit import read_financial_edit_leaf, write_projected_leaf_edit
+    from business_api.models import MutationDryRunRequest
+    from business_api.postgres_mutations import apply_split_row_mutation
+
+    async def scenario():
+        repository = PostgresBusinessRepository(postgres_dsn)
+        try:
+            await _seed(repository)
+            async with repository._pool.connection() as conn:
+                peers = await (await conn.execute("select row_id,split_amount,xmin::text as physical_version "
+                    "from business_flow_projection_leaf_rows where row_id<>'published-1-0' order by row_id")).fetchall()
+            try:
+                async with repository._pool.connection() as conn:
+                    async with conn.cursor() as cur:
+                        guard = await acquire_scope(cur, DependencyScope(project_ids=("project-1",),
+                            source_records=(("ramp", "published-1"),)))
+                        before = await read_financial_edit_leaf(cur, org_id="local", row_id="published-1-0")
+                        body = MutationDryRunRequest(operation="update", entity_type="split_row", entity_id="published-1-0",
+                            client_mutation_id="staged-edit", expected_revision=before["output_revision"],
+                            payload={"project_id": "project-1", "field_key": "split_amount", "new_value": "35.75"})
+                        await apply_split_row_mutation(cur, body, UserContext(user_id="test", role="super_admin"))
+                        if failure_stage == "manual":
+                            raise RuntimeError("injected edit failure")
+                        manual = await (await cur.execute("select revision from split_rows where row_id='published-1-0'")).fetchone()
+                        with pytest.raises(ValueError, match="manual revision or identity"):
+                            await write_projected_leaf_edit(cur, before=before, field="split_amount",
+                                expected_manual_revision=manual["revision"] + 1, output_revision=2, guard=guard)
+                        after = await write_projected_leaf_edit(cur, before=before, field="split_amount",
+                            expected_manual_revision=manual["revision"], output_revision=2, guard=guard)
+                        assert after["split_amount"] == Decimal("35.75") and after["output_revision"] == 2
+                        if failure_stage == "leaf":
+                            raise RuntimeError("injected edit failure")
+            except RuntimeError as exc:
+                assert str(exc) == "injected edit failure" and failure_stage is not None
+            async with repository._pool.connection() as conn:
+                leaf = await (await conn.execute("select split_amount,output_revision from business_flow_projection_leaf_rows "
+                    "where row_id='published-1-0'")).fetchone()
+                assert leaf["split_amount"] == (25 if failure_stage else Decimal("35.75"))
+                assert leaf["output_revision"] == (1 if failure_stage else 2)
+                manual = await (await conn.execute("select split_amount from split_rows where row_id='published-1-0'")).fetchone()
+                assert (manual is None) if failure_stage else manual["split_amount"] == 35.75
+                assert await (await conn.execute("select row_id,split_amount,xmin::text as physical_version "
+                    "from business_flow_projection_leaf_rows where row_id<>'published-1-0' order by row_id")).fetchall() == peers
+                assert (await (await conn.execute("select amount from source_transactions where record_key='published-1'")).fetchone())["amount"] == "50"
+        finally:
+            await repository._pool.close()
+    _run_async(scenario())
+
+
 def test_edit_input_capture_requires_guard_and_current_server_leaf(postgres_dsn):
     from business_api.dependency_scopes import DependencyScope, acquire_scope
     from business_api.financial_edit import (

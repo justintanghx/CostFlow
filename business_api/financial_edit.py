@@ -81,6 +81,64 @@ async def load_financial_inputs(cur, impact: EditImpact, *, guard) -> ProjectFin
     return await load_project_financial_inputs(cur, impact.project_ids if impact.financial_changed else (), org_id=org_id)
 
 
+async def write_projected_leaf_edit(cur, *, before: dict, field: str, expected_manual_revision: int,
+                                    output_revision: int, guard) -> dict:
+    """Stage one typed edit's leaf in the caller's atomic financial transaction.
+
+    This does not publish a FLOW head, financial version or event. It must not
+    be used as a standalone successful mutation endpoint.
+    """
+    from .dependency_scopes import ScopeGuard, validate_projection_scope
+    from .flow_leaf_projection import (
+        FlowLeafProjectionRow,
+        _warning_flags,
+        project_manual_leaf_update,
+    )
+
+    record = before["source_key"], before["record_key"]
+    held = getattr(cur.connection, "_costflow_dependency_scope", None)
+    if (field not in _FIELDS or not isinstance(guard, ScopeGuard) or not held or not held[2]
+            or guard.scope.org_id != before["org_id"]
+            or not guard.scope.global_write and record not in guard.scope.source_records):
+        raise ValueError("projected edit requires the existing write dependency guard")
+    await validate_projection_scope(cur, guard)
+    await cur.execute("select * from business_flow_projection_leaf_rows where org_id=%s "
+                      "and source_key=%s and record_key=%s and row_id=%s for update",
+                      (before["org_id"], *record, before["row_id"]))
+    persisted = await cur.fetchone()
+    if not persisted or persisted["output_revision"] != before["output_revision"]:
+        raise ValueError("projected edit before version changed")
+    current = FlowLeafProjectionRow(**{key: persisted[key] for key in FlowLeafProjectionRow.__dataclass_fields__})
+    current = replace(current, warning_flags=_warning_flags(current.warning_flags))
+    await cur.execute("select * from split_rows where org_id=%s and row_id=%s for update",
+                      (before["org_id"], before["row_id"]))
+    manual = await cur.fetchone()
+    if (not manual or manual["revision"] != expected_manual_revision or manual["is_deleted"]
+            or manual["record_id"] != current.record_id or manual["record_key"] != current.record_key):
+        raise ValueError("projected edit manual revision or identity changed")
+    fields = ("row_id", "parent_row_id", "level", "sort_order", "project_name", "cost_code",
+              "recognized_project_id", "recognized_project_state", "recognized_project_name",
+              "recognized_cost_code", "recognized_cost_code_state", "recognized_cost_code_desc")
+    candidate = replace(current, **{key: manual[key] for key in fields},
+                        split_amount=_amount(manual["split_amount"]), is_user_modified=bool(manual["is_user_modified"]))
+    after = project_manual_leaf_update(current, candidate, output_revision=output_revision)
+    if field != "remark" and not guard.scope.global_write:
+        required = {f"project:{project}" for project in (current.recognized_project_id, after.recognized_project_id) if project}
+        if not required <= set(guard.scope.write_keys):
+            raise ValueError("projected edit omits a financial project write lock")
+    await cur.execute("""update business_flow_projection_leaf_rows set
+        recognized_project_id=%s,recognized_project_state=%s,recognized_project_name=%s,
+        recognized_cost_code=%s,recognized_cost_code_state=%s,recognized_cost_code_desc=%s,
+        split_amount=%s,is_user_modified=true,output_revision=%s,updated_at=now()
+        where org_id=%s and source_key=%s and record_key=%s and row_id=%s and output_revision=%s
+        returning row_id""", (after.recognized_project_id, after.recognized_project_state, after.recognized_project_name,
+        after.recognized_cost_code, after.recognized_cost_code_state, after.recognized_cost_code_desc,
+        after.split_amount, output_revision, before["org_id"], *record, before["row_id"], before["output_revision"]))
+    if not await cur.fetchone():
+        raise ValueError("projected edit lost its before version")
+    return await read_financial_edit_leaf(cur, org_id=before["org_id"], row_id=before["row_id"])
+
+
 def _amount(value):
     amount = Decimal(str(value))
     if not amount.is_finite():
