@@ -3188,3 +3188,12 @@ user and validated requested scope without constructing FLOW rows. Legacy JSON
 requests retain their previous contract. Desktop clients do not negotiate the new
 protocol until streaming validation and local application are implemented. Shared
 edit templates, wire sibling deduplication and direct cursor encoding remain pending.
+
+
+The HTTPX adapter exposes staged `flow_bundle_enabled=True` construction for the
+new protocol. It streams raw gzip bytes through `costflow.services.flow_bundle`,
+which verifies compression EOF, frame order, counts, body digest and existing FLOW
+and runtime content hashes before returning a candidate. Preferences are then fetched
+separately for the expected account/scope. Integrity failures do not re-download the
+bundle; existing session registration retry preserves negotiation and identity.
+The default remains legacy pending single-store integration and real qualification.

@@ -36,6 +36,34 @@ No production changes, final Gate, production migrations or performance claims h
 made. Each status requires evidence; a passing pure helper test does not satisfy
 PostgreSQL, real UI, independent clients or the full-scale timing requirements.
 
+## FLOW bundle streaming client checkpoint, 2026-09-13
+
+- Added a strict streaming gzip/NDJSON decoder: bounded compressed and decoded
+  byte totals, single gzip member/checksum/EOF, strict UTF-8 and JSON object keys,
+  ordered header/dictionary/rows/end frames, exact array widths and missing masks,
+  unique stable row keys, count/body digest and existing FLOW/payload content hashes.
+  It returns no candidate until the underlying input iterable is exhausted.
+- `HttpxCloudRuntimeAdapter(flow_bundle_enabled=True)` connects the real HTTPX
+  stream/iter_raw path. Successful bundles never call response read/text/json.
+  Existing expected-account headers, one session registration retry, cancellation
+  and read transport retry remain; integrity errors never trigger a second full
+  transfer. Error bodies are capped at 64 KiB. MemoryError is not decoded again.
+- Independent preference reading follows a verified bundle and checks scope/view
+  before attaching preferences. Default construction remains legacy until the
+  remaining desktop/representation qualification is complete.
+- Initial stream/legacy runtime regression: 151 passed in 15.70 s,
+  `.codex/flow-bundle-client-regression.xml`. Final stream suite after added EOF,
+  byte-limit and session-retry cases: 17 passed in 4.05 s,
+  `.codex/flow-bundle-client-final.xml`. Ruff/whitespace passed.
+- Tests use the server encoder with HTTPX streamed responses; they cover Unicode,
+  split UTF-8/gzip chunks, missing/null, truncation after complete end JSON, extra
+  gzip members/frames, duplicate identities, malformed widths/masks, forged digest
+  and content, wrong frame order, and a transport that fails after yielding all
+  bytes. A guarded HTTPX response raises if full read/json is attempted.
+- Not completion: the decoder currently reconstructs normalized row dictionaries;
+  P5 single-store/bucket roots and server direct cursor encoding remain pending.
+  No real GUI/two-client qualification, full-size performance, final Gate or deploy.
+
 ## Negotiated FLOW bundle server checkpoint, 2026-09-13
 
 - `/runtime/snapshots` accepts `X-CostFlow-Flow-Bundle: flow_bundle.v1` only for

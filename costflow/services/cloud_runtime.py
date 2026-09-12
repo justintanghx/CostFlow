@@ -2670,8 +2670,10 @@ class HttpxCloudRuntimeAdapter:
         client=None,
         verify: bool | Any = True,
         timeout_seconds: float = 30.0,
+        flow_bundle_enabled: bool = False,
         sse_read_timeout_seconds: float = _SSE_HEARTBEAT_SAFE_READ_TIMEOUT_SECONDS,
     ) -> None:
+        self._flow_bundle_enabled = bool(flow_bundle_enabled)
         self._base_url = str(base_url or "").rstrip("/")
         self._token_provider = token_provider
         self._session_id_provider = session_id_provider
@@ -2734,7 +2736,16 @@ class HttpxCloudRuntimeAdapter:
             if self._publication_stop.is_set():
                 raise CloudRuntimeError("snapshot preparation cancelled")
             try:
-                return self._request("GET", path, params=params, expected_user_id=scope.account_id)
+                bundle = self._flow_bundle_enabled and scope.view_key == "flow" and path == "/runtime/snapshots"
+                result = self._request("GET", path, params=params, expected_user_id=scope.account_id,
+                    _stream_flow_bundle=bundle)
+                if bundle:
+                    preferences = self._request("GET", "/runtime/flow/preferences", params=params,
+                        expected_user_id=scope.account_id)
+                    if preferences.get("scope_key") != (scope.project_id or "__org__") or preferences.get("view_key") != "flow":
+                        raise SnapshotVerificationError("FLOW preference scope mismatch")
+                    result["payload"]["preferences"] = preferences.get("preferences") or {}
+                return result
             except CloudRuntimeError as exc:
                 if getattr(exc, "code", "") != "runtime_transfer_pending" or time.monotonic() >= deadline:
                     raise
@@ -3016,6 +3027,39 @@ class HttpxCloudRuntimeAdapter:
             if admission_event is not None:
                 admission_event.clear()
 
+    def _stream_flow_response(self, path, headers, params):
+        from .flow_bundle import FlowBundleError, read_flow_bundle
+
+        headers = {**headers, "Accept-Encoding": "gzip", "X-CostFlow-Flow-Bundle": "flow_bundle.v1"}
+        with self._client.stream("GET", self._base_url + path, headers=headers, params=params) as response:
+            status = int(response.status_code)
+            if status < 400:
+                if (response.headers.get("X-CostFlow-Flow-Bundle") != "flow_bundle.v1"
+                        or response.headers.get("Content-Encoding", "").lower() != "gzip"
+                        or response.headers.get("Content-Type", "").split(";", 1)[0] != "application/x-costflow-flow-bundle+ndjson"):
+                    raise SnapshotVerificationError("FLOW bundle negotiation failed")
+
+                def chunks():
+                    for chunk in response.iter_raw():
+                        if self._publication_stop.is_set():
+                            raise CloudRuntimeError("snapshot transfer cancelled")
+                        yield chunk
+
+                try:
+                    return status, read_flow_bundle(chunks())
+                except FlowBundleError as exc:
+                    raise SnapshotVerificationError(str(exc)) from exc
+            import httpx
+
+            body = bytearray()
+            for chunk in response.iter_bytes(chunk_size=65536):
+                body.extend(chunk[:65536 - len(body)])
+                if len(body) >= 65536:
+                    break
+            error_response = httpx.Response(status, content=bytes(body), headers={
+                "X-CostFlow-Diagnostics-Id": response.headers.get("X-CostFlow-Diagnostics-Id", "")})
+            return status, _response_payload(error_response)
+
     def _request(
         self,
         method: str,
@@ -3026,6 +3070,7 @@ class HttpxCloudRuntimeAdapter:
         idempotency_key: str = "",
         expected_user_id: str = "",
         _session_retry: bool = True,
+        _stream_flow_bundle: bool = False,
         _transport_retry: bool = True,
     ) -> dict[str, Any]:
         headers = self._headers()
@@ -3034,13 +3079,17 @@ class HttpxCloudRuntimeAdapter:
         if idempotency_key:
             headers["Idempotency-Key"] = idempotency_key
         try:
-            response = self._client.request(
-                method,
-                self._base_url + path,
-                headers=headers,
-                params=params if params is not None else {},
-                json=json_body,
-            )
+            if _stream_flow_bundle:
+                status, payload = self._stream_flow_response(path, headers, params)
+            else:
+                response = self._client.request(
+                    method, self._base_url + path, headers=headers,
+                    params=params if params is not None else {}, json=json_body,
+                )
+                payload = _response_payload(response)
+                status = int(response.status_code)
+        except (CloudRuntimeError, MemoryError):
+            raise
         except Exception as exc:
             import httpx
 
@@ -3056,15 +3105,13 @@ class HttpxCloudRuntimeAdapter:
                 return self._request(
                     method, path, params=params, json_body=json_body,
                     idempotency_key=idempotency_key, expected_user_id=expected_user_id,
-                    _session_retry=_session_retry, _transport_retry=False,
+                    _session_retry=_session_retry, _transport_retry=False, _stream_flow_bundle=_stream_flow_bundle,
                 )
             error = CloudRuntimeError(f"cloud runtime unavailable: {exc}")
             error.code = "transport_unavailable"
             error.status_code = 0
             error.diagnostics_id = ""
             raise error from exc
-        payload = _response_payload(response)
-        status = int(response.status_code)
         if status < 400:
             return payload
         code = str(payload.get("code") or "http_error")
@@ -3086,6 +3133,7 @@ class HttpxCloudRuntimeAdapter:
                 idempotency_key=idempotency_key,
                 expected_user_id=expected_user_id,
                 _session_retry=False,
+                _stream_flow_bundle=_stream_flow_bundle,
                 _transport_retry=_transport_retry,
             )
         raise self._error_from_response(status, payload)
