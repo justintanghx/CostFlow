@@ -1296,7 +1296,10 @@ def test_large_source_copy_matches_values_and_rolls_back_failed_or_cancelled_imp
     _run_async(scenario())
 
 
-def test_unchanged_supplier_refresh_repairs_matching_payees_across_sources_without_flow(postgres_dsn):
+@pytest.mark.parametrize("precise", [False, True])
+def test_unchanged_supplier_refresh_repairs_matching_payees_across_sources_without_flow(postgres_dsn, monkeypatch, precise):
+    if precise:
+        monkeypatch.setenv("BUSINESS_PROJECT_PUBLICATION_MODE", "deferred_v1")
     async def scenario():
         repository = PostgresBusinessRepository(postgres_dsn)
         user = UserContext(user_id="supplier-repair", role="super_admin")
@@ -1334,18 +1337,30 @@ def test_unchanged_supplier_refresh_repairs_matching_payees_across_sources_witho
             before_flow = await read("select * from business_flow_projection_outputs order by output_revision")
             async with repository._pool.connection() as conn:
                 await conn.execute("update cloud_vendor_master set is_deleted=1,revision=revision+1 where vendor_id='vendor-1'")
+            dependency_before = await read("select * from business_dependency_revisions where scope_key='global'")
             row, revision = inputs["payment_lark"]
             repaired = await commit("payment_lark", row, revision)
             assert not repaired.business_changed and repaired.revision == revision
             assert [job.job_type for job in repaired.queued_jobs] == [
                 "rebuild_vendor_resolution", "recalculate_supplier_rollups", "recalculate_project_rollups"]
-            assert repaired.queued_jobs[0].request_scope == {"source_records": []}
+            if precise:
+                scope = repaired.queued_jobs[0].request_scope
+                assert scope["scope_version"] == 2 and scope["vendor_input_repair"] is True
+                assert {row["source_key"] for row in scope["source_records"]} == {"speed_lark", "payment_lark"}
+                assert len(scope["source_records"]) == 2
+            else:
+                assert repaired.queued_jobs[0].request_scope == {"source_records": []}
             assert all(not job.source_batch_id for job in repaired.queued_jobs)
             invalidated = await read("select source_key,recognition_schema_version from business_vendor_resolution_rows order by source_key")
             assert invalidated == [{"source_key": key, "recognition_schema_version": ""}
                                    for key in ("payment_lark", "speed_lark")]
             finished = await repository.run_queued_compute_jobs(max_jobs=3)
             assert finished.completed == 3 and not finished.failed, finished.model_dump()
+            if precise:
+                assert await read("select * from business_dependency_revisions where scope_key='global'") == dependency_before
+                financial = await read("select project_ids from business_compute_jobs where operation_id=%s "
+                    "and job_type in ('recalculate_supplier_rollups','recalculate_project_rollups')", (repaired.operation_id,))
+                assert len(financial) == 2 and all(row["project_ids"] == ["project-1"] for row in financial)
             automatic = await read("select vendor_id from cloud_vendor_master where is_supplemental and is_deleted=0")
             assert len(automatic) == 1
             resolved = await read("select source_key,recognized_vendor_id from business_vendor_resolution_rows order by source_key")
@@ -1360,13 +1375,16 @@ def test_unchanged_supplier_refresh_repairs_matching_payees_across_sources_witho
     _run_async(scenario())
 
 
-@pytest.mark.parametrize("invalid", ["stale", "missing", "extra", "empty-with-batch", "nonempty-without-batch", "failed-flow", "scoped-guard"])
+@pytest.mark.parametrize("invalid", ["stale", "missing", "extra", "empty-with-batch", "nonempty-without-batch", "failed-flow", "scoped-guard", "exact-stale", "exact-missing", "exact-extra"])
 def test_vendor_repair_rejects_unconsumed_or_incomplete_flow_before_output_writes(postgres_dsn, monkeypatch, invalid):
     from psycopg import AsyncCursor
 
     from business_api.vendor_supplier_jobs import rebuild_vendor_resolution
     from tests.test_project_analysis_outputs_postgres import _seed
     from tests.test_projection_project_concurrency_postgres import _queue_job
+
+    exact = invalid.startswith("exact-")
+    invalid = invalid.removeprefix("exact-")
 
     async def scenario():
         repository = PostgresBusinessRepository(postgres_dsn)
@@ -1390,6 +1408,12 @@ def test_vendor_repair_rejects_unconsumed_or_incomplete_flow_before_output_write
                 match = "organization input guard"
             with pytest.raises(RuntimeError, match=match):
                 async with repository._pool.connection() as conn:
+                    if exact:
+                        records = await (await conn.execute("select source_key,record_key from source_transactions "
+                                                           "where record_key='published-1'")).fetchall()
+                        job["request_scope"].update(scope_version=2, scope_kind="records", global_reason=None,
+                            source_records=[dict(row) for row in records], write_project_ids=[],
+                            comparison_project_ids=[], financial_scope_pending=True, vendor_input_repair=True)
                     if invalid == "stale":
                         # Only one sibling is stale: MAX/batch sampling cannot certify the record.
                         await conn.execute("update business_flow_projection_leaf_rows set source_batch_id='unconsumed' "

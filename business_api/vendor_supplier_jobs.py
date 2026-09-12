@@ -206,15 +206,22 @@ async def vendor_supplier_replay(cur: Any, *, job_id: str, job_type: str):
 
 async def _require_current_vendor_repair_flow(cur: Any, job: dict[str, Any]) -> None:
     """Reuse FLOW only for a fenced master repair with no FLOW prerequisite."""
-    if not job["_dependency_guard"].scope.global_write:
-        raise RuntimeError("vendor repair requires the organization input guard")
+    request = job.get("request_scope") or {}
+    records = source_record_scope(job)
+    scoped = request.get("scope_version") == 2 and request.get("vendor_input_repair") is True and bool(records)
+    guard_scope = job["_dependency_guard"].scope
+    if not guard_scope.global_write and not (scoped and set(records) <= set(guard_scope.source_records)):
+        raise RuntimeError("vendor repair requires the organization input guard or a verified exact record guard")
+    record_filter = (" and (source_key,record_key) in (select * from unnest(%s::text[],%s::text[]))"
+                     if scoped else "")
+    record_params = ([key for key, _ in records], [key for _, key in records]) if scoped else ()
     await cur.execute(
-        """with active_source as (
+        f"""with active_source as (
           select source_key,record_key,source_batch_id from source_transactions
-          where org_id=%s and coalesce(is_deleted,0)=0
+          where org_id=%s and coalesce(is_deleted,0)=0 {record_filter}
         ), leaf_rows as (
           select source_key,record_key,source_batch_id from business_flow_projection_leaf_rows
-          where org_id=%s and is_leaf=true
+          where org_id=%s and is_leaf=true {record_filter}
         )
         select count(*) filter(where leaf.record_key is null) as missing_leaf_count,
           count(*) filter(where source.record_key is null) as extra_leaf_count,
@@ -223,7 +230,7 @@ async def _require_current_vendor_repair_flow(cur: Any, job: dict[str, Any]) -> 
           exists(select 1 from business_compute_jobs where operation_id=%s
             and job_type in ('rebuild_split_rows','rebuild_project_resolution')) as requires_operation_flow
         from active_source source full join leaf_rows leaf using(source_key,record_key)""",
-        (ORG_ID, ORG_ID, _text(job.get("operation_id"))),
+        (ORG_ID, *record_params, ORG_ID, *record_params, _text(job.get("operation_id"))),
     )
     coverage = dict(await cur.fetchone() or {})
     if coverage.get("requires_operation_flow") is not False:
@@ -235,7 +242,7 @@ async def _require_current_vendor_repair_flow(cur: Any, job: dict[str, Any]) -> 
         from .project_analysis_outputs import _build_with_transaction_reader
 
         empty_sources = await _build_with_transaction_reader(cur, lambda fetchall:
-            proven_empty_sources(fetchall, org_id=ORG_ID))
+            proven_empty_sources(fetchall, org_id=ORG_ID, source_records=records if scoped else None))
         counts["missing_leaf_count"] -= len(empty_sources)
     if any(count != 0 for count in counts.values()):
         raise RuntimeError(
@@ -300,7 +307,8 @@ async def rebuild_vendor_resolution(
         )
         flow_output = await cur.fetchone()
         if flow_output is None:
-            if source_records or source_batch_id:
+            scoped_repair = scope.get("scope_version") == 2 and scope.get("vendor_input_repair") is True
+            if source_batch_id or (source_records and not scoped_repair):
                 raise RuntimeError(
                     "vendor resolution requires this operation's persisted flow projection"
                 )

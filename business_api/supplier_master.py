@@ -142,7 +142,9 @@ async def supplement_refresh_suppliers(cur, job, *, source_key=""):
         # Only matching raw names need recomputation; source/flow amounts stay intact.
         await cur.execute(
             """update business_vendor_resolution_rows set recognition_schema_version=''
-            where org_id=%s and raw_payee=any(%s)""",
+            where org_id=%s and raw_payee=any(%s)
+            returning source_key,record_key""",
             ("local", [name for names in groups.values() for name in names]),
         )
+        job["_supplemented_source_records"] = [dict(row) for row in await cur.fetchall()]
     return changed

@@ -36,6 +36,27 @@ No production changes, final Gate, migrations or performance claims have been
 made. Each status requires evidence; a passing pure helper test does not satisfy
 PostgreSQL, real UI, independent clients or the full-scale timing requirements.
 
+## Supplier restoration scope checkpoint, 2026-09-13
+
+- Unchanged Lark source refreshes that restore supplier identities now collect
+  the actual invalidated resolution records across sources. When published
+  baselines support v2, repair jobs carry those identities, no source batch,
+  and pending financial scope. Resolved output differences select the financial
+  projects; the repair no longer advances the global dependency revision.
+- Added an internal-only vendor_input_repair marker. The public start-job
+  route rejects it. Reuse of existing FLOW requires either the existing global
+  fence or verified coverage by the exact record fence; selected source/leaf
+  identity and batch completeness are checked before any resolution writes.
+- Real PostgreSQL checks passed for legacy and v2 cross-source restoration,
+  preserving original sources and FLOW outputs; v2 writes only the affected
+  financial project and leaves the global revision unchanged. Ten rejection
+  cases cover missing/stale/extra FLOW, unmet operation prerequisites and an
+  insufficient fence, including three new exact-record cases.
+- Focused checks totaled twelve cases, followed by the two restoration cases
+  with added financial-project/global-revision assertions. Ruff passed. P1
+  cutover and full-scale qualification remain open; no final Gate or production
+  mutation has run.
+
 ## Ramp financial scope checkpoint, 2026-09-13
 
 - Ramp confirmed imports now use v2 record scopes when current financial

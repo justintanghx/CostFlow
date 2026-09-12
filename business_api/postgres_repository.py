@@ -2972,27 +2972,42 @@ class PostgresBusinessRepository:
                 if source_scope_v2:
                     request_scope.update(scope_version=2, scope_kind="records", global_reason=None,
                         write_project_ids=[], comparison_project_ids=source_comparison_projects, financial_scope_pending=True)
+                vendor_repair_scope = False
                 refresh_jobs = impact.compute_jobs if business_changed else ()
                 if not business_changed:
                     from .supplier_master import supplement_refresh_suppliers
 
-                    supplemented = await supplement_refresh_suppliers(cur, {
-                        "job_id": operation_id, "operation_id": operation_id,
-                        "diagnostics_id": diagnostics_id,
-                    }, source_key=source_key)
+                    repair_job = {"job_id": operation_id, "operation_id": operation_id,
+                                  "diagnostics_id": diagnostics_id}
+                    supplemented = await supplement_refresh_suppliers(cur, repair_job, source_key=source_key)
                     if supplemented:
-                        # The source stayed the same, but supplier restoration
-                        # changed shared matching inputs under the import gate.
-                        await lock_global_scope(cur, org_id=user.org_id)
+                        records = repair_job.get("_supplemented_source_records", [])
+                        supported = bool(records)
+                        for key in sorted({row["source_key"] for row in records}):
+                            supported = supported and await supports_resolved_source_scope(cur, org_id=user.org_id,
+                                source_key=key, record_keys=[row["record_key"] for row in records if row["source_key"] == key])
+                        if supported:
+                            from .dependency_scopes import _expand_scope
+
+                            scope = await _expand_scope(cur, org_id=user.org_id,
+                                records=tuple((row["source_key"], row["record_key"]) for row in records),
+                                expand_ledgers=True, ramp=any(row["source_key"] == "ramp" for row in records))
+                            request_scope = {"scope_version": 2, "scope_kind": "records", "global_reason": None,
+                                "source_records": records, "write_project_ids": [],
+                                "comparison_project_ids": list(scope.project_ids), "financial_scope_pending": True,
+                                "vendor_input_repair": True}
+                            vendor_repair_scope = True
+                        else:
+                            await lock_global_scope(cur, org_id=user.org_id)
                         refresh_jobs = ("rebuild_vendor_resolution", "recalculate_supplier_rollups", "recalculate_project_rollups")
                 for job_type in refresh_jobs:
-                    job_request_scope = _source_import_job_request_scope(job_type, request_scope if business_changed else {})
+                    job_request_scope = _source_import_job_request_scope(job_type, request_scope if business_changed or vendor_repair_scope else {})
                     job = QueuedJob(
                         job_id=uuid.uuid4().hex,
                         job_type=job_type,
                         cache_scopes=list(impact.cache_scopes),
                         project_ids=[],
-                        source_key=source_key,
+                        source_key="" if vendor_repair_scope else source_key,
                         source_batch_id=source_batch_id if business_changed else "",
                         request_scope=job_request_scope,
                     )
@@ -3326,7 +3341,7 @@ class PostgresBusinessRepository:
             raise MutationRejected(400, "unknown_job_type", "compute job type is not registered")
         if {"mutation_entity_type", "dependency_global", "candidate_change", "financial_change",
             "requires_supplier_rollup", "scope_version", "scope_kind", "write_project_ids",
-            "comparison_project_ids", "global_reason", "financial_scope_pending",
+            "comparison_project_ids", "global_reason", "financial_scope_pending", "vendor_input_repair",
             "financial_changed_leaf_rows"} & body.scope.keys():
             raise MutationRejected(400, "invalid_compute_scope", "dependency classification is server-owned")
         project_ids = _trusted_compute_job_project_ids(body, user)
