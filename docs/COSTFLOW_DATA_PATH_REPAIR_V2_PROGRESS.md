@@ -36,6 +36,27 @@ No production changes, final Gate, production migrations or performance claims h
 made. Each status requires evidence; a passing pure helper test does not satisfy
 PostgreSQL, real UI, independent clients or the full-scale timing requirements.
 
+## Financial patch publication values checkpoint, 2026-09-13
+
+- Extracted `project_financial_detail_values` from the current full publisher.
+  Full preparation and `financial_patch_values` now use the same cost-code,
+  budget-allocation, row-count, currency and overrun/surplus representation.
+  The edit adapter also reuses `_summary_values` for summary money, area metrics
+  and payment ratios, retaining prior project metadata and note text.
+- The adapter emits only financially changed projects, requires a matching
+  current-schema prior body and explicit current source-token mapping, and leaves
+  assignment of financial revision to the atomic publisher. Missing/old project
+  baselines must use initial publication; no speculative body is manufactured.
+- Real PostgreSQL edit input tests compare every resulting field with a fresh
+  `prepare_project_rollup_inputs` result, both automatically and with parent
+  incurred=275/pending=33 manual locks. Prior bodies remain unchanged. Two cases
+  passed in 8.12s (`.codex/financial-patch-values-postgres.xml`); 62 domain tests,
+  Ruff and whitespace checks passed.
+- This completes representation preparation, not the full mutation terminal.
+  Version/proof/outbox publication and ACK/SSE must still join the typed/leaf
+  transaction before activating the route. No final Gate, performance acceptance
+  or production release was performed.
+
 ## Transactional projected leaf staging checkpoint, 2026-09-13
 
 - Added `write_projected_leaf_edit`: validates the existing write dependency

@@ -255,38 +255,45 @@ async def prepare_project_rollup_inputs(cur: Any, job: dict[str, Any], *, full_s
         values["summary_source_project_tokens"] = list(
             source_tokens_by_project.get(project_id, ())
         )
-        # Pending, dynamic, overrun, and surplus are formula facts.  Legacy
-        # project-level pending overrides remain stored for audit but do not
-        # participate in the current financial result.
-        values["summary_budget_overrun"] = float(facts.overrun)
-        values["summary_budget_surplus"] = float(facts.surplus)
-        values["financial_authority_profile"] = "calculation_2_2_0_p1"
-        values["financial_by_cost_code_schema_version"] = (
-            COST_CODE_FINANCIAL_FACT_SCHEMA_VERSION
-        )
-        budget_allocation = budget_allocations[project_id]
-        values["budget_cost_code_allocation_state"] = budget_allocation.state
-        values["budget_cost_code_allocation_strategy"] = budget_allocation.strategy
-        values["budget_source_declared_total"] = budget_allocation.source_declared_total
-        values["budget_cost_code_allocation_total"] = budget_allocation.allocated_total
-        values["budget_cost_code_allocation_missing_requirements"] = list(
-            budget_allocation.missing_requirements
-        )
-        values["budget_version_id"] = budget_version_ids[project_id]
-        values["budget_contribution_diagnostics"] = budget_allocation.diagnostics
-        values["financial_by_cost_code"] = [
-            {
-                **code_row,
-                "row_count": row_counts_by_project_code.get(
-                    (project_id, str(code_row.get("cost_code") or "")),
-                    0,
-                ),
-            }
-            for code_row in facts.cost_codes
-        ]
-        values["currency"] = BASE_CURRENCY
+        values.update(project_financial_detail_values(project_id, facts, budget_allocations[project_id],
+            budget_version_ids[project_id], row_counts_by_project_code))
         values_by_project[project_id] = values
     return PreparedProjectRollup(project_ids=project_ids, values_by_project=values_by_project)
+
+
+def project_financial_detail_values(project_id, facts, budget_allocation, budget_version_id, row_counts_by_project_code):
+    """One financial detail representation for full publication and edit patches."""
+    values = {}
+    # Pending, dynamic, overrun, and surplus are formula facts.  Legacy
+    # project-level pending overrides remain stored for audit but do not
+    # participate in the current financial result.
+    values["summary_budget_overrun"] = float(facts.overrun)
+    values["summary_budget_surplus"] = float(facts.surplus)
+    values["financial_authority_profile"] = "calculation_2_2_0_p1"
+    values["financial_by_cost_code_schema_version"] = (
+        COST_CODE_FINANCIAL_FACT_SCHEMA_VERSION
+    )
+    values["budget_cost_code_allocation_state"] = budget_allocation.state
+    values["budget_cost_code_allocation_strategy"] = budget_allocation.strategy
+    values["budget_source_declared_total"] = budget_allocation.source_declared_total
+    values["budget_cost_code_allocation_total"] = budget_allocation.allocated_total
+    values["budget_cost_code_allocation_missing_requirements"] = list(
+        budget_allocation.missing_requirements
+    )
+    values["budget_version_id"] = budget_version_id
+    values["budget_contribution_diagnostics"] = budget_allocation.diagnostics
+    values["financial_by_cost_code"] = [
+        {
+            **code_row,
+            "row_count": row_counts_by_project_code.get(
+                (project_id, str(code_row.get("cost_code") or "")),
+                0,
+            ),
+        }
+        for code_row in facts.cost_codes
+    ]
+    values["currency"] = BASE_CURRENCY
+    return values
 
 
 async def _prepare_project_note_refresh(cur: Any, project_ids: tuple[str, ...]) -> PreparedProjectRollup:

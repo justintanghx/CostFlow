@@ -73,14 +73,17 @@ def test_staged_leaf_write_and_typed_override_share_transaction(postgres_dsn, fa
     _run_async(scenario())
 
 
-def test_edit_input_capture_requires_guard_and_current_server_leaf(postgres_dsn):
+@pytest.mark.parametrize("manual_lock", [False, True])
+def test_edit_input_capture_requires_guard_and_current_server_leaf(postgres_dsn, manual_lock):
     from business_api.dependency_scopes import DependencyScope, acquire_scope
     from business_api.financial_edit import (
         compute_financial_patch,
         derive_edit_impact,
+        financial_patch_values,
         load_financial_inputs,
         read_financial_edit_leaf,
     )
+    from business_api.project_rollup_jobs import prepare_project_rollup_inputs
 
     async def scenario():
         repository = PostgresBusinessRepository(postgres_dsn)
@@ -92,6 +95,13 @@ def test_edit_input_capture_requires_guard_and_current_server_leaf(postgres_dsn)
                         source_records=(("ramp", "published-1"),)))
                     before = await read_financial_edit_leaf(cur, org_id="local", row_id="published-1-0")
                     assert before["split_amount"] == 25 and before["manual_revision"] == 0
+                    if manual_lock:
+                        await cur.execute("""insert into cloud_cost_code_overrides(org_id,project_id,cost_code,
+                            field_key,override_value) values
+                            ('local','project-1','01-00-0000','incurred_manual','275'),
+                            ('local','project-1','01-00-0000','unincurred','33')""")
+                    prior = await prepare_project_rollup_inputs(cur,
+                        {"job_id": "edit-reference-before", "project_ids": ["project-1"]})
                     impact = derive_edit_impact(before, {**before, "split_amount": 31}, "split_amount")
                     with pytest.raises(ValueError, match="complete dependency guard"):
                         await load_financial_inputs(cur, impact, guard=None)
@@ -101,6 +111,18 @@ def test_edit_input_capture_requires_guard_and_current_server_leaf(postgres_dsn)
                     await cur.execute("update business_flow_projection_leaf_rows set split_amount=31 "
                                       "where row_id='published-1-0'")
                     assert patch.result == await _load_p1_project_financial_facts(cur, ("project-1",))
+                    full = await prepare_project_rollup_inputs(cur,
+                        {"job_id": "edit-reference-after", "project_ids": ["project-1"]})
+                    original = deepcopy(prior.values_by_project)
+                    values = financial_patch_values(prior.values_by_project, patch, source_tokens_by_project={
+                        project: value["summary_source_project_tokens"] for project, value in full.values_by_project.items()})
+                    assert values == full.values_by_project
+                    assert prior.values_by_project == original
+                    if manual_lock:
+                        assert values["project-1"]["summary_incurred_cost"] == 275
+                        assert values["project-1"]["summary_pending_cost"] == 33
+                    with pytest.raises(ValueError, match="complete project baseline"):
+                        financial_patch_values({}, patch, source_tokens_by_project={"project-1": []})
                     with pytest.raises(ValueError, match="changed before input capture"):
                         await load_financial_inputs(cur, impact, guard=guard)
                     with pytest.raises(ValueError, match="current leaf identity"):

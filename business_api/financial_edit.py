@@ -11,6 +11,7 @@ from .project_rollup_jobs import (
     ProjectFinancialInputs,
     compute_project_financial_facts,
     load_project_financial_inputs,
+    project_financial_detail_values,
 )
 
 
@@ -28,6 +29,40 @@ class FinancialPatch:
     inputs: ProjectFinancialInputs
     changed_project_ids: tuple[str, ...]
     result: tuple | None
+
+
+def financial_patch_values(prior_values: dict, patch: FinancialPatch, *, source_tokens_by_project: dict) -> dict:
+    """Render only changed projects with the full publisher's financial fields.
+
+    Prior bodies and current source tokens must come from the protected edit
+    snapshot. New projects without a baseline require initial publication.
+    """
+    from .postgres_read_models import _summary_values
+    from .project_rollup_jobs import COST_CODE_FINANCIAL_FACT_SCHEMA_VERSION
+
+    if not patch.changed_project_ids:
+        return {}
+    if patch.result is None:
+        raise ValueError("financial edit patch has no authoritative calculation")
+    facts_by_project, version_ids, row_counts, allocations = patch.result
+    result = {}
+    for project in patch.changed_project_ids:
+        previous = prior_values.get(project)
+        if (not isinstance(previous, dict) or previous.get("summary_project_id") != project
+                or previous.get("financial_by_cost_code_schema_version") != COST_CODE_FINANCIAL_FACT_SCHEMA_VERSION
+                or project not in source_tokens_by_project):
+            raise ValueError("financial edit requires a current complete project baseline")
+        row = {key: previous["summary_" + key] for key in (
+            "project_id", "project_name", "project_type", "cost_owner", "latest_progress", "area_type")}
+        facts = facts_by_project[project]
+        values = {**previous, **_summary_values(row, info={row["area_type"]: previous["summary_area"]},
+            budget_amount=float(facts.budget), incurred_amount=float(facts.incurred), paid_amount=float(facts.paid),
+            pending_cost_override=facts.pending, pending_cost_note=previous.get("summary_pending_cost_note"))}
+        values.update(project_financial_detail_values(project, facts, allocations[project], version_ids[project], row_counts))
+        values["summary_source_project_tokens"] = list(source_tokens_by_project[project])
+        values.pop("financial_output_revision", None)  # The atomic publisher assigns the committed version.
+        result[project] = values
+    return result
 
 
 _FIELDS = frozenset({"recognized_cost_code", "recognized_project_name", "split_amount",
