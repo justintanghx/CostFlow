@@ -1,0 +1,80 @@
+"""Desktop encoding for source.delta.v1; server always verifies supplied hashes."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from datetime import UTC, datetime
+
+from costflow.schema import record_id_for_key
+
+# Versioned wire fields, checked against server normalization in contract tests.
+_FIELDS = (
+    "record_key source_key flow_type request_no status desc_project has_attachment url "
+    "attachment_count desc_reason desc_details desc_cost_code sw_cost_code payer payee amount "
+    "flow_split_amount sw_split_amount d_door_numbers fg_door_numbers desc_project_addr "
+    "sw_project_addr split_row_type split_basis remark source_sheet source_record_id"
+).split()
+_RECEIPTS = {"imported_at", "updated_at", "source_artifact_path", "source_batch_id"}
+
+
+def _validate_currency(value):
+    for key in ("currency", "currency_code", "base_currency"):
+        currency = value.get(key)
+        if currency not in (None, "") and str(currency).strip() != "USD":
+            raise ValueError("source delta requires USD currency")
+    raw = value.get("raw_json")
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except (ValueError, TypeError):
+            return
+    if isinstance(raw, dict):
+        _validate_currency(raw)
+
+
+def normalized_source_row(row):
+    """Apply the same inherited currency that SourceImportRequest supplies."""
+    _validate_currency(row)
+    return {**row, "currency": "USD"}
+
+
+def source_content_hash(row, source_key):
+    row = normalized_source_row(row)
+    values = {key: str(row.get(key) or "").strip() for key in _FIELDS}
+    values["source_key"] = source_key
+    try:
+        values["source_row"] = int(row["source_row"]) if row.get("source_row") not in (None, "") else None
+    except (TypeError, ValueError):
+        values["source_row"] = None
+    values["source_record_id"] = values["source_record_id"] or str(record_id_for_key(values["record_key"]))
+    raw = row.get("raw_json")
+    if isinstance(raw, str) and raw.strip():
+        try:
+            parsed = json.loads(raw)
+        except ValueError:
+            raw = {"raw_text": raw}
+        else:
+            raw = parsed if isinstance(parsed, dict) else {"raw_value": parsed}
+    elif not isinstance(raw, dict):
+        raw = row
+    raw = normalized_source_row(raw)
+    values["raw_json"] = {key: value for key, value in raw.items() if key not in _RECEIPTS}
+    encoded = json.dumps({"schema": "source.content.v1", "values": values},
+                         ensure_ascii=False, sort_keys=True, separators=(",", ":"),
+                         default=lambda value: value.astimezone(UTC).isoformat() if isinstance(value, datetime) else str(value))
+    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+
+
+def build_source_inventory(rows, *, source_key, base_revision, import_mode):
+    if import_mode not in {"snapshot", "incremental"}:
+        raise ValueError("invalid source delta import mode")
+    selected = {}
+    for row in rows:
+        key = str(row.get("record_key") or "").strip()
+        if not key or key != row.get("record_key") or key in selected:
+            raise ValueError("source delta requires unique stable record identities")
+        selected[key] = source_content_hash(row, source_key)
+    return {"protocol": "source.delta.v1", "source_key": source_key,
+            "base_revision": base_revision, "import_mode": import_mode,
+            "items": [{"record_key": key, "content_hash": selected[key]} for key in sorted(selected)]}

@@ -228,7 +228,18 @@ Always retain total click-to-authority duration and real-network measurements.
   deletion, invalid inventory/body/deletion rejection with no source or audit
   writes, HTTP missing-body rejection and successful idempotent replay. Ruff
   and diff checks passed. This does not certify end-to-end performance.
-- This is not completed two-phase upload. Client integration, Ramp path,
+- Added desktop source.delta.v1 encoding in costflow/services/source_delta.py
+  without importing server packages into the desktop. Eight parity cases
+  compare hashes against actual SourceImportRequest normalization: inherited
+  USD, whitespace, Unicode, provenance, explicit raw JSON, malformed/non-object
+  raw JSON, row parsing and stable identities. Duplicate identities and foreign
+  currency are rejected. Focused parity tests and Ruff passed.
+- The desktop currently uploads raw files and resumes server-held previews.
+  Switching it requires retaining that preview/cancel workflow and recovering
+  uncertain commits by the same identity across restart; simply replacing the
+  upload call would lose this behavior. The new encoder is not yet selected by
+  the real import entry and no upload-volume improvement is claimed.
+- This is not completed two-phase upload. Client lifecycle integration, Ramp path,
   shared client hash normalization and removal of the legacy full manifest
   serialization remain required before P1 acceptance.
 

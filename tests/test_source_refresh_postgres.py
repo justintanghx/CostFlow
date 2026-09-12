@@ -15,6 +15,28 @@ from tests.test_business_api_postgres_roundtrip import postgres_dsn as _postgres
 postgres_dsn = _postgres_dsn
 
 
+@pytest.mark.parametrize("extra", [
+    {}, {"source_row": "5", "amount": "10.00", "source_sheet": "合同"},
+    {"raw_json": {"text": "原文", "currency": " USD ", "imported_at": 9}},
+    {"raw_json": '{"amount": "1.00", "unknown": [1, null]}'},
+    {"raw_json": "broken json"}, {"raw_json": "[1,2]"}, {"raw_json": ""},
+    {"source_row": "not-a-row", "source_record_id": "manual-id", "updated_at": 99},
+])
+def test_desktop_source_delta_hash_matches_authoritative_normalization(extra):
+    from business_api.source_import_changes import source_content_hash as server_hash
+    from costflow.services.source_delta import build_source_inventory, source_content_hash
+
+    row = {"record_key": "speed_lark:request:001", "payee": " Home Depot ", **extra}
+    request = SourceImportRequest(source_kind="source_rows", source_key="speed_lark", base_revision=0, rows=[row])
+    assert source_content_hash(row, "speed_lark") == server_hash(request.rows[0], "speed_lark")
+    inventory = build_source_inventory([row], source_key="speed_lark", base_revision=0, import_mode="snapshot")
+    assert inventory["items"] == [{"record_key": row["record_key"], "content_hash": server_hash(request.rows[0], "speed_lark")}]
+    with pytest.raises(ValueError):
+        build_source_inventory([row, row], source_key="speed_lark", base_revision=0, import_mode="snapshot")
+    with pytest.raises(ValueError):
+        source_content_hash({**row, "currency": "EUR"}, "speed_lark")
+
+
 def test_source_inventory_http_requires_permission_and_valid_identity(postgres_dsn):
     import selectors
 
