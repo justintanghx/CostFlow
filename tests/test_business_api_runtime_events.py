@@ -2184,3 +2184,51 @@ def test_complete_flow_direct_reader_retains_integrity_guards(monkeypatch, fault
     else:
         assert build()["rows"] == []
     assert provider.calls == 1
+
+
+def test_runtime_flow_bundle_negotiation_uses_complete_authorized_entry(monkeypatch):
+    import hashlib
+    import json
+
+    from costflow.services.cloud_runtime import canonical_flow_content_hash
+
+    class BundleProvider(_Provider):
+        def read_complete_flow_projection_at_event(self, *, project_ids, event_sequence):
+            assert project_ids == ("p1",)
+            return {"details": [], "project_ids": list(project_ids), "source_complete": True,
+                "empty_authority_verified": True, "projection_revision": "1", "output_revision": "1",
+                "total_count": 0, "logical_hash": "generation-1", "full_content_hash": canonical_flow_content_hash([]),
+                "has_more": False, "next_cursor": ""}
+
+    client = _client(InMemoryChangeEventStore(), provider=BundleProvider())
+    params = {"scope_key": "p1", "view_key": "flow", "complete_flow": "true"}
+    headers = {**_headers(), "X-CostFlow-Flow-Bundle": "flow_bundle.v1", "Accept-Encoding": "gzip"}
+    response = client.get("/runtime/snapshots", params=params, headers=headers)
+    assert response.status_code == 200, response.text
+    assert response.headers["content-encoding"] == "gzip"
+    assert response.headers["content-type"].startswith("application/x-costflow-flow-bundle+ndjson")
+    lines = response.content.splitlines(keepends=True)
+    frames = [json.loads(line) for line in lines]
+    assert [frame["type"] for frame in frames] == ["header", "dictionary", "end"]
+    assert frames[0]["envelope"]["scope_key"] == "p1"
+    assert frames[-1]["body_sha256"] == hashlib.sha256(b"".join(lines[:-1])).hexdigest()
+    def no_reencode(*args, **kwargs):
+        raise AssertionError("cached bundle must be sent without rebuilding or recompressing")
+
+    monkeypatch.setattr("business_api.runtime_snapshot_transfer.encode_flow_bundle", no_reencode)
+    repeated = client.get("/runtime/snapshots", params=params, headers=headers)
+    assert repeated.status_code == 200 and repeated.content == response.content
+    legacy = client.get("/runtime/snapshots", params=params, headers=_headers())
+    assert legacy.status_code == 200
+    preferences = client.get(frames[0]["preferences_resource"], params={"scope_key": "p1"}, headers=_headers())
+    assert preferences.status_code == 200
+    assert preferences.headers["cache-control"] == "private, no-store"
+    assert preferences.json()["scope_key"] == "p1"
+    assert legacy.json()["payload"] == {**frames[1]["payload_metadata"], "rows": [],
+        "preferences": preferences.json()["preferences"]}
+    assert client.get(frames[0]["preferences_resource"], params={"scope_key": "p1"},
+        headers={key: value for key, value in _headers().items() if key.lower() != "authorization"}).status_code == 401
+    for changes in ({"complete_flow": "false"}, {"cursor": "unexpected"}, {"view_key": "metrics"}):
+        assert client.get("/runtime/snapshots", params={**params, **changes}, headers=headers).status_code == 400
+    assert client.get("/runtime/snapshots", params=params,
+        headers={**headers, "Accept-Encoding": "identity"}).status_code == 400

@@ -36,6 +36,38 @@ No production changes, final Gate, production migrations or performance claims h
 made. Each status requires evidence; a passing pure helper test does not satisfy
 PostgreSQL, real UI, independent clients or the full-scale timing requirements.
 
+## Negotiated FLOW bundle server checkpoint, 2026-09-13
+
+- `/runtime/snapshots` accepts `X-CostFlow-Flow-Bundle: flow_bundle.v1` only for
+  complete FLOW without a cursor and with gzip accepted. Unsupported combinations
+  fail before construction. Existing authentication, scope resolution, publication
+  guards and snapshot validation remain in the actual request path.
+- New response: one gzip NDJSON body with header, shared payload metadata,
+  row-array frames and end frame. Field names/order appear once in the header;
+  missing-index arrays distinguish absent fields from explicit null. End carries
+  actual count, existing complete-content hash and SHA-256 of exact preceding
+  frame bytes. Encoding has compressed/decoded size bounds.
+- Cache construction encodes this protocol directly and stores only its gzip body
+  plus small manifest metadata. Repeated negotiated requests stream those bytes
+  without re-encoding, decompressing or injecting preferences. Legacy JSON uses
+  a separate protocol cache identity and remains compatible.
+- User preferences are fetched independently from authenticated
+  `/runtime/flow/preferences` using the same requested scope validation and existing
+  user preference reader. The bundle header declares that resource; cached bodies
+  contain no request-specific preferences.
+- Regression: 108 passed in 13.83 s, `.codex/flow-bundle-regression-final2.xml`.
+  Tests exercise the real negotiated API entry, exact cached reuse, old protocol,
+  preference auth/readback, Unicode/nested values, missing/null and byte-limit
+  failure without a success end frame. Initial test failures exposed the existing
+  gzip-only cache and omitted preference separation; both were addressed. The
+  unauthenticated test now supplies version headers to reach auth behind the
+  existing upgrade middleware.
+- This is a server-side staged protocol, not P4 completion: clients do not request
+  it yet. Streaming EOF/digest verification, template/sibling wire deduplication,
+  canonical row-store/bucket roots, cursor-to-encoder construction without full
+  normalized materialization and full-size performance qualification remain pending.
+  No final Gate, deployment or production changes.
+
 ## Complete FLOW sibling aggregation checkpoint, 2026-09-13
 
 - Complete FLOW gathers unique authorized source-record identities and aggregates

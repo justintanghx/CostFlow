@@ -3171,3 +3171,20 @@ joins the shared result to leaves. Visible scope filtering and each leaf's recog
 project stay independent from its same-record sibling identity arrays; foreign-org
 rows cannot enter those arrays. This removes repeated SQL aggregation; shared wire
 representation is a separate pending transport change.
+
+
+### Staged complete FLOW bundle negotiation
+
+A client can explicitly request `X-CostFlow-Flow-Bundle: flow_bundle.v1` on the
+complete FLOW snapshot endpoint with gzip accepted and no cursor. The server caches
+one gzip NDJSON body for this protocol and streams it directly. Header field arrays
+bind lossless row/value arrays; absent-index lists preserve missing versus null.
+The end frame binds row count, the existing FLOW content hash and SHA-256 over exact
+preceding frame bytes. This content hash is not the planned 256-bucket root.
+
+User preferences are deliberately independent: the header declares authenticated
+`/runtime/flow/preferences`, which returns normalized preferences for the calling
+user and validated requested scope without constructing FLOW rows. Legacy JSON
+requests retain their previous contract. Desktop clients do not negotiate the new
+protocol until streaming validation and local application are implemented. Shared
+edit templates, wire sibling deduplication and direct cursor encoding remain pending.

@@ -315,3 +315,81 @@ def published_snapshot_response(envelope, payload, *, accept_encoding):
         headers["Content-Encoding"] = "gzip"
         parts = _compressed(parts)
     return StreamingResponse(parts, media_type="application/json", headers=headers)
+
+
+FLOW_BUNDLE_GZIP_KEY = "_published_flow_bundle_gzip"
+FLOW_BUNDLE_PROTOCOL = "flow_bundle.v1"
+FLOW_BUNDLE_MEDIA_TYPE = "application/x-costflow-flow-bundle+ndjson"
+
+
+def _flow_bundle_parts(metadata, payload):
+    """Emit lossless row arrays; the end digest covers exact preceding frame bytes."""
+    rows = payload["rows"]
+    row_fields = sorted({key for row in rows for key in row if key != "values"})
+    value_fields = sorted({key for row in rows for key in row["values"]})
+    digest = hashlib.sha256()
+    decoded_bytes = 0
+
+    def emit(frame, *, hashed=True):
+        nonlocal decoded_bytes
+        for part in _bounded_json_parts(frame, set()):
+            decoded_bytes += len(part)
+            if decoded_bytes > MAX_JSON_BYTES:
+                raise ReadModelUnavailable("complete FLOW bundle exceeds its decoded byte limit")
+            if hashed:
+                digest.update(part)
+            yield part
+        decoded_bytes += 1
+        if decoded_bytes > MAX_JSON_BYTES:
+            raise ReadModelUnavailable("complete FLOW bundle exceeds its decoded byte limit")
+        if hashed:
+            digest.update(b"\n")
+        yield b"\n"
+
+    yield from emit({"type": "header", "protocol": FLOW_BUNDLE_PROTOCOL,
+        "row_encoding": "normalized-row-arrays.v1", "envelope": metadata,
+        "preferences_resource": "/runtime/flow/preferences",
+        "expected_rows": len(rows), "row_fields": row_fields, "value_fields": value_fields})
+    yield from emit({"type": "dictionary", "payload_metadata": {
+        key: value for key, value in payload.items() if key != "rows"}})
+    for row in rows:
+        values = row["values"]
+        yield from emit({"type": "rows", "rows": [[
+            [row.get(key) for key in row_fields],
+            [values.get(key) for key in value_fields],
+            [index for index, key in enumerate(row_fields) if key not in row],
+            [index for index, key in enumerate(value_fields) if key not in values],
+        ]]})
+    yield from emit({"type": "end", "actual_rows": len(rows),
+        "full_content_hash": metadata["full_content_hash"],
+        "body_sha256": digest.hexdigest(), "complete": True}, hashed=False)
+
+
+def encode_flow_bundle(metadata, payload):
+    """Publish the protocol body once; request preferences are separate metadata."""
+    rows = payload.get("rows")
+    paging = payload.get("paging") or {}
+    if (payload.get("view_key") != "flow" or payload.get("complete") is not True
+            or not isinstance(rows, list) or len(rows) != payload.get("total_count")
+            or paging.get("has_more") or paging.get("next_cursor")
+            or any(not isinstance(row, dict) or not isinstance(row.get("values"), dict) for row in rows)):
+        raise ReadModelUnavailable("FLOW bundle requires a verified complete row payload")
+    output = io.BytesIO()
+    for chunk in _compressed(_flow_bundle_parts(metadata, {**payload, "preferences": {}})):
+        output.write(chunk)
+        if output.tell() > MAX_ENCODED_BYTES:
+            raise ReadModelUnavailable("complete FLOW bundle exceeds its encoded byte limit")
+    return output.getvalue()
+
+
+def flow_bundle_response(payload):
+    """Send published gzip directly; never decode it to add request preferences."""
+    encoded = payload[FLOW_BUNDLE_GZIP_KEY]
+    return StreamingResponse(
+        (encoded[offset:offset + CHUNK_BYTES] for offset in range(0, len(encoded), CHUNK_BYTES)),
+        media_type=FLOW_BUNDLE_MEDIA_TYPE, headers={
+            "Content-Encoding": "gzip", "Content-Length": str(len(encoded)),
+            "X-CostFlow-Flow-Bundle": FLOW_BUNDLE_PROTOCOL,
+            "Vary": "Accept-Encoding, X-CostFlow-Flow-Bundle", "Cache-Control": "private, no-store",
+        },
+    )

@@ -775,6 +775,7 @@ async def _runtime_materialized_snapshot(
     presentation_contract_version: str = PRESENTATION_CONTRACT_VERSION,
     include_preferences: bool = True,
     complete_flow: bool = False,
+    flow_bundle: bool = False,
     project_facts_schema: str = "project_facts.v2",
 ) -> tuple[dict[str, Any], str, str, str]:
     """Reuse one exact-hash snapshot while its durable event cursor is unchanged."""
@@ -887,6 +888,7 @@ async def _runtime_materialized_snapshot(
         presentation_contract_version,
         generation,
         complete_flow,
+        flow_bundle,
     )
     async def materialize():
         payload = await _runtime_complete_snapshot_payload(
@@ -918,6 +920,23 @@ async def _runtime_materialized_snapshot(
         )
         generated_at = str(payload.get("generated_at") if isinstance(payload, dict) else "")
         materialized = (payload, content_hash, revision, generated_at)
+        if flow_bundle:
+            from .runtime_snapshot_transfer import FLOW_BUNDLE_GZIP_KEY, encode_flow_bundle
+
+            paging = payload.get("paging") or {}
+            metadata = RuntimeSnapshotCache._manifest(materialized)[0]
+            binding = RuntimeSnapshotEnvelope(
+                view_key=clean_view, scope_key=scope_key, revision=revision, content_hash=content_hash,
+                event_sequence=event_sequence, generated_at=generated_at, state=payload["state"],
+                presentation_contract_version=payload["presentation_contract_version"],
+                missing_requirements=payload["missing_requirements"], total_count=payload["total_count"],
+                full_content_hash=str(paging.get("full_content_hash") or ""),
+                logical_hash=str(paging.get("logical_hash") or ""), next_cursor="",
+                authoritative_footer=dict((payload.get("presentation") or {}).get("metadata", {}).get("authoritative_footer") or {}),
+                payload=None,
+            ).model_dump(mode="json", exclude={"payload"})
+            encoded = await run_in_threadpool(lambda: encode_flow_bundle(binding, payload))
+            return {**metadata, FLOW_BUNDLE_GZIP_KEY: encoded}, content_hash, revision, generated_at
         if complete_flow:
             from .runtime_snapshot_transfer import PAYLOAD_GZIP_KEY, encode_published_payload
 
@@ -1716,6 +1735,21 @@ def create_app(
             ],
         )
 
+    @app.get("/runtime/flow/preferences")
+    async def runtime_flow_preferences(
+        scope_key: str = ORG_SCOPE_KEY,
+        project_ids: list[str] = Query(default_factory=list),
+        user: UserContext = Depends(_require_user),
+    ):
+        scope = _require_runtime_scope_access(scope_key, user)
+        provider = app.state.read_model_provider
+        await _runtime_event_scope_keys(provider, scope_key=scope, user=user, project_ids=tuple(project_ids))
+        reader = getattr(provider, "user_column_preferences", None)
+        value = await run_in_threadpool(lambda: reader(user_id=user.user_id, view_key="flow")) if callable(reader) else {}
+        return JSONResponse({"schema_version": "runtime_preferences.v1", "scope_key": scope,
+            "view_key": "flow", "preferences": normalize_runtime_preferences("flow", value)},
+            headers={"Cache-Control": "private, no-store"})
+
     @app.get("/runtime/snapshots", response_model=RuntimeSnapshotEnvelope)
     async def runtime_snapshot(
         request: Request,
@@ -1728,6 +1762,13 @@ def create_app(
         project_ids: list[str] = Query(default_factory=list),
         user: UserContext = Depends(_require_user),
     ) -> RuntimeSnapshotEnvelope:
+        bundle_protocol = request.headers.get("X-CostFlow-Flow-Bundle", "")
+        if bundle_protocol:
+            from .runtime_snapshot_transfer import FLOW_BUNDLE_PROTOCOL, accepts_gzip
+
+            if (bundle_protocol != FLOW_BUNDLE_PROTOCOL or view_key != "flow"
+                    or not complete_flow or cursor or not accepts_gzip(request.headers.get("accept-encoding", ""))):
+                raise HTTPException(status_code=400, detail={"code": "invalid_flow_bundle_request"})
         presentation_contract_version = _requested_presentation_contract_version(request)
         scope = _require_runtime_scope_access(scope_key, user)
         provider: ReadModelProvider = app.state.read_model_provider
@@ -1761,6 +1802,7 @@ def create_app(
                 project_ids=tuple(project_ids),
                 presentation_contract_version=presentation_contract_version,
                 complete_flow=complete_flow,
+                flow_bundle=bool(bundle_protocol),
                 project_facts_schema=request.headers.get("X-CostFlow-Project-Facts", "project_facts.v1"),
             )
         except (ReadModelUnavailable, InvalidReadModelCursor) as exc:
@@ -1782,7 +1824,7 @@ def create_app(
         )
         from .runtime_snapshot_transfer import PAYLOAD_GZIP_KEY, published_snapshot_response
 
-        encoded = PAYLOAD_GZIP_KEY in payload
+        encoded = PAYLOAD_GZIP_KEY in payload or bool(bundle_protocol)
         envelope = RuntimeSnapshotEnvelope(
             view_key=str(view_key),
             scope_key=scope,
@@ -1804,6 +1846,13 @@ def create_app(
             authoritative_footer=authoritative_footer,
             payload=None if encoded else payload,
         )
+        if bundle_protocol:
+            from .runtime_snapshot_transfer import flow_bundle_response
+
+            try:
+                return flow_bundle_response(payload)
+            except ReadModelUnavailable as exc:
+                raise HTTPException(status_code=503, detail={"code": "flow_bundle_unavailable", "message": str(exc)}) from exc
         if encoded:
             return published_snapshot_response(envelope, payload, accept_encoding=request.headers.get("accept-encoding", ""))
         return envelope

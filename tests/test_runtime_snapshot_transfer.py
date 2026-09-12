@@ -400,3 +400,44 @@ def test_shared_fragments_still_count_toward_total_transfer_limits(monkeypatch, 
     monkeypatch.setattr(transfer, limit, 20)
     with pytest.raises(ReadModelUnavailable, match="bounded byte capacity"):
         encode_published_payload({"directory": directory}, shared_subtrees=shared)
+
+
+def test_flow_bundle_stream_roundtrip_preserves_missing_null_and_nested_values():
+    import hashlib
+
+    from business_api.runtime_snapshot_transfer import _compressed, _flow_bundle_parts
+
+    payload = {"view_key": "flow", "complete": True, "total_count": 2,
+        "preferences": {"hidden": ["remark"]}, "candidate_sources": {"vendor": ["供应商"]},
+        "rows": [
+            {"row_key": "r1", "revision": 1, "values": {"amount": 1.25, "remark": "中文\n😀", "nullable": None}},
+            {"row_key": "r2", "values": {"amount": -2, "nested": {"raw": [0, False, ""]}}},
+        ]}
+    metadata = {"full_content_hash": "a" * 64, "revision": "1", "scope_key": "p1"}
+    raw = gzip.decompress(b"".join(_compressed(_flow_bundle_parts(metadata, payload))))
+    lines = raw.splitlines(keepends=True)
+    frames = [json.loads(line) for line in lines]
+    header, dictionary, *rest = frames
+    assert header["protocol"] == "flow_bundle.v1"
+    assert rest[-1] == {"type": "end", "actual_rows": 2, "complete": True,
+        "full_content_hash": "a" * 64, "body_sha256": hashlib.sha256(b"".join(lines[:-1])).hexdigest()}
+    rows = []
+    for frame in rest[:-1]:
+        for row_values, values, missing, missing_values in frame["rows"]:
+            row = {key: row_values[i] for i, key in enumerate(header["row_fields"]) if i not in missing}
+            row["values"] = {key: values[i] for i, key in enumerate(header["value_fields"]) if i not in missing_values}
+            rows.append(row)
+    assert {**dictionary["payload_metadata"], "rows": rows} == payload
+    assert [frame["type"] for frame in frames] == ["header", "dictionary", "rows", "rows", "end"]
+
+
+def test_flow_bundle_size_failure_has_no_success_end(monkeypatch):
+    import business_api.runtime_snapshot_transfer as transfer
+
+    payload = {"rows": [{"row_key": "r", "values": {"remark": "x" * 1000}}]}
+    monkeypatch.setattr(transfer, "MAX_JSON_BYTES", 256)
+    parts = []
+    with pytest.raises(ReadModelUnavailable, match="decoded byte limit"):
+        for part in transfer._flow_bundle_parts({"full_content_hash": "a" * 64}, payload):
+            parts.append(part)
+    assert b'"type":"end"' not in b"".join(parts)
