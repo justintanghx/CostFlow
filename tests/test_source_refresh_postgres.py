@@ -15,6 +15,24 @@ from tests.test_business_api_postgres_roundtrip import postgres_dsn as _postgres
 postgres_dsn = _postgres_dsn
 
 
+def test_financial_leaf_input_difference_ignores_receipt_and_numeric_representation():
+    from business_api.flow_financial_changes import _financial_hash, financial_leaf_difference
+
+    fact = {"project_id": "A", "cost_code": "01-01-0010", "split_amount": "10.00",
+            "include_in_dynamic": "yes", "leaf_vendor_id": None, "leaf_vendor_name": None,
+            "payee": "Acme", "allocation_line_id": ""}
+    before = {"row-a": {"project_id": "A", "financial_hash": _financial_hash(fact)}}
+    relocated = {**fact, "split_amount": "10", "source_sheet": "New sheet", "source_row": 999,
+                 "source_batch_id": "new-batch", "remark": "new note"}
+    assert _financial_hash(relocated) == before["row-a"]["financial_hash"]
+    assert financial_leaf_difference(before, before).changed_leaf_ids == ()
+    moved = {"row-a": {"project_id": "B", "financial_hash": _financial_hash({**fact, "project_id": "B"})}}
+    difference = financial_leaf_difference(before, moved)
+    assert difference.changed_leaf_ids == ("row-a",)
+    assert difference.candidate_project_ids == ("A", "B")
+    assert financial_leaf_difference(before, {}).candidate_project_ids == ("A",)
+
+
 def test_source_change_categories_and_transaction_work_counts(postgres_dsn):
     from business_api.source_import_changes import plan_source_import_changes
     from scripts.phase9_projection_performance_collect import (
@@ -496,6 +514,28 @@ async def _refresh(dsn, source_key):
         original_leaves = await read("select * from business_flow_projection_leaf_rows order by record_key,row_id")
         original_vendors = {row["record_key"]: row for row in await read(
             "select *,xmin::text as physical_version from business_vendor_resolution_rows order by record_key")}
+        original_financial_inputs = {row["record_key"]: row for row in await read(
+            "select *,xmin::text as physical_version from business_flow_leaf_financial_fingerprints order by record_key")}
+        assert len(original_financial_inputs) == 3
+        from business_api.flow_financial_changes import (
+            publish_financial_leaf_baseline,
+            read_financial_leaf_baseline,
+        )
+
+        with pytest.raises(RuntimeError, match="after baseline publication"):
+            async with repository._pool.connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute("delete from business_flow_leaf_financial_fingerprints where record_key=%s",
+                                      (rows[0]["record_key"],))
+                    baseline = await read_financial_leaf_baseline(cur, org_id="local", source_key=source_key,
+                                                                 source_records=None)
+                    assert baseline.missing_leaf_count == 1
+                    difference = await publish_financial_leaf_baseline(cur, org_id="local", source_key=source_key,
+                                                                      source_records=None, before=baseline)
+                    assert not difference.baseline_complete
+                    raise RuntimeError("after baseline publication")
+        assert {row["record_key"]: row for row in await read(
+            "select *,xmin::text as physical_version from business_flow_leaf_financial_fingerprints")} == original_financial_inputs
         manifest = await read("select * from business_source_snapshot_manifests")
         heads = await read("select * from business_project_analysis_heads")
         dependencies = await read("select * from business_dependency_revisions order by scope_key")
@@ -530,6 +570,8 @@ async def _refresh(dsn, source_key):
         assert await read("select * from business_dependency_revisions order by scope_key") == dependencies
         # Change A, remove C, preserve B and its published leaf byte for byte.
         changed, _ = await commit([{**rows[0], "amount": "15", "flow_split_amount": "15"}, rows[1]], partial.revision)
+        assert {row["record_key"]: row for row in await read(
+            "select *,xmin::text as physical_version from business_flow_leaf_financial_fingerprints")} == original_financial_inputs
         assert changed.business_changed and changed.revision == 2
         expected_scope = [{"source_key": source_key, "record_key": rows[index]["record_key"]} for index in (0, 2)]
         assert all(job.request_scope["source_records"] == expected_scope for job in changed.queued_jobs if job.job_type != "rebuild_vendor_resolution")
@@ -538,6 +580,11 @@ async def _refresh(dsn, source_key):
             "select *,xmin::text as physical_version from business_vendor_resolution_rows where record_key=%s",
             (rows[1]["record_key"],)))[0]
         assert untouched_vendor == original_vendors[rows[1]["record_key"]]
+        fingerprints = {row["record_key"]: row for row in await read(
+            "select *,xmin::text as physical_version from business_flow_leaf_financial_fingerprints")}
+        assert fingerprints[rows[1]["record_key"]] == original_financial_inputs[rows[1]["record_key"]]
+        assert fingerprints[rows[0]["record_key"]]["financial_hash"] != original_financial_inputs[rows[0]["record_key"]]["financial_hash"]
+        assert rows[2]["record_key"] not in fingerprints
         stored = {row["record_key"]: row for row in await read("select * from source_transactions")}
         assert stored[rows[1]["record_key"]] == original[1]
         assert stored[rows[0]["record_key"]]["amount"] == "15"

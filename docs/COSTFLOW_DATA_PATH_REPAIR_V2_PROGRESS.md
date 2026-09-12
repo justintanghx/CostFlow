@@ -97,6 +97,32 @@ deliberately pending final code shape, as required by the approved plan.
 
 ## Acceptance thresholds
 
+### Persisted source-difference baseline follow-up
+
+- Added migration 061 and `flow_financial_changes.py`. A compact per-leaf input
+  fingerprint is published in the same FLOW transaction, storing only identity,
+  owner and hash, not source/proof payload copies. Existing raw and historical
+  authority is unchanged. The table has the existing service-role/local-org RLS
+  boundary. Migration discovery and the default real-PG fixture now include 061.
+- FLOW reads the prior persisted baseline before deriving new leaves. It does
+  not reconstruct old values by joining old leaves to an already-new source.
+  Writes use bounded 512-row SQL batches; unchanged fingerprints are not touched.
+  Missing legacy baselines are counted and reported via `baseline_complete=False`.
+  They cannot qualify a source operation for the later v2 write-scope cutover.
+- This is an **input** difference with `candidate_project_ids`, not final
+  financial write authority. Supplier/contract final-output comparison and
+  source-job producer propagation remain pending. In particular, raw payee
+  changes that resolve to the same supplier must not become cost recomputations.
+  The private job result is `_financial_leaf_input_difference`; no source task
+  scope is narrowed from it yet.
+- Speed/Payment actual imports verify old fingerprints survive source overwrite,
+  changed rows update, removed rows disappear, and untouched-row xmin stays the
+  same. An injected exception after baseline publication rolls the writes back;
+  missing-baseline detection is also exercised. These plus numeric/receipt hash
+  invariance: 3 passed. Existing FLOW commit/cancel/error cases: 3 passed.
+  Migration-focused checks plus the hash test: 28 passed (overlapping selection).
+  Ruff and diff checks passed. No production migration or timing acceptance ran.
+
 ### Ordinary leaf producer and financial proof follow-up
 
 - Ordinary leaf-value updates now produce v2 financial write sets from the

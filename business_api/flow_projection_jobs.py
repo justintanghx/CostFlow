@@ -76,6 +76,7 @@ async def rebuild_flow_projection(cur: Any, job: dict[str, Any]) -> FlowProjecti
     exact_write_projects = projection_write_projects(job)
     source_key = str(job.get("source_key") or "").strip()
     source_records = source_record_scope(job)
+    financial_before = None
     await checkpoint_job(job, stage="flow_projection_prepare", current=0, total=3)
     if source_records == ():
         await cur.execute("select revision from business_projection_revisions where projection_key='flow'")
@@ -95,6 +96,11 @@ async def rebuild_flow_projection(cur: Any, job: dict[str, Any]) -> FlowProjecti
             rollup_rows=int(manifest.get("rollup_rows") or 0),
             leaf_rows=int(manifest.get("leaf_rows") or 0),
         )
+    if isinstance(guard, ScopeGuard):
+        from .flow_financial_changes import read_financial_leaf_baseline
+
+        financial_before = await read_financial_leaf_baseline(cur, org_id=guard.scope.org_id,
+            source_key=source_key, source_records=source_records)
     raw_job_project_ids = job.get("project_ids") or []
     if isinstance(raw_job_project_ids, str):
         try:
@@ -230,6 +236,13 @@ async def rebuild_flow_projection(cur: Any, job: dict[str, Any]) -> FlowProjecti
     from .empty_flow_coverage import capture_empty_sources
 
     empty_sources = await capture_empty_sources(cur, job)
+    if financial_before is not None:
+        from .flow_financial_changes import publish_financial_leaf_baseline
+
+        difference = await publish_financial_leaf_baseline(cur, org_id=guard.scope.org_id,
+            source_key=source_key, source_records=source_records, before=financial_before)
+        # This input delta is not yet final vendor/contract output scope.
+        job["_financial_leaf_input_difference"] = difference
     return FlowProjectionResult(output_revision, detail_rows, rollup_rows, leaf_rows, empty_sources)
 
 
