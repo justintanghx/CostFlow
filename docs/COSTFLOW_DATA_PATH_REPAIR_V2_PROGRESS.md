@@ -19,6 +19,38 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Real 40,003-row API-to-decoder path and scoped SQL repair (overall implementation incomplete)
+
+- Extended the existing PostgreSQL/API integration case through the retained
+  staging collector and actual complete-bundle decoder. The large fixture has
+  40,003 leaves and 40,002 source workflows in one project; it is not the required
+  438-project production-equivalent dataset. Source fingerprints and supplier
+  outputs are prepared by the existing workers before asserting input coverage.
+- The original scoped complete query ran beyond three minutes without lock
+  waits; the single over-budget fixture reader was explicitly cancelled, and
+  the test failed. An independent unchanged 15-second SQL guard and EXPLAIN then
+  reproduced the failure. Recursive ancestor expansion and a multi-key rejoin
+  estimated the final 40,003-row result as one row. Removing recursion alone
+  still failed because forced CTE materialization lost useful statistics.
+- Complete project-scoped FLOW now filters leaf facts using an inlineable CTE.
+  It does not expand ancestors or rejoin their identities to the leaf table.
+  Shared sibling data and legacy readers retain their existing semantics. The
+  large query passes its 15-second SQL guard. Subsequent source-coverage failure
+  exposed missing fixture preparation; worker preparation repaired the fixture,
+  not the production completeness checks.
+- Large functional integration now passes: 3,890,153 actual gzip bytes,
+  69,439,996 decoded bytes, and all 40,003 rows verified through EOF. In-process
+  request-through-result time is **93,860.57 ms**, including 61,664.62 ms in the
+  request/response-read phase (server construction included by TestClient) and
+  32,195.96 ms decoding/verification. This is far above the 15-second target.
+  It has no real network or Grid drawing, is not a resource-controlled benchmark,
+  and must never be reported as performance acceptance. Preflight free physical
+  RAM was about 2.4 GiB on this machine.
+- Four additional real PostgreSQL scoped/org/empty and legacy parity cases pass;
+  Ruff passes. Remaining work includes reducing normalization/encoding and
+  repeated verification costs, FLOW scalar deltas, the other V2 terminals and
+  final qualification. No production writes, full Gate or release occurred.
+
 ### Collect negotiated complete FLOW with measured wire bytes (overall implementation incomplete)
 
 - The existing staging request collector now accepts `response_protocol:

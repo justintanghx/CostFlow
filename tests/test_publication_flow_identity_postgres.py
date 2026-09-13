@@ -26,13 +26,15 @@ def test_complete_flow_digest_does_not_retain_legacy_row_text():
     assert streamed[2] == streamed[4] == ()
 
 
-def test_complete_flow_bundle_without_project_financial_publication(postgres_dsn, monkeypatch):
-    import gzip
+@pytest.mark.parametrize("extra_rows", [0, pytest.param(40000, id="complete-api-40000")])
+def test_complete_flow_bundle_without_project_financial_publication(postgres_dsn, monkeypatch, extra_rows, record_property):
+    import threading
+    from contextlib import contextmanager
 
     from business_api.change_events import InMemoryChangeEventStore
     from business_api.models import UserContext
     from costflow.services.cloud_financial_display import build_cloud_financial_display
-    from costflow.services.flow_bundle import read_flow_bundle
+    from scripts.phase9_staging_client_performance import _LiveHttp
     from tests.test_business_api_runtime_events import _client, _headers
 
     monkeypatch.setenv("BUSINESS_PROJECT_PUBLICATION_MODE", "deferred_v1")
@@ -41,6 +43,21 @@ def test_complete_flow_bundle_without_project_financial_publication(postgres_dsn
         repository = PostgresBusinessRepository(postgres_dsn)
         try:
             await _seed(repository)
+            if extra_rows:
+                from business_api.authority_jobs import fingerprint_source_rows
+                from business_api.vendor_supplier_jobs import rebuild_vendor_resolution
+                async with repository._pool.connection() as conn:
+                    await conn.execute("insert into source_transactions(source_key,record_key,amount,flow_type,status) "
+                        "select 'ramp','api-complete-'||n,'1','Ramp','Approved' from generate_series(1,%s) n", (extra_rows,))
+                    await conn.execute("insert into business_flow_projection_leaf_rows(org_id,source_key,record_key,record_id,"
+                        "row_id,level,sort_order,is_leaf,recognized_project_id,split_amount,output_revision) "
+                        "select 'local','ramp','api-complete-'||n,10000+n,'api-complete-'||n,0,0,true,'project-1',1,1 "
+                        "from generate_series(1,%s) n", (extra_rows,))
+                    for table in ("source_transactions", "business_flow_projection_leaf_rows"):
+                        await conn.execute("analyze " + table)
+                    async with conn.cursor() as cur:
+                        await fingerprint_source_rows(cur, {"job_id": "complete-api-fingerprints", "source_key": "ramp"})
+                        await rebuild_vendor_resolution(cur, {"job_id": "complete-api-vendors", "project_ids": []})
         finally:
             await repository._pool.close()
 
@@ -48,24 +65,51 @@ def test_complete_flow_bundle_without_project_financial_publication(postgres_dsn
         async def user_from_bearer(self, token):
             return UserContext(user_id="reader", role="editor", project_ids=["project-1"])
 
+    class BoundedProvider(PostgresReadModelProvider):
+        def _fetchall(self, sql, params):
+            if extra_rows and "flow_history_keys as materialized" in sql:
+                import json
+                conn = self._read_context.connection
+                conn.execute("set local statement_timeout='15s'")
+                record_property("complete_scope_plan", json.dumps(conn.execute("explain (format json) " + sql, params).fetchone()))
+            return super()._fetchall(sql, params)
+
     _run_async(seed())
-    provider = PostgresReadModelProvider(postgres_dsn)
+    provider = BoundedProvider(postgres_dsn)
     try:
+        coverage = provider.project_input_coverage(project_ids=("project-1",))
+        assert coverage["complete"], coverage.get("missing_counts")
         with pytest.raises(ReadModelUnavailable):
             provider.financial_summary(project_ids=("project-1",), scope_key="project-1")
         with _client(InMemoryChangeEventStore(), provider=provider, auth_backend=Auth()) as client:
             params = {"scope_key": "project-1", "view_key": "flow", "complete_flow": "true"}
-            response = client.get("/runtime/snapshots", params=params,
-                headers={**_headers(), "X-CostFlow-Flow-Bundle": "flow_bundle.v1", "Accept-Encoding": "gzip"})
-            assert response.status_code == 200, response.text
-            payload = read_flow_bundle([gzip.compress(response.content)])["payload"]
-            assert payload["complete"] and len(payload["rows"]) == 3
+            class RecordingClient:
+                @contextmanager
+                def stream(self, *args, **kwargs):
+                    with client.stream(*args, **kwargs) as response:
+                        if response.status_code != 200:
+                            record_property("fixture_response_status", response.status_code)
+                            record_property("fixture_response_error", response.read().decode("utf-8")[:4096])
+                        yield response
+            collector = object.__new__(_LiveHttp)
+            collector.client = RecordingClient()
+            collector.business_url = "http://testserver"
+            collector._headers = lambda: {**_headers(), "X-CostFlow-Operation-Id": "complete-api-fixture"}
+            collector.timeout_seconds = 180
+            collector._deadline_expired = threading.Event()
+            result, elapsed, measurements = collector.request({"path": "/runtime/snapshots",
+                "params": params, "response_protocol": "flow_bundle.v1"}, {})
+            for key, value in measurements.items():
+                record_property(key, value)
+            record_property("in_process_request_ms", elapsed)
+            payload = result["payload"]
+            assert payload["complete"] and len(payload["rows"]) == extra_rows + 3
             metadata = payload["presentation"]["metadata"]
             assert "financial_contract" not in metadata
             display = build_cloud_financial_display(rows=payload["rows"], columns=[], view_key="flow",
                 scope_key="project-1", snapshot_revision=payload["projection_revision"], financial_contract=None,
                 scope_status_summary=metadata["scope_status_summary"], language="zh")
-            assert display.fixed_summary_text == "流程总数 2 | 财务汇总暂不可用"
+            assert display.fixed_summary_text == f"流程总数 {extra_rows + 2:,} | 财务汇总暂不可用"
             assert display.project_metrics == {}
             assert client.get("/runtime/snapshots", params=params, headers=_headers()).status_code == 503
             unknown = client.get("/runtime/snapshots", params={**params, "scope_key": "unknown-project"},

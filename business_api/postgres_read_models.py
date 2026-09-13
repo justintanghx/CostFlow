@@ -2113,6 +2113,19 @@ class PostgresReadModelProvider:
                     list(clean_project_ids),
                     self._org_id,
                 )
+                if complete_scan:
+                    # Complete FLOW publishes leaves, never ancestor rows. Keep
+                    # the selected facts directly instead of recursively expanding
+                    # parents and joining their multi-column identities back to
+                    # the same leaf table (which severely underestimates cardinality).
+                    scope_cte_sql = """
+                    with scoped_records as not materialized (
+                      select scoped.* from business_flow_projection_leaf_rows scoped
+                      where scoped.org_id=%s and scoped.is_leaf=true
+                        and scoped.recognized_project_id=any(%s)
+                    )
+                    """
+                    detail_from_sql = "from scoped_records leaf"
             else:
                 scope_cte_sql = ""
                 # Organization-wide Total Flow is already leaf-scoped.  Each
