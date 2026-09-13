@@ -361,6 +361,80 @@ def _root_fixture():
     return metadata, payload, encode_flow_bundle(metadata, payload, bucket_index=index)
 
 
+def _bucket_row_fixture():
+    from business_api.runtime_snapshot_transfer import bind_flow_bucket_row_hash
+    from costflow.services.flow_bucket_hash import bundle_root_context
+
+    metadata, payload, _ = _root_fixture()
+    footer = {"schema_version": "flow_footer.v1", "projection_revision": "1", "scope_hash": "fixture",
+              "query_hash": "", "total_count": len(payload["rows"]),
+              "result_content_hash": metadata["full_content_hash"], "values": {"flow_amount": 0, "split_amount": 0}}
+    payload = {**payload, "paging": {"has_more": False, "next_cursor": "", "full_content_hash": metadata["full_content_hash"]},
+               "presentation": {"metadata": {"authoritative_footer": footer}}}
+    index = FlowBucketIndex(bundle_root_context(metadata, payload), payload["rows"])
+    payload = bind_flow_bucket_row_hash(metadata, payload, index.manifest())
+    index = index.changed(context=bundle_root_context(metadata, payload))
+    metadata = {**metadata, "content_hash": index.root, "full_content_hash": index.row_content_hash,
+                "authoritative_footer": payload["presentation"]["metadata"]["authoritative_footer"]}
+    return metadata, payload, encode_flow_bundle(metadata, payload, bucket_index=index)
+
+
+def test_bucket_row_complete_and_delta_never_rehash_flat_table(monkeypatch):
+    from business_api.runtime_snapshot_transfer import bind_flow_bucket_row_hash
+    from costflow.services import cloud_runtime
+    from costflow.services.flow_bucket_hash import bundle_root_context
+
+    metadata, payload, encoded = _bucket_row_fixture()
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("bucket rows reconstructed a legacy whole-table hash")
+
+    monkeypatch.setattr(cloud_runtime, "canonical_flow_content_hash", forbidden)
+    monkeypatch.setattr(cloud_runtime, "canonical_snapshot_content_hash", forbidden)
+    base = read_flow_bundle([encoded])["payload"]["rows"]
+    changed = {**base[0], "values": {**base[0]["values"], "remark": "edited"}}
+    target_metadata = {**metadata, "revision": "2"}
+    target_payload = {**payload, "projection_revision": "2"}
+    with monkeypatch.context() as guard:
+        guard.setattr(FlowBucketIndex, "__init__", forbidden)
+        index = base.bucket_index.changed(context=base.context, upserts=[changed])
+        prepared = bind_flow_bucket_row_hash(target_metadata, target_payload, index.manifest())
+        index = index.changed(context=bundle_root_context(target_metadata, prepared))
+        candidate = base.prepare_delta(base_root=base.bucket_index.root,
+            target_context=bundle_root_context(target_metadata, prepared), target_root=index.root,
+            changed_bucket_hashes={i: value for i, value in enumerate(index.bucket_hashes)
+                                  if value != base.bucket_index.bucket_hashes[i]}, upserts=[changed])
+    final = {**prepared, "rows": candidate}
+    target_metadata.update(content_hash=index.root, full_content_hash=index.row_content_hash,
+        authoritative_footer=final["presentation"]["metadata"]["authoritative_footer"])
+    complete = read_flow_bundle([encode_flow_bundle(target_metadata, final, bucket_index=index)])
+    assert complete["payload"]["rows"].bucket_index.manifest() == candidate.bucket_index.manifest()
+    assert candidate[1] is base[1] and candidate[0] == changed
+    assert index.row_content_hash != base.bucket_index.row_content_hash
+
+
+@pytest.mark.parametrize("fault", ["footer_schema", "footer_hash", "header_hash", "end_hash", "legacy_authority"])
+def test_bucket_row_bundle_rejects_mixed_or_corrupt_checksum_authority(fault):
+    _, _, encoded = _bucket_row_fixture()
+    frames = [json.loads(line) for line in gzip.decompress(encoded).splitlines()]
+    metadata = frames[0]["envelope"]
+    if fault == "footer_schema":
+        metadata["authoritative_footer"]["row_content_hash_schema"] = "unknown"
+    elif fault == "footer_hash":
+        metadata["authoritative_footer"]["result_content_hash"] = "0" * 64
+    elif fault == "header_hash":
+        metadata["full_content_hash"] = "0" * 64
+    elif fault == "end_hash":
+        frames[-1]["full_content_hash"] = "0" * 64
+    else:
+        metadata["content_hash_schema"] = "snapshot_canonical.v1"
+    prior = b"".join(json.dumps(frame, ensure_ascii=False).encode() + b"\n" for frame in frames[:-1])
+    frames[-1]["body_sha256"] = hashlib.sha256(prior).hexdigest()
+    modified = gzip.compress(prior + json.dumps(frames[-1]).encode() + b"\n")
+    with pytest.raises(FlowBundleError):
+        read_flow_bundle([modified])
+
+
 def test_flow_root_bundle_verifies_all_rows_without_legacy_snapshot_encoding(monkeypatch):
     from costflow.services import cloud_runtime
 
@@ -572,18 +646,19 @@ def test_bundle_does_not_return_before_transport_exhaustion_or_beyond_size_limit
         read_flow_bundle([encoded])
 
 
-@pytest.mark.parametrize("flow_root", [False, True])
+@pytest.mark.parametrize("flow_root,bucket_rows", [(False, False), (True, False), (True, True)])
 @pytest.mark.parametrize("retry", ["session", "transport"])
-def test_bundle_session_retry_preserves_stream_negotiation(flow_root, retry):
+def test_bundle_session_retry_preserves_stream_negotiation(flow_root, bucket_rows, retry):
     import httpx
 
-    metadata, payload, encoded = _root_fixture() if flow_root else _fixture()
+    metadata, payload, encoded = _bucket_row_fixture() if bucket_rows else _root_fixture() if flow_root else _fixture()
     calls = []
     registrations = []
 
     def handler(request):
         calls.append(request)
         assert request.headers.get("X-CostFlow-Flow-Root") == ("flow_bucket_root.v1" if flow_root else None)
+        assert request.headers.get("X-CostFlow-Flow-Row-Hash") == ("flow_row_buckets.v1" if bucket_rows else None)
         if len(calls) == 1:
             if retry == "transport":
                 raise httpx.ConnectError("fixture reconnect")
@@ -599,12 +674,33 @@ def test_bundle_session_retry_preserves_stream_negotiation(flow_root, retry):
 
     adapter = HttpxCloudRuntimeAdapter(base_url="https://test", token_provider=lambda: "token",
         session_id_provider=lambda: "s1", session_registrar=register,
-        client=httpx.Client(transport=httpx.MockTransport(handler)), flow_bundle_enabled=True, flow_root_enabled=flow_root)
+        client=httpx.Client(transport=httpx.MockTransport(handler)), flow_bundle_enabled=True, flow_root_enabled=flow_root,
+        flow_bucket_rows_enabled=bucket_rows)
     try:
         result = adapter._request("GET", "/runtime/snapshots", params={"scope_key": metadata["scope_key"]},
-                                  expected_user_id="u1", _stream_flow_bundle=True, _flow_root=flow_root)
+                                  expected_user_id="u1", _stream_flow_bundle=True, _flow_root=flow_root, _flow_bucket_rows=bucket_rows)
         assert len(result["payload"]["rows"]) == len(payload["rows"])
         assert len(calls) == 2 and len(registrations) == (1 if retry == "session" else 0)
+    finally:
+        adapter.close()
+
+
+def test_adapter_rejects_silent_bucket_row_protocol_downgrade():
+    import httpx
+
+    _, _, encoded = _root_fixture()
+
+    def handler(request):
+        return httpx.Response(200, stream=httpx.ByteStream(encoded), headers={"Content-Encoding": "gzip",
+            "X-CostFlow-Flow-Bundle": "flow_bundle.v1", "Content-Type": "application/x-costflow-flow-bundle+ndjson"})
+
+    adapter = HttpxCloudRuntimeAdapter(base_url="https://test", token_provider=lambda: "token",
+        session_id_provider=lambda: "s1", session_registrar=lambda: SessionReady("u1", "s1", True),
+        client=httpx.Client(transport=httpx.MockTransport(handler)), flow_bundle_enabled=True, flow_root_enabled=True,
+        flow_bucket_rows_enabled=True)
+    try:
+        with pytest.raises(SnapshotVerificationError, match="did not honor"):
+            adapter._request("GET", "/runtime/snapshots", _stream_flow_bundle=True, _flow_root=True, _flow_bucket_rows=True)
     finally:
         adapter.close()
 

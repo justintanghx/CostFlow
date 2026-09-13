@@ -30,8 +30,13 @@ class FlowContentScope:
     project_ids: tuple[str, ...]
     source_keys: tuple[str, ...]
     presentation_contract_version: str
+    row_content_hash_schema: str = ""
 
     def __post_init__(self):
+        from costflow.services.flow_bucket_hash import ROW_SCHEMA
+
+        if self.row_content_hash_schema not in {"", ROW_SCHEMA}:
+            raise ValueError("FLOW row checksum scope is unsupported")
         for value in (self.org_id, self.scope_key, self.role, self.presentation_contract_version):
             if not isinstance(value, str) or not value or value != value.strip():
                 raise ValueError("FLOW publication scope identity is malformed")
@@ -45,7 +50,8 @@ class FlowContentScope:
         return {"schema": "flow_content_scope.v1", "org_id": self.org_id, "scope_key": self.scope_key,
                 "role": self.role, "authorized_project_ids": list(self.authorized_project_ids),
                 "project_ids": list(self.project_ids), "source_keys": list(self.source_keys),
-                "presentation_contract_version": self.presentation_contract_version}
+                "presentation_contract_version": self.presentation_contract_version,
+                **({"row_content_hash_schema": self.row_content_hash_schema} if self.row_content_hash_schema else {})}
 
     @property
     def scope_hash(self):
@@ -60,6 +66,12 @@ def _check_context(scope, context):
             or not isinstance(context.get("payload_metadata"), dict)
             or context["payload_metadata"].get("presentation_contract_version") != scope.presentation_contract_version):
         raise ValueError("FLOW publication context differs from its scope")
+    footer = ((context["payload_metadata"].get("presentation") or {}).get("metadata") or {}).get("authoritative_footer") or {}
+    if (scope.row_content_hash_schema and (footer.get("schema_version") != "flow_footer.bucket.v1"
+            or footer.get("row_content_hash_schema") != scope.row_content_hash_schema)):
+        raise ValueError("FLOW publication row checksum differs from its scope")
+    if not scope.row_content_hash_schema and footer.get("schema_version") == "flow_footer.bucket.v1":
+        raise ValueError("FLOW bucket row publication requires negotiated scope")
 
 
 def _check_sequence(sequence):
@@ -109,10 +121,11 @@ async def _read_inputs(cur, scope, event_scope_keys):
 
 
 async def capture_flow_content_read(pool, *, user, scope_key, project_ids, source_keys,
-                                    presentation_contract_version, event_scope_keys, event_sequence, generation=None):
+                                    presentation_contract_version, event_scope_keys, event_sequence, generation=None,
+                                    row_content_hash_schema=""):
     """Capture a server-only read fence after the API has resolved access."""
     scope = FlowContentScope(user.org_id, scope_key, user.role, tuple(sorted(set(user.project_ids))),
-        tuple(sorted(set(project_ids))), tuple(sorted(set(source_keys))), presentation_contract_version)
+        tuple(sorted(set(project_ids))), tuple(sorted(set(source_keys))), presentation_contract_version, row_content_hash_schema)
     keys = tuple(sorted(set(event_scope_keys or (scope_key,))))
     _check_sequence(event_sequence)
     async with pool.connection() as conn:
@@ -147,10 +160,11 @@ def _check_snapshot_metadata(metadata, context, count):
 
 
 async def load_flow_content_manifest(pool, *, user, scope_key, project_ids, source_keys,
-                                     presentation_contract_version, event_scope_keys, event_sequence, generation=None):
+                                     presentation_contract_version, event_scope_keys, event_sequence, generation=None,
+                                     row_content_hash_schema=""):
     """Read a fresh small head without locks, digest rows or bundle construction."""
     scope = FlowContentScope(user.org_id, scope_key, user.role, tuple(sorted(set(user.project_ids))),
-        tuple(sorted(set(project_ids))), tuple(sorted(set(source_keys))), presentation_contract_version)
+        tuple(sorted(set(project_ids))), tuple(sorted(set(source_keys))), presentation_contract_version, row_content_hash_schema)
     keys = tuple(sorted(set(event_scope_keys or (scope_key,))))
     _check_sequence(event_sequence)
     async with pool.connection() as conn:
@@ -249,6 +263,9 @@ async def persist_flow_content_index(cur, *, scope, context, index, event_sequen
     metadata_hash = None
     if snapshot_metadata is not None:
         _check_snapshot_metadata(snapshot_metadata, context, index.row_count)
+        if (scope.row_content_hash_schema
+                and snapshot_metadata["paging"].get("full_content_hash") != index.row_content_hash):
+            raise ValueError("FLOW snapshot row checksum differs from its index")
         if not isinstance(input_hash, str) or len(input_hash) != 64 or any(c not in "0123456789abcdef" for c in input_hash):
             raise ValueError("FLOW snapshot input hash is malformed")
         metadata_hash = _hash(snapshot_metadata)

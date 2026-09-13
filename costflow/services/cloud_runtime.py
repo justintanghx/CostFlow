@@ -980,6 +980,10 @@ class VerifiedSnapshotStore:
 
     def load_complete_flow_delta(self, manifest: SnapshotManifest) -> SnapshotEnvelope | None:
         """Materialize a complete cached FLOW only for an explicit complete-data action."""
+        if manifest.content_hash_schema == "flow_bucket_root.v1":
+            # Root candidates live in the verified block store; this table is
+            # the legacy flat-checksum delta format and cannot certify them.
+            return None
 
         loaded = self._load_flow_delta(manifest)
         if loaded is None:
@@ -1134,6 +1138,8 @@ class VerifiedSnapshotStore:
         return payload
 
     def load_complete_flow(self, manifest: SnapshotManifest) -> SnapshotEnvelope | None:
+        if manifest.content_hash_schema == "flow_bucket_root.v1":
+            return self.load(manifest)
         """Assemble an exact verified cursor chain only when its full hash closes."""
 
         if manifest.scope.view_key != "flow":
@@ -1726,7 +1732,7 @@ class HttpCloudRuntime:
                     payload["preferences"] = deepcopy(manifest.preferences)
                 cached = SnapshotEnvelope(manifest=manifest, payload=payload)
                 _verify_snapshot(cached, expected=manifest)
-        if scope.view_key == "flow":
+        if scope.view_key == "flow" and manifest.content_hash_schema != "flow_bucket_root.v1":
             cached_page = self._cache.load_page(
                 scope,
                 cursor="",
@@ -1747,7 +1753,7 @@ class HttpCloudRuntime:
             if scope.view_key != "project_facts" and cached.payload.get("complete") is not True:
                 self._cache.clear_scope(scope)
                 raise SnapshotVerificationError("cloud UI snapshot is incomplete")
-            if scope.view_key == "flow":
+            if scope.view_key == "flow" and manifest.content_hash_schema != "flow_bucket_root.v1":
                 complete = self._cache.load_complete_flow_delta(
                     manifest
                 ) or self._cache.load_complete_flow(manifest)
@@ -3014,11 +3020,15 @@ class HttpxCloudRuntimeAdapter:
         timeout_seconds: float = 30.0,
         flow_bundle_enabled: bool = False,
         flow_root_enabled: bool = False,
+        flow_bucket_rows_enabled: bool = False,
         project_facts_schema: str = "project_facts.v2",
         sse_read_timeout_seconds: float = _SSE_HEARTBEAT_SAFE_READ_TIMEOUT_SECONDS,
     ) -> None:
         self._flow_bundle_enabled = bool(flow_bundle_enabled)
         self._flow_root_enabled = bool(flow_root_enabled)
+        self._flow_bucket_rows_enabled = bool(flow_bucket_rows_enabled)
+        if self._flow_bucket_rows_enabled and not self._flow_root_enabled:
+            raise ValueError("bucket row checksums require FLOW root support")
         if self._flow_root_enabled and not self._flow_bundle_enabled:
             raise ValueError("FLOW root negotiation requires complete bundle transport")
         if project_facts_schema not in {"project_facts.v2", "project_facts.v3"}:
@@ -3089,7 +3099,8 @@ class HttpxCloudRuntimeAdapter:
                 bundle = self._flow_bundle_enabled and scope.view_key == "flow" and path == "/runtime/snapshots"
                 result = self._request("GET", path, params=params, expected_user_id=scope.account_id,
                     _stream_flow_bundle=bundle,
-                    _flow_root=self._flow_root_enabled and scope.view_key == "flow"
+                    _flow_root=self._flow_root_enabled and scope.view_key == "flow",
+                    _flow_bucket_rows=self._flow_bucket_rows_enabled and scope.view_key == "flow"
                     and path in {"/runtime/snapshots", "/runtime/snapshots/manifest"})
                 if bundle:
                     preferences = self._request("GET", "/runtime/flow/preferences", params=params,
@@ -3429,11 +3440,14 @@ class HttpxCloudRuntimeAdapter:
         _session_retry: bool = True,
         _stream_flow_bundle: bool = False,
         _flow_root: bool = False,
+        _flow_bucket_rows: bool = False,
         _transport_retry: bool = True,
     ) -> dict[str, Any]:
         headers = self._headers()
         if _flow_root:
             headers["X-CostFlow-Flow-Root"] = "flow_bucket_root.v1"
+        if _flow_bucket_rows:
+            headers["X-CostFlow-Flow-Row-Hash"] = "flow_row_buckets.v1"
         if expected_user_id:
             headers["X-CostFlow-Expected-User-Id"] = expected_user_id
         if idempotency_key:
@@ -3466,7 +3480,7 @@ class HttpxCloudRuntimeAdapter:
                     method, path, params=params, json_body=json_body,
                     idempotency_key=idempotency_key, expected_user_id=expected_user_id,
                     _session_retry=_session_retry, _transport_retry=False, _stream_flow_bundle=_stream_flow_bundle,
-                    _flow_root=_flow_root,
+                    _flow_root=_flow_root, _flow_bucket_rows=_flow_bucket_rows,
                 )
             error = CloudRuntimeError(f"cloud runtime unavailable: {exc}")
             error.code = "transport_unavailable"
@@ -3474,6 +3488,12 @@ class HttpxCloudRuntimeAdapter:
             error.diagnostics_id = ""
             raise error from exc
         if status < 400:
+            if _flow_bucket_rows and (
+                payload.get("content_hash_schema") != "flow_bucket_root.v1"
+                or (payload.get("authoritative_footer") or {}).get("row_content_hash_schema") != "flow_row_buckets.v1"
+                or (payload.get("authoritative_footer") or {}).get("schema_version") != "flow_footer.bucket.v1"
+            ):
+                raise SnapshotVerificationError("server did not honor the negotiated FLOW row checksum")
             return payload
         code = str(payload.get("code") or "http_error")
         if status == 401 and code == "session_unknown" and _session_retry:
@@ -3495,7 +3515,7 @@ class HttpxCloudRuntimeAdapter:
                 expected_user_id=expected_user_id,
                 _session_retry=False,
                 _stream_flow_bundle=_stream_flow_bundle,
-                _flow_root=_flow_root,
+                _flow_root=_flow_root, _flow_bucket_rows=_flow_bucket_rows,
                 _transport_retry=_transport_retry,
             )
         raise self._error_from_response(status, payload)
@@ -4189,6 +4209,14 @@ def _verify_snapshot(envelope: SnapshotEnvelope, *, expected: SnapshotManifest) 
                 or embedded_footer != expected.authoritative_footer):
             raise SnapshotVerificationError("FLOW root envelope full-content identity mismatch")
         actual_hash = store.bucket_index.root
+        if expected.authoritative_footer.get("schema_version") == "flow_footer.bucket.v1":
+            from .flow_bucket_hash import ROW_SCHEMA
+
+            if (expected.authoritative_footer.get("row_content_hash_schema") != ROW_SCHEMA
+                    or expected.full_content_hash != store.bucket_index.row_content_hash
+                    or paging.get("result_content_hash") != expected.full_content_hash
+                    or expected.authoritative_footer.get("result_content_hash") != expected.full_content_hash):
+                raise SnapshotVerificationError("FLOW bucket row checksum mismatch")
     elif expected.content_hash_schema == "project_bucket_root.v2":
         from .project_fact_store import ProjectFactStore
 

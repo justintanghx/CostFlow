@@ -375,8 +375,15 @@ def _validated_authoritative_footer(
         "values": bound.get("values"),
     }
     values = identity["values"]
+    bucket_rows = identity["schema_version"] == "flow_footer.bucket.v1"
+    if bucket_rows:
+        from .flow_bucket_hash import ROW_SCHEMA
+
+        identity["row_content_hash_schema"] = bound.get("row_content_hash_schema")
+        if identity["row_content_hash_schema"] != ROW_SCHEMA:
+            raise CloudFinancialDisplayError("authoritative FLOW row checksum schema is invalid")
     if (
-        identity["schema_version"] != "flow_footer.v1"
+        identity["schema_version"] not in {"flow_footer.v1", "flow_footer.bucket.v1"}
         or str(identity["projection_revision"] or "") != str(snapshot_revision or "")
         or not str(identity["scope_hash"] or "")
         or str(identity["query_hash"] or "") != str(query_hash or "")

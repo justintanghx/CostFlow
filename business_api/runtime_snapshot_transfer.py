@@ -337,6 +337,36 @@ def _flow_edit_bindings(mutations, indices):
     return bindings
 
 
+def bind_flow_bucket_row_hash(metadata, payload, bucket_manifest):
+    """Replace flat row checksums only for explicitly negotiated bucket rows.
+
+    Source-to-normalized parity has already been checked. This binds the footer
+    to the same row digests as the final root without hashing business rows again.
+    """
+    from costflow.services.flow_bucket_hash import ROW_SCHEMA, _hash, row_content_hash
+
+    presentation = dict(payload["presentation"])
+    details = dict(presentation["metadata"])
+    footer = dict(details["authoritative_footer"])
+    if (footer.get("schema_version") not in {"flow_footer.v1", "flow_footer.bucket.v1"}
+            or footer.get("schema_version") == "flow_footer.bucket.v1" and footer.get("row_content_hash_schema") != ROW_SCHEMA):
+        raise ReadModelUnavailable("bucket row publication requires a validated FLOW footer")
+    row_hash = row_content_hash(bucket_manifest)
+    if payload.get("total_count") != bucket_manifest["row_count"]:
+        raise ReadModelUnavailable("bucket row publication count is inconsistent")
+    footer.pop("content_hash", None)
+    footer.update(schema_version="flow_footer.bucket.v1", row_content_hash_schema=ROW_SCHEMA,
+                  result_content_hash=row_hash, projection_revision=metadata["revision"], total_count=bucket_manifest["row_count"])
+    footer["content_hash"] = _hash(footer)
+    for key in ("full_content_hash", "result_content_hash"):
+        if key in details:
+            details[key] = row_hash
+    details["authoritative_footer"] = footer
+    presentation["metadata"] = details
+    paging = {**payload["paging"], "full_content_hash": row_hash, "result_content_hash": row_hash}
+    return {**payload, "paging": paging, "presentation": presentation}
+
+
 def _flow_bundle_parts(metadata, payload, *, bucket_index=None):
     """Emit lossless row arrays; the end digest covers exact preceding frame bytes."""
     rows = payload["rows"]
@@ -399,6 +429,15 @@ def _flow_bundle_parts(metadata, payload, *, bucket_index=None):
         raise ReadModelUnavailable("FLOW bundle content hash schema is unsupported")
     if hash_schema == FlowBucketIndex.schema and metadata.get("content_hash") != buckets.root:
         raise ReadModelUnavailable("FLOW bundle content root mismatch")
+    footer = metadata.get("authoritative_footer") or {}
+    if footer.get("schema_version") == "flow_footer.bucket.v1":
+        from costflow.services.flow_bucket_hash import ROW_SCHEMA
+
+        if (hash_schema != FlowBucketIndex.schema or footer.get("row_content_hash_schema") != ROW_SCHEMA
+                or metadata.get("full_content_hash") != buckets.row_content_hash
+                or footer.get("result_content_hash") != buckets.row_content_hash
+                or footer != payload.get("presentation", {}).get("metadata", {}).get("authoritative_footer")):
+            raise ReadModelUnavailable("FLOW bundle row checksum binding mismatch")
     yield from emit({"type": "end", "bucket_manifest": buckets.manifest(), "actual_rows": len(rows),
         "full_content_hash": metadata["full_content_hash"],
         "body_sha256": digest.hexdigest(), "complete": True}, hashed=False)

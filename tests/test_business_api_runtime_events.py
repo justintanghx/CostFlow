@@ -43,6 +43,15 @@ class _MultiProjectAuth(_Auth):
 
 
 @pytest.mark.parametrize("path", ["/runtime/snapshots", "/runtime/snapshots/manifest"])
+@pytest.mark.parametrize("row_schema,root", [("flow_row_buckets.v1", ""), ("unknown", "flow_bucket_root.v1")])
+def test_bucket_row_negotiation_requires_known_schema_and_root(path, row_schema, root):
+    client = _client(InMemoryChangeEventStore())
+    response = client.get(path, params={"scope_key": "p1", "view_key": "flow", "complete_flow": "true"},
+        headers={**_headers(), "X-CostFlow-Flow-Row-Hash": row_schema, "X-CostFlow-Flow-Root": root})
+    assert response.status_code == 400 and response.json()["code"] == "invalid_flow_row_hash_request"
+
+
+@pytest.mark.parametrize("path", ["/runtime/snapshots", "/runtime/snapshots/manifest"])
 @pytest.mark.parametrize("error,code", [
     (ReadModelPending("durable publication is active"), "runtime_snapshot_pending"),
     (ReadModelUnavailable("project desktop manifest is malformed"), "runtime_snapshot_unavailable"),

@@ -6,6 +6,7 @@ import re
 from types import MappingProxyType
 
 SCHEMA = "flow_bucket_root.v1"
+ROW_SCHEMA = "flow_row_buckets.v1"
 
 
 def _hash(value):
@@ -23,13 +24,25 @@ def _bucket_hash(rows):
     return _hash([[key, rows[key]] for key in sorted(rows)])
 
 
+def row_content_hash(manifest):
+    """Commit rows from a verified small manifest, without loading digest nodes."""
+    hashes = manifest.get("bucket_hashes")
+    count = manifest.get("row_count")
+    if (manifest.get("schema") != SCHEMA or type(count) is not int or count < 0
+            or not isinstance(hashes, (list, tuple)) or len(hashes) != 256
+            or any(not isinstance(value, str) or re.fullmatch(r"[0-9a-f]{64}", value) is None for value in hashes)):
+        raise ValueError("FLOW row checksum requires a valid bucket manifest")
+    return _hash({"schema": ROW_SCHEMA, "row_count": count, "buckets": hashes})
+
+
 def bundle_root_context(metadata, payload):
     """Bind scope and shared definitions/summary without transient preferences."""
     shared = {key: value for key, value in payload.items()
               if key not in {"rows", "preferences", "paging"}}
     paging = payload.get("paging") or {}
-    # Legacy full-table hashes remain independently checked on complete loads.
-    # Including them here would force their whole-table reconstruction on deltas.
+    # Legacy envelopes independently check flat row hashes. Negotiated bucket-row
+    # envelopes bind ROW_SCHEMA in their footer and replace those metadata hashes.
+    # Paging preferences/legacy identities are validated by the envelope reader.
     shared["query_hash"] = paging.get("query_hash", "")
     return {"schema": SCHEMA, "scope_key": metadata.get("scope_key"),
             "view_key": metadata.get("view_key"), "revision": metadata.get("revision"),
@@ -58,6 +71,11 @@ class FlowBucketIndex:
     def _root(self):
         return _hash({"schema": self.schema, "context_hash": self._context_hash,
                       "row_count": self.row_count, "buckets": self.bucket_hashes})
+
+    @property
+    def row_content_hash(self):
+        """Versioned row commitment, independent of footer/dictionary context."""
+        return row_content_hash(self.manifest())
 
     def changed(self, *, context, upserts=(), deletes=()):
         """Prepare a new index atomically, retaining untouched buckets by identity."""

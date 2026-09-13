@@ -243,8 +243,11 @@ def read_flow_bundle(chunks, *, measurements=None):
             or metadata.get("total_count") != len(rows) or payload.get("total_count") != len(rows)):
         raise FlowBundleError("bundle completion identity mismatch")
     payload["rows"] = rows
-    content_hash = canonical_flow_content_hash(rows)
-    if (end.get("full_content_hash") != content_hash or metadata.get("full_content_hash") != content_hash
+    bucket_rows = (metadata.get("authoritative_footer") or {}).get("schema_version") == "flow_footer.bucket.v1"
+    if bucket_rows and hash_schema != "flow_bucket_root.v1":
+        raise FlowBundleError("bucket row checksum requires root authority")
+    content_hash = None if bucket_rows else canonical_flow_content_hash(rows)
+    if (not bucket_rows and (end.get("full_content_hash") != content_hash or metadata.get("full_content_hash") != content_hash)
             or (hash_schema == "snapshot_canonical.v1"
                 and canonical_snapshot_content_hash(payload) != metadata.get("content_hash"))):
         raise FlowBundleError("bundle content hash mismatch")
@@ -260,6 +263,18 @@ def read_flow_bundle(chunks, *, measurements=None):
             raise FlowBundleError("bundle bucket root mismatch") from exc
     if hash_schema == "flow_bucket_root.v1" and payload["rows"].bucket_index.root != metadata.get("content_hash"):
         raise FlowBundleError("bundle authoritative content root mismatch")
+    if bucket_rows:
+        from .flow_bucket_hash import ROW_SCHEMA
+
+        content_hash = payload["rows"].bucket_index.row_content_hash
+        footer = metadata["authoritative_footer"]
+        if (footer.get("row_content_hash_schema") != ROW_SCHEMA
+                or footer.get("result_content_hash") != content_hash
+                or footer != payload.get("presentation", {}).get("metadata", {}).get("authoritative_footer")
+                or payload.get("paging", {}).get("full_content_hash") != content_hash
+                or payload.get("paging", {}).get("result_content_hash") != content_hash
+                or metadata.get("full_content_hash") != content_hash or end.get("full_content_hash") != content_hash):
+            raise FlowBundleError("bundle bucket row checksum mismatch")
     if measurements is not None:
         measurements["response_decoded_bytes"] = decoded_bytes
     return {**metadata, "payload": payload}

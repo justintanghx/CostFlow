@@ -416,10 +416,12 @@ def test_complete_flow_bundle_without_project_financial_publication(postgres_dsn
             collector.client = RecordingClient()
             collector.business_url = "http://testserver"
             collector._headers = lambda: {**_headers(), "X-CostFlow-Operation-Id": "complete-api-fixture",
-                **({"X-CostFlow-Flow-Root": "flow_bucket_root.v1"} if flow_root else {})}
+                **({"X-CostFlow-Flow-Root": "flow_bucket_root.v1",
+                    "X-CostFlow-Flow-Row-Hash": "flow_row_buckets.v1"} if flow_root else {})}
             collector.timeout_seconds = 180
             collector._deadline_expired = threading.Event()
             bucket_builds = []
+            flat_row_hash_calls = []
             if flow_root:
                 from costflow.services import cloud_runtime
                 from costflow.services.flow_bucket_hash import FlowBucketIndex
@@ -436,10 +438,18 @@ def test_complete_flow_bundle_without_project_financial_publication(postgres_dsn
                 monkeypatch.setattr(cloud_runtime, "canonical_snapshot_content_hash", forbidden_snapshot_encoding)
                 monkeypatch.setattr("business_api.app.canonical_snapshot_content_hash", forbidden_snapshot_encoding)
                 monkeypatch.setattr(FlowBucketIndex, "__init__", counted_init)
+                original_flat_hash = cloud_runtime.canonical_flow_content_hash
+
+                def counted_flat_hash(rows):
+                    flat_row_hash_calls.append(1)
+                    return original_flat_hash(rows)
+
+                monkeypatch.setattr(cloud_runtime, "canonical_flow_content_hash", counted_flat_hash)
             result, elapsed, measurements = collector.request({"path": "/runtime/snapshots",
                 "params": params, "response_protocol": "flow_bundle.v1"}, {})
             if flow_root:
                 assert len(bucket_builds) == 2  # One server index, one independently verified client index.
+                assert len(flat_row_hash_calls) == 1  # Source-to-normalized parity only; decoder uses buckets.
                 assert result["content_hash_schema"] == "flow_bucket_root.v1"
                 assert result["content_hash"] == result["payload"]["rows"].bucket_index.root
                 record_property("flow_bucket_builds", len(bucket_builds))
@@ -480,7 +490,10 @@ def test_complete_flow_bundle_without_project_financial_publication(postgres_dsn
             assert "financial_contract" not in metadata
             display = build_cloud_financial_display(rows=payload["rows"], columns=[], view_key="flow",
                 scope_key="project-1", snapshot_revision=payload["projection_revision"], financial_contract=None,
-                scope_status_summary=metadata["scope_status_summary"], language="zh")
+                scope_status_summary=metadata["scope_status_summary"], language="zh",
+                authoritative_footer=metadata["authoritative_footer"], expected_total_count=len(payload["rows"]),
+                expected_query_hash=payload["paging"]["query_hash"],
+                expected_result_content_hash=payload["paging"]["result_content_hash"])
             assert display.fixed_summary_text == f"流程总数 {extra_rows + 2:,} | 财务汇总暂不可用"
             assert display.project_metrics == {}
             assert client.get("/runtime/snapshots", params=params, headers=_headers()).status_code == 503
@@ -505,7 +518,7 @@ def test_complete_flow_bundle_without_project_financial_publication(postgres_dsn
                 adapter = HttpxCloudRuntimeAdapter(base_url="http://testserver", client=client,
                     token_provider=lambda: "fixture", session_id_provider=lambda: "session-1",
                     session_registrar=lambda: SessionReady("reader", "session-1", True),
-                    flow_bundle_enabled=True, flow_root_enabled=True)
+                    flow_bundle_enabled=True, flow_root_enabled=True, flow_bucket_rows_enabled=True)
                 scope = CloudScope("reader", "local", "project-1", "flow")
                 runtime = HttpCloudRuntime(adapter, cache=cache, authorized_project_ids=("project-1",))
                 requests = []
@@ -520,6 +533,13 @@ def test_complete_flow_bundle_without_project_financial_publication(postgres_dsn
                 assert len(activated.payload["rows"]) == 3
                 reopened = VerifiedSnapshotStore(cache_path, protector=protector).load(activated.manifest)
                 assert reopened is not None and reopened.payload == activated.payload
+                requests.clear()
+                flat_row_hash_calls.clear()
+                new_runtime = HttpCloudRuntime(adapter, cache=VerifiedSnapshotStore(cache_path, protector=protector),
+                    authorized_project_ids=("project-1",))
+                assert new_runtime.load_authoritative_snapshot(scope).payload == activated.payload
+                assert requests.count("/runtime/snapshots") == 0
+                assert not flat_row_hash_calls
 
                 def no_network(*args, **kwargs):
                     raise AssertionError("root memory reopen must not fetch a complete snapshot")

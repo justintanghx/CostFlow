@@ -19,6 +19,42 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Versioned bucket row checksums for complete bundles and incremental candidates (overall implementation incomplete)
+
+- Added explicit `X-CostFlow-Flow-Row-Hash: flow_row_buckets.v1` negotiation,
+  requiring complete FLOW root authority. Old root and legacy requests keep their
+  existing flat-checksum contracts. The adapter defaults remain off and preserve
+  negotiation through session/transport retry; a silent server downgrade fails.
+- `FlowBucketIndex.row_content_hash` commits the row count and 256 bucket hashes
+  under `flow_row_buckets.v1`. The new `flow_footer.bucket.v1` footer names this
+  algorithm and binds the same row digest. Presentation and paging checksums are
+  updated from these digests, then the final context/root is bound without another
+  row pass. Ordinary candidate changes reuse unaffected buckets and row objects.
+  Footer binding accepts the small verified manifest, so a transaction need not
+  load all digest nodes or construct a complete index just to update this binding.
+- Source-to-normalized flat checksum validation still runs once on the server.
+  Negotiated client decode validates the body/end/EOF, full row bucket index,
+  authoritative root and footer/row digest bindings without a legacy flat hash.
+  Cache verification checks the same bindings. Complete root cache reopening
+  bypasses legacy page reconstruction and duplicate complete-cache loading.
+- Durable scope identity includes the negotiated row checksum schema only for
+  the new mode. Existing scope hashes/heads are untouched; new and old roots
+  cannot overwrite one another. Registration verifies mode and row digest binding.
+  No migration or production mutation was needed for this compatible identity.
+- Four PostgreSQL/API integrations passed (`.codex/flow-bucket-row-api.xml`).
+  The subsequent actual runtime/DPAPI reopen test passed with one initial body
+  GET, no reopened body GET and no client flat-row hashing
+  (`.codex/flow-bucket-row-cache-reopen.xml`). These are small functional fixtures.
+- Transfer/cache regression: 313 passed, two large cases excluded
+  (`.codex/flow-bucket-row-regression.xml`). Thirteen focused checksum, candidate,
+  corruption, downgrade and retry checks passed (`.codex/flow-bucket-row-protocol.xml`).
+  API contracts: 77 passed (`.codex/flow-bucket-row-api-contracts.xml`), including
+  rejection of unknown row checksum schemes and requests lacking root authority.
+- Still required: actual scalar/source transactions publishing FLOW patches and
+  ACK/SSE activation, full-scale 15s/memory and edit/import qualification, default
+  cutover, final Gate and release/recovery rehearsal. Candidate equivalence is
+  not evidence that the ordinary edit business terminal already uses this path.
+
 ### Remove discarded complete-input encoding and legacy prewarm (overall implementation incomplete)
 
 - The dedicated complete runtime input reader no longer JSON-encodes the whole

@@ -777,6 +777,7 @@ async def _runtime_materialized_snapshot(
     complete_flow: bool = False,
     flow_bundle: bool = False,
     flow_root: bool = False,
+    flow_bucket_rows: bool = False,
     flow_content_repository: Any = None,
     project_facts_schema: str = "project_facts.v2",
 ) -> tuple[dict[str, Any], str, str, str]:
@@ -785,6 +786,8 @@ async def _runtime_materialized_snapshot(
     clean_view = canonical_view_key(view_key)
     if flow_root and not (flow_bundle and complete_flow and clean_view == "flow" and not cursor):
         raise ValueError("FLOW content roots require a complete bundle")
+    if flow_bucket_rows and not flow_root:
+        raise ValueError("bucket row checksums require FLOW root authority")
     if project_facts_schema not in {"project_facts.v1", "project_facts.v2", "project_facts.v3"}:
         raise ValueError("unsupported project facts contract")
     if complete_flow and (clean_view != "flow" or cursor):
@@ -896,7 +899,7 @@ async def _runtime_materialized_snapshot(
         await _runtime_requested_project_ids(provider, scope_key=scope_key, user=user, requested_project_ids=project_ids)
         stored = await flow_content_repository.load_flow_content_manifest(user=user, scope_key=scope_key,
             project_ids=project_ids, source_keys=source_keys, event_scope_keys=event_scope_keys,
-            event_sequence=event_sequence, presentation_contract_version=presentation_contract_version, generation=generation)
+            event_sequence=event_sequence, presentation_contract_version=presentation_contract_version, generation=generation, row_content_hash_schema="flow_row_buckets.v1" if flow_bucket_rows else "")
         if stored is None:
             raise HTTPException(status_code=404, detail={"code": "runtime_flow_manifest_missing",
                 "message": "A fresh complete FLOW transfer is required"})
@@ -917,13 +920,14 @@ async def _runtime_materialized_snapshot(
         complete_flow,
         flow_bundle,
         flow_root,
+        flow_bucket_rows,
     )
     async def materialize():
         flow_read = None
         if flow_root and callable(getattr(flow_content_repository, "capture_flow_content_read", None)):
             flow_read = await flow_content_repository.capture_flow_content_read(user=user, scope_key=scope_key,
                 project_ids=project_ids, source_keys=source_keys, event_scope_keys=event_scope_keys,
-                event_sequence=event_sequence, presentation_contract_version=presentation_contract_version, generation=generation)
+                event_sequence=event_sequence, presentation_contract_version=presentation_contract_version, generation=generation, row_content_hash_schema="flow_row_buckets.v1" if flow_bucket_rows else "")
         payload = await _runtime_complete_snapshot_payload(
             provider,
             view_key=view_key,
@@ -950,6 +954,12 @@ async def _runtime_materialized_snapshot(
                 context = bundle_root_context({"scope_key": scope_key, "view_key": clean_view,
                                                "revision": root_revision}, compact)
                 buckets = FlowBucketIndex(context, compact["rows"])
+                if flow_bucket_rows:
+                    from .runtime_snapshot_transfer import bind_flow_bucket_row_hash
+
+                    binding = {"scope_key": scope_key, "view_key": clean_view, "revision": root_revision}
+                    compact = bind_flow_bucket_row_hash(binding, compact, buckets.manifest())
+                    buckets = buckets.changed(context=bundle_root_context(binding, compact))
                 return compact, buckets.root, buckets
             return compact, canonical_snapshot_content_hash(compact), None
 
@@ -1683,6 +1693,9 @@ def create_app(
         user: UserContext = Depends(_require_user),
     ) -> RuntimeSnapshotManifest:
         root_protocol = request.headers.get("X-CostFlow-Flow-Root", "")
+        row_protocol = request.headers.get("X-CostFlow-Flow-Row-Hash", "")
+        if row_protocol and (row_protocol != "flow_row_buckets.v1" or not root_protocol):
+            raise HTTPException(status_code=400, detail={"code": "invalid_flow_row_hash_request"})
         if root_protocol and (root_protocol != "flow_bucket_root.v1" or view_key != "flow" or not complete_flow or cursor):
             raise HTTPException(status_code=400, detail={"code": "invalid_flow_content_root_request"})
         presentation_contract_version = _requested_presentation_contract_version(request)
@@ -1729,6 +1742,7 @@ def create_app(
                 complete_flow=complete_flow,
                 flow_bundle=bool(root_protocol),
                 flow_root=bool(root_protocol),
+                flow_bucket_rows=bool(row_protocol),
                 flow_content_repository=app.state.repository,
                 project_facts_schema=request.headers.get("X-CostFlow-Project-Facts", "project_facts.v1"),
             )
@@ -1832,6 +1846,9 @@ def create_app(
     ) -> RuntimeSnapshotEnvelope:
         bundle_protocol = request.headers.get("X-CostFlow-Flow-Bundle", "")
         root_protocol = request.headers.get("X-CostFlow-Flow-Root", "")
+        row_protocol = request.headers.get("X-CostFlow-Flow-Row-Hash", "")
+        if row_protocol and (row_protocol != "flow_row_buckets.v1" or not root_protocol):
+            raise HTTPException(status_code=400, detail={"code": "invalid_flow_row_hash_request"})
         if root_protocol and (root_protocol != "flow_bucket_root.v1" or not bundle_protocol):
             raise HTTPException(status_code=400, detail={"code": "invalid_flow_content_root_request"})
         if bundle_protocol:
@@ -1875,6 +1892,7 @@ def create_app(
                 complete_flow=complete_flow,
                 flow_bundle=bool(bundle_protocol),
                 flow_root=bool(root_protocol),
+                flow_bucket_rows=bool(row_protocol),
                 flow_content_repository=app.state.repository,
                 project_facts_schema=request.headers.get("X-CostFlow-Project-Facts", "project_facts.v1"),
             )
