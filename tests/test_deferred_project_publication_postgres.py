@@ -204,6 +204,31 @@ def test_scalar_receipt_contains_recomputed_saved_ledger_annotation(postgres_dsn
                 return publication
 
             monkeypatch.setattr(scalar_publication, "publish_scalar_edit", capture_publication)
+            import business_api.postgres_repository as mutation_repository
+
+            root_sql = "select project_id,manifest,delta_sequence,edit_metadata from business_project_content_heads order by project_id"
+            root_before = await _rows(repository, root_sql)
+            finance_sql = "select project_id,financial_revision from business_project_financial_heads order by project_id"
+            finance_before = await _rows(repository, finance_sql)
+            leaf_sql = "select to_jsonb(leaf) as body from business_flow_projection_leaf_rows leaf where row_id='published-1-0'"
+            leaf_before = await _rows(repository, leaf_sql)
+            append_event = mutation_repository._append_change_event
+
+            async def fail_after_event(*args, **kwargs):
+                await append_event(*args, **kwargs)
+                raise RuntimeError("injected outbox failure after complete amount root")
+
+            with monkeypatch.context() as failure:
+                failure.setattr(mutation_repository, "_append_change_event", fail_after_event)
+                with pytest.raises(RuntimeError, match="after complete amount root"):
+                    await repository.commit_mutation(edit, user=user, impact=ImpactGraph().resolve("update", "split_row"),
+                        operation_id=edit.client_mutation_id, diagnostics_id="scalar-ledger-rollback")
+            assert publications[0]["content_deltas"]["project-1"]["target_delta_sequence"] == 1
+            assert await _rows(repository, root_sql) == root_before
+            assert await _rows(repository, finance_sql) == finance_before
+            assert await _rows(repository, leaf_sql) == leaf_before
+            assert not await _rows(repository, "select event_id from business_change_events where operation_id=%s", (edit.client_mutation_id,))
+            publications.clear()
             result = await repository.commit_mutation(edit, user=user, impact=ImpactGraph().resolve("update", "split_row"),
                 operation_id=edit.client_mutation_id, diagnostics_id="scalar-ledger-edit")
             assert not result.queued_jobs
@@ -247,11 +272,13 @@ def test_scalar_receipt_contains_recomputed_saved_ledger_annotation(postgres_dsn
             base_nodes = {row["row_key"]: row for row in project_content_nodes(base_facts)}
             target_nodes = {row["row_key"]: row for row in project_content_nodes(candidate_facts)}
             for name, categories in (("financial_node_changes", {"financial", "financial_fact"}),
-                                     ("comparison_node_changes", {"comparison"})):
+                                     ("comparison_node_changes", {"comparison"}),
+                                     ("leaf_node_changes", {"source", "leaf"})):
                 def selected(key, categories=categories, name=name):
                     parts = json.loads(key)
-                    return parts[0] in categories or (name == "comparison_node_changes" and
-                        parts == ["scope", "ledger_comparison_hash"])
+                    return (parts[0] in categories or (name == "comparison_node_changes" and
+                        parts == ["scope", "ledger_comparison_hash"]) or (name == "leaf_node_changes" and
+                        parts[:2] == ["authority", "cost_code"]))
                 expected_upserts = {key: row for key, row in target_nodes.items()
                                     if selected(key) and row != base_nodes.get(key)}
                 expected_deletes = {key for key in base_nodes.keys() - target_nodes.keys() if selected(key)}
@@ -260,6 +287,29 @@ def test_scalar_receipt_contains_recomputed_saved_ledger_annotation(postgres_dsn
                 assert {row["row_key"]: row for row in node_changes["upserts"]} == expected_upserts
                 assert set(node_changes["deletes"]) == expected_deletes
                 assert {row["row_key"]: row for row in node_changes["before_nodes"]} == expected_before
+            groups = [publications[0][name]["project-1"] for name in
+                      ("financial_node_changes", "comparison_node_changes", "leaf_node_changes", "metadata_changes")]
+            assert {row["row_key"]: row for group in groups for row in group["upserts"]} == {
+                key: row for key, row in target_nodes.items() if row != base_nodes.get(key)}
+            assert {key for group in groups for key in group.get("deletes", [])} == base_nodes.keys() - target_nodes.keys()
+            from costflow.services.project_bucket_hash import project_bucket_index
+
+            content_delta = committed["content_delta"]
+            assert content_delta["base_root"] == base_facts["bucket_manifest"]["root"]
+            assert content_delta["target_root"] == project_bucket_index(candidate_facts).root
+            assert content_delta["target_delta_sequence"] == 1
+            assert content_delta["base_publication_revision"] == int(base_facts["revision"])
+            content_head = (await _rows(repository, "select manifest,delta_sequence,edit_metadata from "
+                "business_project_content_heads where project_id='project-1'"))[0]
+            assert content_head["manifest"] == project_bucket_index(candidate_facts).manifest()
+            assert content_head["delta_sequence"] == 1
+            assert content_head["edit_metadata"] == financial_candidate.metadata_changes["metadata"]
+            retried = await repository.commit_mutation(edit, user=user, impact=ImpactGraph().resolve("update", "split_row"),
+                operation_id=edit.client_mutation_id, diagnostics_id="scalar-ledger-retry")
+            assert retried.authoritative == result.authoritative
+            assert len(publications) == 1
+            assert (await _rows(repository, "select manifest,delta_sequence,edit_metadata from "
+                "business_project_content_heads where project_id='project-1'"))[0] == content_head
             binding_revision = committed["project_binding"]["project_revision"]
             stored_financial = (await _rows(repository, "select values,output_revision from "
                 "business_project_financial_current_read where project_id='project-1'"))[0]

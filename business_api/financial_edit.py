@@ -41,6 +41,8 @@ class ScalarEditPreparation:
     guard: object
     job: dict
     content_baselines: dict | None = None
+    presentation_before: dict | None = None
+    contract_contexts: dict | None = None
 
 
 def scalar_edit_enabled(body):
@@ -82,6 +84,8 @@ def scalar_committed_delta(prepared, publication, *, client_mutation_id):
         item["scope_header_authority"] = unrecognized_scope_authority()
         if project in publication.get("project_bindings", {}):
             item["project_binding"] = publication["project_bindings"][project]
+        if project in publication.get("content_deltas", {}):
+            item["content_delta"] = publication["content_deltas"][project]
         if "presentation_leaf" in publication:
             item["presentation_schema"] = "project_flow_input.v1"
             item["presentation_leaf"] = publication["presentation_leaf"] if after["project_id"] == project else None
@@ -163,7 +167,21 @@ async def prepare_scalar_edit(cur, body, user, *, operation_id):
                       "order by project_id for update", (user.org_id, sorted({before["project_id"], *projects})))
     content_baselines = {row["project_id"]: {"root": row["root"], "metadata": row["edit_metadata"]}
                          for row in await cur.fetchall()}
-    return ScalarEditPreparation(field, before, inputs, snapshot, guard, job, content_baselines)
+    presentation_before, contract_contexts = None, None
+    if content_baselines:
+        from .analysis_projections import read_cost_scope_contract_rows, read_cost_scope_flow_rows
+
+        contract_contexts = await _build_with_transaction_reader(cur, lambda fetchall: {
+            project: read_cost_scope_contract_rows(fetchall, org_id=user.org_id, project_ids=(project,))
+            for project in sorted({before["project_id"], *projects})})
+        previous_rows = await _build_with_transaction_reader(cur, lambda fetchall: read_cost_scope_flow_rows(
+            fetchall, org_id=user.org_id, project_ids=(before["project_id"],),
+            leaf_identity=(before["source_key"], before["record_key"], before["row_id"]), include_non_dynamic=True))
+        if len(previous_rows) != 1 or previous_rows[0]["row_id"] != before["row_id"]:
+            raise ReadModelUnavailable("scalar content baseline leaf is unavailable")
+        presentation_before = previous_rows[0]
+    return ScalarEditPreparation(field, before, inputs, snapshot, guard, job, content_baselines,
+                                 presentation_before, contract_contexts)
 
 
 async def publish_scalar_edit(cur, prepared: ScalarEditPreparation, *, expected_manual_revision):
@@ -232,9 +250,11 @@ async def publish_scalar_edit(cur, prepared: ScalarEditPreparation, *, expected_
             "revision": row["values"]["financial_output_revision"]} for row in financial_rows}
         publication_revisions.update({row["project_id"]: row["output_revision"] for row in financial_rows})
         unchanged_values = {row["project_id"]: row["values"] for row in financial_rows}
-    contract_contexts = await _build_with_transaction_reader(cur, lambda fetchall: {
+    contract_contexts = dict(prepared.contract_contexts or {})
+    missing_contexts = sorted(set(context_projects) - contract_contexts.keys())
+    contract_contexts.update(await _build_with_transaction_reader(cur, lambda fetchall: {
         project: read_cost_scope_contract_rows(fetchall, org_id=after["org_id"], project_ids=(project,))
-        for project in context_projects})
+        for project in missing_contexts}) if missing_contexts else {})
     contract_context_refs = {project: project_contract_context_ref(rows, project_id=project)
                              for project, rows in contract_contexts.items()}
     # Comparisons are refreshed by the same publication transaction above.
@@ -288,6 +308,7 @@ async def publish_scalar_edit(cur, prepared: ScalarEditPreparation, *, expected_
     from costflow.services.project_bucket_hash import (
         advance_project_edit_metadata,
         project_financial_node_changes,
+        project_leaf_node_changes,
         project_node_key,
     )
 
@@ -304,13 +325,46 @@ async def publish_scalar_edit(cur, prepared: ScalarEditPreparation, *, expected_
         financial_nodes[project] = project_financial_node_changes(
             {"project_id": project, "values": old, "output_revision": old_revision},
             {"project_id": project, "values": current, "output_revision": bindings[project]["project_revision"]})
+    leaf_nodes = {}
+    presentation_authority = scalar_project_leaf_authority(display_rows[0], cost_code_rows=prepared.inputs.cost_code_rows)
+    if prepared.presentation_before is not None and prepared.before["project_id"] == after["project_id"]:
+        previous_normalized = normalize_project_flow_input(prepared.presentation_before,
+            entries={row["code"]: row for row in prepared.inputs.cost_code_rows},
+            contract_entries=project_contract_entries(contract_contexts[after["project_id"]]), ledger_annotations={})
+        leaf_nodes[after["project_id"]] = project_leaf_node_changes(previous_normalized, normalized,
+            before_authority=scalar_project_leaf_authority(prepared.presentation_before, cost_code_rows=prepared.inputs.cost_code_rows),
+            after_authority=presentation_authority)
+    content_deltas = {}
+    if prepared.field == "split_amount" and after["project_id"] in leaf_nodes:
+        # Start root publication on the complete, independently checked amount
+        # path. Other fields still need supplier/move node coverage before
+        # they may claim a committed complete root.
+        from .project_content_publication import (
+            persist_project_content_patch,
+            prepare_project_content_patch,
+        )
+
+        project = after["project_id"]
+        groups = [metadata_changes[project], financial_nodes[project], leaf_nodes[project]]
+        comparison = prepared.job.get("_ledger_comparison_node_changes", {}).get(project)
+        if comparison is not None:
+            groups.append(comparison)
+        content_patch = await prepare_project_content_patch(cur, org_id=after["org_id"], project_id=project,
+            expected_root=metadata_changes[project]["base_root"],
+            before_nodes=[row for group in groups for row in group["before_nodes"]],
+            upserts=[row for group in groups for row in group["upserts"]],
+            deletes=[key for group in groups for key in group.get("deletes", [])])
+        content_deltas[project] = {"schema_version": "project_content_delta.v1", "root_schema": "project_bucket_root.v2",
+            **await persist_project_content_patch(cur, content_patch, operation_id=prepared.job["operation_id"])}
     return {"leaf": after, "presentation_leaf": display_rows[0], **supplier_delta, "project_bindings": bindings,
             "metadata_changes": metadata_changes, "financial_node_changes": financial_nodes,
             "comparison_node_changes": prepared.job.get("_ledger_comparison_node_changes", {}),
+            "leaf_node_changes": leaf_nodes,
+            "content_deltas": content_deltas,
             "unchanged_financial_refs": unchanged_refs,
             "normalized_presentation_leaf": normalized,
             "contract_context_refs": contract_context_refs,
-            "presentation_authority": scalar_project_leaf_authority(display_rows[0], cost_code_rows=prepared.inputs.cost_code_rows),
+            "presentation_authority": presentation_authority,
             "flow_revision": flow.output_revision, "financial_revision": revision,
             "record_count_deltas": record_count_deltas,
             "changed_project_ids": patch.changed_project_ids, "financial_values": values}

@@ -3476,8 +3476,9 @@ these alongside its canonical snapshot in the same transaction. Equal digests
 and equal head bindings avoid physical UPDATEs; obsolete nodes are removed only
 within the published project. An old-format publication removes its unsupported
 hash index rather than leaving a stale baseline. Business values remain in
-their existing canonical stores. The scalar transaction still needs to advance
-these persisted roots before the desktop can atomically activate its candidates.
+their existing canonical stores. Eligible same-project amount edits now advance
+these roots in their scalar transaction. Other fields still need complete node
+coverage, and desktop atomic candidate activation remains pending.
 
 Target-root preparation locks a scoped content head and loads only touched
 buckets using the project/bucket index. It verifies their hashes against the
@@ -3551,3 +3552,19 @@ Saved-ledger refresh retains only changed comparison before-images from its
 existing read, with exact decimal strings and the comparison-summary hash node.
 These internal changes add no database read and are not copied into the ACK;
 complete leaf/source/authority coverage must join them before root activation.
+
+For eligible v2 content baselines, scalar preparation point-reads the original
+display leaf before typed writes. Contract display inputs are captured once
+and reused after the leaf edit under the same dependency guard. The shared
+leaf encoder matches complete JSON normalization and binds source identity,
+leaf values and active cost-code authority; inactive leaves remain facts but
+have no active cost-code route. Cross-project movement is not interpreted as
+a same-project source deletion.
+
+The staged `split_amount` path now combines complete metadata, financial,
+comparison and same-project leaf/authority changes, verifies their before-images
+and persists root CAS before the repository's audit/outbox transaction commits.
+It returns `project_content_delta.v1` in the existing scoped ACK/SSE body, keeping
+the full snapshot anchor separate. Same-key retries reuse that receipt without
+advancing the sequence. Root publication for other fields and desktop root
+verification/activation still require implementation and qualification.

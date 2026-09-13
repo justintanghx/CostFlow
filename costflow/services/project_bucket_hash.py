@@ -117,16 +117,49 @@ def project_financial_content_nodes(row):
 def project_financial_node_changes(before, after):
     if before["project_id"] != after["project_id"]:
         raise ValueError("project financial node patch changes project identity")
+    return _node_changes(project_financial_content_nodes(before), project_financial_content_nodes(after))
+
+
+def _node_changes(before_nodes, after_nodes):
     old, new = {}, {}
-    for rows, target in ((project_financial_content_nodes(before), old), (project_financial_content_nodes(after), new)):
+    for rows, target in ((before_nodes, old), (after_nodes, new)):
         for row in rows:
             if row["row_key"] in target:
-                raise ValueError("project financial node identity is duplicated")
+                raise ValueError("project content node identity is duplicated")
             target[row["row_key"]] = row
     upserts = [row for key, row in new.items() if row != old.get(key)]
     deletes = sorted(old.keys() - new.keys())
     return {"before_nodes": [old[row["row_key"]] for row in upserts if row["row_key"] in old] + [old[key] for key in deletes],
             "upserts": upserts, "deletes": deletes}
+
+
+def _project_leaf_node(leaf, source_identity):
+    return {"row_key": project_node_key("leaf", leaf["row_id"]),
+            "value": {key: value for key, value in leaf.items() if key != "source_index"},
+            "source_identity": list(source_identity)}
+
+
+def project_leaf_node_changes(before, after, *, before_authority, after_authority):
+    """Canonical same-project leaf/source/route changes, including inactive rows."""
+    from .project_facts import _json_default, split_project_flow_values
+
+    if any(before.get(key) != after.get(key) for key in ("project_id", "row_id", "source_key", "record_key")):
+        raise ValueError("same-project leaf content patch changes immutable identity")
+    def nodes(flow, authority):
+        # Match the existing complete packet's JSON normalization, but only
+        # for this leaf. No whole packet serialization or financial algorithm.
+        flow = json.loads(json.dumps(flow, ensure_ascii=False, default=_json_default, allow_nan=False))
+        source, leaf = split_project_flow_values(flow)
+        identity = (source["source_key"], source["record_key"])
+        leaf.pop("ledger_comparison", None)  # v2 root uses the shared comparison nodes.
+        yield {"row_key": project_node_key("source", *identity), "value": source}
+        yield _project_leaf_node(leaf, identity)
+        if flow["include_in_dynamic"] == "yes":
+            if not isinstance(authority, dict) or authority.get("schema_version") != "project_leaf_authority.v1":
+                raise ValueError("active project leaf content lacks server authority")
+            yield {"row_key": project_node_key("authority", "cost_code", authority["row_key"]),
+                   "value": authority["descriptor"]}
+    return _node_changes(nodes(before, before_authority), nodes(after, after_authority))
 
 
 def project_comparison_node_changes(previous, delta):
@@ -185,8 +218,7 @@ def project_content_nodes(payload, *, schema=ProjectBucketIndex.schema):
         index = leaf.get("source_index")
         if type(index) is not int or not 0 <= index < len(identities):
             raise ValueError("project content source reference is invalid")
-        yield node(("leaf", leaf["row_id"]), {key: value for key, value in leaf.items() if key != "source_index"},
-                   source_identity=list(identities[index]))
+        yield _project_leaf_node(leaf, identities[index])
     for master in payload.get("supplier_masters", ()):
         yield node(("supplier", master["vendor_id"]), master)
     for view, section in payload.get("authority", {}).items():

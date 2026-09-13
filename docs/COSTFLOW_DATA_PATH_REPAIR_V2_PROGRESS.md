@@ -36,6 +36,32 @@ No production changes, final Gate, production migrations or performance claims h
 made. Each status requires evidence; a passing pure helper test does not satisfy
 PostgreSQL, real UI, independent clients or the full-scale timing requirements.
 
+## First real scalar amount root commit checkpoint, 2026-09-13
+
+- Eligible v2 scalar preparation now point-reads the old display leaf before
+  typed writes and reuses transaction-bound contract inputs afterward. The
+  shared encoder derives canonical source/leaf/active-authority node changes,
+  retaining inactive leaf facts and excluding their display route.
+- The real same-project `split_amount` path now combines all four node groups
+  and commits content-root CAS in the financial/audit/outbox transaction. Its
+  existing scoped receipt carries `project_content_delta.v1`; the complete
+  transfer anchor is retained. This is not yet enabled for other edit fields.
+- Nine real PostgreSQL scalar paths passed; the saved-ledger amount edit checks
+  that the union of every server node change equals the complete desktop
+  candidate difference. ACK target root, stored manifest, sequence and metadata
+  match a full canonical root of that candidate. Twelve encoding/root checks
+  also passed. No whole project body is read for node preparation.
+- A subsequent real PostgreSQL injection after event insertion verified that
+  root, typed leaf, financial heads and event writes roll back together. The
+  same request can then succeed. Same-key retry assertions also ensure no
+  second publication or root sequence advance.
+- Evidence: `.codex/scalar-leaf-nodes-postgres.xml`,
+  `.codex/scalar-leaf-encoding.xml`, `.codex/scalar-amount-root-postgres.xml`,
+  `.codex/scalar-amount-root-rollback-postgres.xml`. Ruff/diff checks passed.
+  No migration, production deployment or final Gate occurred. Supplier/move
+  node coverage, other-field roots, desktop activation, two-client terminals
+  and full-scale performance remain incomplete; this does not complete P3/P5.
+
 ## Financial and comparison root-node preparation checkpoint, 2026-09-13
 
 - Real scalar publication now derives financial summary/cost-code node changes
