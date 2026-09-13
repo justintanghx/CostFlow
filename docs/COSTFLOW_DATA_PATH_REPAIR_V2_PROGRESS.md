@@ -19,6 +19,38 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Separate FLOW data generation from notification delivery (overall implementation incomplete)
+
+- A real complete-bundle API test reproduced a no-data-change root transition:
+  appending one project notification changed revision `1` to `flow:1:1`.
+  Bucket-row responses now declare `flow_projection_revision.v1`, keep the
+  published numeric FLOW generation as data revision, and retain notification
+  ordering in the envelope's independent `event_sequence`. Legacy responses
+  keep their existing revision representation.
+- The first repair exposed a second binding in `scope_status_summary`. The
+  existing flow-only summary validator first verifies the old identity; the
+  existing builder then rebinds its count and scope to the data generation.
+  Footer rebinding still goes through the bucket-row publisher. Shared
+  dictionaries and rows are not traversed or copied by this metadata step.
+- Bucket-row publication scope identity includes the revision schema, so
+  previously staged heads are not silently reinterpreted. A new complete
+  registration with the same manifest and a newer delivery cursor updates
+  only its small head/freshness metadata. It preserves digest rows and delta
+  sequence; older cursors and mismatched baselines still fail.
+- Real PostgreSQL/API checks passed for both project and organization scopes:
+  the event cursor advances, but data revision, complete context, content root,
+  row values and physical digest-row versions do not change. Existing scoped
+  digest publication and rollback checks also passed (**6 cases total**).
+  Malformed generation/cursor strings have explicit rejection tests.
+- Final focused protocol/runtime/API regression: **407 passed**, two existing
+  large-scale cases excluded from this functional run. The real API/desktop
+  encrypted-cache and reopen path also passed (**1 case**). Ruff and whitespace
+  checks passed. No production, cleanup or full Gate action was performed.
+- This removes a prerequisite conflict for transactional FLOW deltas. The
+  ordinary scalar/source producer, its outbox/ACK/SSE routing and independent
+  client convergence remain incomplete. It is not proof that a normal edit
+  avoids complete downloads, nor a performance acceptance or default cutover.
+
 ### Align assigned-contract FLOW row representations (overall implementation incomplete)
 
 - A real PostgreSQL comparison found that exact FLOW rows, normalized without

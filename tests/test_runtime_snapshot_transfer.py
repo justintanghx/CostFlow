@@ -17,6 +17,21 @@ from business_api.runtime_snapshot_transfer import (
 from costflow.services.cloud_runtime import canonical_snapshot_content_hash
 
 
+@pytest.mark.parametrize("value,expected", [(1, "1"), ("2", "2"), ("flow:17:900", "17")])
+def test_flow_data_revision_excludes_only_a_valid_notification_cursor(value, expected):
+    from business_api.runtime_snapshot_transfer import flow_projection_data_revision
+
+    assert flow_projection_data_revision(value) == expected
+
+
+@pytest.mark.parametrize("value", [None, True, 0, "flow:1:invalid", "flow:1:2:3", " 1", "1 ", "flow:0:2"])
+def test_flow_data_revision_rejects_ambiguous_generation(value):
+    from business_api.runtime_snapshot_transfer import flow_projection_data_revision
+
+    with pytest.raises(ReadModelUnavailable, match="revision is malformed"):
+        flow_projection_data_revision(value)
+
+
 def test_stream_compression_coalesces_small_parts_with_bounded_input(monkeypatch):
     import business_api.runtime_snapshot_transfer as transfer
 

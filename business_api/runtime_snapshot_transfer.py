@@ -4,6 +4,7 @@ import gzip
 import hashlib
 import io
 import json
+import re
 import zlib
 
 from fastapi.responses import StreamingResponse
@@ -14,6 +15,41 @@ PAYLOAD_GZIP_KEY = "_published_payload_gzip"
 CHUNK_BYTES = 256 * 1024
 MAX_ENCODED_BYTES = 64 * 1024 * 1024
 MAX_JSON_BYTES = 512 * 1024 * 1024
+
+
+def flow_projection_data_revision(revision):
+    """Separate the published FLOW generation from its delivery cursor.
+
+    Used only by negotiated bucket-row bundles; notification ordering remains
+    in the envelope's event_sequence, not in the immutable data identity.
+    """
+    value = str(revision)
+    match = re.fullmatch(r"(?:flow:([1-9][0-9]*):[0-9]+|([1-9][0-9]*))", value)
+    if match is None:
+        raise ReadModelUnavailable("FLOW data revision is malformed")
+    return match.group(1) or match.group(2)
+
+
+def bind_flow_data_revision(payload):
+    """Rebind validated small FLOW status metadata to its data generation."""
+    from costflow.services.scope_status_summary import (
+        build_flow_only_status_summary,
+        validate_flow_only_status_summary,
+    )
+
+    old_revision = str(payload.get("projection_revision"))
+    revision = flow_projection_data_revision(old_revision)
+    presentation = dict(payload["presentation"])
+    details = dict(presentation["metadata"])
+    summary = details["scope_status_summary"]
+    scope = summary["scope"]
+    validate_flow_only_status_summary(summary, scope_key=scope["scope_key"], flow_revision=old_revision)
+    details["scope_status_summary"] = build_flow_only_status_summary(
+        scope_key=scope["scope_key"], authorized_project_ids=scope["authorized_project_ids"],
+        flow_identity={**scope, "flow_count": summary["flow_count"], "flow_projection_revision": revision})
+    presentation["metadata"] = details
+    return {**payload, "projection_revision": revision, "presentation": presentation,
+            "content_revision_schema": "flow_projection_revision.v1"}
 
 
 class CanonicalJsonSubtrees(dict):

@@ -945,6 +945,10 @@ async def _runtime_materialized_snapshot(
         )
         def finalize():
             compact = _compact_runtime_payload(clean_view, payload)
+            if flow_bucket_rows:
+                from .runtime_snapshot_transfer import bind_flow_data_revision
+
+                compact = bind_flow_data_revision(compact)
             if flow_root:
                 from costflow.services.flow_bucket_hash import FlowBucketIndex, bundle_root_context
 

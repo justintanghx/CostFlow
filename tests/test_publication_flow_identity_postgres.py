@@ -286,6 +286,71 @@ def test_complete_flow_api_registers_fenced_digest_baseline(postgres_dsn, monkey
 
 
 @pytest.mark.parametrize("postgres_dsn", ["080"], indirect=True)
+@pytest.mark.parametrize("scope_key", ["project-1", "__org__"])
+def test_flow_notification_keeps_data_root_and_digest_rows(postgres_dsn, monkeypatch, scope_key):
+    import asyncio
+    import selectors
+
+    from business_api.change_events import PostgresChangeEventStore
+    from business_api.models import UserContext
+    from costflow.services.flow_bundle import read_flow_bundle
+    from tests.test_business_api_runtime_events import _client, _headers
+
+    monkeypatch.setenv("BUSINESS_PROJECT_PUBLICATION_MODE", "deferred_v1")
+
+    async def seed():
+        repository = PostgresBusinessRepository(postgres_dsn)
+        try:
+            await _seed(repository)
+        finally:
+            await repository._pool.close()
+
+    class Auth:
+        async def user_from_bearer(self, token):
+            return UserContext(user_id="reader", role="editor", project_ids=["project-1"])
+
+    _run_async(seed())
+    repository = PostgresBusinessRepository(postgres_dsn)
+    provider = PostgresReadModelProvider(postgres_dsn)
+    events = PostgresChangeEventStore(postgres_dsn, connection_pool=repository._pool)
+    params = {"scope_key": scope_key, "view_key": "flow", "complete_flow": "true"}
+    headers = {**_headers(), "X-CostFlow-Flow-Bundle": "flow_bundle.v1", "X-CostFlow-Flow-Root": "flow_bucket_root.v1",
+               "X-CostFlow-Flow-Row-Hash": "flow_row_buckets.v1"}
+    try:
+        with _client(events, repository=repository, provider=provider, auth_backend=Auth(),
+                     backend_options={"loop_factory": lambda: asyncio.SelectorEventLoop(selectors.SelectSelector())}) as client:
+            def complete():
+                with client.stream("GET", "/runtime/snapshots", params=params, headers=headers) as response:
+                    assert response.status_code == 200, response.read()
+                    return read_flow_bundle(response.iter_raw())
+
+            async def nodes():
+                async with repository._pool.connection() as conn:
+                    return await (await conn.execute("select scope_hash,row_id,row_hash,xmin::text as physical "
+                        "from business_flow_content_nodes order by scope_hash,row_id")).fetchall()
+
+            async def notify():
+                async with repository._pool.connection() as conn:
+                    await conn.execute("insert into business_change_events(event_id,scope_key,audit_id,operation_id,diagnostics_id,"
+                        "operation,entity_type,revision_scope,revision,actor_id,content_hash) values "
+                        "('notice','project-1','notice-audit','notice-op','notice-diag','update','source_metadata','row',1,'test',%s)",
+                        ("a" * 64,))
+
+            before = complete()
+            old_nodes = client.portal.call(nodes)
+            client.portal.call(notify)
+            after = complete()
+            assert after["event_sequence"] > before["event_sequence"]
+            assert after["revision"] == before["revision"]
+            assert after["payload"]["rows"].context == before["payload"]["rows"].context
+            assert after["content_hash"] == before["content_hash"]
+            assert client.portal.call(nodes) == old_nodes
+            assert after["payload"]["rows"] == before["payload"]["rows"]
+    finally:
+        provider.close()
+
+
+@pytest.mark.parametrize("postgres_dsn", ["080"], indirect=True)
 def test_flow_compact_context_patch_uses_persisted_baseline_and_rolls_back(postgres_dsn):
     import json
     from copy import deepcopy

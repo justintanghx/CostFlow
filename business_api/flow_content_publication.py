@@ -52,7 +52,8 @@ class FlowContentScope:
                 "project_ids": list(self.project_ids), "source_keys": list(self.source_keys),
                 "presentation_contract_version": self.presentation_contract_version,
                 **({"row_content_hash_schema": self.row_content_hash_schema,
-                    "content_context_schema": "flow_context_refs.v1"} if self.row_content_hash_schema else {})}
+                    "content_context_schema": "flow_context_refs.v1",
+                    "revision_schema": "flow_projection_revision.v1"} if self.row_content_hash_schema else {})}
 
     @property
     def scope_hash(self):
@@ -279,17 +280,18 @@ async def persist_flow_content_index(cur, *, scope, context, index, event_sequen
                       ("flow-content:" + scope.org_id + ":" + scope.scope_hash,))
     head = await _read_head(cur, scope)
     if head is not None:
-        if head["manifest"] == manifest and head["event_sequence"] == event_sequence:
+        if head["manifest"] == manifest:
             if (head["revision"] != context["revision"]
+                    or event_sequence < head["event_sequence"]
                     or expected_root is not None and head["manifest"]["root"] != expected_root):
                 raise ValueError("FLOW full publication lost its baseline")
-            if (head["edit_context"] != edit_context or snapshot_metadata is not None and (head["snapshot_metadata"] != snapshot_metadata
+            if (head["event_sequence"] != event_sequence or head["edit_context"] != edit_context or snapshot_metadata is not None and (head["snapshot_metadata"] != snapshot_metadata
                     or head["snapshot_metadata_hash"] != metadata_hash or head["input_hash"] != input_hash)):
                 if snapshot_metadata is None:
                     snapshot_metadata, metadata_hash, input_hash = head["snapshot_metadata"], head["snapshot_metadata_hash"], head["input_hash"]
-                await cur.execute("update business_flow_content_heads set edit_context=%s,snapshot_metadata=%s,snapshot_metadata_hash=%s,"
+                await cur.execute("update business_flow_content_heads set event_sequence=%s,edit_context=%s,snapshot_metadata=%s,snapshot_metadata_hash=%s,"
                     "input_hash=%s where org_id=%s and scope_hash=%s",
-                    (Jsonb(edit_context) if edit_context is not None else None,
+                    (event_sequence, Jsonb(edit_context) if edit_context is not None else None,
                      Jsonb(snapshot_metadata) if snapshot_metadata is not None else None,
                      metadata_hash, input_hash, scope.org_id, scope.scope_hash))
                 return {"root": manifest["root"], "rows_written": cur.rowcount}

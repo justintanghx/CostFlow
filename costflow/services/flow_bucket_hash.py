@@ -12,7 +12,7 @@ CONTEXT_SCHEMA = "flow_context_refs.v1"
 _CONTEXT_BRANCHES = frozenset({(), ("presentation",), ("presentation", "metadata"), ("candidate_sources",)})
 _CONTEXT_VALUES = frozenset((key,) for key in (
     "schema_version", "view_key", "state", "presentation_contract_version", "missing_requirements",
-    "total_count", "complete", "projection_revision", "generated_at", "content_context_schema", "query_hash",
+    "total_count", "complete", "projection_revision", "generated_at", "content_context_schema", "content_revision_schema", "query_hash",
 )) | frozenset(("presentation", "metadata", key) for key in (
     "authoritative_footer", "scope_status_summary", "financial_contract", "rollups", "component_revisions",
     "output_revision", "full_content_hash", "result_content_hash", "base_total_count", "base_logical_hash", "query_hash",
