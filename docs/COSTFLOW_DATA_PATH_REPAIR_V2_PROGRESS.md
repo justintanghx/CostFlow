@@ -21,6 +21,17 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ### Scalar display identity checkpoint (overall implementation incomplete)
 
+- Complete canonical project snapshots now use the existing cache entry points
+  to persist protected content buckets, layout and the small protected head in
+  one transaction. Reopening reconstructs ProjectFactStore before canonical
+  envelope verification. Preferences remain separately protected. Scope cleanup
+  includes project buckets/layout; old root formats use their compatible path.
+  The project-view and runtime suites passed (262 tests); a subsequent focused
+  legacy-format check also passed, as did Ruff. Cache reopen, mid-protection
+  rollback and scoped clearing use the actual VerifiedSnapshotStore entry.
+  Incremental-root activation remains guarded; this does not qualify ACK/SSE/UI
+  convergence, production encryption or the V2 performance thresholds.
+
 - Protected project layout persistence and canonical reconstruction now preserve
   source/leaf order, supplier/financial/comparison order and empty containers.
   Layout contains references, not a second business-value copy. Its hash is

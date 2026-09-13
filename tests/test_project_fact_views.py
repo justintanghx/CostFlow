@@ -101,6 +101,37 @@ def test_complete_project_cache_freezes_values_and_reuses_verified_indexes(tmp_p
     assert store.bucket_index.manifest() == packet["bucket_manifest"]
     assert canonical_snapshot_content_hash(store) == digest
     assert cache.activate(activated).payload is store
+    reopened = VerifiedSnapshotStore(tmp_path / "project.sqlite", protector=_Protector())
+    restored = reopened.load(manifest)
+    assert restored is not None and isinstance(restored.payload, ProjectFactStore)
+    assert restored.payload == store
+    assert reopened.load_current(manifest.scope).payload == store
+    with reopened._connect() as conn:
+        assert conn.execute("SELECT count(*) FROM verified_project_blocks").fetchone()[0] == 256
+        stub = reopened._decode_payload(bytes(conn.execute("SELECT payload FROM verified_snapshots").fetchone()[0]))
+        assert "_verified_project_blocks_v1" in stub and "leaves" not in stub
+        blocks_before = [tuple(row) for row in conn.execute("SELECT * FROM verified_project_blocks ORDER BY bucket_id")]
+    calls = 0
+    original_protect = reopened._protector.protect
+    def failing_protect(value):
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            raise RuntimeError("cache protection interrupted")
+        return original_protect(value)
+    with monkeypatch.context() as guard:
+        guard.setattr(reopened._protector, "protect", failing_protect)
+        with pytest.raises(RuntimeError, match="protection interrupted"):
+            reopened.activate(activated)
+    assert reopened.load_current(manifest.scope).payload == store
+    with reopened._connect() as conn:
+        assert [tuple(row) for row in conn.execute("SELECT * FROM verified_project_blocks ORDER BY bucket_id")] == blocks_before
+    reopened.clear_scope(manifest.scope)
+    assert reopened.load_current(manifest.scope) is None
+    with reopened._connect() as conn:
+        assert conn.execute("SELECT count(*) FROM verified_project_blocks").fetchone()[0] == 0
+        assert conn.execute("SELECT count(*) FROM verified_project_layout").fetchone()[0] == 0
+    cache.activate(activated)
     from costflow.services.project_bucket_hash import project_content_nodes
 
     expected_nodes = list(project_content_nodes(store))
@@ -178,6 +209,15 @@ def test_complete_project_cache_freezes_values_and_reuses_verified_indexes(tmp_p
     assert legacy == old
     legacy["leaves"][0]["remark"] = "Mutable legacy adapter"
     assert canonical_snapshot_content_hash(store) == digest
+    from costflow.services.flow_row_store import thaw_flow_value
+
+    legacy_packet = thaw_flow_value(store)
+    legacy_packet["bucket_manifest"] = project_bucket_index(legacy_packet, schema="project_bucket_root.v1").manifest()
+    legacy_manifest = replace(manifest, content_hash=canonical_snapshot_content_hash(legacy_packet))
+    cache.activate(SnapshotEnvelope(legacy_manifest, legacy_packet))
+    assert cache.load(legacy_manifest).payload == legacy_packet
+    with cache._connect() as conn:
+        assert conn.execute("SELECT count(*) FROM verified_project_blocks").fetchone()[0] == 0
 
 
 @pytest.mark.parametrize("failure", [None, "project", "flow", "stale", "time", "incomplete"])

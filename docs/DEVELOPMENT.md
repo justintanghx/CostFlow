@@ -3548,8 +3548,12 @@ preserving collection order, empty containers and source-to-leaf references.
 Its digest is bound into the returned cache head. Unchanged layouts are not
 rewritten. Recovery verifies layout scope/digest, reconstructs canonical facts,
 then verifies their root again; it does not trust source positions from disk.
-Protected-head integration and root-envelope activation remain pending; the
-existing activation guard stays in force. Layout construction currently scans
+Canonical complete v3 snapshots with v2 content roots now use these blocks in
+VerifiedSnapshotStore. The protected head and optional preferences commit with
+the blocks and layout in one transaction. Load reconstructs the store before
+the existing canonical envelope verification. Scope clearing removes both
+project tables; legacy root formats retain their prior whole-payload path.
+Incremental-root envelope activation remains pending and guarded. Layout construction currently scans
 identity lists and needs retained-layout optimization before performance claims.
 
 Migration 073 separates a content head's incremental sequence/operation from

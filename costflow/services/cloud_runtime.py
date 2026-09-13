@@ -386,8 +386,10 @@ class VerifiedSnapshotStore:
         Path(self.path).parent.mkdir(parents=True, exist_ok=True)
         with self._connect() as conn:
             from .flow_block_cache import initialize
+            from .project_block_cache import initialize as initialize_projects
 
             initialize(conn)
+            initialize_projects(conn)
             schema_upgraded = False
             conn.execute(
                 """
@@ -504,6 +506,8 @@ class VerifiedSnapshotStore:
             )
             if schema_upgraded:
                 for table in (
+                    "verified_project_blocks",
+                    "verified_project_layout",
                     "verified_flow_blocks",
                     "verified_flow_order",
                     "verified_snapshot_deltas",
@@ -1238,11 +1242,26 @@ class VerifiedSnapshotStore:
         scope_key = _scope_key(manifest.scope)
         from .flow_block_cache import REFERENCE, clear, write
         from .flow_row_store import FlowRowStore
+        from .project_block_cache import clear as clear_project
+        from .project_block_cache import write as write_project
+        from .project_bucket_hash import ProjectBucketIndex
+        from .project_fact_store import ProjectFactStore
 
         block_store = isinstance(envelope.payload.get("rows"), FlowRowStore)
-        protected = None if block_store else self._protector.protect(_compressed_snapshot_payload(envelope.payload))
+        project_store = (isinstance(envelope.payload, ProjectFactStore)
+                         and envelope.payload.bucket_index.schema == ProjectBucketIndex.schema)
+        protected = None if block_store or project_store else self._protector.protect(_compressed_snapshot_payload(envelope.payload))
         with self._lock, self._connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
+            if project_store:
+                head = write_project(conn, scope_key, envelope.payload,
+                    lambda value: self._protector.protect(_compressed_snapshot_payload(value)))
+                stub = {"_verified_project_blocks_v1": head}
+                if "preferences" in envelope.payload:
+                    stub["preferences"] = envelope.payload["preferences"]
+                protected = self._protector.protect(_compressed_snapshot_payload(stub))
+            else:
+                clear_project(conn, scope_key)
             if not block_store:
                 if expected_flow_base_root is not None:
                     raise SnapshotVerificationError("FLOW delta commit requires a verified row store")
@@ -1300,6 +1319,23 @@ class VerifiedSnapshotStore:
         from .flow_block_cache import REFERENCE, read
 
         payload = self._decode_payload(protected)
+        if isinstance(payload, dict) and "_verified_project_blocks_v1" in payload:
+            from .project_block_cache import read as read_project
+            from .project_fact_store import ProjectFactStore
+
+            head = payload["_verified_project_blocks_v1"]
+            # Full canonical snapshots are the only activated project blocks
+            # until committed-root envelope persistence is connected.
+            if head.get("delta_sequence") != 0:
+                raise SnapshotVerificationError("incremental project cache requires root authority")
+            facts = read_project(conn, scope_key, head, self._decode_payload,
+                                 org_id=head.get("org_id"), project_id=head.get("project_id"))
+            if "preferences" in payload:
+                facts["preferences"] = payload["preferences"]
+            store = ProjectFactStore(facts)
+            if store.publication_revision != head.get("publication_revision"):
+                raise SnapshotVerificationError("project cache publication anchor mismatch")
+            return store
         if isinstance(payload, dict) and REFERENCE in payload:
             return read(conn, scope_key, payload, self._decode_payload)
         return payload
@@ -1307,8 +1343,10 @@ class VerifiedSnapshotStore:
     def clear_scope(self, scope: CloudScope) -> None:
         with self._lock, self._connect() as conn:
             from .flow_block_cache import clear
+            from .project_block_cache import clear as clear_project
 
             clear(conn, _scope_key(scope))
+            clear_project(conn, _scope_key(scope))
             conn.execute(
                 "DELETE FROM verified_snapshots WHERE scope_key=?",
                 (_scope_key(scope),),
