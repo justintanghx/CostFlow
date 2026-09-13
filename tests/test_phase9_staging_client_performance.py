@@ -2030,6 +2030,72 @@ def test_login_measurement_runs_authentication_then_active_heartbeat():
     assert "Authorization" not in calls[0][3]
 
 
+@pytest.mark.parametrize("fault", [None, "truncated", "scope", "deadline"])
+def test_live_flow_bundle_collection_verifies_full_stream_and_counts_raw_bytes(fault, monkeypatch):
+    import gzip
+
+    import httpx
+
+    from tests.test_flow_bundle import _fixture
+
+    mod = _module()
+    metadata, payload, encoded = _fixture()
+    wire = encoded[:-4] if fault == "truncated" else encoded
+    exhausted = []
+
+    class Stream(httpx.SyncByteStream):
+        def __iter__(self):
+            for offset in range(0, len(wire), 19):
+                yield wire[offset:offset + 19]
+            exhausted.append(True)
+
+    def handler(request):
+        assert request.headers["X-CostFlow-Flow-Bundle"] == "flow_bundle.v1"
+        assert request.url.params["complete_flow"] == "true"
+        return httpx.Response(200, headers={"Content-Encoding": "gzip", "X-CostFlow-Flow-Bundle": "flow_bundle.v1"},
+                              stream=Stream())
+
+    def forbid_read(*args, **kwargs):
+        raise AssertionError("collector attempted a whole-response read")
+
+    monkeypatch.setattr(httpx.Response, "read", forbid_read)
+    live = object.__new__(mod._LiveHttp)
+    live.business_url = "https://example.test/business-api"
+    live._headers = lambda: {"X-CostFlow-Operation-Id": "bundle-operation"}
+    live.timeout_seconds = 0 if fault == "deadline" else 30
+    live._deadline_expired = threading.Event()
+    spec = {"path": "/runtime/snapshots", "response_protocol": "flow_bundle.v1", "params": {
+        "view_key": "flow", "complete_flow": "true", "scope_key": "other" if fault == "scope" else metadata["scope_key"]}}
+    with httpx.Client(transport=httpx.MockTransport(handler)) as live.client:
+        if fault:
+            with pytest.raises(mod.SamplingError):
+                live.request(spec, {})
+            if fault == "deadline":
+                assert live._deadline_expired.is_set()
+        else:
+            result, elapsed, measured = live.request(spec, {})
+            assert result["payload"] == payload and exhausted
+            assert measured["wire_bytes"] == measured["response_compressed_bytes"] == len(encoded)
+            assert measured["response_decoded_bytes"] == len(gzip.decompress(encoded))
+            assert measured["complete_rows"] == 2 and measured["verified_end"] is True
+            assert measured["operation_id"] == "bundle-operation"
+            assert measured["transfer_ms"] + measured["decode_ms"] == pytest.approx(elapsed)
+
+
+def test_complete_flow_acceptance_rejects_small_samples_and_wrong_network():
+    mod = _module()
+    sample = {"response_protocol": "flow_bundle.v1", "wire_bytes": 5_000_000,
+              "complete_rows": 40000, "verified_end": True}
+    network = {"bandwidth_mbps": 20, "rtt_ms": 100}
+    assert mod._large_transfer_budget_ms(sample, network, "normal") == 15000
+    for altered in ({**sample, "complete_rows": 39999}, {**sample, "verified_end": False}):
+        with pytest.raises(mod.SamplingError):
+            mod._large_transfer_budget_ms(altered, network, "normal")
+    for altered in ({"bandwidth_mbps": 10, "rtt_ms": 50}, {"bandwidth_mbps": 30, "rtt_ms": 101}, {"bandwidth_mbps": 20}):
+        with pytest.raises(mod.SamplingError):
+            mod._large_transfer_budget_ms(sample, altered, "normal")
+
+
 def test_live_request_elapsed_includes_response_decode(monkeypatch):
     mod = _module()
     clock = [100.0]

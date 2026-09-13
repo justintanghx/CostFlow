@@ -1041,6 +1041,30 @@ def _validate_request_spec(value: Any, *, label: str) -> None:
         raise SamplingError(f"scenario {label} path must be relative")
     if value.get("service", "business") not in {"business", "admin"}:
         raise SamplingError(f"scenario {label} service is unsupported")
+    protocol = value.get("response_protocol", "json")
+    if not isinstance(protocol, str) or protocol not in {"json", "flow_bundle.v1"}:
+        raise SamplingError(f"scenario {label} response protocol is unsupported")
+    if protocol == "flow_bundle.v1":
+        params = value.get("params") or {}
+        if (not isinstance(params, dict) or method != "GET" or path != "/runtime/snapshots" or value.get("service", "business") != "business"
+                or params.get("view_key") != "flow" or str(params.get("complete_flow")).lower() != "true"
+                or not params.get("scope_key") or params.get("cursor")):
+            raise SamplingError(f"scenario {label} requires a complete FLOW request")
+
+
+def _large_transfer_budget_ms(metadata, network, profile):
+    if metadata.get("response_protocol") == "flow_bundle.v1":
+        if metadata.get("verified_end") is not True or int(metadata.get("complete_rows") or 0) < 40000:
+            raise SamplingError("complete FLOW acceptance requires at least 40000 verified rows")
+        if profile == "normal":
+            try:
+                bandwidth, rtt = float(network["bandwidth_mbps"]), float(network["rtt_ms"])
+            except (KeyError, TypeError, ValueError) as exc:
+                raise SamplingError("complete FLOW reference network measurements are missing") from exc
+            if not math.isfinite(bandwidth) or not math.isfinite(rtt) or bandwidth < 20 or not 0 <= rtt <= 100:
+                raise SamplingError("complete FLOW acceptance requires at least 20Mbps and at most 100ms RTT")
+            return 15000.0
+    return 1500.0 + (int(metadata["wire_bytes"]) / (300.0 * 1024.0)) * 1000.0
 
 
 def _summarize(samples: Sequence[float]) -> dict[str, Any]:
@@ -2503,6 +2527,9 @@ class _LiveHttp:
         substitutions: Mapping[str, Any],
     ) -> tuple[dict[str, Any], float, dict[str, Any]]:
         expanded = _expand(dict(spec), substitutions)
+        _validate_request_spec(expanded, label="live")
+        if expanded.get("response_protocol") == "flow_bundle.v1":
+            return self._request_flow_bundle(expanded)
         service = str(expanded.get("service") or "business")
         base = self.admin_url if service == "admin" else self.business_url
         headers = self._headers()
@@ -2558,6 +2585,58 @@ class _LiveHttp:
                 "request_to_result_ms": elapsed_ms,
             },
         )
+
+    def _request_flow_bundle(self, spec):
+        from costflow.services.flow_bundle import FlowBundleError, read_flow_bundle
+
+        headers = {**self._headers(), "Accept-Encoding": "gzip", "X-CostFlow-Flow-Bundle": "flow_bundle.v1"}
+        started = time.perf_counter()
+        deadline = time.monotonic() + self.timeout_seconds
+        wire_bytes = 0
+        measurements = {}
+        def check_deadline():
+            if time.monotonic() >= deadline:
+                self._deadline_expired.set()
+                raise SamplingError("complete FLOW collection exceeded its deadline")
+        try:
+            with self.client.stream("GET", self.business_url + spec["path"], headers=headers,
+                    params=dict(spec["params"]), timeout=self.timeout_seconds) as response:
+                transfer_ms = (time.perf_counter() - started) * 1000.0
+                if (response.status_code != 200 or response.headers.get("X-CostFlow-Flow-Bundle") != "flow_bundle.v1"
+                        or response.headers.get("Content-Encoding", "").lower() != "gzip"):
+                    raise SamplingError("complete FLOW response did not negotiate the required protocol")
+                def chunks():
+                    nonlocal wire_bytes, transfer_ms
+                    iterator = iter(response.iter_raw())
+                    while True:
+                        check_deadline()
+                        before = time.perf_counter()
+                        try:
+                            chunk = next(iterator)
+                        except StopIteration:
+                            return
+                        finally:
+                            transfer_ms += (time.perf_counter() - before) * 1000.0
+                        wire_bytes += len(chunk)
+                        check_deadline()
+                        yield chunk
+                payload = read_flow_bundle(chunks(), measurements=measurements)
+                check_deadline()
+                if payload.get("scope_key") != spec["params"]["scope_key"]:
+                    raise SamplingError("complete FLOW response scope mismatch")
+        except SamplingError:
+            raise
+        except FlowBundleError as exc:
+            raise SamplingError("complete FLOW verification failed") from exc
+        except Exception as exc:
+            raise SamplingError("complete FLOW transport failed") from exc
+        elapsed_ms = (time.perf_counter() - started) * 1000.0
+        return payload, elapsed_ms, {**measurements, "operation_id": headers["X-CostFlow-Operation-Id"],
+            "response_protocol": "flow_bundle.v1", "wire_bytes": wire_bytes,
+            "response_compressed_bytes": wire_bytes, "body_bytes": measurements["response_decoded_bytes"],
+            "content_encoding": "gzip", "transfer_ms": transfer_ms,
+            "decode_ms": max(0.0, elapsed_ms - transfer_ms), "request_to_result_ms": elapsed_ms,
+            "complete_rows": payload["total_count"], "verified_end": True}
 
     def jobs(self) -> list[dict[str, Any]]:
         payload, _, _ = self.request(
@@ -5245,7 +5324,7 @@ def _live_measure(args: argparse.Namespace) -> dict[str, Any]:
                     raise SamplingError("large gzip transfer returned no bytes")
                 if "gzip" not in str(transfer_meta["content_encoding"]):
                     raise SamplingError("large transfer response was not gzip encoded")
-                transfer_budget_ms = 1_500.0 + (transfer_bytes / (300.0 * 1024.0)) * 1_000.0
+                transfer_budget_ms = _large_transfer_budget_ms(transfer_meta, networks[profile_name], profile_name)
                 if transfer_ms > transfer_budget_ms:
                     raise SamplingError(f"{profile_name} gzip transfer exceeded size-bound budget")
                 networks[profile_name].setdefault("large_transfer_samples", []).append(
@@ -5254,7 +5333,8 @@ def _live_measure(args: argparse.Namespace) -> dict[str, Any]:
                         "elapsed_ms": transfer_ms,
                         "budget_ms": transfer_budget_ms,
                         **{key: transfer_meta[key] for key in
-                           ("operation_id", "transfer_ms", "decode_ms", "request_to_result_ms")
+                           ("operation_id", "transfer_ms", "decode_ms", "request_to_result_ms",
+                            "response_protocol", "response_compressed_bytes", "response_decoded_bytes", "complete_rows", "verified_end")
                            if key in transfer_meta},
                     }
                 )

@@ -19,6 +19,34 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Collect negotiated complete FLOW with measured wire bytes (overall implementation incomplete)
+
+- The existing staging request collector now accepts `response_protocol:
+  "flow_bundle.v1"` for a business GET to `/runtime/snapshots` with
+  `view_key=flow`, `complete_flow=true` and an explicit `scope_key`. It negotiates
+  gzip and uses HTTPX raw streaming through the production bundle verifier;
+  it never calls whole-response read/text/JSON methods for this protocol.
+- Raw compressed bytes are counted from actual received chunks. The production
+  decoder optionally reports decoded byte count only after complete verification.
+  Samples include operation ID, compressed/decoded bytes, complete row count,
+  end verification, transport wait and decode/verification elapsed time, and
+  total request-through-result time. Body content and credentials are not emitted.
+- When this protocol is used as `large_transfer`, a successful reference-network
+  acceptance requires at least 40,000 verified rows, measured bandwidth >=20 Mbps
+  and RTT <=100 ms, with a fixed 15,000 ms transport-and-verification budget.
+  Weak-network size-based evidence remains separately labeled by profile.
+  This subpath does not measure Grid drawing and cannot by itself prove the
+  full user click-to-queryable-page target.
+- 122 collector/bundle checks passed, followed by five focused checks adding
+  deadline and missing-network-evidence rejection. Actual HTTPX streaming tests
+  reject truncated gzip and wrong scope, verify EOF, count raw bytes without a
+  Content-Length header, and forbid whole-response reads. Small fixtures verify
+  instrumentation only; the separate acceptance policy rejects them as scale
+  evidence. No real-server V2 performance result is claimed.
+- No new runner or production mutation was introduced. Remaining FLOW delta
+  publication, other V2 terminals, full Gate, docs generation and release remain
+  unfinished.
+
 ### Include JSON decode in existing client timing evidence (overall implementation incomplete)
 
 - `_LiveHttp.request` in the retained staging collector stopped its clock before

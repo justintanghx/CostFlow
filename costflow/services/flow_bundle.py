@@ -145,7 +145,7 @@ def _restore(fields, values, missing):
     return {key: values[index] for index, key in enumerate(fields) if index not in absent}
 
 
-def read_flow_bundle(chunks):
+def read_flow_bundle(chunks, *, measurements=None):
     """Return only after end, gzip checksum/EOF and both content hashes verify."""
     from .cloud_runtime import canonical_flow_content_hash, canonical_snapshot_content_hash
 
@@ -154,7 +154,9 @@ def read_flow_bundle(chunks):
     header = payload = end = None
     rows = []
     identities = set()
+    decoded_bytes = 0
     for chunk in _decoded_chunks(chunks):
+        decoded_bytes += len(chunk)
         # An unfinished frame's existing prefix was already searched. Long
         # business text can span many chunks; only scan newly received bytes.
         search_from = len(buffer)
@@ -251,4 +253,6 @@ def read_flow_bundle(chunks):
                                            expected_manifest=end["bucket_manifest"])
         except ValueError as exc:
             raise FlowBundleError("bundle bucket root mismatch") from exc
+    if measurements is not None:
+        measurements["response_decoded_bytes"] = decoded_bytes
     return {**metadata, "payload": payload}
