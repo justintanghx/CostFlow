@@ -2098,7 +2098,12 @@ def test_paged_cloud_flow_presentation_is_local_but_filter_search_request_server
     assert page_requests == []
     assert new_workers == []
     assert runtime.page_calls == []
-    assert runtime.scopes == initial_scope_calls == [scope]
+    from costflow.services.cloud_runtime import CloudScope
+
+    # Initialization restores the persistent source timestamps once. Local
+    # presentation actions still must not start any further runtime request.
+    assert runtime.scopes == initial_scope_calls == [
+        CloudScope("acct", "org", "__org__", "source_metadata"), scope]
     assert runtime.session_calls == initial_session_calls
     assert runtime.mutations == []
     assert window._v2_cloud_snapshot is initial_snapshot
@@ -4094,7 +4099,10 @@ def test_preference_sse_restarts_active_base_page_request(
 def test_same_view_project_scope_uses_exact_cache_or_loads_once(
     loaded_window, qapp
 ) -> None:
+    from costflow.services.cloud_runtime import CloudScope
+
     window = loaded_window
+    metadata_scope = CloudScope("acct", "org", "__org__", "source_metadata")
     first_scope = _Scope("acct", "org", "project-1", "flow")
     second_scope = _Scope("acct", "org", "project-2", "flow")
     envelopes = {
@@ -4123,7 +4131,7 @@ def test_same_view_project_scope_uses_exact_cache_or_loads_once(
         qapp,
         lambda: getattr(window._v2_cloud_snapshot, "scope", None) == first_scope,
     )
-    assert runtime.scopes == [first_scope]
+    assert runtime.scopes == [metadata_scope, first_scope]
 
     window._v2_cloud_project_id = "project-2"
     window._v2_cloud_selected_project_ids = ("project-2",)
@@ -4132,7 +4140,7 @@ def test_same_view_project_scope_uses_exact_cache_or_loads_once(
         qapp,
         lambda: getattr(window._v2_cloud_snapshot, "scope", None) == second_scope,
     )
-    assert runtime.scopes == [first_scope, second_scope]
+    assert runtime.scopes == [metadata_scope, first_scope, second_scope]
     visible = window._v2_dyn_grid.grid_model().rows()
     assert next(row for row in visible if not row.is_group).raw_cells["flow_detail"] == (
         "project-2"
@@ -4146,7 +4154,7 @@ def test_same_view_project_scope_uses_exact_cache_or_loads_once(
     assert next(
         row for row in window._v2_dyn_grid.grid_model().rows() if not row.is_group
     ).raw_cells["flow_detail"] == "project-1"
-    assert runtime.scopes == [first_scope, second_scope]
+    assert runtime.scopes == [metadata_scope, first_scope, second_scope]
 
 
 def test_retired_project_failure_cannot_replace_verified_empty_scope(

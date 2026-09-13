@@ -4,6 +4,8 @@ import hashlib
 import json
 import zlib
 
+from .flow_row_store import FlowRowStore, FlowValueList, freeze_flow_value
+
 MAX_ENCODED_BYTES = 64 * 1024 * 1024
 MAX_DECODED_BYTES = 512 * 1024 * 1024
 CHUNK_BYTES = 64 * 1024
@@ -13,20 +15,8 @@ class FlowBundleError(ValueError):
     """No candidate from this transfer may be activated."""
 
 
-class SharedStringList(list):
+class SharedStringList(FlowValueList):
     """Immutable JSON-compatible identity vector shared by verified rows."""
-
-    def _readonly(self, *args, **kwargs):
-        raise TypeError("shared FLOW identities are immutable")
-
-    __setitem__ = __delitem__ = __iadd__ = __imul__ = _readonly
-    append = clear = extend = insert = pop = remove = reverse = sort = _readonly
-
-    def __copy__(self):
-        return self
-
-    def __deepcopy__(self, memo):
-        return self
 
 
 def _shared_vectors(raw):
@@ -196,7 +186,7 @@ def read_flow_bundle(chunks):
             elif payload is None:
                 if kind != "dictionary" or not isinstance(frame.get("payload_metadata"), dict):
                     raise FlowBundleError("bundle dictionary missing")
-                payload = frame["payload_metadata"]
+                payload = {key: freeze_flow_value(value) for key, value in frame["payload_metadata"].items()}
                 vectors = _shared_vectors(frame.get("shared_vectors")) if shared_encoding else []
                 templates = _edit_templates(frame.get("edit_templates")) if template_encoding else []
                 if "rows" in payload:
@@ -218,7 +208,7 @@ def read_flow_bundle(chunks):
                     if not isinstance(identity, str) or not identity or identity in identities:
                         raise FlowBundleError("invalid or duplicate row identity")
                     identities.add(identity)
-                    rows.append(row)
+                    rows.append(freeze_flow_value(row))
                     if len(rows) > header["expected_rows"]:
                         raise FlowBundleError("bundle row count exceeded")
             elif kind == "end":
@@ -248,9 +238,13 @@ def read_flow_bundle(chunks):
             or canonical_snapshot_content_hash(payload) != metadata.get("content_hash")):
         raise FlowBundleError("bundle content hash mismatch")
     if header.get("bucket_root_schema") is not None or "bucket_manifest" in end:
-        from .flow_bucket_hash import FlowBucketIndex, bundle_root_context
+        from .flow_bucket_hash import bundle_root_context
 
-        buckets = FlowBucketIndex(bundle_root_context(metadata, payload), rows)
-        if end.get("bucket_manifest") != buckets.manifest():
-            raise FlowBundleError("bundle bucket root mismatch")
+        if not isinstance(end.get("bucket_manifest"), dict):
+            raise FlowBundleError("bundle bucket root manifest missing")
+        try:
+            payload["rows"] = FlowRowStore(bundle_root_context(metadata, payload), rows,
+                                           expected_manifest=end["bucket_manifest"])
+        except ValueError as exc:
+            raise FlowBundleError("bundle bucket root mismatch") from exc
     return {**metadata, "payload": payload}

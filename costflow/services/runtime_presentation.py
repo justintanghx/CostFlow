@@ -1557,6 +1557,8 @@ def validate_runtime_presentation_rows(
 ) -> tuple[dict[str, Any], ...]:
     """Validate identities and hierarchy for one ordered snapshot page."""
 
+    from .flow_row_store import FlowValueDict
+
     clean_view = str(view_key or "").strip()
     normalized: list[dict[str, Any]] = []
     seen_row_keys: set[str] = set()
@@ -1639,7 +1641,7 @@ def validate_runtime_presentation_rows(
                 raise RuntimePresentationError("runtime presentation parent must precede its child")
 
         normalized_row = dict(row)
-        normalized_row["values"] = dict(values)
+        normalized_row["values"] = values if isinstance(values, FlowValueDict) else dict(values)
         normalized.append(normalized_row)
         by_row_key[row_key] = normalized_row
 

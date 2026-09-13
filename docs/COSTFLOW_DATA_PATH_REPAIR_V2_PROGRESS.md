@@ -26,7 +26,7 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 | P2 | Shared proofs and version publisher implemented; qualification in progress | Shared proof references; independent immutable project versions; compatible readers |
 | P3 | Staged single-edit repository and scoped response/event deltas connected; desktop/complete root protocol pending | Atomic financial edit and bounded authoritative ACK/SSE |
 | P4 | Single detail query and staged cached NDJSON/HTTPX validation connected; sharing and qualification pending | One consistent FLOW scan; complete gzip NDJSON; one streaming decode |
-| P5 | Shared vectors/dropdown indexes and staged bucket validation implemented; row store/delta activation pending | Single row store, 256-bucket roots, local display changes |
+| P5 | Staged immutable row store, shared values and bucket candidates connected to bundle reader; cache/UI delta activation pending | Single row store, 256-bucket roots, local display changes |
 | P6 | Pending | Independent analysis_enabled; archive and restore manual content |
 | P7 | Pending | Candidate fetch, editable reconciliation, atomic accounting, formatted Excel |
 | P8 | In progress | Session, navigation, source timestamps, supplier directories, metrics |
@@ -35,6 +35,46 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 No production changes, final Gate, production migrations or performance claims have been
 made. Each status requires evidence; a passing pure helper test does not satisfy
 PostgreSQL, real UI, independent clients or the full-scale timing requirements.
+
+## Immutable FLOW row store checkpoint, 2026-09-13
+
+- The staged streaming decoder now freezes each completed row and shared metadata
+  once, retaining JSON-compatible read-only containers. Its returned payload owns
+  a `FlowRowStore` with identity positions and the verified bucket index; the HTTPX
+  public snapshot adapter retains that same store. Copy/deepcopy share these
+  immutable values. Ordinary nested mutation fails rather than changing a verified
+  base. This is application isolation, not a sandbox against Python base mutators.
+- `prepare_delta` verifies the base root, unchanged scope/schema, target root and
+  changed bucket hashes before returning a separate candidate. Updates, insertions
+  and deletions retain unaffected row objects. Input drafts are frozen separately;
+  later draft mutation cannot alter a candidate. Event order, permissions, OCC and
+  cache/outbox activation still belong to the runtime and are not bypassed here.
+- UI row and presentation validators retain immutable business-value dictionaries
+  after performing their existing validation. Legacy mutable inputs keep defensive
+  copies. The actual 250-row Grid/candidate test now also passes through these two
+  validators and asserts every business-value dictionary retains base identity.
+- Codec/transfer/API regression: 159 passed in 16.17 s,
+  `.codex/flow-row-store-api.xml`. Isolated validator/Grid regression: 16 passed
+  in 6.02 s, `.codex/flow-row-store-validator-grid.xml`.
+- Remaining: default protocol switch, persistent encrypted block cache, replacing
+  legacy content blobs, ACK/SSE activation, display-format/metadata copies and full
+  performance/independent-client qualification. No final Gate or production write.
+- Broader isolated `test_cloud_view_authority.py` run is not green: its initial
+  paged-presentation expectation failed because initialization also reads
+  `source_metadata`. Re-executing the committed validator/presentation modules
+  reproduced the same failure (`.codex/flow-row-store-baseline-failure.xml`).
+  That expectation now explicitly includes the required timestamp restoration
+  while still rejecting additional requests during local display operations.
+  The next run reached 39 passed and another old scope-count expectation failed
+  in `test_same_view_project_scope_uses_exact_cache_or_loads_once`, for the same
+  additional metadata request (`.codex/flow-row-store-view-authority-corrected.xml`).
+  Both discovered expectations now explicitly require that one metadata read;
+  their isolated rerun passed (2 in 8.08 s,
+  `.codex/flow-row-store-initialization-expectations.xml`). The rest of the module
+  after the second stopped run has not been qualified; no whole-module pass is
+  claimed. Final codec checks passed (52 in 6.23 s,
+  `.codex/flow-row-store-final-codec.xml`), including shared metadata identity and
+  valid insertion/deletion candidates. Ruff and whitespace checks passed.
 
 ## Bucket hash index and complete-bundle validation checkpoint, 2026-09-13
 

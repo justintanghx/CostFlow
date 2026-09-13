@@ -1,0 +1,95 @@
+"""Immutable JSON-compatible FLOW values and verified copy-on-write candidates."""
+
+from types import MappingProxyType
+
+from .flow_bucket_hash import FlowBucketIndex
+
+
+def _readonly(*args, **kwargs):
+    raise TypeError("verified FLOW values are immutable; prepare a separate edit")
+
+
+class FlowValueList(list):
+    """Read-only through normal collection APIs; still encodes as a JSON array."""
+
+    __setitem__ = __delitem__ = __iadd__ = __imul__ = _readonly
+    append = clear = extend = insert = pop = remove = reverse = sort = _readonly
+
+    def __copy__(self):
+        return self
+
+    def __deepcopy__(self, memo):
+        return self
+
+
+class FlowValueDict(dict):
+    """Verified nested values shared by snapshots; drafts copy affected fields."""
+
+    __setitem__ = __delitem__ = __ior__ = _readonly
+    clear = pop = popitem = setdefault = update = _readonly
+
+    def __copy__(self):
+        return self
+
+    def __deepcopy__(self, memo):
+        return self
+
+
+def freeze_flow_value(value):
+    if isinstance(value, (FlowValueDict, FlowValueList)):
+        return value
+    if isinstance(value, dict):
+        return FlowValueDict((key, freeze_flow_value(item)) for key, item in value.items())
+    if isinstance(value, (list, tuple)):
+        return FlowValueList(freeze_flow_value(item) for item in value)
+    return value
+
+
+class FlowRowStore(FlowValueList):
+    """One base collection, identity positions and its versioned bucket index.
+
+    Display order and pending drafts belong to the presentation layer. Iterating
+    this collection always visits every authoritative row, including hidden rows.
+    """
+
+    def __init__(self, context, rows, *, expected_manifest=None):
+        list.__init__(self, (freeze_flow_value(row) for row in rows))
+        self.context = freeze_flow_value(context)
+        self.bucket_index = FlowBucketIndex(self.context, self)
+        if expected_manifest is not None and self.bucket_index.manifest() != expected_manifest:
+            raise ValueError("FLOW row store bucket manifest mismatch")
+        self.row_id_to_position = MappingProxyType({row["row_key"]: index for index, row in enumerate(self)})
+
+    def row(self, identity):
+        return self[self.row_id_to_position[identity]]
+
+    def prepare_delta(self, *, base_root, target_context, target_root,
+                      changed_bucket_hashes, upserts=(), deletes=()):
+        """Return a verified candidate; caller still checks event/OCC/permissions.
+
+        A failed candidate never edits the currently visible base. Unchanged row
+        objects and hash buckets are retained, not deep-copied or re-serialized.
+        """
+        if base_root != self.bucket_index.root:
+            raise ValueError("FLOW delta base root mismatch")
+        if any(target_context.get(key) != self.context.get(key) for key in ("scope_key", "view_key", "schema")):
+            raise ValueError("FLOW delta scope or schema mismatch")
+        frozen_context = freeze_flow_value(target_context)
+        upserts = [freeze_flow_value(row) for row in upserts]
+        deletes = tuple(deletes)
+        index = self.bucket_index.changed(context=frozen_context, upserts=upserts, deletes=deletes)
+        changed = {number: value for number, value in enumerate(index.bucket_hashes)
+                   if value != self.bucket_index.bucket_hashes[number]}
+        if index.root != target_root or changed != changed_bucket_hashes:
+            raise ValueError("FLOW delta target root or buckets mismatch")
+        replacements = {row["row_key"]: row for row in upserts}
+        removed = set(deletes)
+        candidate = list.__new__(type(self))
+        list.__init__(candidate, (replacements.get(row["row_key"], row)
+                                 for row in self if row["row_key"] not in removed))
+        list.extend(candidate, (row for row in upserts if row["row_key"] not in self.row_id_to_position))
+        candidate.context = frozen_context
+        candidate.bucket_index = index
+        candidate.row_id_to_position = MappingProxyType({row["row_key"]: position
+                                                         for position, row in enumerate(candidate)})
+        return candidate

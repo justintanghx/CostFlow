@@ -1,6 +1,7 @@
 import gzip
 import hashlib
 import json
+from copy import deepcopy
 
 import pytest
 
@@ -15,6 +16,78 @@ from costflow.services.cloud_runtime import (
 )
 from costflow.services.flow_bucket_hash import FlowBucketIndex, bucket_id
 from costflow.services.flow_bundle import FlowBundleError, read_flow_bundle
+from costflow.services.flow_row_store import FlowRowStore
+
+
+def test_row_store_retains_verified_rows_and_prepares_isolated_delta():
+    _, payload, encoded = _fixture()
+    result = read_flow_bundle([encoded])
+    store = result["payload"]["rows"]
+    assert isinstance(store, FlowRowStore)
+    assert deepcopy(store) is store
+    assert store.row("r1") is store[0]
+    assert store == payload["rows"]
+    with pytest.raises(TypeError):
+        store.row("r1")["values"]["split_amount"] = 999
+    with pytest.raises(TypeError):
+        store.append({"row_key": "bad"})
+    replacement = {**store.row("r1"), "values": {**store.row("r1")["values"], "split_amount": 35}}
+    target_context = {**store.context, "revision": "2"}
+    target_index = store.bucket_index.changed(context=target_context, upserts=[replacement])
+    changes = {number: value for number, value in enumerate(target_index.bucket_hashes)
+               if value != store.bucket_index.bucket_hashes[number]}
+    candidate = store.prepare_delta(base_root=store.bucket_index.root, target_context=target_context,
+        target_root=target_index.root, changed_bucket_hashes=changes, upserts=[replacement])
+    assert candidate.row("r2") is store.row("r2")
+    assert candidate.row("r1")["values"]["split_amount"] == 35
+    assert store.row("r1")["values"]["split_amount"] == 1.25
+    replacement["values"]["split_amount"] = 777
+    assert candidate.row("r1")["values"]["split_amount"] == 35
+    assert json.loads(json.dumps(candidate)) == list(candidate)
+
+
+def test_row_store_context_and_payload_share_one_frozen_candidate_catalog():
+    metadata, payload, _ = _fixture()
+    payload["candidate_sources"] = {"vendor_master": {"options": [{"value": "v1", "label": "Vendor"}]}}
+    metadata["content_hash"] = canonical_snapshot_content_hash(payload)
+    decoded = read_flow_bundle([encode_flow_bundle(metadata, payload)])["payload"]
+    store = decoded["rows"]
+    assert store.context["payload_metadata"]["candidate_sources"] is decoded["candidate_sources"]
+    assert deepcopy(decoded)["candidate_sources"] is decoded["candidate_sources"]
+    with pytest.raises(TypeError):
+        decoded["candidate_sources"]["vendor_master"]["options"][0]["value"] = "another"
+
+
+@pytest.mark.parametrize("fault", ["base", "target", "bucket", "scope", None])
+def test_row_store_rejects_delta_without_changing_visible_base(fault):
+    _, _, encoded = _fixture()
+    store = read_flow_bundle([encoded])["payload"]["rows"]
+    before = json.dumps(store)
+    context = {**store.context, "revision": "2"}
+    row = {"row_key": "new", "values": {"split_amount": 7}}
+    target = store.bucket_index.changed(context=context, upserts=[row], deletes=["r1"])
+    args = {"base_root": store.bucket_index.root, "target_context": context, "target_root": target.root,
+            "changed_bucket_hashes": {number: value for number, value in enumerate(target.bucket_hashes)
+                                       if value != store.bucket_index.bucket_hashes[number]},
+            "upserts": [row], "deletes": ["r1"]}
+    if fault == "base":
+        args["base_root"] = "bad"
+    elif fault == "target":
+        args["target_root"] = "bad"
+    elif fault == "bucket":
+        args["changed_bucket_hashes"] = {}
+    elif fault == "scope":
+        args["target_context"] = {**context, "scope_key": "other"}
+    if fault is None:
+        candidate = store.prepare_delta(**args)
+        assert list(candidate.row_id_to_position) == ["r2", "new"]
+        assert candidate.row("r2") is store.row("r2")
+        assert candidate.bucket_index.root == target.root
+        assert candidate.row("new")["values"]["split_amount"] == 7
+    else:
+        with pytest.raises(ValueError):
+            store.prepare_delta(**args)
+    assert json.dumps(store) == before
 
 
 def test_bucket_delta_matches_full_rebuild_without_reading_unchanged_rows(monkeypatch):
@@ -214,9 +287,10 @@ def test_httpx_adapter_streams_bundle_without_read_or_json_and_fetches_preferenc
         session_id_provider=lambda: "s1", session_registrar=lambda: SessionReady("u1", "s1", True),
         client=client, flow_bundle_enabled=True)
     try:
-        result = adapter._request_published_snapshot(CloudScope("u1", "local", "p1", "flow"),
-            "/runtime/snapshots", params={"scope_key": "p1", "view_key": "flow", "complete_flow": "true"})
-        assert result == {**metadata, "payload": {**payload, "preferences": {"hidden": ["remark"]}}}
+        result = adapter.fetch_authoritative_snapshot(CloudScope("u1", "local", "p1", "flow"))
+        assert result.payload == {**payload, "preferences": {"hidden": ["remark"]}}
+        assert isinstance(result.payload["rows"], FlowRowStore)
+        assert result.payload["rows"].bucket_index.row_count == len(payload["rows"])
         assert len(calls) == 2
         encoded = encoded[:-3]
         with pytest.raises(SnapshotVerificationError):

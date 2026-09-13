@@ -459,7 +459,8 @@ def test_shared_candidate_index_preserves_first_match_and_empty_values():
             assert source.semantic_value(display, raw) == expected
 
 
-def test_grid_build_resolves_shared_candidates_without_per_row_option_scan(monkeypatch):
+@pytest.mark.parametrize("immutable_store", [False, True])
+def test_grid_build_resolves_shared_candidates_without_per_row_option_scan(monkeypatch, immutable_store):
     from costflow.app.controllers.cloud_authority import _SharedDropdownCandidatePayload
 
     original_init = _SharedDropdownCandidatePayload.__init__
@@ -481,7 +482,17 @@ def test_grid_build_resolves_shared_candidates_without_per_row_option_scan(monke
         {"row_id": f"leaf-{i}", "record_id": i + 1, "level": 0, "recognized_project_id": "p1",
          "recognized_vendor_name": "Supplier 999", "vendor_name": "Supplier 999"} for i in range(250)]}
     payload = normalize_runtime_snapshot("flow", native, candidate_sources=sources)
-    snapshot = SimpleNamespace(rows=tuple(payload["rows"]), presentation=payload["presentation"],
+    if immutable_store:
+        from costflow.services.cloud_view_authority import _validate_row
+        from costflow.services.flow_row_store import FlowRowStore
+        from costflow.services.runtime_presentation import validate_runtime_presentation_rows
+
+        payload["rows"] = FlowRowStore({"scope_key": "p1", "view_key": "flow"}, payload["rows"])
+        validated = validate_runtime_presentation_rows("flow", tuple(_validate_row(row) for row in payload["rows"]))
+        assert all(row["values"] is original["values"] for row, original in zip(validated, payload["rows"], strict=True))
+    else:
+        validated = tuple(payload["rows"])
+    snapshot = SimpleNamespace(rows=validated, presentation=payload["presentation"],
                                revision="r1", payload=payload)
     host = SimpleNamespace(_v2_hidden_keys=set(), _v2_is_admin_user=lambda: True)
     rows, _, _ = CloudAuthorityMixin._v2_cloud_grid_rows_with_metadata(host, snapshot, ViewMode.FLOW)

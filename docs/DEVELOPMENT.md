@@ -3242,5 +3242,16 @@ revision, count and all 256 bucket hashes define the root. Preferences and legac
 whole-table hash fields do not define this new root. Readers validate the advertised
 manifest before returning a candidate; older unadvertised bundles remain readable.
 `FlowBucketIndex.changed` creates a separate candidate and copies/recomputes only
-touched buckets, preserving the old index on failure. Desktop delta activation,
-single-row-store retention and replacement of legacy content blobs remain pending.
+touched buckets, preserving the old index on failure.
+
+The streaming reader retains a `FlowRowStore` in the returned payload. Rows and
+shared metadata are frozen as they are decoded; identity positions and the bucket
+index stay with the base collection. Normal mutation APIs reject edits, and
+copy/deepcopy retain immutable business values. UI validators keep those values
+after performing the same identity, editing and presentation checks; legacy mutable
+inputs retain their defensive-copy behavior. A draft copies the fields it changes.
+`prepare_delta` checks base/target roots, scope/schema and changed buckets before
+returning a separate candidate with unchanged row objects shared. Runtime event
+ordering, authorization and atomic cache/UI activation still need to be connected;
+this helper alone grants no authority. The current legacy content-blob path,
+persistent encrypted block cache and remaining display copies are not yet replaced.

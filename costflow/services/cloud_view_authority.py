@@ -23,6 +23,7 @@ from .cloud_runtime import (
     canonical_preferences_hash,
     canonical_snapshot_content_hash,
 )
+from .flow_row_store import FlowValueDict, FlowValueList
 from .runtime_presentation import (
     COST_CODE_DISPLAY_FIELDS,
     PRESENTATION_STRUCTURE_FIELDS,
@@ -796,9 +797,9 @@ def _validate_row(row: dict[str, Any]) -> dict[str, Any]:
     normalized["entity_type"] = entity_type
     normalized["entity_id"] = entity_id
     normalized["row_revision"] = row_revision
-    normalized["values"] = dict(values)
-    normalized["field_revisions"] = dict(field_revisions)
-    normalized["editable_fields"] = list(editable_fields)
+    normalized["values"] = values if isinstance(values, FlowValueDict) else dict(values)
+    normalized["field_revisions"] = field_revisions if isinstance(field_revisions, FlowValueDict) else dict(field_revisions)
+    normalized["editable_fields"] = editable_fields if isinstance(editable_fields, FlowValueList) else list(editable_fields)
     normalized["field_mutations"] = {
         str(field): dict(descriptor)
         for field, descriptor in field_mutations.items()
