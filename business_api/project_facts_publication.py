@@ -378,7 +378,7 @@ async def prepare_project_facts(cur, *, org_id, project_id, financial_values, so
 async def prepare_project_candidates(cur, *, org_id, project_id, candidate_inputs=None):
     """Refresh shared dropdowns without reading or recalculating project costs."""
     from costflow.services.cloud_dropdown_candidates import CONTRACT_SOURCE
-    from costflow.services.project_facts import decode_project_facts
+    from costflow.services.project_facts import decode_project_facts, project_native_metadata
 
     from .postgres_read_models import PostgresReadModelProvider
     from .project_analysis_outputs import _build_with_transaction_reader
@@ -407,7 +407,7 @@ async def prepare_project_candidates(cur, *, org_id, project_id, candidate_input
         provider = PostgresReadModelProvider("", org_id=org_id, query_runner=fetchall, query_runner_trust_jsonb=True)
         candidates = (publication_project_candidates(candidate_inputs, project_id) if candidate_inputs is not None else
                       asyncio.run(_runtime_dropdown_candidate_sources(provider, view_key="cost_code", project_ids=(project_id,))))
-        native = facts["presentation_context"]["native"]
+        native = project_native_metadata(facts)
         if candidate_inputs is not None:
             directory = candidate_inputs["directory"]
             shared = candidate_inputs["shared_subtrees"]

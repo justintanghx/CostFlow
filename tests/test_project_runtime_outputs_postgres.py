@@ -331,7 +331,10 @@ def test_cold_desktop_reads_persisted_manifests_and_rejects_pending_generation(p
 
 
 @pytest.mark.parametrize("operation", ["rename", "delete"])
-def test_other_project_candidates_update_without_rebuilding_its_costs(postgres_dsn, monkeypatch, operation):
+@pytest.mark.parametrize("canonical", [False, True])
+def test_other_project_candidates_update_without_rebuilding_its_costs(postgres_dsn, monkeypatch, operation, canonical):
+    if canonical:
+        monkeypatch.setenv("BUSINESS_SCALAR_EDIT_MODE", "atomic_v1")
     _run_async(_candidate_change(postgres_dsn, monkeypatch, operation))
 
 
@@ -426,6 +429,7 @@ async def _candidate_failed_master(dsn, terminal):
 async def _candidate_change(dsn, monkeypatch, operation):
     from business_api import analysis_projections, project_facts_publication
     from business_api.models import UserContext
+    from costflow.services.project_facts import _unpack_project_scope, project_native_metadata
     from tests.test_master_edit_history_postgres import _commit
 
     repository = PostgresBusinessRepository(dsn)
@@ -435,8 +439,11 @@ async def _candidate_change(dsn, monkeypatch, operation):
             await cur.execute("insert into cloud_project_master(org_id,project_id,project_name) values('local','project-2','Other old')")
             await rebuild_project_analysis(cur, {"job_id": uuid.uuid4().hex, "project_ids": []})
             await cur.execute("select snapshot.payload_gzip as financial from business_project_analysis_heads head join business_project_runtime_snapshots snapshot on snapshot.org_id=head.org_id and snapshot.project_id=head.project_id and snapshot.revision=head.revision where head.project_id='project-1' and snapshot.view_key='project_facts'")
-            before = json.loads(gzip.decompress((await cur.fetchone())["financial"]))["scope"]["facts"]
-    await asyncio.to_thread(_api, dsn, expected_projects={"Other old", "Published project"})
+            before_packet = json.loads(gzip.decompress((await cur.fetchone())["financial"]))
+            before = _unpack_project_scope(before_packet, "project-1")["facts"]
+            before_flow_identity = project_native_metadata(before_packet)["scope_status_summary"]
+    await asyncio.to_thread(_api, dsn, expected_projects={"Other old", "Published project"},
+                            facts_schema=before_packet["schema_version"])
     original = analysis_projections._load_cost_scope
 
     def no_unrelated_cost_rebuild(fetchall, **kwargs):
@@ -454,15 +461,21 @@ async def _candidate_change(dsn, monkeypatch, operation):
     await _commit(repository, UserContext(user_id="editor", role="super_admin"), "project_master", "project-2",
         operation="upsert" if operation == "rename" else "delete",
         payload={"field_key": "project_info_project_name", "new_value": "Other new"} if operation == "rename" else {})
-    await asyncio.to_thread(_api, dsn, pending=True)
+    await asyncio.to_thread(_api, dsn, pending=True, facts_schema=before_packet["schema_version"])
     run = await repository.run_queued_compute_jobs(max_jobs=4)
     assert len(run.items) == 4 and all(item.status == "succeeded" for item in run.items), run
     expected = {"Published project", "Other new"} if operation == "rename" else {"Published project"}
-    await asyncio.to_thread(_api, dsn, expected_projects=expected)
+    await asyncio.to_thread(_api, dsn, expected_projects=expected, facts_schema=before_packet["schema_version"])
     async with repository._pool.connection() as conn:
         async with conn.cursor() as cur:
             await cur.execute("select snapshot.payload_gzip as financial from business_project_analysis_heads head join business_project_runtime_snapshots snapshot on snapshot.org_id=head.org_id and snapshot.project_id=head.project_id and snapshot.revision=head.revision where head.project_id='project-1' and snapshot.view_key='project_facts'")
-            assert json.loads(gzip.decompress((await cur.fetchone())["financial"]))["scope"]["facts"] == before
+            updated = json.loads(gzip.decompress((await cur.fetchone())["financial"]))
+            assert _unpack_project_scope(updated, "project-1")["facts"] == before
+            assert updated["authority"] == before_packet["authority"]
+            assert updated["leaves"] == before_packet["leaves"]
+            updated_flow_identity = project_native_metadata(updated)["scope_status_summary"]
+            for key in ("flow_projection_revision", "flow_count"):
+                assert updated_flow_identity[key] == before_flow_identity[key]
     await repository._pool.close()
 
 
@@ -511,7 +524,7 @@ async def _scenario(dsn):
     await repository._pool.close()
 
 
-def _api(dsn, *, pending=False, expected_projects=None):
+def _api(dsn, *, pending=False, expected_projects=None, facts_schema="project_facts.v2"):
     from fastapi.testclient import TestClient
 
     from business_api.app import create_app
@@ -546,7 +559,7 @@ def _api(dsn, *, pending=False, expected_projects=None):
             # Measure request queries after the separate retained FLOW warm-up.
             client.portal.call(finish_startup)
             headers = {**_headers("user-1"), "X-CostFlow-Presentation-Contract": PRESENTATION_CONTRACT_VERSION,
-                       "X-CostFlow-Project-Facts": "project_facts.v2"}
+                       "X-CostFlow-Project-Facts": facts_schema}
             params = {"scope_key": "project-1", "view_key": "project_facts"}
             queries.clear()
             manifest = client.get("/runtime/snapshots/manifest", headers=headers, params=params)
@@ -574,7 +587,7 @@ def _api(dsn, *, pending=False, expected_projects=None):
                 revisions.add(local["projection_revision"])
             other = client.get("/runtime/snapshots", params=params,
                 headers={**_headers("user-2"), "X-CostFlow-Presentation-Contract": PRESENTATION_CONTRACT_VERSION,
-                         "X-CostFlow-Project-Facts": "project_facts.v2"}).json()
+                         "X-CostFlow-Project-Facts": facts_schema}).json()
             assert other["content_hash"] == body["content_hash"]
             assert all(pref["preferences"]["test_owner"] == "user-2" for pref in other["payload"]["preferences"].values())
             rejected = client.get("/runtime/snapshots", headers=headers,

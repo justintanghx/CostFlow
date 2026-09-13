@@ -39,11 +39,21 @@ class _CandidateCursor:
         return self.project_rows
 
 
-def _published_candidate_input():
+def _published_candidate_input(*, canonical=False):
     scope, facts = _fixture()
     native = facts["presentation_context"]["native"]
     native.update(project_id="project-1", project_ids=["project-1"], projection_revision="9",
                   scope_status_summary={"flow_projection_revision": "9", "flow_count": 2})
+    if canonical:
+        from costflow.services.project_facts import pack_project_facts
+        from costflow.services.scope_status_summary import build_scope_status_summary
+
+        native["scope_status_summary"] = build_scope_status_summary(scope_key="project-1", authorized_project_ids=("project-1",),
+            flow_identity={"scope_key": "project-1", "authorized_project_ids": ["project-1"],
+                           "flow_projection_revision": "7", "flow_count": 2}, financial_contract=native["financial_contract"])
+        facts = pack_project_facts(scope, org_id="local", project_id="project-1", revision=9,
+            component_revisions=facts["component_revisions"], presentation_context={"native": native},
+            canonical_financial_values=True)
     initial = {"contract_ledger": {"state": "ready_empty", "revision": "1", "entries": [], "options": []}}
     facts["authority"] = _authority(scope, native=native, masters=[], candidates=initial)
     facts["presentation_context"]["candidate_sources"] = initial
@@ -62,10 +72,11 @@ def _published_candidate_input():
     return facts, candidates, projects
 
 
-def test_candidate_publication_reuses_row_authority_and_shared_project_directory(monkeypatch):
+@pytest.mark.parametrize("canonical", [False, True])
+def test_candidate_publication_reuses_row_authority_and_shared_project_directory(monkeypatch, canonical):
     import business_api.project_facts_publication as publication
 
-    facts, candidates, projects = _published_candidate_input()
+    facts, candidates, projects = _published_candidate_input(canonical=canonical)
     original_candidates = deepcopy(candidates)
     original_gzip = encode_published_payload(facts)
     cursor = _CandidateCursor({"payload_gzip": original_gzip, "content_hash": project_facts_content_hash(facts),
@@ -88,7 +99,15 @@ def test_candidate_publication_reuses_row_authority_and_shared_project_directory
     assert candidates == original_candidates
     assert updated["authority"] == facts["authority"]
     assert updated["leaves"] == facts["leaves"] and updated["source_records"] == facts["source_records"]
-    assert updated["scope"]["facts"] == facts["scope"]["facts"]
+    if canonical:
+        from costflow.services.project_facts import project_native_metadata
+
+        assert "facts" not in updated["scope"]
+        assert "scope_status_summary" not in updated["presentation_context"]["native"]
+        assert project_native_metadata(updated)["scope_status_summary"]["flow_projection_revision"] == "7"
+        assert project_native_metadata(updated)["scope_status_summary"]["flow_count"] == 2
+    else:
+        assert updated["scope"]["facts"] == facts["scope"]["facts"]
     assert updated["scope"]["project_master_rows"] == projects
     assert covered == ["prior-terminal"]
     before_financial = facts["scope"]["project_financial_rows"][0]
@@ -122,10 +141,11 @@ def test_candidate_publication_still_rejects_corrupt_or_foreign_facts(corruption
 
 @pytest.mark.parametrize("candidate_only", [False, True])
 @pytest.mark.parametrize("include_size", [False, True])
-def test_binding_reuses_unchanged_json_members_with_exact_hash_and_occ(monkeypatch, candidate_only, include_size):
+@pytest.mark.parametrize("canonical", [False, True])
+def test_binding_reuses_unchanged_json_members_with_exact_hash_and_occ(monkeypatch, candidate_only, include_size, canonical):
     import business_api.project_facts_publication as publication
 
-    facts, candidates, projects = _published_candidate_input()
+    facts, candidates, projects = _published_candidate_input(canonical=canonical)
     original = deepcopy(facts)
     if candidate_only:
         cursor = _CandidateCursor({"payload_gzip": encode_project_facts(facts)[0],

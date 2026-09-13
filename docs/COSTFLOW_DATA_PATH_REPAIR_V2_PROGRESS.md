@@ -36,6 +36,29 @@ No production changes, final Gate, production migrations or performance claims h
 made. Each status requires evidence; a passing pure helper test does not satisfy
 PostgreSQL, real UI, independent clients or the full-scale timing requirements.
 
+## Compact metadata directory-refresh checkpoint, 2026-09-13
+
+- Inspection found `prepare_project_candidates` still indexed legacy
+  `native.scope_status_summary`, absent from compact v3 packets. It now expands
+  verified metadata through the shared reader before retaining the FLOW count
+  and revision; immutable fact bytes and row authority remain reused.
+- Candidate publication tests now cover v2 and compact v3, including canonical
+  byte-span reuse, exact hashes, unchanged financial revisions and independent
+  FLOW revision (7 while the project publication advances from 9 to 10).
+  All 38 checks passed.
+- Four real PostgreSQL/API rename/delete paths passed with both protocols,
+  without rebuilding unrelated project costs or edit authority. Financial
+  values, leaves, authority and FLOW identity stay unchanged; two independent
+  API clients see the updated directory and matching content hashes.
+- The first v3 integration attempt still requested v2 and hit the retained
+  one-query manifest assertion during compatibility conversion. The v3 case
+  now negotiates v3; query-count and body-free manifest assertions are preserved.
+  Ruff/diff checks passed. Evidence: `.codex/canonical-candidate-publication.xml`
+  and `.codex/canonical-candidate-postgres.xml`.
+- Complete scalar project component/root binding and GUI/cache activation are
+  still pending. No final Gate, production write, generated-doc pass or
+  full-scale performance acceptance.
+
 ## Incremental edit-authority checkpoint, 2026-09-13
 
 - Full and scalar supplier publication share the server route builder. Checked

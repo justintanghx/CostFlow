@@ -3446,3 +3446,9 @@ descriptors as full publication, including row-scoped `upsert` and both supplier
 lookup aliases; unused aliases are pruned. The client verifies route identities,
 field bindings and revisions before retention. This still does not activate a
 complete project generation without its remaining component/root admission.
+
+Directory-only project publication reads compact metadata through the shared
+verified metadata expander. It preserves the actual FLOW count/revision when
+refreshing candidate directories, without reading the removed legacy status
+member or rebuilding unchanged costs and edit routes. v3 clients negotiate v3
+to retain the small-head manifest path; legacy v2 conversion remains available.
