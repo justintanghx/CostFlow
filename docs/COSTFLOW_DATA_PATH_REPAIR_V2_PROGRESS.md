@@ -19,6 +19,26 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Canonical encoder candidate rejected (overall implementation incomplete)
+
+- Tested sharing the existing bounded-subtree encoder with snapshot canonical
+  hashing. All 248 focused runtime/transfer/bundle checks passed, including five
+  new exact-byte and invalid-input contracts. Real PostgreSQL/API decoding also
+  verified all 40,003 rows through EOF with unchanged canonical bytes.
+- The candidate did not improve the complete path: 105,856.68 ms total,
+  67,188.14 ms transfer/server wait and 38,668.54 ms decoding; decoded body
+  69,439,996 bytes, gzip 3,890,159 bytes. Evidence:
+  `.codex/complete-flow-api-40000-bounded-canonical.xml`. These uncontrolled
+  in-process fixture timings remain above the required 15 seconds.
+- A same-process 2,000-row nested-value comparison also regressed: existing
+  token encoder 0.742/0.969 s versus candidate 1.278/1.185 s, equal 5,929,591
+  encoded bytes. Repeated conservative subtree traversal was not a useful
+  optimization for this shape. Removed the candidate and shared-helper
+  extraction; no production encoder change remains from this experiment.
+- Retained five canonical byte/rejection regression contracts; all five passed
+  again against the original implementation. Further stage profiling is needed;
+  no performance acceptance, final Gate, migration or release is claimed.
+
 ### Real 40,003-row API-to-decoder path and scoped SQL repair (overall implementation incomplete)
 
 - Extended the existing PostgreSQL/API integration case through the retained

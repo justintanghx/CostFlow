@@ -9,6 +9,45 @@ from collections.abc import Iterable
 import pytest
 
 
+def test_canonical_bytes_preserve_complete_json_contract():
+    from costflow.services.cloud_runtime import _canonical_json_bytes
+
+    class Row(dict):
+        pass
+
+    class Rows(list):
+        pass
+
+    payload = {
+        "rows": Rows(Row(id=i, text="中文\n\t\\\"", values=[None, True, -3, 1.25])
+                     for i in range(2000)),
+        "long": "中文\n\"" * 100000,
+        "numeric_keys": {i: str(i) for i in range(2000)},
+        "special": [float("inf"), float("-inf"), float("nan"), (), {}, []],
+    }
+    expected = json.dumps(payload, ensure_ascii=False, sort_keys=True,
+                          separators=(",", ":")).encode("utf-8")
+    chunks = list(_canonical_json_bytes(payload))
+    assert b"".join(chunks) == expected
+
+
+@pytest.mark.parametrize("payload", [{"x": object()}, {1: 1, "x": 2}, {("x",): 1}])
+def test_canonical_bytes_preserve_invalid_value_rejection(payload):
+    from costflow.services.cloud_runtime import _canonical_json_bytes
+
+    with pytest.raises(TypeError):
+        b"".join(_canonical_json_bytes(payload))
+
+
+def test_canonical_bytes_reject_large_cycle():
+    from costflow.services.cloud_runtime import _canonical_json_bytes
+
+    payload = list(range(2000))
+    payload.append(payload)
+    with pytest.raises(ValueError, match="Circular reference"):
+        b"".join(_canonical_json_bytes(payload))
+
+
 @pytest.mark.parametrize("error", [MemoryError("allocation"), ValueError("invalid JSON")])
 def test_response_decoder_never_retries_through_text(error):
     from costflow.services.cloud_runtime import SnapshotVerificationError, _response_payload
