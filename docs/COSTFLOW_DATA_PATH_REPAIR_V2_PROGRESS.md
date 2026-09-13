@@ -19,6 +19,33 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Publish exact FLOW row images through real scalar ACK and events (overall implementation incomplete)
+
+- The existing atomic scalar mutation now reads its exact project-scoped FLOW
+  before image before the typed write, and its after image after authoritative
+  FLOW/financial publication in the same transaction. Both use the existing
+  shared detail SQL and runtime normalizer; no complete FLOW read is added.
+- Each existing project delta carries `flow_leaf_change.v1`: stable row/project
+  identity, base/target row hashes and the normalized after row. A source-project
+  deletion carries no destination row. These immutable images travel through
+  the existing hashed ACK, filtered event and idempotent retry record. The
+  existing client verifier checks identity, ownership, hashes and deletion shape.
+- Independent complete reads matched the before/after hashes across two real
+  note commits and an amount edit. Twelve real atomic edit cases passed, covering
+  every scalar field, cross-project event isolation, retries, rollback after
+  outbox failure, malformed image rejection and the existing 128 KiB response
+  bound. A subsequent 14-case run added independent complete-row/hash parity
+  for every successful field and retained both existing ACK/event ordering
+  variants. Two cases then passed with an added row/manual-revision consistency
+  guard, including deliberately stale row content with recomputed hashes.
+  In total 15 distinct focused cases passed; reruns are not additional cases.
+  Ruff and diff checks passed. These checks do not establish full-scale latency
+  or independent-client acceptance.
+- This is a project-scoped row image, not an organization-scoped complete delta.
+  It must not activate a complete FLOW cache by itself. Scope-specific context,
+  root publication, sibling changes, shared metadata, real row-store activation,
+  source-update producers and final performance/release qualification remain open.
+
 ### Bind exact and complete FLOW contract details to the same scope (overall implementation incomplete)
 
 - A real PostgreSQL regression reproduced a project-scoped exact row exposing

@@ -184,6 +184,19 @@ def test_repeated_notes_reopen_without_financial_versions_then_amount_edit(postg
             financial_before = await _rows(repository, financial_sql)
             packet_sql = ("select revision,content_hash,payload_gzip from business_project_runtime_snapshots "
                           "where project_id='project-1' order by revision,content_hash")
+            def complete_flow_image():
+                from business_api.contract_candidates import contract_candidate_catalog
+                from business_api.runtime_snapshots import normalize_runtime_snapshot
+
+                provider = PostgresReadModelProvider(postgres_dsn)
+                try:
+                    native = provider.read_complete_flow_projection_at_event(project_ids=("project-1",), event_sequence=0)
+                    catalog = contract_candidate_catalog(provider.contract_ledger(project_ids=("project-1",)))
+                    rows = normalize_runtime_snapshot("flow", native, candidate_sources={"contract_ledger": catalog})["rows"]
+                    return next(row for row in rows if row["row_key"] == "published-1-0")
+                finally:
+                    provider.close()
+
             revision = 1
             targets = set()
             for field, value, cost in (("remark", "First note", 120), ("remark", "Second note", 120),
@@ -195,7 +208,31 @@ def test_repeated_notes_reopen_without_financial_versions_then_amount_edit(postg
                 kwargs = {"user": UserContext(user_id="test", role="super_admin"),
                           "impact": ImpactGraph().resolve("update", "split_row"),
                           "operation_id": uuid.uuid4().hex, "diagnostics_id": "display-generation"}
+                before_flow = await asyncio.to_thread(complete_flow_image)
                 result = await repository.commit_mutation(body, **kwargs)
+                after_flow = await asyncio.to_thread(complete_flow_image)
+                from business_api.change_events import PostgresChangeEventStore
+                from costflow.services.scalar_edit_delta import value_hash, verified_scalar_delta
+
+                item = result.authoritative["committed_delta"]["projects"]["project-1"]
+                change = item["flow_leaf_change"]
+                assert change["base_row_hash"] == value_hash(before_flow)
+                assert change["upsert"] == after_flow
+                assert change["target_row_hash"] == value_hash(after_flow)
+                verified_scalar_delta(result.authoritative, result.content_hash, client_mutation_id=body.client_mutation_id)
+                from copy import deepcopy
+
+                stale = deepcopy(result.authoritative)
+                stale_change = stale["committed_delta"]["projects"]["project-1"]["flow_leaf_change"]
+                stale_change["upsert"]["row_revision"] -= 1
+                stale_change["target_row_hash"] = value_hash(stale_change["upsert"])
+                with pytest.raises(ValueError, match="FLOW image content"):
+                    verified_scalar_delta(stale, value_hash(stale))
+                events = PostgresChangeEventStore(postgres_dsn, connection_pool=repository._pool)
+                page = await events.list_events(scope_key="project-1")
+                event = next(event for event in page.items if event.audit_id == result.audit_id)
+                verified_scalar_delta(event.authoritative, event.content_hash, client_mutation_id=body.client_mutation_id)
+                assert event.authoritative["committed_delta"]["projects"]["project-1"]["flow_leaf_change"] == change
                 repeated = await repository.commit_mutation(body, **kwargs)
                 assert repeated.authoritative == result.authoritative
                 revision += 1
@@ -1183,6 +1220,33 @@ def test_atomic_scalar_repository_commit_and_idempotent_retry(
                     assert event_delta == {**delta, "projects": {project: expected_event_project}}
                     assert canonical_content_hash(event.authoritative) == event.content_hash
                     assert event_delta["client_mutation_id"] == body.client_mutation_id
+                    from costflow.services.scalar_edit_delta import verified_scalar_delta
+
+                    verified_scalar_delta(event.authoritative, event.content_hash, client_mutation_id=body.client_mutation_id)
+                    flow_change = event_delta["projects"][project]["flow_leaf_change"]
+                    assert flow_change["row_id"] == body.entity_id
+                    if project_delta["deleted_leaf_ids"]:
+                        assert flow_change["upsert"] is None and flow_change["target_row_hash"] is None
+                    else:
+                        assert flow_change["upsert"]["values"]["recognized_project_id"] == project
+                        from business_api.contract_candidates import contract_candidate_catalog
+                        from business_api.runtime_snapshots import normalize_runtime_snapshot
+
+                        provider = PostgresReadModelProvider(postgres_dsn)
+                        try:
+                            complete_flow = provider.read_complete_flow_projection_at_event(project_ids=(project,), event_sequence=0)
+                            catalog = contract_candidate_catalog(provider.contract_ledger(project_ids=(project,)))
+                            complete_rows = normalize_runtime_snapshot("flow", complete_flow,
+                                candidate_sources={"contract_ledger": catalog})["rows"]
+                            reference = next(row for row in complete_rows if row["row_key"] == body.entity_id)
+                            assert flow_change["upsert"] == reference
+                            assert flow_change["target_row_hash"] == canonical_content_hash(reference)
+                        finally:
+                            provider.close()
+                    tampered = json.loads(json.dumps(event.authoritative))
+                    tampered["committed_delta"]["projects"][project]["flow_leaf_change"]["row_id"] = "other-leaf"
+                    with pytest.raises(ValueError, match="FLOW image identity"):
+                        verified_scalar_delta(tampered, canonical_content_hash(tampered))
                     if field == "recognized_project_name" and project == "project-1":
                         assert project_delta["upserted_leaves"] == []
                         assert project_delta["deleted_leaf_ids"] == [body.entity_id]

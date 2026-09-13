@@ -222,6 +222,8 @@ def verified_scalar_delta(authoritative, content_hash, *, client_mutation_id=Non
                     (type(base) is not int or base < 1 or base >= target)
                     or upserts and upserts[0].get("output_revision") != target):
                 raise ValueError("scalar leaf revision transition is invalid")
+        if "flow_leaf_change" in item:
+            _verify_flow_leaf_change(item, project)
         if "presentation_schema" in item or "presentation_leaf" in item:
             display = item.get("presentation_leaf")
             if item.get("presentation_schema") != "project_flow_input.v1":
@@ -259,6 +261,33 @@ def verified_scalar_delta(authoritative, content_hash, *, client_mutation_id=Non
         if "ledger_comparison_delta" in item:
             _verify_comparison_delta(item["ledger_comparison_delta"], project)
     return delta
+
+
+def _verify_flow_leaf_change(item, project):
+    """Validate an authoritative row image without certifying a complete cache."""
+    change = item["flow_leaf_change"]
+    upserts, deletes = item["upserted_leaves"], item["deleted_leaf_ids"]
+    row_id = upserts[0]["row_id"] if upserts else deletes[0] if deletes else None
+    if (not isinstance(change, dict) or change.get("schema_version") != "flow_leaf_change.v1"
+            or change.get("project_id") != project or change.get("row_id") != row_id):
+        raise ValueError("scalar FLOW image identity is invalid")
+    for key in ("base_row_hash", "target_row_hash"):
+        digest = change.get(key)
+        if digest is not None and (not isinstance(digest, str) or len(digest) != 64
+                or any(char not in "0123456789abcdef" for char in digest)):
+            raise ValueError("scalar FLOW image hash is invalid")
+    if (change.get("base_row_hash") is None) != (item.get("base_leaf_revision") is None):
+        raise ValueError("scalar FLOW image baseline is invalid")
+    row = change.get("upsert")
+    if deletes:
+        if row is not None or change.get("target_row_hash") is not None:
+            raise ValueError("scalar deleted FLOW image contains destination data")
+    elif (not isinstance(row, dict) or row.get("row_key") != row_id
+            or not isinstance(row.get("values"), dict)
+            or row["values"].get("recognized_project_id") != project
+            or row.get("row_revision") != (upserts[0].get("manual_revision") or upserts[0].get("output_revision"))
+            or value_hash(row) != change.get("target_row_hash")):
+        raise ValueError("scalar FLOW image content or ownership is invalid")
 
 
 def _verify_comparison_delta(delta, project):
