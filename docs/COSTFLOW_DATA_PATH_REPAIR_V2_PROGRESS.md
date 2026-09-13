@@ -26,7 +26,7 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 | P2 | Shared proofs and version publisher implemented; qualification in progress | Shared proof references; independent immutable project versions; compatible readers |
 | P3 | Staged single-edit repository and scoped response/event deltas connected; desktop/complete root protocol pending | Atomic financial edit and bounded authoritative ACK/SSE |
 | P4 | Single detail query and staged cached NDJSON/HTTPX validation connected; sharing and qualification pending | One consistent FLOW scan; complete gzip NDJSON; one streaming decode |
-| P5 | Shared identity vectors implemented; row store and bucket roots pending | Single row store, 256-bucket roots, local display changes |
+| P5 | Shared vectors/dropdown indexes and staged bucket validation implemented; row store/delta activation pending | Single row store, 256-bucket roots, local display changes |
 | P6 | Pending | Independent analysis_enabled; archive and restore manual content |
 | P7 | Pending | Candidate fetch, editable reconciliation, atomic accounting, formatted Excel |
 | P8 | In progress | Session, navigation, source timestamps, supplier directories, metrics |
@@ -35,6 +35,29 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 No production changes, final Gate, production migrations or performance claims have been
 made. Each status requires evidence; a passing pure helper test does not satisfy
 PostgreSQL, real UI, independent clients or the full-scale timing requirements.
+
+## Bucket hash index and complete-bundle validation checkpoint, 2026-09-13
+
+- Added `flow_bucket_root.v1`: SHA-256 row identity selects one of 256 buckets;
+  each bucket hashes sorted identity/complete-row-hash pairs. The root binds
+  bucket hashes/count and scope, revision, shared metadata/dictionaries/summary.
+  Legacy full-table hashes and transient preferences are not dependencies of the
+  new root. Existing canonical hashes are still independently checked on loads.
+- The staged bundle advertises its bucket schema and includes the manifest in
+  its end frame. Readers require an exact matching manifest when advertised;
+  older unadvertised bundles remain readable. No candidate returns before EOF.
+- Copy-on-write hash updates retain untouched buckets and serialize only changed
+  rows. A 40,000-row functional fixture compares insert/update/delete with a full
+  rebuild, counts only touched bucket recomputation, and makes original rows
+  unreadable before applying the delta. Conflict/invalid-value failures preserve
+  the committed index; scope, permissions, revisions and raw values bind roots.
+- This does not activate delta roots in the desktop cache or remove legacy
+  content blobs. Complete decoding currently validates then discards the index;
+  row-store retention and ACK/SSE/cache wiring remain required. No full-scale
+  latency, memory, independent-client or final Gate qualification is claimed.
+- Focused codec, transfer and actual API regression: 153 passed in 16.13 s,
+  `.codex/flow-bucket-final-focused.xml`; Ruff and whitespace checks passed.
+  The existing Starlette TestClient/httpx deprecation warning remains.
 
 ## Shared dropdown lookup index checkpoint, 2026-09-13
 

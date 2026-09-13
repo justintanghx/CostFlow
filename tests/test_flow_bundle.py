@@ -13,7 +13,109 @@ from costflow.services.cloud_runtime import (
     canonical_flow_content_hash,
     canonical_snapshot_content_hash,
 )
+from costflow.services.flow_bucket_hash import FlowBucketIndex, bucket_id
 from costflow.services.flow_bundle import FlowBundleError, read_flow_bundle
+
+
+def test_bucket_delta_matches_full_rebuild_without_reading_unchanged_rows(monkeypatch):
+    import costflow.services.flow_bucket_hash as hashing
+
+    rows = [{"row_key": f"row-{number}", "revision": 1,
+             "values": {"split_amount": number}, "editable_fields": ["split_amount"]}
+            for number in range(40000)]
+    context = {"scope": "authorized-project", "dictionary_revision": 1, "footer": 1}
+    before = FlowBucketIndex(context, rows)
+    old_manifest = before.manifest()
+    replacement = {**rows[10], "revision": 2, "values": {"split_amount": 35}}
+    insertion = {"row_key": "new-row", "revision": 1, "values": {"split_amount": 5}}
+    target_context = {**context, "footer": 2}
+    expected = FlowBucketIndex(target_context, [row for row in rows if row["row_key"] not in {"row-10", "row-20"}]
+                               + [replacement, insertion])
+    calls = []
+    original_hash = hashing._bucket_hash
+
+    def track_bucket(bucket):
+        calls.append(bucket)
+        return original_hash(bucket)
+
+    monkeypatch.setattr(hashing, "_bucket_hash", track_bucket)
+    # The index must retain only hashes: invalidating original dictionaries cannot
+    # affect incremental computation or cause a second row serialization pass.
+    for row in rows:
+        row.clear()
+    after = before.changed(context=target_context, upserts=[replacement, insertion], deletes=["row-20"])
+    touched = {bucket_id(identity) for identity in ["row-10", "row-20", "new-row"]}
+    assert len(calls) == len(touched)
+    assert after.manifest() == expected.manifest()
+    assert before.manifest() == old_manifest
+    assert all(after._buckets[number] is before._buckets[number] for number in range(256) if number not in touched)
+
+
+@pytest.mark.parametrize("fault", ["duplicate", "delete_missing", "delete_twice", "delete_upsert", "invalid_amount"])
+def test_bucket_delta_failure_preserves_committed_index(fault):
+    row = {"row_key": "one", "values": {"split_amount": 1}}
+    index = FlowBucketIndex({}, [row])
+    original = index.manifest()
+    upserts, deletes = [], []
+    if fault == "duplicate":
+        upserts = [row, row]
+    elif fault == "delete_missing":
+        deletes = ["missing"]
+    elif fault == "delete_twice":
+        deletes = ["one", "one"]
+    elif fault == "delete_upsert":
+        deletes, upserts = ["one"], [row]
+    else:
+        upserts = [{**row, "values": {"split_amount": float("nan")}}]
+    with pytest.raises(ValueError):
+        index.changed(context={}, upserts=upserts, deletes=deletes)
+    assert index.manifest() == original
+
+
+def test_bucket_root_binds_permissions_revision_and_shared_context():
+    row = {"row_key": "one", "revision": 1, "values": {"raw_amount": 100, "split_amount": 90},
+           "editable_fields": ["split_amount"]}
+    other = {"row_key": "two", "revision": 1}
+    index = FlowBucketIndex({"scope": "A"}, [row, other])
+    assert FlowBucketIndex({"scope": "A"}, [other, row]).root == index.root
+    for change in ({"editable_fields": []}, {"revision": 2}, {"values": {"raw_amount": 99, "split_amount": 90}}):
+        assert index.changed(context={"scope": "A"}, upserts=[{**row, **change}]).root != index.root
+    scoped = index.changed(context={"scope": "B"})
+    assert scoped.root != index.root
+    assert scoped.bucket_hashes == index.bucket_hashes
+
+
+def test_bucket_context_does_not_depend_on_legacy_whole_table_hashes():
+    from costflow.services.flow_bucket_hash import bundle_root_context
+
+    metadata = {"scope_key": "A", "view_key": "flow", "revision": "1"}
+    payload = {"total_count": 1, "presentation": {"footer": 10}, "candidate_sources": {"revision": 2},
+               "paging": {"query_hash": "query", "full_content_hash": "old", "logical_hash": "old"}}
+    context = bundle_root_context(metadata, payload)
+    assert bundle_root_context(metadata, {**payload, "preferences": {"width": 50},
+        "paging": {**payload["paging"], "full_content_hash": "new", "logical_hash": "new"}}) == context
+    for changed in ({"presentation": {"footer": 11}}, {"candidate_sources": {"revision": 3}},
+                    {"paging": {"query_hash": "different"}}, {"total_count": 2}):
+        assert bundle_root_context(metadata, {**payload, **changed}) != context
+
+
+@pytest.mark.parametrize("fault", ["missing", "root", "bucket", "schema"])
+def test_bundle_rejects_invalid_advertised_bucket_manifest(fault):
+    _, _, encoded = _fixture()
+    frames = [json.loads(line) for line in gzip.decompress(encoded).splitlines()]
+    if fault == "missing":
+        frames[-1].pop("bucket_manifest")
+    elif fault == "root":
+        frames[-1]["bucket_manifest"]["root"] = "0" * 64
+    elif fault == "bucket":
+        frames[-1]["bucket_manifest"]["bucket_hashes"][0] = "0" * 64
+    else:
+        frames[-1]["bucket_manifest"]["schema"] = "unknown"
+    # Re-encoding preceding frames must not mask the bucket-specific failure.
+    frames[-1]["body_sha256"] = hashlib.sha256(b"".join(json.dumps(frame).encode() + b"\n" for frame in frames[:-1])).hexdigest()
+    encoded = gzip.compress(b"".join(json.dumps(frame).encode() + b"\n" for frame in frames))
+    with pytest.raises(FlowBundleError, match="bucket root"):
+        read_flow_bundle([encoded])
 
 
 def _fixture():

@@ -182,6 +182,7 @@ def read_flow_bundle(chunks):
                 if (kind != "header" or frame.get("protocol") != "flow_bundle.v1"
                         or frame.get("row_encoding") not in {"normalized-row-arrays.v1", "normalized-row-arrays.v2", "normalized-row-arrays.v3"}
                         or frame.get("preferences_resource") != "/runtime/flow/preferences"
+                        or frame.get("bucket_root_schema") not in (None, "flow_bucket_root.v1")
                         or not isinstance(frame.get("envelope"), dict)
                         or type(frame.get("expected_rows")) is not int or frame["expected_rows"] < 0):
                     raise FlowBundleError("invalid bundle header")
@@ -246,4 +247,10 @@ def read_flow_bundle(chunks):
     if (end.get("full_content_hash") != content_hash or metadata.get("full_content_hash") != content_hash
             or canonical_snapshot_content_hash(payload) != metadata.get("content_hash")):
         raise FlowBundleError("bundle content hash mismatch")
+    if header.get("bucket_root_schema") is not None or "bucket_manifest" in end:
+        from .flow_bucket_hash import FlowBucketIndex, bundle_root_context
+
+        buckets = FlowBucketIndex(bundle_root_context(metadata, payload), rows)
+        if end.get("bucket_manifest") != buckets.manifest():
+            raise FlowBundleError("bundle bucket root mismatch")
     return {**metadata, "payload": payload}

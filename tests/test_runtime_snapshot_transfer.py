@@ -419,7 +419,8 @@ def test_flow_bundle_stream_roundtrip_preserves_missing_null_and_nested_values()
     frames = [json.loads(line) for line in lines]
     header, dictionary, *rest = frames
     assert header["protocol"] == "flow_bundle.v1"
-    assert rest[-1] == {"type": "end", "actual_rows": 2, "complete": True,
+    assert rest[-1]["bucket_manifest"]["schema"] == "flow_bucket_root.v1"
+    assert {key: value for key, value in rest[-1].items() if key != "bucket_manifest"} == {"type": "end", "actual_rows": 2, "complete": True,
         "full_content_hash": "a" * 64, "body_sha256": hashlib.sha256(b"".join(lines[:-1])).hexdigest()}
     rows = []
     for frame in rest[:-1]:

@@ -429,6 +429,7 @@ def _flow_bundle_parts(metadata, payload):
         yield b"\n"
 
     yield from emit({"type": "header", "protocol": FLOW_BUNDLE_PROTOCOL,
+        "bucket_root_schema": "flow_bucket_root.v1",
         "row_encoding": "normalized-row-arrays.v3", "envelope": metadata,
         "preferences_resource": "/runtime/flow/preferences",
         "expected_rows": len(rows), "row_fields": row_fields, "value_fields": value_fields})
@@ -447,7 +448,10 @@ def _flow_bundle_parts(metadata, payload):
             [index for index, key in enumerate(value_fields) if key not in values],
             row_refs, value_refs, edit_bindings,
         ]]})
-    yield from emit({"type": "end", "actual_rows": len(rows),
+    from costflow.services.flow_bucket_hash import FlowBucketIndex, bundle_root_context
+
+    buckets = FlowBucketIndex(bundle_root_context(metadata, payload), rows)
+    yield from emit({"type": "end", "bucket_manifest": buckets.manifest(), "actual_rows": len(rows),
         "full_content_hash": metadata["full_content_hash"],
         "body_sha256": digest.hexdigest(), "complete": True}, hashed=False)
 

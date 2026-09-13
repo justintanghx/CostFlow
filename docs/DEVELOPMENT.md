@@ -3180,7 +3180,7 @@ complete FLOW snapshot endpoint with gzip accepted and no cursor. The server cac
 one gzip NDJSON body for this protocol and streams it directly. Header field arrays
 bind lossless row/value arrays; absent-index lists preserve missing versus null.
 The end frame binds row count, the existing FLOW content hash and SHA-256 over exact
-preceding frame bytes. This content hash is not the planned 256-bucket root.
+preceding frame bytes. The legacy content hash remains distinct from bucket roots.
 
 User preferences are deliberately independent: the header declares authenticated
 `/runtime/flow/preferences`, which returns normalized preferences for the calling
@@ -3233,3 +3233,14 @@ candidate across display-label and raw label/value matches, including empty valu
 Rows reference the same payload; no per-cell full option scan is required. These
 catalogs are treated as immutable for their preparation lifetime and rebuilt when
 new source catalogs are parsed.
+
+The staged bundle also advertises `flow_bucket_root.v1` and supplies its manifest
+in the end frame. Each row's complete normalized value (including permissions and
+revision) is hashed in the bucket selected by the first SHA-256 byte of its UTF-8
+identity. Sorted identity/hash pairs define each bucket; shared metadata, scope,
+revision, count and all 256 bucket hashes define the root. Preferences and legacy
+whole-table hash fields do not define this new root. Readers validate the advertised
+manifest before returning a candidate; older unadvertised bundles remain readable.
+`FlowBucketIndex.changed` creates a separate candidate and copies/recomputes only
+touched buckets, preserving the old index on failure. Desktop delta activation,
+single-row-store retention and replacement of legacy content blobs remain pending.
