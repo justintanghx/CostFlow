@@ -423,10 +423,10 @@ def test_flow_bundle_stream_roundtrip_preserves_missing_null_and_nested_values()
         "full_content_hash": "a" * 64, "body_sha256": hashlib.sha256(b"".join(lines[:-1])).hexdigest()}
     rows = []
     for frame in rest[:-1]:
-        for row_values, values, missing, missing_values, row_refs, value_refs in frame["rows"]:
+        for row_values, values, missing, missing_values, row_refs, value_refs, edits in frame["rows"]:
             row = {key: row_values[i] for i, key in enumerate(header["row_fields"]) if i not in missing}
             row["values"] = {key: values[i] for i, key in enumerate(header["value_fields"]) if i not in missing_values}
-            assert row_refs == value_refs == []
+            assert row_refs == value_refs == [] and edits is None
             rows.append(row)
     assert {**dictionary["payload_metadata"], "rows": rows} == payload
     assert [frame["type"] for frame in frames] == ["header", "dictionary", "rows", "rows", "end"]

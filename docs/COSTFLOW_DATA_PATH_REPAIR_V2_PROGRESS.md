@@ -36,6 +36,30 @@ No production changes, final Gate, production migrations or performance claims h
 made. Each status requires evidence; a passing pure helper test does not satisfy
 PostgreSQL, real UI, independent clients or the full-scale timing requirements.
 
+## FLOW edit-template sharing checkpoint, 2026-09-13
+
+- The staged `normalized-row-arrays.v3` wire format stores fixed edit descriptors
+  once in an edit-template dictionary. Each row carries template references,
+  entity IDs, expected revisions and dynamic payload bindings. Static payload field
+  names/options routes stay in templates; row/project/assignment identities remain
+  explicit. Original amount edit routes are rejected by the new bundle encoder.
+- Template restoration accepts only declared data fields, no expression/evaluation
+  mechanism, validates reference/binding shapes and rejects duplicate field routes
+  or payload overrides of fixed field keys. FLOW and full payload hashes are checked
+  after exact descriptor restoration. Unrecognized legacy descriptor shapes remain
+  lossless inline; no unknown field is silently discarded.
+- Real `runtime_row_authority` sample: 100 rows share seven templates while every
+  row's ID, distinct revision, project and contract assignment revision roundtrips
+  exactly. Negative tests change entity/revision, duplicate/out-of-range references,
+  fixed payload keys and template definitions, recompute the transport digest, and
+  still fail verification. Readers retain v1/v2 row-array compatibility.
+- Combined stream, transfer and runtime API regression: 141 passed in 14.87 s,
+  `.codex/flow-edit-template-regression.xml`; Ruff/whitespace passed.
+- Client restoration still expands each descriptor dictionary for legacy consumers;
+  lazy edit profiles/single row store, remaining style sharing, bucket roots and
+  complete-scale qualification are pending. Default protocol selection unchanged;
+  no full Gate, deployment or production mutation.
+
 ## Source amount editing boundary checkpoint, 2026-09-13
 
 - Template inspection found `_flow_mutations` still publishing an original

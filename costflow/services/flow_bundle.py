@@ -60,6 +60,44 @@ def _apply_vector_refs(target, fields, references, vectors):
         target[key] = vectors[pair[1]]
 
 
+def _edit_templates(raw):
+    if not isinstance(raw, list):
+        raise FlowBundleError("edit template dictionary missing")
+    allowed = {"recognized_project_name", "recognized_cost_code", "split_amount",
+               "include_in_dynamic", "remark", "recognized_vendor_name", "attributed_contract"}
+    for template in raw:
+        if not isinstance(template, dict) or set(template) != {"field", "descriptor", "payload"}:
+            raise FlowBundleError("invalid edit template")
+        descriptor, payload = template["descriptor"], template["payload"]
+        if (not isinstance(template["field"], str) or template["field"] not in allowed or not isinstance(descriptor, dict)
+                or set(descriptor) - {"operation", "entity_type", "field_key", "revision_scope", "options_source"}
+                or any(not isinstance(value, str) for value in descriptor.values())
+                or not isinstance(payload, dict) or set(payload) - {"field_key"}
+                or any(not isinstance(value, str) for value in payload.values())):
+            raise FlowBundleError("invalid edit template fields")
+    return raw
+
+
+def _restore_edits(row, bindings, templates):
+    if bindings is None:
+        return
+    if not isinstance(bindings, list) or "field_mutations" not in row or row["field_mutations"] is not None:
+        raise FlowBundleError("invalid edit template target")
+    mutations = {}
+    for binding in bindings:
+        if (not isinstance(binding, list) or len(binding) != 4 or type(binding[0]) is not int
+                or binding[0] < 0 or binding[0] >= len(templates) or not isinstance(binding[1], str)
+                or type(binding[2]) is not int or binding[2] < 0 or not isinstance(binding[3], dict)):
+            raise FlowBundleError("invalid edit template binding")
+        template = templates[binding[0]]
+        field = template["field"]
+        if field in mutations or "field_key" in binding[3]:
+            raise FlowBundleError("duplicate or overriding edit template binding")
+        mutations[field] = {**template["descriptor"], "entity_id": binding[1], "expected_revision": binding[2],
+                            "payload": {**template["payload"], **binding[3]}}
+    row["field_mutations"] = mutations
+
+
 def _unique_object(pairs):
     result = {}
     for key, value in pairs:
@@ -142,13 +180,14 @@ def read_flow_bundle(chunks):
             kind = frame.get("type")
             if header is None:
                 if (kind != "header" or frame.get("protocol") != "flow_bundle.v1"
-                        or frame.get("row_encoding") not in {"normalized-row-arrays.v1", "normalized-row-arrays.v2"}
+                        or frame.get("row_encoding") not in {"normalized-row-arrays.v1", "normalized-row-arrays.v2", "normalized-row-arrays.v3"}
                         or frame.get("preferences_resource") != "/runtime/flow/preferences"
                         or not isinstance(frame.get("envelope"), dict)
                         or type(frame.get("expected_rows")) is not int or frame["expected_rows"] < 0):
                     raise FlowBundleError("invalid bundle header")
                 header = frame
-                shared_encoding = frame["row_encoding"] == "normalized-row-arrays.v2"
+                shared_encoding = frame["row_encoding"] != "normalized-row-arrays.v1"
+                template_encoding = frame["row_encoding"] == "normalized-row-arrays.v3"
                 row_fields = _fields(header.get("row_fields"))
                 value_fields = _fields(header.get("value_fields"))
                 if "values" in row_fields:
@@ -158,19 +197,22 @@ def read_flow_bundle(chunks):
                     raise FlowBundleError("bundle dictionary missing")
                 payload = frame["payload_metadata"]
                 vectors = _shared_vectors(frame.get("shared_vectors")) if shared_encoding else []
+                templates = _edit_templates(frame.get("edit_templates")) if template_encoding else []
                 if "rows" in payload:
                     raise FlowBundleError("dictionary contains rows")
             elif kind == "rows":
                 if not isinstance(frame.get("rows"), list) or not frame["rows"]:
                     raise FlowBundleError("invalid rows frame")
                 for entry in frame["rows"]:
-                    if not isinstance(entry, list) or len(entry) != (6 if shared_encoding else 4):
+                    if not isinstance(entry, list) or len(entry) != (7 if template_encoding else 6 if shared_encoding else 4):
                         raise FlowBundleError("invalid bundle row")
                     row = _restore(row_fields, entry[0], entry[2])
                     row["values"] = _restore(value_fields, entry[1], entry[3])
                     if shared_encoding:
                         _apply_vector_refs(row, row_fields, entry[4], vectors)
                         _apply_vector_refs(row["values"], value_fields, entry[5], vectors)
+                    if template_encoding:
+                        _restore_edits(row, entry[6], templates)
                     identity = row.get("row_key")
                     if not isinstance(identity, str) or not identity or identity in identities:
                         raise FlowBundleError("invalid or duplicate row identity")

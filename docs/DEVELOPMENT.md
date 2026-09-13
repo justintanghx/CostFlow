@@ -3215,3 +3215,13 @@ and parent full-row dialog, including for administrators. Recognized `split_amou
 continues to use the current leaf's split-row OCC authority. Persisted legacy amount
 overrides and their compatibility APIs require separate historical-semantics audit;
 removing the UI descriptor does not migrate those records.
+
+
+The staged `normalized-row-arrays.v3` bundle adds edit templates. Fixed descriptor
+and payload field names are shared once; each leaf binds its exact entity ID,
+expected revision and remaining payload fields. Templates contain data only and
+have a strict key allowlist. Decoding rejects invalid references, duplicate routes,
+fixed-field overrides and changed authoritative hashes. Unrecognized legacy
+shapes stay inline, and row-array v1/v2 readers remain compatible. The encoder
+rejects original flow-amount edit routes. Descriptor dictionaries are currently
+restored for existing consumers; lazy client edit profiles remain pending.

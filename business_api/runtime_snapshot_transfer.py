@@ -352,12 +352,63 @@ def _flow_row_array(fields, source, vector_indices):
     return values, references
 
 
+_FLOW_EDIT_FIXED = frozenset({"operation", "entity_type", "field_key", "revision_scope", "options_source"})
+_FLOW_EDIT_FIELDS = frozenset({"recognized_project_name", "recognized_cost_code", "split_amount",
+                              "include_in_dynamic", "remark", "recognized_vendor_name", "attributed_contract"})
+
+
+def _flow_edit_template(field, descriptor):
+    if (field not in _FLOW_EDIT_FIELDS or not isinstance(descriptor, dict)
+            or set(descriptor) - (_FLOW_EDIT_FIXED | {"entity_id", "expected_revision", "payload"})
+            or not isinstance(descriptor.get("payload"), dict)
+            or not isinstance(descriptor.get("entity_id"), str)
+            or type(descriptor.get("expected_revision")) is not int):
+        return None
+    fixed = {key: value for key, value in descriptor.items() if key in _FLOW_EDIT_FIXED}
+    payload_field = descriptor["payload"].get("field_key")
+    if any(not isinstance(value, str) for value in fixed.values()) or (payload_field is not None and not isinstance(payload_field, str)):
+        return None
+    fixed_payload = {"field_key": payload_field} if "field_key" in descriptor["payload"] else {}
+    key = (field, tuple(sorted(fixed.items())), tuple(fixed_payload.items()))
+    return key, {"field": field, "descriptor": fixed, "payload": fixed_payload}
+
+
+def _flow_edit_catalog(rows):
+    templates, indices = [], {}
+    for row in rows:
+        mutations = row.get("field_mutations")
+        if not isinstance(mutations, dict):
+            continue
+        if "flow_amount" in mutations:
+            raise ReadModelUnavailable("FLOW bundle cannot publish an original amount edit route")
+        for field, descriptor in mutations.items():
+            result = _flow_edit_template(field, descriptor)
+            if result is not None and result[0] not in indices:
+                indices[result[0]] = len(templates)
+                templates.append(result[1])
+    return templates, indices
+
+
+def _flow_edit_bindings(mutations, indices):
+    if not isinstance(mutations, dict):
+        return None
+    bindings = []
+    for field, descriptor in mutations.items():
+        result = _flow_edit_template(field, descriptor)
+        if result is None:
+            return None  # Unrecognized legacy descriptors remain lossless inline values.
+        bindings.append([indices[result[0]], descriptor["entity_id"], descriptor["expected_revision"],
+                         {key: value for key, value in descriptor["payload"].items() if key != "field_key"}])
+    return bindings
+
+
 def _flow_bundle_parts(metadata, payload):
     """Emit lossless row arrays; the end digest covers exact preceding frame bytes."""
     rows = payload["rows"]
     row_fields = sorted({key for row in rows for key in row if key != "values"})
     value_fields = sorted({key for row in rows for key in row["values"]})
     vectors, vector_indices = _flow_shared_vectors(rows)
+    edit_templates, edit_indices = _flow_edit_catalog(rows)
     digest = hashlib.sha256()
     decoded_bytes = 0
 
@@ -378,20 +429,23 @@ def _flow_bundle_parts(metadata, payload):
         yield b"\n"
 
     yield from emit({"type": "header", "protocol": FLOW_BUNDLE_PROTOCOL,
-        "row_encoding": "normalized-row-arrays.v2", "envelope": metadata,
+        "row_encoding": "normalized-row-arrays.v3", "envelope": metadata,
         "preferences_resource": "/runtime/flow/preferences",
         "expected_rows": len(rows), "row_fields": row_fields, "value_fields": value_fields})
     yield from emit({"type": "dictionary", "payload_metadata": {
-        key: value for key, value in payload.items() if key != "rows"}, "shared_vectors": vectors})
+        key: value for key, value in payload.items() if key != "rows"}, "shared_vectors": vectors, "edit_templates": edit_templates})
     for row in rows:
         values = row["values"]
         row_array, row_refs = _flow_row_array(row_fields, row, vector_indices)
         value_array, value_refs = _flow_row_array(value_fields, values, vector_indices)
+        edit_bindings = _flow_edit_bindings(row.get("field_mutations"), edit_indices)
+        if edit_bindings is not None:
+            row_array[row_fields.index("field_mutations")] = None
         yield from emit({"type": "rows", "rows": [[
             row_array, value_array,
             [index for index, key in enumerate(row_fields) if key not in row],
             [index for index, key in enumerate(value_fields) if key not in values],
-            row_refs, value_refs,
+            row_refs, value_refs, edit_bindings,
         ]]})
     yield from emit({"type": "end", "actual_rows": len(rows),
         "full_content_hash": metadata["full_content_hash"],

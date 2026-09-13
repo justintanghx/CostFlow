@@ -191,7 +191,7 @@ def test_sibling_vectors_are_transmitted_once_and_shared_readonly_after_validati
     metadata, payload, encoded = _shared_fixture()
     body = gzip.decompress(encoded)
     frames = [json.loads(line) for line in body.splitlines()]
-    assert frames[0]["row_encoding"] == "normalized-row-arrays.v2"
+    assert frames[0]["row_encoding"] == "normalized-row-arrays.v3"
     assert len(frames[1]["shared_vectors"]) == 2
     assert body.count(b"identity-0001") == 1
     assert len(body) < len(json.dumps(payload).encode()) / 10
@@ -232,13 +232,76 @@ def test_shared_vector_tampering_is_rejected_even_with_new_body_digest(fault):
         read_flow_bundle([wire])
 
 
-def test_reader_keeps_legacy_row_array_encoding_compatible():
+@pytest.mark.parametrize("version,width", [("v1", 4), ("v2", 6)])
+def test_reader_keeps_legacy_row_array_encoding_compatible(version, width):
     metadata, payload, encoded = _fixture()
     frames = [json.loads(line) for line in gzip.decompress(encoded).splitlines()]
-    frames[0]["row_encoding"] = "normalized-row-arrays.v1"
-    del frames[1]["shared_vectors"]
+    frames[0]["row_encoding"] = "normalized-row-arrays." + version
+    del frames[1]["edit_templates"]
+    if version == "v1":
+        del frames[1]["shared_vectors"]
     for frame in frames[2:-1]:
-        frame["rows"] = [row[:4] for row in frame["rows"]]
+        frame["rows"] = [row[:width] for row in frame["rows"]]
     prefix = b"".join(json.dumps(frame, ensure_ascii=False).encode() + b"\n" for frame in frames[:-1])
     frames[-1]["body_sha256"] = hashlib.sha256(prefix).hexdigest()
     assert read_flow_bundle([gzip.compress(prefix + json.dumps(frames[-1]).encode() + b"\n")]) == {**metadata, "payload": payload}
+
+
+def _edit_fixture():
+    from business_api.runtime_snapshots import runtime_row_authority
+
+    rows = []
+    for index in range(100):
+        values = {"row_id": f"r{index}", "record_id": index + 1,
+                  "recognized_project_id": "p1" if index % 2 else "p2",
+                  "_contract_allocation_selection": True, "allocation_assignment_revision": index + 3}
+        raw = {"row_id": f"r{index}", "row_revision": index + 1}
+        authority = runtime_row_authority("flow", raw, values, {}, row_key=f"r{index}")
+        rows.append({"row_key": f"r{index}", "values": values, **authority})
+    payload = {"view_key": "flow", "complete": True, "total_count": len(rows), "rows": rows, "preferences": {}}
+    metadata = {"view_key": "flow", "scope_key": "__org__", "revision": "1", "total_count": len(rows),
+                "full_content_hash": canonical_flow_content_hash(rows), "content_hash": canonical_snapshot_content_hash(payload)}
+    return metadata, payload, encode_flow_bundle(metadata, payload)
+
+
+def test_real_flow_edit_routes_share_templates_and_keep_each_row_binding():
+    metadata, payload, encoded = _edit_fixture()
+    body = gzip.decompress(encoded)
+    frames = [json.loads(line) for line in body.splitlines()]
+    templates = frames[1]["edit_templates"]
+    assert len(templates) == 7
+    assert body.count(b'"revision_scope"') == 7
+    assert all("entity_id" not in item["descriptor"] and "expected_revision" not in item["descriptor"] for item in templates)
+    restored = read_flow_bundle([encoded])
+    assert restored == {**metadata, "payload": payload}
+    for index, row in enumerate(restored["payload"]["rows"]):
+        assert "flow_amount" not in row["field_mutations"]
+        for descriptor in row["field_mutations"].values():
+            assert descriptor["entity_id"] == f"r{index}" and descriptor["expected_revision"] == index + 1
+            assert descriptor["payload"]["project_id"] == ("p1" if index % 2 else "p2")
+        assert row["field_mutations"]["attributed_contract"]["payload"]["expected_assignment_revision"] == index + 3
+
+
+@pytest.mark.parametrize("fault", ["reference", "duplicate", "revision", "entity", "payload", "template", "executable"])
+def test_edit_template_or_binding_tampering_never_passes_authoritative_hash(fault):
+    _, _, encoded = _edit_fixture()
+    frames = [json.loads(line) for line in gzip.decompress(encoded).splitlines()]
+    bindings = frames[2]["rows"][0][6]
+    if fault == "reference":
+        bindings[0][0] = 999
+    elif fault == "duplicate":
+        bindings.append(bindings[0])
+    elif fault == "revision":
+        bindings[0][2] += 1
+    elif fault == "entity":
+        bindings[0][1] = "r99"
+    elif fault == "payload":
+        bindings[0][3]["field_key"] = "amount"
+    elif fault == "template":
+        frames[1]["edit_templates"][0]["field"] = "flow_amount"
+    else:
+        frames[1]["edit_templates"][0]["descriptor"]["expression"] = "not executable"
+    prefix = b"".join(json.dumps(frame, ensure_ascii=False).encode() + b"\n" for frame in frames[:-1])
+    frames[-1]["body_sha256"] = hashlib.sha256(prefix).hexdigest()
+    with pytest.raises(FlowBundleError):
+        read_flow_bundle([gzip.compress(prefix + json.dumps(frames[-1]).encode() + b"\n")])
