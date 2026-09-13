@@ -19,6 +19,47 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Bound source-job evidence expansion (overall implementation incomplete)
+
+- Project input coverage now selects source jobs by exact `(source, record)`
+  identity before expanding their JSON references. Migration 077 adds a pure,
+  deterministic pair-token function and a GIN access index over existing job
+  evidence. No source facts or historical decisions are rewritten. Empty or
+  malformed explicit scopes never become legacy project-wide scopes.
+- Job status materialization excludes the large record arrays. This matters
+  with fresh statistics: PostgreSQL may estimate one record and use nested
+  loops. Repeated status checks must not reread a bulk request's entire body.
+  Latest-job order, failed/cancelled status and coalesced-job validation remain.
+- The large regression still uses its 8-second SQL timeout. With 4,002 records,
+  four related 14,000-reference jobs and two unrelated jobs of the same size,
+  EXPLAIN confirmed four selected status rows and 56,000 expanded references;
+  the extra 28,000 unrelated references were not expanded. The GIN index was
+  actually used. Final observed index lookup was 685 ms and expansion completion
+  about 954 ms; these are fixture measurements, not V2 latency acceptance.
+- Fixture index size was 3,153,920 bytes against 4,945,484 bytes of uncompressed
+  job-scope JSON; the separate legacy-scope index added 8,192 bytes. These are
+  added index storage, not reclaimed disk. Direct index
+  updates avoid a pending-list read backlog; real import write cost and index
+  build/recovery remain part of the production-equivalent qualification.
+- Coverage and migration/catalog checks: 59 passed. A populated schema-076
+  migration test verified rollback removes new objects, replay is safe and job
+  content/status/physical row identities remain unchanged. Pair collisions,
+  Unicode, duplicates and malformed references have explicit contracts.
+  Final shape with both indexes passed all nine coverage tests. A further
+  focused legacy contract passed: a failed legacy job blocks its two records,
+  while changing that job to an explicit empty scope blocks neither. The small
+  fixture planner still chose a sequential scan for legacy jobs; availability
+  of the partial index is not proof of its use at production scale.
+- Real Grid edits passed. Source refresh regression: 52 passed plus one stale
+  query-count assertion (3 actual, 2 expected), subsequently corrected and
+  passed individually. Cold fingerprint lookup is a real third read; no-write
+  preview and exactly-one-row update assertions remain. The full source run
+  took 540 seconds and was not repeated; this is test duration, not user latency.
+- Migration 077 is registered and exercised only in isolated test schemas.
+  Deploy it before the new reader. Old application readers can retain the
+  additive objects on rollback. No production migration, cleanup, final Gate,
+  release or generated-document pass occurred; full V2 qualification is open.
+
 ### Remove duplicate display identity joins (overall implementation incomplete)
 
 - Project display reads now join scoped identity directly to canonical facts,

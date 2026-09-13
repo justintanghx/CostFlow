@@ -216,14 +216,16 @@ def test_source_change_categories_and_transaction_work_counts(postgres_dsn):
                         "provenance_only_rows": 1,
                     }
                     assert changes.removed_keys == ["removed"]
-                    assert observed.statement_count == 2
+                    # Cold rows require fingerprint lookup, changed-body read
+                    # and complete-import deletion identities, separately.
+                    assert observed.statement_count == 3
                     assert after["rows_read"] > before["rows_read"]
                     assert after["rows_written"] == before["rows_written"]
                     await observed.execute("update source_transactions set amount='30' "
                         "where source_key='count-source' and record_key='content'")
                     written = await _transaction_tuple_counts(cur)
                     assert written["rows_written"] - after["rows_written"] == 1
-                    assert observed.statement_count == 3
+                    assert observed.statement_count == 4
         finally:
             await repository._pool.close()
 

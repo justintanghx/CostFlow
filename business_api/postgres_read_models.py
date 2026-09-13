@@ -352,24 +352,41 @@ class PostgresReadModelProvider:
             pending_params += tuple([item[index] for item in empty_projects] for index in range(3))
         pending = ([{"pending_count": sum(state["pending_count"] for state in candidate_states.values())}]
                    if candidate_states is not None else self._fetchall(
-            f"""with records as (
+            f"""with records as materialized (
               {records_sql}
-            ), jobs as materialized (
-              select job_id,operation_id,job_type,source_key,source_batch_id,status,cancel_requested_at,
-                created_at,project_ids,request_scope ? 'source_records' as record_scoped,
-                request_scope->'source_records' as source_records,
-                request_scope->>'_coalesced_into_job_id' as retained_job_id
-              from business_compute_jobs where job_type in ('fingerprint_source_rows','rebuild_split_rows',
+            ), scoped_job_ids as materialized (
+              select job_id from business_compute_jobs
+              where job_type in ('fingerprint_source_rows','rebuild_split_rows',
                 'rebuild_project_resolution','rebuild_vendor_resolution')
+                and request_scope ? 'source_records'
+                and business_source_job_record_tokens(request_scope) && array(
+                  select jsonb_build_array(selected.source_key,selected.record_key)::text
+                  from (select distinct source_key,record_key from records) selected
+                )
+              union all
+              select job_id from business_compute_jobs
+              where job_type in ('fingerprint_source_rows','rebuild_split_rows',
+                'rebuild_project_resolution','rebuild_vendor_resolution')
+                and not (request_scope ? 'source_records')
+            ), jobs as materialized (
+              select job.job_id,job.operation_id,job.job_type,job.source_key,job.source_batch_id,
+                job.status,job.cancel_requested_at,job.created_at,
+                job.request_scope->>'_coalesced_into_job_id' as retained_job_id
+              from scoped_job_ids selected join business_compute_jobs job using(job_id)
             ), expanded as materialized (
               select distinct job.job_id,ref->>'source_key' as source_key,ref->>'record_key' as record_key
-              from jobs job cross join lateral jsonb_array_elements(
-                case when jsonb_typeof(job.source_records)='array' then job.source_records else '[]'::jsonb end) ref
+              from scoped_job_ids selected join business_compute_jobs job using(job_id)
+              cross join lateral jsonb_array_elements(
+                case when jsonb_typeof(job.request_scope->'source_records')='array'
+                  then job.request_scope->'source_records' else '[]'::jsonb end) ref
               where jsonb_typeof(ref->'source_key')='string' and jsonb_typeof(ref->'record_key')='string'
             ), unscoped_jobs as materialized (
               -- Never copy a bulk job's JSON record array once per source just
               -- to reject it from the legacy project-scoped branch.
-              select job_id,project_ids,source_key from jobs where not record_scoped
+              select job_id,project_ids,source_key from business_compute_jobs
+              where job_type in ('fingerprint_source_rows','rebuild_split_rows',
+                'rebuild_project_resolution','rebuild_vendor_resolution')
+                and not (request_scope ? 'source_records')
             ), matches as (
               select record.source_key,record.record_key,expanded.job_id
               from records record join expanded using(source_key,record_key)

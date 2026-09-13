@@ -13,6 +13,74 @@ from tests.test_projection_project_concurrency_postgres import _queue_job
 postgres_dsn = _postgres_dsn
 
 
+@pytest.mark.parametrize("postgres_dsn", ["076"], indirect=True)
+def test_source_job_lookup_migration_preserves_existing_jobs_and_rolls_back(postgres_dsn):
+    import os
+    from pathlib import Path
+
+    from psycopg import Connection, conninfo
+
+    async def seed_job():
+        repository = PostgresBusinessRepository(postgres_dsn)
+        try:
+            async with repository._pool.connection() as conn:
+                await _queue_job(conn, "before-index", ["project-1"], status="dead")
+                await conn.execute("""update business_compute_jobs set job_type='rebuild_split_rows',
+                    request_scope='{"source_records":[{"source_key":"ramp","record_key":"one"}]}'
+                    where job_id='before-index'""")
+        finally:
+            await repository._pool.close()
+    _run_async(seed_job())
+    options = conninfo.conninfo_to_dict(postgres_dsn)["options"]
+    admin_dsn = conninfo.make_conninfo(os.environ["COSTFLOW_TEST_POSTGRES_ADMIN_DSN"], options=options)
+    with Connection.connect(admin_dsn, autocommit=True) as admin:
+        schema = admin.execute("select current_schema()").fetchone()[0]
+        migration = Path("business_api/sql/077_source_job_record_lookup.sql").read_text(encoding="utf-8").replace(
+            "public.", f'"{schema}".')
+        original = admin.execute("select job_id,request_scope,status,xmin::text from business_compute_jobs").fetchall()
+        with admin.transaction(force_rollback=True):
+            admin.execute(migration)
+            assert admin.execute("select to_regclass('business_compute_jobs_source_records_gin') is not null").fetchone()[0]
+            assert admin.execute("select to_regclass('business_compute_jobs_legacy_source_scope_idx') is not null").fetchone()[0]
+        assert admin.execute("select to_regclass('business_compute_jobs_source_records_gin')").fetchone()[0] is None
+        assert admin.execute("select to_regclass('business_compute_jobs_legacy_source_scope_idx')").fetchone()[0] is None
+        assert admin.execute("select to_regprocedure('business_source_job_record_tokens(jsonb)')").fetchone()[0] is None
+        with admin.transaction():
+            admin.execute(migration)
+            admin.execute(migration)  # Reapplying the additive access index is safe.
+        assert admin.execute("select job_id,request_scope,status,xmin::text from business_compute_jobs").fetchall() == original
+        assert admin.execute("select job_id from business_compute_jobs where "
+            "business_source_job_record_tokens(request_scope) && array['[\"ramp\", \"one\"]']").fetchall() == [("before-index",)]
+
+
+def test_source_job_lookup_keeps_pair_identity_and_ignores_malformed_refs(postgres_dsn):
+    import json
+
+    from psycopg.types.json import Jsonb
+
+    async def scenario():
+        repository = PostgresBusinessRepository(postgres_dsn)
+        try:
+            async with repository._pool.connection() as conn:
+                async with conn.cursor() as cur:
+                    pairs = (("a", "b:c"), ("a:b", "c"), ('quote"', "换行\nUnicode"))
+                    refs = [{"source_key": source, "record_key": record} for source, record in pairs]
+                    refs += [refs[0], {"source_key": 1, "record_key": "c"},
+                             {"source_key": "a", "record_key": None}, {"record_key": "c"}, "text"]
+                    await cur.execute("select business_source_job_record_tokens(%s) as tokens",
+                                      (Jsonb({"source_records": refs}),))
+                    tokens = (await cur.fetchone())["tokens"]
+                    assert {tuple(json.loads(token)) for token in tokens} == set(pairs)
+                    assert len(tokens) == len(pairs)
+                    for malformed in ({}, {"source_records": []}, {"source_records": None},
+                                      {"source_records": {}}, {"source_records": "text"}):
+                        await cur.execute("select business_source_job_record_tokens(%s) as tokens", (Jsonb(malformed),))
+                        assert (await cur.fetchone())["tokens"] == []
+        finally:
+            await repository._pool.close()
+    _run_async(scenario())
+
+
 @pytest.mark.parametrize("explicit", [False, True])
 def test_input_coverage_remains_bounded_before_import_statistics(postgres_dsn, explicit):
     """Fresh imports must not repeatedly scan the full source or leaf set."""
@@ -89,6 +157,15 @@ def test_record_coverage_checks_other_project_leaves_and_missing_leaf_identity(p
                     assert (await _coverage(cur))["missing_counts"] == {"vendor.current_rows": 1}
                     await cur.execute("update business_vendor_resolution_rows set flow_output_revision=2 "
                                       "where source_key='ramp' and record_key='published-1'")
+                    assert (await _coverage(cur))["complete"]
+                    await _queue_job(connection, "legacy-pending", ["project-1"], status="dead",
+                                     job_type="fingerprint_source_rows")
+                    await cur.execute("update business_compute_jobs set source_key='' where job_id='legacy-pending'")
+                    coverage = await _coverage(cur)
+                    assert not coverage["complete"]
+                    assert coverage["missing_counts"]["source.project_jobs_pending"] == 2
+                    await cur.execute("update business_compute_jobs set request_scope="
+                                      "'{\"source_records\":[]}'::jsonb where job_id='legacy-pending'")
                     assert (await _coverage(cur))["complete"]
                     await cur.execute("savepoint foreign_leaf_batch")
                     await cur.execute("update business_flow_projection_leaf_rows set source_batch_id='stale' "
@@ -212,12 +289,37 @@ def test_dead_record_job_requires_that_record_to_be_repaired(postgres_dsn):
     _run_async(scenario())
 
 
-def test_project_coverage_does_not_rescan_large_import_history_for_every_record(postgres_dsn):
+def test_project_coverage_does_not_rescan_large_import_history_for_every_record(postgres_dsn, record_testsuite_property):
     """A bulk import's JSON record list must not make project publication quadratic."""
+    import json
     import uuid
 
     from business_api.authority_jobs import fingerprint_source_rows
     from business_api.vendor_supplier_jobs import VENDOR_RECOGNITION_SCHEMA_VERSION
+
+    class PlanCursor:
+        def __init__(self, cursor):
+            self.cursor = cursor
+        def __getattr__(self, key):
+            return getattr(self.cursor, key)
+        async def execute(self, query, params=None):
+            if "scoped_job_ids as materialized" in query:
+                await self.cursor.execute("explain (analyze, buffers, format json) " + query, params)
+                plan = (await self.cursor.fetchone())["QUERY PLAN"][0]["Plan"]
+                def summarize(node):
+                    return {**{key: node[key] for key in (
+                        "Node Type", "Relation Name", "Index Name", "Plan Rows", "Total Cost", "Subplan Name",
+                        "Actual Rows", "Actual Loops", "Actual Total Time"
+                    ) if key in node}, "Plans": [summarize(child) for child in node.get("Plans", [])]}
+                record_testsuite_property("coverage_job_plan", json.dumps(summarize(plan)))
+                nodes = [plan]
+                for node in nodes:
+                    nodes.extend(node.get("Plans", []))
+                job_states = [node for node in nodes if node.get("Subplan Name") == "CTE jobs"]
+                assert len(job_states) == 1 and job_states[0]["Actual Rows"] == 4
+                expanded = [node for node in nodes if node.get("Subplan Name") == "CTE expanded"]
+                assert len(expanded) == 1 and expanded[0]["Actual Rows"] == 56000
+            return await self.cursor.execute(query, params)
 
     async def scenario():
         repository = PostgresBusinessRepository(postgres_dsn)
@@ -245,8 +347,19 @@ def test_project_coverage_does_not_rescan_large_import_history_for_every_record(
                             jsonb_build_object('source_records',(select jsonb_agg(jsonb_build_object(
                               'source_key','speed_lark','record_key','bulk-'||i)) from generate_series(1,14000) i))
                             where job_id=%s""", (job_type, job_id))
+                    for index in range(2):
+                        job_id = f"unrelated-bulk-history-{index}"
+                        await _queue_job(conn, job_id, ["project-1"], status="dead", age=1)
+                        await cur.execute("""update business_compute_jobs set job_type='rebuild_split_rows',request_scope=
+                            jsonb_build_object('source_records',(select jsonb_agg(jsonb_build_object(
+                              'source_key','speed_lark','record_key','unrelated-'||i)) from generate_series(1,14000) i))
+                            where job_id=%s""", (job_id,))
                     await cur.execute("set local statement_timeout='8s'")
-                    assert (await _coverage(cur))["complete"]
+                    await cur.execute("select pg_relation_size('business_compute_jobs_source_records_gin') as index_bytes,"
+                        "pg_relation_size('business_compute_jobs_legacy_source_scope_idx') as legacy_index_bytes,"
+                        "sum(octet_length(request_scope::text)) as scope_json_bytes from business_compute_jobs")
+                    record_testsuite_property("coverage_job_index_storage", json.dumps(await cur.fetchone()))
+                    assert (await _coverage(PlanCursor(cur)))["complete"]
                     await _queue_job(conn, "bulk-latest-dead", ["foreign-project"], status="dead")
                     await cur.execute("""update business_compute_jobs set job_type='rebuild_project_resolution',
                         request_scope='{"source_records":[{"source_key":"speed_lark","record_key":"bulk-1"}]}'

@@ -3739,3 +3739,23 @@ project, source, record and row identity before display enrichment. Complete
 project reads still retain recursive hierarchy selection and all reads retain
 the separate sibling-project identity list. This keeps the same business
 derivation while reducing the outer query's join-planning work.
+
+Project source coverage uses migration 077's GIN expression index to select
+relevant source-job evidence by exact JSON-encoded source/record pairs. The
+function accepts only string identities, returns sorted unique tokens, has a
+fixed pg_catalog search path and performs no table access. The index stores an
+access representation only; historical job bodies remain authoritative.
+Explicit empty scopes remain empty, and legacy project-scoped jobs retain their
+own matching branch. A separate partial B-tree index makes legacy job lookup
+available without evaluating large explicit scopes merely to exclude them;
+actual index selection remains subject to database statistics and costing.
+Large record arrays are expanded only after selection;
+the materialized status relation omits arrays so nested-loop plans cannot copy
+them once per matched record. Failed and coalesced-task checks are unchanged.
+
+This index uses direct updates (`fastupdate=off`) to avoid a lookup backlog
+immediately after imports. Its token derivation has an explicit planner cost
+because sorting a bulk record array is not a trivial scalar operation. Measure
+both import write cost and coverage lookup cost in staging. Apply 077 before
+deploying the new reader; a prior application can leave these additive objects
+in place during rollback. Index storage and disk recovery are separate metrics.
