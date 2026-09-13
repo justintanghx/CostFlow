@@ -3698,3 +3698,9 @@ now derive source/project ownership without separately expanding flow-number,
 Ramp or ledger candidate dependencies. Mixed batches and candidate-changing
 fields retain the normal candidate reads. Old/manual source ownership fences
 are unchanged; financial write scope is still derived separately from reads.
+
+The canonical financial CTE also supports exact row-ID scope, mutually exclusive
+with project/record scope. Scalar financial leaf reads use this materialized
+row input in a single statement, retaining identity-count and output uniqueness
+checks in that statement. They do not first resolve source identity or collect
+unmodified sibling rows. Canonical source/override/contract semantics are shared.

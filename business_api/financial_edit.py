@@ -460,14 +460,8 @@ async def read_financial_edit_leaf(cur, *, org_id: str, row_id: str) -> dict:
     """Resolve one published leaf, using the same contract precedence as rollups."""
     from .canonical_cost_facts import canonical_flow_cost_facts_cte
 
-    await cur.execute("select source_key,record_key from business_flow_projection_leaf_rows "
-                      "where org_id=%s and row_id=%s and is_leaf=true", (org_id, row_id))
-    identities = await cur.fetchall()
-    if len(identities) != 1:
-        raise ValueError("financial edit requires one current leaf identity")
-    source = identities[0]
-    await cur.execute(f"""with {canonical_flow_cost_facts_cte(record_scoped=True)}
-        select fact.org_id,fact.source_key,fact.record_key,fact.row_id,fact.project_id,
+    await cur.execute(f"""with {canonical_flow_cost_facts_cte(row_scoped=True)}
+        select (select count(*) from canonical_flow_cost_facts_row_leaves) as identity_count,fact.org_id,fact.source_key,fact.record_key,fact.row_id,fact.project_id,
           fact.cost_code,fact.split_amount,fact.include_in_dynamic,fact.output_revision,
           fact.leaf_vendor_id,fact.leaf_vendor_name,fact.allocation_line_id,
           coalesce(manual.revision,0) as manual_revision,
@@ -489,11 +483,14 @@ async def read_financial_edit_leaf(cur, *, org_id: str, row_id: str) -> dict:
           and coalesce(override.is_deleted,0)=0
         left join business_contract_attribution_rows attribution
           on attribution.org_id=fact.org_id and attribution.row_id=fact.row_id and attribution.project_id=fact.project_id
-        where fact.row_id=%s""", (org_id, [source["source_key"]], [source["record_key"]], org_id, row_id))
+        where fact.row_id=%s""", (org_id, [row_id], org_id, row_id))
     rows = await cur.fetchall()
     if len(rows) != 1:
         raise ValueError("financial edit leaf authority is unavailable or ambiguous")
-    return dict(rows[0])
+    result = dict(rows[0])
+    if result.pop("identity_count") != 1:
+        raise ValueError("financial edit requires one current leaf identity")
+    return result
 
 
 async def load_financial_inputs(cur, impact: EditImpact, *, guard) -> ProjectFinancialInputs:

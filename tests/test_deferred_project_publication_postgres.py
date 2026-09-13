@@ -2856,3 +2856,38 @@ def test_real_publisher_reuses_peer_versions_and_keeps_history(postgres_dsn, mon
             await repository._pool.close()
 
     _run_async(scenario())
+
+
+def test_financial_leaf_read_uses_one_scoped_query_and_keeps_sibling_amount(postgres_dsn):
+    from business_api.financial_edit import read_financial_edit_leaf
+
+    class CountedCursor:
+        def __init__(self, cursor):
+            self.cursor = cursor
+            self.calls = 0
+        async def execute(self, *args, **kwargs):
+            self.calls += 1
+            return await self.cursor.execute(*args, **kwargs)
+        async def fetchall(self):
+            return await self.cursor.fetchall()
+
+    async def scenario():
+        repository = PostgresBusinessRepository(postgres_dsn)
+        try:
+            await _seed(repository)
+            async with repository._pool.connection() as conn:
+                async with conn.cursor() as cur:
+                    counted = CountedCursor(cur)
+                    first = await read_financial_edit_leaf(counted, org_id="local", row_id="published-1-0")
+                    assert counted.calls == 1
+                    assert first["split_amount"] == 25 and "identity_count" not in first
+                    sibling = await read_financial_edit_leaf(counted, org_id="local", row_id="published-1-1")
+                    assert counted.calls == 2 and sibling["split_amount"] == 25
+                    assert first["source_key"] == sibling["source_key"] and first["record_key"] == sibling["record_key"]
+                    for org, row in (("other-org", "published-1-0"), ("local", "absent-leaf")):
+                        with pytest.raises(ValueError, match="authority is unavailable"):
+                            await read_financial_edit_leaf(counted, org_id=org, row_id=row)
+                    assert counted.calls == 4
+        finally:
+            await repository._pool.close()
+    _run_async(scenario())

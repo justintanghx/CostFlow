@@ -19,6 +19,23 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Single-statement financial leaf reads (overall implementation incomplete)
+
+- Added mutually exclusive exact-row scope to the shared canonical financial
+  CTE. read_financial_edit_leaf now resolves identity and authoritative values
+  in one SQL instead of a separate identity lookup followed by record-wide
+  input. Initial identity count and final output uniqueness remain checked;
+  raw/source and manual override semantics still use the same canonical CTE.
+- Twelve PostgreSQL atomic edit/retry/rollback cases and sixteen canonical/
+  financial-contract checks passed. A new real PostgreSQL check verifies one
+  SQL per read, two independently retained sibling amounts, no internal count
+  leaking into domain values, and rejection of absent/wrong-organization rows.
+  Ruff/diff checks passed. No complete latency qualification was rerun or claimed.
+- This removes one round trip per leaf read; the larger publication/input read
+  amplification still remains. No production mutation, full Gate or generated
+  documentation pass.
+
+
 ### Classification and note scope reads (overall implementation incomplete)
 
 - Classification/note-only mutation batches skip candidate-specific source and

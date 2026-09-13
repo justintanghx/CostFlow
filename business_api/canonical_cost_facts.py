@@ -15,7 +15,7 @@ CANONICAL_FLOW_COST_FACT_INTERFACE = "canonical_flow_cost_facts.v1"
 
 
 def canonical_flow_cost_facts_cte(*, name: str = "canonical_flow_cost_facts", project_scoped: bool = False,
-                                  materialized: bool = False, record_scoped: bool = False) -> str:
+                                  materialized: bool = False, record_scoped: bool = False, row_scoped: bool = False) -> str:
     """Return the bounded-org CTE for authoritative Flow leaf cost facts.
 
     The default CTE owns one ``%s`` parameter: the organization id.  It is explicitly
@@ -34,7 +34,7 @@ def canonical_flow_cost_facts_cte(*, name: str = "canonical_flow_cost_facts", pr
 
     if not name.isidentifier():
         raise ValueError("canonical cost fact CTE name must be an identifier")
-    if project_scoped and record_scoped:
+    if sum((project_scoped, record_scoped, row_scoped)) > 1:
         raise ValueError("canonical leaf input must use one explicit scope")
     effective = p1_effective_in_dynamic_sql(
         source_alias="source",
@@ -57,6 +57,12 @@ def canonical_flow_cost_facts_cte(*, name: str = "canonical_flow_cost_facts", pr
           select * from business_flow_projection_leaf_rows
           where org_id=%s and is_leaf=true and (source_key,record_key) in (
             select * from unnest(%s::text[],%s::text[]))
+        ), """
+    elif row_scoped:
+        leaf_relation = f"{name}_row_leaves"
+        scoped_input = f"""{leaf_relation} as materialized (
+          select * from business_flow_projection_leaf_rows
+          where org_id=%s and is_leaf=true and row_id=any(%s::text[])
         ), """
     return f"""
     {scoped_input}{name} as {"materialized" if materialized else "not materialized"} (
