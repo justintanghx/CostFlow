@@ -53,6 +53,56 @@ def test_later_commit_with_lower_source_sequence_reaches_both_clients(postgres_d
     _run_async(_commit_order(postgres_dsn, monkeypatch))
 
 
+def test_delivery_persists_project_predecessors_and_migration_floor(postgres_dsn):
+    from business_api.event_delivery import publish_event_batch
+
+    async def scenario():
+        store = PostgresChangeEventStore(postgres_dsn)
+        try:
+            async with store._pool.connection() as conn:
+                await conn.execute("update business_event_delivery_counter set last_sequence=100,scope_history_floor=100 where org_id='local'")
+
+            async def append(scopes):
+                async with store._pool.connection() as conn:
+                    async with conn.cursor() as cur:
+                        for scope in scopes:
+                            await _append_change_event(cur, body=MutationDryRunRequest(operation="refresh",
+                                entity_type="source_metadata", entity_id="ramp", client_mutation_id=uuid.uuid4().hex),
+                                user=UserContext(user_id="editor", role="super_admin"), audit_id=uuid.uuid4().hex,
+                                operation_id=uuid.uuid4().hex, diagnostics_id="scope-delivery", revision=1,
+                                authoritative={}, content_hash="metadata", scope_key=scope)
+
+            await append(["project-1", "project-2", "project-1", "__org__", "project-1", "project-2"])
+            assert await publish_event_batch(store._pool) == 6
+            async with store._pool.connection() as conn:
+                rows = await (await conn.execute("select delivery_sequence,previous_scope_sequence from business_change_events "
+                                                "order by delivery_sequence")).fetchall()
+                assert [(row["delivery_sequence"], row["previous_scope_sequence"]) for row in rows] == [
+                    (101, 100), (102, 100), (103, 101), (104, 100), (105, 104), (106, 104)]
+            await append(["project-1"])
+            assert await publish_event_batch(store._pool) == 1
+            async with store._pool.connection() as conn:
+                latest = await (await conn.execute("select previous_scope_sequence from business_change_events where delivery_sequence=107")).fetchone()
+                assert latest["previous_scope_sequence"] == 105  # Project 2 did not advance this project's base.
+                heads = await (await conn.execute("select scope_key,delivery_sequence from business_event_scope_heads where org_id='local'")).fetchall()
+                assert {row["scope_key"]: row["delivery_sequence"] for row in heads} == {"project-1": 107, "project-2": 106, "__org__": 104}
+                # A rolled-back old server can advance delivery without writing
+                # scope heads. Fence that unbound history on the next new delivery.
+                await conn.execute("update business_event_delivery_counter set last_sequence=120 where org_id='local'")
+            await append(["project-2"])
+            assert await publish_event_batch(store._pool) == 1
+            async with store._pool.connection() as conn:
+                row = await (await conn.execute("select previous_scope_sequence from business_change_events where delivery_sequence=121")).fetchone()
+                assert row["previous_scope_sequence"] == 120
+                floor = await (await conn.execute("select scope_history_floor from business_event_delivery_counter where org_id='local'")).fetchone()
+                assert floor["scope_history_floor"] == 120
+            assert await publish_event_batch(store._pool) == 0
+        finally:
+            await store._pool.close()
+
+    _run_async(scenario())
+
+
 def test_partial_delivery_keeps_the_final_multiscope_mutation_receipt(postgres_dsn, monkeypatch):
     from business_api import event_delivery
     from business_api.impact import ImpactGraph
@@ -91,11 +141,18 @@ def test_partial_delivery_keeps_the_final_multiscope_mutation_receipt(postgres_d
             async with conn.cursor() as cur:
                 await cur.execute("select delivery_sequence from business_change_events where event_sequence=%s", (final_source,))
                 assert result.event_sequence == (await cur.fetchone())["delivery_sequence"]
+                await cur.execute("select receipt.scope_key,receipt.previous_scope_sequence,event.previous_scope_sequence as expected "
+                                  "from business_mutation_event_receipts receipt join business_change_events event using(event_sequence) "
+                                  "where event.event_sequence=%s", (final_source,))
+                retained = await cur.fetchone()
+                assert retained["scope_key"] == "project-2"
+                assert retained["previous_scope_sequence"] == retained["expected"] == 0
         await repository._pool.close()
 
     _run_async(check())
 
 
+@pytest.mark.parametrize("postgres_dsn", ["070"], indirect=True)
 def test_delivery_migration_keeps_legacy_cursors_and_is_safe_to_reapply(postgres_dsn):
     import os
     import re
@@ -130,6 +187,10 @@ def test_delivery_migration_keeps_legacy_cursors_and_is_safe_to_reapply(postgres
     with Connection.connect(admin_dsn) as admin:
         admin.execute(migration)
         assert admin.execute("select delivery_sequence from business_change_events where event_id='new-event'").fetchone()[0] is None
+        scope_migration = (Path(__file__).resolve().parents[1] / "business_api/sql/071_event_scope_predecessors.sql").read_text()
+        admin.execute(scope_migration.replace("public.", f'"{schema}".'))
+        assert admin.execute("select scope_history_floor from business_event_delivery_counter").fetchone()[0] == legacy
+        assert admin.execute("select previous_scope_sequence from business_change_events where event_id='legacy-event'").fetchone()[0] is None
 
     async def deliver():
         store = PostgresChangeEventStore(postgres_dsn)

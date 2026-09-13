@@ -36,6 +36,30 @@ No production changes, final Gate, production migrations or performance claims h
 made. Each status requires evidence; a passing pure helper test does not satisfy
 PostgreSQL, real UI, independent clients or the full-scale timing requirements.
 
+## Scoped delivery predecessor checkpoint, 2026-09-13
+
+- Migration 071 adds durable per-scope delivery heads and nullable predecessor
+  metadata to notifications and retained mutation receipts. The existing
+  post-commit delivery transaction assigns predecessors, including earlier
+  same-project and organization events within a batch. Independent project
+  events do not advance a project's predecessor. Business writers retain their
+  existing concurrency; source allocation IDs are not used as commit order.
+- A fixed migration history floor conservatively covers already-expired events.
+  If an older server delivers events without maintaining scope heads, the next
+  new publisher advances that floor to the observed delivery boundary. Old
+  receipts remain unbound rather than receiving invented history.
+- Five real PostgreSQL event paths passed, including out-of-order source-ID
+  commits, partial multi-scope delivery, retained receipts, independent scopes,
+  old-server recovery and a real 070-to-071 migration after the existing 050
+  rollback rehearsal. Nine real scalar-edit paths and 65 migration-tool tests
+  passed. Ruff passed. Initial failures identified separate fixture/catalog
+  version ceilings and the legacy permission-rehearsal setup; these were fixed
+  without weakening runtime column permissions or transaction assertions.
+- This checkpoint persists ordering metadata only. ACK/SSE exposure, client
+  predecessor consumption and whole-project delta activation remain pending.
+  Migration 071 ran only in fixture-owned local PostgreSQL schemas. No final
+  Gate, production write, generated-document pass or performance acceptance.
+
 ## Complete comparison baseline checkpoint, 2026-09-13
 
 - Staged v3 project facts now persist a single full comparison baseline and

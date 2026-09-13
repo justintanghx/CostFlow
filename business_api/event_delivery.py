@@ -23,33 +23,48 @@ async def publish_event_batch(pool):
                 return 0
             await cur.execute("set local lock_timeout='2s'", ())
             await cur.execute("set local statement_timeout='5s'", ())
-            await cur.execute("select last_sequence from business_event_delivery_counter where org_id='local' for update", ())
+            await cur.execute("select last_sequence,greatest(scope_history_floor,case when "
+                              "coalesce((select max(delivery_sequence) from business_event_scope_heads where org_id='local'),0)<last_sequence "
+                              "then last_sequence else 0 end) as scope_history_floor "
+                              "from business_event_delivery_counter where org_id='local' for update", ())
             counter = await cur.fetchone()
             if not counter:
                 raise ReadModelUnavailable("event delivery counter is unavailable")
             await cur.execute(
                 """with pending as materialized (
-                  select event_sequence from business_change_events where org_id='local' and delivery_sequence is null
+                  select event_sequence,scope_key from business_change_events where org_id='local' and delivery_sequence is null
                   order by event_sequence limit %s
                 ), ordered as (
-                  select event_sequence,row_number() over(order by event_sequence) as ordinal from pending
+                  select event_sequence,scope_key,row_number() over(order by event_sequence) as ordinal from pending
+                ), sequenced as materialized (
+                  select current.event_sequence,current.scope_key,%s+current.ordinal as delivery_sequence,
+                    greatest(%s,coalesce((select max(head.delivery_sequence) from business_event_scope_heads head
+                      where head.org_id='local' and head.scope_key in (current.scope_key,'__org__')),0),
+                      coalesce((select %s+max(prior.ordinal) from ordered prior where prior.ordinal<current.ordinal
+                        and prior.scope_key in (current.scope_key,'__org__')),0)) as previous_scope_sequence
+                  from ordered current
                 ), published as (
-                  update business_change_events event set delivery_sequence=%s+ordered.ordinal
-                  from ordered where event.event_sequence=ordered.event_sequence returning event.*
+                  update business_change_events event set delivery_sequence=sequenced.delivery_sequence,
+                    previous_scope_sequence=sequenced.previous_scope_sequence
+                  from sequenced where event.event_sequence=sequenced.event_sequence returning event.*
+                ), heads as (
+                  insert into business_event_scope_heads(org_id,scope_key,delivery_sequence)
+                  select org_id,scope_key,max(delivery_sequence) from published group by org_id,scope_key
+                  on conflict(org_id,scope_key) do update set delivery_sequence=excluded.delivery_sequence
                 ), receipts as (
-                  insert into business_mutation_event_receipts(event_sequence,org_id,audit_id,delivery_sequence)
-                  select event.event_sequence,event.org_id,event.audit_id,event.delivery_sequence
+                  insert into business_mutation_event_receipts(event_sequence,org_id,audit_id,delivery_sequence,scope_key,previous_scope_sequence)
+                  select event.event_sequence,event.org_id,event.audit_id,event.delivery_sequence,event.scope_key,event.previous_scope_sequence
                   from published event join business_mutations mutation
                     on mutation.audit_id=event.audit_id and mutation.operation=event.operation
                     and mutation.entity_type=event.entity_type and mutation.revision=event.revision
                   on conflict(event_sequence) do nothing
                 ) select count(*) as count,max(delivery_sequence) as last_sequence from published""",
-                (DELIVERY_BATCH_SIZE, counter["last_sequence"]),
+                (DELIVERY_BATCH_SIZE, counter["last_sequence"], counter["scope_history_floor"], counter["last_sequence"]),
             )
             published = await cur.fetchone()
             if published["count"]:
-                await cur.execute("update business_event_delivery_counter set last_sequence=%s where org_id='local'",
-                                  (published["last_sequence"],))
+                await cur.execute("update business_event_delivery_counter set last_sequence=%s,scope_history_floor=%s where org_id='local'",
+                                  (published["last_sequence"], counter["scope_history_floor"]))
             return int(published["count"])
 
 

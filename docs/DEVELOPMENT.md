@@ -3357,3 +3357,13 @@ and project labels participate. Foreign-project allocations do not. Runtime
 candidates require a matching context reference; a newer contract context keeps
 the existing revalidation path. This check does not redistribute amounts or
 replace comparison, event-order and complete-root verification.
+
+Notification delivery assigns scoped predecessors in its existing post-commit
+transaction. Migration 071 retains per-scope heads independently of notification
+retention; each new notification and retained mutation receipt records the prior
+same-scope or organization delivery position. Source event IDs remain allocation
+identities, not commit order. A conservative migration floor covers expired
+history and advances when an older server has delivered without updating these
+heads. Old receipts remain unbound. This persistence layer does not yet expose
+or consume the predecessor in desktop ACK/SSE application; complete project
+delta activation still requires that integration and target-root verification.
