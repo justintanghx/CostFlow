@@ -7,6 +7,51 @@ from types import MappingProxyType
 
 SCHEMA = "flow_bucket_root.v1"
 ROW_SCHEMA = "flow_row_buckets.v1"
+CONTEXT_SCHEMA = "flow_context_refs.v1"
+
+_CONTEXT_BRANCHES = frozenset({(), ("presentation",), ("presentation", "metadata"), ("candidate_sources",)})
+_CONTEXT_VALUES = frozenset((key,) for key in (
+    "schema_version", "view_key", "state", "presentation_contract_version", "missing_requirements",
+    "total_count", "complete", "projection_revision", "generated_at", "content_context_schema", "query_hash",
+)) | frozenset(("presentation", "metadata", key) for key in (
+    "authoritative_footer", "scope_status_summary", "financial_contract", "rollups", "component_revisions",
+    "output_revision", "full_content_hash", "result_content_hash", "base_total_count", "base_logical_hash", "query_hash",
+))
+
+
+def _shared_value_hash(value):
+    from .flow_row_store import FlowValueDict, FlowValueList
+
+    if isinstance(value, (FlowValueDict, FlowValueList)):
+        digest = getattr(value, "_flow_shared_hash", None)
+        if digest is None:
+            digest = _hash(value)
+            value._flow_shared_hash = digest
+        return digest
+    return _hash(value)
+
+
+def compact_flow_context_metadata(metadata):
+    """Keep mutable bindings and hash every shared subtree, including unknown keys."""
+    references = {}
+
+    def visit(value, path):
+        if path in _CONTEXT_VALUES:
+            return value
+        if path in _CONTEXT_BRANCHES and isinstance(value, dict):
+            kept = {}
+            for key, item in value.items():
+                child = (*path, key)
+                if child in _CONTEXT_VALUES or child in _CONTEXT_BRANCHES and isinstance(item, dict):
+                    kept[key] = visit(item, child)
+                else:
+                    references[json.dumps(child, ensure_ascii=False, separators=(",", ":"))] = _shared_value_hash(item)
+            return kept
+        raise ValueError("FLOW context branch is malformed")
+
+    result = visit(metadata, ())
+    result["shared_refs"] = references
+    return result
 
 
 def _hash(value):
@@ -35,6 +80,34 @@ def row_content_hash(manifest):
     return _hash({"schema": ROW_SCHEMA, "row_count": count, "buckets": hashes})
 
 
+def bind_compact_flow_patch_context(context, manifest):
+    """Bind changed row hashes into small context metadata without shared bodies."""
+    metadata = dict(context["payload_metadata"])
+    if metadata.get("content_context_schema") != CONTEXT_SCHEMA:
+        raise ValueError("FLOW patch requires compact context metadata")
+    presentation = dict(metadata["presentation"])
+    details = dict(presentation["metadata"])
+    footer = dict(details["authoritative_footer"])
+    if (footer.get("schema_version") != "flow_footer.bucket.v1"
+            or footer.get("row_content_hash_schema") != ROW_SCHEMA):
+        raise ValueError("FLOW patch footer checksum schema is invalid")
+    digest = row_content_hash(manifest)
+    footer.pop("content_hash", None)
+    footer.update(result_content_hash=digest, projection_revision=context["revision"], total_count=manifest["row_count"])
+    footer["content_hash"] = _hash(footer)
+    details["authoritative_footer"] = footer
+    for key in ("full_content_hash", "result_content_hash"):
+        if key in details:
+            details[key] = digest
+    presentation["metadata"] = details
+    metadata.update(presentation=presentation, total_count=manifest["row_count"], projection_revision=context["revision"])
+    updated = {**context, "payload_metadata": metadata}
+    target = {**manifest, "context_hash": _hash(updated)}
+    target["root"] = _hash({"schema": target["schema"], "context_hash": target["context_hash"],
+        "row_count": target["row_count"], "buckets": target["bucket_hashes"]})
+    return updated, target
+
+
 def bundle_root_context(metadata, payload):
     """Bind scope and shared definitions/summary without transient preferences."""
     shared = {key: value for key, value in payload.items()
@@ -44,6 +117,11 @@ def bundle_root_context(metadata, payload):
     # envelopes bind ROW_SCHEMA in their footer and replace those metadata hashes.
     # Paging preferences/legacy identities are validated by the envelope reader.
     shared["query_hash"] = paging.get("query_hash", "")
+    mode = payload.get("content_context_schema", "")
+    if mode:
+        if mode != CONTEXT_SCHEMA:
+            raise ValueError("unsupported FLOW content context schema")
+        shared = compact_flow_context_metadata(shared)
     return {"schema": SCHEMA, "scope_key": metadata.get("scope_key"),
             "view_key": metadata.get("view_key"), "revision": metadata.get("revision"),
             "payload_metadata": shared}

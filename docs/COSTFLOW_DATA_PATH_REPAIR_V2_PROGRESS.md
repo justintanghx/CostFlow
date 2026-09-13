@@ -19,6 +19,41 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Persist compact FLOW context for transactional patches (overall implementation incomplete)
+
+- A failing minimal check confirmed that the previous context still embedded
+  full shared candidate catalogs. Negotiated bucket-row bodies now identify
+  `flow_context_refs.v1`: all shared subtrees, including unknown fields, contribute
+  hash references; mutable version/state/footer/financial-summary fields remain
+  available. Presence and empty containers remain distinct. Immutable shared
+  values memoize their canonical hash, avoiding rehashing on metadata-only changes.
+- Payloads without this marker retain the existing context representation. The
+  staged row-bucket scope identity includes the context schema, so earlier heads
+  are not overwritten under a different meaning. Runtime/decoder verification
+  still reconstructs and validates the full content root from actual body values.
+- Migration 080 adds nullable `edit_context` only for compact contexts. Verified
+  complete registration stores it; legacy heads keep null. No candidate catalogs,
+  source records or business leaf bodies are copied into this column.
+- Patch preparation can load the base context from its locked head. It reads only
+  touched digest buckets, then binds the resulting row checksum into the small
+  footer/context and recomputes the context/root without rebuilding a full index.
+  CAS persistence updates the context with the changed digests in the caller's
+  transaction. Manifest freshness metadata remains invalidated until publication
+  supplies the exact new input fence; no stale-ready manifest is manufactured.
+- Four actual PostgreSQL/API integrations passed with migration 080
+  (`.codex/flow-compact-context-api.xml`). A separate PostgreSQL-to-client candidate
+  check read only two SELECTs, wrote one head plus one changed digest, omitted
+  a 1,000-option private catalog from the persisted context, matched an independent
+  complete result and preserved the old context/root on injected outbox failure
+  (`.codex/flow-compact-context-transaction.xml`).
+- Transfer/cache/migration regression: 369 passed, two large cases excluded
+  (`.codex/flow-compact-context-regression.xml`). Unknown-context-field tampering
+  and unsupported context schemas are rejected. Ruff and whitespace checks pass.
+- Still open: hook actual scalar/source financial transactions to FLOW scope
+  patches and outbox/ACK/SSE application, qualify full-scale timing/memory and
+  cross-client convergence, default cutover, final Gate and production-equivalent
+  release/recovery rehearsal. Migration 080 has run only in local fixture schemas.
+
 ### Versioned bucket row checksums for complete bundles and incremental candidates (overall implementation incomplete)
 
 - Added explicit `X-CostFlow-Flow-Row-Hash: flow_row_buckets.v1` negotiation,

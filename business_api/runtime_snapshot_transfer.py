@@ -343,7 +343,13 @@ def bind_flow_bucket_row_hash(metadata, payload, bucket_manifest):
     Source-to-normalized parity has already been checked. This binds the footer
     to the same row digests as the final root without hashing business rows again.
     """
-    from costflow.services.flow_bucket_hash import ROW_SCHEMA, _hash, row_content_hash
+    from costflow.services.flow_bucket_hash import (
+        CONTEXT_SCHEMA,
+        ROW_SCHEMA,
+        _hash,
+        row_content_hash,
+    )
+    from costflow.services.flow_row_store import freeze_flow_value
 
     presentation = dict(payload["presentation"])
     details = dict(presentation["metadata"])
@@ -364,7 +370,10 @@ def bind_flow_bucket_row_hash(metadata, payload, bucket_manifest):
     details["authoritative_footer"] = footer
     presentation["metadata"] = details
     paging = {**payload["paging"], "full_content_hash": row_hash, "result_content_hash": row_hash}
-    return {**payload, "paging": paging, "presentation": presentation}
+    prepared = {**payload, "paging": paging, "presentation": presentation, "content_context_schema": CONTEXT_SCHEMA}
+    # Metadata is shared by the index and encoder. Freezing once lets context
+    # verification reuse shared-subtree hashes without copying business rows.
+    return {key: value if key == "rows" else freeze_flow_value(value) for key, value in prepared.items()}
 
 
 def _flow_bundle_parts(metadata, payload, *, bucket_index=None):

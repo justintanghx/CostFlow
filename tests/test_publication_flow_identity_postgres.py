@@ -14,7 +14,7 @@ from tests.test_project_analysis_outputs_postgres import _seed
 postgres_dsn = _postgres_dsn
 
 
-@pytest.mark.parametrize("postgres_dsn", ["079"], indirect=True)
+@pytest.mark.parametrize("postgres_dsn", ["080"], indirect=True)
 @pytest.mark.parametrize("scope_key", ["project-1", "__org__"])
 def test_complete_flow_api_registers_fenced_digest_baseline(postgres_dsn, monkeypatch, scope_key):
     import asyncio
@@ -130,7 +130,92 @@ def test_complete_flow_api_registers_fenced_digest_baseline(postgres_dsn, monkey
         provider.close()
 
 
-@pytest.mark.parametrize("postgres_dsn", ["079"], indirect=True)
+@pytest.mark.parametrize("postgres_dsn", ["080"], indirect=True)
+def test_flow_compact_context_patch_uses_persisted_baseline_and_rolls_back(postgres_dsn):
+    import json
+    from copy import deepcopy
+
+    from business_api.flow_content_publication import (
+        FlowContentScope,
+        persist_flow_content_index,
+        persist_flow_content_patch,
+        prepare_flow_content_patch,
+    )
+    from business_api.runtime_snapshot_transfer import bind_flow_bucket_row_hash
+    from costflow.services.flow_bucket_hash import ROW_SCHEMA, FlowBucketIndex, bundle_root_context
+    from costflow.services.flow_row_store import FlowRowStore
+    from tests.test_flow_bundle import _bucket_row_fixture
+
+    metadata, payload, _ = _bucket_row_fixture()
+    payload = {**payload, "presentation_contract_version": "fixture", "projection_revision": "1",
+        "candidate_sources": {"vendor_master": {"options": [
+            {"value": str(n), "label": "private catalog body " + str(n)} for n in range(1000)]}}}
+    context = bundle_root_context(metadata, payload)
+    base = FlowRowStore(context, payload["rows"])
+    scope = FlowContentScope("local", "__org__", "editor", ("p1",), (), (), "fixture", ROW_SCHEMA)
+    old = base[0]
+    changed = {**old, "values": {**old["values"], "remark": "edited"}}
+    target_metadata = {**metadata, "revision": "2"}
+    target_payload = {**payload, "projection_revision": "2", "rows": [changed, *base[1:]]}
+    expected = FlowBucketIndex(bundle_root_context(target_metadata, target_payload), target_payload["rows"])
+    target_payload = bind_flow_bucket_row_hash(target_metadata, target_payload, expected.manifest())
+    expected_context = bundle_root_context(target_metadata, target_payload)
+    expected = expected.changed(context=expected_context)
+
+    async def exercise():
+        repository = PostgresBusinessRepository(postgres_dsn)
+        try:
+            async with repository._pool.connection() as conn:
+                async with conn.cursor() as cur:
+                    await persist_flow_content_index(cur, scope=scope, context=context, index=base.bucket_index, event_sequence=1)
+                    await cur.execute("select edit_context from business_flow_content_heads where scope_hash=%s", (scope.scope_hash,))
+                    saved = (await cur.fetchone())["edit_context"]
+                    assert saved == context and "private catalog body" not in json.dumps(saved)
+                    assert len(json.dumps(saved)) < len(json.dumps(payload["candidate_sources"])) / 10
+                    target = deepcopy(saved)
+                    target["revision"] = "2"
+                    target["payload_metadata"]["projection_revision"] = "2"
+                    queries = []
+
+                    class ObservedCursor:
+                        async def execute(self, query, params):
+                            queries.append(query)
+                            return await cur.execute(query, params)
+
+                        async def fetchone(self):
+                            return await cur.fetchone()
+
+                        async def fetchall(self):
+                            return await cur.fetchall()
+
+                    prepared = await prepare_flow_content_patch(ObservedCursor(), scope=scope,
+                        expected_root=base.bucket_index.root, target_context=target, event_sequence=2,
+                        before_rows=[old], upserts=[changed])
+                    assert len(queries) == 2 and all("business_flow_content_" in query for query in queries)
+                    assert prepared.target_context == expected_context
+                    assert prepared.changes["target_manifest"] == expected.manifest()
+                    with pytest.raises(RuntimeError, match="outbox failure"):
+                        async with conn.transaction():
+                            await persist_flow_content_patch(cur, prepared, operation_id="rollback-context")
+                            raise RuntimeError("outbox failure")
+                    await cur.execute("select edit_context,manifest from business_flow_content_heads where scope_hash=%s", (scope.scope_hash,))
+                    rolled_back = await cur.fetchone()
+                    assert rolled_back["edit_context"] == saved and rolled_back["manifest"] == base.bucket_index.manifest()
+                    receipt = await persist_flow_content_patch(cur, prepared, operation_id="commit-context")
+                    assert receipt["rows_written"] == 2
+                    candidate = base.prepare_delta(base_root=receipt["base_root"], target_context=prepared.target_context,
+                        target_root=receipt["target_root"], changed_bucket_hashes={int(k): v for k, v in receipt["changed_bucket_hashes"].items()},
+                        upserts=[changed])
+                    assert candidate.bucket_index.manifest() == expected.manifest() and candidate[1] is base[1]
+                    await cur.execute("select edit_context from business_flow_content_heads where scope_hash=%s", (scope.scope_hash,))
+                    assert (await cur.fetchone())["edit_context"] == expected_context
+        finally:
+            await repository._pool.close()
+
+    _run_async(exercise())
+
+
+@pytest.mark.parametrize("postgres_dsn", ["080"], indirect=True)
 def test_flow_content_index_scoped_updates_and_rollback(postgres_dsn):
     from dataclasses import replace
 
@@ -306,9 +391,9 @@ def test_complete_flow_digest_does_not_retain_legacy_row_text():
 
 
 @pytest.mark.parametrize(("postgres_dsn", "extra_rows", "flow_root"), [
-    pytest.param("077", 0, False, id="legacy-small"), pytest.param("079", 0, True, id="root-small"),
+    pytest.param("077", 0, False, id="legacy-small"), pytest.param("080", 0, True, id="root-small"),
     pytest.param("077", 40000, False, id="complete-api-40000"),
-    pytest.param("079", 40000, True, id="complete-api-40000-root"),
+    pytest.param("080", 40000, True, id="complete-api-40000-root"),
 ], indirect=["postgres_dsn"])
 def test_complete_flow_bundle_without_project_financial_publication(postgres_dsn, monkeypatch, extra_rows, flow_root, record_property, tmp_path):
     import threading

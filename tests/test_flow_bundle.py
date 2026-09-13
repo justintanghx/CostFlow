@@ -413,7 +413,8 @@ def test_bucket_row_complete_and_delta_never_rehash_flat_table(monkeypatch):
     assert index.row_content_hash != base.bucket_index.row_content_hash
 
 
-@pytest.mark.parametrize("fault", ["footer_schema", "footer_hash", "header_hash", "end_hash", "legacy_authority"])
+@pytest.mark.parametrize("fault", ["footer_schema", "footer_hash", "header_hash", "end_hash", "legacy_authority",
+                                   "unknown_context_field", "unknown_context_schema"])
 def test_bucket_row_bundle_rejects_mixed_or_corrupt_checksum_authority(fault):
     _, _, encoded = _bucket_row_fixture()
     frames = [json.loads(line) for line in gzip.decompress(encoded).splitlines()]
@@ -426,6 +427,10 @@ def test_bucket_row_bundle_rejects_mixed_or_corrupt_checksum_authority(fault):
         metadata["full_content_hash"] = "0" * 64
     elif fault == "end_hash":
         frames[-1]["full_content_hash"] = "0" * 64
+    elif fault == "unknown_context_field":
+        frames[1]["payload_metadata"]["future_widget"] = {"note": "changed outside the known fields"}
+    elif fault == "unknown_context_schema":
+        frames[1]["payload_metadata"]["content_context_schema"] = "unknown"
     else:
         metadata["content_hash_schema"] = "snapshot_canonical.v1"
     prior = b"".join(json.dumps(frame, ensure_ascii=False).encode() + b"\n" for frame in frames[:-1])
@@ -433,6 +438,33 @@ def test_bucket_row_bundle_rejects_mixed_or_corrupt_checksum_authority(fault):
     modified = gzip.compress(prior + json.dumps(frames[-1]).encode() + b"\n")
     with pytest.raises(FlowBundleError):
         read_flow_bundle([modified])
+
+
+def test_compact_flow_context_retains_shared_hashes_without_catalog_bodies(monkeypatch):
+    from costflow.services import flow_bucket_hash
+    from costflow.services.flow_row_store import freeze_flow_value
+
+    metadata = {"scope_key": "p1", "view_key": "flow", "revision": "1"}
+    catalog = freeze_flow_value({"options": [{"value": "vendor-1", "label": "private supplier body"}]})
+    payload = {"content_context_schema": "flow_context_refs.v1", "state": "ready", "total_count": 1,
+               "candidate_sources": {"vendor_master": catalog},
+               "presentation": {"metadata": {"authoritative_footer": {"amount": 10}}}}
+    first = flow_bucket_hash.bundle_root_context(metadata, payload)
+    assert "private supplier body" not in json.dumps(first)
+    assert first["payload_metadata"]["presentation"]["metadata"]["authoritative_footer"] == {"amount": 10}
+    original = flow_bucket_hash._hash
+
+    def forbid_shared_body(value):
+        if value is catalog:
+            raise AssertionError("metadata change rehashed the unchanged shared catalog")
+        return original(value)
+
+    monkeypatch.setattr(flow_bucket_hash, "_hash", forbid_shared_body)
+    changed = flow_bucket_hash.bundle_root_context({**metadata, "revision": "2"},
+        {**payload, "presentation": {"metadata": {"authoritative_footer": {"amount": 11}}}})
+    assert changed != first
+    assert changed["payload_metadata"]["shared_refs"] == first["payload_metadata"]["shared_refs"]
+    assert changed["payload_metadata"]["presentation"]["metadata"]["authoritative_footer"] == {"amount": 11}
 
 
 def test_flow_root_bundle_verifies_all_rows_without_legacy_snapshot_encoding(monkeypatch):

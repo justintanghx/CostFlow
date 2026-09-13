@@ -51,7 +51,8 @@ class FlowContentScope:
                 "role": self.role, "authorized_project_ids": list(self.authorized_project_ids),
                 "project_ids": list(self.project_ids), "source_keys": list(self.source_keys),
                 "presentation_contract_version": self.presentation_contract_version,
-                **({"row_content_hash_schema": self.row_content_hash_schema} if self.row_content_hash_schema else {})}
+                **({"row_content_hash_schema": self.row_content_hash_schema,
+                    "content_context_schema": "flow_context_refs.v1"} if self.row_content_hash_schema else {})}
 
     @property
     def scope_hash(self):
@@ -68,7 +69,8 @@ def _check_context(scope, context):
         raise ValueError("FLOW publication context differs from its scope")
     footer = ((context["payload_metadata"].get("presentation") or {}).get("metadata") or {}).get("authoritative_footer") or {}
     if (scope.row_content_hash_schema and (footer.get("schema_version") != "flow_footer.bucket.v1"
-            or footer.get("row_content_hash_schema") != scope.row_content_hash_schema)):
+            or footer.get("row_content_hash_schema") != scope.row_content_hash_schema
+            or context["payload_metadata"].get("content_context_schema") != "flow_context_refs.v1")):
         raise ValueError("FLOW publication row checksum differs from its scope")
     if not scope.row_content_hash_schema and footer.get("schema_version") == "flow_footer.bucket.v1":
         raise ValueError("FLOW bucket row publication requires negotiated scope")
@@ -224,7 +226,7 @@ async def register_flow_content_read(pool, read, *, context, index, snapshot_met
 
 async def _read_head(cur, scope):
     await cur.execute("select scope_identity,revision,event_sequence,delta_sequence,manifest,"
-                      "snapshot_metadata,snapshot_metadata_hash,input_hash "
+                      "snapshot_metadata,snapshot_metadata_hash,input_hash,edit_context "
                       "from business_flow_content_heads where org_id=%s and scope_hash=%s for update",
                       (scope.org_id, scope.scope_hash))
     head = await cur.fetchone()
@@ -261,6 +263,7 @@ async def persist_flow_content_index(cur, *, scope, context, index, event_sequen
     prepare_flow_bucket_patch(manifest, base_context=context, target_context=context,
                               buckets={}, before_rows=[])
     metadata_hash = None
+    edit_context = context if scope.row_content_hash_schema else None
     if snapshot_metadata is not None:
         _check_snapshot_metadata(snapshot_metadata, context, index.row_count)
         if (scope.row_content_hash_schema
@@ -280,11 +283,15 @@ async def persist_flow_content_index(cur, *, scope, context, index, event_sequen
             if (head["revision"] != context["revision"]
                     or expected_root is not None and head["manifest"]["root"] != expected_root):
                 raise ValueError("FLOW full publication lost its baseline")
-            if snapshot_metadata is not None and (head["snapshot_metadata"] != snapshot_metadata
-                    or head["snapshot_metadata_hash"] != metadata_hash or head["input_hash"] != input_hash):
-                await cur.execute("update business_flow_content_heads set snapshot_metadata=%s,snapshot_metadata_hash=%s,"
+            if (head["edit_context"] != edit_context or snapshot_metadata is not None and (head["snapshot_metadata"] != snapshot_metadata
+                    or head["snapshot_metadata_hash"] != metadata_hash or head["input_hash"] != input_hash)):
+                if snapshot_metadata is None:
+                    snapshot_metadata, metadata_hash, input_hash = head["snapshot_metadata"], head["snapshot_metadata_hash"], head["input_hash"]
+                await cur.execute("update business_flow_content_heads set edit_context=%s,snapshot_metadata=%s,snapshot_metadata_hash=%s,"
                     "input_hash=%s where org_id=%s and scope_hash=%s",
-                    (Jsonb(snapshot_metadata), metadata_hash, input_hash, scope.org_id, scope.scope_hash))
+                    (Jsonb(edit_context) if edit_context is not None else None,
+                     Jsonb(snapshot_metadata) if snapshot_metadata is not None else None,
+                     metadata_hash, input_hash, scope.org_id, scope.scope_hash))
                 return {"root": manifest["root"], "rows_written": cur.rowcount}
             return {"root": manifest["root"], "rows_written": 0}
         if (expected_root != head["manifest"].get("root") or event_sequence <= head["event_sequence"]):
@@ -292,13 +299,14 @@ async def persist_flow_content_index(cur, *, scope, context, index, event_sequen
     elif expected_root is not None:
         raise ValueError("FLOW full publication baseline is missing")
     await cur.execute("insert into business_flow_content_heads"
-        "(org_id,scope_hash,scope_identity,revision,event_sequence,manifest,snapshot_metadata,snapshot_metadata_hash,input_hash) "
-        "values(%s,%s,%s,%s,%s,%s,%s,%s,%s) "
+        "(org_id,scope_hash,scope_identity,revision,event_sequence,manifest,snapshot_metadata,snapshot_metadata_hash,input_hash,edit_context) "
+        "values(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) "
         "on conflict(org_id,scope_hash) do update set revision=excluded.revision,event_sequence=excluded.event_sequence,"
         "manifest=excluded.manifest,delta_sequence=0,last_operation_id=null,snapshot_metadata=excluded.snapshot_metadata,"
-        "snapshot_metadata_hash=excluded.snapshot_metadata_hash,input_hash=excluded.input_hash",
+        "snapshot_metadata_hash=excluded.snapshot_metadata_hash,input_hash=excluded.input_hash,edit_context=excluded.edit_context",
         (scope.org_id, scope.scope_hash, Jsonb(scope.identity), context["revision"], event_sequence, Jsonb(manifest),
-         Jsonb(snapshot_metadata) if snapshot_metadata is not None else None, metadata_hash, input_hash))
+         Jsonb(snapshot_metadata) if snapshot_metadata is not None else None, metadata_hash, input_hash,
+         Jsonb(edit_context) if edit_context is not None else None))
     rows = [{"node_key": key, "bucket_id": number, "node_hash": digest}
             for number in range(256) for key, digest in index.row_hashes(number).items()]
     written = 1 + await _write_hashes(cur, scope, rows)
@@ -320,17 +328,20 @@ class PreparedFlowContentPatch:
     hash_rows_read: int
     rows_read: int
     sql_statement_count: int
+    target_context: FlowValueDict | None = field(repr=False)
 
 
-async def prepare_flow_content_patch(cur, *, scope, expected_root, base_context, target_context,
+async def prepare_flow_content_patch(cur, *, scope, expected_root, base_context=None, target_context,
                                      event_sequence, before_rows, upserts=(), deletes=()):
     """Verify exact before-images against only the necessary persisted buckets."""
-    _check_context(scope, base_context)
     _check_context(scope, target_context)
     _check_sequence(event_sequence)
     upserts, deletes, before_rows = list(upserts), list(deletes), list(before_rows)
     touched = sorted({bucket_id(row["row_key"]) for row in upserts} | {bucket_id(key) for key in deletes})
     head = await _read_head(cur, scope)
+    if base_context is None:
+        base_context = head["edit_context"] if head else None
+    _check_context(scope, base_context)
     if (head is None or head["manifest"].get("root") != expected_root
             or head["revision"] != base_context["revision"] or event_sequence <= head["event_sequence"]):
         raise ValueError("FLOW patch baseline changed or is unavailable")
@@ -346,9 +357,15 @@ async def prepare_flow_content_patch(cur, *, scope, expected_root, base_context,
             buckets[number][key] = row["row_hash"]
     changes = prepare_flow_bucket_patch(head["manifest"], base_context=base_context, target_context=target_context,
         buckets=buckets, before_rows=before_rows, upserts=upserts, deletes=deletes)
+    if scope.row_content_hash_schema:
+        from costflow.services.flow_bucket_hash import bind_compact_flow_patch_context
+
+        target_context, target_manifest = bind_compact_flow_patch_context(target_context, changes["target_manifest"])
+        changes["target_manifest"] = target_manifest
     count = sum(map(len, buckets.values()))
     return PreparedFlowContentPatch(scope, head["revision"], head["event_sequence"], head["delta_sequence"],
-        target_context["revision"], event_sequence, freeze_flow_value(changes), count, count + 1, 2 if touched else 1)
+        target_context["revision"], event_sequence, freeze_flow_value(changes), count, count + 1, 2 if touched else 1,
+        freeze_flow_value(target_context) if scope.row_content_hash_schema else None)
 
 
 async def persist_flow_content_patch(cur, prepared, *, operation_id):
@@ -361,10 +378,11 @@ async def persist_flow_content_patch(cur, prepared, *, operation_id):
     # Metadata-only publication still advances the CAS head; zero row writes
     # must not leave a newly committed context/root unrecorded.
     await cur.execute("update business_flow_content_heads set revision=%s,event_sequence=%s,manifest=%s,"
-        "delta_sequence=delta_sequence+1,last_operation_id=%s,snapshot_metadata=null,snapshot_metadata_hash=null,input_hash=null "
+        "delta_sequence=delta_sequence+1,last_operation_id=%s,edit_context=%s,snapshot_metadata=null,snapshot_metadata_hash=null,input_hash=null "
         "where org_id=%s and scope_hash=%s "
         "and revision=%s and event_sequence=%s and delta_sequence=%s and manifest->>'root'=%s returning delta_sequence",
         (prepared.target_revision, prepared.target_event_sequence, Jsonb(target), operation_id,
+         Jsonb(prepared.target_context) if prepared.target_context is not None else None,
          scope.org_id, scope.scope_hash, prepared.base_revision, prepared.base_event_sequence,
          prepared.base_delta_sequence, changes["base_root"]))
     head = await cur.fetchone()
