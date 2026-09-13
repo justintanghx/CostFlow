@@ -1385,6 +1385,7 @@ def _load_cost_scope(
         "contract_displays": contract_displays,
         "project_budgets_by_code": dict(budget_details),
         "ledger_comparison_hash": comparison_content_hash(ledger_annotations.values()),
+        "ledger_comparisons": list(ledger_annotations.values()),
     }
 
 

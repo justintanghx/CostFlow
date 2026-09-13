@@ -22,6 +22,18 @@ from .financial_ledger_limits import check_ledger_rows
 RULE_VERSION = "financial-ledger.v1"
 CENT = Decimal("0.01")
 ZERO = Decimal("0.00")
+
+
+def comparison_content_hash(rows):
+    fields = ("row_kind", "row_id", "status", "ledger_amount", "flow_amount", "line_refs", "project_names", "reason")
+    values = [{key: row.get(key) for key in fields} for row in rows]
+    for row in values:
+        row["line_refs"] = sorted(row.get("line_refs") or (), key=lambda item: item["line_id"])
+    values.sort(key=lambda row: (row["row_kind"], row["row_id"]))
+    return hashlib.sha256(json.dumps(values, ensure_ascii=False, sort_keys=True,
+                                    separators=(",", ":"), default=str).encode()).hexdigest()
+
+
 MATCHED = "matched"
 MISMATCH = "amount_mismatch"
 EXCLUDED = "originally_excluded"

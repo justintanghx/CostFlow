@@ -165,6 +165,12 @@ def test_scalar_receipt_contains_recomputed_saved_ledger_annotation(postgres_dsn
             comparison_sql = ("select row_kind,row_id,status,ledger_amount,flow_amount,line_refs,project_names,reason "
                               "from business_financial_ledger_comparisons where project_id='project-1' and is_deleted=0")
             comparisons_before = await _rows(repository, comparison_sql)
+            _admit(postgres_dsn, "project-1")
+            materialized = await repository.run_queued_compute_jobs(max_jobs=1)
+            assert materialized.completed == 1 and not materialized.failed
+            base_facts, _, _, _ = _read_clients(postgres_dsn)
+            assert "ledger_comparisons" in base_facts["scope"]
+            assert all("ledger_comparison" not in leaf for leaf in base_facts["leaves"])
             edit = MutationDryRunRequest(operation="update", entity_type="split_row", entity_id="published-1-0",
                 expected_revision=1, client_mutation_id=uuid.uuid4().hex,
                 payload={"project_id": "project-1", "field_key": "split_amount", "new_value": "35.75"})
@@ -187,6 +193,11 @@ def test_scalar_receipt_contains_recomputed_saved_ledger_annotation(postgres_dsn
             assert delta["target_hash"] == comparison_content_hash(await _rows(repository, comparison_sql))
             assert {row["row_id"] for row in delta["upserts"]} == {"published-1-0", "published-1-1"}
             assert delta["deletes"] == []
+            from costflow.services.scalar_edit_delta import apply_comparison_delta
+
+            candidate_comparisons = apply_comparison_delta(base_facts["scope"]["ledger_comparisons"], delta)
+            assert comparison_content_hash(candidate_comparisons) == delta["target_hash"]
+            assert {row["row_id"] for row in candidate_comparisons} == {row["row_id"] for row in comparisons_before}
             from business_api.change_events import PostgresChangeEventStore
 
             events = PostgresChangeEventStore(postgres_dsn, connection_pool=repository._pool)

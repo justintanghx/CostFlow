@@ -36,6 +36,27 @@ No production changes, final Gate, production migrations or performance claims h
 made. Each status requires evidence; a passing pure helper test does not satisfy
 PostgreSQL, real UI, independent clients or the full-scale timing requirements.
 
+## Complete comparison baseline checkpoint, 2026-09-13
+
+- Staged v3 project facts now persist a single full comparison baseline and
+  omit duplicated per-leaf annotation bodies. Scope loading supplies every
+  saved annotation, including non-visible/excluded leaves. Unpacking verifies
+  the comparison hash and restores leaf associations; v2 conversion reproduces
+  the old inline representation. Old packets without the shared baseline
+  remain readable. The existing hash function is shared unchanged with desktop.
+- Scalar candidates apply upserts/deletes to this baseline and verify the
+  computed complete target comparison hash before retaining immutable results.
+  Missing deletion identities and incorrect target hashes fail; this replaces
+  merely retaining a base-bound comparison patch. Whole-project/GUI activation
+  still requires the remaining scope integration.
+- 130 runtime/display tests and 60 read-model tests passed; 9 real PostgreSQL
+  scalar paths passed. The saved-ledger path first publishes and reads the
+  complete v3 baseline, edits a split, applies the receipt locally and verifies
+  the exact server target comparison hash. Legacy conversion, hidden annotations,
+  duplicate representation and corrupted hashes are covered. Ruff passed.
+- Architecture notes updated. No final Gate, production write or performance
+  acceptance; overall V2 remains in progress.
+
 ## Scalar grouped-comparison delta checkpoint, 2026-09-13
 
 - Scalar comparison refresh captures the actual changed annotation identities

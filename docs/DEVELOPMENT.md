@@ -321,6 +321,13 @@ their physical versions and the ledger revision that last changed their body.
 Current readiness comes from the publication's comparison input/content hashes,
 not a requirement that all annotation rows carry one uniform ledger revision.
 Money text scale is preserved because it participates in the existing content hash.
+The staged v3 project packet stores one complete `ledger_comparisons` baseline,
+including annotations for leaves outside the visible dynamic-cost subset. Its
+leaves reference that baseline by identity instead of duplicating annotation
+bodies. Unpacking restores the display association; the v2 adapter restores the
+old inline representation. Scalar candidates apply comparison upserts/deletes
+to that verified baseline and check the complete target comparison hash. The
+shared hashing function retains the existing persisted hash algorithm.
 
 Future deployment must apply migrations057/058 and republish corrected project
 heads before claiming the changes live. All API/worker writers must use the same

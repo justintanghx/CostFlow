@@ -71,6 +71,40 @@ def test_canonical_dictionary_reference_binds_content_and_preserves_legacy_reads
                              expected_org_id="local", expected_project_id="project-1")
 
 
+def test_canonical_comparison_baseline_is_shared_complete_and_legacy_compatible():
+    from costflow.services.financial_ledger import comparison_content_hash
+    from costflow.services.project_facts import project_facts_v2
+
+    scope, _, packet = _canonical_financial_fixture()
+    annotation = {"row_kind": "flow", "row_id": scope["flows"][0]["row_id"], "status": "matched",
+                  "ledger_amount": "10.00", "flow_amount": "10.00", "line_refs": [], "project_names": [], "reason": ""}
+    scope["flows"][0]["ledger_comparison"] = annotation
+    hidden = {**annotation, "row_id": "excluded-leaf", "status": "originally_excluded"}
+    scope["ledger_comparisons"] = [annotation, hidden]
+    scope["ledger_comparison_hash"] = comparison_content_hash(scope["ledger_comparisons"])
+    args = {"org_id": "local", "project_id": "project-1", "revision": int(packet["revision"]),
+            **{key: packet[key] for key in ("component_revisions", "profile", "supplier_masters", "payment_facts",
+                                           "contract_links", "authority", "presentation_context")}}
+    canonical = pack_project_facts(scope, **args, canonical_financial_values=True)
+    legacy = pack_project_facts(scope, **args)
+    assert len(canonical["scope"]["ledger_comparisons"]) == 2
+    assert all("ledger_comparison" not in leaf for leaf in canonical["leaves"])
+    unpacked = unpack_project_facts(canonical, expected_hash=project_facts_content_hash(canonical),
+                                   expected_org_id="local", expected_project_id="project-1")
+    assert unpacked["flows"][0]["ledger_comparison"] == annotation
+    assert project_facts_v2(canonical) == legacy
+    corrupt = deepcopy(canonical)
+    corrupt["scope"]["ledger_comparisons"][0]["flow_amount"] = "999"
+    with pytest.raises(ReadModelUnavailable, match="comparison content hash"):
+        unpack_project_facts(corrupt, expected_hash=project_facts_content_hash(corrupt),
+                             expected_org_id="local", expected_project_id="project-1")
+    corrupt = deepcopy(canonical)
+    corrupt["leaves"][0]["ledger_comparison"] = annotation
+    with pytest.raises(ReadModelUnavailable, match="duplicates"):
+        unpack_project_facts(corrupt, expected_hash=project_facts_content_hash(corrupt),
+                             expected_org_id="local", expected_project_id="project-1")
+
+
 def test_contract_context_reference_binds_scoped_display_rows():
     from costflow.services.project_facts import project_contract_context_ref
 

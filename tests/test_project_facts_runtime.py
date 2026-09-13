@@ -97,7 +97,8 @@ def _runtime(tmp_path, *, canonical_financial_values=False):
                                   "normalized_label", "annotation_identity", "unchanged", "unchanged_stale",
                                   "unchanged_invalid", "unchanged_conflict", "leaf_stale", "leaf_duplicate",
                                   "leaf_source", "leaf_revision", "legacy_leaf", "comparison_stale",
-                                  "comparison_scope", "comparison_duplicate", "comparison_disagreement", "comparison_amount"])
+                                  "comparison_scope", "comparison_duplicate", "comparison_disagreement", "comparison_amount",
+                                  "comparison_target", "comparison_missing"])
 def test_scalar_ack_verifies_financial_candidate_without_activating_partial_view(tmp_path, monkeypatch, fault):
     from costflow.services.cloud_runtime import MutationCommand, MutationResult
     from costflow.services.scalar_edit_delta import value_hash
@@ -229,6 +230,10 @@ def test_scalar_ack_verifies_financial_candidate_without_activating_partial_view
         item["ledger_comparison_delta"]["upserts"][0]["flow_amount"] = "350.75"
     elif fault == "comparison_amount":
         item["ledger_comparison_delta"]["upserts"][0]["flow_amount"] = "NaN"
+    elif fault == "comparison_target":
+        item["ledger_comparison_delta"]["target_hash"] = "0" * 64
+    elif fault == "comparison_missing":
+        item["ledger_comparison_delta"]["deletes"] = [{"row_kind": "flow", "row_id": "absent-leaf"}]
     digest = "0" * 64 if fault == "body_hash" else value_hash(payload)
     result = MutationResult("2", digest, 2, payload)
 
@@ -258,6 +263,9 @@ def test_scalar_ack_verifies_financial_candidate_without_activating_partial_view
             assert candidate.presentation_leaf == item["normalized_presentation_leaf"]
             assert candidate.presentation_authority == item["presentation_authority"]
             assert candidate.ledger_comparison_delta == item["ledger_comparison_delta"]
+            assert comparison_content_hash(candidate.ledger_comparisons) == item["ledger_comparison_delta"]["target_hash"]
+            with pytest.raises(TypeError):
+                candidate.ledger_comparisons[0]["status"] = "corrupted"
             assert candidate.presentation_leaf["ledger_comparison"]["flow_amount"] == "35.75"
             with pytest.raises(TypeError):
                 candidate.presentation_leaf["ledger_comparison"]["flow_amount"] = "0"

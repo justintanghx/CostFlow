@@ -4,7 +4,7 @@ import hashlib
 import json
 from dataclasses import dataclass, replace
 
-from .flow_row_store import FlowValueDict, freeze_flow_value
+from .flow_row_store import FlowValueDict, FlowValueList, freeze_flow_value
 
 
 class ScalarDeltaBaseMismatch(ValueError):
@@ -21,6 +21,7 @@ class FinancialCandidate:
     presentation_leaf: FlowValueDict | None = None
     presentation_authority: FlowValueDict | None = None
     ledger_comparison_delta: FlowValueDict | None = None
+    ledger_comparisons: FlowValueList | None = None
 
 
 def value_hash(value):
@@ -185,6 +186,25 @@ def require_scalar_leaf_base(payload, item):
             raise ValueError("scalar leaf changed its immutable source identity")
 
 
+def apply_comparison_delta(rows, delta):
+    from .financial_ledger import comparison_content_hash
+
+    if comparison_content_hash(rows) != delta["base_hash"]:
+        raise ScalarDeltaBaseMismatch("scalar comparison baseline content mismatch")
+    current = {(row["row_kind"], row["row_id"]): row for row in rows}
+    if len(current) != len(rows):
+        raise ValueError("scalar comparison baseline repeats an identity")
+    for row in delta["deletes"]:
+        if current.pop((row["row_kind"], row["row_id"]), None) is None:
+            raise ValueError("scalar comparison deletion is absent from its baseline")
+    for row in delta["upserts"]:
+        current[(row["row_kind"], row["row_id"])] = row
+    candidate = [current[key] for key in sorted(current)]
+    if comparison_content_hash(candidate) != delta["target_hash"]:
+        raise ValueError("scalar comparison target hash mismatch")
+    return freeze_flow_value(candidate)
+
+
 def retain_financial_values(base, reference, *, org_id, project_id):
     """Retain only the exact financial generation named by a display-only ACK."""
     if (not isinstance(base, dict) or base.get("summary_project_id") != project_id
@@ -202,9 +222,10 @@ def attach_scalar_presentation(candidate, item, scope):
     """
     if "ledger_comparison_delta" in item:
         changes = item["ledger_comparison_delta"]
-        if changes["base_hash"] != scope.get("ledger_comparison_hash"):
+        if changes["base_hash"] != scope.get("ledger_comparison_hash") or "ledger_comparisons" not in scope:
             raise ScalarDeltaBaseMismatch("scalar comparison baseline has changed")
-        candidate = replace(candidate, ledger_comparison_delta=freeze_flow_value(changes))
+        candidate = replace(candidate, ledger_comparison_delta=freeze_flow_value(changes),
+                            ledger_comparisons=apply_comparison_delta(scope["ledger_comparisons"], changes))
     if "normalized_presentation_leaf" not in item:
         return candidate
     normalized = item["normalized_presentation_leaf"]

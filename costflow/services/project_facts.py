@@ -52,6 +52,29 @@ def _json_default(value):
     return str(value)
 
 
+def _comparison_index(rows, expected_hash):
+    from .financial_ledger import comparison_content_hash
+
+    if not isinstance(rows, list):
+        raise ReadModelUnavailable("project comparison baseline must be complete rows")
+    indexed = {}
+    for row in rows:
+        if (not isinstance(row, Mapping) or row.get("row_kind") not in {"flow", "off_process"}
+                or not isinstance(row.get("row_id"), str) or not row["row_id"]):
+            raise ReadModelUnavailable("project comparison identity is invalid")
+        key = (row["row_kind"], row["row_id"])
+        if key in indexed:
+            raise ReadModelUnavailable("project comparison identity is duplicated")
+        indexed[key] = row
+    if comparison_content_hash(rows) != expected_hash:
+        raise ReadModelUnavailable("project comparison content hash mismatch")
+    return indexed
+
+
+def _flow_comparison_key(flow):
+    return ("off_process", flow.get("off_process_id")) if flow.get("is_off_process") else ("flow", flow.get("row_id"))
+
+
 def project_facts_content_hash(payload: Mapping) -> str:
     # Per-account preferences are independently verified transport overlays.
     # They cannot change the hash of shared project business facts.
@@ -93,9 +116,14 @@ def pack_project_facts(scope, *, org_id, project_id, revision, component_revisio
     if int(revision) <= 0:
         raise ReadModelUnavailable("project facts revision is missing")
     sources, leaves, source_indices = [], [], {}
+    comparisons = (_comparison_index(scope["ledger_comparisons"], scope.get("ledger_comparison_hash"))
+                   if canonical_financial_values and "ledger_comparisons" in scope else None)
     row_ids = set()
     for raw in scope.get("flows") or ():
         flow = dict(raw)
+        if comparisons is not None:
+            if flow.pop("ledger_comparison", {}) != comparisons.get(_flow_comparison_key(flow), {}):
+                raise ReadModelUnavailable("project leaf comparison differs from its shared baseline")
         row_id = str(flow.get("row_id") or "")
         identity = (str(flow.get("source_key") or ""), str(flow.get("record_key") or ""))
         if not all((*identity, row_id)) or row_id in row_ids:
@@ -119,6 +147,8 @@ def pack_project_facts(scope, *, org_id, project_id, revision, component_revisio
     # The final JSON freeze below detaches the complete payload, including all
     # nested scope values. Copy only the containers changed while assembling it.
     compact_scope = {key: scope[key] for key in _SCOPE_FIELDS if key in scope}
+    if comparisons is not None:
+        compact_scope["ledger_comparisons"] = [comparisons[key] for key in sorted(comparisons)]
     if canonical_financial_values:
         compact_scope.pop("facts", None)
     compact_scope.update(
@@ -199,6 +229,10 @@ def project_facts_v2(payload):
     result["scope"]["facts"] = scope["facts"]
     result.pop("dictionary_refs", None)
     result.pop("display_context_refs", None)
+    if "ledger_comparisons" in result["scope"]:
+        result["scope"].pop("ledger_comparisons")
+        for leaf, flow in zip(result["leaves"], scope["flows"], strict=True):
+            leaf["ledger_comparison"] = flow["ledger_comparison"]
     for row in result["scope"]["project_financial_rows"]:
         row["values"].pop("financial_by_cost_code", None)
     return result
@@ -242,6 +276,8 @@ def _validate_project_identity(payload, expected_org_id, expected_project_id):
 
 def _unpack_project_scope(payload, expected_project_id):
     scope = deepcopy(dict(payload.get("scope") or {}))
+    comparisons = (_comparison_index(scope["ledger_comparisons"], scope.get("ledger_comparison_hash"))
+                   if "ledger_comparisons" in scope else None)
     if "dictionary_refs" in payload and payload["dictionary_refs"] != {
         "cost_code_dict": cost_code_dictionary_ref(scope.get("cost_code_rows") or ())
     }:
@@ -261,6 +297,10 @@ def _unpack_project_scope(payload, expected_project_id):
         if source_fields.intersection(leaf):
             raise ReadModelUnavailable("project facts leaf overrides source fields")
         flow = {**sources[index], **leaf}
+        if comparisons is not None:
+            if "ledger_comparison" in flow:
+                raise ReadModelUnavailable("project leaf duplicates its shared comparison baseline")
+            flow["ledger_comparison"] = comparisons.get(_flow_comparison_key(flow), {})
         row_id = str(flow.get("row_id") or "")
         if not row_id or row_id in row_ids:
             raise ReadModelUnavailable("project facts leaf identity is ambiguous")
