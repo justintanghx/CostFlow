@@ -194,6 +194,42 @@ def test_canonical_financial_baseline_still_checks_scope_and_version(fault):
         unpack_project_facts(new, **_args(new))
 
 
+def test_canonical_payment_context_uses_one_financial_baseline():
+    from business_api.widget_projections import payment_fact_payload
+    from costflow.services.project_fact_payment import FINANCIAL_CONTEXT_KEYS, project_payment_facts
+    from costflow.services.project_facts import pack_project_facts, project_facts_v2
+
+    scope, old, _ = _canonical_financial_fixture()
+
+    def fetchall(sql, params):
+        if "from cloud_cost_code_dict" in sql:
+            return scope["cost_code_rows"]
+        if "from cloud_project_master" in sql:
+            return [{"project_id": "project-1", "project_name": "Project 1"}]
+        if "canonical_flow_cost_facts" in sql or "cloud_off_process_payments" in sql:
+            return []
+        raise AssertionError(sql)
+
+    payment = payment_fact_payload(fetchall, org_id="local", project_ids=("project-1",),
+                                   prepared_financial_rows=scope["project_financial_rows"])
+    packet = pack_project_facts(scope, org_id="local", project_id="project-1", revision=old["revision"],
+        component_revisions=old["component_revisions"], payment_facts=payment, canonical_financial_values=True)
+    assert not FINANCIAL_CONTEXT_KEYS.intersection(packet["payment_facts"]["context"])
+    assert project_payment_facts(packet) == payment
+    assert project_facts_v2(packet)["payment_facts"] == payment
+    displayed = build_project_view_native(packet, "payment", **_args(packet))["widget_payload"]
+    assert displayed["amounts_by_project"] == payment["context"]["amounts_by_project"]
+    # Display adaptation reads the changed canonical values, never the stale
+    # amount map retained by the former payment representation.
+    values = packet["scope"]["project_financial_rows"][0]["values"]
+    values["summary_incurred_cost"] = 123.45
+    assert project_payment_facts(packet)["context"]["incurred_total_by_project"] == {"project-1": 123.45}
+    assert payment["context"]["incurred_total_by_project"] != {"project-1": 123.45}
+    packet["payment_facts"]["context"]["incurred_total_by_project"] = {"project-1": 0}
+    with pytest.raises(ReadModelUnavailable, match="duplicates"):
+        project_payment_facts(packet)
+
+
 def _args(bundle):
     return dict(expected_hash=project_facts_content_hash(bundle), expected_org_id="local", expected_project_id="project-1")
 

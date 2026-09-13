@@ -101,7 +101,10 @@ def build_project_view_native(payload, view_key, *, expected_hash, expected_org_
     from copy import deepcopy
 
     from costflow.services.cost_summary_detail import build_cost_summary_detail
-    from costflow.services.project_fact_payment import payment_widget_from_facts
+    from costflow.services.project_fact_payment import (
+        payment_widget_from_facts,
+        project_payment_facts,
+    )
     from costflow.services.project_facts import VIEW_KEYS, unpack_project_facts
 
     if view_key not in VIEW_KEYS:
@@ -130,7 +133,7 @@ def build_project_view_native(payload, view_key, *, expected_hash, expected_org_
                 for row in scope.get("project_financial_rows") or ()]
     else:
         rows = []
-        native["widget_payload"] = payment_widget_from_facts(payload.get("payment_facts") or {})
+        native["widget_payload"] = payment_widget_from_facts(project_payment_facts(payload))
     native["rows"] = [{key: value for key, value in row.items() if key != "_sort_key"} for row in rows]
     native["total_count"] = len(rows)
     native["empty_authority_verified"] = not rows

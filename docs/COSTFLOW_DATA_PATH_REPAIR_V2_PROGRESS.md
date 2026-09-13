@@ -36,6 +36,31 @@ No production changes, final Gate, production migrations or performance claims h
 made. Each status requires evidence; a passing pure helper test does not satisfy
 PostgreSQL, real UI, independent clients or the full-scale timing requirements.
 
+## Canonical payment context checkpoint, 2026-09-13
+
+- The project snapshot audit found four duplicate payment financial-context
+  maps that could retain old values after a canonical financial patch. The
+  existing server conversion now lives in shared `project_fact_payment` and
+  reads explicit authoritative financial rows without database access. The
+  server reader calls the same conversion; amount ownership, pending locks,
+  sparse dictionary rendering and legacy uncategorized labels are unchanged.
+- Staged v3 project facts omit these maps and mark their financial context as
+  derived from `project_values.v1`. The payment view reconstructs them from
+  the verified complete project's canonical financial rows and dictionary.
+  v2 conversion restores the original full payment shape. Old unmarked packets
+  remain readable; duplicate canonical/payment amount maps are rejected.
+- 167 widget, project-view and project-runtime checks passed. Coverage includes
+  exact old/new payment context equality, v2 round-trip, deriving new displayed
+  totals from changed canonical values and duplicate rejection. Three existing
+  widget fixtures named the superseded rollup relation; they now match the
+  current financial read view, retaining their amount/contract assertions.
+- Nine real PostgreSQL scalar-edit/publication paths also passed, including
+  current v3 publication and saved-ledger annotations. Ruff and diff checks
+  passed. No production write, final Gate or generated-document pass.
+- Payment timeline events still need incremental identity/update integration.
+  Whole-project roots and atomic GUI/cache activation remain pending. This is
+  not completion of P3/P5 or a performance acceptance result.
+
 ## Scoped ACK and client baseline checkpoint, 2026-09-13
 
 - Mutation ACKs now carry the retained delivery receipts for every scope in

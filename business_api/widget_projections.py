@@ -18,6 +18,12 @@ from costflow.services.project_fact_payment import (
     _empty_timeline as _empty_timeline,
 )
 from costflow.services.project_fact_payment import (
+    _legacy_payment_amounts,
+    _payment_amount_code_keys,
+    payment_financial_values,
+    payment_widget_from_facts,
+)
+from costflow.services.project_fact_payment import (
     _legacy_payment_period as _legacy_payment_period,
 )
 from costflow.services.project_fact_payment import (
@@ -34,9 +40,6 @@ from costflow.services.project_fact_payment import (
 )
 from costflow.services.project_fact_payment import (
     _timelines_by_granularity as _timelines_by_granularity,
-)
-from costflow.services.project_fact_payment import (
-    payment_widget_from_facts,
 )
 
 from .canonical_cost_facts import canonical_flow_cost_facts_cte
@@ -427,12 +430,6 @@ def _p1_financial_amounts(
     dict[str, float],
 ]:
     """Adapt the persisted P1 financial authority to the shipping payment shape."""
-    from business_api.project_rollup_jobs import (
-        COST_CODE_FINANCIAL_FACT_SCHEMA_VERSION,
-    )
-    from costflow.cost_logic import classify_fee_category
-    from costflow.cost_rollup import code_ancestors, code_level
-
     rows = list(prepared_financial_rows) if prepared_financial_rows is not None else fetchall(
         """select project_id,values,output_revision
         from (
@@ -444,112 +441,7 @@ def _p1_financial_amounts(
         order by project_id""",
         (org_id, list(project_ids)),
     )
-    if len(rows) != len(project_ids):
-        return None, {}, {}
-    amounts: dict[str, dict[str, dict[str, Any]]] = {}
-    budget_totals: dict[str, float] = {}
-    incurred_totals: dict[str, float] = {}
-    dictionary_codes = list(dictionaries)
-    parent_codes = {
-        ancestor
-        for code in dictionary_codes
-        for ancestor in code_ancestors(code)
-        if ancestor in dictionaries
-    }
-    for row in rows:
-        project_id = _text(row.get("project_id"))
-        values = row.get("values")
-        if (
-            project_id not in project_ids
-            or not isinstance(values, Mapping)
-            or values.get("financial_authority_profile") != "calculation_2_2_0_p1"
-            or values.get("financial_by_cost_code_schema_version")
-            != COST_CODE_FINANCIAL_FACT_SCHEMA_VERSION
-            or not isinstance(values.get("financial_by_cost_code"), list)
-        ):
-            return None, {}, {}
-        facts = {
-            _text(fact.get("cost_code")): dict(fact)
-            for fact in values["financial_by_cost_code"]
-            if isinstance(fact, Mapping) and _text(fact.get("cost_code"))
-        }
-        project_amounts: dict[str, dict[str, Any]] = {}
-        # ``all_codes`` carries the complete dictionary for empty-row rendering.
-        # Amount maps stay sparse: serializing every zero-valued dictionary code
-        # for every project makes an organization Payment page quadratic without
-        # adding product information.
-        fact_codes = [code for code in dictionary_codes if code in facts]
-        for code in [*fact_codes, *[value for value in facts if value not in dictionaries]]:
-            fact = facts.get(code, {})
-            try:
-                fact_level = int(fact.get("level") or code_level(code))
-            except (TypeError, ValueError):
-                fact_level = code_level(code)
-            has_level_value = any(
-                _float(fact.get(field))
-                for field in (
-                    "own_budget_amount",
-                    "own_incurred_amount",
-                    "dynamic_amount",
-                    "pending_amount",
-                    "budget_overrun",
-                    "budget_surplus",
-                )
-            )
-            has_level_value = has_level_value or bool(fact.get("has_own_budget"))
-            if code in parent_codes and not has_level_value:
-                continue
-            pending_override = fact.get("pending_override_value")
-            budget = _float(fact.get("own_budget_amount"))
-            has_own_budget = (
-                bool(fact.get("has_own_budget"))
-                if "has_own_budget" in fact
-                else bool(budget)
-            )
-            incurred = _float(fact.get("own_incurred_amount"))
-            pending_display = _optional_float(fact.get("pending_amount"))
-            # Persisted scope facts are authoritative.  ``unincurred`` and
-            # ``dynamic`` are only the non-overlapping ownership shape used by
-            # legacy consumers: pending belongs to L1 once, while L2/L3 expose
-            # their overlapping scope values exclusively through *_display.
-            unincurred = (
-                float(pending_display)
-                if fact_level == 1 and pending_display is not None
-                else 0.0
-            )
-            description = _text(dictionaries.get(code, {}).get("description"))
-            project_amounts[_p1_payment_code(code)] = {
-                "budget": budget,
-                "incurred": incurred,
-                "unincurred": unincurred,
-                "unincurred_display": pending_display,
-                "overrun_display": (
-                    _optional_float(fact.get("budget_overrun"))
-                    if fact_level == 1
-                    else None
-                ),
-                "surplus_display": (
-                    _optional_float(fact.get("budget_surplus"))
-                    if fact_level == 1
-                    else None
-                ),
-                "dynamic_display": _float(fact.get("dynamic_amount")),
-                "override": (None if pending_override in (None, "") else str(pending_override)),
-                "dynamic": round(incurred + unincurred, 2),
-                "has_budget": has_own_budget,
-                "desc": description,
-                "fee_category": classify_fee_category(
-                    code,
-                    description,
-                    _float(fact.get("own_contract_amount")),
-                ),
-            }
-        amounts[project_id] = project_amounts
-        budget_totals[project_id] = _float(values.get("summary_budget_amount"))
-        incurred_totals[project_id] = _float(values.get("summary_incurred_cost"))
-    if set(amounts) != set(project_ids):
-        return None, {}, {}
-    return amounts, budget_totals, incurred_totals
+    return payment_financial_values(rows, project_ids=project_ids, dictionaries=dictionaries)
 
 
 def _dynamic_events(
@@ -610,42 +502,6 @@ def _dynamic_events(
                 )
             )
     return events
-
-
-def _p1_payment_code(code: str) -> str:
-    return UNCATEGORIZED_COST_CODE_BUCKET_ID if code == "(unrecognized)" else code
-
-
-
-
-def _legacy_payment_amounts(
-    amounts: Mapping[str, Mapping[str, Mapping[str, Any]]],
-) -> dict[str, dict[str, dict[str, Any]]]:
-    """Keep the released 2.2.3 amount-map keys while adding semantic peers."""
-
-    out: dict[str, dict[str, dict[str, Any]]] = {}
-    for project_id, by_code in amounts.items():
-        legacy_by_code: dict[str, dict[str, Any]] = {}
-        for code, values in by_code.items():
-            legacy_code = "(未分类)" if code == UNCATEGORIZED_COST_CODE_BUCKET_ID else code
-            legacy_by_code[str(legacy_code)] = dict(values)
-        out[str(project_id)] = legacy_by_code
-    return out
-
-
-def _payment_amount_code_keys(
-    amounts: Mapping[str, Mapping[str, Mapping[str, Any]]],
-) -> dict[str, dict[str, str]]:
-    return {
-        str(project_id): {
-            ("(未分类)" if code == UNCATEGORIZED_COST_CODE_BUCKET_ID else str(code)): str(code)
-            for code in by_code
-        }
-        for project_id, by_code in amounts.items()
-    }
-
-
-
 
 
 

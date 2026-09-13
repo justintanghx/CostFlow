@@ -173,6 +173,12 @@ def pack_project_facts(scope, *, org_id, project_id, revision, component_revisio
         payload["dictionary_refs"] = {"cost_code_dict": cost_code_dictionary_ref(compact_scope["cost_code_rows"])}
         payload["display_context_refs"] = {"contracts": project_contract_context_ref(
             compact_scope.get("contract_rows") or (), project_id=project_id)}
+        if payload["payment_facts"].get("schema_version") == "project_payment_facts.v1":
+            from .project_fact_payment import FINANCIAL_CONTEXT_KEYS
+
+            payload["payment_facts"]["financial_context_schema"] = "project_values.v1"
+            payload["payment_facts"]["context"] = {key: value for key, value in
+                (payload["payment_facts"].get("context") or {}).items() if key not in FINANCIAL_CONTEXT_KEYS}
     # Freeze database Decimals/dates into precisely the representation hashed
     # and transmitted by the API, without retaining database-owned objects.
     return json.loads(json.dumps(payload, ensure_ascii=False, default=_json_default, allow_nan=False))
@@ -226,6 +232,9 @@ def project_facts_v2(payload):
     scope = _unpack_project_scope(payload, payload["project_id"])
     result = deepcopy(payload)
     result["schema_version"] = SCHEMA_VERSION
+    from .project_fact_payment import project_payment_facts
+
+    result["payment_facts"] = deepcopy(project_payment_facts(payload))
     result["scope"]["facts"] = scope["facts"]
     result.pop("dictionary_refs", None)
     result.pop("display_context_refs", None)

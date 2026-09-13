@@ -3371,3 +3371,12 @@ project receipt before preparing a scalar financial candidate. Its complete
 cached snapshot cursor must cover the predecessor and precede the event itself.
 Unbound receipts or missing earlier events retain revalidation. Complete project
 delta activation still requires target-root and GUI/cache integration.
+
+Staged v3 project payment facts mark `financial_context_schema=project_values.v1`
+and omit duplicate amount, code-key, budget-total and incurred-total maps. Both
+the server's legacy payment reader and the desktop use the shared pure
+`payment_financial_values` conversion over canonical financial rows. The desktop
+expands these maps only after complete project-fact verification; v2 conversion
+restores the released payment shape. Unmarked older payment facts stay readable.
+Canonical payment contexts reject duplicate amount maps. Dated payment events
+remain separate facts and still require their own incremental update binding.

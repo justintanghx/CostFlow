@@ -229,7 +229,7 @@ def _fetchall(query: str, _params: tuple[Any, ...]) -> list[dict[str, Any]]:
         return []
     if "from cloud_off_process_cost" in normalized:
         return []
-    if "from business_project_rollup_rows" in normalized:
+    if "from business_project_financial_current_read" in normalized:
         return [{"project_id": "p1", "incurred_total": 1200}]
     if "from cloud_custom_cell_values" in normalized:
         return [
@@ -1238,7 +1238,7 @@ def test_payment_p1_amounts_are_sparse_without_losing_dictionary_or_contract_sem
             ]
         if "from cloud_project_master" in normalized:
             return [{"project_id": "p1", "project_name": "Alpha"}]
-        if "from business_project_rollup_rows" in normalized:
+        if "from business_project_financial_current_read" in normalized:
             return [
                 {
                     "project_id": "p1",
@@ -1325,7 +1325,7 @@ def test_payment_p1_amounts_hide_non_l1_variance_from_historical_facts() -> None
             ]
         if "from cloud_project_master" in normalized:
             return [{"project_id": "p1", "project_name": "Alpha"}]
-        if "from business_project_rollup_rows" in normalized:
+        if "from business_project_financial_current_read" in normalized:
             return [
                 {
                     "project_id": "p1",
