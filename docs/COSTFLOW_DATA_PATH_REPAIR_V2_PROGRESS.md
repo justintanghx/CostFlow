@@ -19,6 +19,32 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Reuse unchanged financial rule preparation (overall implementation incomplete)
+
+- A 40,000-added-source/438-project PostgreSQL regression selected the target
+  project's 91 added leaves and retained its three existing leaves. EXPLAIN
+  reported 94 source row visits, about 2.24 ms planning and 2.01 ms execution.
+  The same test checks exact paid amounts/counts and an upper bound on source
+  row visits. This rules out an organization-wide source scan for this fixture;
+  it does not qualify a whole edit, a large individual project, or full FLOW.
+- Before/after edit calculations previously parsed unchanged workbook budget,
+  dictionary, overrides and contracts twice. A focused contract reproduced
+  two budget preparations instead of one. `compute_project_financial_pair`
+  now prepares those common inputs once per call and evaluates both variants
+  through the same implementation used by full recomputation. There is no
+  process cache or approximate financial algorithm. Each result retains a
+  separate allocation mapping; the captured inputs remain unchanged.
+- All 34 financial-domain tests passed. The PostgreSQL run passed 24 cases;
+  two stale missing-leaf message assertions were corrected to the already
+  committed authority error and both passed individually. Atomic commit,
+  outbox rollback, idempotency and contract/manual-lock cases remain enforced.
+  Real Grid edits, Ruff and diff checks passed.
+- Final Grid body samples were note/code/supplier/amount 430/539/557/561 ms;
+  statement counts remain 112/151/153/151. These samples do not establish a
+  stable end-to-end speedup or meet the 200 ms target. Remaining project-wide
+  financial work and repeated authority/display reads are still open. No final
+  Gate, generated-doc pass, deployment or release was performed.
+
 ### Combine exact source and ownership scope reads (overall implementation incomplete)
 
 - `_expand_scope` now obtains explicit source number/Ramp identity in the

@@ -79,7 +79,7 @@ def test_captured_inputs_recompute_contract_crossings_without_io_or_input_mutati
     assert len(cursor.sql) == query_count
 
 
-def test_financial_edit_patch_reuses_contract_rules_and_rejects_stale_inputs():
+def test_financial_edit_patch_reuses_contract_rules_and_rejects_stale_inputs(monkeypatch):
     from business_api.financial_edit import compute_financial_patch, derive_edit_impact
 
     inputs = asyncio.run(load_project_financial_inputs(
@@ -88,9 +88,19 @@ def test_financial_edit_patch_reuses_contract_rules_and_rejects_stale_inputs():
             "project_id": "project-1", "cost_code": CODE, "contract_ids_json": '["a"]',
             "include_in_dynamic": "yes", "split_amount": 90}
     original = deepcopy(inputs)
+    import business_api.project_rollup_jobs as rollups
+
+    calls = []
+    budget_reader = rollups._budget_rows_by_project
+    def measured_budget(*args, **kwargs):
+        calls.append(1)
+        return budget_reader(*args, **kwargs)
+    monkeypatch.setattr(rollups, "_budget_rows_by_project", measured_budget)
     for amount, expected in ((110, 110), (80, 100)):
         after = {**leaf, "split_amount": amount}
+        count = len(calls)
         patch = compute_financial_patch(inputs, derive_edit_impact(leaf, after, "split_amount"))
+        assert len(calls) - count == 1
         assert patch.result[0]["project-1"].incurred == Decimal(expected)
         assert patch.changed_project_ids == ("project-1",)
         inputs, leaf = patch.inputs, after

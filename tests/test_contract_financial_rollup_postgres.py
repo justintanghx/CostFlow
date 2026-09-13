@@ -21,6 +21,66 @@ from tests.test_project_analysis_outputs_postgres import _seed
 postgres_dsn = _postgres_dsn
 
 
+def test_single_project_financial_read_with_forty_thousand_foreign_rows(postgres_dsn, record_testsuite_property):
+    """A project calculation must not turn its source lookup into an org scan."""
+    import time
+
+    async def scenario():
+        repository = PostgresBusinessRepository(postgres_dsn)
+        try:
+            await _seed(repository)
+            async with repository._pool.connection() as conn:
+                async with conn.cursor() as cur:
+                    baseline = await load_project_financial_inputs(cur, ("project-1",))
+                    await cur.execute("""insert into cloud_project_master(org_id,project_id,project_name)
+                        select 'local','scale-'||i,'Scale '||i from generate_series(1,437) i""")
+                    await cur.execute("""insert into source_transactions(source_key,record_key,flow_type,amount)
+                        select 'ramp','scale-record-'||i,'Ramp','1' from generate_series(1,40000) i""")
+                    await cur.execute("""insert into business_flow_projection_leaf_rows(org_id,source_key,record_key,
+                        record_id,row_id,level,sort_order,is_leaf,recognized_project_id,recognized_project_state,
+                        recognized_cost_code,split_amount,output_revision)
+                        select 'local','ramp','scale-record-'||i,100000+i,'scale-leaf-'||i,0,i,true,
+                        case when i%438=0 then 'project-1' else 'scale-'||(i%438) end,
+                        'confirmed','01-01-0010',1,1 from generate_series(1,40000) i""")
+                    await cur.execute("set local statement_timeout='8s'")
+                    plans = []
+                    class MeasuredCursor:
+                        def __getattr__(self, key):
+                            return getattr(cur, key)
+                        async def execute(self, sql, params=None):
+                            if "sum(fact.split_amount) as paid_amount" in sql:
+                                await cur.execute("explain (analyze,buffers,format json) " + sql, params)
+                                plans.append((await cur.fetchone())["QUERY PLAN"][0])
+                            return await cur.execute(sql, params)
+                    captured = await load_project_financial_inputs(MeasuredCursor(), ("project-1",))
+                    assert sum(row["row_count"] for row in captured.flow_rows) == (
+                        sum(row["row_count"] for row in baseline.flow_rows) + 40000 // 438)
+                    assert sum(row["paid_amount"] for row in captured.flow_rows) == (
+                        sum(row["paid_amount"] for row in baseline.flow_rows) + 40000 // 438)
+                    assert {row["project_id"] for row in captured.flow_rows} == {"project-1"}
+                    assert len(plans) == 1
+                    nodes = [plans[0]["Plan"]]
+                    for node in nodes:
+                        nodes.extend(node.get("Plans", []))
+                    source_scans = [node for node in nodes if node.get("Relation Name") == "source_transactions"]
+                    scan_rows = sum((node["Actual Rows"] + node.get("Rows Removed by Filter", 0)) *
+                                    node["Actual Loops"] for node in source_scans)
+                    began = time.perf_counter_ns()
+                    compute_project_financial_facts(captured)
+                    record_testsuite_property("scaled_financial_inputs", json.dumps({
+                        "added_source_rows": 40000, "project_count": 438,
+                        "selected_added_leaves": 40000 // 438,
+                        "source_scan_rows": scan_rows,
+                        "planning_ms": plans[0]["Planning Time"],
+                        "execution_ms": plans[0]["Execution Time"],
+                        "compute_ms": (time.perf_counter_ns() - began) / 1_000_000,
+                    }))
+                    assert source_scans and scan_rows <= 200
+        finally:
+            await repository._pool.close()
+    _run_async(scenario())
+
+
 @pytest.mark.parametrize("failure_stage", [None, "manual", "leaf", "stale_vendor"])
 def test_staged_leaf_write_and_typed_override_share_transaction(postgres_dsn, failure_stage):
     from business_api.dependency_scopes import DependencyScope, acquire_scope
@@ -143,7 +203,7 @@ def test_edit_input_capture_requires_guard_and_current_server_leaf(postgres_dsn,
                         financial_patch_values({}, patch, source_tokens_by_project={"project-1": []})
                     with pytest.raises(ValueError, match="changed before input capture"):
                         await load_financial_inputs(cur, impact, guard=guard)
-                    with pytest.raises(ValueError, match="current leaf identity"):
+                    with pytest.raises(ValueError, match="financial edit leaf authority is unavailable or ambiguous"):
                         await read_financial_edit_leaf(cur, org_id="local", row_id="missing")
                     await cur.execute("""insert into business_contract_attribution_rows(org_id,row_id,
                         project_id,contract_ids_json,output_revision) values

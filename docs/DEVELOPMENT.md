@@ -3765,3 +3765,10 @@ when those sources have no projected or manual leaf. Flow-number and Ramp
 absence protection is derived from this same result, without a second source
 lookup. Candidate ledger closure and ownership validation after acquiring new
 locks remain mandatory.
+
+Ordinary financial leaf edits evaluate the before/after contributions through
+`compute_project_financial_pair`. It prepares the captured budget, dictionary,
+contract and manual-override rules once and uses the same calculation as full
+project recomputation for both variants. Prepared inputs are local to the call;
+they are never reused across transactions or dependency revisions. Each result
+owns its allocation mapping, and the captured input records remain unchanged.

@@ -629,14 +629,28 @@ async def load_project_financial_inputs(cur: Any, project_ids: tuple[str, ...], 
 def compute_project_financial_facts(inputs: ProjectFinancialInputs) -> tuple[
     dict[str, P1ProjectFinancialFacts], dict[str, str], dict[tuple[str, str], int], dict[str, Any],
 ]:
-    """Calculate authoritative money, contracts and manual locks from captured inputs."""
+    """Calculate authoritative money using the shared captured-input rules."""
+    return _compute_project_financial_variants(inputs, (inputs.flow_rows,))[0]
+
+
+def compute_project_financial_pair(inputs: ProjectFinancialInputs, updated_flow_rows):
+    """Compare one leaf edit without parsing unchanged budget/contract inputs twice.
+
+    Both flow variants use the same protected inputs and the same calculation
+    as a full recompute. Prepared rules live only for this call, never in a
+    process cache that could outlive their dependency revisions.
+    """
+    return _compute_project_financial_variants(inputs, (inputs.flow_rows, updated_flow_rows))
+
+
+def _compute_project_financial_variants(inputs, flow_variants):
     from costflow.services.contract_ledger_split import reconcile_effective_contract_line_amounts
 
     project_ids = inputs.project_ids
     if not project_ids:
-        return {}, {}, {}, {}
+        return tuple(({}, {}, {}, {}) for _ in flow_variants)
     current_budgets = require_single_current_budget_versions(project_ids, inputs.budget_versions)
-    flow_rows, off_process_rows, cost_code_rows = inputs.flow_rows, inputs.off_process_rows, inputs.cost_code_rows
+    off_process_rows, cost_code_rows = inputs.off_process_rows, inputs.cost_code_rows
     contract_rows = reconcile_effective_contract_line_amounts(inputs.contract_rows)
     overrides_by_project = _cost_code_overrides_by_project(project_ids, inputs.override_rows)
     cost_code_index = _cost_code_index(cost_code_rows)
@@ -656,142 +670,150 @@ def compute_project_financial_facts(inputs: ProjectFinancialInputs) -> tuple[
         (pid, cid) for pid, cid, code in contract_scopes if code == "(unrecognized)"
     } - {(pid, cid) for pid, cid, code in contract_scopes if code != "(unrecognized)"}
 
-    flow_paid: dict[tuple[str, str], Decimal] = {}
-    off_process_incurred: dict[tuple[str, str], Decimal] = {}
-    off_process_paid: dict[tuple[str, str], Decimal] = {}
-    linked_costs: dict[tuple[str, str, str], Decimal] = defaultdict(Decimal)
-    row_counts: dict[tuple[str, str], int] = defaultdict(int)
+    prepared_budget_allocations = budget_allocations
     parent_codes = _cost_code_parent_codes(cost_code_rows)
-    for row in flow_rows:
-        key = (
-            str(row.get("project_id") or ""),
-            _resolve_financial_cost_code(
-                cost_code_index,
-                row.get("cost_code"),
-            ),
-        )
-        flow_paid[key] = flow_paid.get(key, Decimal("0")) + _decimal(
-            row.get("paid_amount")
-        )
-        _add_linked_contract_cost(
-            linked_costs, contract_scopes, contract_aliases, unclassified_contracts, key,
-            row.get("contract_ids_json"), _decimal(row.get("paid_amount")),
-        )
-        row_counts[key] += int(row.get("row_count") or 0)
-    for row in off_process_rows:
-        key = (
-            str(row.get("project_id") or ""),
-            _resolve_financial_cost_code(
-                cost_code_index,
-                row.get("cost_code"),
-            ),
-        )
-        off_process_incurred[key] = off_process_incurred.get(
-            key, Decimal("0")
-        ) + _decimal(row.get("incurred_amount"))
-        off_process_paid[key] = off_process_paid.get(
-            key, Decimal("0")
-        ) + _decimal(row.get("paid_amount"))
-        _add_linked_contract_cost(
-            linked_costs, contract_scopes, contract_aliases, unclassified_contracts, key,
-            row.get("contract_ids_json"), _decimal(row.get("incurred_amount")),
-        )
-        row_counts[key] += int(row.get("row_count") or 0)
 
-    # Actual costs stay on their source subject once. Only the uncovered part
-    # of each signed contract's registered scope is added at that scope. This
-    # is algebraically max(commitment, linked flow + linked off-process), while
-    # unassigned costs and other contracts cannot consume its commitment.
-    uncovered_commitments: dict[tuple[str, str], Decimal] = defaultdict(Decimal)
-    for scope, amount in contract_scopes.items():
-        project_id, _contract_id, code = scope
-        uncovered_commitments[(project_id, code)] += max(
-            amount - linked_costs.get(scope, Decimal("0")), Decimal("0")
-        )
+    def calculate(flow_rows):
+        # Legacy allocation results are completed below. Keep each result's
+        # mapping independent, while sharing the immutable workbook parsing.
+        budget_allocations = dict(prepared_budget_allocations)
+        flow_paid: dict[tuple[str, str], Decimal] = {}
+        off_process_incurred: dict[tuple[str, str], Decimal] = {}
+        off_process_paid: dict[tuple[str, str], Decimal] = {}
+        linked_costs: dict[tuple[str, str, str], Decimal] = defaultdict(Decimal)
+        row_counts: dict[tuple[str, str], int] = defaultdict(int)
+        for row in flow_rows:
+            key = (
+                str(row.get("project_id") or ""),
+                _resolve_financial_cost_code(
+                    cost_code_index,
+                    row.get("cost_code"),
+                ),
+            )
+            flow_paid[key] = flow_paid.get(key, Decimal("0")) + _decimal(
+                row.get("paid_amount")
+            )
+            _add_linked_contract_cost(
+                linked_costs, contract_scopes, contract_aliases, unclassified_contracts, key,
+                row.get("contract_ids_json"), _decimal(row.get("paid_amount")),
+            )
+            row_counts[key] += int(row.get("row_count") or 0)
+        for row in off_process_rows:
+            key = (
+                str(row.get("project_id") or ""),
+                _resolve_financial_cost_code(
+                    cost_code_index,
+                    row.get("cost_code"),
+                ),
+            )
+            off_process_incurred[key] = off_process_incurred.get(
+                key, Decimal("0")
+            ) + _decimal(row.get("incurred_amount"))
+            off_process_paid[key] = off_process_paid.get(
+                key, Decimal("0")
+            ) + _decimal(row.get("paid_amount"))
+            _add_linked_contract_cost(
+                linked_costs, contract_scopes, contract_aliases, unclassified_contracts, key,
+                row.get("contract_ids_json"), _decimal(row.get("incurred_amount")),
+            )
+            row_counts[key] += int(row.get("row_count") or 0)
 
-    facts_by_project: dict[str, P1ProjectFinancialFacts] = {}
-    version_ids: dict[str, str] = {}
-    from costflow.cost_rollup import budget_leaf_codes, code_level
-    from costflow.services.project_budget_projection import BudgetAllocationResult
+        # Actual costs stay on their source subject once. Only the uncovered part
+        # of each signed contract's registered scope is added at that scope. This
+        # is algebraically max(commitment, linked flow + linked off-process), while
+        # unassigned costs and other contracts cannot consume its commitment.
+        uncovered_commitments: dict[tuple[str, str], Decimal] = defaultdict(Decimal)
+        for scope, amount in contract_scopes.items():
+            project_id, _contract_id, code = scope
+            uncovered_commitments[(project_id, code)] += max(
+                amount - linked_costs.get(scope, Decimal("0")), Decimal("0")
+            )
 
-    for project_id in project_ids:
-        version = current_budgets.get(project_id)
-        project_budget_rows = (
-            budget_rows.get(project_id, {})
-            if version is not None
-            else legacy_budget_rows.get(project_id, {})
-        )
-        budget_by_code = {
-            code: _decimal(amount)
-            for code, amount in project_budget_rows.items()
-        }
-        if version is not None:
-            budget_allocation = budget_allocations[project_id]
-        else:
-            legacy_leaf_codes = budget_leaf_codes(
-                {code: float(amount) for code, amount in budget_by_code.items()},
-                declared_codes=budget_by_code.keys(),
+        facts_by_project: dict[str, P1ProjectFinancialFacts] = {}
+        version_ids: dict[str, str] = {}
+        from costflow.cost_rollup import budget_leaf_codes, code_level
+        from costflow.services.project_budget_projection import BudgetAllocationResult
+
+        for project_id in project_ids:
+            version = current_budgets.get(project_id)
+            project_budget_rows = (
+                budget_rows.get(project_id, {})
+                if version is not None
+                else legacy_budget_rows.get(project_id, {})
             )
-            legacy_total = round(
-                sum(float(budget_by_code[code]) for code in legacy_leaf_codes), 2
+            budget_by_code = {
+                code: _decimal(amount)
+                for code, amount in project_budget_rows.items()
+            }
+            if version is not None:
+                budget_allocation = budget_allocations[project_id]
+            else:
+                legacy_leaf_codes = budget_leaf_codes(
+                    {code: float(amount) for code, amount in budget_by_code.items()},
+                    declared_codes=budget_by_code.keys(),
+                )
+                legacy_total = round(
+                    sum(float(budget_by_code[code]) for code in legacy_leaf_codes), 2
+                )
+                budget_allocation = BudgetAllocationResult(
+                    amounts={
+                        str(code): float(amount)
+                        for code, amount in project_budget_rows.items()
+                    },
+                    source_declared_total=legacy_total,
+                    authoritative_total=legacy_total,
+                    allocated_total=legacy_total,
+                    strategy="legacy_detail_bottom_up",
+                    state="verified",
+                )
+                budget_allocations[project_id] = budget_allocation
+            commitment_by_code = commitments.get(project_id, {})
+            effective_override_codes = {
+                str(code)
+                for code, fields in overrides_by_project.get(project_id, {}).items()
+                if code_level(str(code)) in {1, 2, 3}
+                and fields.get("unincurred") is not None
+                and fields["unincurred"].get("value") is not None
+                and str(fields["unincurred"].get("value")).strip()
+            }
+            codes = (
+                set(budget_by_code)
+                | set(commitment_by_code)
+                | {code for pid, code in flow_paid if pid == project_id}
+                | {code for pid, code in off_process_incurred if pid == project_id}
+                | {code for pid, code in off_process_paid if pid == project_id}
+                | effective_override_codes
             )
-            budget_allocation = BudgetAllocationResult(
-                amounts={
-                    str(code): float(amount)
-                    for code, amount in project_budget_rows.items()
-                },
-                source_declared_total=legacy_total,
-                authoritative_total=legacy_total,
-                allocated_total=legacy_total,
-                strategy="legacy_detail_bottom_up",
-                state="verified",
+            incurred_by_code: dict[str, Decimal] = {}
+            paid_by_code: dict[str, Decimal] = {}
+            for code in codes:
+                flow_amount = flow_paid.get((project_id, code), Decimal("0"))
+                incurred_by_code[code] = (
+                    flow_amount + uncovered_commitments.get((project_id, code), Decimal("0"))
+                ) + off_process_incurred.get((project_id, code), Decimal("0"))
+                paid_by_code[code] = flow_amount + off_process_paid.get(
+                    (project_id, code),
+                    Decimal("0"),
+                )
+            base_facts = calculate_p1_project_financial_facts(
+                budget_amount=_decimal(budget_allocation.authoritative_total),
+                budget_by_code=budget_by_code,
+                incurred_by_code=incurred_by_code,
+                paid_by_code=paid_by_code,
+                contract_by_code=commitment_by_code,
             )
-            budget_allocations[project_id] = budget_allocation
-        commitment_by_code = commitments.get(project_id, {})
-        effective_override_codes = {
-            str(code)
-            for code, fields in overrides_by_project.get(project_id, {}).items()
-            if code_level(str(code)) in {1, 2, 3}
-            and fields.get("unincurred") is not None
-            and fields["unincurred"].get("value") is not None
-            and str(fields["unincurred"].get("value")).strip()
-        }
-        codes = (
-            set(budget_by_code)
-            | set(commitment_by_code)
-            | {code for pid, code in flow_paid if pid == project_id}
-            | {code for pid, code in off_process_incurred if pid == project_id}
-            | {code for pid, code in off_process_paid if pid == project_id}
-            | effective_override_codes
-        )
-        incurred_by_code: dict[str, Decimal] = {}
-        paid_by_code: dict[str, Decimal] = {}
-        for code in codes:
-            flow_amount = flow_paid.get((project_id, code), Decimal("0"))
-            incurred_by_code[code] = (
-                flow_amount + uncovered_commitments.get((project_id, code), Decimal("0"))
-            ) + off_process_incurred.get((project_id, code), Decimal("0"))
-            paid_by_code[code] = flow_amount + off_process_paid.get(
-                (project_id, code),
-                Decimal("0"),
+            facts_by_project[project_id] = _apply_p1_cost_code_overrides(
+                base_facts,
+                overrides_by_project.get(project_id, {}),
+                parent_codes=parent_codes,
+                budget_allocation_state=budget_allocation.state,
             )
-        base_facts = calculate_p1_project_financial_facts(
-            budget_amount=_decimal(budget_allocation.authoritative_total),
-            budget_by_code=budget_by_code,
-            incurred_by_code=incurred_by_code,
-            paid_by_code=paid_by_code,
-            contract_by_code=commitment_by_code,
-        )
-        facts_by_project[project_id] = _apply_p1_cost_code_overrides(
-            base_facts,
-            overrides_by_project.get(project_id, {}),
-            parent_codes=parent_codes,
-            budget_allocation_state=budget_allocation.state,
-        )
-        version_ids[project_id] = (
-            str(version.get("version_id") or "") if version is not None else ""
-        )
-    return facts_by_project, version_ids, dict(row_counts), budget_allocations
+            version_ids[project_id] = (
+                str(version.get("version_id") or "") if version is not None else ""
+            )
+        return facts_by_project, version_ids, dict(row_counts), budget_allocations
+
+    return tuple(calculate(rows) for rows in flow_variants)
 
 
 def _cost_code_overrides_by_project(

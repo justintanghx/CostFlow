@@ -10,7 +10,7 @@ from decimal import Decimal
 
 from .project_rollup_jobs import (
     ProjectFinancialInputs,
-    compute_project_financial_facts,
+    compute_project_financial_pair,
     load_project_financial_inputs,
     project_financial_detail_values,
 )
@@ -652,8 +652,7 @@ def compute_financial_patch(inputs: ProjectFinancialInputs, impact: EditImpact) 
         "project_id": key[0], "cost_code": key[1], "contract_ids_json": key[2],
         "paid_amount": amount, "row_count": count,
     } for key, (amount, count) in sorted(grouped.items())])
-    before_result = compute_project_financial_facts(inputs)
-    after_result = compute_project_financial_facts(updated)
+    before_result, after_result = compute_project_financial_pair(inputs, updated.flow_rows)
     changed = tuple(project for project in impact.project_ids
                     if before_result[0][project] != after_result[0][project]
                     or {key: value for key, value in before_result[2].items() if key[0] == project}
