@@ -3326,3 +3326,12 @@ comparison context and preserves the original project-reader transformations.
 It never computes costs or fetches data. A scalar consumer must independently
 bind those context versions and the complete target root before activating the
 normalized row; successful normalization alone is not a freshness proof.
+
+New v3 project facts and scalar receipts bind the Cost Code dictionary with a
+shared `cost_code_dictionary.v1` content reference, covering the selected display
+columns in stable code order. Fact reads validate that reference against their
+dictionary. Scalar candidate preparation requires it to match the cached
+generation, otherwise retaining revalidation. Old packets remain readable and
+v2 conversion omits the reference, but a packet lacking it cannot satisfy a new
+receipt's dictionary binding. Other context and complete-root checks remain
+required before delta activation.

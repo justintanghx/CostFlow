@@ -2413,6 +2413,8 @@ class HttpCloudRuntime:
                 if len(matches) != 1:
                     continue  # Complete authority is still required when no unique base is cached.
                 snapshot = matches[0]
+                if "dictionary_refs" in item and item["dictionary_refs"] != snapshot.payload.get("dictionary_refs"):
+                    continue  # A valid ACK can depend on a newer dictionary than this cached generation.
                 rows = snapshot.payload.get("scope", {}).get("project_financial_rows", ())
                 if len(rows) != 1 or rows[0].get("project_id") != project:
                     raise ValueError("cached scalar financial scope is invalid")

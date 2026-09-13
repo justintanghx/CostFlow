@@ -61,6 +61,17 @@ def project_facts_content_hash(payload: Mapping) -> str:
     return hashlib.sha256(data.encode("utf-8")).hexdigest()
 
 
+def cost_code_dictionary_ref(rows) -> dict:
+    """Content version of the shared dictionary used by project displays."""
+    fields = ("code", "description", "desc_zh", "scope_en", "scope_zh", "level", "sort_index")
+    selected = [{key: row.get(key) for key in fields} for row in rows]
+    identities = [row["code"] for row in selected]
+    if any(not isinstance(code, str) or not code for code in identities) or len(set(identities)) != len(identities):
+        raise ReadModelUnavailable("project dictionary identity is ambiguous")
+    return {"schema_version": "cost_code_dictionary.v1", "content_hash": project_facts_content_hash(
+        {"rows": sorted(selected, key=lambda row: row["code"])})}
+
+
 def pack_project_facts(scope, *, org_id, project_id, revision, component_revisions,
                        profile=None, supplier_masters=(), payment_facts=None, contract_links=None,
                        authority=None, presentation_context=None, canonical_financial_values=False):
@@ -117,6 +128,8 @@ def pack_project_facts(scope, *, org_id, project_id, revision, component_revisio
         "payment_facts": dict(payment_facts or {}), "contract_links": dict(contract_links or {}),
         "authority": dict(authority or {}), "presentation_context": dict(presentation_context or {}),
     }
+    if canonical_financial_values:
+        payload["dictionary_refs"] = {"cost_code_dict": cost_code_dictionary_ref(compact_scope["cost_code_rows"])}
     # Freeze database Decimals/dates into precisely the representation hashed
     # and transmitted by the API, without retaining database-owned objects.
     return json.loads(json.dumps(payload, ensure_ascii=False, default=_json_default, allow_nan=False))
@@ -171,6 +184,7 @@ def project_facts_v2(payload):
     result = deepcopy(payload)
     result["schema_version"] = SCHEMA_VERSION
     result["scope"]["facts"] = scope["facts"]
+    result.pop("dictionary_refs", None)
     for row in result["scope"]["project_financial_rows"]:
         row["values"].pop("financial_by_cost_code", None)
     return result
@@ -214,6 +228,10 @@ def _validate_project_identity(payload, expected_org_id, expected_project_id):
 
 def _unpack_project_scope(payload, expected_project_id):
     scope = deepcopy(dict(payload.get("scope") or {}))
+    if "dictionary_refs" in payload and payload["dictionary_refs"] != {
+        "cost_code_dict": cost_code_dictionary_ref(scope.get("cost_code_rows") or ())
+    }:
+        raise ReadModelUnavailable("project dictionary content version mismatch")
     sources = list(payload.get("source_records") or ())
     source_fields = _LEGACY_SOURCE_FIELDS if payload.get("schema_version") == "project_facts.v1" else _SOURCE_FIELDS
     flows, row_ids = [], set()

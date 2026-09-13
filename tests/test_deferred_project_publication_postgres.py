@@ -248,6 +248,7 @@ def test_atomic_scalar_repository_commit_and_idempotent_retry(
                             assert materialized.completed == 1 and not materialized.failed
                             facts, _, _, _ = _read_clients(postgres_dsn, expected_cost=expected_cost)
                             assert facts["schema_version"] == "project_facts.v3"
+                            assert facts["dictionary_refs"] == project_delta["dictionary_refs"]
                             assert "facts" not in facts["scope"]
                             authority = project_delta["presentation_authority"]
                             assert facts["authority"]["cost_code"][authority["row_key"]] == authority["descriptor"]

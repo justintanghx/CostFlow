@@ -54,6 +54,23 @@ def _canonical_financial_fixture():
     return scope, old, new
 
 
+def test_canonical_dictionary_reference_binds_content_and_preserves_legacy_reads():
+    from costflow.services.project_facts import cost_code_dictionary_ref, project_facts_v2
+
+    _scope, old, packet = _canonical_financial_fixture()
+    rows = packet["scope"]["cost_code_rows"]
+    assert packet["dictionary_refs"]["cost_code_dict"] == cost_code_dictionary_ref(list(reversed(rows)))
+    assert project_facts_v2(packet) == old
+    legacy = deepcopy(packet)
+    legacy.pop("dictionary_refs")
+    assert unpack_project_facts(legacy, expected_hash=project_facts_content_hash(legacy),
+        expected_org_id="local", expected_project_id="project-1")["entries"]
+    packet["scope"]["cost_code_rows"][0]["description"] = "Changed after this context was published"
+    with pytest.raises(ReadModelUnavailable, match="dictionary content version"):
+        unpack_project_facts(packet, expected_hash=project_facts_content_hash(packet),
+                             expected_org_id="local", expected_project_id="project-1")
+
+
 def test_shared_leaf_normalization_preserves_sources_and_explicit_context():
     from costflow.services.project_fact_views import normalize_project_flow_input
 

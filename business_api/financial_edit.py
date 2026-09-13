@@ -58,18 +58,21 @@ def scalar_committed_delta(prepared, publication, *, client_mutation_id):
     Financial hashes identify these value bodies only. They are not FLOW bucket
     roots, whose protocol/cache integration is a separate publication contract.
     """
+    from costflow.services.project_facts import cost_code_dictionary_ref
+
     from .change_events import canonical_content_hash
 
     before, after = prepared.before, publication["leaf"]
     previous = {project: entry["values"] for project, entry in prepared.snapshot.financial_baseline.items()}
     current = publication["financial_values"]
     projects = {}
+    dictionary_refs = {"cost_code_dict": cost_code_dictionary_ref(prepared.inputs.cost_code_rows)}
     for project in sorted({before["project_id"], after["project_id"], *current}):
         item = {"upserted_leaves": [after] if after["project_id"] == project else [],
                 "deleted_leaf_ids": [before["row_id"]] if before["project_id"] == project != after["project_id"] else [],
                 "edited_field": prepared.field,
                 "base_leaf_revision": before["output_revision"] if before["project_id"] == project else None,
-                "target_leaf_revision": after["output_revision"]}
+                "target_leaf_revision": after["output_revision"], "dictionary_refs": dictionary_refs}
         if "presentation_leaf" in publication:
             item["presentation_schema"] = "project_flow_input.v1"
             item["presentation_leaf"] = publication["presentation_leaf"] if after["project_id"] == project else None

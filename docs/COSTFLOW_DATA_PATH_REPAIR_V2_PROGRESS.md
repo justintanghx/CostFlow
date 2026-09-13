@@ -36,6 +36,32 @@ No production changes, final Gate, production migrations or performance claims h
 made. Each status requires evidence; a passing pure helper test does not satisfy
 PostgreSQL, real UI, independent clients or the full-scale timing requirements.
 
+## Scalar dictionary context checkpoint, 2026-09-13
+
+- New v3 project facts and scalar ACK/SSE share a `cost_code_dictionary.v1`
+  content reference over the same selected dictionary columns, ordered by stable
+  code. Display/translation/sort metadata participate; input row order does not.
+  The reference is small and does not copy the dictionary into each edit.
+- Project fact reads verify the reference against their own dictionary. Runtime
+  scalar candidate preparation additionally requires the receipt's dictionary
+  reference to equal its verified cached baseline. A legitimate newer dictionary
+  yields no candidate and retains revalidation; malformed references fail
+  verification. This prevents matching financial values from hiding a stale
+  dictionary context. Contracts/comparisons and complete roots still need their
+  own binding before local activation.
+- Existing v3 packets without references remain readable, but cannot satisfy a
+  new scalar dictionary reference. v2 conversion removes the additional member
+  and preserves its prior shape. No historical bytes/hashes are rewritten.
+- Client/view regression: 108 passed in 13.46 s
+  (`.codex/scalar-dictionary-context-client.xml`). Coverage includes changed and
+  malformed receipt references, dictionary-content mismatch even with a newly
+  computed outer packet hash, stable row ordering and old-format compatibility.
+  Eight real PostgreSQL scalar/OCC/outbox cases passed in 29.49 s
+  (`.codex/scalar-dictionary-context-postgres.xml`); materialized v3 facts and the
+  actual scoped receipt carry identical references. Ruff/whitespace passed.
+- No full-scale timing, final Gate, deployment or complete-delta activation is
+  claimed. The V2 goal and remaining packages remain open.
+
 ## Shared leaf display normalization checkpoint, 2026-09-13
 
 - The retained project-reader normalization now lives in shared
