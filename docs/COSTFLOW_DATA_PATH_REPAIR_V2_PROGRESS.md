@@ -21,6 +21,20 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ### Scalar display identity checkpoint (overall implementation incomplete)
 
+- Snapshot manifests now name their digest algorithm: legacy
+  `snapshot_canonical.v1` remains the default; `project_bucket_root.v2` verifies
+  only sealed ProjectFactStore content with matching project/org/revision.
+  Unknown/malformed algorithms, plain mutable payloads, wrong scopes and use
+  of a root as a legacy digest are rejected. Root verification does not invoke
+  whole-JSON hashing. Manifest parsing preserves the explicit algorithm.
+- The new root envelope is a staged contract, not an activated edit path.
+  Existing disk-cache records cannot persist its algorithm/sequence yet, so
+  root-envelope persistence explicitly fails before writing. Encrypted delta
+  persistence and source/view-authority consumers must be connected before
+  enabling root-based cache activation. Continuous-edit sequence binding is
+  still required. The 147 runtime tests, focused root-envelope cases and Ruff
+  passed; no performance, release or whole-plan completion is claimed.
+
 - The client candidate path now derives source/leaf, old/new authority-route,
   financial, comparison and metadata node changes for same-project amount,
   code, remark and contract edits. `ProjectFactStore.prepare_content_index`

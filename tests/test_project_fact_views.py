@@ -72,11 +72,17 @@ def test_canonical_dictionary_reference_binds_content_and_preserves_legacy_reads
 
 
 def test_complete_project_cache_freezes_values_and_reuses_verified_indexes(tmp_path, monkeypatch):
+    from dataclasses import replace
+
     from costflow.services.cloud_runtime import (
         CloudScope,
         SnapshotEnvelope,
         SnapshotManifest,
+        SnapshotVerificationError,
         VerifiedSnapshotStore,
+        _manifest_from_payload,
+        _validate_manifest,
+        _verify_snapshot,
     )
     from costflow.services.project_bucket_hash import project_bucket_index
     from costflow.services.project_fact_store import ProjectFactStore
@@ -95,6 +101,36 @@ def test_complete_project_cache_freezes_values_and_reuses_verified_indexes(tmp_p
     assert store.bucket_index.manifest() == packet["bucket_manifest"]
     assert canonical_snapshot_content_hash(store) == digest
     assert cache.activate(activated).payload is store
+    root_manifest = replace(manifest, content_hash_schema="project_bucket_root.v2", content_hash=store.bucket_index.root)
+    for schema in ("snapshot_canonical.v1", "project_bucket_root.v2", "unknown", None, {}):
+        parsed = _manifest_from_payload(manifest.scope, {"revision": manifest.revision, "content_hash": digest,
+            "state": "ready", "content_hash_schema": schema})
+        assert parsed.content_hash_schema == schema
+        if schema not in ("snapshot_canonical.v1", "project_bucket_root.v2"):
+            with pytest.raises(SnapshotVerificationError):
+                _validate_manifest(parsed)
+    root_envelope = replace(activated, manifest=root_manifest)
+    def no_legacy_digest(*args, **kwargs):
+        raise AssertionError("root authority must not rehash complete JSON")
+    with monkeypatch.context() as guard:
+        guard.setattr("costflow.services.cloud_runtime.canonical_snapshot_content_hash", no_legacy_digest)
+        _verify_snapshot(root_envelope, expected=root_manifest)
+    for bad in (
+        replace(root_manifest, content_hash_schema="unknown"),
+        replace(root_manifest, content_hash=digest),
+        replace(root_manifest, revision="different"),
+        replace(root_manifest, scope=replace(root_manifest.scope, project_id="foreign")),
+        replace(root_manifest, scope=replace(root_manifest.scope, view_key="cost_code")),
+    ):
+        with pytest.raises(SnapshotVerificationError):
+            _verify_snapshot(replace(root_envelope, manifest=bad), expected=bad)
+    with pytest.raises(SnapshotVerificationError):
+        _verify_snapshot(replace(root_envelope, payload=dict(store)), expected=root_manifest)
+    legacy_with_root = replace(manifest, content_hash=store.bucket_index.root)
+    with pytest.raises(SnapshotVerificationError):
+        _verify_snapshot(replace(activated, manifest=legacy_with_root), expected=legacy_with_root)
+    with pytest.raises(SnapshotVerificationError, match="persistence is not yet supported"):
+        cache.activate(root_envelope)
     assert deepcopy(store) is store
     leaf = store["leaves"][0]
     assert store.leaf(leaf["row_id"]) is leaf

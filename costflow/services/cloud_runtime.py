@@ -180,6 +180,7 @@ class SnapshotManifest:
     presentation_contract_version: str = ""
     missing_requirements: tuple[str, ...] = ()
     preferences: dict[str, Any] = field(default_factory=dict, compare=False, repr=False)
+    content_hash_schema: str = "snapshot_canonical.v1"
 
 
 @dataclass(frozen=True)
@@ -1223,6 +1224,8 @@ class VerifiedSnapshotStore:
 
     def _activate_verified_envelope(self, envelope: SnapshotEnvelope, *, expected_flow_base_root=None) -> SnapshotEnvelope:
         """Persist an envelope already verified and validated by ``HttpCloudRuntime``."""
+        if envelope.manifest.content_hash_schema != "snapshot_canonical.v1":
+            raise SnapshotVerificationError("project root cache persistence is not yet supported")
         if (envelope.manifest.scope.view_key == "project_facts"
                 and envelope.payload.get("schema_version") == "project_facts.v3"
                 and "bucket_manifest" in envelope.payload):
@@ -3886,6 +3889,11 @@ def _validate_flow_page_identity(
 
 
 def _validate_manifest(manifest: SnapshotManifest) -> None:
+    if (not isinstance(manifest.content_hash_schema, str)
+            or manifest.content_hash_schema not in {"snapshot_canonical.v1", "project_bucket_root.v2"}):
+        raise SnapshotVerificationError("snapshot content hash schema is unsupported")
+    if manifest.content_hash_schema == "project_bucket_root.v2" and manifest.scope.view_key != "project_facts":
+        raise SnapshotVerificationError("project root authority requires complete project facts")
     if not all(
         (
             manifest.scope.account_id,
@@ -3938,7 +3946,17 @@ def _verify_snapshot(envelope: SnapshotEnvelope, *, expected: SnapshotManifest) 
             or embedded_footer != envelope.manifest.authoritative_footer
         ):
             raise SnapshotVerificationError("downloaded snapshot footer binding mismatch")
-    actual_hash = canonical_snapshot_content_hash(envelope.payload)
+    if expected.content_hash_schema == "project_bucket_root.v2":
+        from .project_fact_store import ProjectFactStore
+
+        store = envelope.payload
+        if (not isinstance(store, ProjectFactStore) or store.bucket_index.schema != expected.content_hash_schema
+                or store["org_id"] != expected.scope.org_id or store["project_id"] != expected.scope.project_id
+                or store.get("revision") != expected.revision):
+            raise SnapshotVerificationError("project root envelope lacks its verified content binding")
+        actual_hash = store.bucket_index.root
+    else:
+        actual_hash = canonical_snapshot_content_hash(envelope.payload)
     if actual_hash != expected.content_hash:
         raise SnapshotVerificationError("downloaded snapshot content hash mismatch")
 
@@ -4431,6 +4449,7 @@ def _manifest_from_payload(scope: CloudScope, payload: Mapping[str, Any]) -> Sna
         scope=scope,
         revision=str(payload.get("revision") or ""),
         content_hash=str(payload.get("content_hash") or ""),
+        content_hash_schema=payload.get("content_hash_schema", "snapshot_canonical.v1"),
         event_sequence=int(payload.get("event_sequence") or 0),
         state=str(payload.get("state") or "incomplete"),
         presentation_contract_version=str(
