@@ -42,6 +42,10 @@ class FlowValueDict(dict):
 
 
 def freeze_flow_value(value):
+    # Native JSON scalars are already immutable. Most values in a complete FLOW
+    # are scalars; avoid three container/subclass checks for each occurrence.
+    if value is None or type(value) in (str, int, float, bool):
+        return value
     if isinstance(value, (FlowValueDict, FlowValueList)):
         return value
     if isinstance(value, dict):

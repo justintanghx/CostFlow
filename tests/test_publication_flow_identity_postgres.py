@@ -104,6 +104,34 @@ def test_complete_flow_bundle_without_project_financial_publication(postgres_dsn
             record_property("in_process_request_ms", elapsed)
             payload = result["payload"]
             assert payload["complete"] and len(payload["rows"]) == extra_rows + 3
+            if extra_rows:
+                # Compare the retained token encoding with the current encoder
+                # on the same complete, immutable payload. Keep this diagnostic
+                # outside the user-path elapsed time recorded above.
+                import hashlib
+                import json
+                import time
+
+                from costflow.services.cloud_runtime import canonical_content_hash
+
+                started = time.perf_counter()
+                reference = hashlib.sha256()
+                parts, size = [], 0
+                encoder = json.JSONEncoder(ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+                for part in encoder.iterencode(payload):
+                    parts.append(part)
+                    size += len(part)
+                    if size >= 65536:
+                        reference.update("".join(parts).encode("utf-8"))
+                        parts.clear()
+                        size = 0
+                if parts:
+                    reference.update("".join(parts).encode("utf-8"))
+                record_property("canonical_hash_reference_ms", (time.perf_counter() - started) * 1000)
+                started = time.perf_counter()
+                current_hash = canonical_content_hash(payload)
+                record_property("canonical_hash_current_ms", (time.perf_counter() - started) * 1000)
+                assert current_hash == reference.hexdigest()
             metadata = payload["presentation"]["metadata"]
             assert "financial_contract" not in metadata
             display = build_cloud_financial_display(rows=payload["rows"], columns=[], view_key="flow",

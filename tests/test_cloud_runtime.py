@@ -29,6 +29,29 @@ def test_canonical_bytes_preserve_complete_json_contract():
                           separators=(",", ":")).encode("utf-8")
     chunks = list(_canonical_json_bytes(payload))
     assert b"".join(chunks) == expected
+    assert max(map(len, chunks)) <= 131072
+
+
+def test_canonical_encoder_bounds_allocations_for_nested_facts_and_long_text(monkeypatch):
+    from costflow.services.cloud_runtime import _canonical_json_bytes
+    from costflow.services.flow_row_store import freeze_flow_value
+
+    row = {"id": "row-1", "values": {str(i): {"value": "sample", "permission": {
+        "editable": True, "revision": 12}} for i in range(30)}}
+    payload = freeze_flow_value({"rows": [row] * 200, "remark": "中文\n" * 100000})
+    expected = json.dumps(payload, ensure_ascii=False, sort_keys=True,
+                          separators=(",", ":")).encode("utf-8")
+    encode = json.JSONEncoder.encode
+    allocations = []
+
+    def bounded_encode(self, value):
+        result = encode(self, value)
+        allocations.append(len(result.encode("utf-8")))
+        return result
+
+    monkeypatch.setattr(json.JSONEncoder, "encode", bounded_encode)
+    assert b"".join(_canonical_json_bytes(payload)) == expected
+    assert allocations and max(allocations) <= 65536
 
 
 @pytest.mark.parametrize("payload", [{"x": object()}, {1: 1, "x": 2}, {("x",): 1}])

@@ -3748,18 +3748,19 @@ def canonical_content_hash(payload: Any) -> str:
 
 def _canonical_json_bytes(payload: Any) -> Iterator[bytes]:
     """Keep the existing JSON contract while bounding temporary encoded buffers."""
-    encoder = json.JSONEncoder(ensure_ascii=False, separators=(",", ":"), sort_keys=True)
-    parts: list[str] = []
+    from .bounded_json import canonical_json_parts
+
+    parts: list[bytes] = []
     length = 0
-    for part in encoder.iterencode(payload):
+    for part in canonical_json_parts(payload):
         parts.append(part)
         length += len(part)
         if length >= 65536:
-            yield "".join(parts).encode("utf-8")
+            yield b"".join(parts)
             parts.clear()
             length = 0
     if parts:
-        yield "".join(parts).encode("utf-8")
+        yield b"".join(parts)
 
 
 def _compressed_snapshot_payload(payload: Any) -> bytes:

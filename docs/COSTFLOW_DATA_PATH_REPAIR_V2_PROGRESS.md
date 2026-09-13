@@ -19,6 +19,37 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Bounded whole-fact canonical encoding (overall implementation incomplete)
+
+- Extracted the existing conservative JSON allocation bound for reuse by the
+  server and client. Server publication retains its 256-node probe; snapshot
+  canonical hashing uses a 4096-node probe so ordinary nested facts reach one
+  C encoder call instead of repeated child probes/token iteration. Encoded
+  pieces remain at most 64 KiB; oversized nested facts and long text split into
+  bounded pieces. Sorted keys, Unicode bytes, numeric-key compatibility, errors,
+  circular-reference rejection and all content hashes remain unchanged.
+- Native JSON scalars now return directly from immutable-value construction;
+  nested containers and existing immutable objects keep their original behavior.
+- Focused runtime/transfer/bundle tests: 249 passed. After the scalar fast path,
+  14 affected immutable/store/canonical checks passed. Ruff and diff checks pass.
+  Added an allocation-bound contract and retained the complete PostgreSQL
+  fixture's same-payload old-encoder hash oracle; no protocol/hash waiver.
+- Real PostgreSQL/API/decoder result: 40,003 rows, verified end and EOF,
+  69,439,996 decoded bytes, 3,890,158 gzip bytes. Total user-path fixture time
+  87,882.01 ms = 59,005.76 ms server/transfer wait + 28,876.26 ms decode/verify.
+  The prior encoder-only run was 85,458.92 ms; host variability prevents assigning
+  whole-path differences entirely to this change. Both remain above 15 seconds.
+- On the exact same complete immutable payload in the final process, the old
+  encoder took 14,897.85 ms and the new encoder 11,707.49 ms (about 21% less),
+  producing identical hashes. This comparison runs after user-path timing and
+  does not hide verification inside a setup phase. Evidence:
+  `.codex/complete-flow-api-40000-bounded-and-freeze.xml` and
+  `.codex/complete-flow-api-40000-whole-fact-canonical.xml`.
+- This is a local one-project complete-data fixture, not the required 438-project
+  production-equivalent/network/Grid/memory qualification. Server construction,
+  redundant canonical representations and remaining client work still need
+  reduction. No final Gate, generated-doc pass, migration or release performed.
+
 ### Canonical encoder candidate rejected (overall implementation incomplete)
 
 - Tested sharing the existing bounded-subtree encoder with snapshot canonical
