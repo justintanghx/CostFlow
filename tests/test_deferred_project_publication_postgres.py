@@ -238,14 +238,15 @@ def test_scalar_candidate_chain_keeps_transfer_anchor_without_reopening(postgres
             import sqlite3
             import zlib
 
-            from costflow.services.project_block_cache import initialize, read_nodes, write
+            from costflow.services.project_block_cache import initialize, read, read_nodes, write
             from tests.test_cloud_runtime import _Protector
 
             local_cache = sqlite3.connect(tmp_path / "project-blocks.sqlite")
             initialize(local_cache)
             protector, encoded_buckets = _Protector(), []
             def encode(value):
-                encoded_buckets.append(value["bucket_id"])
+                if "bucket_id" in value:
+                    encoded_buckets.append(value["bucket_id"])
                 return protector.protect(zlib.compress(json.dumps(value, ensure_ascii=False).encode()))
             def persisted_blocks():
                 return local_cache.execute("select bucket_id,payload from verified_project_blocks order by bucket_id").fetchall()
@@ -343,6 +344,32 @@ def test_scalar_candidate_chain_keeps_transfer_anchor_without_reopening(postgres
                         org_id=successor["org_id"], project_id=successor["project_id"])
                 assert restored_nodes == complete_nodes
                 assert restored_index.manifest() == successor.bucket_index.manifest()
+                from costflow.services.project_fact_layout import (
+                    project_layout,
+                    restore_project_nodes,
+                )
+
+                layout = project_layout(successor)
+                rebuilt = restore_project_nodes(restored_nodes, layout, org_id=successor["org_id"],
+                    project_id=successor["project_id"], manifest=cache_head["manifest"])
+                assert rebuilt == {key: value for key, value in successor.items() if key != "preferences"}
+                with local_cache:
+                    local_cache.execute("BEGIN")
+                    assert read(local_cache, "reader:local:project-1", cache_head, decode,
+                        org_id=successor["org_id"], project_id=successor["project_id"]) == rebuilt
+                layout_bytes = local_cache.execute("SELECT payload FROM verified_project_layout").fetchone()[0]
+                with pytest.raises(ValueError, match="layout binding mismatch"), local_cache:
+                    local_cache.execute("BEGIN IMMEDIATE")
+                    corrupt_layout = {"scope_key": "different-account", "layout": layout}
+                    local_cache.execute("UPDATE verified_project_layout SET payload=?", (encode(corrupt_layout),))
+                    read(local_cache, "reader:local:project-1", cache_head, decode,
+                         org_id=successor["org_id"], project_id=successor["project_id"])
+                assert local_cache.execute("SELECT payload FROM verified_project_layout").fetchone()[0] == layout_bytes
+                bad_layout = json.loads(json.dumps(layout))
+                bad_layout[1]["leaves"][1].pop()
+                with pytest.raises(ValueError, match="authenticated content"):
+                    restore_project_nodes(restored_nodes, bad_layout, org_id=successor["org_id"],
+                        project_id=successor["project_id"], manifest=cache_head["manifest"])
                 with pytest.raises(ValueError, match="coverage is incomplete"), local_cache:
                     local_cache.execute("BEGIN IMMEDIATE")
                     local_cache.execute("DELETE FROM verified_project_blocks WHERE bucket_id=0")

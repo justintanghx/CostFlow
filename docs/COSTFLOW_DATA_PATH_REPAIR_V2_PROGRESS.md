@@ -21,6 +21,16 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ### Scalar display identity checkpoint (overall implementation incomplete)
 
+- Protected project layout persistence and canonical reconstruction now preserve
+  source/leaf order, supplier/financial/comparison order and empty containers.
+  Layout contains references, not a second business-value copy. Its hash is
+  returned in the cache head; unchanged layouts are not rewritten. The real
+  PostgreSQL successor chain reconstructs each stored generation exactly and
+  rejects missing leaves or a layout bound to another account. This still uses
+  a test protector; production cache-head integration and UI activation are
+  pending. Identity-layout construction still scans lists and is not a measured
+  P3/P5 performance result.
+
 - The project bucket cache helper now writes only changed canonical buckets in
   the caller's SQLite transaction, with publication/sequence/account binding.
   Complete reads reject missing buckets, wrong identities and content differing

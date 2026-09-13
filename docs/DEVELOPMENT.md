@@ -3543,8 +3543,14 @@ project, publication anchor and consecutive delta sequence are checked. Initial
 writes cover all 256 buckets. Reads require complete bucket coverage, scope and
 node identity binding, and recompute the complete root against the authenticated
 head. They return immutable canonical nodes, not an activated project view.
-Protected-head persistence, ordering reconstruction and root-envelope activation
-remain pending; the existing activation guard stays in force.
+An independently protected layout stores node identities and container shape,
+preserving collection order, empty containers and source-to-leaf references.
+Its digest is bound into the returned cache head. Unchanged layouts are not
+rewritten. Recovery verifies layout scope/digest, reconstructs canonical facts,
+then verifies their root again; it does not trust source positions from disk.
+Protected-head integration and root-envelope activation remain pending; the
+existing activation guard stays in force. Layout construction currently scans
+identity lists and needs retained-layout optimization before performance claims.
 
 Migration 073 separates a content head's incremental sequence/operation from
 its full snapshot revision and transfer-hash anchor. Prepared patches are

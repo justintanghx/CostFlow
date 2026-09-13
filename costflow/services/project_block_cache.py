@@ -1,8 +1,9 @@
 """Project content buckets written inside the existing cache transaction."""
 
-from .flow_bucket_hash import bucket_id
+from .flow_bucket_hash import _hash, bucket_id
 from .flow_row_store import freeze_flow_value
 from .project_bucket_hash import ProjectBucketIndex, prepare_project_bucket_patch
+from .project_fact_layout import project_layout, restore_project_nodes
 from .project_fact_store import ProjectFactStore
 
 
@@ -10,10 +11,12 @@ def initialize(conn):
     conn.execute("CREATE TABLE IF NOT EXISTS verified_project_blocks (scope_key TEXT NOT NULL, "
                  "bucket_id INTEGER NOT NULL CHECK(bucket_id BETWEEN 0 AND 255), payload BLOB NOT NULL, "
                  "PRIMARY KEY(scope_key,bucket_id))")
+    conn.execute("CREATE TABLE IF NOT EXISTS verified_project_layout (scope_key TEXT PRIMARY KEY, payload BLOB NOT NULL)")
 
 
 def clear(conn, scope_key):
     conn.execute("DELETE FROM verified_project_blocks WHERE scope_key=?", (scope_key,))
+    conn.execute("DELETE FROM verified_project_layout WHERE scope_key=?", (scope_key,))
 
 
 def write(conn, scope_key, store, encode, *, previous=None):
@@ -58,9 +61,17 @@ def write(conn, scope_key, store, encode, *, previous=None):
             raise ValueError("project cache protector returned no bytes")
         conn.execute("INSERT OR REPLACE INTO verified_project_blocks(scope_key,bucket_id,payload) VALUES(?,?,?)",
                      (scope_key, number, protected))
+    layout = project_layout(store)
+    layout_hash = _hash(layout)
+    if previous is None or previous.get("layout_hash") != layout_hash:
+        protected = encode({"scope_key": scope_key, "layout": layout})
+        if not isinstance(protected, bytes) or not protected:
+            raise ValueError("project cache protector returned no layout bytes")
+        conn.execute("INSERT OR REPLACE INTO verified_project_layout(scope_key,payload) VALUES(?,?)",
+                     (scope_key, protected))
     return {"schema": "project_blocks.v1", "scope_key": scope_key, "org_id": store["org_id"],
             "project_id": store["project_id"], "publication_revision": store.publication_revision,
-            "delta_sequence": store.delta_sequence, "manifest": manifest}
+            "delta_sequence": store.delta_sequence, "manifest": manifest, "layout_hash": layout_hash}
 
 
 def read_nodes(conn, scope_key, head, decode, *, org_id, project_id):
@@ -107,3 +118,17 @@ def read_nodes(conn, scope_key, head, decode, *, org_id, project_id):
     if index.manifest() != manifest:
         raise ValueError("project cache content differs from its authenticated head")
     return freeze_flow_value(nodes), index
+
+
+def read(conn, scope_key, head, decode, *, org_id, project_id):
+    """Restore canonical facts after both content and ordering are authenticated."""
+    nodes, _ = read_nodes(conn, scope_key, head, decode, org_id=org_id, project_id=project_id)
+    record = conn.execute("SELECT payload FROM verified_project_layout WHERE scope_key=?", (scope_key,)).fetchone()
+    if record is None:
+        raise ValueError("project cache layout is missing")
+    body = decode(bytes(record[0]))
+    if (not isinstance(body, dict) or body.get("scope_key") != scope_key
+            or not isinstance(head.get("layout_hash"), str) or _hash(body.get("layout")) != head["layout_hash"]):
+        raise ValueError("project cache layout binding mismatch")
+    return restore_project_nodes(nodes, body["layout"], org_id=org_id, project_id=project_id,
+                                 manifest=head["manifest"])
