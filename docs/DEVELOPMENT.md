@@ -3772,3 +3772,10 @@ contract and manual-override rules once and uses the same calculation as full
 project recomputation for both variants. Prepared inputs are local to the call;
 they are never reused across transactions or dependency revisions. Each result
 owns its allocation mapping, and the captured input records remain unchanged.
+
+FLOW bucket-store replacement candidates retain the immutable row-position and
+identity-order indexes when no identities are inserted or deleted. They copy
+only the reference vector and replace known positions, without inspecting the
+unchanged rows. Insert/delete candidates rebuild order as required. Activation
+still requires validated scope, base/target roots, buckets and event authority;
+the legacy runtime delta path is a separate compatibility implementation.

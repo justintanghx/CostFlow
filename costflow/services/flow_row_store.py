@@ -104,16 +104,23 @@ class FlowRowStore(FlowValueList):
         replacements = {row["row_key"]: row for row in upserts}
         removed = set(deletes)
         candidate = list.__new__(type(self))
-        list.__init__(candidate, (replacements.get(row["row_key"], row)
-                                 for row in self if row["row_key"] not in removed))
-        list.extend(candidate, (row for row in upserts if row["row_key"] not in self.row_id_to_position))
         candidate.context = frozen_context
         candidate.bucket_index = index
-        candidate.row_id_to_position = MappingProxyType({row["row_key"]: position
-                                                         for position, row in enumerate(candidate)})
-        if not deletes and all(row["row_key"] in self.row_id_to_position for row in upserts):
+        if not deletes and all(identity in self.row_id_to_position for identity in replacements):
+            # Copy references for atomic activation, not business values. Existing
+            # identities keep their positions, so no unchanged row needs inspection
+            # and the immutable position/order indexes can be shared verbatim.
+            list.__init__(candidate, list.__iter__(self))
+            for identity, row in replacements.items():
+                list.__setitem__(candidate, self.row_id_to_position[identity], row)
+            candidate.row_id_to_position = self.row_id_to_position
             candidate.identity_order, candidate.order_hash = self.identity_order, self.order_hash
         else:
+            list.__init__(candidate, (replacements.get(row["row_key"], row)
+                                     for row in self if row["row_key"] not in removed))
+            list.extend(candidate, (row for row in upserts if row["row_key"] not in self.row_id_to_position))
+            candidate.row_id_to_position = MappingProxyType({row["row_key"]: position
+                                                             for position, row in enumerate(candidate)})
             candidate.identity_order = FlowValueList(candidate.row_id_to_position)
             candidate.order_hash = identity_order_hash(candidate.identity_order)
         return candidate

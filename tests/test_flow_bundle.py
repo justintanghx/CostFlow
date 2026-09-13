@@ -19,7 +19,7 @@ from costflow.services.flow_bundle import FlowBundleError, read_flow_bundle
 from costflow.services.flow_row_store import FlowRowStore
 
 
-def test_row_store_retains_verified_rows_and_prepares_isolated_delta():
+def test_row_store_retains_verified_rows_and_prepares_isolated_delta(monkeypatch):
     _, payload, encoded = _fixture()
     result = read_flow_bundle([encoded])
     store = result["payload"]["rows"]
@@ -36,8 +36,17 @@ def test_row_store_retains_verified_rows_and_prepares_isolated_delta():
     target_index = store.bucket_index.changed(context=target_context, upserts=[replacement])
     changes = {number: value for number, value in enumerate(target_index.bucket_hashes)
                if value != store.bucket_index.bucket_hashes[number]}
-    candidate = store.prepare_delta(base_root=store.bucket_index.root, target_context=target_context,
-        target_root=target_index.root, changed_bucket_hashes=changes, upserts=[replacement])
+    from costflow.services.flow_row_store import FlowValueDict
+
+    def no_unchanged_row_lookup(row, key):
+        if key == "row_key" and dict.get(row, "row_key") == "r2":
+            raise AssertionError("replacement must not inspect unchanged row identities")
+        return dict.__getitem__(row, key)
+    with monkeypatch.context() as guard:
+        guard.setattr(FlowValueDict, "__getitem__", no_unchanged_row_lookup)
+        candidate = store.prepare_delta(base_root=store.bucket_index.root, target_context=target_context,
+            target_root=target_index.root, changed_bucket_hashes=changes, upserts=[replacement])
+    assert candidate.row_id_to_position is store.row_id_to_position
     assert candidate.row("r2") is store.row("r2")
     assert candidate.identity_order is store.identity_order
     assert candidate.order_hash == store.order_hash
@@ -58,6 +67,45 @@ def test_row_store_context_and_payload_share_one_frozen_candidate_catalog():
     assert deepcopy(decoded)["candidate_sources"] is decoded["candidate_sources"]
     with pytest.raises(TypeError):
         decoded["candidate_sources"]["vendor_master"]["options"][0]["value"] = "another"
+
+
+def test_large_row_store_replacements_retain_indexes_and_converge(record_testsuite_property):
+    import gc
+    import tracemalloc
+
+    base = FlowRowStore({"schema": "test", "scope_key": "authorized", "view_key": "flow", "revision": 1},
+        [{"row_key": f"r{i}", "values": {"amount": i}} for i in range(40000)])
+    current = base
+    tracemalloc.start()
+    try:
+        for revision in range(2, 102):
+            replacement = {"row_key": "r123", "values": {"amount": revision}}
+            context = {**current.context, "revision": revision}
+            expected = current.bucket_index.changed(context=context, upserts=[replacement])
+            hashes = {number: value for number, value in enumerate(expected.bucket_hashes)
+                      if value != current.bucket_index.bucket_hashes[number]}
+            previous = current
+            current = previous.prepare_delta(base_root=previous.bucket_index.root, target_context=context,
+                target_root=expected.root, changed_bucket_hashes=hashes, upserts=[replacement])
+            assert current.row_id_to_position is base.row_id_to_position
+            assert current.identity_order is base.identity_order
+            assert current.row("r39999") is base.row("r39999")
+            assert previous.row("r123")["values"]["amount"] != revision
+        del previous
+        gc.collect()
+        retained, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert base.row("r123")["values"]["amount"] == 123
+    assert current.row("r123")["values"]["amount"] == 101
+    assert FlowBucketIndex(current.context, current).root == current.bucket_index.root
+    # Allow allocator bookkeeping while rejecting retention of all 100 complete
+    # reference vectors (at least 32 MB before accounting for any hash indexes).
+    assert retained < 8 * 1024 * 1024
+    record_testsuite_property("flow_store_replacement_memory", json.dumps({
+        "rows": 40000, "replacements": 100, "retained_python_bytes": retained,
+        "peak_python_bytes": peak, "includes_initial_store": False,
+    }))
 
 
 @pytest.mark.parametrize("fault", ["base", "target", "bucket", "scope", None])

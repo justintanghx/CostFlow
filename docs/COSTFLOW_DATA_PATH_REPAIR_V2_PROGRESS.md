@@ -19,6 +19,25 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### FLOW replacement-only store updates (overall implementation incomplete)
+
+- `FlowRowStore.prepare_delta` previously inspected every unchanged row identity
+  and rebuilt its complete position mapping for a one-row replacement. A guarded
+  existing regression reproduced that read. Replacement-only candidates now copy
+  the reference vector for atomic isolation, replace known positions and share
+  immutable identity/position/order indexes. Insert/delete candidates retain their
+  separate order-building path; root, bucket and scope checks remain unchanged.
+- All 52 existing bundle/store checks passed. A new 40,000-row/100-replacement
+  regression verifies original-version isolation, index and unaffected-object
+  sharing, and convergence with a fresh full bucket calculation. After GC the
+  replacement phase retained 337,648 traced Python bytes, peak 719,161 bytes.
+  Initial-store construction and native/Qt memory are excluded, so this is not
+  the complete-client 384 MiB acceptance or real user-entry performance evidence.
+- Ruff and diff checks passed. The full FLOW scalar ACK/SSE binding is still
+  pending: the existing runtime's legacy delta path retains canonical-blob
+  processing, while this verified bucket-store candidate method is not yet that
+  end-to-end path. No claim of P4/P5 completion, full Gate or release is made.
+
 ### Reuse unchanged financial rule preparation (overall implementation incomplete)
 
 - A 40,000-added-source/438-project PostgreSQL regression selected the target
