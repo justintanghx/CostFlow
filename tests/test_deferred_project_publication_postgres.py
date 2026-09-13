@@ -197,6 +197,43 @@ def test_atomic_scalar_repository_commit_and_idempotent_retry(
                         published = (await _rows(repository, "select values from business_project_financial_current_read where project_id=%s", (project,)))[0]["values"]
                         assert reconstructed == published
                         assert canonical_content_hash(reconstructed) == patch["target_value_hash"]
+                        if field == "split_amount" and project == "project-1":
+                            _admit(postgres_dsn, project)
+                            materialized = await repository.run_queued_compute_jobs(max_jobs=1)
+                            assert materialized.completed == 1 and not materialized.failed
+                            facts, _, _, _ = _read_clients(postgres_dsn, expected_cost=expected_cost)
+                            assert facts["schema_version"] == "project_facts.v3"
+                            assert "facts" not in facts["scope"]
+                            baseline = facts["scope"]["project_financial_rows"][0]["values"]
+                            assert canonical_content_hash(baseline) == patch["target_value_hash"]
+                            from fastapi.testclient import TestClient
+
+                            from business_api.app import create_app
+                            from business_api.config import Settings
+
+                            class Auth:
+                                async def user_from_bearer(self, token):
+                                    return UserContext(user_id="test", role="super_admin")
+
+                            provider = PostgresReadModelProvider(postgres_dsn)
+                            app = create_app(Settings(api_version="0.1.0", min_client_version="2.2.0",
+                                supabase_url="http://kong:8000", supabase_anon_key="anon"),
+                                auth_backend=Auth(), read_model_provider=provider)
+                            try:
+                                with TestClient(app) as client:
+                                    for schema in ("project_facts.v2", "project_facts.v3"):
+                                        response = client.get("/runtime/snapshots", params={"scope_key": project, "view_key": "project_facts"},
+                                            headers={"Authorization": "Bearer valid", "X-CostFlow-Actor-Session-Id": "test",
+                                                     "X-CostFlow-Client-Version": "2.3.4", "X-CostFlow-Presentation-Contract": "costflow.view_presentation.v4",
+                                                     "X-CostFlow-Project-Facts": schema})
+                                        assert response.status_code == 200, response.text
+                                        packet = response.json()["payload"]
+                                        assert packet["schema_version"] == schema
+                                        assert ("facts" in packet["scope"]) == (schema == "project_facts.v2")
+                                        if schema == "project_facts.v3":
+                                            assert canonical_content_hash(packet["scope"]["project_financial_rows"][0]["values"]) == patch["target_value_hash"]
+                            finally:
+                                provider.close()
                 if field == "split_amount":
                     from business_api.repository import MutationRejected, RevisionConflict
 

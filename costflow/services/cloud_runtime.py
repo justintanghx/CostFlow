@@ -2713,9 +2713,13 @@ class HttpxCloudRuntimeAdapter:
         verify: bool | Any = True,
         timeout_seconds: float = 30.0,
         flow_bundle_enabled: bool = False,
+        project_facts_schema: str = "project_facts.v2",
         sse_read_timeout_seconds: float = _SSE_HEARTBEAT_SAFE_READ_TIMEOUT_SECONDS,
     ) -> None:
         self._flow_bundle_enabled = bool(flow_bundle_enabled)
+        if project_facts_schema not in {"project_facts.v2", "project_facts.v3"}:
+            raise ValueError("unsupported project facts client schema")
+        self._project_facts_schema = project_facts_schema
         self._base_url = str(base_url or "").rstrip("/")
         self._token_provider = token_provider
         self._session_id_provider = session_id_provider
@@ -3209,7 +3213,7 @@ class HttpxCloudRuntimeAdapter:
             "X-CostFlow-Actor-Session-Id": session_id,
             "X-CostFlow-Client-Version": str(__version__),
             "X-CostFlow-Presentation-Contract": PRESENTATION_CONTRACT_VERSION,
-            "X-CostFlow-Project-Facts": "project_facts.v2",
+            "X-CostFlow-Project-Facts": self._project_facts_schema,
             "X-CostFlow-Operation-Id": uuid.uuid4().hex,
             "X-CostFlow-Diagnostics-Id": uuid.uuid4().hex,
         }
@@ -3846,13 +3850,15 @@ def _validate_project_view_source(envelope: SnapshotEnvelope) -> None:
     authority = payload.get("source_authority")
     if source is None and authority is None:
         return
-    from .project_facts import ASSEMBLER_VERSION, SCHEMA_VERSION
+    from .project_facts import ASSEMBLER_VERSION, CANONICAL_FINANCIAL_SCHEMA, SCHEMA_VERSION
 
     if source is None or not isinstance(authority, dict):
         raise SnapshotVerificationError("local view source manifest is missing")
+    if authority.get("schema_version") not in {SCHEMA_VERSION, CANONICAL_FINANCIAL_SCHEMA}:
+        raise SnapshotVerificationError("local view source schema is unsupported")
     scope = envelope.manifest.scope
     expected = {
-        "schema_version": SCHEMA_VERSION, "content_hash": source.content_hash,
+        "schema_version": authority["schema_version"], "content_hash": source.content_hash,
         "org_id": scope.org_id, "project_id": scope.project_id,
         "revision": source.revision, "assembler_version": ASSEMBLER_VERSION,
     }

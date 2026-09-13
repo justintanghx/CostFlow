@@ -16,6 +16,8 @@ from copy import deepcopy
 from datetime import UTC, datetime
 
 SCHEMA_VERSION = "project_facts.v2"
+CANONICAL_FINANCIAL_SCHEMA = "project_facts.v3"
+COST_CODE_FINANCIAL_FACT_SCHEMA_VERSION = "costflow.project_cost_code_financial_fact.v12"
 ASSEMBLER_VERSION = "project_fact_views.v1"
 VIEW_KEYS = frozenset({"cost_code", "fee_category", "supplier", "cost_summary_detail", "payment", "cost_summary"})
 
@@ -61,7 +63,7 @@ def project_facts_content_hash(payload: Mapping) -> str:
 
 def pack_project_facts(scope, *, org_id, project_id, revision, component_revisions,
                        profile=None, supplier_masters=(), payment_facts=None, contract_links=None,
-                       authority=None, presentation_context=None):
+                       authority=None, presentation_context=None, canonical_financial_values=False):
     """Pack one already-authorized project without repeating source records per leaf."""
     org_id, project_id = str(org_id), str(project_id)
     if not org_id or not project_id or tuple(scope.get("project_ids") or ()) != (project_id,):
@@ -90,11 +92,13 @@ def pack_project_facts(scope, *, org_id, project_id, revision, component_revisio
     for raw in scope.get("project_financial_rows") or ():
         row = dict(raw)
         row["values"] = {key: value for key, value in dict(row.get("values") or {}).items()
-                         if key != "financial_by_cost_code"}
+                         if canonical_financial_values or key != "financial_by_cost_code"}
         financial_rows.append(row)
     # The final JSON freeze below detaches the complete payload, including all
     # nested scope values. Copy only the containers changed while assembling it.
     compact_scope = {key: scope[key] for key in _SCOPE_FIELDS if key in scope}
+    if canonical_financial_values:
+        compact_scope.pop("facts", None)
     compact_scope.update(
         cost_code_rows=list(scope.get("cost_code_rows") or ()),
         # Publisher supplies an authorized candidate directory. This function
@@ -106,7 +110,7 @@ def pack_project_facts(scope, *, org_id, project_id, revision, component_revisio
                                           dict(scope.get("cost_code_override_revisions") or {}).items())],
     )
     payload = {
-        "schema_version": SCHEMA_VERSION, "assembler_version": ASSEMBLER_VERSION,
+        "schema_version": CANONICAL_FINANCIAL_SCHEMA if canonical_financial_values else SCHEMA_VERSION, "assembler_version": ASSEMBLER_VERSION,
         "org_id": org_id, "project_id": project_id, "revision": str(revision),
         "component_revisions": dict(component_revisions), "source_records": sources, "leaves": leaves,
         "scope": compact_scope, "profile": dict(profile or {}), "supplier_masters": list(supplier_masters),
@@ -130,6 +134,8 @@ def legacy_project_facts(payload):
     """Retain v1 reads only where its record-level display remains lossless."""
     if payload.get("schema_version") == "project_facts.v1":
         return deepcopy(payload)
+    if payload.get("schema_version") == CANONICAL_FINANCIAL_SCHEMA:
+        payload = project_facts_v2(payload)
     if payload.get("schema_version") != SCHEMA_VERSION:
         raise ReadModelUnavailable("project facts schema is unsupported")
     result = deepcopy(payload)
@@ -152,6 +158,21 @@ def legacy_project_facts(payload):
     for index, values in shared.items():
         result["source_records"][index].update(values)
     result["schema_version"] = "project_facts.v1"
+    return result
+
+
+def project_facts_v2(payload):
+    """Materialize the old display representation for a v2 reader only."""
+    if payload.get("schema_version") == SCHEMA_VERSION:
+        return deepcopy(payload)
+    if payload.get("schema_version") != CANONICAL_FINANCIAL_SCHEMA:
+        raise ReadModelUnavailable("canonical project facts schema is unsupported")
+    scope = _unpack_project_scope(payload, payload["project_id"])
+    result = deepcopy(payload)
+    result["schema_version"] = SCHEMA_VERSION
+    result["scope"]["facts"] = scope["facts"]
+    for row in result["scope"]["project_financial_rows"]:
+        row["values"].pop("financial_by_cost_code", None)
     return result
 
 
@@ -183,7 +204,7 @@ def decode_project_facts(raw_json, *, expected_hash, expected_org_id, expected_p
 
 
 def _validate_project_identity(payload, expected_org_id, expected_project_id):
-    if not isinstance(payload, Mapping) or payload.get("schema_version") not in {SCHEMA_VERSION, "project_facts.v1"}:
+    if not isinstance(payload, Mapping) or payload.get("schema_version") not in {SCHEMA_VERSION, CANONICAL_FINANCIAL_SCHEMA, "project_facts.v1"}:
         raise ReadModelUnavailable("project facts schema is unsupported")
     if payload.get("assembler_version") != ASSEMBLER_VERSION:
         raise ReadModelUnavailable("project facts assembler is unsupported")
@@ -226,4 +247,15 @@ def _unpack_project_scope(payload, expected_project_id):
                          ("code", "description", "desc_zh", "scope_en", "scope_zh", "level", "sort_index")}
     scope.update(flows=flows, entries=entries, project_ids=(str(expected_project_id),),
                  cost_code_override_revisions=overrides)
+    if payload.get("schema_version") == CANONICAL_FINANCIAL_SCHEMA:
+        from .project_fact_views import _financial_facts_by_code
+
+        if "facts" in scope:
+            raise ReadModelUnavailable("canonical project facts duplicate financial display values")
+        rows = scope.get("project_financial_rows") or []
+        if len(rows) != 1:
+            raise ReadModelUnavailable("canonical project facts require one financial baseline")
+        scope["facts"] = _financial_facts_by_code(rows, project_ids=scope["project_ids"], entries=entries,
+            expected_revision=int(payload["component_revisions"]["project_rollup"]),
+            presented_codes=tuple(sorted({str(row.get("scope_cost_code") or "").strip() for row in flows})))
     return scope

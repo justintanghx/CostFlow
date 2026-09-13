@@ -272,6 +272,8 @@ def _refresh_contract_candidate_scopes(scope, candidates):
 async def prepare_project_facts(cur, *, org_id, project_id, financial_values, source_coverage, financial_changed=True,
                                 candidate_inputs=None, flow_identity=None, prepared_metadata=None):
     """Read one protected scope and prepare its bytes without a global counter lock."""
+    import os
+
     from .analysis_projections import _load_cost_scope, _metadata
     from .postgres_read_models import PostgresReadModelProvider
     from .project_analysis_outputs import _build_with_transaction_reader, read_contract_links
@@ -324,7 +326,8 @@ async def prepare_project_facts(cur, *, org_id, project_id, financial_values, so
                                    payment_facts=payment_fact_payload(fetchall, org_id=org_id, project_ids=(project_id,),
                                                                       prepared_financial_rows=financial_rows),
                                    contract_links=links, authority=authority,
-                                   presentation_context={"native": native, "candidate_sources": candidates})
+                                   presentation_context={"native": native, "candidate_sources": candidates},
+                                   canonical_financial_values=os.environ.get("BUSINESS_SCALAR_EDIT_MODE") == "atomic_v1")
         identity = (flow_identity if flow_identity is not None else
                     provider.scope_status_flow_identity(scope_key=project_id, authorized_project_ids=(project_id,)))
         return {"facts": facts, "flow_identity": identity, "financial_changed": financial_changed}

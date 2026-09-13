@@ -24,7 +24,7 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 | P0 | In progress | Scope/download RED; full-size measured counters |
 | P1 | In progress | Exact changed-output write scope; source diff protocol; no stamp-only UPDATE |
 | P2 | Shared proofs and version publisher implemented; qualification in progress | Shared proof references; independent immutable project versions; compatible readers |
-| P3 | Staged single-edit repository and scoped response/event deltas connected; desktop/complete root protocol pending | Atomic financial edit and bounded authoritative ACK/SSE |
+| P3 | Staged scalar commit/deltas and canonical client financial baseline connected; desktop delta/root application pending | Atomic financial edit and bounded authoritative ACK/SSE |
 | P4 | Single detail query and staged cached NDJSON/HTTPX validation connected; sharing and qualification pending | One consistent FLOW scan; complete gzip NDJSON; one streaming decode |
 | P5 | Staged row store, bucket persistence and local candidate commits connected; ACK/SSE/UI activation pending | Single row store, 256-bucket roots, local display changes |
 | P6 | Pending | Independent analysis_enabled; archive and restore manual content |
@@ -35,6 +35,43 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 No production changes, final Gate, production migrations or performance claims have been
 made. Each status requires evidence; a passing pure helper test does not satisfy
 PostgreSQL, real UI, independent clients or the full-scale timing requirements.
+
+## Canonical financial baseline checkpoint, 2026-09-13
+
+- `scalar_edit.v1` hashes full project financial values, but v2 fact packets removed
+  `financial_by_cost_code` and carried transformed display facts instead. The
+  client therefore could not verify that ACK baseline. New `project_facts.v3`
+  retains canonical financial values once and omits the duplicate `scope.facts`.
+  The existing financial-to-display projection was moved unchanged into shared
+  client/server display code; no second financial calculation was introduced.
+  Its financial schema constant now has one shared definition.
+- Staged `BUSINESS_SCALAR_EDIT_MODE=atomic_v1` publications write v3. The API can
+  serve v3 or convert to v2/v1 for existing readers. Client adapter negotiation is
+  explicit via `project_facts_schema="project_facts.v3"`; the default remains v2.
+  Current v2 packets remain readable, but cannot become canonical delta baselines
+  merely by relabeling their schema. No historical snapshot is rewritten.
+- Real PostgreSQL scalar commit, financial publication and runtime materialization
+  prove the v3 baseline value hash equals the ACK target value hash. Two provider
+  readers assemble identical views; actual API v2/v3 requests receive their
+  respective shapes, and v3 preserves that same authoritative hash. The final
+  focused path passed in 9.59 s (`.codex/canonical-financial-baseline-api.xml`).
+  The earlier eight scalar repository/OCC/outbox cases passed in 28.47 s
+  (`.codex/canonical-financial-baseline-postgres.xml`).
+- Financial/view contracts: 50 passed in 9.31 s
+  (`.codex/canonical-financial-baseline-views.xml`). Four old/new view results are
+  equal apart from the explicit source schema; duplicate financial displays,
+  stale revisions, wrong projects and missing baselines are rejected. Client
+  project-view/cache contracts: 35 passed in 10.67 s
+  (`.codex/canonical-financial-baseline-client.xml`), including all five v3 views
+  from one download. Runtime regression: 140 passed in 17.66 s
+  (`.codex/canonical-financial-baseline-runtime-regression.xml`).
+- API/event regression: 69 passed in 12.02 s
+  (`.codex/canonical-financial-baseline-api-regression.xml`). Ruff and whitespace
+  checks passed. Existing asyncio-policy and Starlette/httpx deprecations remain.
+- This removes a required baseline-format obstacle, not the remaining delta
+  implementation. ACK/SSE leaf, permission/template, event-order and whole-scope
+  root application, final protocol defaults and performance qualification remain
+  incomplete. No production flags, migrations, final Gate or deployment changed.
 
 ## Encrypted FLOW block-cache checkpoint, 2026-09-13
 

@@ -13,7 +13,7 @@ from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any
 
 from costflow.constants import UNCATEGORIZED_COST_CODE_BUCKET_ID
-from costflow.cost_rollup import code_ancestors
+from costflow.cost_rollup import code_ancestors, code_level
 from costflow.services.cost_code_utils import dictionary_cost_code
 from costflow.services.project_facts import ReadModelUnavailable
 from costflow.services.runtime_presentation import (
@@ -1352,3 +1352,144 @@ def build_subject_supplier_rows(scope: Mapping, masters: list[dict]) -> list[dic
     for key, group in groups.items():
         group["flow_count"] = len(identities[key])
     return sorted((_supplier_row(group) for group in groups.values()), key=lambda row: row["_sort_key"])
+
+
+def _financial_facts_by_code(
+    project_rows: Sequence[Mapping[str, Any]],
+    *,
+    project_ids: tuple[str, ...],
+    entries: Mapping[str, Mapping[str, Any]],
+    expected_revision: int,
+    presented_codes: Sequence[str] = (),
+) -> dict[str, dict[str, Any]]:
+    numeric_fields = (
+        "own_budget_amount",
+        "own_incurred_amount",
+        "own_paid_amount",
+        "own_contract_amount",
+        "budget_amount",
+        "incurred_amount",
+        "paid_amount",
+        "contract_amount",
+        "dynamic_amount",
+        "row_count",
+        "footer_incurred_amount",
+        "footer_pending_amount",
+        "footer_budget_overrun",
+        "footer_budget_surplus",
+        "footer_dynamic_amount",
+    )
+    optional_fields = ("pending_amount", "budget_overrun", "budget_surplus")
+    boolean_fields = ("has_own_budget", "has_budget")
+    required = {
+        "cost_code",
+        "level",
+        *numeric_fields,
+        *optional_fields,
+        *boolean_fields,
+        "pending_children_mismatch",
+    }
+    out: dict[str, dict[str, Any]] = {}
+    single_project = len(project_ids) == 1
+    seen_projects: set[str] = set()
+    for project_row in project_rows:
+        project_id = _text(project_row.get("project_id"))
+        if project_id not in project_ids or project_id in seen_projects:
+            raise ReadModelUnavailable("project rollup scope is ambiguous")
+        seen_projects.add(project_id)
+        if _int(project_row.get("output_revision")) != expected_revision:
+            raise ReadModelUnavailable("project rollup row revision is stale")
+        values = _financial_values_object(project_row.get("values"))
+        if values.get("financial_authority_profile") != "calculation_2_2_0_p1":
+            raise ReadModelUnavailable("project rollup P1 financial profile is missing")
+        from .project_facts import COST_CODE_FINANCIAL_FACT_SCHEMA_VERSION
+
+        if (
+            values.get("financial_by_cost_code_schema_version")
+            != COST_CODE_FINANCIAL_FACT_SCHEMA_VERSION
+        ):
+            raise ReadModelUnavailable("project rollup cost-code financial schema is stale")
+        if values.get("budget_cost_code_allocation_state") == "incomplete":
+            raise ReadModelUnavailable(
+                "project budget cost-code allocation does not reconcile to its total"
+            )
+        by_code = values.get("financial_by_cost_code")
+        if not isinstance(by_code, list):
+            raise ReadModelUnavailable("project rollup cost-code financial facts are missing")
+        for raw_fact in by_code:
+            if not isinstance(raw_fact, Mapping) or not required.issubset(raw_fact):
+                raise ReadModelUnavailable("project rollup cost-code fact is incomplete")
+            raw_code = _text(raw_fact.get("cost_code"))
+            code = _scope_cost_code(raw_code, entries)
+            fact = out.setdefault(
+                code,
+                {
+                    "cost_code": code,
+                    "level": (
+                        1
+                        if code == "(unrecognized)"
+                        else (_int(entries.get(code, {}).get("level")) or code_level(code))
+                    ),
+                    **{field: 0.0 for field in numeric_fields},
+                    **{field: None for field in optional_fields},
+                    **{field: False for field in boolean_fields},
+                    "pending_children_mismatch": False,
+                },
+            )
+            for field in numeric_fields:
+                fact[field] = round(
+                    _to_float(fact.get(field)) + _to_float(raw_fact.get(field)),
+                    2,
+                )
+            for field in optional_fields:
+                value = raw_fact.get(field)
+                if value is not None:
+                    fact[field] = round(
+                        _to_float(fact.get(field)) + _to_float(value),
+                        2,
+                    )
+            for field in boolean_fields:
+                fact[field] = bool(fact.get(field)) or bool(raw_fact.get(field))
+            if single_project:
+                # These values are not additive across projects.  They are
+                # carried only for the one-project Cost Code editing surface;
+                # multi-project views intentionally remain read-only.
+                fact["pending_remark"] = _text(raw_fact.get("pending_remark"))
+                fact["pending_children_mismatch"] = bool(
+                    raw_fact.get("pending_children_mismatch")
+                )
+    if seen_projects != set(project_ids):
+        raise ReadModelUnavailable("project rollup scope is incomplete")
+    # A project may legitimately have neither a current budget nor Flow rows.
+    # The Cost Code and Fee Category views still have an authoritative company
+    # dictionary to present; publish its complete zero-valued hierarchy instead
+    # of turning a valid project into an indistinguishable blank/error page.
+    for code in tuple(entries) + tuple(presented_codes):
+        if not code:
+            continue
+        entry = entries.get(code, {})
+        out.setdefault(
+            code,
+            {
+                "cost_code": code,
+                "level": _int(entry.get("level")) or code_level(code),
+                **{field: 0.0 for field in numeric_fields},
+                **{field: None for field in optional_fields},
+                **{field: False for field in boolean_fields},
+                "pending_children_mismatch": False,
+            },
+        )
+    return out
+
+
+def _financial_values_object(value: Any) -> dict[str, Any]:
+    if isinstance(value, Mapping):
+        return dict(value)
+    if isinstance(value, str) and value.strip():
+        try:
+            parsed = json.loads(value)
+        except json.JSONDecodeError as exc:
+            raise ReadModelUnavailable("authoritative JSON object is malformed") from exc
+        if isinstance(parsed, dict):
+            return parsed
+    raise ReadModelUnavailable("authoritative JSON object is missing")

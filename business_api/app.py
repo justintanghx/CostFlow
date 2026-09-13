@@ -781,7 +781,7 @@ async def _runtime_materialized_snapshot(
     """Reuse one exact-hash snapshot while its durable event cursor is unchanged."""
 
     clean_view = canonical_view_key(view_key)
-    if project_facts_schema not in {"project_facts.v1", "project_facts.v2"}:
+    if project_facts_schema not in {"project_facts.v1", "project_facts.v2", "project_facts.v3"}:
         raise ValueError("unsupported project facts contract")
     if complete_flow and (clean_view != "flow" or cursor):
         raise ValueError("complete FLOW transfer requires the first FLOW scope")
@@ -812,7 +812,8 @@ async def _runtime_materialized_snapshot(
         # Always check the active project and pending generation, even when the
         # immutable payload is already in RAM. The query reads only small metadata.
         published = await run_in_threadpool(lambda: published_reader(project_id=scope_key, view_key="project_facts"))
-        if clean_view == "project_facts" and not include_preferences and project_facts_schema == "project_facts.v2":
+        if (clean_view == "project_facts" and not include_preferences
+                and project_facts_schema == published[0].get("schema_version", "project_facts.v2")):
             return {**published[0], "preferences": project_preferences}, *published[1:]
         # Active users read the same non-hidden project facts. Edit scope is
         # enforced at mutation time; personal preferences stay outside this key.
@@ -821,8 +822,13 @@ async def _runtime_materialized_snapshot(
 
         async def load_published():
             if clean_view == "project_facts":
-                if project_facts_schema == "project_facts.v1":
-                    from costflow.services.project_facts import legacy_project_facts
+                if project_facts_schema == "project_facts.v1" or (
+                    project_facts_schema == "project_facts.v2" and published[0].get("schema_version") == "project_facts.v3"
+                ):
+                    from costflow.services.project_facts import (
+                        legacy_project_facts,
+                        project_facts_v2,
+                    )
 
                     from .runtime_snapshot_transfer import PAYLOAD_GZIP_KEY, encode_project_facts
 
@@ -830,9 +836,9 @@ async def _runtime_materialized_snapshot(
                         facts, _, revision, generated = published_reader(
                             project_id=scope_key, view_key="project_facts", metadata_only=False,
                             expected_hash=published[1])
-                        compatible = legacy_project_facts(facts)
+                        compatible = legacy_project_facts(facts) if project_facts_schema == "project_facts.v1" else project_facts_v2(facts)
                         encoded, digest = encode_project_facts(compatible)
-                        return {**published[0], PAYLOAD_GZIP_KEY: encoded}, digest, revision, generated
+                        return {**published[0], "schema_version": project_facts_schema, PAYLOAD_GZIP_KEY: encoded}, digest, revision, generated
 
                     return await run_in_threadpool(legacy)
                 return await run_in_threadpool(lambda: published_reader(

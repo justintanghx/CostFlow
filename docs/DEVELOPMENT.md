@@ -3267,3 +3267,20 @@ then the head switches atomically. A failed write rolls back all blocks. Clearin
 the scope also removes these derived blocks. This persistence path is connected to
 staged complete loads; ACK/SSE candidate activation is still pending, so it does not
 by itself make ordinary editing use the new path.
+
+### Canonical financial baseline for scalar edits
+
+Staged atomic scalar-edit publications use `project_facts.v3`. It stores complete
+project financial values, including `financial_by_cost_code`, and omits the
+derived `scope.facts` copy. Both server and client call the same retained financial
+display projection to construct that display map, preserving scope/revision/schema
+checks and existing amounts. The canonical value body can therefore be checked
+against the `project_values.v1` hashes carried by scalar ACK/SSE patches.
+
+The API accepts v3 negotiation and adapts v3 packets for v2/v1 readers. Legacy
+manual-leaf edit restrictions still apply to v1 conversion. Old stored packets
+remain readable and unchanged. `HttpxCloudRuntimeAdapter` opts in with
+`project_facts_schema="project_facts.v3"`; its default remains v2 during staged
+integration. A v2 packet lacks the full baseline and must not be relabeled or
+treated as proof for a v3 delta. Client whole-scope delta application and final
+protocol cutover remain separate required work.

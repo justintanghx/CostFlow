@@ -45,6 +45,49 @@ def _fixture():
     return scope, bundle
 
 
+def _canonical_financial_fixture():
+    scope, old = _fixture()
+    new = pack_project_facts(scope, org_id=old["org_id"], project_id=old["project_id"], revision=int(old["revision"]),
+        component_revisions=old["component_revisions"], profile=old["profile"], supplier_masters=old["supplier_masters"],
+        payment_facts=old["payment_facts"], contract_links=old["contract_links"], authority=old["authority"],
+        presentation_context=old["presentation_context"], canonical_financial_values=True)
+    return scope, old, new
+
+
+@pytest.mark.parametrize("view", ["cost_code", "fee_category", "supplier", "cost_summary_detail"])
+def test_canonical_financial_baseline_preserves_views_without_duplicate_facts(view):
+    from business_api.change_events import canonical_content_hash
+    from costflow.services.project_facts import project_facts_v2
+
+    scope, old, new = _canonical_financial_fixture()
+    assert new["schema_version"] == "project_facts.v3"
+    assert "facts" not in new["scope"]
+    baseline = new["scope"]["project_financial_rows"][0]["values"]
+    assert isinstance(baseline["financial_by_cost_code"], list)
+    assert canonical_content_hash(baseline) == canonical_content_hash(scope["project_financial_rows"][0]["values"])
+    assert project_facts_v2(new) == old
+    new_view = build_project_view_native(new, view, **_args(new))
+    old_view = build_project_view_native(old, view, **_args(old))
+    assert new_view.pop("schema_version") == "project_facts.v3"
+    assert old_view.pop("schema_version") == "project_facts.v2"
+    assert new_view == old_view
+
+
+@pytest.mark.parametrize("fault", ["duplicate_display", "revision", "project", "missing_financial_rows"])
+def test_canonical_financial_baseline_still_checks_scope_and_version(fault):
+    _, _, new = _canonical_financial_fixture()
+    if fault == "duplicate_display":
+        new["scope"]["facts"] = {}
+    elif fault == "revision":
+        new["scope"]["project_financial_rows"][0]["output_revision"] += 1
+    elif fault == "project":
+        new["scope"]["project_financial_rows"][0]["project_id"] = "other"
+    else:
+        new["scope"]["project_financial_rows"] = []
+    with pytest.raises(ReadModelUnavailable):
+        unpack_project_facts(new, **_args(new))
+
+
 def _args(bundle):
     return dict(expected_hash=project_facts_content_hash(bundle), expected_org_id="local", expected_project_id="project-1")
 

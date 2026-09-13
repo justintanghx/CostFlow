@@ -25,8 +25,8 @@ from tests.test_cloud_runtime import _Protector
 from tests.test_project_fact_views import _args, _fixture
 
 
-def _bundle():
-    _, bundle = _fixture()
+def _bundle(*, canonical_financial_values=False):
+    scope, bundle = _fixture()
     bundle["payment_facts"] = {"schema_version": "project_payment_facts.v1", "project_ids": ["project-1"],
         "events": [["project-1", "01-01-0010", "2026-09-08", 3.25]], "context": {
             "desc_by_code": {}, "project_names": {"project-1": "Project 1"},
@@ -42,6 +42,13 @@ def _bundle():
                 key: value for key, value in row["values"].items() if key.startswith("_contract_")}}
             for row in expected["rows"]
         }
+    if canonical_financial_values:
+        from costflow.services.project_facts import pack_project_facts
+
+        bundle = pack_project_facts(scope, org_id=bundle["org_id"], project_id=bundle["project_id"],
+            revision=int(bundle["revision"]), canonical_financial_values=True,
+            **{key: bundle[key] for key in ("component_revisions", "profile", "supplier_masters",
+                "payment_facts", "contract_links", "authority", "presentation_context")})
     return bundle
 
 
@@ -75,8 +82,8 @@ class _FactsAdapter:
         return SnapshotEnvelope(manifest, deepcopy(self.bundle))
 
 
-def _runtime(tmp_path):
-    adapter = _FactsAdapter(_bundle())
+def _runtime(tmp_path, *, canonical_financial_values=False):
+    adapter = _FactsAdapter(_bundle(canonical_financial_values=canonical_financial_values))
     cache = VerifiedSnapshotStore(tmp_path / "facts.sqlite", protector=_Protector())
     runtime = HttpCloudRuntime(adapter, cache=cache, authorized_project_ids=("project-1",))
     scope = CloudScope("user-1", "local", "project-1", "cost_code")
@@ -99,10 +106,11 @@ def test_two_views_download_and_persist_one_facts_generation(tmp_path, qapp):
     assert cache.load_current(scope) is None
 
 
-def test_prepare_all_project_views_uses_one_download_and_reuses_every_view(tmp_path, project_view_builds):
+@pytest.mark.parametrize("canonical_financial_values", [False, True])
+def test_prepare_all_project_views_uses_one_download_and_reuses_every_view(tmp_path, project_view_builds, canonical_financial_values):
     from costflow.services.cloud_runtime import PROJECT_FACT_VIEW_KEYS
 
-    runtime, adapter, _, scope = _runtime(tmp_path)
+    runtime, adapter, _, scope = _runtime(tmp_path, canonical_financial_values=canonical_financial_values)
     first = runtime.load_authoritative_snapshot(scope)
     progress = []
     assert runtime.prepare_project_views(scope, first.source_manifest, cancelled=lambda: False,

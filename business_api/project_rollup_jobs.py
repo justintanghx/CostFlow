@@ -9,6 +9,10 @@ from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any
 
+from costflow.services.project_facts import (
+    COST_CODE_FINANCIAL_FACT_SCHEMA_VERSION as COST_CODE_FINANCIAL_FACT_SCHEMA_VERSION,
+)
+
 from .canonical_cost_facts import canonical_flow_cost_facts_cte
 from .change_events import canonical_content_hash
 from .currency import BASE_CURRENCY
@@ -33,9 +37,6 @@ from .postgres_read_models import (
 ORG_ID = "local"
 PROJECT_ROLLUP_JOB_TYPE = "recalculate_project_rollups"
 PROJECT_ROLLUP_KEY = "project_rollup"
-COST_CODE_FINANCIAL_FACT_SCHEMA_VERSION = (
-    "costflow.project_cost_code_financial_fact.v12"
-)
 _COST_CODE_OVERRIDE_FIELDS = frozenset(
     {"incurred", "incurred_manual", "unincurred", "unincurred_remark"}
 )
