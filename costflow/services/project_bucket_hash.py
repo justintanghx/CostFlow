@@ -32,6 +32,34 @@ def project_node_key(*parts):
     return json.dumps(parts, ensure_ascii=False, separators=(",", ":"))
 
 
+PROJECT_EDIT_METADATA_PATHS = (
+    ("revision",), ("component_revisions", "flow"), ("component_revisions", "project_rollup"),
+    ("presentation_context", "native", "generated_at"),
+    ("presentation_context", "native", "projection_revision"),
+    ("presentation_context", "native", "component_revisions", "flow"),
+    ("presentation_context", "native", "component_revisions", "project_rollup"),
+    ("presentation_context", "native", "scope_status_flow_identity"),
+)
+PROJECT_EDIT_METADATA_KEYS = frozenset(project_node_key("metadata", *path) for path in PROJECT_EDIT_METADATA_PATHS)
+
+
+def project_edit_metadata(payload):
+    """Only the eight mutable binding nodes, not directories or business bodies."""
+    if payload.get("bucket_manifest", {}).get("schema") != ProjectBucketIndex.schema:
+        return None
+    result = {}
+    for path in PROJECT_EDIT_METADATA_PATHS:
+        value = payload
+        for key in path:
+            if not isinstance(value, dict) or key not in value:
+                break
+            value = value[key]
+        else:
+            key = project_node_key("metadata", *path)
+            result[key] = {"row_key": key, "value": value}
+    return result
+
+
 def project_content_nodes(payload, *, schema=ProjectBucketIndex.schema):
     """Hash shared source bodies once; source positions are transport details."""
     def node(parts, value, **extra):

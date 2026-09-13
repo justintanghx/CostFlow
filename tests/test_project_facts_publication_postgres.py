@@ -17,7 +17,10 @@ postgres_dsn = _postgres_dsn
 
 def test_project_content_index_publication_is_scoped_and_atomic(postgres_dsn, monkeypatch):
     import business_api.project_content_publication as content
-    from costflow.services.project_bucket_hash import verify_project_bucket_manifest
+    from costflow.services.project_bucket_hash import (
+        project_edit_metadata,
+        verify_project_bucket_manifest,
+    )
 
     monkeypatch.setenv("BUSINESS_SCALAR_EDIT_MODE", "atomic_v1")
 
@@ -38,6 +41,9 @@ def test_project_content_index_publication_is_scoped_and_atomic(postgres_dsn, mo
                     stored = await cur.fetchone()
                     facts = json.loads(gzip.decompress(stored["payload_gzip"]))
                     index = verify_project_bucket_manifest(facts)
+                    await cur.execute("select edit_metadata from business_project_content_heads where project_id='project-1'")
+                    assert (await cur.fetchone())["edit_metadata"] == project_edit_metadata(facts)
+                    assert len(json.dumps(project_edit_metadata(facts)).encode()) < 4096
                     await cur.execute("select project_id,publication_revision,transfer_content_hash,manifest,xmin::text as physical "
                                       "from business_project_content_heads order by project_id")
                     heads_before = await cur.fetchall()
@@ -118,7 +124,7 @@ def test_project_content_index_publication_is_scoped_and_atomic(postgres_dsn, mo
                     assert receipt["target_delta_sequence"] == 1 and receipt["rows_written"] == 2
                     assert receipt["target_root"] == project_bucket_index(candidate).root
                     await conn.commit()
-                    await cur.execute("select publication_revision,transfer_content_hash,manifest,delta_sequence,last_operation_id,"
+                    await cur.execute("select publication_revision,transfer_content_hash,manifest,delta_sequence,last_operation_id,edit_metadata,"
                                       "xmin::text as physical from business_project_content_heads where project_id='project-1'")
                     committed_head = await cur.fetchone()
                     assert committed_head["publication_revision"] == int(facts["revision"])
@@ -135,10 +141,26 @@ def test_project_content_index_publication_is_scoped_and_atomic(postgres_dsn, mo
                         await content.persist_project_content_patch(cur, unchanged, operation_id="stale-empty")
                     following = deepcopy(candidate)
                     following["leaves"][0]["split_amount"] = 45.75
+                    following["presentation_context"]["native"]["generated_at"] = "2026-09-13T18:00:00+00:00"
                     new_values = {row["row_key"]: row for row in project_content_nodes(following)}
+                    candidate_nodes = {row["row_key"]: row for row in project_content_nodes(candidate)}
+                    next_upserts = [row for key, row in new_values.items() if row != candidate_nodes.get(key)]
+                    assert len(next_upserts) == 2
                     next_patch = await content.prepare_project_content_patch(cur, org_id="local", project_id="project-1",
-                        expected_root=receipt["target_root"], before_nodes=upserts,
-                        upserts=[new_values[upserts[0]["row_key"]]])
+                        expected_root=receipt["target_root"], before_nodes=[candidate_nodes[row["row_key"]] for row in next_upserts],
+                        upserts=next_upserts)
+                    from psycopg.types.json import Jsonb
+
+                    corrupt_metadata = deepcopy(committed_head["edit_metadata"])
+                    timestamp_key = next(key for key in corrupt_metadata if "generated_at" in key)
+                    corrupt_metadata[timestamp_key]["value"] = "unbound timestamp"
+                    with pytest.raises(ValueError, match="metadata differs"):
+                        async with conn.transaction():
+                            await cur.execute("update business_project_content_heads set edit_metadata=%s where project_id='project-1'",
+                                              (Jsonb(corrupt_metadata),))
+                            await content.prepare_project_content_patch(cur, org_id="local", project_id="project-1",
+                                expected_root=receipt["target_root"],
+                                before_nodes=[candidate_nodes[row["row_key"]] for row in next_upserts], upserts=next_upserts)
 
                     class FailingCursor:
                         def __getattr__(self, name):
@@ -152,7 +174,7 @@ def test_project_content_index_publication_is_scoped_and_atomic(postgres_dsn, mo
                     with pytest.raises(RuntimeError, match="injected node write"):
                         async with conn.transaction():
                             await content.persist_project_content_patch(FailingCursor(), next_patch, operation_id="root-edit-2")
-                    await cur.execute("select publication_revision,transfer_content_hash,manifest,delta_sequence,last_operation_id,"
+                    await cur.execute("select publication_revision,transfer_content_hash,manifest,delta_sequence,last_operation_id,edit_metadata,"
                                       "xmin::text as physical from business_project_content_heads where project_id='project-1'")
                     assert await cur.fetchone() == committed_head
                     await cur.execute("select project_id,node_key,bucket_id,node_hash,xmin::text as physical "
@@ -165,6 +187,8 @@ def test_project_content_index_publication_is_scoped_and_atomic(postgres_dsn, mo
                     next_receipt = await content.persist_project_content_patch(cur, next_patch, operation_id="root-edit-2")
                     assert next_receipt["base_delta_sequence"] == 1 and next_receipt["target_delta_sequence"] == 2
                     assert next_receipt["target_root"] == project_bucket_index(following).root
+                    await cur.execute("select edit_metadata from business_project_content_heads where project_id='project-1'")
+                    assert (await cur.fetchone())["edit_metadata"] == project_edit_metadata(following)
                     await content.persist_project_content_index(cur, org_id="local", project_id="project-1",
                         revision=int(facts["revision"]), facts=facts, digest=stored["content_hash"])
                     await cur.execute("select delta_sequence,last_operation_id,manifest from business_project_content_heads "
@@ -178,8 +202,8 @@ def test_project_content_index_publication_is_scoped_and_atomic(postgres_dsn, mo
                     legacy_root["bucket_manifest"] = project_bucket_index(facts, schema="project_bucket_root.v1").manifest()
                     await content.persist_project_content_index(cur, org_id="local", project_id="project-1",
                         revision=int(facts["revision"]), facts=legacy_root, digest=project_facts_content_hash(legacy_root))
-                    await cur.execute("select manifest from business_project_content_heads where project_id='project-1'")
-                    assert (await cur.fetchone())["manifest"] == verify_project_bucket_manifest(legacy_root).manifest()
+                    await cur.execute("select manifest,edit_metadata from business_project_content_heads where project_id='project-1'")
+                    assert await cur.fetchone() == {"manifest": verify_project_bucket_manifest(legacy_root).manifest(), "edit_metadata": None}
                     await content.persist_project_content_index(cur, org_id="local", project_id="project-1",
                         revision=int(facts["revision"]), facts=facts, digest=stored["content_hash"])
                     await cur.execute("select node_key from business_project_content_nodes where project_id='project-1'")

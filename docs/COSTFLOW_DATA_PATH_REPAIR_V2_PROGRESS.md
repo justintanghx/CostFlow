@@ -36,6 +36,30 @@ No production changes, final Gate, production migrations or performance claims h
 made. Each status requires evidence; a passing pure helper test does not satisfy
 PostgreSQL, real UI, independent clients or the full-scale timing requirements.
 
+## Small edit metadata baseline checkpoint, 2026-09-13
+
+- Migration 075 adds nullable metadata to the existing content head. Verified
+  full v2 publication stores only eight declared mutable version/time/FLOW
+  binding nodes, enabling later edit preparation without decompressing the
+  project snapshot. Source, financial and candidate bodies remain excluded.
+  Existing heads are not rewritten; v1 publication clears unsupported metadata.
+- Incremental preparation retains this bounded map and checks changed entries
+  against the verified before-images. CAS updates metadata, root and sequence
+  together. Equal full publication still avoids physical UPDATEs.
+- Twelve focused checks and two real PostgreSQL publication paths passed. The
+  PostgreSQL fixture verifies metadata below 4 KiB, leaf+timestamp target parity,
+  metadata/root/node rollback after injected writes, and v1 clear/v2 restoration.
+  A subsequent focused PostgreSQL tamper case also passed: a changed stored
+  timestamp under an unchanged root is rejected and rolled back.
+- Fifty migration-catalog checks and Ruff/diff checks passed; catalog evidence
+  is `.codex/project-edit-metadata-catalog.xml`.
+- Evidence: `.codex/project-edit-metadata.xml`,
+  `.codex/project-edit-metadata-postgres.xml`,
+  `.codex/project-edit-metadata-tamper-postgres.xml`. This is bounded storage
+  preparation, not the completed scalar activation or performance terminal.
+  Migration 075 ran only in disposable local schemas; production, final Gate,
+  generated docs and end-to-end qualifications remain outstanding.
+
 ## Granular project metadata root checkpoint, 2026-09-13
 
 - Identified that the v1 presentation-context node contains complete dropdown

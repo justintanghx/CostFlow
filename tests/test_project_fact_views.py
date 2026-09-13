@@ -740,6 +740,7 @@ def test_project_root_metadata_versions_do_not_rehash_candidate_directories(sche
         prepare_project_bucket_patch,
         project_bucket_index,
         project_content_nodes,
+        project_edit_metadata,
         verify_project_bucket_manifest,
     )
 
@@ -756,6 +757,14 @@ def test_project_root_metadata_versions_do_not_rehash_candidate_directories(sche
     changed["component_revisions"]["project_rollup"] += 1
     changed["presentation_context"]["native"]["generated_at"] = "2026-09-13T00:00:00+00:00"
     old_nodes = {row["row_key"]: row for row in project_content_nodes(packet, schema=schema)}
+    metadata = project_edit_metadata(packet)
+    if schema == "project_bucket_root.v2":
+        assert metadata and len(metadata) <= 8
+        assert all(row == old_nodes[key] for key, row in metadata.items())
+        assert len(json.dumps(metadata).encode()) < 4096
+        assert all("candidate_sources" not in key for key in metadata)
+    else:
+        assert metadata is None
     new_nodes = {row["row_key"]: row for row in project_content_nodes(changed, schema=schema)}
     upserts = [row for key, row in new_nodes.items() if row != old_nodes.get(key)]
     assert len(upserts) == 2

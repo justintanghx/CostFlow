@@ -3522,3 +3522,13 @@ longer hashes the entire candidate directory; unchanged directories keep their
 node hashes. The v1 verifier and incremental preparation retain their original
 schema. This compatibility is a local test result, not a completed deployed
 old-server rollback rehearsal.
+
+Migration 075 adds a nullable `edit_metadata` map to project content heads.
+Verified v2 full publication extracts at most eight mutable version/time/FLOW
+identity nodes directly from the packet; it does not copy candidate directories,
+source records or financial bodies. Existing heads are not eagerly expanded.
+v1 publication clears this unsupported metadata. Incremental preparation checks
+changed metadata against verified before-images, and CAS persistence advances
+its target map in the same head write as the root/sequence. Financial/outbox
+callers still need to supply the complete actual edit node set before this
+storage path can drive desktop activation.

@@ -5,7 +5,11 @@ from dataclasses import dataclass, field
 from psycopg.types.json import Jsonb
 
 from costflow.services.flow_row_store import FlowValueDict, freeze_flow_value
-from costflow.services.project_bucket_hash import verify_project_bucket_manifest
+from costflow.services.project_bucket_hash import (
+    PROJECT_EDIT_METADATA_KEYS,
+    project_edit_metadata,
+    verify_project_bucket_manifest,
+)
 
 
 @dataclass(frozen=True)
@@ -18,6 +22,7 @@ class PreparedProjectContentPatch:
     hash_rows_read: int
     rows_read: int
     sql_statement_count: int
+    edit_metadata: FlowValueDict | None
 
 
 async def prepare_project_content_patch(cur, *, org_id, project_id, expected_root, before_nodes, upserts=(), deletes=()):
@@ -32,9 +37,9 @@ async def prepare_project_content_patch(cur, *, org_id, project_id, expected_roo
     from costflow.services.flow_bucket_hash import bucket_id
     from costflow.services.project_bucket_hash import prepare_project_bucket_patch
 
-    upserts, deletes = list(upserts), list(deletes)
+    upserts, deletes, before_nodes = list(upserts), list(deletes), list(before_nodes)
     touched = sorted({bucket_id(row["row_key"]) for row in upserts} | {bucket_id(key) for key in deletes})
-    await cur.execute("select publication_revision,delta_sequence,manifest from business_project_content_heads "
+    await cur.execute("select publication_revision,delta_sequence,manifest,edit_metadata from business_project_content_heads "
                       "where org_id=%s and project_id=%s for update", (org_id, project_id))
     head = await cur.fetchone()
     if head is None or head["manifest"].get("root") != expected_root:
@@ -51,9 +56,24 @@ async def prepare_project_content_patch(cur, *, org_id, project_id, expected_roo
             buckets[number][key] = row["node_hash"]
     patch = prepare_project_bucket_patch(head["manifest"], org_id=org_id, project_id=project_id,
                                          buckets=buckets, before_nodes=before_nodes, upserts=upserts, deletes=deletes)
+    metadata = head["edit_metadata"]
+    if metadata is not None:
+        if (not isinstance(metadata, dict) or set(metadata) - PROJECT_EDIT_METADATA_KEYS
+                or any(not isinstance(row, dict) or row.get("row_key") != key for key, row in metadata.items())):
+            raise ValueError("project edit metadata baseline is malformed")
+        if any(row["row_key"] in PROJECT_EDIT_METADATA_KEYS and metadata.get(row["row_key"]) != row
+               for row in before_nodes):
+            raise ValueError("project edit metadata differs from the verified before-image")
+        metadata = dict(metadata)
+        for row in upserts:
+            if row["row_key"] in PROJECT_EDIT_METADATA_KEYS:
+                metadata[row["row_key"]] = row
+        for key in deletes:
+            metadata.pop(key, None)
     count = sum(map(len, buckets.values()))
     return PreparedProjectContentPatch(org_id, project_id, head["publication_revision"], head["delta_sequence"],
-                                       freeze_flow_value(patch), count, count + 1, 2 if touched else 1)
+                                       freeze_flow_value(patch), count, count + 1, 2 if touched else 1,
+                                       freeze_flow_value(metadata))
 
 
 async def persist_project_content_patch(cur, prepared, *, operation_id):
@@ -67,9 +87,10 @@ async def persist_project_content_patch(cur, prepared, *, operation_id):
     scope = (prepared.org_id, prepared.project_id, prepared.base_publication_revision, sequence, changes["base_root"])
     rows_written = 0
     if upserts or deletes:
-        await cur.execute("update business_project_content_heads set manifest=%s,delta_sequence=delta_sequence+1,last_operation_id=%s "
+        await cur.execute("update business_project_content_heads set manifest=%s,delta_sequence=delta_sequence+1,last_operation_id=%s,edit_metadata=%s "
             "where org_id=%s and project_id=%s and publication_revision=%s and delta_sequence=%s and manifest->>'root'=%s "
-            "returning delta_sequence", (Jsonb(target), operation_id, *scope))
+            "returning delta_sequence", (Jsonb(target), operation_id,
+                Jsonb(prepared.edit_metadata) if prepared.edit_metadata is not None else None, *scope))
         updated = await cur.fetchone()
         if updated is None:
             raise ValueError("project content commit lost its baseline")
@@ -114,15 +135,17 @@ async def persist_project_content_index(cur, *, org_id, project_id, revision, fa
     index = verify_project_bucket_manifest(facts)
     rows = [{"node_key": key, "bucket_id": number, "node_hash": node_hash}
             for number in range(256) for key, node_hash in index.row_hashes(number).items()]
+    metadata = project_edit_metadata(facts)
     await cur.execute("insert into business_project_content_heads"
-        "(org_id,project_id,publication_revision,transfer_content_hash,manifest) values(%s,%s,%s,%s,%s) "
+        "(org_id,project_id,publication_revision,transfer_content_hash,manifest,edit_metadata) values(%s,%s,%s,%s,%s,%s) "
         "on conflict(org_id,project_id) do update set publication_revision=excluded.publication_revision,"
-        "transfer_content_hash=excluded.transfer_content_hash,manifest=excluded.manifest,delta_sequence=0,last_operation_id=null "
+        "transfer_content_hash=excluded.transfer_content_hash,manifest=excluded.manifest,edit_metadata=excluded.edit_metadata,delta_sequence=0,last_operation_id=null "
         "where (business_project_content_heads.publication_revision,business_project_content_heads.transfer_content_hash,"
-        "business_project_content_heads.manifest) is distinct from "
-        "(excluded.publication_revision,excluded.transfer_content_hash,excluded.manifest) "
+        "business_project_content_heads.manifest,business_project_content_heads.edit_metadata) is distinct from "
+        "(excluded.publication_revision,excluded.transfer_content_hash,excluded.manifest,excluded.edit_metadata) "
         "or business_project_content_heads.delta_sequence<>0",
-        (org_id, project_id, revision, digest, Jsonb(index.manifest())))
+        (org_id, project_id, revision, digest, Jsonb(index.manifest()),
+         Jsonb(metadata) if metadata is not None else None))
     await cur.execute("insert into business_project_content_nodes(org_id,project_id,node_key,bucket_id,node_hash) "
         "select %s,%s,node_key,bucket_id,node_hash from jsonb_to_recordset(%s::jsonb) "
         "as input(node_key text,bucket_id smallint,node_hash text) "
