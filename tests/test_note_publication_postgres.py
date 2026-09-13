@@ -1,5 +1,6 @@
 """Real edit/undo publication distinguishes notes from financial dependencies."""
 
+import asyncio
 import uuid
 
 import httpx
@@ -179,6 +180,9 @@ def test_note_api_worker_client_and_undo_preserve_financial_identity(postgres_ds
                 else:
                     rows = current["payload"]["scope"]["project_financial_rows"]
                     assert any("Visible note" in row["values"].values() for row in rows)
+                    summary = await asyncio.to_thread(provider._project_rollup_snapshot)
+                    assert next(row for row in summary["rows"] if row["project_id"] == "project-1")[
+                        "values"]["summary_pending_cost_note"] == "Visible note"
                 history = (await client.get("/edit-history", headers=headers)).json()
                 undo = await client.post("/edit-history/move", headers=headers, json={"direction": "undo",
                     "target_action_id": history["undo"][0]["action_id"], "expected_revision": history["revision"],
@@ -188,6 +192,9 @@ def test_note_api_worker_client_and_undo_preserve_financial_identity(postgres_ds
                 restored, restored_local = await _snapshot(client, headers)
                 assert restored_local["presentation"]["metadata"]["financial_contract"] == financial
                 assert "Visible note" not in str(restored["payload"]["scope"])
+                if kind == "project":
+                    summary = await asyncio.to_thread(provider._project_rollup_snapshot)
+                    assert "Visible note" not in str(summary["rows"])
                 async with repository._pool.connection() as conn:
                     assert await (await conn.execute("select *,xmin::text as physical_revision "
                         "from business_project_financial_versions order by project_id,financial_revision")).fetchall() == original_versions

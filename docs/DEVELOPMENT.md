@@ -3792,3 +3792,9 @@ They do not deserialize the organization catalog and filter it in Python.
 Per-code detail bodies are excluded before summary display expansion. Legacy
 storage keeps its scoped snapshot branch; organization-wide reads still validate
 the complete publication count. Missing selected projects remain unavailable.
+
+Organization financial summaries use that same head/publication reader without
+a project predicate. They also remove per-code bodies before display expansion,
+while retaining the full publication's row-count validation. Current display
+overlays remain bound to their publication even when the financial head itself
+does not advance after a note edit.

@@ -223,7 +223,8 @@ def test_cross_view_contract_difference_reports_revision_drift() -> None:
     ]
 
 
-def test_postgres_provider_reads_one_persisted_rollup_contract_for_the_scope() -> None:
+@pytest.mark.parametrize("scoped", [False, True])
+def test_postgres_provider_reads_one_persisted_rollup_contract_for_the_scope(scoped) -> None:
     calls: list[tuple[str, tuple[object, ...]]] = []
     rollup = _rollup(
         "P-1",
@@ -253,7 +254,7 @@ def test_postgres_provider_reads_one_persisted_rollup_contract_for_the_scope() -
         "postgresql://example",
         org_id="org-1",
         query_runner=runner,
-    ).financial_summary(project_ids=("P-1",), scope_key="P-1")
+    ).financial_summary(project_ids=("P-1",) if scoped else (), scope_key="P-1" if scoped else "__org__")
 
     assert contract["metrics"]["budget_amount"] == 1000.0
     assert contract["project_revisions"] == {"P-1": 17}
@@ -262,7 +263,7 @@ def test_postgres_provider_reads_one_persisted_rollup_contract_for_the_scope() -
     assert "business_project_financial_snapshot_read" in sql
     assert "business_project_rollup_outputs" in sql
     assert "business_project_financial_heads" in sql
-    assert params == ("org-1", ["P-1"], "org-1", ["P-1"])
+    assert params == (("org-1", ["P-1"], "org-1", ["P-1"]) if scoped else ("org-1", "org-1"))
 
 
 def test_postgres_provider_fails_closed_when_requested_project_is_missing() -> None:

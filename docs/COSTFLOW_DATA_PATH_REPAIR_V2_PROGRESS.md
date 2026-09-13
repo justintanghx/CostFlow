@@ -19,6 +19,27 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Avoid detail expansion in organization financial summaries (overall implementation incomplete)
+
+- Organization reads now use the same independent-head/publication reader as
+  explicit project scopes. The per-code body is removed before applying display
+  overlays; it is no longer expanded by the compatibility view only to be
+  discarded afterward. Explicit scopes retain indexed project predicates,
+  while organization reads retain exact complete publication-count validation.
+  Legacy storage uses its compatible snapshot branch.
+- The organization reader contract first failed because it still selected the
+  old full-detail view. All 28 financial-consistency checks now pass. Three real
+  PostgreSQL authority/publication checks passed, including direct equality of
+  every returned summary body against the compatibility view. A fourth check
+  follows project-note API edit, worker publication and undo and verifies the
+  organization reader sees the current display note while financial identity
+  remains unchanged. A missing asyncio test import was corrected before that
+  final check passed. Ruff/diff checks passed.
+- No complete-scale latency target is claimed from these correctness tests.
+  FLOW financial-readiness separation, bucket ACK/SSE integration, remaining V2
+  business terminals and final qualification remain open. No final Gate,
+  generated-document pass, deployment or release occurred.
+
 ### Read scoped financial summaries from selected heads (overall implementation incomplete)
 
 - `financial_summary` previously fetched every project financial body and then

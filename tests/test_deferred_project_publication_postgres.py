@@ -136,6 +136,11 @@ def test_scoped_financial_summary_reads_only_selected_head(postgres_dsn, monkeyp
                 provider = PostgresReadModelProvider(postgres_dsn, org_id="local", query_runner=reader)
                 full = provider.financial_summary(project_ids=(), scope_key="__org__")
                 assert full["project_count"] == 2
+                legacy_values = conn.execute("select project_id,values - 'financial_by_cost_code' as values "
+                    "from business_project_financial_snapshot_read where org_id='local' and output_revision="
+                    "(select max(output_revision) from business_project_rollup_outputs) order by project_id").fetchall()
+                assert [{"project_id": row["project_id"], "values": row["values"]}
+                        for row in batches[0]] == legacy_values
                 batches.clear()
                 scoped = provider.financial_summary(project_ids=("project-1",), scope_key="project-1")
                 assert len(batches) == 1 and len(batches[0]) == 1

@@ -1132,11 +1132,14 @@ class PostgresReadModelProvider:
             )
         return build_financial_contract(rows, scope_key=scope_key)
 
-    def _scoped_project_financial_snapshot(self, project_ids):
+    def _project_financial_snapshot_rows(self, project_ids):
         # Heads and their presentation bindings are read in the caller's same
         # consistent snapshot. Exclude per-code bodies before display expansion;
         # this contract needs project metrics, not every project's detail rows.
-        return self._fetchall("""with latest as materialized (
+        head_filter = "and head.project_id=any(%s::text[])" if project_ids else ""
+        legacy_filter = "and snapshot.project_id=any(%s::text[])" if project_ids else ""
+        scope_params = (self._org_id, list(project_ids)) if project_ids else (self._org_id,)
+        return self._fetchall(f"""with latest as materialized (
             select output_revision,row_count,content_hash,content_hash_schema,created_at,storage_schema
             from business_project_rollup_outputs order by output_revision desc limit 1
           ), scoped as (
@@ -1144,7 +1147,7 @@ class PostgresReadModelProvider:
               version.values - 'financial_by_cost_code',presentation.values) as values
             from latest join business_project_financial_heads head
               on latest.storage_schema='project_versions.v1'
-              and head.org_id=%s and head.project_id=any(%s::text[])
+              and head.org_id=%s {head_filter}
             join business_project_financial_versions version
               on version.org_id=head.org_id and version.project_id=head.project_id
               and version.financial_revision=head.financial_revision
@@ -1160,35 +1163,16 @@ class PostgresReadModelProvider:
             from latest join business_project_financial_snapshot_read snapshot
               on latest.storage_schema<>'project_versions.v1'
               and snapshot.output_revision=latest.output_revision
-              and snapshot.org_id=%s and snapshot.project_id=any(%s::text[])
+              and snapshot.org_id=%s {legacy_filter}
           ) select latest.output_revision,latest.row_count,latest.content_hash,latest.content_hash_schema,
             latest.created_at as generated_at,scoped.project_id,scoped.values
           from latest left join scoped on true order by scoped.project_id""",
-          (self._org_id, list(project_ids), self._org_id, list(project_ids)))
+          (*scope_params, *scope_params))
 
     def _project_rollup_snapshot(self, *, project_ids=()) -> dict[str, Any]:
         """Read the publication header and full catalog or selected project heads."""
         try:
-            rows = self._scoped_project_financial_snapshot(project_ids) if project_ids else self._fetchall(
-                """
-                with latest as (
-                  select output_revision,row_count,content_hash,content_hash_schema,created_at
-                  from business_project_rollup_outputs
-                  order by output_revision desc
-                  limit 1
-                )
-                select latest.output_revision,latest.row_count,latest.content_hash,latest.content_hash_schema,
-                       latest.created_at as generated_at,
-                       snapshot.project_id,
-                       snapshot.values - 'financial_by_cost_code' as values
-                from latest
-                left join business_project_financial_snapshot_read snapshot
-                  on snapshot.output_revision=latest.output_revision
-                 and snapshot.org_id=%s
-                order by snapshot.project_id
-                """,
-                (self._org_id,),
-            )
+            rows = self._project_financial_snapshot_rows(project_ids)
         except Exception as exc:
             if _is_projection_schema_unavailable(exc):
                 raise ReadModelUnavailable(
