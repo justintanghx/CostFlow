@@ -1837,7 +1837,7 @@ class HttpCloudRuntime:
             return result
         try:
             payload = materialize_project_view(facts.payload, scope.view_key,
-                expected_hash=facts.manifest.content_hash, expected_org_id=scope.org_id,
+                expected_hash=facts.manifest.content_hash, content_hash_schema=facts.manifest.content_hash_schema, expected_org_id=scope.org_id,
                 expected_project_id=scope.project_id)
         except (ReadModelUnavailable, TypeError, ValueError, KeyError) as exc:
             raise SnapshotVerificationError("project facts cannot produce a complete view: " + str(exc)) from exc
@@ -4051,6 +4051,11 @@ def _validate_project_view_source(envelope: SnapshotEnvelope) -> None:
         "org_id": scope.org_id, "project_id": scope.project_id,
         "revision": source.revision, "assembler_version": ASSEMBLER_VERSION,
     }
+    source_hash_schema = getattr(source, "content_hash_schema", "snapshot_canonical.v1")
+    if source_hash_schema not in ("snapshot_canonical.v1", "project_bucket_root.v2"):
+        raise SnapshotVerificationError("local view source hash schema is unsupported")
+    if source_hash_schema != "snapshot_canonical.v1":
+        expected["content_hash_schema"] = source_hash_schema
     if (source.scope.view_key != "project_facts" or source.scope.account_id != scope.account_id
             or source.scope.org_id != scope.org_id or source.scope.project_id != scope.project_id
             or source.revision != envelope.manifest.revision or source.event_sequence != envelope.manifest.event_sequence
@@ -4139,6 +4144,7 @@ def _validate_authoritative_snapshot_payload(
             raise SnapshotVerificationError("project facts require one authorized project")
         try:
             unpack_project_facts(payload, expected_hash=envelope.manifest.content_hash,
+                                 content_hash_schema=envelope.manifest.content_hash_schema,
                                  expected_org_id=expected_scope.org_id, expected_project_id=expected_scope.project_id)
         except (ReadModelUnavailable, TypeError, ValueError, KeyError) as exc:
             raise SnapshotVerificationError("project facts verification failed: " + str(exc)) from exc

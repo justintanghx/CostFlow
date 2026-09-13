@@ -57,11 +57,11 @@ def _row_authority(payload, view_key, row):
 
 
 def materialize_project_view(payload, view_key, *, expected_hash, expected_org_id, expected_project_id,
-                             preferences=None):
+                             preferences=None, content_hash_schema="snapshot_canonical.v1"):
     """Produce existing UI rows while retaining the independently verified facts hash."""
     from costflow.services.cloud_runtime import canonical_preferences_hash
 
-    native = build_project_view_native(payload, view_key, expected_hash=expected_hash,
+    native = build_project_view_native(payload, view_key, expected_hash=expected_hash, content_hash_schema=content_hash_schema,
                                        expected_org_id=expected_org_id, expected_project_id=expected_project_id)
     rows = []
     for raw in native["rows"]:
@@ -103,6 +103,7 @@ def materialize_project_view(payload, view_key, *, expected_hash, expected_org_i
         "rows": rows, "presentation": presentation, "preferences": pref,
         "candidate_sources": deepcopy((payload.get("presentation_context") or {}).get("candidate_sources") or {}),
         "source_authority": {"schema_version": payload["schema_version"], "content_hash": expected_hash,
+                             **({"content_hash_schema": content_hash_schema} if content_hash_schema != "snapshot_canonical.v1" else {}),
                              "org_id": payload["org_id"], "project_id": payload["project_id"],
                              "revision": payload["revision"], "assembler_version": ASSEMBLER_VERSION},
     }

@@ -241,10 +241,21 @@ def pack_project_facts(scope, *, org_id, project_id, revision, component_revisio
     return json.loads(json.dumps(payload, ensure_ascii=False, default=_json_default, allow_nan=False))
 
 
-def unpack_project_facts(payload, *, expected_hash, expected_org_id, expected_project_id):
+def unpack_project_facts(payload, *, expected_hash, expected_org_id, expected_project_id,
+                         content_hash_schema="snapshot_canonical.v1"):
     """Verify externally bound facts, then reconstruct display inputs losslessly."""
     _validate_project_identity(payload, expected_org_id, expected_project_id)
-    if not expected_hash or not hmac.compare_digest(str(expected_hash), project_facts_content_hash(payload)):
+    if content_hash_schema == "project_bucket_root.v2":
+        from .project_fact_store import ProjectFactStore
+
+        if not isinstance(payload, ProjectFactStore) or payload.bucket_index.schema != content_hash_schema:
+            raise ReadModelUnavailable("project root requires an immutable verified store")
+        actual_hash = payload.bucket_index.root
+    elif content_hash_schema == "snapshot_canonical.v1":
+        actual_hash = project_facts_content_hash(payload)
+    else:
+        raise ReadModelUnavailable("project facts content hash schema is unsupported")
+    if not expected_hash or not hmac.compare_digest(str(expected_hash), actual_hash):
         raise ReadModelUnavailable("project facts content hash does not match its manifest")
     return _unpack_project_scope(payload, expected_project_id)
 

@@ -337,6 +337,14 @@ def test_scalar_candidate_chain_keeps_transfer_anchor_without_reopening(postgres
                 assert reloaded.payload.publication_revision == original.publication_revision
                 assert reloaded.payload.delta_sequence == sequence
                 assert reopened_cache.load(active_envelope.manifest).payload == successor
+                from costflow.services.project_fact_snapshot import materialize_project_view
+
+                subject = materialize_project_view(reloaded.payload, "cost_code",
+                    expected_hash=reloaded.manifest.content_hash, content_hash_schema=reloaded.manifest.content_hash_schema,
+                    expected_org_id="local", expected_project_id="project-1")
+                assert subject["source_authority"]["content_hash"] == successor.bucket_index.root
+                assert subject["source_authority"]["content_hash_schema"] == "project_bucket_root.v2"
+                assert subject["state"] in {"ready", "verified_empty"}
                 with pytest.raises(SnapshotVerificationError, match="base changed"):
                     reopened_cache.commit_project_candidate(target_envelope, base=previous_envelope)
                 assert reopened_cache.load_current(active_envelope.manifest.scope).payload == successor

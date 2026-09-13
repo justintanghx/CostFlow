@@ -151,6 +151,35 @@ def test_complete_project_cache_freezes_values_and_reuses_verified_indexes(tmp_p
             with pytest.raises(SnapshotVerificationError):
                 _validate_manifest(parsed)
     root_envelope = replace(activated, manifest=root_manifest)
+    from costflow.services.cloud_runtime import (
+        _validate_authoritative_snapshot_payload,
+        _validate_project_view_source,
+    )
+
+    legacy_native = build_project_view_native(store, "cost_code", expected_hash=digest,
+        expected_org_id="local", expected_project_id="project-1")
+    with monkeypatch.context() as guard:
+        def no_project_digest(value):
+            if value.get("schema_version") == "project_facts.v3":
+                raise AssertionError("root views must not hash the whole project")
+            return project_facts_content_hash(value)
+        guard.setattr("costflow.services.project_facts.project_facts_content_hash", no_project_digest)
+        assert build_project_view_native(store, "cost_code", expected_hash=store.bucket_index.root,
+            content_hash_schema="project_bucket_root.v2", expected_org_id="local", expected_project_id="project-1") == legacy_native
+        _validate_authoritative_snapshot_payload(root_envelope, expected_scope=root_manifest.scope,
+                                               authorized_project_ids=("project-1",))
+        root_view = materialize_project_view(store, "fee_category", expected_hash=store.bucket_index.root,
+            content_hash_schema="project_bucket_root.v2", expected_org_id="local", expected_project_id="project-1")
+    view_envelope = SnapshotEnvelope(replace(manifest, scope=replace(manifest.scope, view_key="fee_category"),
+        content_hash=canonical_snapshot_content_hash(root_view)), root_view, source_manifest=root_manifest)
+    _validate_project_view_source(view_envelope)
+    bad_view = deepcopy(root_view)
+    bad_view["source_authority"].pop("content_hash_schema")
+    with pytest.raises(SnapshotVerificationError, match="source authority"):
+        _validate_project_view_source(replace(view_envelope, payload=bad_view))
+    with pytest.raises(ReadModelUnavailable, match="immutable verified store"):
+        unpack_project_facts(dict(store), expected_hash=store.bucket_index.root,
+            content_hash_schema="project_bucket_root.v2", expected_org_id="local", expected_project_id="project-1")
     def no_legacy_digest(*args, **kwargs):
         raise AssertionError("root authority must not rehash complete JSON")
     with monkeypatch.context() as guard:

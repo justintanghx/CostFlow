@@ -96,7 +96,8 @@ def _contract_ids(value: Any) -> list[str]:
 
 
 
-def build_project_view_native(payload, view_key, *, expected_hash, expected_org_id, expected_project_id):
+def build_project_view_native(payload, view_key, *, expected_hash, expected_org_id, expected_project_id,
+                              content_hash_schema="snapshot_canonical.v1"):
     """Verify one project generation before constructing any requested display."""
     from copy import deepcopy
 
@@ -113,7 +114,7 @@ def build_project_view_native(payload, view_key, *, expected_hash, expected_org_
 
     if view_key not in VIEW_KEYS:
         raise ReadModelUnavailable("project facts view is unsupported")
-    scope = unpack_project_facts(payload, expected_hash=expected_hash, expected_org_id=expected_org_id,
+    scope = unpack_project_facts(payload, expected_hash=expected_hash, content_hash_schema=content_hash_schema, expected_org_id=expected_org_id,
                                  expected_project_id=expected_project_id)
     context = payload.get("presentation_context") or {}
     native = {

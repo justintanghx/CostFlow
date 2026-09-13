@@ -3560,7 +3560,11 @@ event sequence and protected head/root inside the write transaction. Changed
 buckets and the new head commit together. Snapshot rows preserve the explicit
 hash schema; restart restores the protected publication anchor/delta sequence.
 Unqualified root activation remains rejected. HTTP ACK/SSE dispatch and UI
-application are not yet connected to this entry. Layout construction currently scans
+application are not yet connected to this entry. Project unpacking and view
+assembly explicitly accept the root hash schema only with an immutable verified
+ProjectFactStore. Derived views bind that schema in their source authority;
+canonical legacy views keep their existing authority shape. Complete project
+digest recomputation is not used to validate a root-backed view. Layout construction currently scans
 identity lists and needs retained-layout optimization before performance claims.
 
 Migration 073 separates a content head's incremental sequence/operation from

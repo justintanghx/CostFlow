@@ -21,6 +21,17 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ### Scalar display identity checkpoint (overall implementation incomplete)
 
+- Root-backed project facts now pass their explicit hash schema through unpack,
+  native view construction, normalized view construction and source-authority
+  validation. Mutable dictionaries cannot claim root authority. Legacy missing
+  schema stays canonical; unknown explicit schemas fail. A test forbids hashing
+  the complete project on this path while allowing independent dictionary checks.
+  The actual PostgreSQL three-edit cache-reopen chain also produces ready cost
+  code views from each restored root. View suite: 115 passed after fixing the
+  legacy duck-typed source boundary; runtime suite passed in the preceding
+  combined run; focused PostgreSQL and Ruff passed. This removes a prerequisite
+  failure for ACK activation but does not yet wire HTTP/SSE dispatch or GUI apply.
+
 - VerifiedSnapshotStore now has an explicit consecutive-project-candidate
   commit entry with an in-transaction active key/event/root comparison. Root
   algorithm identity is stored separately from the digest, and reopening keeps
