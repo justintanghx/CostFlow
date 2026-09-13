@@ -631,7 +631,7 @@ def test_project_bucket_changes_match_complete_root_and_reuse_untouched_buckets(
     context = {"schema": ProjectBucketIndex.schema, "org_id": packet["org_id"], "project_id": packet["project_id"]}
     changed = before.changed(context=context, upserts=upserts)
     assert changed.manifest() == project_bucket_index(target).manifest()
-    assert changed.manifest()["schema"] == "project_bucket_root.v1"
+    assert changed.manifest()["schema"] == "project_bucket_root.v2"
     touched = {bucket_id(row["row_key"]) for row in upserts}
     for number in set(range(256)) - touched:
         assert changed._buckets[number] is before._buckets[number]
@@ -731,6 +731,53 @@ def test_project_bucket_patch_rejects_wrong_domain_baseline_under_valid_root(fai
     with pytest.raises(ValueError, match="before-image"):
         prepare_project_bucket_patch(index.manifest(), org_id="local", project_id="project-1",
             buckets={number: dict(index.row_hashes(number))}, before_nodes=before_nodes, upserts=[updated])
+
+
+@pytest.mark.parametrize("schema", ["project_bucket_root.v1", "project_bucket_root.v2"])
+def test_project_root_metadata_versions_do_not_rehash_candidate_directories(schema):
+    from costflow.services.flow_bucket_hash import bucket_id
+    from costflow.services.project_bucket_hash import (
+        prepare_project_bucket_patch,
+        project_bucket_index,
+        project_content_nodes,
+        verify_project_bucket_manifest,
+    )
+
+    _, _, packet = _canonical_financial_fixture()
+    packet["presentation_context"]["candidate_sources"] = {"projects": [
+        {"value": f"project-{number}", "label": f"Project {number}"} for number in range(3000)]}
+    index = project_bucket_index(packet, schema=schema)
+    packet["bucket_manifest"] = index.manifest()
+    assert verify_project_bucket_manifest(packet).manifest() == index.manifest()
+    for manifest in ([], {"schema": "project_bucket_root.future"}, {}):
+        with pytest.raises(ValueError):
+            verify_project_bucket_manifest({**packet, "bucket_manifest": manifest})
+    changed = deepcopy(packet)
+    changed["component_revisions"]["project_rollup"] += 1
+    changed["presentation_context"]["native"]["generated_at"] = "2026-09-13T00:00:00+00:00"
+    old_nodes = {row["row_key"]: row for row in project_content_nodes(packet, schema=schema)}
+    new_nodes = {row["row_key"]: row for row in project_content_nodes(changed, schema=schema)}
+    upserts = [row for key, row in new_nodes.items() if row != old_nodes.get(key)]
+    assert len(upserts) == 2
+    if schema == "project_bucket_root.v2":
+        assert all("candidate_sources" not in row["row_key"] for row in upserts)
+        assert len(json.dumps(upserts).encode()) < 1024
+    else:
+        assert len(json.dumps(upserts).encode()) > 100_000
+    touched = {bucket_id(row["row_key"]) for row in upserts}
+    patch = prepare_project_bucket_patch(index.manifest(), org_id="local", project_id="project-1",
+        buckets={number: dict(index.row_hashes(number)) for number in touched},
+        before_nodes=[old_nodes[row["row_key"]] for row in upserts], upserts=upserts)
+    assert patch["target_manifest"] == project_bucket_index(changed).manifest()
+    assert patch["target_manifest"]["schema"] == schema
+    changed["bucket_manifest"] = patch["target_manifest"]
+    verify_project_bucket_manifest(changed)
+    # Explicit container identities prevent missing and empty maps collapsing.
+    absent = deepcopy(packet)
+    absent["presentation_context"].pop("candidate_sources")
+    empty = deepcopy(absent)
+    empty["presentation_context"]["candidate_sources"] = {}
+    assert project_bucket_index(absent).root != project_bucket_index(empty).root
 
 
 def test_compact_project_metadata_rebuilds_financial_and_status_identity_together():

@@ -3459,11 +3459,12 @@ that group when an unmatched leaf arrives. Admission checks the exact read-only
 shape; standard dictionary headers and their manual-override OCC are unchanged.
 This requires neither a database lookup nor a new client-generated edit route.
 
-Staged complete v3 project publications include `project_bucket_root.v1`,
+Staged complete v3 project publications now include `project_bucket_root.v2`,
 distinct from `flow_bucket_root.v1` and the canonical transfer digest. Stable
 content nodes bind sources, leaves, financial facts/summary, supplier masters,
 comparisons, edit authority and scope/metadata. Source positions are replaced
 by stable source identities for hashing; account preferences remain separate.
+The v1 root reader remains supported without changing its original node layout.
 The root is bound after final publication versions. v2 conversion removes it.
 The shared bucket engine retains the FLOW schema by default and updates only
 touched buckets. Project node-hash persistence and committed target-root
@@ -3511,3 +3512,13 @@ This candidate is not an activated snapshot: the committed target-root and
 event/cache activation checks are still required. Already immutable unchanged
 subtrees are reused; complete baseline freezing/cache lifecycle qualification
 remains part of P5.
+
+Migration 074 permits both project root schemas without rewriting existing
+heads. New full publications explicitly choose v2. Its declared metadata maps
+split component revisions, native presentation fields, each dropdown source
+and per-view context into independent nodes. Explicit empty-container nodes
+preserve missing-versus-empty identity. Updating a revision or timestamp no
+longer hashes the entire candidate directory; unchanged directories keep their
+node hashes. The v1 verifier and incremental preparation retain their original
+schema. This compatibility is a local test result, not a completed deployed
+old-server rollback rehearsal.

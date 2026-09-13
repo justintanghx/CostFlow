@@ -171,6 +171,19 @@ def test_project_content_index_publication_is_scoped_and_atomic(postgres_dsn, mo
                                       "where project_id='project-1'")
                     reset = await cur.fetchone()
                     assert reset == {"delta_sequence": 0, "last_operation_id": None, "manifest": index.manifest()}
+                    assert index.manifest()["schema"] == "project_bucket_root.v2"
+                    from costflow.services.project_facts import project_facts_content_hash
+
+                    legacy_root = deepcopy(facts)
+                    legacy_root["bucket_manifest"] = project_bucket_index(facts, schema="project_bucket_root.v1").manifest()
+                    await content.persist_project_content_index(cur, org_id="local", project_id="project-1",
+                        revision=int(facts["revision"]), facts=legacy_root, digest=project_facts_content_hash(legacy_root))
+                    await cur.execute("select manifest from business_project_content_heads where project_id='project-1'")
+                    assert (await cur.fetchone())["manifest"] == verify_project_bucket_manifest(legacy_root).manifest()
+                    await content.persist_project_content_index(cur, org_id="local", project_id="project-1",
+                        revision=int(facts["revision"]), facts=facts, digest=stored["content_hash"])
+                    await cur.execute("select node_key from business_project_content_nodes where project_id='project-1'")
+                    assert {row["node_key"] for row in await cur.fetchall()} == set(old_nodes)
                     legacy = {key: value for key, value in facts.items() if key != "bucket_manifest"}
                     await content.persist_project_content_index(cur, org_id="local", project_id="project-1",
                         revision=int(facts["revision"]), facts=legacy, digest=stored["content_hash"])

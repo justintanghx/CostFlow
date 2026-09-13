@@ -12,7 +12,18 @@ from .flow_bucket_hash import FlowBucketIndex, _bucket_hash, _hash, bucket_id
 
 
 class ProjectBucketIndex(FlowBucketIndex):
+    schema = "project_bucket_root.v2"
+
+
+class LegacyProjectBucketIndex(ProjectBucketIndex):
     schema = "project_bucket_root.v1"
+
+
+def _index_type(schema):
+    for kind in (ProjectBucketIndex, LegacyProjectBucketIndex):
+        if kind.schema == schema:
+            return kind
+    raise ValueError("project content root schema is unsupported")
 
 
 def project_node_key(*parts):
@@ -21,10 +32,27 @@ def project_node_key(*parts):
     return json.dumps(parts, ensure_ascii=False, separators=(",", ":"))
 
 
-def project_content_nodes(payload):
+def project_content_nodes(payload, *, schema=ProjectBucketIndex.schema):
     """Hash shared source bodies once; source positions are transport details."""
     def node(parts, value, **extra):
         return {"row_key": project_node_key(*parts), "value": value, **extra}
+
+    _index_type(schema)
+
+    def metadata_nodes(parts, value):
+        # Split only declared structural maps. Container markers preserve the
+        # distinction between an absent key and a present empty object.
+        split_maps = {("metadata", "component_revisions"), ("metadata", "presentation_context"),
+            ("metadata", "presentation_context", "native"),
+            ("metadata", "presentation_context", "native", "component_revisions"),
+            ("metadata", "presentation_context", "candidate_sources"),
+            ("metadata", "presentation_context", "by_view")}
+        if schema == ProjectBucketIndex.schema and parts in split_maps and isinstance(value, dict):
+            yield node(parts, {})
+            for key, item in value.items():
+                yield from metadata_nodes((*parts, key), item)
+        else:
+            yield node(parts, value)
 
     sources = payload["source_records"]
     identities = []
@@ -59,16 +87,22 @@ def project_content_nodes(payload):
     for key, value in payload.items():
         if key not in {"source_records", "leaves", "supplier_masters", "authority", "scope",
                        "bucket_manifest", "preferences", "org_id", "project_id"}:
-            yield node(("metadata", key), value)
+            yield from metadata_nodes(("metadata", key), value)
 
 
-def project_bucket_index(payload):
+def project_bucket_index(payload, *, schema=None):
     if payload.get("schema_version") != "project_facts.v3":
         raise ValueError("project bucket roots require canonical project facts")
     org, project = payload.get("org_id"), payload.get("project_id")
     project_node_key(org, project)
-    return ProjectBucketIndex({"schema": ProjectBucketIndex.schema, "org_id": org, "project_id": project},
-                              project_content_nodes(payload))
+    if schema is None:
+        manifest = payload.get("bucket_manifest")
+        if manifest is not None and not isinstance(manifest, dict):
+            raise ValueError("project bucket manifest is malformed")
+        schema = ProjectBucketIndex.schema if manifest is None else manifest.get("schema")
+    kind = _index_type(schema)
+    return kind({"schema": schema, "org_id": org, "project_id": project},
+                project_content_nodes(payload, schema=schema))
 
 
 def verify_project_bucket_manifest(payload):
@@ -85,16 +119,18 @@ def prepare_project_bucket_patch(manifest, *, org_id, project_id, buckets, befor
     before-image asserts absence (an insertion), not permission to overwrite
     whatever happens to be stored under a valid root.
     """
-    context = {"schema": ProjectBucketIndex.schema, "org_id": org_id, "project_id": project_id}
+    schema = manifest.get("schema") if isinstance(manifest, dict) else None
+    _index_type(schema)
+    context = {"schema": schema, "org_id": org_id, "project_id": project_id}
     project_node_key(org_id, project_id)
     hashes = manifest.get("bucket_hashes") if isinstance(manifest, dict) else None
     def valid_hash(value):
         return isinstance(value, str) and re.fullmatch(r"[0-9a-f]{64}", value) is not None
-    if (not isinstance(manifest, dict) or manifest.get("schema") != ProjectBucketIndex.schema
+    if (not isinstance(manifest, dict)
             or manifest.get("context_hash") != _hash(context) or type(manifest.get("row_count")) is not int
             or manifest["row_count"] < 0 or not isinstance(hashes, list) or len(hashes) != 256
             or not all(valid_hash(value) for value in hashes)
-            or manifest.get("root") != _hash({"schema": ProjectBucketIndex.schema,
+            or manifest.get("root") != _hash({"schema": schema,
                 "context_hash": _hash(context), "row_count": manifest["row_count"], "buckets": hashes})):
         raise ValueError("project bucket baseline manifest is invalid")
     upserts, deletes = list(upserts), list(deletes)
@@ -142,7 +178,7 @@ def prepare_project_bucket_patch(manifest, *, org_id, project_id, buckets, befor
     target_hashes = list(hashes)
     for number, rows in working.items():
         target_hashes[number] = _bucket_hash(rows)
-    target = {"schema": ProjectBucketIndex.schema, "context_hash": _hash(context), "row_count": count,
+    target = {"schema": schema, "context_hash": _hash(context), "row_count": count,
               "bucket_hashes": target_hashes}
     target["root"] = _hash({"schema": target["schema"], "context_hash": target["context_hash"],
                             "row_count": count, "buckets": target_hashes})

@@ -36,6 +36,29 @@ No production changes, final Gate, production migrations or performance claims h
 made. Each status requires evidence; a passing pure helper test does not satisfy
 PostgreSQL, real UI, independent clients or the full-scale timing requirements.
 
+## Granular project metadata root checkpoint, 2026-09-13
+
+- Identified that the v1 presentation-context node contains complete dropdown
+  directories: a timestamp-only change would hash that entire node again.
+  New full publications now bind `project_bucket_root.v2`, splitting declared
+  metadata maps into version/native-field/candidate-source/view nodes. Empty
+  container markers preserve all content identity. No business field is lost.
+- Original v1 layout, verification and incremental preparation remain readable.
+  Migration 074 widens only the root-schema constraint; existing roots are not
+  rewritten. The local PostgreSQL test exercises v2 publication, v1 index read
+  compatibility and v2 restoration with obsolete-node removal scoped to project.
+- Twelve focused tests, 102 migration-catalog/FLOW checks and three real
+  PostgreSQL paths passed; two focused invalid-manifest checks passed after
+  hardening malformed/unknown schema handling. Ruff/diff checks passed.
+  A 3,000-candidate fixture needs under 1 KiB of changed node bodies for two
+  metadata changes under v2, versus over 100 KiB under v1. This is protocol
+  work-size evidence, not end-to-end timing or full-FLOW qualification.
+- Evidence: `.codex/project-root-v2.xml`, `.codex/project-root-v2-catalog.xml`,
+  `.codex/project-root-v2-postgres.xml`, `.codex/project-root-v2-invalid-manifest.xml`.
+  Migration 074 ran only in disposable local schemas. Complete scalar root-node
+  assembly, authoritative root publication/desktop activation, production-like
+  rollback and all performance terminals remain outstanding.
+
 ## Complete scalar display candidate checkpoint, 2026-09-13
 
 - Real staged scalar commits now return a small project publication/FLOW/time
