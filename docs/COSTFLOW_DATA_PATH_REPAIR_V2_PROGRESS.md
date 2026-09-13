@@ -36,6 +36,29 @@ No production changes, final Gate, production migrations or performance claims h
 made. Each status requires evidence; a passing pure helper test does not satisfy
 PostgreSQL, real UI, independent clients or the full-scale timing requirements.
 
+## Payment events from canonical leaves checkpoint, 2026-09-13
+
+- Staged project publication now marks flow payment events as derived from its
+  existing canonical leaves, skipping the separate grouped canonical-flow SQL
+  scan and duplicate persisted flow payment events. Only off-process payment
+  events remain in the payment fact list. Legacy publishers/readers preserve
+  their existing full event representation.
+- Project detail reads carry the exact canonical payment code and dynamic
+  override grouping fields. The shared desktop function uses the original
+  grouping dimensions and date parser, sums Decimal leaf amounts before the
+  original display rounding, and preserves refunds, excluded leaves and
+  undated-flow behavior. Payment display and v2 conversion expand the compact
+  event representation from verified leaves.
+- 168 widget/project/runtime checks and nine real PostgreSQL scalar paths
+  passed. The saved-ledger test proves complete compact events equal the
+  existing SQL result, then replaces only the edited leaf and proves its events
+  equal post-commit SQL. Focused checks cover sub-cent grouping, distinct manual
+  dynamic groups, negative amounts, invalid dates, duplicates and NaN rejection.
+  Ruff and diff checks passed.
+- Whole-project roots and GUI/cache activation remain pending. Off-process
+  payment mutations still require their own publication path. No full-scale
+  performance acceptance, production write, final Gate or generated-doc pass.
+
 ## Canonical payment context checkpoint, 2026-09-13
 
 - The project snapshot audit found four duplicate payment financial-context

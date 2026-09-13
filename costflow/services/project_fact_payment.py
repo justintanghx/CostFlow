@@ -5,7 +5,8 @@ from __future__ import annotations
 import math
 import re
 from collections.abc import Mapping, Sequence
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
+from decimal import Decimal, InvalidOperation
 from typing import Any
 
 from costflow.constants import UNCATEGORIZED_COST_CODE_BUCKET_ID
@@ -19,6 +20,21 @@ FINANCIAL_CONTEXT_KEYS = frozenset({"amounts_by_project", "amount_cost_code_keys
 def project_payment_facts(payload):
     """Expand compact payment display values from the same verified project facts."""
     facts = payload.get("payment_facts") or {}
+    flow_marker = facts.get("flow_events_schema")
+    if flow_marker is not None:
+        if flow_marker != "project_leaf_payment.v1":
+            raise ReadModelUnavailable("payment flow event schema is unsupported")
+        sources = payload.get("source_records") or []
+        flows = []
+        for leaf in payload.get("leaves") or ():
+            index = leaf.get("source_index")
+            if type(index) is not int or not 0 <= index < len(sources):
+                raise ReadModelUnavailable("payment flow source identity is invalid")
+            flows.append({**sources[index], **leaf})
+        events = project_leaf_payment_events(flows, project_id=payload.get("project_id"))
+        facts = {key: value for key, value in facts.items() if key != "flow_events_schema"} | {
+            "events": [[project, code, paid_at.isoformat(), amount] for project, code, paid_at, amount in events]
+                       + list(facts.get("events") or ())}
     marker = facts.get("financial_context_schema")
     if marker is None:
         return facts
@@ -41,6 +57,48 @@ def project_payment_facts(payload):
         "context": {**context, "amounts_by_project": _legacy_payment_amounts(amounts),
                     "amount_cost_code_keys_by_project": _payment_amount_code_keys(amounts),
                     "budget_total_by_project": budgets, "incurred_total_by_project": incurred}}
+
+
+def _payment_date(value):
+    digits = re.sub(r"\D", "", _text(value))[:8]
+    try:
+        return datetime.strptime(digits, "%Y%m%d").date()
+    except ValueError:
+        return None
+
+
+def project_leaf_payment_events(flows, *, project_id):
+    """Apply the existing SQL grouping and date rules to verified leaf values."""
+    groups = {}
+    identities = set()
+    for flow in flows:
+        if flow.get("is_off_process"):
+            continue
+        identity = flow.get("row_id")
+        if not identity or identity in identities or flow.get("project_id") != project_id:
+            raise ReadModelUnavailable("payment flow identity is ambiguous or outside the project")
+        identities.add(identity)
+        if flow.get("include_in_dynamic") != "yes":
+            continue
+        if "payment_cost_code" not in flow or "payment_dynamic_override" not in flow:
+            raise ReadModelUnavailable("payment flow grouping authority is missing")
+        key = tuple(flow.get(field) for field in ("payment_cost_code", "request_no", "flow_type",
+                                                 "flow_status", "payment_dynamic_override"))
+        if any(value is not None and not isinstance(value, str) for value in key):
+            raise ReadModelUnavailable("payment flow grouping authority is invalid")
+        try:
+            amount = Decimal(str(flow["split_amount"]))
+            if not amount.is_finite():
+                raise ValueError("nonfinite")
+        except (KeyError, ValueError, InvalidOperation) as exc:
+            raise ReadModelUnavailable("payment flow amount is invalid") from exc
+        groups[key] = groups.get(key, Decimal(0)) + amount
+    events = []
+    for (code, request_no, *_), amount in groups.items():
+        paid_at = _payment_date(request_no)
+        if paid_at:
+            events.append((project_id, _text(code) or UNCATEGORIZED_COST_CODE_BUCKET_ID, paid_at, _float(amount)))
+    return events
 
 
 def payment_widget_from_facts(facts: Mapping[str, Any]) -> dict[str, Any]:

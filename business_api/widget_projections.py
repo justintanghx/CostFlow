@@ -8,9 +8,8 @@ JSON-only widget contracts.  The desktop only renders these structures.
 
 from __future__ import annotations
 
-import re
 from collections.abc import Callable, Mapping, Sequence
-from datetime import date, datetime
+from datetime import date
 from typing import Any
 
 from costflow.constants import UNCATEGORIZED_COST_CODE_BUCKET_ID
@@ -20,6 +19,7 @@ from costflow.services.project_fact_payment import (
 from costflow.services.project_fact_payment import (
     _legacy_payment_amounts,
     _payment_amount_code_keys,
+    _payment_date,
     payment_financial_values,
     payment_widget_from_facts,
 )
@@ -65,6 +65,7 @@ def payment_fact_payload(
     org_id: str,
     project_ids: tuple[str, ...],
     prepared_financial_rows: Sequence[Mapping[str, Any]] | None = None,
+    flow_events_from_project_leaves: bool = False,
 ) -> dict[str, Any]:
     projects = tuple(sorted({_text(value) for value in project_ids if _text(value)}))
     dictionaries = _cost_code_dictionary(fetchall, org_id=org_id)
@@ -98,10 +99,12 @@ def payment_fact_payload(
                 (org_id, list(projects)),
             )
         }
-    events = _dynamic_events(fetchall, org_id=org_id, project_ids=projects)
+    events = (_dynamic_events(fetchall, org_id=org_id, project_ids=projects) if not flow_events_from_project_leaves else
+              _off_process_payment_events(fetchall, org_id=org_id, project_ids=projects))
     legacy_amounts = _legacy_payment_amounts(amounts)
     return {
         "schema_version": "project_payment_facts.v1",
+        **({"flow_events_schema": "project_leaf_payment.v1"} if flow_events_from_project_leaves else {}),
         "project_ids": list(projects),
         "events": [[project_id, code, paid_at.isoformat(), amount]
                    for project_id, code, paid_at, amount in events],
@@ -477,6 +480,11 @@ def _dynamic_events(
                     _float(row.get("split_amount")),
                 )
             )
+    return events + _off_process_payment_events(fetchall, org_id=org_id, project_ids=project_ids)
+
+
+def _off_process_payment_events(fetchall: QueryRunner, *, org_id: str, project_ids: tuple[str, ...]):
+    events = []
     off_process = fetchall(
         """select parent.project_id,parent.cost_code,sum(payment.amount) as amount,
                   payment.paid_at as pay_date
@@ -822,18 +830,6 @@ def _column(
         "editable": editable,
         "is_amount": amount,
     }
-
-
-def _payment_date(value: Any) -> date | None:
-    digits = re.sub(r"\D", "", _text(value))[:8]
-    try:
-        return datetime.strptime(digits, "%Y%m%d").date()
-    except ValueError:
-        return None
-
-
-
-
 
 
 def _code_level(code: str) -> int:

@@ -169,6 +169,23 @@ def test_scalar_receipt_contains_recomputed_saved_ledger_annotation(postgres_dsn
             materialized = await repository.run_queued_compute_jobs(max_jobs=1)
             assert materialized.completed == 1 and not materialized.failed
             base_facts, _, _, _ = _read_clients(postgres_dsn)
+            from business_api.project_analysis_outputs import _build_with_transaction_reader
+            from business_api.widget_projections import _dynamic_events
+            from costflow.services.project_fact_payment import (
+                project_leaf_payment_events,
+                project_payment_facts,
+            )
+            from costflow.services.project_facts import _unpack_project_scope
+
+            async def sql_payment_events():
+                async with repository._pool.connection() as connection:
+                    async with connection.cursor() as cursor:
+                        values = await _build_with_transaction_reader(cursor, lambda fetchall: _dynamic_events(
+                            fetchall, org_id="local", project_ids=("project-1",)))
+                return sorted([[project, code, paid.isoformat(), amount] for project, code, paid, amount in values])
+
+            assert base_facts["payment_facts"]["flow_events_schema"] == "project_leaf_payment.v1"
+            assert sorted(project_payment_facts(base_facts)["events"]) == await sql_payment_events()
             assert "ledger_comparisons" in base_facts["scope"]
             assert all("ledger_comparison" not in leaf for leaf in base_facts["leaves"])
             edit = MutationDryRunRequest(operation="update", entity_type="split_row", entity_id="published-1-0",
@@ -177,6 +194,12 @@ def test_scalar_receipt_contains_recomputed_saved_ledger_annotation(postgres_dsn
             result = await repository.commit_mutation(edit, user=user, impact=ImpactGraph().resolve("update", "split_row"),
                 operation_id=edit.client_mutation_id, diagnostics_id="scalar-ledger-edit")
             assert not result.queued_jobs
+            updated_leaf = result.authoritative["committed_delta"]["projects"]["project-1"]["normalized_presentation_leaf"]
+            prior_flows = _unpack_project_scope(base_facts, "project-1")["flows"]
+            updated_flows = [updated_leaf if row["row_id"] == updated_leaf["row_id"] else row for row in prior_flows]
+            updated_events = [[project, code, paid.isoformat(), amount] for project, code, paid, amount
+                              in project_leaf_payment_events(updated_flows, project_id="project-1")]
+            assert sorted(updated_events + base_facts["payment_facts"]["events"]) == await sql_payment_events()
             annotation = result.authoritative["committed_delta"]["projects"]["project-1"]["normalized_presentation_leaf"]["ledger_comparison"]
             stored = (await _rows(repository, "select row_kind,row_id,status,ledger_amount,flow_amount,line_refs,project_names,reason "
                                   "from business_financial_ledger_comparisons where row_id='published-1-0' and is_deleted=0"))[0]

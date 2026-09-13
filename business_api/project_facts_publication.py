@@ -347,7 +347,8 @@ async def prepare_project_facts(cur, *, org_id, project_id, financial_values, so
                                    component_revisions=metadata["component_revisions"],
                                    profile=dict(profiles[0]) if profiles else {}, supplier_masters=masters,
                                    payment_facts=payment_fact_payload(fetchall, org_id=org_id, project_ids=(project_id,),
-                                                                      prepared_financial_rows=financial_rows),
+                                       prepared_financial_rows=financial_rows,
+                                       flow_events_from_project_leaves=os.environ.get("BUSINESS_SCALAR_EDIT_MODE") == "atomic_v1"),
                                    contract_links=links, authority=authority,
                                    presentation_context={"native": native, "candidate_sources": candidates},
                                    canonical_financial_values=os.environ.get("BUSINESS_SCALAR_EDIT_MODE") == "atomic_v1")

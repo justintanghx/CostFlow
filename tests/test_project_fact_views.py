@@ -230,6 +230,26 @@ def test_canonical_payment_context_uses_one_financial_baseline():
         project_payment_facts(packet)
 
 
+def test_payment_leaf_events_group_exact_amounts_before_display_rounding():
+    from costflow.services.project_fact_payment import project_leaf_payment_events
+
+    row = {"row_id": "a", "project_id": "p", "payment_cost_code": "01", "request_no": "20260913001",
+           "flow_type": "Lark", "flow_status": "approved", "payment_dynamic_override": "",
+           "include_in_dynamic": "yes", "split_amount": "0.004"}
+    rows = [row, {**row, "row_id": "b"}, {**row, "row_id": "refund", "payment_cost_code": "02", "split_amount": "-3"},
+            {**row, "row_id": "excluded", "include_in_dynamic": "no", "split_amount": "100"},
+            {**row, "row_id": "undated", "request_no": "salary", "split_amount": "10"}]
+    events = project_leaf_payment_events(rows, project_id="p")
+    assert [(code, paid.isoformat(), amount) for _, code, paid, amount in events] == [
+        ("01", "2026-09-13", 0.01), ("02", "2026-09-13", -3.0)]
+    rows[1]["payment_dynamic_override"] = "yes"
+    assert [event[3] for event in project_leaf_payment_events(rows, project_id="p")] == [0.0, 0.0, -3.0]
+    with pytest.raises(ReadModelUnavailable, match="identity"):
+        project_leaf_payment_events([row, row], project_id="p")
+    with pytest.raises(ReadModelUnavailable, match="amount"):
+        project_leaf_payment_events([{**row, "split_amount": "NaN"}], project_id="p")
+
+
 def _args(bundle):
     return dict(expected_hash=project_facts_content_hash(bundle), expected_org_id="local", expected_project_id="project-1")
 

@@ -3378,5 +3378,11 @@ the server's legacy payment reader and the desktop use the shared pure
 `payment_financial_values` conversion over canonical financial rows. The desktop
 expands these maps only after complete project-fact verification; v2 conversion
 restores the released payment shape. Unmarked older payment facts stay readable.
-Canonical payment contexts reject duplicate amount maps. Dated payment events
-remain separate facts and still require their own incremental update binding.
+Canonical payment contexts reject duplicate amount maps. New staged publishers
+also mark `flow_events_schema=project_leaf_payment.v1`: flow payment events are
+derived from the existing project leaves; only off-process payment events remain
+stored separately. Project leaves carry the canonical payment code and dynamic
+override grouping fields. Shared date parsing and exact Decimal grouping precede
+the original display rounding, preserving SQL semantics. Payment display and v2
+conversion expand the compact events. Whole-project delta activation still needs
+the remaining root and GUI/cache integration.
