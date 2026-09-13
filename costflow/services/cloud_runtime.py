@@ -293,6 +293,8 @@ class ChangeEvent:
     previous_visible_sequence: int | None = None
     # Local listener state only. The wire decoder never accepts this marker.
     publication_pending_code: str = ""
+    financial_candidates: tuple[FinancialCandidate, ...] = field(default=(), compare=False, repr=False)
+    project_delta_applied: bool = False
 
 
 class CloudRuntime(Protocol):
@@ -2630,6 +2632,45 @@ class HttpCloudRuntime:
             _validate_recoverable_mutation(item)
         return tuple(items)
 
+    def _try_apply_project_event(self, scope, event):
+        """Use the scalar ACK verifier for a scope-bound server notification."""
+        from .project_fact_store import ProjectFactStore
+        from .scalar_edit_delta import verified_scalar_delta
+
+        if (event.entity_type != "split_row" or not event.client_mutation_id
+                or not isinstance(event.payload, dict) or "committed_delta" not in event.payload):
+            return None
+        facts_scope = self._project_facts_scope(scope) if self._uses_project_facts(scope) else scope
+        if facts_scope.view_key != "project_facts":
+            return None
+        try:
+            delta = verified_scalar_delta(event.payload, event.content_hash, client_mutation_id=event.client_mutation_id)
+        except (ValueError, TypeError, KeyError) as exc:
+            raise SnapshotVerificationError("project event delta verification failed") from exc
+        if delta is None or set(delta["projects"]) != {facts_scope.project_id}:
+            raise SnapshotVerificationError("project event has a different authority scope")
+        if delta["operation_id"] != event.operation_id:
+            raise SnapshotVerificationError("project event operation binding mismatch")
+        key = _scope_key(facts_scope)
+        with self._authority_lock:
+            current = self._memory_snapshots.get(key)
+            if self._closed or current is None or not isinstance(current.payload, ProjectFactStore):
+                return None
+            if (self._scope_epoch(facts_scope) == self._scope_validation_versions.get(key, 0)
+                    and current.manifest.event_sequence >= event.sequence):
+                return ()  # ACK or a later verified event already covers this sequence.
+        command = MutationCommand(event.operation, event.entity_type, event.entity_id,
+            field_key=event.field_key, expected_revision=event.revision,
+            client_mutation_id=event.client_mutation_id)
+        result = MutationResult(event.revision, event.content_hash, event.sequence, event.payload,
+            scope_events=(MutationScopeEvent(facts_scope.project_id, event.sequence, event.previous_scope_sequence),))
+        _validate_mutation_result(result)
+        invalidation_version = self._invalidate_authoritative_dependencies(event.payload)
+        prepared = self._prepare_committed_financial_candidates(result, command, scope.account_id,
+                                                               invalidation_version=invalidation_version)
+        applied = tuple(candidate for candidate in prepared.financial_candidates if candidate.project_store is not None)
+        return applied or None
+
     def _retain_metadata_cursor(self, scope, event, observed_sequence):
         """Bridge consumed metadata without blessing an unresolved business gap."""
         from .project_fact_store import ProjectFactStore
@@ -2768,6 +2809,12 @@ class HttpCloudRuntime:
                             if not publication_observation_pending:
                                 last_sequence = observed_sequence
                         yield event
+                        continue
+                    project_candidates = self._try_apply_project_event(scope, event)
+                    if project_candidates is not None:
+                        last_sequence = observed_sequence = event.sequence
+                        publication_observation_pending = False
+                        yield replace(event, project_delta_applied=True, financial_candidates=project_candidates)
                         continue
                     hash_mismatch = bool(
                         known_hash

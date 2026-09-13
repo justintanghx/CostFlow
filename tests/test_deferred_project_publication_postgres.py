@@ -282,6 +282,11 @@ def test_scalar_candidate_chain_keeps_transfer_anchor_without_reopening(postgres
             ack_runtime = HttpCloudRuntime(ack_adapter,
                 cache=VerifiedSnapshotStore(tmp_path / "ack-project.sqlite", protector=_Protector()),
                 authorized_project_ids=("project-1",))
+            peer_adapter = _FactsAdapter(facts)
+            peer_adapter.user_id = "reader"
+            peer_runtime = HttpCloudRuntime(peer_adapter,
+                cache=VerifiedSnapshotStore(tmp_path / "peer-project.sqlite", protector=_Protector()),
+                authorized_project_ids=("project-1",))
             for sequence, (field, value) in enumerate((("remark", "First note"), ("split_amount", "35.75"),
                                                      ("remark", "Second note")), 1):
                 body = MutationDryRunRequest(operation="update", entity_type="split_row", entity_id="published-1-0",
@@ -295,6 +300,8 @@ def test_scalar_candidate_chain_keeps_transfer_anchor_without_reopening(postgres
                     ack_adapter.sequence = next(event.previous_scope_sequence for event in parsed_ack.scope_events
                                                 if event.scope_key == "project-1")
                     ack_runtime.load_authoritative_snapshot(active_envelope.manifest.scope)
+                    peer_adapter.sequence = ack_adapter.sequence
+                    peer_runtime.load_authoritative_snapshot(active_envelope.manifest.scope)
                 if sequence > 1:
                     ack_cached = ack_runtime._cache.load_current(active_envelope.manifest.scope)
                     from costflow.services.cloud_runtime import ChangeEvent
@@ -319,6 +326,11 @@ def test_scalar_candidate_chain_keeps_transfer_anchor_without_reopening(postgres
                     assert after_metadata.payload == ack_cached.payload
                     assert after_metadata.payload.delta_sequence == sequence - 1
                     assert ack_adapter.snapshot_calls == 1
+                    monkeypatch.setattr(peer_adapter, "stream_scope_changes", history_stream, raising=False)
+                    peer_events = peer_runtime.subscribe_scope_changes(ack_cached.manifest.scope,
+                                                                       last_event_id=ack_cached.manifest.event_sequence)
+                    assert next(peer_events) == notice
+                    peer_events.close()
                 def delivered_ack(command, *, expected_user_id, response=parsed_ack):
                     assert expected_user_id == "reader"
                     return response
@@ -366,6 +378,31 @@ def test_scalar_candidate_chain_keeps_transfer_anchor_without_reopening(postgres
                 assert ack_cached.payload.bucket_index.root == successor.bucket_index.root
                 assert ack_cached.payload.delta_sequence == sequence
                 assert ack_cached.manifest.content_hash_schema == "project_bucket_root.v2"
+                from costflow.services.cloud_runtime import ChangeEvent
+
+                event_row = (await _rows(repository,
+                    "select delivery_sequence,previous_scope_sequence,operation_id,revision,content_hash,authoritative_result,"
+                    "operation,entity_type,entity_id,field_key from business_change_events "
+                    "where audit_id=%s and scope_key='project-1'", (result.audit_id,)))[0]
+                business_event = ChangeEvent(sequence=event_row["delivery_sequence"], scope=ack_cached.manifest.scope,
+                    revision=str(event_row["revision"]), content_hash=event_row["content_hash"],
+                    payload=event_row["authoritative_result"], event_type="mutation", client_mutation_id=body.client_mutation_id,
+                    previous_scope_sequence=event_row["previous_scope_sequence"],
+                    **{key: event_row[key] for key in ("operation_id", "operation", "entity_type", "entity_id", "field_key")})
+                def business_stream(scope, *, last_event_id, stop_event=None, event=business_event):
+                    yield event
+                for client, adapter in ((peer_runtime, peer_adapter), (ack_runtime, ack_adapter)):
+                    monkeypatch.setattr(adapter, "stream_scope_changes", business_stream, raising=False)
+                    stream = client.subscribe_scope_changes(ack_cached.manifest.scope,
+                                                             last_event_id=business_event.previous_scope_sequence)
+                    applied = next(stream)
+                    stream.close()
+                    assert applied.project_delta_applied
+                    assert len(applied.financial_candidates) == (1 if client is peer_runtime else 0)
+                    cached_peer = client._cache.load_current(ack_cached.manifest.scope)
+                    assert cached_peer.payload.bucket_index.root == successor.bucket_index.root
+                    assert cached_peer.payload.delta_sequence == sequence
+                    assert adapter.snapshot_calls == 1
                 target_envelope = SnapshotEnvelope(SnapshotManifest(active_envelope.manifest.scope,
                     revision=successor["revision"], content_hash=successor.bucket_index.root,
                     content_hash_schema="project_bucket_root.v2", event_sequence=sequence, state="ready"), successor)

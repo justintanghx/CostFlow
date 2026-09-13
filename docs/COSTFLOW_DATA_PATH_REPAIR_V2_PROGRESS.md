@@ -21,6 +21,19 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ### Scalar display identity checkpoint (overall implementation incomplete)
 
+- Same-project business SSE deltas now reuse ACK verification and cache commit,
+  binding operation/client mutation/project and scope sequence. A previously
+  applied ACK or later verified cursor suppresses duplicate invalidation.
+  The event exposes local candidate/applied fields for the controller; wire
+  data does not assign them. Two independent runtime/cache instances passed a
+  real PostgreSQL three-edit chain, one using parsed ACKs, the other actual
+  retained event bodies, with convergent roots and one full download each.
+  Duplicate events on the initiating runtime also passed. The transport was
+  supplied by test adapters, not a live network or Qt UI. Initial fixture error
+  conflated a contiguous event predecessor with a non-contiguous visibility
+  proof; corrected to the production decoder's distinction. ACK-before-metadata
+  compensation, GUI local apply and performance qualification remain pending.
+
 - Consumed metadata notices now advance the retained verified project event
   cursor in memory and SQLite without rewriting business buckets. This fixes
   the stale cached cursor after a history notification. The PostgreSQL sequence

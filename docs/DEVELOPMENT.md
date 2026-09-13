@@ -3567,8 +3567,10 @@ now advances a verified project cache's event cursor with a compare-and-swap
 UPDATE, without rewriting protected content. The project must already cover
 the observed stream position and remain validated; pending business publication
 cannot gain authority from a metadata notification. ACK arriving before its
-required metadata still defers; replay after metadata and SSE candidate activation
-remain pending, as does GUI
+required metadata still defers; replay after metadata remains pending. Scoped
+split-row SSE deltas now use the same scalar verifier/cache commit and emit local
+candidate/applied markers. Events already covered by a validated project cursor
+do not invalidate it again. These markers are local only; GUI
 application. Project unpacking and view
 assembly explicitly accept the root hash schema only with an immutable verified
 ProjectFactStore. Derived views bind that schema in their source authority;
