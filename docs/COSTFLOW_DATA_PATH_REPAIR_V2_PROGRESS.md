@@ -36,6 +36,29 @@ No production changes, final Gate, production migrations or performance claims h
 made. Each status requires evidence; a passing pure helper test does not satisfy
 PostgreSQL, real UI, independent clients or the full-scale timing requirements.
 
+## Incremental edit-authority checkpoint, 2026-09-13
+
+- Full and scalar supplier publication share the server route builder. Checked
+  supplier masters now carry both existing lookup aliases and their current
+  OCC descriptors; outgoing project patches contain no destination routes.
+- Candidate authority removes the prior cost-code detail key, binds the new
+  server-issued row key/revision, removes excluded/moved rows and prunes unused
+  supplier aliases. It rejects foreign supplier routes, mismatched revisions
+  and missing baseline authority. No client mutation routes are invented.
+- Six amount/code/exclude/move/vendor/foreign-route cases compare candidate
+  authority with complete server construction. Initial supplier validation used
+  `update`; inspection confirmed the existing route uses `upsert`, and the
+  validator now preserves that operation plus row-scoped OCC.
+- 165 project view/runtime checks and nine real PostgreSQL scalar paths passed,
+  including an actual saved-ledger candidate through authority preparation.
+  Ruff/diff checks passed. Evidence: `.codex/scalar-authority-runtime.xml` and
+  `.codex/scalar-authority-postgres.xml`.
+- Complete project component/root binding and GUI/cache activation remain
+  pending, including admission of any newly needed scope-header authority.
+  Contract links are a project directory retained under predecessor/context
+  checks; scalar leaf edits do not modify that directory. No final Gate,
+  production mutation, generated-doc pass or performance acceptance.
+
 ## Canonical contract display checkpoint, 2026-09-13
 
 - Split the existing contract display builder at its authority boundary:

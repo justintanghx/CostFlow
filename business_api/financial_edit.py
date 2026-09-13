@@ -85,7 +85,7 @@ def scalar_committed_delta(prepared, publication, *, client_mutation_id):
             item["source_record"] = split_project_flow_values(publication["normalized_presentation_leaf"])[0]
         if "supplier_master_delta" in publication:
             item["supplier_master_delta"] = (publication["supplier_master_delta"] if after["project_id"] == project else
-                {"schema_version": "project_supplier_delta.v1", "checked_vendor_ids": [], "masters": []})
+                {"schema_version": "project_supplier_delta.v1", "checked_vendor_ids": [], "masters": [], "authority": {}})
         if project in current:
             old, new = previous[project], current[project]
             old_facts = {row["cost_code"]: row for row in old["financial_by_cost_code"]}
@@ -240,12 +240,15 @@ async def publish_scalar_edit(cur, prepared: ScalarEditPreparation, *, expected_
     supplier_delta = {}
     if prepared.field in {"recognized_vendor_name", "recognized_project_name", "include_in_dynamic"}:
         from .analysis_projections import read_project_supplier_masters
+        from .project_facts_publication import project_supplier_authority
 
         vendor_ids = [normalized["vendor_id"]] if normalized.get("vendor_id") and normalized["include_in_dynamic"] == "yes" else []
         masters = await _build_with_transaction_reader(cur, lambda fetchall: read_project_supplier_masters(
             fetchall, org_id=after["org_id"], vendor_ids=vendor_ids)) if vendor_ids else []
         supplier_delta["supplier_master_delta"] = {"schema_version": "project_supplier_delta.v1",
-            "checked_vendor_ids": vendor_ids, "masters": masters}
+            "checked_vendor_ids": vendor_ids, "masters": masters,
+            "authority": project_supplier_authority(masters,
+                native={"project_id": after["project_id"], "project_ids": [after["project_id"]]})}
     if prepared.before["project_id"] != after["project_id"]:
         await cur.execute("select distinct recognized_project_id from business_flow_projection_leaf_rows "
                           "where org_id=%s and source_key=%s and record_key=%s and is_leaf=true "

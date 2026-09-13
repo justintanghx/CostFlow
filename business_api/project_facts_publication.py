@@ -174,6 +174,21 @@ def scalar_project_leaf_authority(flow, *, cost_code_rows):
     return {"schema_version": "project_leaf_authority.v1", "row_key": row["row_key"], "descriptor": descriptor}
 
 
+def project_supplier_authority(masters, *, native):
+    """Keep scalar and complete supplier routes bound to master revisions."""
+    from .runtime_snapshots import runtime_row_authority
+
+    section = {}
+    for master in masters:
+        key = f"supplier:master:{master['vendor_id']}"
+        values = {"vendor_id": master["vendor_id"], "row_revision": master.get("revision", 0)}
+        row = {"row_key": key, "values": values}
+        descriptor = runtime_row_authority("supplier", row, values, native, row_key=key)
+        section[key] = descriptor
+        section[str(master["vendor_id"])] = descriptor
+    return section
+
+
 def _authority(scope, *, native, masters, candidates):
     """Only the server declares mutation routes and OCC revisions.
 
@@ -194,10 +209,8 @@ def _authority(scope, *, native, masters, candidates):
                 field: scope["cost_code_override_revisions"].get((code, field), 0)
                 for field in ("incurred", "incurred_manual", "unincurred", "unincurred_remark")}}})
     rows.extend(_project_flow_authority_row(flow) for flow in scope["flows"])
-    suppliers = [{"row_key": f"supplier:master:{row['vendor_id']}", "values": {
-        "vendor_id": row["vendor_id"], "row_revision": row.get("revision", 0)}} for row in masters]
-    authority = {}
-    for view, view_rows in (("cost_code", rows), ("supplier", suppliers)):
+    authority = {"supplier": project_supplier_authority(masters, native=native)}
+    for view, view_rows in (("cost_code", rows),):
         if view == "cost_code":
             view_rows = bind_contract_candidates(view_rows, candidates, allocation_lines=True)
         section = authority.setdefault(view, {})
@@ -207,8 +220,6 @@ def _authority(scope, *, native, masters, candidates):
             if values.get("_contract_options_source"):
                 descriptor["binding_values"] = {"_contract_options_source": values["_contract_options_source"]}
             section[str(row["row_key"])] = descriptor
-            if view == "supplier":
-                section[str(values["vendor_id"])] = descriptor
     return authority
 
 

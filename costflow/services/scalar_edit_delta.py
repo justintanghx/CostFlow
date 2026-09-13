@@ -26,6 +26,7 @@ class FinancialCandidate:
     source_records: FlowValueList | None = None
     flow_identity: FlowValueDict | None = None
     supplier_masters: FlowValueList | None = None
+    authority: FlowValueDict | None = None
 
 
 def value_hash(value):
@@ -282,6 +283,81 @@ def attach_scalar_supplier_masters(candidate, item, payload):
             masters[identity] = row
     active = {row.get("vendor_id") for row in candidate.project_leaves if row.get("include_in_dynamic") == "yes"}
     return replace(candidate, supplier_masters=freeze_flow_value([masters[key] for key in sorted(masters) if key in active]))
+
+
+def attach_scalar_project_authority(candidate, item, payload):
+    """Replace server-issued routes for the changed row and supplier groups."""
+    if candidate.project_leaves is None or candidate.supplier_masters is None:
+        return candidate
+    from costflow.constants import UNCATEGORIZED_COST_CODE_BUCKET_ID
+
+    from .project_fact_views import _scope_cost_code
+
+    authority = {key: dict(section) for key, section in payload.get("authority", {}).items()}
+    cost_code = authority.setdefault("cost_code", {})
+    leaf_id = (item["deleted_leaf_ids"] or [item["upserted_leaves"][0]["row_id"]])[0]
+    old = [row for row in payload["leaves"] if row["row_id"] == leaf_id]
+    if len(old) > 1:
+        raise ValueError("scalar authority baseline repeats its leaf")
+    if old:
+        leaf = old[0]
+        source = payload["source_records"][leaf["source_index"]]
+        code = leaf["scope_cost_code"]
+        code = UNCATEGORIZED_COST_CODE_BUCKET_ID if code == "(unrecognized)" else code
+        key = f"detail:{code}:{source['source_key']}:{source['record_key']}:{leaf_id}"
+        previous = cost_code.pop(key, None)
+        if leaf.get("include_in_dynamic") == "yes" and previous is None:
+            raise ScalarDeltaBaseMismatch("scalar authority baseline lacks the visible leaf")
+    current = candidate.presentation_leaf
+    if current and current.get("include_in_dynamic") == "yes":
+        binding = candidate.presentation_authority
+        _verify_presentation_authority(binding, current)
+        entries = {row["code"]: row for row in payload["scope"].get("cost_code_rows", ())}
+        code = _scope_cost_code(current.get("recognized_cost_code") or current.get("cost_code") or "", entries)
+        code = UNCATEGORIZED_COST_CODE_BUCKET_ID if code == "(unrecognized)" else code
+        expected_key = f"detail:{code}:{current['source_key']}:{current['record_key']}:{leaf_id}"
+        if binding["row_key"] != expected_key or expected_key in cost_code:
+            raise ValueError("scalar authority row key conflicts with its canonical leaf")
+        cost_code[expected_key] = binding["descriptor"]
+    suppliers = authority.setdefault("supplier", {})
+    patch = item.get("supplier_master_delta")
+    if patch is not None:
+        incoming = patch.get("authority")
+        if not isinstance(incoming, dict):
+            raise ScalarDeltaBaseMismatch("scalar supplier authority is unavailable")
+        for identity in patch["checked_vendor_ids"]:
+            suppliers.pop(identity, None)
+            suppliers.pop(f"supplier:master:{identity}", None)
+        required = set()
+        for master in patch["masters"]:
+            identity = master["vendor_id"]
+            key = f"supplier:master:{identity}"
+            required.update((key, identity))
+            descriptor = incoming.get(key)
+            if (not isinstance(descriptor, dict) or descriptor != incoming.get(identity)
+                    or descriptor.get("entity_type") != "vendor_master" or descriptor.get("entity_id") != identity
+                    or descriptor.get("row_revision") != master["revision"]):
+                raise ValueError("scalar supplier authority differs from the committed master")
+            fields = {"vendor_id", "supplier_name", "vendor_scope_of_work", "vendor_scope_cost_codes"}
+            mutations = descriptor.get("field_mutations", {})
+            revisions = descriptor.get("field_revisions", {})
+            if (set(descriptor.get("editable_fields", ())) != fields or mutations.keys() != fields
+                    or revisions.keys() != fields or any(revisions[field] != master["revision"] for field in fields)):
+                raise ValueError("scalar supplier authority fields are invalid")
+            for field, route in mutations.items():
+                if (route.get("entity_type") != "vendor_master" or route.get("entity_id") != identity
+                        or route.get("field_key") != field or route.get("expected_revision") != master["revision"]
+                        or route.get("operation") != "upsert" or route.get("revision_scope") != "row"
+                        or route.get("payload") != {"field_key": field}):
+                    raise ValueError("scalar supplier authority route is invalid")
+        if incoming.keys() != required:
+            raise ValueError("scalar supplier authority contains unrelated routes")
+        suppliers.update(incoming)
+    retained = {key for master in candidate.supplier_masters for key in (master["vendor_id"], f"supplier:master:{master['vendor_id']}")}
+    authority["supplier"] = {key: descriptor for key, descriptor in suppliers.items() if key in retained}
+    if authority["supplier"].keys() != retained:
+        raise ScalarDeltaBaseMismatch("scalar supplier authority baseline is incomplete")
+    return replace(candidate, authority=freeze_flow_value(authority))
 
 
 def _verify_flow_identity_delta(patch, project):

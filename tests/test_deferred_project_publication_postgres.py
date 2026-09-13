@@ -215,6 +215,15 @@ def test_scalar_receipt_contains_recomputed_saved_ledger_annotation(postgres_dsn
             financial_candidate = attach_scalar_presentation(financial_candidate, committed, base_facts["scope"])
             financial_candidate = apply_scalar_project_leaves(financial_candidate, committed, base_facts)
             financial_candidate = attach_scalar_flow_identity(financial_candidate, committed, base_facts)
+            from costflow.services.scalar_edit_delta import (
+                attach_scalar_project_authority,
+                attach_scalar_supplier_masters,
+            )
+
+            financial_candidate = attach_scalar_supplier_masters(financial_candidate, committed, base_facts)
+            financial_candidate = attach_scalar_project_authority(financial_candidate, committed, base_facts)
+            binding = committed["presentation_authority"]
+            assert financial_candidate.authority["cost_code"][binding["row_key"]] == binding["descriptor"]
             assert financial_candidate.flow_identity["flow_count"] == base_facts["presentation_context"]["native"]["scope_status_flow_identity"]["flow_count"]
             assert financial_candidate.flow_identity["flow_projection_revision"] == committed["flow_identity_delta"]["target_revision"]
             changed = next(row for row in financial_candidate.project_leaves if row["row_id"] == edit.entity_id)
@@ -410,7 +419,13 @@ def test_atomic_scalar_repository_commit_and_idempotent_retry(
                                         read_project_supplier_masters(fetchall, org_id="local", vendor_ids=vendor_ids))
                             assert project_delta["supplier_master_delta"] == {
                                 "schema_version": "project_supplier_delta.v1", "checked_vendor_ids": vendor_ids,
-                                "masters": expected_masters}
+                                "masters": expected_masters, "authority": project_delta["supplier_master_delta"]["authority"]}
+                            from business_api.project_facts_publication import (
+                                project_supplier_authority,
+                            )
+
+                            assert project_delta["supplier_master_delta"]["authority"] == project_supplier_authority(
+                                expected_masters, native={"project_id": project, "project_ids": [project]})
                         else:
                             assert "supplier_master_delta" not in project_delta
                         if field == "remark":

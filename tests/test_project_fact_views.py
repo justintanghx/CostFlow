@@ -411,6 +411,67 @@ def test_scalar_supplier_candidate_preserves_shared_masters_and_prunes_unused(ac
         result.supplier_masters[0]["vendor_name"] = "Uncommitted"
 
 
+@pytest.mark.parametrize("action", ["amount", "code", "exclude", "remove", "vendor", "wrong_vendor_route"])
+def test_scalar_project_authority_matches_complete_server_routes(action):
+    from business_api.project_facts_publication import (
+        _authority,
+        project_supplier_authority,
+        scalar_project_leaf_authority,
+    )
+    from costflow.services.scalar_edit_delta import (
+        FinancialCandidate,
+        attach_scalar_project_authority,
+    )
+
+    scope, old = _fixture()
+    for row in scope["flows"]:
+        row["include_in_dynamic"] = "yes"
+    flow = scope["flows"][0]
+    flow["vendor_id"] = "old-vendor"
+    old_master = {"vendor_id": "old-vendor", "revision": 3}
+    native = {"project_id": "project-1", "project_ids": ["project-1"]}
+    base_authority = _authority(scope, native=native, masters=[old_master], candidates={})
+    packet = pack_project_facts(scope, org_id="local", project_id="project-1", revision=old["revision"],
+        component_revisions=old["component_revisions"], authority=base_authority, canonical_financial_values=True)
+    target = deepcopy(scope)
+    changed = target["flows"][0]
+    changed.update(row_revision=8, output_revision=8, split_amount=35.75)
+    field = "split_amount"
+    masters = [old_master]
+    if action == "code":
+        field = "recognized_cost_code"
+        changed.update(scope_cost_code="01-00-0020", recognized_cost_code="01-00-0020", cost_code="01-00-0020")
+    if action in {"exclude", "remove"}:
+        field = "include_in_dynamic" if action == "exclude" else "recognized_project_name"
+        changed["include_in_dynamic"] = "no"
+        target["flows"] = target["flows"][1:]
+        masters = []
+    if action in {"vendor", "wrong_vendor_route"}:
+        field = "recognized_vendor_name"
+        changed["vendor_id"] = "new-vendor"
+        masters = [{"vendor_id": "new-vendor", "revision": 4}]
+    item = {"edited_field": field, "deleted_leaf_ids": [flow["row_id"]] if action == "remove" else [],
+            "upserted_leaves": [] if action == "remove" else [changed]}
+    binding = None if action == "remove" else scalar_project_leaf_authority(changed, cost_code_rows=scope["cost_code_rows"])
+    if field in {"recognized_vendor_name", "recognized_project_name", "include_in_dynamic"}:
+        item["supplier_master_delta"] = {"checked_vendor_ids": [changed["vendor_id"]] if masters else [], "masters": masters,
+            "authority": project_supplier_authority(masters, native=native)}
+    candidate = FinancialCandidate("local", "project-1", "before", "after", {},
+        presentation_leaf=None if action == "remove" else changed, presentation_authority=binding,
+        project_leaves=target["flows"], supplier_masters=masters)
+    if action == "wrong_vendor_route":
+        item["supplier_master_delta"]["authority"]["new-vendor"]["field_mutations"]["supplier_name"]["entity_id"] = "foreign-vendor"
+        with pytest.raises(ValueError, match="supplier authority route"):
+            attach_scalar_project_authority(candidate, item, packet)
+        return
+    result = attach_scalar_project_authority(candidate, item, packet)
+    expected = _authority(target, native=native, masters=masters, candidates={})
+    assert result.authority == expected
+    assert packet["authority"] == base_authority
+    with pytest.raises(TypeError):
+        result.authority["supplier"]["unverified"] = {}
+
+
 @pytest.mark.parametrize("amount", [90, 110, 80])
 def test_contract_display_uses_server_allocations_and_current_leaves(amount, monkeypatch):
     from business_api.analysis_projections import (

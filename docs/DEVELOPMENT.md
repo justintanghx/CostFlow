@@ -3438,3 +3438,11 @@ leaf amounts for the paid column; it does not calculate final financial facts.
 This removes the duplicate `contract_displays` map whose paid values could go
 stale after a leaf delta. Verified unpack rebuilds the map, and v2 conversion
 restores its old shape. Existing unmarked packets keep their stored displays.
+
+Scalar candidate edit authority replaces the old cost-code detail key with the
+server-issued key for the current code and row revision. Excluded or moved-out
+leaves lose that visible route. Checked supplier masters carry the same server
+descriptors as full publication, including row-scoped `upsert` and both supplier
+lookup aliases; unused aliases are pruned. The client verifies route identities,
+field bindings and revisions before retention. This still does not activate a
+complete project generation without its remaining component/root admission.
