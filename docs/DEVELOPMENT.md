@@ -3364,6 +3364,10 @@ retention; each new notification and retained mutation receipt records the prior
 same-scope or organization delivery position. Source event IDs remain allocation
 identities, not commit order. A conservative migration floor covers expired
 history and advances when an older server has delivered without updating these
-heads. Old receipts remain unbound. This persistence layer does not yet expose
-or consume the predecessor in desktop ACK/SSE application; complete project
-delta activation still requires that integration and target-root verification.
+heads. Old receipts remain unbound. Mutation ACKs expose retained per-scope
+receipts outside the immutable authoritative body/hash; SSE carries each event's
+predecessor. The desktop validates these sequence values and requires a matching
+project receipt before preparing a scalar financial candidate. Its complete
+cached snapshot cursor must cover the predecessor and precede the event itself.
+Unbound receipts or missing earlier events retain revalidation. Complete project
+delta activation still requires target-root and GUI/cache integration.

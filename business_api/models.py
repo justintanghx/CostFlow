@@ -155,6 +155,12 @@ class QueuedJob(BaseModel):
     request_scope: dict[str, Any] = Field(default_factory=dict)
 
 
+class MutationScopeEvent(BaseModel):
+    scope_key: str
+    event_sequence: int = Field(ge=1)
+    previous_scope_sequence: int | None = Field(default=None, ge=0)
+
+
 class MutationCommitResponse(BaseModel):
     ok: Literal[True] = True
     revision: int
@@ -168,6 +174,7 @@ class MutationCommitResponse(BaseModel):
     revision_scope: Literal["field", "row", "collection"] = "row"
     field_key: str = ""
     event_sequence: int = 0
+    scope_events: list[MutationScopeEvent] = Field(default_factory=list)
     content_hash: str = ""
 
 
@@ -471,6 +478,7 @@ class ComputeJobStartRequest(BaseModel):
 
 class ChangeEventItem(BaseModel):
     event_sequence: int = Field(ge=1)
+    previous_scope_sequence: int | None = Field(default=None, ge=0)
     event_id: str
     scope_key: str
     audit_id: str

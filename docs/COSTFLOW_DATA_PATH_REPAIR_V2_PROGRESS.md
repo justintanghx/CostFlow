@@ -36,6 +36,29 @@ No production changes, final Gate, production migrations or performance claims h
 made. Each status requires evidence; a passing pure helper test does not satisfy
 PostgreSQL, real UI, independent clients or the full-scale timing requirements.
 
+## Scoped ACK and client baseline checkpoint, 2026-09-13
+
+- Mutation ACKs now carry the retained delivery receipts for every scope in
+  that mutation, bounded by its final delivered cursor. This metadata remains
+  outside the immutable authoritative body/hash. SSE exposes the same durable
+  per-event predecessor; legacy NULL predecessors remain explicit.
+- The HTTP adapter validates and retains immutable scope receipts. Staged
+  scalar candidate preparation requires exactly one matching project receipt
+  with its predecessor at or before the cached complete snapshot cursor, and
+  its target event after that cursor. Missing/legacy/wrong-project receipts,
+  earlier missing events and already-contained events defer to revalidation.
+  Malformed sequence values fail verification. Existing financial, leaf,
+  dictionary, contract and comparison hash checks remain required.
+- 79 project-runtime tests and 218 API/transport tests passed. Fourteen real
+  PostgreSQL paths passed, including multi-scope partial delivery with matching
+  ACK/SSE predecessors, notification expiry with identical idempotent retry,
+  commit ordering, scalar edits, rollback and saved-ledger annotation updates.
+  The first added cross-scope test passed a pool as a DSN; it was corrected to
+  use the event store's explicit shared-pool parameter. Ruff passed.
+- This prepares correctly ordered candidates; it does not yet activate complete
+  project roots, replace the GUI refresh path, or prove timing acceptance. No
+  production write, final Gate or generated-document pass.
+
 ## Scoped delivery predecessor checkpoint, 2026-09-13
 
 - Migration 071 adds durable per-scope delivery heads and nullable predecessor

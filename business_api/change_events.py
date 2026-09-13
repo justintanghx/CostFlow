@@ -276,7 +276,7 @@ class PostgresChangeEventStore:
                 async with conn.cursor() as cur:
                     await cur.execute(
                         """
-                        select events.delivery_sequence as event_sequence,events.event_id,events.scope_key,
+                        select events.delivery_sequence as event_sequence,events.previous_scope_sequence,events.event_id,events.scope_key,
                                events.audit_id,events.operation_id,events.diagnostics_id,
                                coalesce(mutation.client_mutation_id,'') as client_mutation_id,
                                events.operation,events.entity_type,events.entity_id,
@@ -451,6 +451,7 @@ def _event_item(row: dict[str, Any]) -> ChangeEventItem:
         authoritative = json.loads(authoritative or "{}")
     return ChangeEventItem(
         event_sequence=int(row.get("event_sequence") or 0),
+        previous_scope_sequence=row.get("previous_scope_sequence"),
         event_id=str(row.get("event_id") or ""),
         scope_key=normalize_scope_key(str(row.get("scope_key") or "")),
         audit_id=str(row.get("audit_id") or ""),

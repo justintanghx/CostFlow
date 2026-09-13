@@ -1499,9 +1499,10 @@ def test_runtime_org_scope_keeps_view_projects_broader_than_financial_projects()
     assert {row["values"]["project_id"] for row in project_info_rows} == {"p1", "p2"}
 
 
-def test_sse_replays_last_event_id_with_durable_sequence() -> None:
+@pytest.mark.parametrize("predecessor", [None, 0, 41])
+def test_sse_replays_last_event_id_with_durable_sequence(predecessor) -> None:
     async def scenario() -> str:
-        store = InMemoryChangeEventStore([_event(42)])
+        store = InMemoryChangeEventStore([_event(42).model_copy(update={"previous_scope_sequence": predecessor})])
         stream = sse_event_stream(store, scope_key="p1", after_event_id=41)
         return await anext(stream)
 
@@ -1516,6 +1517,7 @@ def test_sse_replays_last_event_id_with_durable_sequence() -> None:
 
     assert frame.startswith("id: 42\nevent: business-change\n")
     assert event.sequence == 42
+    assert event.previous_scope_sequence == predecessor
     assert event.revision == "8"
     assert event.event_type == "business-change"
     assert event.payload == {"project_id": "p1", "value": "new"}

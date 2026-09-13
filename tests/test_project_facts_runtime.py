@@ -98,9 +98,10 @@ def _runtime(tmp_path, *, canonical_financial_values=False):
                                   "unchanged_invalid", "unchanged_conflict", "leaf_stale", "leaf_duplicate",
                                   "leaf_source", "leaf_revision", "legacy_leaf", "comparison_stale",
                                   "comparison_scope", "comparison_duplicate", "comparison_disagreement", "comparison_amount",
-                                  "comparison_target", "comparison_missing"])
+                                  "comparison_target", "comparison_missing", "scope_missing", "scope_pending",
+                                  "scope_applied", "scope_wrong", "scope_legacy", "scope_invalid"])
 def test_scalar_ack_verifies_financial_candidate_without_activating_partial_view(tmp_path, monkeypatch, fault):
-    from costflow.services.cloud_runtime import MutationCommand, MutationResult
+    from costflow.services.cloud_runtime import MutationCommand, MutationResult, MutationScopeEvent
     from costflow.services.scalar_edit_delta import value_hash
 
     runtime, adapter, cache, scope = _runtime(tmp_path, canonical_financial_values=True)
@@ -235,7 +236,20 @@ def test_scalar_ack_verifies_financial_candidate_without_activating_partial_view
     elif fault == "comparison_missing":
         item["ledger_comparison_delta"]["deletes"] = [{"row_kind": "flow", "row_id": "absent-leaf"}]
     digest = "0" * 64 if fault == "body_hash" else value_hash(payload)
-    result = MutationResult("2", digest, 2, payload)
+    cursor = snapshot.source_manifest.event_sequence
+    event = MutationScopeEvent("project-1", cursor + 2, cursor)
+    if fault == "scope_pending":
+        event = replace(event, previous_scope_sequence=cursor + 1)
+    elif fault == "scope_applied":
+        event = replace(event, event_sequence=cursor, previous_scope_sequence=cursor - 1)
+    elif fault == "scope_wrong":
+        event = replace(event, scope_key="project-2")
+    elif fault == "scope_legacy":
+        event = replace(event, previous_scope_sequence=None)
+    elif fault == "scope_invalid":
+        event = replace(event, previous_scope_sequence=True)
+    result = MutationResult("2", digest, cursor + 2, payload,
+        scope_events=() if fault == "scope_missing" else (event,))
 
     def submit(command, *, expected_user_id):
         assert expected_user_id == "user-1"
@@ -245,7 +259,8 @@ def test_scalar_ack_verifies_financial_candidate_without_activating_partial_view
     command = MutationCommand("update", "split_row", "leaf-labor-1", field_key="split_amount",
         expected_revision="1", idempotency_key="key-1", client_mutation_id="mutation-1")
     deferred = {"stale_base", "dictionary_changed", "contracts_changed", "unchanged_stale",
-                "leaf_stale", "leaf_duplicate", "legacy_leaf", "comparison_stale"}
+                "leaf_stale", "leaf_duplicate", "legacy_leaf", "comparison_stale", "scope_missing",
+                "scope_pending", "scope_applied", "scope_wrong", "scope_legacy"}
     if fault not in {None, "unchanged", *deferred}:
         with pytest.raises(SnapshotVerificationError):
             runtime.submit_mutation(command, expected_user_id="user-1")

@@ -147,6 +147,14 @@ def test_partial_delivery_keeps_the_final_multiscope_mutation_receipt(postgres_d
                 retained = await cur.fetchone()
                 assert retained["scope_key"] == "project-2"
                 assert retained["previous_scope_sequence"] == retained["expected"] == 0
+        assert {event.scope_key for event in result.scope_events} == {"project-1", "project-2"}
+        assert max(event.event_sequence for event in result.scope_events) == result.event_sequence
+        store = PostgresChangeEventStore(postgres_dsn, connection_pool=repository._pool)
+        for receipt in result.scope_events:
+            page = await store.list_events(scope_key=receipt.scope_key)
+            event, = [event for event in page.items if event.audit_id == original.audit_id]
+            assert event.event_sequence == receipt.event_sequence
+            assert event.previous_scope_sequence == receipt.previous_scope_sequence
         await repository._pool.close()
 
     _run_async(check())

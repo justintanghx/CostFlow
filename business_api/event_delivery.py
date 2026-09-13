@@ -85,25 +85,36 @@ async def delivered_mutation_result(pool, result):
         for _ in range(51):
             async with pool.connection() as conn:
                 async with conn.cursor() as cur:
-                    await cur.execute("select event_sequence,max(delivery_sequence) as delivery_sequence from ("
-                                      "select event_sequence,delivery_sequence from business_change_events "
+                    await cur.execute("select event_sequence,max(delivery_sequence) as delivery_sequence,max(audit_id) as audit_id from ("
+                                      "select event_sequence,delivery_sequence,audit_id from business_change_events "
                                       "where org_id='local' and event_sequence=any(%s) union all "
-                                      "select event_sequence,delivery_sequence from business_mutation_event_receipts "
+                                      "select event_sequence,delivery_sequence,audit_id from business_mutation_event_receipts "
                                       "where org_id='local' and event_sequence=any(%s)) receipts group by event_sequence",
                                       (identities, identities))
                     rows = await cur.fetchall()
+                    scope_events = {}
+                    if len(rows) == len(identities) and all(row["delivery_sequence"] is not None for row in rows):
+                        await cur.execute("select audit_id,scope_key,delivery_sequence as event_sequence,previous_scope_sequence "
+                                          "from business_mutation_event_receipts where org_id='local' and audit_id=any(%s) "
+                                          "order by delivery_sequence", ([row["audit_id"] for row in rows],))
+                        for receipt in await cur.fetchall():
+                            if receipt["scope_key"] is not None:
+                                scope_events.setdefault(receipt["audit_id"], []).append({
+                                    key: receipt[key] for key in ("scope_key", "event_sequence", "previous_scope_sequence")})
             if len(rows) != len(identities):
                 raise ReadModelUnavailable("edit saved; its retained notification receipt is unavailable")
             resolved = {row["event_sequence"]: row["delivery_sequence"] for row in rows if row["delivery_sequence"] is not None}
             if len(resolved) == len(identities):
-                return resolved
+                return resolved, {row["event_sequence"]: [event for event in scope_events.get(row["audit_id"], [])
+                    if event["event_sequence"] <= row["delivery_sequence"]] for row in rows}
             # Another publisher can finish between the lookup and the indexed
             # pending probe. Always re-read, even when this publisher wrote zero.
             await publish_event_batch(pool)
         raise ReadModelUnavailable("edit saved; notification delivery is pending; retry the same request")
 
-    sequences = await _run_cancellation_safe_db_operation(resolve())
+    sequences, scope_events = await _run_cancellation_safe_db_operation(resolve())
     for item in mutations:
         if item.get("event_sequence"):
+            item["scope_events"] = scope_events[item["event_sequence"]]
             item["event_sequence"] = sequences[item["event_sequence"]]
     return type(result).model_validate(payload) if is_model else payload

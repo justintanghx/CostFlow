@@ -211,12 +211,20 @@ class MutationCommand:
 
 
 @dataclass(frozen=True)
+class MutationScopeEvent:
+    scope_key: str
+    event_sequence: int
+    previous_scope_sequence: int | None = None
+
+
+@dataclass(frozen=True)
 class MutationResult:
     revision: str
     content_hash: str
     event_sequence: int
     payload: dict[str, Any] = field(default_factory=dict)
     financial_candidates: tuple[FinancialCandidate, ...] = field(default=(), compare=False, repr=False)
+    scope_events: tuple[MutationScopeEvent, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -266,6 +274,7 @@ class ChangeEvent:
     previous_content_hash: str = ""
     event_id: str = ""
     scope_key: str = ""
+    previous_scope_sequence: int | None = None
     audit_id: str = ""
     operation_id: str = ""
     diagnostics_id: str = ""
@@ -2416,6 +2425,13 @@ class HttpCloudRuntime:
                 if len(matches) != 1:
                     continue  # Complete authority is still required when no unique base is cached.
                 snapshot = matches[0]
+                scope_events = [event for event in result.scope_events if event.scope_key == project]
+                if len(scope_events) != 1:
+                    continue  # Legacy/unbound receipts cannot advance a complete project generation.
+                event = scope_events[0]
+                if (event.previous_scope_sequence is None
+                        or not event.previous_scope_sequence <= snapshot.manifest.event_sequence < event.event_sequence):
+                    continue  # Fill earlier project events before applying this committed edit.
                 if "dictionary_refs" in item and item["dictionary_refs"] != snapshot.payload.get("dictionary_refs"):
                     continue  # A valid ACK can depend on a newer dictionary than this cached generation.
                 if "display_context_refs" in item and item["display_context_refs"] != snapshot.payload.get("display_context_refs"):
@@ -2986,11 +3002,16 @@ class HttpxCloudRuntimeAdapter:
             raise SnapshotVerificationError("mutation response omitted authoritative payload")
         if not isinstance(authoritative, dict):
             raise SnapshotVerificationError("mutation response authoritative payload is invalid")
+        raw_scope_events = payload.get("scope_events", [])
+        if not isinstance(raw_scope_events, list) or any(not isinstance(item, dict) for item in raw_scope_events):
+            raise SnapshotVerificationError("mutation response scope events are invalid")
         result = MutationResult(
             revision=str(payload.get("revision") or ""),
             content_hash=str(payload.get("content_hash") or ""),
             event_sequence=int(payload.get("event_sequence") or 0),
             payload=dict(authoritative),
+            scope_events=tuple(MutationScopeEvent(item.get("scope_key"), item.get("event_sequence"),
+                item.get("previous_scope_sequence")) for item in raw_scope_events),
         )
         _validate_mutation_result(result)
         return result
@@ -4278,6 +4299,17 @@ def _validate_mutation_result(result: MutationResult) -> None:
         raise SnapshotVerificationError("mutation response omitted authoritative event sequence")
     if not isinstance(result.payload, dict):
         raise SnapshotVerificationError("mutation response omitted authoritative payload")
+    seen = set()
+    for event in result.scope_events:
+        if (not isinstance(event, MutationScopeEvent) or not isinstance(event.scope_key, str)
+                or not event.scope_key or event.scope_key != event.scope_key.strip()
+                or type(event.event_sequence) is not int or not 0 < event.event_sequence <= result.event_sequence
+                or event.event_sequence in seen):
+            raise SnapshotVerificationError("mutation response scope events are invalid")
+        seen.add(event.event_sequence)
+        previous = event.previous_scope_sequence
+        if previous is not None and (type(previous) is not int or not 0 <= previous < event.event_sequence):
+            raise SnapshotVerificationError("mutation response scope predecessor is invalid")
     from .scalar_edit_delta import verified_scalar_delta
 
     try:
@@ -4322,6 +4354,9 @@ def _validate_change_event(event: ChangeEvent) -> None:
         raise SnapshotVerificationError("change event omitted authoritative metadata")
     if event.payload is None:
         raise SnapshotVerificationError("change event omitted authoritative payload")
+    previous = event.previous_scope_sequence
+    if previous is not None and (type(previous) is not int or not 0 <= previous < event.sequence):
+        raise SnapshotVerificationError("change event scope predecessor is invalid")
     previous = event.previous_visible_sequence
     if previous is not None and (type(previous) is not int or previous < 0
                                  or not 0 < event.sequence - previous - 1 <= 1000):
@@ -4527,6 +4562,7 @@ def _iter_sse_events(
                     previous_content_hash=str(payload.get("previous_content_hash") or ""),
                     event_id=str(payload.get("event_id") or ""),
                     scope_key=str(payload.get("scope_key") or ""),
+                    previous_scope_sequence=payload.get("previous_scope_sequence"),
                     audit_id=str(payload.get("audit_id") or ""),
                     operation_id=str(payload.get("operation_id") or ""),
                     diagnostics_id=str(payload.get("diagnostics_id") or ""),

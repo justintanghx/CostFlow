@@ -3136,6 +3136,25 @@ def test_successful_mutation_requires_complete_authoritative_response(response):
         adapter.submit_mutation(command)
 
 
+@pytest.mark.parametrize("predecessor", [None, 0, 6, True, -1, 7, "6"])
+def test_http_mutation_preserves_and_checks_scoped_delivery(predecessor):
+    from costflow.services.cloud_runtime import (
+        HttpxCloudRuntimeAdapter,
+        MutationScopeEvent,
+        SnapshotVerificationError,
+    )
+
+    payload = {"revision": "r1", "authoritative": {}, "content_hash": "h1", "event_sequence": 7,
+        "scope_events": [{"scope_key": "project-1", "event_sequence": 7, "previous_scope_sequence": predecessor}]}
+    if predecessor is not None and (type(predecessor) is not int or not 0 <= predecessor < 7):
+        with pytest.raises(SnapshotVerificationError):
+            HttpxCloudRuntimeAdapter._mutation_result(payload)
+    else:
+        result = HttpxCloudRuntimeAdapter._mutation_result(payload)
+        assert result.scope_events == (MutationScopeEvent("project-1", 7, predecessor),)
+        assert result.payload == {} and result.content_hash == "h1"
+
+
 def test_http_adapter_lists_and_validates_recoverable_mutations():
     from costflow.services.cloud_runtime import HttpxCloudRuntimeAdapter, SessionReady
 
