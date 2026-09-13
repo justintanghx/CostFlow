@@ -19,6 +19,23 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Real Grid to PostgreSQL edit entry (overall implementation incomplete)
+
+- Added a Qt/PostgreSQL test entering GridModel.setData for four consecutive
+  edits: remark, recognized cost code, recognized supplier and split amount.
+  The real controller/worker/runtime parses each actual repository commit and
+  installs its root. It does not stub the edit or completion callback.
+- Each completion binds the displayed source root to its committed database
+  receipt, with no new complete snapshot download and no main-model reset.
+  Code renders as `01-00-0000 General`, moves to its new group identity and has
+  an edited background; supplier and amount render their committed values.
+- Seven worker/Grid checks passed, including this PostgreSQL entry. Ruff and
+  diff checks passed. The test uses a transport adapter, known scoped server
+  user and no SSE listener; live HTTP/auth/SSE, failed user-entry behavior and
+  performance qualification remain separate requirements. No final Gate,
+  generated-document pass or production mutation was performed.
+
+
 ### Last-supplier removal and restoration evidence (overall implementation incomplete)
 
 - Extended the real PostgreSQL/two-runtime chain from three to seven edits:

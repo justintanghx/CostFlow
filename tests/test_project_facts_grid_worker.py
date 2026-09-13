@@ -7,9 +7,11 @@ from PyQt6.QtCore import QThread
 
 from costflow.services.cloud_runtime import CloudScope, canonical_preferences_hash
 from costflow.views.grid_columns import ViewMode
+from tests.test_business_api_postgres_roundtrip import postgres_dsn as _postgres_dsn
 from tests.test_cloud_view_authority import _wait_until
 from tests.test_project_facts_runtime import _runtime
 
+postgres_dsn = _postgres_dsn
 pytestmark = pytest.mark.gate_b
 
 
@@ -210,6 +212,129 @@ def test_committed_root_uses_worker_and_reconciles_current_grid_without_download
         assert adapter.snapshot_calls == before_downloads
         assert adapter.manifest_calls == before_manifests
         assert any(row.cells.get("remark") == "Committed display note" for row in model.rows())
+    finally:
+        for worker in list(window.__dict__.get("_v2_cloud_workers", [])):
+            worker.cancel()
+            worker.wait(5000)
+
+
+@pytest.mark.parametrize("postgres_dsn", ["production_occ"], indirect=True)
+def test_grid_edit_commits_postgres_and_installs_root_without_reload(
+    postgres_dsn, tmp_path, loaded_window, qapp, monkeypatch,
+):
+    import uuid
+    from decimal import Decimal
+
+    from PyQt6.QtCore import Qt
+    from PyQt6.QtTest import QSignalSpy
+
+    from business_api.flow_financial_changes import (
+        FinancialLeafBaseline,
+        publish_financial_leaf_baseline,
+        publish_resolved_financial_leaf_outputs,
+    )
+    from business_api.impact import ImpactGraph
+    from business_api.models import MutationDryRunRequest, UserContext
+    from business_api.postgres_repository import PostgresBusinessRepository
+    from costflow.services.cloud_runtime import (
+        HttpCloudRuntime,
+        HttpxCloudRuntimeAdapter,
+        MutationCommand,
+        VerifiedSnapshotStore,
+    )
+    from tests.test_business_api_postgres_roundtrip import _run_async
+    from tests.test_cloud_runtime import _Protector
+    from tests.test_deferred_project_publication_postgres import (
+        DEFERRED_PUBLICATION_MODE,
+        _admit,
+        _initial_financial,
+        _read_clients,
+    )
+    from tests.test_project_facts_runtime import _FactsAdapter
+
+    monkeypatch.setenv("BUSINESS_PROJECT_PUBLICATION_MODE", DEFERRED_PUBLICATION_MODE)
+    monkeypatch.setenv("BUSINESS_SCALAR_EDIT_MODE", "atomic_v1")
+
+    async def prepare():
+        repository = PostgresBusinessRepository(postgres_dsn)
+        try:
+            await _initial_financial(repository)
+            async with repository._pool.connection() as conn:
+                async with conn.cursor() as cur:
+                    await publish_financial_leaf_baseline(cur, org_id="local", source_key="", source_records=None,
+                        before=FinancialLeafBaseline({}, 0))
+                    await publish_resolved_financial_leaf_outputs(cur, org_id="local", source_key="", source_records=None)
+            _admit(postgres_dsn)
+            assert (await repository.run_queued_compute_jobs(max_jobs=1)).completed == 1
+            return _read_clients(postgres_dsn)[0]
+        finally:
+            await repository._pool.close()
+
+    facts = _run_async(prepare())
+    adapter = _FactsAdapter(facts)
+    adapter.user_id = "reader"
+    committed = []
+
+    def submit(command, *, expected_user_id):
+        assert expected_user_id == "reader"
+        async def commit():
+            repository = PostgresBusinessRepository(postgres_dsn)
+            try:
+                body = MutationDryRunRequest(operation=command.operation, entity_type=command.entity_type,
+                    entity_id=command.entity_id, client_mutation_id=command.client_mutation_id,
+                    expected_revision=command.expected_revision,
+                    payload={**command.payload, "project_id": "project-1", "field_key": command.field_key})
+                result = await repository.commit_mutation(body, user=UserContext(user_id="reader", role="super_admin"),
+                    impact=ImpactGraph().resolve(body.operation, body.entity_type), operation_id=uuid.uuid4().hex,
+                    diagnostics_id="grid-postgres-edit")
+                committed.append(result)
+                return HttpxCloudRuntimeAdapter._mutation_result(result.model_dump(mode="json"))
+            finally:
+                await repository._pool.close()
+        return _run_async(commit())
+
+    monkeypatch.setattr(adapter, "submit_mutation", submit, raising=False)
+    runtime = HttpCloudRuntime(adapter, cache=VerifiedSnapshotStore(tmp_path / "grid-postgres.sqlite", protector=_Protector()),
+        authorized_project_ids=("project-1",))
+    window = loaded_window
+    monkeypatch.setattr(window._v2_undo_stack, "request_refresh", lambda: None)
+    monkeypatch.setattr(window, "_v2_ensure_cloud_change_listener", lambda *_: None)
+    window._v2_configure_cloud_runtime(runtime, account_id="reader", org_id="local", project_id="project-1",
+        authorized_project_ids=("project-1",), scope_factory=CloudScope, mutation_factory=MutationCommand)
+    window._v2_view_mode = ViewMode.COST_CODE
+    try:
+        assert window._v2_request_authoritative_view()
+        assert _wait_until(qapp, lambda: window._v2_cloud_loading_scope is None
+            and window.__dict__.get("_v2_project_preload_state", {}).get("state") == "ready")
+        model = window._v2_dyn_grid.grid_model()
+        resets = QSignalSpy(model.modelReset)
+        downloads = adapter.snapshot_calls
+        for field, value in (("remark", "Real grid committed note"),
+                             ("recognized_cost_code", "01-00-0000"),
+                             ("recognized_vendor_name", "Recipient B"),
+                             ("split_amount", "35.75")):
+            row = next(index for index, current in enumerate(model.rows()) if current.row_id.endswith(":published-1-0"))
+            old_row_id = model.rows()[row].row_id
+            column = next(index for index, current in enumerate(model.columns()) if current.key == field)
+            count = len(committed)
+            assert model.setData(model.index(row, column), value, Qt.ItemDataRole.EditRole)
+            assert _wait_until(qapp, lambda count=count: len(committed) > count and window._v2_cloud_active_mutation is None
+                and window._v2_cloud_loading_scope is None, timeout=10.0)
+            result = committed[-1]
+            root = result.authoritative["committed_delta"]["projects"]["project-1"]["content_delta"]["target_root"]
+            assert window._v2_cloud_snapshot.source_manifest.content_hash == root
+            current = next(current for current in model.rows() if current.row_id.endswith(":published-1-0"))
+            if field == "recognized_cost_code":
+                assert current.cells[field] == "01-00-0000 General"
+                assert current.row_id != old_row_id
+                assert current.cell_backgrounds.get(field)
+            elif field == "split_amount":
+                assert Decimal(str(current.cells[field]).replace(",", "")) == Decimal(value)
+                assert result.authoritative["financial_commit"]["changed_project_ids"] == ["project-1"]
+            else:
+                assert current.cells[field] == value
+            assert adapter.snapshot_calls == downloads
+            assert len(resets) == 0
     finally:
         for worker in list(window.__dict__.get("_v2_cloud_workers", [])):
             worker.cancel()
