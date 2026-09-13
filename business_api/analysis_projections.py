@@ -16,7 +16,7 @@ from datetime import date, datetime, timedelta
 from typing import Any
 
 from costflow.constants import UNCATEGORIZED_COST_CODE_BUCKET_ID
-from costflow.cost_rollup import code_ancestors, code_level
+from costflow.cost_rollup import code_level
 from costflow.services.project_fact_views import (
     _attributed_contract_display as _attributed_contract_display,
 )
@@ -84,6 +84,7 @@ from costflow.services.project_fact_views import (
     _to_float as _to_float,
 )
 from costflow.services.project_fact_views import (
+    build_contract_displays,
     normalize_project_flow_input,
     project_contract_entries,
 )
@@ -1385,12 +1386,12 @@ def _load_cost_scope(
             sorted({_text(row.get("scope_cost_code")) for row in normalized_flows})
         ),
     )
-    contract_displays = _contract_display_by_code(
+    contract_display_inputs = _contract_display_allocations(
         contract_rows,
         cost_code_rows=cost_code_rows,
-        flow_rows=normalized_flows,
         project_ids=project_ids,
     )
+    contract_displays = build_contract_displays(contract_display_inputs, flow_rows=normalized_flows)
     return {
         "entries": entries,
         "facts": facts,
@@ -1403,6 +1404,7 @@ def _load_cost_scope(
         "project_ids": project_ids,
         "cost_code_override_revisions": cost_code_override_revisions,
         "contract_displays": contract_displays,
+        "contract_display_inputs": contract_display_inputs,
         "project_budgets_by_code": dict(budget_details),
         "ledger_comparison_hash": comparison_content_hash(ledger_annotations.values()),
         "ledger_comparisons": list(ledger_annotations.values()),
@@ -1490,13 +1492,17 @@ def _p1_ledger_contracts(
 
 
 
-def _contract_display_by_code(
+def _contract_display_by_code(contract_rows, *, cost_code_rows, flow_rows, project_ids):
+    return build_contract_displays(_contract_display_allocations(contract_rows,
+        cost_code_rows=cost_code_rows, project_ids=project_ids), flow_rows=flow_rows)
+
+
+def _contract_display_allocations(
     contract_rows: Sequence[Mapping[str, Any]],
     *,
     cost_code_rows: Sequence[Mapping[str, Any]],
-    flow_rows: Sequence[Mapping[str, Any]],
     project_ids: tuple[str, ...],
-) -> dict[str, dict[str, Any]]:
+) -> list[dict[str, Any]]:
     from costflow.cost_code import CostCodeEntry, CostCodeIndex
     from costflow.services.contract_index import ContractIndex, _dedup_ledger_contracts
     from costflow.services.contract_matching import LedgerContract
@@ -1579,88 +1585,7 @@ def _contract_display_by_code(
             _to_float(fact.get("commitment")) + _to_float(item.commitment),
             2,
         )
-    paid_by_contract_code: dict[tuple[str, str], float] = {}
-    for flow in flow_rows:
-        contract_ids = tuple(flow.get("contract_ids") or ())
-        if len(contract_ids) > 1:
-            raise ReadModelUnavailable(
-                "a flow leaf has ambiguous authoritative contract attribution"
-            )
-        if not contract_ids:
-            continue
-        code = _text(flow.get("scope_cost_code"))
-        key = (contract_ids[0], code)
-        paid_by_contract_code[key] = round(
-            paid_by_contract_code.get(key, 0.0) + _to_float(flow.get("split_amount")),
-            2,
-        )
-
-    codes = {fact["leaf_code"] for fact in allocations.values()}
-    for code in list(codes):
-        codes.update(code_ancestors(code))
-    out: dict[str, dict[str, Any]] = {}
-    for code in codes:
-        selected: dict[str, dict[str, Any]] = {}
-        for fact in allocations.values():
-            leaf_code = _text(fact.get("leaf_code"))
-            if code != leaf_code and code not in code_ancestors(leaf_code):
-                continue
-            item = selected.setdefault(
-                _text(fact.get("contract_id")),
-                {
-                    **fact,
-                    "commitment": 0.0,
-                    "paid": 0.0,
-                },
-            )
-            item["commitment"] = round(
-                _to_float(item.get("commitment")) + _to_float(fact.get("commitment")),
-                2,
-            )
-        for contract_id, item in selected.items():
-            item["paid"] = round(
-                sum(
-                    amount
-                    for (paid_contract_id, paid_code), amount in paid_by_contract_code.items()
-                    if paid_contract_id == contract_id
-                    and (paid_code == code or code in code_ancestors(paid_code))
-                ),
-                2,
-            )
-        deduped = list(selected.values())
-        commitment = round(
-            sum(_to_float(item.get("commitment")) for item in deduped),
-            2,
-        )
-        paid = round(sum(_to_float(item.get("paid")) for item in deduped), 2)
-        names = "\n".join(_format_contract_scope_line(item) for item in deduped)
-        if code_level(code) == 1 and deduped:
-            amount = f"{_fmt_amount(commitment)} / {_format_amount_or_dash(paid)}"
-        else:
-            amount = "\n".join(
-                f"{_fmt_amount(item.get('commitment'))} / "
-                f"{_format_amount_or_dash(_to_float(item.get('paid')))}"
-                for item in deduped
-            )
-        out[code] = {
-            "names": names,
-            "amount": amount,
-            "commitment": commitment,
-            "entries": [
-                {
-                    "name": _text(item.get("name")),
-                    "vendor": _text(item.get("vendor")),
-                    "contract_method": _text(item.get("contract_method")),
-                    "total_amount": _to_float(item.get("total_amount")),
-                    "commitment": _to_float(item.get("commitment")),
-                    "paid": _to_float(item.get("paid")),
-                }
-                for item in deduped
-            ],
-            "summary_mode": "details",
-            "count": len(deduped),
-        }
-    return out
+    return list(allocations.values())
 
 
 
@@ -1685,20 +1610,8 @@ def _unique_flow_amount(rows: Sequence[Mapping[str, Any]]) -> float:
 
 
 
-def _format_amount_or_dash(value: float) -> str:
-    return _fmt_amount(value) if value else "—"
 
 
-def _format_contract_scope_line(contract: Mapping[str, Any]) -> str:
-    line = _text(contract.get("name")) or "(未命名合同)"
-    if _to_float(contract.get("total_amount")):
-        line += f"　　合同金额 {_fmt_amount(contract.get('total_amount'))}"
-    details: list[str] = []
-    if _text(contract.get("vendor")):
-        details.append(f"供应商 {_text(contract.get('vendor'))}")
-    if _text(contract.get("contract_method")):
-        details.append(f"承包方式 {_text(contract.get('contract_method'))}")
-    return line + ("\n" + "　".join(details) if details else "")
 
 
 def _metric_rows(

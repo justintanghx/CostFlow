@@ -478,6 +478,8 @@ def test_atomic_scalar_repository_commit_and_idempotent_retry(
                             assert facts["dictionary_refs"] == project_delta["dictionary_refs"]
                             assert facts["display_context_refs"] == project_delta["display_context_refs"]
                             assert "facts" not in facts["scope"]
+                            assert "contract_displays" not in facts["scope"]
+                            assert facts["scope"]["contract_display_schema"] == "project_contract_allocations.v1"
                             authority = project_delta["presentation_authority"]
                             assert facts["authority"]["cost_code"][authority["row_key"]] == authority["descriptor"]
                             from costflow.services.project_fact_views import (

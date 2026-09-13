@@ -200,6 +200,10 @@ def pack_project_facts(scope, *, org_id, project_id, revision, component_revisio
         compact_scope["ledger_comparisons"] = [comparisons[key] for key in sorted(comparisons)]
     if canonical_financial_values:
         compact_scope.pop("facts", None)
+        if "contract_display_inputs" in scope:
+            compact_scope.pop("contract_displays", None)
+            compact_scope["contract_display_schema"] = "project_contract_allocations.v1"
+            compact_scope["contract_display_inputs"] = scope["contract_display_inputs"]
     compact_scope.update(
         cost_code_rows=list(scope.get("cost_code_rows") or ()),
         # Publisher supplies an authorized candidate directory. This function
@@ -294,6 +298,9 @@ def project_facts_v2(payload):
 
     result["payment_facts"] = deepcopy(project_payment_facts(payload))
     result["scope"]["facts"] = scope["facts"]
+    if result["scope"].pop("contract_display_schema", None) is not None:
+        result["scope"].pop("contract_display_inputs", None)
+        result["scope"]["contract_displays"] = scope["contract_displays"]
     result.pop("dictionary_refs", None)
     result.pop("display_context_refs", None)
     if "ledger_comparisons" in result["scope"]:
@@ -395,6 +402,15 @@ def _unpack_project_scope(payload, expected_project_id):
                          ("code", "description", "desc_zh", "scope_en", "scope_zh", "level", "sort_index")}
     scope.update(flows=flows, entries=entries, project_ids=(str(expected_project_id),),
                  cost_code_override_revisions=overrides)
+    contract_schema = scope.pop("contract_display_schema", None)
+    if contract_schema is not None:
+        from .project_fact_views import build_contract_displays
+
+        if (payload.get("schema_version") != CANONICAL_FINANCIAL_SCHEMA
+                or contract_schema != "project_contract_allocations.v1" or "contract_displays" in scope
+                or not isinstance(scope.get("contract_display_inputs"), list)):
+            raise ReadModelUnavailable("project contract display inputs are invalid")
+        scope["contract_displays"] = build_contract_displays(scope.pop("contract_display_inputs"), flow_rows=flows)
     if payload.get("schema_version") == CANONICAL_FINANCIAL_SCHEMA:
         from .project_fact_views import _financial_facts_by_code
 

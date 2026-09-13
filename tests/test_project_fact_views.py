@@ -411,6 +411,52 @@ def test_scalar_supplier_candidate_preserves_shared_masters_and_prunes_unused(ac
         result.supplier_masters[0]["vendor_name"] = "Uncommitted"
 
 
+@pytest.mark.parametrize("amount", [90, 110, 80])
+def test_contract_display_uses_server_allocations_and_current_leaves(amount, monkeypatch):
+    from business_api.analysis_projections import (
+        _contract_display_allocations,
+        _contract_display_by_code,
+    )
+    from costflow.services.contract_index import ContractIndex
+    from costflow.services.project_facts import _unpack_project_scope, project_facts_v2
+
+    scope, old = _fixture()
+    flow = scope["flows"][0]
+    code = flow["scope_cost_code"]
+    scope["contract_rows"] = [{"contract_id": "test-contract", "contract_name": "Framing Contract",
+        "vendor_name": "Worker A", "contract_amount": 100, "signed_date": "2026-01-01",
+        "contracting_method": "Lump sum", "award_status": "已中标", "contract_project_id": "project-1",
+        "contract_project_name": "Project One", "line_id": "line-1", "line_project_id": "project-1",
+        "scope_cost_code": code, "split_amount": 100}]
+    flow.update(contract_ids=["test-contract"], split_amount=amount)
+    scope["contract_display_inputs"] = _contract_display_allocations(scope["contract_rows"],
+        cost_code_rows=scope["cost_code_rows"], project_ids=("project-1",))
+    expected = _contract_display_by_code(scope["contract_rows"], cost_code_rows=scope["cost_code_rows"],
+        flow_rows=scope["flows"], project_ids=("project-1",))
+    scope["contract_displays"] = expected
+    packet = pack_project_facts(scope, org_id="local", project_id="project-1", revision=old["revision"],
+        component_revisions=old["component_revisions"], canonical_financial_values=True)
+    assert "contract_displays" not in packet["scope"]
+    assert packet["scope"]["contract_display_schema"] == "project_contract_allocations.v1"
+    monkeypatch.setattr(ContractIndex, "build", lambda *args, **kwargs: pytest.fail("client reran contract recognition"))
+    rendered = _unpack_project_scope(packet, "project-1")["contract_displays"]
+    assert rendered == expected
+    assert rendered[code]["commitment"] == 100
+    assert rendered[code]["entries"][0]["paid"] == amount
+    assert "Framing Contract" in rendered[code]["names"]
+    legacy = project_facts_v2(packet)
+    assert legacy["scope"]["contract_displays"] == expected
+    assert "contract_display_schema" not in legacy["scope"]
+    assert "contract_display_inputs" not in legacy["scope"]
+    changed = deepcopy(packet)
+    next(row for row in changed["leaves"] if row["row_id"] == flow["row_id"])["split_amount"] = amount + 5
+    assert _unpack_project_scope(changed, "project-1")["contract_displays"][code]["entries"][0]["paid"] == amount + 5
+    assert changed["scope"]["contract_display_inputs"] == packet["scope"]["contract_display_inputs"]
+    packet["scope"]["contract_displays"] = expected
+    with pytest.raises(ReadModelUnavailable, match="contract display"):
+        _unpack_project_scope(packet, "project-1")
+
+
 def test_compact_project_metadata_rebuilds_financial_and_status_identity_together():
     from costflow.services.project_facts import project_facts_v2, project_native_metadata
     from costflow.services.scope_status_summary import (

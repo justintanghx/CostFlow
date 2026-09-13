@@ -1568,3 +1568,105 @@ def _financial_values_object(value: Any) -> dict[str, Any]:
         if isinstance(parsed, dict):
             return parsed
     raise ReadModelUnavailable("authoritative JSON object is missing")
+
+
+def build_contract_displays(allocations, *, flow_rows):
+    """Format server-recognized contract allocations against canonical leaves."""
+    paid_by_contract_code: dict[tuple[str, str], float] = {}
+    for flow in flow_rows:
+        contract_ids = tuple(flow.get("contract_ids") or ())
+        if len(contract_ids) > 1:
+            raise ReadModelUnavailable(
+                "a flow leaf has ambiguous authoritative contract attribution"
+            )
+        if not contract_ids:
+            continue
+        code = _text(flow.get("scope_cost_code"))
+        key = (contract_ids[0], code)
+        paid_by_contract_code[key] = round(
+            paid_by_contract_code.get(key, 0.0) + _to_float(flow.get("split_amount")),
+            2,
+        )
+
+    codes = {fact["leaf_code"] for fact in allocations}
+    for code in list(codes):
+        codes.update(code_ancestors(code))
+    out: dict[str, dict[str, Any]] = {}
+    for code in codes:
+        selected: dict[str, dict[str, Any]] = {}
+        for fact in allocations:
+            leaf_code = _text(fact.get("leaf_code"))
+            if code != leaf_code and code not in code_ancestors(leaf_code):
+                continue
+            item = selected.setdefault(
+                _text(fact.get("contract_id")),
+                {
+                    **fact,
+                    "commitment": 0.0,
+                    "paid": 0.0,
+                },
+            )
+            item["commitment"] = round(
+                _to_float(item.get("commitment")) + _to_float(fact.get("commitment")),
+                2,
+            )
+        for contract_id, item in selected.items():
+            item["paid"] = round(
+                sum(
+                    amount
+                    for (paid_contract_id, paid_code), amount in paid_by_contract_code.items()
+                    if paid_contract_id == contract_id
+                    and (paid_code == code or code in code_ancestors(paid_code))
+                ),
+                2,
+            )
+        deduped = list(selected.values())
+        commitment = round(
+            sum(_to_float(item.get("commitment")) for item in deduped),
+            2,
+        )
+        paid = round(sum(_to_float(item.get("paid")) for item in deduped), 2)
+        names = "\n".join(_format_contract_scope_line(item) for item in deduped)
+        if code_level(code) == 1 and deduped:
+            amount = f"{_fmt_amount(commitment)} / {_format_amount_or_dash(paid)}"
+        else:
+            amount = "\n".join(
+                f"{_fmt_amount(item.get('commitment'))} / "
+                f"{_format_amount_or_dash(_to_float(item.get('paid')))}"
+                for item in deduped
+            )
+        out[code] = {
+            "names": names,
+            "amount": amount,
+            "commitment": commitment,
+            "entries": [
+                {
+                    "name": _text(item.get("name")),
+                    "vendor": _text(item.get("vendor")),
+                    "contract_method": _text(item.get("contract_method")),
+                    "total_amount": _to_float(item.get("total_amount")),
+                    "commitment": _to_float(item.get("commitment")),
+                    "paid": _to_float(item.get("paid")),
+                }
+                for item in deduped
+            ],
+            "summary_mode": "details",
+            "count": len(deduped),
+        }
+    return out
+
+
+def _format_amount_or_dash(value: float) -> str:
+    return _fmt_amount(value) if value else "—"
+
+
+def _format_contract_scope_line(contract: Mapping[str, Any]) -> str:
+    line = _text(contract.get("name")) or "(未命名合同)"
+    if _to_float(contract.get("total_amount")):
+        line += f"　　合同金额 {_fmt_amount(contract.get('total_amount'))}"
+    details: list[str] = []
+    if _text(contract.get("vendor")):
+        details.append(f"供应商 {_text(contract.get('vendor'))}")
+    if _text(contract.get("contract_method")):
+        details.append(f"承包方式 {_text(contract.get('contract_method'))}")
+    return line + ("\n" + "　".join(details) if details else "")

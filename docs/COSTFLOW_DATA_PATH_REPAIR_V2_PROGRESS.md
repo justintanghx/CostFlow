@@ -36,6 +36,26 @@ No production changes, final Gate, production migrations or performance claims h
 made. Each status requires evidence; a passing pure helper test does not satisfy
 PostgreSQL, real UI, independent clients or the full-scale timing requirements.
 
+## Canonical contract display checkpoint, 2026-09-13
+
+- Split the existing contract display builder at its authority boundary:
+  contract recognition/allocation stays on the server; the unchanged formatting
+  and paid display aggregation use those allocations and canonical flow leaves
+  in the shared project view service. Final financial facts remain server-owned.
+- New v3 scopes store `project_contract_allocations.v1` inputs instead of stale
+  duplicated `contract_displays`. Verified unpack reconstructs display values;
+  v2 conversion restores the original shape. Unmarked old scopes remain readable.
+- 156 project view/runtime checks passed. Three new cases verified commitment
+  100 with paid display 90/110/80, subsequent leaf-only changes, v2 restoration,
+  duplicate display rejection and no client-side contract recognition. Four
+  existing contract attribution/scope checks and nine real PostgreSQL scalar
+  publication paths passed. Ruff passed; trailing whitespace was corrected.
+- Evidence: `.codex/contract-display-runtime.xml`,
+  `.codex/contract-display-candidate.xml`, `.codex/contract-display-legacy.xml`,
+  `.codex/contract-display-postgres.xml`. Complete scalar project root/authority
+  and GUI activation remain pending. No production mutation, final Gate,
+  generated-doc pass or full-scale performance acceptance.
+
 ## Incremental supplier master checkpoint, 2026-09-13
 
 - Full publication and scalar edits share the bounded supplier master reader.

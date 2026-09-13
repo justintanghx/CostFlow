@@ -3430,3 +3430,11 @@ without another master query. Candidate preparation prunes unreferenced masters
 and rejects unrelated or duplicate identities; former-project receipts contain
 no destination supplier data. Complete project activation still requires all
 component and root checks, including the remaining authority/contract binding.
+
+Staged v3 scopes use `project_contract_allocations.v1` for contract display
+inputs. Contract recognition and allocation remain server-only. Shared display
+code formats those authoritative allocations and sums their current canonical
+leaf amounts for the paid column; it does not calculate final financial facts.
+This removes the duplicate `contract_displays` map whose paid values could go
+stale after a leaf delta. Verified unpack rebuilds the map, and v2 conversion
+restores its old shape. Existing unmarked packets keep their stored displays.
