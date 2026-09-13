@@ -331,13 +331,22 @@ class PreparedFlowContentPatch:
     rows_read: int
     sql_statement_count: int
     target_context: FlowValueDict | None = field(repr=False)
+    event_binding: str = "receipt"
 
 
 async def prepare_flow_content_patch(cur, *, scope, expected_root, base_context=None, target_context,
                                      event_sequence, before_rows, upserts=(), deletes=()):
-    """Verify exact before-images against only the necessary persisted buckets."""
+    """Verify exact before-images against only the necessary persisted buckets.
+
+    event_sequence=None prepares a transaction-owned data publication whose
+    delivered cursor belongs to the later ACK/SSE envelope. Never substitute
+    the outbox allocation ID for that cursor. The scope delta sequence and root
+    CAS order these data commits independently of notification delivery.
+    """
     _check_context(scope, target_context)
-    _check_sequence(event_sequence)
+    envelope_delivery = event_sequence is None
+    if not envelope_delivery:
+        _check_sequence(event_sequence)
     upserts, deletes, before_rows = list(upserts), list(deletes), list(before_rows)
     touched = sorted({bucket_id(row["row_key"]) for row in upserts} | {bucket_id(key) for key in deletes})
     head = await _read_head(cur, scope)
@@ -345,8 +354,21 @@ async def prepare_flow_content_patch(cur, *, scope, expected_root, base_context=
         base_context = head["edit_context"] if head else None
     _check_context(scope, base_context)
     if (head is None or head["manifest"].get("root") != expected_root
-            or head["revision"] != base_context["revision"] or event_sequence <= head["event_sequence"]):
+            or head["revision"] != base_context["revision"]
+            or not envelope_delivery and event_sequence <= head["event_sequence"]):
         raise ValueError("FLOW patch baseline changed or is unavailable")
+    if envelope_delivery:
+        from .runtime_snapshot_transfer import flow_projection_data_revision
+
+        for context in (base_context, target_context):
+            if (not scope.row_content_hash_schema
+                    or context["payload_metadata"].get("content_revision_schema") != "flow_projection_revision.v1"
+                    or context["payload_metadata"].get("projection_revision") != context["revision"]
+                    or flow_projection_data_revision(context["revision"]) != context["revision"]):
+                raise ValueError("FLOW pre-delivery patch requires independent data revisions")
+        if int(target_context["revision"]) <= int(base_context["revision"]):
+            raise ValueError("FLOW pre-delivery data revision must advance")
+        event_sequence = head["event_sequence"]
     buckets = {number: {} for number in touched}
     if touched:
         await cur.execute("select row_id,bucket_id,row_hash from business_flow_content_nodes "
@@ -367,7 +389,8 @@ async def prepare_flow_content_patch(cur, *, scope, expected_root, base_context=
     count = sum(map(len, buckets.values()))
     return PreparedFlowContentPatch(scope, head["revision"], head["event_sequence"], head["delta_sequence"],
         target_context["revision"], event_sequence, freeze_flow_value(changes), count, count + 1, 2 if touched else 1,
-        freeze_flow_value(target_context) if scope.row_content_hash_schema else None)
+        freeze_flow_value(target_context) if scope.row_content_hash_schema else None,
+        "envelope" if envelope_delivery else "receipt")
 
 
 async def persist_flow_content_patch(cur, prepared, *, operation_id):
@@ -375,6 +398,8 @@ async def persist_flow_content_patch(cur, prepared, *, operation_id):
     if (not isinstance(prepared, PreparedFlowContentPatch) or not isinstance(operation_id, str)
             or not operation_id or operation_id != operation_id.strip()):
         raise ValueError("FLOW patch commit requires a prepared operation")
+    if prepared.event_binding not in {"receipt", "envelope"}:
+        raise ValueError("FLOW patch event binding is unsupported")
     scope, changes = prepared.scope, prepared.changes
     target = changes["target_manifest"]
     # Metadata-only publication still advances the CAS head; zero row writes
@@ -398,10 +423,12 @@ async def persist_flow_content_patch(cur, prepared, *, operation_id):
         if cur.rowcount != len(deletes):
             raise ValueError("FLOW patch deletion lost its baseline")
         written += cur.rowcount
-    return {"schema_version": "flow_content_delta.v1", "root_schema": FlowBucketIndex.schema,
+    return {"schema_version": "flow_content_delta.v2" if prepared.event_binding == "envelope" else "flow_content_delta.v1",
+            "root_schema": FlowBucketIndex.schema,
             "operation_id": operation_id, "scope_hash": scope.scope_hash,
             "base_revision": prepared.base_revision, "target_revision": prepared.target_revision,
-            "base_event_sequence": prepared.base_event_sequence, "event_sequence": prepared.target_event_sequence,
+            "base_event_sequence": prepared.base_event_sequence,
+            **({"event_binding": "envelope"} if prepared.event_binding == "envelope" else {"event_sequence": prepared.target_event_sequence}),
             "base_delta_sequence": prepared.base_delta_sequence, "target_delta_sequence": head["delta_sequence"],
             "base_root": changes["base_root"], "target_root": target["root"],
             "changed_bucket_hashes": changes["changed_bucket_hashes"], "total_count": target["row_count"],

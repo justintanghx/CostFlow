@@ -19,6 +19,34 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Prepare FLOW data commits before notification delivery (overall implementation incomplete)
+
+- A failing PostgreSQL check demonstrated that `prepare_flow_content_patch`
+  required a future delivered cursor, which is unavailable inside the financial
+  transaction. It now accepts explicit `event_sequence=None` only for negotiated
+  bucket rows with independently bound, matching numeric data revisions. The
+  target data generation must strictly advance; legacy/event-suffixed,
+  ambiguous and stale generations are rejected before digest publication.
+- These commits retain the head's last delivered cursor and use the existing
+  root/revision/delta-sequence CAS for transaction ordering. Their immutable
+  `flow_content_delta.v2` receipt declares `event_binding="envelope"` and has
+  no target `event_sequence`: the eventual ACK or SSE envelope supplies its
+  real delivered cursor. No outbox allocation ID is represented as a delivered
+  cursor, and no notification publisher runs within the financial transaction.
+  Existing v1 receipts retain their original cursor checks and shape.
+- PostgreSQL verification covers rollback after a simulated outbox failure,
+  two consecutive data changes before delivery, client row-store application,
+  and later complete registration at a newer delivery cursor. The latter keeps
+  both physical digest rows and the already advanced delta sequence unchanged.
+  Five focused publication/API cases passed; the two transaction variants were
+  rerun successfully after adding malformed/stale generation assertions.
+- This is a publication component result, not a completed ordinary mutation
+  path. Scalar/source callers still need to produce scope-authorized normalized
+  rows and metadata, publish them in their owning transaction, and route v2
+  receipts through real ACK/SSE consumers. Existing freshness metadata is still
+  invalidated when a digest-only patch commits. Final performance, independent
+  clients, Gate, rehearsal, protocol cutover and release remain incomplete.
+
 ### Separate FLOW data generation from notification delivery (overall implementation incomplete)
 
 - A real complete-bundle API test reproduced a no-data-change root transition:

@@ -351,7 +351,8 @@ def test_flow_notification_keeps_data_root_and_digest_rows(postgres_dsn, monkeyp
 
 
 @pytest.mark.parametrize("postgres_dsn", ["080"], indirect=True)
-def test_flow_compact_context_patch_uses_persisted_baseline_and_rolls_back(postgres_dsn):
+@pytest.mark.parametrize("envelope_delivery", [False, True])
+def test_flow_compact_context_patch_uses_persisted_baseline_and_rolls_back(postgres_dsn, envelope_delivery):
     import json
     from copy import deepcopy
 
@@ -368,6 +369,7 @@ def test_flow_compact_context_patch_uses_persisted_baseline_and_rolls_back(postg
 
     metadata, payload, _ = _bucket_row_fixture()
     payload = {**payload, "presentation_contract_version": "fixture", "projection_revision": "1",
+        "content_revision_schema": "flow_projection_revision.v1",
         "candidate_sources": {"vendor_master": {"options": [
             {"value": str(n), "label": "private catalog body " + str(n)} for n in range(1000)]}}}
     context = bundle_root_context(metadata, payload)
@@ -395,6 +397,17 @@ def test_flow_compact_context_patch_uses_persisted_baseline_and_rolls_back(postg
                     target = deepcopy(saved)
                     target["revision"] = "2"
                     target["payload_metadata"]["projection_revision"] = "2"
+                    if envelope_delivery:
+                        for invalid_revision in ("1", "0", "flow:2:99"):
+                            invalid = {**target, "revision": invalid_revision,
+                                "payload_metadata": {**target["payload_metadata"], "projection_revision": invalid_revision}}
+                            with pytest.raises((ValueError, ReadModelUnavailable)):
+                                await prepare_flow_content_patch(cur, scope=scope, expected_root=base.bucket_index.root,
+                                    target_context=invalid, event_sequence=None, before_rows=[old], upserts=[changed])
+                        invalid = {**target, "payload_metadata": {**target["payload_metadata"], "content_revision_schema": "legacy"}}
+                        with pytest.raises(ValueError, match="independent data revisions"):
+                            await prepare_flow_content_patch(cur, scope=scope, expected_root=base.bucket_index.root,
+                                target_context=invalid, event_sequence=None, before_rows=[old], upserts=[changed])
                     queries = []
 
                     class ObservedCursor:
@@ -409,7 +422,7 @@ def test_flow_compact_context_patch_uses_persisted_baseline_and_rolls_back(postg
                             return await cur.fetchall()
 
                     prepared = await prepare_flow_content_patch(ObservedCursor(), scope=scope,
-                        expected_root=base.bucket_index.root, target_context=target, event_sequence=2,
+                        expected_root=base.bucket_index.root, target_context=target, event_sequence=None if envelope_delivery else 2,
                         before_rows=[old], upserts=[changed])
                     assert len(queries) == 2 and all("business_flow_content_" in query for query in queries)
                     assert prepared.target_context == expected_context
@@ -429,6 +442,29 @@ def test_flow_compact_context_patch_uses_persisted_baseline_and_rolls_back(postg
                     assert candidate.bucket_index.manifest() == expected.manifest() and candidate[1] is base[1]
                     await cur.execute("select edit_context from business_flow_content_heads where scope_hash=%s", (scope.scope_hash,))
                     assert (await cur.fetchone())["edit_context"] == expected_context
+                    if envelope_delivery:
+                        assert receipt["schema_version"] == "flow_content_delta.v2"
+                        assert receipt["event_binding"] == "envelope" and "event_sequence" not in receipt
+                        await cur.execute("select event_sequence,delta_sequence from business_flow_content_heads where scope_hash=%s", (scope.scope_hash,))
+                        assert await cur.fetchone() == {"event_sequence": 1, "delta_sequence": 1}
+                        next_context = {**prepared.target_context, "revision": "3",
+                            "payload_metadata": {**prepared.target_context["payload_metadata"], "projection_revision": "3"}}
+                        next_row = {**changed, "values": {**changed["values"], "remark": "second edit before delivery"}}
+                        second = await prepare_flow_content_patch(cur, scope=scope, expected_root=receipt["target_root"],
+                            target_context=next_context, event_sequence=None, before_rows=[changed], upserts=[next_row])
+                        next_receipt = await persist_flow_content_patch(cur, second, operation_id="second-before-delivery")
+                        assert next_receipt["base_delta_sequence"] == 1 and next_receipt["target_delta_sequence"] == 2
+                        successor = candidate.prepare_delta(base_root=next_receipt["base_root"], target_context=second.target_context,
+                            target_root=next_receipt["target_root"],
+                            changed_bucket_hashes={int(k): v for k, v in next_receipt["changed_bucket_hashes"].items()}, upserts=[next_row])
+                        await cur.execute("select row_id,xmin::text as physical from business_flow_content_nodes where scope_hash=%s order by row_id", (scope.scope_hash,))
+                        old_nodes = await cur.fetchall()
+                        await persist_flow_content_index(cur, scope=scope, context=second.target_context, index=successor.bucket_index,
+                            event_sequence=5, expected_root=next_receipt["target_root"])
+                        await cur.execute("select event_sequence,delta_sequence from business_flow_content_heads where scope_hash=%s", (scope.scope_hash,))
+                        assert await cur.fetchone() == {"event_sequence": 5, "delta_sequence": 2}
+                        await cur.execute("select row_id,xmin::text as physical from business_flow_content_nodes where scope_hash=%s order by row_id", (scope.scope_hash,))
+                        assert await cur.fetchall() == old_nodes
         finally:
             await repository._pool.close()
 
