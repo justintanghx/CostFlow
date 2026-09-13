@@ -397,6 +397,22 @@ def test_atomic_scalar_repository_commit_and_idempotent_retry(
                         assert project_delta["base_leaf_revision"] == (None if project == "deferred-peer" else 1)
                         if field == "recognized_vendor_name":
                             assert leaf["supplier_name"] == "Recipient B"
+                        if field in {"recognized_vendor_name", "recognized_project_name", "include_in_dynamic"}:
+                            from business_api.analysis_projections import (
+                                read_project_supplier_masters,
+                            )
+
+                            normalized = project_delta["normalized_presentation_leaf"]
+                            vendor_ids = [normalized["vendor_id"]] if normalized.get("vendor_id") and normalized["include_in_dynamic"] == "yes" else []
+                            async with repository._pool.connection() as supplier_conn:
+                                async with supplier_conn.cursor() as supplier_cur:
+                                    expected_masters = await _build_with_transaction_reader(supplier_cur, lambda fetchall, vendor_ids=vendor_ids:
+                                        read_project_supplier_masters(fetchall, org_id="local", vendor_ids=vendor_ids))
+                            assert project_delta["supplier_master_delta"] == {
+                                "schema_version": "project_supplier_delta.v1", "checked_vendor_ids": vendor_ids,
+                                "masters": expected_masters}
+                        else:
+                            assert "supplier_master_delta" not in project_delta
                         if field == "remark":
                             assert leaf["remark"] == "Scalar note"
                             assert "financial" not in project_delta
@@ -549,6 +565,8 @@ def test_atomic_scalar_repository_commit_and_idempotent_retry(
                 restored_delta = restored_result.authoritative["committed_delta"]["projects"]["project-1"]
                 require_scalar_leaf_base(inactive_facts, restored_delta)
                 assert restored_delta["normalized_presentation_leaf"]["include_in_dynamic"] == "yes"
+                assert restored_delta["supplier_master_delta"]["checked_vendor_ids"] == [
+                    restored_delta["normalized_presentation_leaf"]["vendor_id"]]
             if field == "recognized_project_name":
                 second = body.model_copy(update={"entity_id": "published-1-1", "client_mutation_id": uuid.uuid4().hex})
                 second_result = await repository.commit_mutation(second,

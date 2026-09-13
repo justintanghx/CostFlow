@@ -25,6 +25,7 @@ class FinancialCandidate:
     project_leaves: FlowValueList | None = None
     source_records: FlowValueList | None = None
     flow_identity: FlowValueDict | None = None
+    supplier_masters: FlowValueList | None = None
 
 
 def value_hash(value):
@@ -248,6 +249,39 @@ def apply_scalar_project_leaves(candidate, item, payload):
     rows = [row if indices[row["source_index"]] == row["source_index"] else
             {**row, "source_index": indices[row["source_index"]]} for row in rows]
     return replace(candidate, project_leaves=freeze_flow_value(rows), source_records=freeze_flow_value(sources))
+
+
+def attach_scalar_supplier_masters(candidate, item, payload):
+    """Resolve only the changed active supplier, retaining other bound masters."""
+    if candidate.project_leaves is None:
+        return candidate
+    masters = {}
+    for row in payload.get("supplier_masters", ()):
+        identity = row.get("vendor_id")
+        if not isinstance(identity, str) or not identity or identity in masters:
+            raise ValueError("scalar supplier baseline has invalid identities")
+        masters[identity] = row
+    needs_patch = item.get("edited_field") in {"recognized_vendor_name", "recognized_project_name", "include_in_dynamic"}
+    patch = item.get("supplier_master_delta")
+    if needs_patch and patch is None:
+        raise ScalarDeltaBaseMismatch("scalar supplier master receipt is unavailable")
+    if patch is not None:
+        leaf = candidate.presentation_leaf
+        expected = [leaf["vendor_id"]] if leaf and leaf.get("vendor_id") and leaf.get("include_in_dynamic") == "yes" else []
+        if (not isinstance(patch, dict) or patch.get("schema_version") != "project_supplier_delta.v1"
+                or patch.get("checked_vendor_ids") != expected or not isinstance(patch.get("masters"), list)):
+            raise ValueError("scalar supplier receipt differs from the changed active leaf")
+        checked = set()
+        for identity in expected:
+            masters.pop(identity, None)  # An explicitly absent/retired master must not survive.
+        for row in patch["masters"]:
+            identity = row.get("vendor_id") if isinstance(row, dict) else None
+            if identity not in expected or identity in checked:
+                raise ValueError("scalar supplier receipt contains an unrelated or duplicate master")
+            checked.add(identity)
+            masters[identity] = row
+    active = {row.get("vendor_id") for row in candidate.project_leaves if row.get("include_in_dynamic") == "yes"}
+    return replace(candidate, supplier_masters=freeze_flow_value([masters[key] for key in sorted(masters) if key in active]))
 
 
 def _verify_flow_identity_delta(patch, project):

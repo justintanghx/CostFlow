@@ -3421,3 +3421,12 @@ verification compares the complete retained source identities before and after
 the edit with the server count delta. Inactive flows count; off-process costs
 do not. Footer publication retains the actual captured FLOW revision rather
 than substituting the financial publication counter.
+
+Scalar supplier changes, project moves and dynamic membership changes carry
+`project_supplier_delta.v1`: the current active leaf's checked vendor identity
+and master (or explicit absence). Full and incremental publication use the same
+bounded SQL reader. Other scalar fields retain their predecessor-bound masters
+without another master query. Candidate preparation prunes unreferenced masters
+and rejects unrelated or duplicate identities; former-project receipts contain
+no destination supplier data. Complete project activation still requires all
+component and root checks, including the remaining authority/contract binding.

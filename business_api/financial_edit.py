@@ -83,6 +83,9 @@ def scalar_committed_delta(prepared, publication, *, client_mutation_id):
             item["normalized_presentation_leaf"] = publication["normalized_presentation_leaf"] if after["project_id"] == project else None
             item["display_context_refs"] = {"contracts": publication["contract_context_refs"][project]}
             item["source_record"] = split_project_flow_values(publication["normalized_presentation_leaf"])[0]
+        if "supplier_master_delta" in publication:
+            item["supplier_master_delta"] = (publication["supplier_master_delta"] if after["project_id"] == project else
+                {"schema_version": "project_supplier_delta.v1", "checked_vendor_ids": [], "masters": []})
         if project in current:
             old, new = previous[project], current[project]
             old_facts = {row["cost_code"]: row for row in old["financial_by_cost_code"]}
@@ -234,6 +237,15 @@ async def publish_scalar_edit(cur, prepared: ScalarEditPreparation, *, expected_
         contract_entries=project_contract_entries(contract_contexts[after["project_id"]]),
         ledger_annotations={("flow", after["row_id"]): annotation})
     record_count_deltas = {}
+    supplier_delta = {}
+    if prepared.field in {"recognized_vendor_name", "recognized_project_name", "include_in_dynamic"}:
+        from .analysis_projections import read_project_supplier_masters
+
+        vendor_ids = [normalized["vendor_id"]] if normalized.get("vendor_id") and normalized["include_in_dynamic"] == "yes" else []
+        masters = await _build_with_transaction_reader(cur, lambda fetchall: read_project_supplier_masters(
+            fetchall, org_id=after["org_id"], vendor_ids=vendor_ids)) if vendor_ids else []
+        supplier_delta["supplier_master_delta"] = {"schema_version": "project_supplier_delta.v1",
+            "checked_vendor_ids": vendor_ids, "masters": masters}
     if prepared.before["project_id"] != after["project_id"]:
         await cur.execute("select distinct recognized_project_id from business_flow_projection_leaf_rows "
                           "where org_id=%s and source_key=%s and record_key=%s and is_leaf=true "
@@ -243,7 +255,7 @@ async def publish_scalar_edit(cur, prepared: ScalarEditPreparation, *, expected_
         peers = {row["recognized_project_id"] for row in await cur.fetchall()}
         record_count_deltas = {prepared.before["project_id"]: 0 if prepared.before["project_id"] in peers else -1,
                                after["project_id"]: 0 if after["project_id"] in peers else 1}
-    return {"leaf": after, "presentation_leaf": display_rows[0],
+    return {"leaf": after, "presentation_leaf": display_rows[0], **supplier_delta,
             "unchanged_financial_refs": unchanged_refs,
             "normalized_presentation_leaf": normalized,
             "contract_context_refs": contract_context_refs,

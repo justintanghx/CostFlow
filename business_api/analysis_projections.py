@@ -1144,6 +1144,17 @@ def read_cost_scope_flow_rows(fetchall: QueryRunner, *, org_id: str,
     return flow_rows
 
 
+def read_project_supplier_masters(fetchall: QueryRunner, *, org_id: str, vendor_ids):
+    """Read the same bounded master representation for full and scalar facts."""
+    identities = sorted(set(vendor_ids))
+    if not identities:
+        return []
+    return list(fetchall(
+        "select vendor_id,vendor_number,vendor_name,scope_of_work,scope_cost_codes,is_supplemental,retirement_notes,revision "
+        "from cloud_vendor_master where org_id=%s and vendor_id=any(%s::text[]) and coalesce(is_deleted,0)=0",
+        (org_id, identities)))
+
+
 def read_cost_scope_contract_rows(fetchall: QueryRunner, *, org_id: str,
                                  project_ids: tuple[str, ...]) -> list[dict[str, Any]]:
     """Read the existing project contract display scope and effective amounts."""

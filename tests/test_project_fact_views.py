@@ -344,6 +344,73 @@ def test_scalar_project_leaf_candidate_preserves_shared_sources(action):
         result.project_leaves[0]["remark"] = "unverified"
 
 
+@pytest.mark.parametrize("action", ["replace", "shared", "retired", "inactive", "move_out", "amount", "missing", "foreign", "duplicate"])
+def test_scalar_supplier_candidate_preserves_shared_masters_and_prunes_unused(action):
+    from costflow.services.scalar_edit_delta import (
+        FinancialCandidate,
+        attach_scalar_supplier_masters,
+    )
+
+    old = {"vendor_id": "old", "vendor_name": "Old", "revision": 1}
+    new = {"vendor_id": "new", "vendor_name": "Home Depot", "vendor_number": "HD",
+           "scope_of_work": "Materials", "revision": 2}
+    peer = {"vendor_id": "peer", "vendor_name": "Other", "revision": 3}
+    payload = {"supplier_masters": [old, peer]}
+    before = deepcopy(payload)
+    leaf = {"row_id": "changed", "vendor_id": "new", "vendor_state": "user", "vendor_name": "Home Depot",
+            "include_in_dynamic": "yes", "split_amount": "35.75"}
+    rows = [{"row_id": "peer-leaf", "vendor_id": "peer", "include_in_dynamic": "yes", "split_amount": "2"}]
+    item = {"edited_field": "recognized_vendor_name", "supplier_master_delta": {
+        "schema_version": "project_supplier_delta.v1", "checked_vendor_ids": ["new"], "masters": [new]}}
+    if action == "shared":
+        rows.append({"row_id": "old-peer", "vendor_id": "old", "include_in_dynamic": "yes", "split_amount": "1"})
+    if action in {"inactive", "move_out"}:
+        leaf["include_in_dynamic"] = "no"
+        item["supplier_master_delta"].update(checked_vendor_ids=[], masters=[])
+    if action == "move_out":
+        leaf = None
+        item["edited_field"] = "recognized_project_name"
+    if action == "retired":
+        payload["supplier_masters"].append(new)
+        before = deepcopy(payload)
+        item["supplier_master_delta"]["masters"] = []
+    if action == "amount":
+        leaf["vendor_id"] = "old"
+        item = {"edited_field": "split_amount"}
+    if action == "missing":
+        item.pop("supplier_master_delta")
+    if action == "foreign":
+        item["supplier_master_delta"]["masters"].append(peer)
+    if action == "duplicate":
+        item["supplier_master_delta"]["masters"].append(new)
+    if leaf:
+        rows.append(leaf)
+    candidate = FinancialCandidate("local", "project-1", "base", "target", {},
+                                   presentation_leaf=leaf, project_leaves=rows)
+    if action in {"missing", "foreign", "duplicate"}:
+        with pytest.raises(ValueError):
+            attach_scalar_supplier_masters(candidate, item, payload)
+        assert payload == before
+        return
+    result = attach_scalar_supplier_masters(candidate, item, payload)
+    expected_ids = {"peer"}
+    if action in {"replace", "shared"}:
+        expected_ids.add("new")
+    if action in {"shared", "amount"}:
+        expected_ids.add("old")
+    assert {row["vendor_id"] for row in result.supplier_masters} == expected_ids
+    assert payload == before
+    from costflow.services.project_fact_views import build_subject_supplier_rows
+
+    display = build_subject_supplier_rows({"flows": rows}, result.supplier_masters)
+    if action in {"replace", "shared"}:
+        confirmed = next(row for row in display if row["values"]["vendor_name"] == "Home Depot")
+        assert confirmed["values"]["vendor_number"] == "HD"
+        assert confirmed["values"]["vendor_scope_of_work"] == "Materials"
+    with pytest.raises(TypeError):
+        result.supplier_masters[0]["vendor_name"] = "Uncommitted"
+
+
 def test_compact_project_metadata_rebuilds_financial_and_status_identity_together():
     from costflow.services.project_facts import project_facts_v2, project_native_metadata
     from costflow.services.scope_status_summary import (

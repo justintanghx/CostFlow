@@ -36,6 +36,27 @@ No production changes, final Gate, production migrations or performance claims h
 made. Each status requires evidence; a passing pure helper test does not satisfy
 PostgreSQL, real UI, independent clients or the full-scale timing requirements.
 
+## Incremental supplier master checkpoint, 2026-09-13
+
+- Full publication and scalar edits share the bounded supplier master reader.
+  Vendor changes, project moves and dynamic membership edits check at most the
+  current active leaf's supplier. Other scalar fields add no master query/body.
+- `project_supplier_delta.v1` identifies the checked vendor and its current
+  master, including explicit absence. Outgoing project receipts contain an
+  empty patch, without destination supplier information.
+- Immutable candidates retain still-referenced masters, install the checked
+  master and prune unused/inactive references. Missing, foreign and duplicate
+  receipt identities fail validation. These candidates are not yet activated
+  as complete project snapshots; final root/component and GUI binding remain.
+- Nine supplier candidate checks cover changed/shared/retired/inactive/moved
+  suppliers, retained metadata and rejection cases. The broader project view
+  and runtime lane passed 156 checks; nine real PostgreSQL scalar paths passed,
+  including current supplier query parity and dynamic re-enable receipts.
+  Ruff passed after import formatting and binding the test callback variable.
+- No production mutation, schema migration, final Gate, generated-doc pass or
+  performance acceptance. Evidence: `.codex/scalar-supplier-runtime.xml` and
+  `.codex/scalar-supplier-postgres.xml`.
+
 ## Incremental FLOW count identity checkpoint, 2026-09-13
 
 - Scalar receipts now carry a project-scoped distinct-record count change and
