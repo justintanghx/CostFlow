@@ -2024,8 +2024,37 @@ def test_login_measurement_runs_authentication_then_active_heartbeat():
     assert session.token == "fresh-token"
     assert calls[0][1].endswith("/auth/login")
     assert calls[0][3]["Accept"] == "application/json"
-    assert calls[0][3]["X-CostFlow-Client-Version"] == "2.2.2"
+    from costflow import __version__
+
+    assert calls[0][3]["X-CostFlow-Client-Version"] == __version__
     assert "Authorization" not in calls[0][3]
+
+
+def test_live_request_elapsed_includes_response_decode(monkeypatch):
+    mod = _module()
+    clock = [100.0]
+    live = object.__new__(mod._LiveHttp)
+    live.business_url = "https://example.test/business-api"
+    live._headers = lambda: {"X-CostFlow-Operation-Id": "measured-operation"}
+
+    def stream(*args, **kwargs):
+        clock[0] += 0.125
+        return 200, {"content-length": "7"}, b'{"a":1}'
+
+    decode = mod.json.loads
+    def measured_decode(value):
+        clock[0] += 0.250
+        return decode(value)
+
+    live._stream_response = stream
+    monkeypatch.setattr(mod.time, "perf_counter", lambda: clock[0])
+    monkeypatch.setattr(mod.json, "loads", measured_decode)
+    payload, elapsed, metrics = live.request({"path": "/runtime/snapshots"}, {})
+    assert payload == {"a": 1}
+    assert elapsed == 375.0
+    assert metrics["transfer_ms"] == 125.0 and metrics["decode_ms"] == 250.0
+    assert metrics["request_to_result_ms"] == elapsed
+    assert metrics["operation_id"] == "measured-operation"
 
 
 def test_r1_runtime_project_authority_keeps_org_reads_server_authoritative():

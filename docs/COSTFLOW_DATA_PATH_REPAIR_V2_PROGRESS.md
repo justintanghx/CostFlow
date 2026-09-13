@@ -19,6 +19,22 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Include JSON decode in existing client timing evidence (overall implementation incomplete)
+
+- `_LiveHttp.request` in the retained staging collector stopped its clock before
+  JSON decoding. It now returns request-through-validated-object elapsed time,
+  separately records transfer and decode milliseconds, and carries the same
+  request operation ID into large-transfer sample evidence. Network-size budgets
+  now compare against the complete request result rather than the shorter time.
+- The regression first observed 125 ms instead of the simulated 375 ms total
+  (125 ms transfer plus 250 ms decoding). It now passes. All 64 collector tests
+  pass after updating a stale login assertion from hardcoded 2.2.2 to the actual
+  build version; the emitted version behavior was not changed. Ruff/diff passed.
+- This fixes the existing JSON collector's timing only. Negotiated FLOW bundle
+  collection, actual compressed-byte counting, complete row activation/Grid and
+  the final end-to-end V2 thresholds still require qualification. No separate
+  runner, production execution, final Gate or generated-doc pass was introduced.
+
 ### Linear newline search across large FLOW frames (overall implementation incomplete)
 
 - The client streaming reader restarted newline search at the beginning of

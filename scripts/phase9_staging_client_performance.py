@@ -2523,7 +2523,7 @@ class _LiveHttp:
             raise
         except Exception as exc:
             raise SamplingError(f"live endpoint unavailable for {service} request: {exc}") from exc
-        elapsed_ms = (time.perf_counter() - started) * 1000.0
+        transfer_finished = time.perf_counter()
         expected = expanded.get("expected_status", 200)
         expected_statuses = (
             {int(expected)} if isinstance(expected, int) else {int(value) for value in expected}
@@ -2536,12 +2536,15 @@ class _LiveHttp:
             wire_bytes = int(content_length) if content_length else body_bytes
         except ValueError:
             wire_bytes = body_bytes
+        decode_started = time.perf_counter()
         try:
             payload = json.loads(content)
         except Exception as exc:
             raise SamplingError(f"live {service} response was not JSON") from exc
         if not isinstance(payload, dict):
             raise SamplingError(f"live {service} response was not an object")
+        finished = time.perf_counter()
+        elapsed_ms = (finished - started) * 1000.0
         return (
             payload,
             elapsed_ms,
@@ -2549,6 +2552,10 @@ class _LiveHttp:
                 "body_bytes": body_bytes,
                 "wire_bytes": wire_bytes,
                 "content_encoding": str(response_headers.get("content-encoding") or "").lower(),
+                "operation_id": str(headers.get("X-CostFlow-Operation-Id") or ""),
+                "transfer_ms": (transfer_finished - started) * 1000.0,
+                "decode_ms": (finished - decode_started) * 1000.0,
+                "request_to_result_ms": elapsed_ms,
             },
         )
 
@@ -5246,6 +5253,9 @@ def _live_measure(args: argparse.Namespace) -> dict[str, Any]:
                         "gzip_bytes": transfer_bytes,
                         "elapsed_ms": transfer_ms,
                         "budget_ms": transfer_budget_ms,
+                        **{key: transfer_meta[key] for key in
+                           ("operation_id", "transfer_ms", "decode_ms", "request_to_result_ms")
+                           if key in transfer_meta},
                     }
                 )
                 if profile_name == "weak":
