@@ -21,6 +21,20 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ### Scalar display identity checkpoint (overall implementation incomplete)
 
+- The project bucket cache helper now writes only changed canonical buckets in
+  the caller's SQLite transaction, with publication/sequence/account binding.
+  Complete reads reject missing buckets, wrong identities and content differing
+  from the authenticated root. They return immutable nodes and the verified
+  index; they do not activate an envelope or reconstruct display ordering.
+- The real PostgreSQL three-edit successor test passed with SQLite persistence:
+  initial 256 buckets, subsequent writes exactly matching the committed changed
+  bucket set, byte-identical untouched buckets and zero writes for a no-op.
+  Injected protection failure rolls back prior writes. Missing-bucket and altered
+  content recovery fail explicitly. The compression/protection callback uses
+  the existing test protector, so this is not a production encryption claim.
+  Protected-head integration, restart reconstruction and UI activation remain
+  pending; the root-envelope disk activation guard remains unchanged.
+
 - ProjectFactStore can now retrieve canonical source, leaf, supplier,
   comparison, financial, authority and metadata nodes by their indexed key.
   Each returned node is checked against its retained hash. Metadata splitting

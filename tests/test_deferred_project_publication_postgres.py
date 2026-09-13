@@ -191,7 +191,7 @@ def test_repeated_notes_reopen_without_financial_versions_then_amount_edit(postg
     _run_async(scenario())
 
 
-def test_scalar_candidate_chain_keeps_transfer_anchor_without_reopening(postgres_dsn, monkeypatch):
+def test_scalar_candidate_chain_keeps_transfer_anchor_without_reopening(postgres_dsn, monkeypatch, tmp_path):
     from dataclasses import replace
 
     from business_api.flow_financial_changes import (
@@ -222,6 +222,7 @@ def test_scalar_candidate_chain_keeps_transfer_anchor_without_reopening(postgres
 
     async def scenario():
         repository = PostgresBusinessRepository(postgres_dsn)
+        local_cache = None
         try:
             await _initial_financial(repository)
             async with repository._pool.connection() as conn:
@@ -233,6 +234,25 @@ def test_scalar_candidate_chain_keeps_transfer_anchor_without_reopening(postgres
             assert (await repository.run_queued_compute_jobs(max_jobs=1)).completed == 1
             facts, _, _, _ = _read_clients(postgres_dsn)
             current = original = ProjectFactStore(facts)
+            import json
+            import sqlite3
+            import zlib
+
+            from costflow.services.project_block_cache import initialize, read_nodes, write
+            from tests.test_cloud_runtime import _Protector
+
+            local_cache = sqlite3.connect(tmp_path / "project-blocks.sqlite")
+            initialize(local_cache)
+            protector, encoded_buckets = _Protector(), []
+            def encode(value):
+                encoded_buckets.append(value["bucket_id"])
+                return protector.protect(zlib.compress(json.dumps(value, ensure_ascii=False).encode()))
+            def persisted_blocks():
+                return local_cache.execute("select bucket_id,payload from verified_project_blocks order by bucket_id").fetchall()
+            with local_cache:
+                local_cache.execute("BEGIN IMMEDIATE")
+                cache_head = write(local_cache, "reader:local:project-1", original, encode)
+            assert len(encoded_buckets) == 256
             packet_sql = "select content_hash,payload_gzip from business_project_runtime_snapshots where project_id='project-1'"
             original_packets = await _rows(repository, packet_sql)
             for sequence, (field, value) in enumerate((("remark", "First note"), ("split_amount", "35.75"),
@@ -277,9 +297,68 @@ def test_scalar_candidate_chain_keeps_transfer_anchor_without_reopening(postgres
                 server = (await _rows(repository, "select manifest,delta_sequence from business_project_content_heads where project_id='project-1'"))[0]
                 assert server["manifest"] == successor.bucket_index.manifest()
                 assert server["delta_sequence"] == sequence
+                blocks_before = persisted_blocks()
+                encoded_buckets.clear()
+                def failing_encode(value):
+                    protected = encode(value)
+                    if len(encoded_buckets) == 2:
+                        raise RuntimeError("injected bucket protection failure")
+                    return protected
+                with pytest.raises(RuntimeError, match="bucket protection failure"), local_cache:
+                    local_cache.execute("BEGIN IMMEDIATE")
+                    write(local_cache, "reader:local:project-1", successor, failing_encode, previous=cache_head)
+                assert persisted_blocks() == blocks_before
+                encoded_buckets.clear()
+                writes_before = local_cache.total_changes
+                with local_cache:
+                    local_cache.execute("BEGIN IMMEDIATE")
+                    cache_head = write(local_cache, "reader:local:project-1", successor, encode, previous=cache_head)
+                expected_buckets = {int(number) for number in item["content_delta"]["changed_bucket_hashes"]}
+                assert set(encoded_buckets) == expected_buckets
+                assert local_cache.total_changes - writes_before == len(expected_buckets)
+                assert {number: body for number, body in persisted_blocks() if number not in expected_buckets} == {
+                    number: body for number, body in blocks_before if number not in expected_buckets}
+                encoded_buckets.clear()
+                with local_cache:
+                    local_cache.execute("BEGIN IMMEDIATE")
+                    assert write(local_cache, "reader:local:project-1", successor, encode, previous=cache_head) == cache_head
+                assert encoded_buckets == []
+                saved_blocks = persisted_blocks()
+                with pytest.raises(ValueError, match="previous head binding"), local_cache:
+                    local_cache.execute("BEGIN IMMEDIATE")
+                    write(local_cache, "other-reader:local:project-1", successor, encode, previous=cache_head)
+                with pytest.raises(ValueError, match="previous head"), local_cache:
+                    local_cache.execute("BEGIN IMMEDIATE")
+                    write(local_cache, "reader:local:project-1", successor, encode)
+                assert persisted_blocks() == saved_blocks and encoded_buckets == []
                 from costflow.services.project_bucket_hash import project_content_nodes
 
                 complete_nodes = {node["row_key"]: node for node in project_content_nodes(successor)}
+                def decode(protected):
+                    return json.loads(zlib.decompress(protector.unprotect(protected)))
+                with local_cache:
+                    local_cache.execute("BEGIN")
+                    restored_nodes, restored_index = read_nodes(
+                        local_cache, "reader:local:project-1", cache_head, decode,
+                        org_id=successor["org_id"], project_id=successor["project_id"])
+                assert restored_nodes == complete_nodes
+                assert restored_index.manifest() == successor.bucket_index.manifest()
+                with pytest.raises(ValueError, match="coverage is incomplete"), local_cache:
+                    local_cache.execute("BEGIN IMMEDIATE")
+                    local_cache.execute("DELETE FROM verified_project_blocks WHERE bucket_id=0")
+                    read_nodes(local_cache, "reader:local:project-1", cache_head, decode,
+                               org_id=successor["org_id"], project_id=successor["project_id"])
+                assert persisted_blocks() == saved_blocks
+                with pytest.raises(ValueError, match="authenticated head"), local_cache:
+                    local_cache.execute("BEGIN IMMEDIATE")
+                    number = next(number for number, body in saved_blocks if decode(body)["nodes"])
+                    body = decode(dict(saved_blocks)[number])
+                    body["nodes"][0]["value"] = {"tampered": True}
+                    local_cache.execute("UPDATE verified_project_blocks SET payload=? WHERE bucket_id=?",
+                                        (encode(body), number))
+                    read_nodes(local_cache, "reader:local:project-1", cache_head, decode,
+                               org_id=successor["org_id"], project_id=successor["project_id"])
+                assert persisted_blocks() == saved_blocks
                 for number in item["content_delta"]["changed_bucket_hashes"]:
                     for key in successor.bucket_index.row_ids(int(number)):
                         assert successor.content_node(key) == complete_nodes[key]
@@ -292,6 +371,8 @@ def test_scalar_candidate_chain_keeps_transfer_anchor_without_reopening(postgres
             assert str(current.leaf("published-1-0")["split_amount"]) == "35.75"
             assert original.delta_sequence == 0
         finally:
+            if local_cache is not None:
+                local_cache.close()
             await repository._pool.close()
 
     _run_async(scenario())

@@ -3536,7 +3536,15 @@ ProjectFactStore's indexed node reader reconstructs only the requested canonical
 node and checks its retained hash. Source/leaf and auxiliary position maps avoid
 enumerating all facts to gather a changed bucket. Metadata container splitting
 shares the full encoder's path declaration. This reader prepares the persistence
-path; encrypted project-block writing and recovery remain separate pending work.
+path. The project-block helper writes only changed buckets through the cache's
+compression/protection callback inside a caller-owned SQLite transaction. Its
+previous head must be authenticated and read in that transaction; account scope,
+project, publication anchor and consecutive delta sequence are checked. Initial
+writes cover all 256 buckets. Reads require complete bucket coverage, scope and
+node identity binding, and recompute the complete root against the authenticated
+head. They return immutable canonical nodes, not an activated project view.
+Protected-head persistence, ordering reconstruction and root-envelope activation
+remain pending; the existing activation guard stays in force.
 
 Migration 073 separates a content head's incremental sequence/operation from
 its full snapshot revision and transfer-hash anchor. Prepared patches are
