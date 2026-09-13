@@ -940,8 +940,10 @@ def test_scalar_receipt_contains_recomputed_saved_ledger_annotation(postgres_dsn
     ("recognized_project_name", "Independent project", 95, ["deferred-peer", "project-1"], False),
 ])
 def test_atomic_scalar_repository_commit_and_idempotent_retry(
-        postgres_dsn, monkeypatch, field, value, expected_cost, changed_projects, outbox_failure):
+        postgres_dsn, monkeypatch, field, value, expected_cost, changed_projects, outbox_failure,
+        record_testsuite_property):
     import json
+    import time
 
     import business_api.postgres_repository as repository_module
     from business_api.flow_financial_changes import (
@@ -951,6 +953,10 @@ def test_atomic_scalar_repository_commit_and_idempotent_retry(
     )
     from business_api.impact import ImpactGraph
     from business_api.models import MutationDryRunRequest
+    from scripts.phase9_projection_performance_collect import (
+        _RunSqlObserver,
+        measure_database_roundtrip,
+    )
 
     monkeypatch.setenv("BUSINESS_PROJECT_PUBLICATION_MODE", DEFERRED_PUBLICATION_MODE)
     monkeypatch.setenv("BUSINESS_SCALAR_EDIT_MODE", "atomic_v1")
@@ -1012,7 +1018,30 @@ def test_atomic_scalar_repository_commit_and_idempotent_retry(
                 assert await _rows(repository, "select output_revision from business_flow_projection_outputs where output_revision>1") == []
                 assert await _rows(repository, "select audit_id from business_mutations where entity_type='split_row'") == []
             else:
-                result = await repository.commit_mutation(body, **kwargs)
+                async with repository._pool.connection() as conn:
+                    async with conn.cursor() as cur:
+                        database_roundtrip = await measure_database_roundtrip(cur)
+                transaction_metrics = {}
+                original_transaction = repository._commit_mutation_in_transaction
+                async def observe_transaction(cur, *args, **options):
+                    observed = _RunSqlObserver(cur)
+                    began = time.perf_counter_ns()
+                    try:
+                        return await original_transaction(observed, *args, **options)
+                    finally:
+                        transaction_metrics.update(
+                            business_transaction_body_ms=(time.perf_counter_ns() - began) / 1_000_000,
+                            sql_statement_count=observed.statement_count, sql_statement_ms=observed.statement_ms)
+                repository._commit_mutation_in_transaction = observe_transaction
+                began = time.perf_counter_ns()
+                try:
+                    result = await repository.commit_mutation(body, **kwargs)
+                finally:
+                    repository._commit_mutation_in_transaction = original_transaction
+                record_testsuite_property("atomic_scalar_operation", json.dumps({
+                    "field": field, "operation_id": kwargs["operation_id"],
+                    "repository_commit_ms": (time.perf_counter_ns() - began) / 1_000_000,
+                    "database_roundtrip_probe": database_roundtrip, **transaction_metrics}))
                 assert result.queued_jobs == [] and result.event_sequence > 0
                 if base_facts is not None:
                     from costflow.services.project_bucket_hash import (
@@ -2858,7 +2887,9 @@ def test_real_publisher_reuses_peer_versions_and_keeps_history(postgres_dsn, mon
     _run_async(scenario())
 
 
-def test_financial_leaf_read_uses_one_scoped_query_and_keeps_sibling_amount(postgres_dsn):
+def test_financial_leaf_read_uses_one_scoped_query_and_keeps_sibling_amount(postgres_dsn, record_testsuite_property):
+    import json
+
     from business_api.analysis_projections import read_cost_scope_flow_rows
     from business_api.financial_edit import read_financial_edit_leaf
     from business_api.project_analysis_outputs import _build_with_transaction_reader
@@ -2869,6 +2900,7 @@ def test_financial_leaf_read_uses_one_scoped_query_and_keeps_sibling_amount(post
             self.calls = 0
         async def execute(self, *args, **kwargs):
             self.calls += 1
+            self.last_query = args
             return await self.cursor.execute(*args, **kwargs)
         async def fetchall(self):
             return await self.cursor.fetchall()
@@ -2881,6 +2913,7 @@ def test_financial_leaf_read_uses_one_scoped_query_and_keeps_sibling_amount(post
                 async with conn.cursor() as cur:
                     counted = CountedCursor(cur)
                     first = await read_financial_edit_leaf(counted, org_id="local", row_id="published-1-0")
+                    first_query = counted.last_query
                     assert counted.calls == 1
                     assert first["split_amount"] == 25 and "identity_count" not in first
                     sibling = await read_financial_edit_leaf(counted, org_id="local", row_id="published-1-1")
@@ -2890,6 +2923,12 @@ def test_financial_leaf_read_uses_one_scoped_query_and_keeps_sibling_amount(post
                         with pytest.raises(ValueError, match="authority is unavailable"):
                             await read_financial_edit_leaf(counted, org_id=org, row_id=row)
                     assert counted.calls == 4
+                    await cur.execute("explain (analyze, buffers, format json) " + first_query[0], first_query[1])
+                    explanation = (await cur.fetchone())["QUERY PLAN"][0]
+                    record_testsuite_property("scalar_financial_server_query", json.dumps({
+                        "planning_ms": explanation["Planning Time"], "execution_ms": explanation["Execution Time"],
+                        "returned_rows": explanation["Plan"]["Actual Rows"],
+                    }))
                     def compare_display(fetchall):
                         complete = read_cost_scope_flow_rows(fetchall, org_id="local", project_ids=("project-1",),
                                                             include_non_dynamic=True)
@@ -2908,6 +2947,15 @@ def test_financial_leaf_read_uses_one_scoped_query_and_keeps_sibling_amount(post
                             assert "canonical_flow_cost_facts_row_leaves as materialized" in sql
                             assert "join selected_scope_rows selected" not in sql
                             assert params[:3] == ("local", [target["row_id"]], "local")
+                            # A read-only EXPLAIN separates PostgreSQL planning/
+                            # execution from driver and transport waiting. Do
+                            # not persist plan text or bound business values.
+                            explanation = fetchall("explain (analyze, buffers, format json) " + sql, params)[0]["QUERY PLAN"][0]
+                            record_testsuite_property("scalar_display_server_query", json.dumps({
+                                "planning_ms": explanation["Planning Time"],
+                                "execution_ms": explanation["Execution Time"],
+                                "returned_rows": explanation["Plan"]["Actual Rows"],
+                            }))
                     await _build_with_transaction_reader(cur, compare_display)
         finally:
             await repository._pool.close()

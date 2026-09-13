@@ -17,6 +17,7 @@ keep them green.
 
 from __future__ import annotations
 
+import importlib.util
 import os
 from types import SimpleNamespace
 
@@ -312,6 +313,11 @@ def sample_workbook(tmp_path_factory) -> str:
 @pytest.fixture(autouse=True)
 def _silence_dialogs(monkeypatch, request):
     """Make every modal dialog non-blocking so tests never hang."""
+    # Server-only tests do not need a desktop runtime just to disable dialogs.
+    # Missing Qt still fails any actual Qt import or GUI fixture; an installed
+    # but broken Qt runtime must likewise surface its import error below.
+    if importlib.util.find_spec("PyQt6") is None:
+        return
     from PyQt6.QtWidgets import (
         QDialog,
         QFileDialog,

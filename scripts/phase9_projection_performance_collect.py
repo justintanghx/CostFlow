@@ -204,6 +204,38 @@ async def _transaction_tuple_counts(cur):
     return {key: int(row[key]) for key in ("rows_read", "rows_written")}
 
 
+async def measure_database_roundtrip(cur, *, sample_count=20):
+    """Measure the existing connection path, outside business-operation timers.
+
+    This includes driver, transport, scheduling and trivial server execution;
+    it is not pure network RTT and must never be subtracted from acceptance.
+    """
+    if type(sample_count) is not int or not 2 <= sample_count <= 100:
+        raise ValueError("database roundtrip probe requires 2-100 samples")
+    samples = []
+    for index in range(sample_count + 1):
+        started = time.perf_counter_ns()
+        await cur.execute("select 1 as probe_value")
+        row = await cur.fetchone()
+        elapsed = (time.perf_counter_ns() - started) / 1_000_000
+        if row != {"probe_value": 1}:
+            raise RuntimeError("database roundtrip probe returned an invalid result")
+        if index:
+            samples.append(elapsed)
+    ordered = sorted(samples)
+    return {
+        "method": "serial_select_one_with_fetch",
+        "sample_count": sample_count,
+        "warmup_statement_count": 1,
+        "p50_ms": statistics.median(samples),
+        "p95_ms": ordered[math.ceil(sample_count * 0.95) - 1],
+        "min_ms": ordered[0], "max_ms": ordered[-1],
+        "total_sample_ms": sum(samples),
+        "excluded_from_business_timer": True,
+        "subtracted_from_business_latency": False,
+    }
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dsn-env", default="PHASE9_STAGING_DATABASE_URL")
@@ -764,6 +796,7 @@ async def _run_once(
     collect_hash: bool,
 ) -> tuple[int, int, list[str], dict[str, Any]]:
     await cur.execute(f"savepoint {savepoint}")
+    database_roundtrip = await measure_database_roundtrip(cur)
     tuple_counts_before = await _transaction_tuple_counts(cur)
     started = time.perf_counter_ns()
     process_cpu_started = time.process_time_ns()
@@ -807,6 +840,7 @@ async def _run_once(
             "operation_id": f"performance-{savepoint}",
             "sql_statement_count": sql_observer.statement_count,
             "sql_statement_ms": sql_observer.statement_ms,
+            "database_roundtrip_probe": database_roundtrip,
             "rows_read": tuple_counts_after["rows_read"] - tuple_counts_before["rows_read"],
             "rows_written": tuple_counts_after["rows_written"] - tuple_counts_before["rows_written"],
             "rows_read_semantics": "postgres_transaction_table_tuple_visits",

@@ -839,6 +839,10 @@ def test_run_observation_records_checkpoint_offsets_and_process_cpu(
         await checkpoint_job(job, stage="flow_leaf_projection", current=2, total=3)
         return Result()
 
+    async def fake_roundtrip(_cur):
+        return {"outside_business_timer": True}
+
+    monkeypatch.setattr(mod, "measure_database_roundtrip", fake_roundtrip)
     monkeypatch.setattr(mod.time, "perf_counter_ns", lambda: next(wall))
     monkeypatch.setattr(mod.time, "process_time_ns", lambda: next(cpu))
     monkeypatch.setattr(mod, "rebuild_flow_projection", fake_rebuild)
@@ -857,6 +861,7 @@ def test_run_observation_records_checkpoint_offsets_and_process_cpu(
         "operation_id": "performance-observed",
         "sql_statement_count": 0,
         "sql_statement_ms": 0.0,
+        "database_roundtrip_probe": {"outside_business_timer": True},
         "rows_read": 11,
         "rows_written": 2,
         "rows_read_semantics": "postgres_transaction_table_tuple_visits",
@@ -908,3 +913,31 @@ def test_sql_observer_counts_batches_without_retaining_query_or_parameters():
         assert observed.statement_ms >= 0
         assert "private" not in repr(vars(observed))
     asyncio.run(scenario())
+
+
+def test_database_roundtrip_probe_excludes_warmup_and_preserves_latency_semantics(monkeypatch):
+    ticks = iter(value for index, duration in enumerate((100, 1, 2, 3, 4))
+                 for value in (index * 200_000_000, index * 200_000_000 + duration * 1_000_000))
+    monkeypatch.setattr(mod.time, "perf_counter_ns", lambda: next(ticks))
+
+    class Cursor:
+        calls = 0
+        async def execute(self, sql):
+            assert sql == "select 1 as probe_value"
+            self.calls += 1
+        async def fetchone(self):
+            return {"probe_value": 1}
+
+    cursor = Cursor()
+    result = asyncio.run(mod.measure_database_roundtrip(cursor, sample_count=4))
+    assert cursor.calls == 5
+    assert result == {
+        "method": "serial_select_one_with_fetch", "sample_count": 4,
+        "warmup_statement_count": 1, "p50_ms": 2.5, "p95_ms": 4,
+        "min_ms": 1, "max_ms": 4, "total_sample_ms": 10,
+        "excluded_from_business_timer": True, "subtracted_from_business_latency": False,
+    }
+    for count in (True, 0, 1, 101):
+        with pytest.raises(ValueError, match="samples"):
+            asyncio.run(mod.measure_database_roundtrip(cursor, sample_count=count))
+    assert cursor.calls == 5

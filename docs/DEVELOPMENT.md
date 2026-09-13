@@ -3717,3 +3717,17 @@ display facts or traverse ancestors; sibling project membership remains availabl
 through its narrow identity query. Complete project display reads retain their
 existing hierarchy behavior. Statement-level timings in the existing real Grid
 integration test record hashes and relation names, never business parameters.
+
+The singleton financial reader materializes its canonical one-row result before
+joining dictionary, supplier and contract inputs to keep the planner's join
+search bounded. The existing performance collector also reports a separate
+serial SELECT/fetch connection probe outside operation timing. This contextual
+measurement includes scheduling and driver overhead; never subtract it from
+business latency or relabel cursor wall time as PostgreSQL execution time.
+Read-only EXPLAIN measurements in the scalar contract tests distinguish server
+planning from execution without persisting plans or bound business values.
+
+The shared dialog-suppression test fixture does not require Qt in a server-only
+environment. This only removes irrelevant dialog monkeypatching when PyQt6 is
+absent; it does not skip GUI tests, provide a substitute runtime, or suppress
+errors from an installed but broken Qt library.

@@ -19,6 +19,37 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Separate database planning from connection latency (overall implementation incomplete)
+
+- Added a bounded `SELECT 1`/fetch probe to the existing projection collector
+  and real Grid/atomic-edit measurements. It records warmup count, sample
+  count, median, P95 and total time outside the business timer. It measures
+  driver/transport/scheduling plus trivial execution, not pure network RTT.
+  Business totals are retained unchanged; no probe value is subtracted.
+- Windows Grid samples on the local Docker PostgreSQL path reported probe
+  medians 1.29-1.91 ms and transaction bodies 384-587 ms. A temporary Linux
+  container using the same local PostgreSQL had a 0.256 ms probe median.
+  Eight existing atomic-edit cases passed there, with transaction samples
+  195-307 ms. Most still exceed 200 ms: neither environment establishes P95
+  acceptance or the complete-scale performance requirements.
+- The first Linux attempt exposed an unrelated autouse fixture importing Qt
+  for every server test (eight setup errors, not business failures). The
+  dialog-suppression fixture now returns only when PyQt6 is absent. Real Qt
+  imports/fixtures still fail if unavailable, and installed-but-broken Qt
+  errors remain visible. Seven Windows Qt worker/Grid checks passed.
+- Read-only EXPLAIN measurements now emit only planning/execution milliseconds
+  and returned-row counts. Display singleton samples spent 8-10 ms planning
+  and about 1 ms executing. Separating the singleton financial canonical CTE
+  from outer joins reduced its observed planning/execution from 3.07/1.25 ms
+  to 2.23/0.68 ms; this is a small fixture observation, not a latency guarantee.
+- Thirty-three collector checks and thirteen final PostgreSQL scalar/identity/
+  idempotency/rollback checks passed. Temporary containers were removed on
+  exit. The existing images and older containers were preserved. Evidence is
+  under `.codex/v2-linux-roundtrip-20260913` and the adjacent Grid JUnit files.
+- No production mutation, final Gate, release or generated documentation pass
+  occurred. Remaining work includes reducing expensive query planning and
+  serial transaction roundtrips, then qualifying the complete V2 workloads.
+
 ### Exact display-leaf reads and statement attribution (overall implementation incomplete)
 
 - Extended the existing real Grid/PostgreSQL edit measurement with SQL hashes,

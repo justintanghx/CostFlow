@@ -247,6 +247,7 @@ def test_grid_edit_commits_postgres_and_installs_root_without_reload(
         MutationCommand,
         VerifiedSnapshotStore,
     )
+    from scripts.phase9_projection_performance_collect import measure_database_roundtrip
     from tests.test_business_api_postgres_roundtrip import _run_async
     from tests.test_cloud_runtime import _Protector
     from tests.test_deferred_project_publication_postgres import (
@@ -334,9 +335,10 @@ def test_grid_edit_commits_postgres_and_installs_root_without_reload(
                         phase_ms["business_transaction_body_ms"] = (time.perf_counter() - began) * 1000
                 repository._commit_mutation_in_transaction = timed_transaction
                 pool_started = time.perf_counter()
-                async with repository._pool.connection():
-                    pass
-                phase_ms["pool_start_ms"] = (time.perf_counter() - pool_started) * 1000
+                async with repository._pool.connection() as probe_connection:
+                    phase_ms["pool_start_ms"] = (time.perf_counter() - pool_started) * 1000
+                    async with probe_connection.cursor() as probe_cursor:
+                        database_roundtrip = await measure_database_roundtrip(probe_cursor)
                 operation_id = uuid.uuid4().hex
                 started = time.perf_counter()
                 result = await repository.commit_mutation(body, user=UserContext(user_id="reader", role="super_admin"),
@@ -349,6 +351,7 @@ def test_grid_edit_commits_postgres_and_installs_root_without_reload(
                     "repository_commit_warm_pool_ms": (finished - started) * 1000, **phase_ms,
                     "sql_callers": sql_callers,
                     "sql_shapes": sql_shapes,
+                    "database_roundtrip_probe": database_roundtrip,
                     "ack_parse_ms": (time.perf_counter() - finished) * 1000,
                     "request_json_bytes": len(body.model_dump_json().encode("utf-8")),
                     "response_json_bytes": len(json.dumps(response, ensure_ascii=False).encode("utf-8"))})

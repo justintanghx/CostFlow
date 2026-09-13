@@ -460,7 +460,10 @@ async def read_financial_edit_leaf(cur, *, org_id: str, row_id: str) -> dict:
     """Resolve one published leaf, using the same contract precedence as rollups."""
     from .canonical_cost_facts import canonical_flow_cost_facts_cte
 
-    await cur.execute(f"""with {canonical_flow_cost_facts_cte(row_scoped=True)}
+    # Keep the one-row canonical derivation separate from the outer contract,
+    # supplier and dictionary joins. Inlining both join graphs spends more
+    # time planning alternatives than executing this indexed singleton read.
+    await cur.execute(f"""with {canonical_flow_cost_facts_cte(row_scoped=True, materialized=True)}
         select (select count(*) from canonical_flow_cost_facts_row_leaves) as identity_count,fact.org_id,fact.source_key,fact.record_key,fact.row_id,fact.project_id,
           fact.cost_code,fact.split_amount,fact.include_in_dynamic,fact.output_revision,
           fact.leaf_vendor_id,fact.leaf_vendor_name,fact.allocation_line_id,
