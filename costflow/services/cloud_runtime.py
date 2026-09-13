@@ -1672,7 +1672,19 @@ class HttpCloudRuntime:
                     self._memory_snapshots[scope_key] = cached
                     self._known_hashes[scope_key] = cached.manifest.content_hash
                     return cached
-        manifest = self._adapter.fetch_snapshot_manifest(scope)
+        try:
+            manifest = self._adapter.fetch_snapshot_manifest(scope)
+        except CloudRuntimeError as exc:
+            atomic_fetch = getattr(self._adapter, "fetch_authoritative_snapshot", None)
+            if (scope.view_key != "flow" or getattr(exc, "status_code", None) != 404
+                    or getattr(exc, "code", None) != "runtime_flow_manifest_missing"
+                    or not callable(atomic_fetch)):
+                raise
+            downloaded = atomic_fetch(scope)
+            if downloaded.manifest.content_hash_schema != "flow_bucket_root.v1":
+                raise SnapshotVerificationError("FLOW bootstrap requires complete root authority") from exc
+            _verify_snapshot(downloaded, expected=downloaded.manifest)
+            return self._activate_downloaded_snapshot(scope, downloaded, downloaded.manifest, invalidation_version)
         _validate_manifest(manifest)
         if manifest.scope != scope:
             raise SnapshotVerificationError("snapshot manifest scope mismatch")
@@ -1775,6 +1787,9 @@ class HttpCloudRuntime:
             downloaded = atomic_fetch(scope)
             _verify_snapshot(downloaded, expected=downloaded.manifest)
             manifest = downloaded.manifest
+        return self._activate_downloaded_snapshot(scope, downloaded, manifest, invalidation_version)
+
+    def _activate_downloaded_snapshot(self, scope, downloaded, manifest, invalidation_version):
         downloaded = _bind_authoritative_footer(downloaded, manifest)
         _validate_authoritative_snapshot_payload(
             downloaded,

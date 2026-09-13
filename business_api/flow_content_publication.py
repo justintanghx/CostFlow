@@ -73,6 +73,7 @@ class FlowContentRead:
     event_scope_keys: tuple[str, ...]
     event_sequence: int
     inputs: FlowValueDict = field(repr=False)
+    generation_hash: str
 
 
 async def _read_inputs(cur, scope, event_scope_keys):
@@ -108,7 +109,7 @@ async def _read_inputs(cur, scope, event_scope_keys):
 
 
 async def capture_flow_content_read(pool, *, user, scope_key, project_ids, source_keys,
-                                    presentation_contract_version, event_scope_keys, event_sequence):
+                                    presentation_contract_version, event_scope_keys, event_sequence, generation=None):
     """Capture a server-only read fence after the API has resolved access."""
     scope = FlowContentScope(user.org_id, scope_key, user.role, tuple(sorted(set(user.project_ids))),
         tuple(sorted(set(project_ids))), tuple(sorted(set(source_keys))), presentation_contract_version)
@@ -121,10 +122,58 @@ async def capture_flow_content_read(pool, *, user, scope_key, project_ids, sourc
         from .read_models import ReadModelUnavailable
 
         raise ReadModelUnavailable("FLOW event cursor changed before complete read")
-    return FlowContentRead(scope, keys, event_sequence, inputs)
+    return FlowContentRead(scope, keys, event_sequence, inputs, _hash(generation))
 
 
-async def register_flow_content_read(pool, read, *, context, index):
+def _input_hash(inputs, keys, generation_hash):
+    return _hash({"schema": "flow_snapshot_inputs.v1", "inputs": inputs,
+                  "event_scope_keys": keys, "generation_hash": generation_hash})
+
+
+def _check_snapshot_metadata(metadata, context, count):
+    from .runtime_snapshot_cache import RuntimeSnapshotCache
+
+    if not isinstance(metadata, dict) or not isinstance(metadata.get("paging"), dict):
+        raise ValueError("FLOW snapshot metadata is malformed")
+    # Only the existing small manifest projection may be stored. It excludes
+    # rows, public catalogs and per-row edit templates from the context.
+    body = {**context["payload_metadata"], "paging": metadata["paging"]}
+    expected = RuntimeSnapshotCache._manifest((body, "", context["revision"], ""))[0]
+    paging = metadata["paging"]
+    if (metadata != expected or metadata.get("projection_revision") != context["revision"]
+            or metadata.get("total_count") != count or paging.get("total_count") != count
+            or paging.get("cursor") or paging.get("has_more") or paging.get("next_cursor")):
+        raise ValueError("FLOW snapshot metadata differs from the verified content")
+
+
+async def load_flow_content_manifest(pool, *, user, scope_key, project_ids, source_keys,
+                                     presentation_contract_version, event_scope_keys, event_sequence, generation=None):
+    """Read a fresh small head without locks, digest rows or bundle construction."""
+    scope = FlowContentScope(user.org_id, scope_key, user.role, tuple(sorted(set(user.project_ids))),
+        tuple(sorted(set(project_ids))), tuple(sorted(set(source_keys))), presentation_contract_version)
+    keys = tuple(sorted(set(event_scope_keys or (scope_key,))))
+    _check_sequence(event_sequence)
+    async with pool.connection() as conn:
+        async with conn.transaction():
+            await conn.execute("set transaction isolation level repeatable read read only")
+            async with conn.cursor() as cur:
+                await cur.execute("select scope_identity,revision,event_sequence,manifest->>'root' as root,"
+                    "snapshot_metadata,snapshot_metadata_hash,input_hash from business_flow_content_heads "
+                    "where org_id=%s and scope_hash=%s", (scope.org_id, scope.scope_hash))
+                head = await cur.fetchone()
+                if head is None or head["scope_identity"] != scope.identity or head["event_sequence"] != event_sequence:
+                    return None
+                metadata = head["snapshot_metadata"]
+                if (not isinstance(metadata, dict) or _hash(metadata) != head["snapshot_metadata_hash"]
+                        or metadata.get("projection_revision") != head["revision"]):
+                    return None
+                inputs = await _read_inputs(cur, scope, keys)
+                if _input_hash(inputs, keys, _hash(generation)) != head["input_hash"]:
+                    return None
+                return metadata, head["root"], head["revision"], str(metadata.get("generated_at") or "")
+
+
+async def register_flow_content_read(pool, read, *, context, index, snapshot_metadata):
     """Register the already-built index while briefly fencing participating writes.
 
     The full scan, normalization and encoding have finished before this lock.
@@ -135,6 +184,7 @@ async def register_flow_content_read(pool, read, *, context, index):
 
     if not isinstance(read, FlowContentRead):
         raise ValueError("FLOW registration requires its captured read")
+    _check_snapshot_metadata(snapshot_metadata, context, index.row_count)
     async with pool.connection() as conn:
         async with conn.transaction():
             async with conn.cursor() as cur:
@@ -146,7 +196,9 @@ async def register_flow_content_read(pool, read, *, context, index):
                 head = await _read_head(cur, read.scope)
                 try:
                     result = await persist_flow_content_index(cur, scope=read.scope, context=context, index=index,
-                        event_sequence=read.event_sequence, expected_root=head["manifest"]["root"] if head else None)
+                        event_sequence=read.event_sequence, expected_root=head["manifest"]["root"] if head else None,
+                        snapshot_metadata=snapshot_metadata,
+                        input_hash=_input_hash(read.inputs, read.event_scope_keys, read.generation_hash))
                 except ValueError as exc:
                     raise ReadModelUnavailable("FLOW full registration baseline changed") from exc
                 # Delivery assignment uses its own ordering lock. Check it again
@@ -157,7 +209,8 @@ async def register_flow_content_read(pool, read, *, context, index):
 
 
 async def _read_head(cur, scope):
-    await cur.execute("select scope_identity,revision,event_sequence,delta_sequence,manifest "
+    await cur.execute("select scope_identity,revision,event_sequence,delta_sequence,manifest,"
+                      "snapshot_metadata,snapshot_metadata_hash,input_hash "
                       "from business_flow_content_heads where org_id=%s and scope_hash=%s for update",
                       (scope.org_id, scope.scope_hash))
     head = await cur.fetchone()
@@ -178,7 +231,8 @@ async def _write_hashes(cur, scope, rows):
     return cur.rowcount
 
 
-async def persist_flow_content_index(cur, *, scope, context, index, event_sequence, expected_root=None):
+async def persist_flow_content_index(cur, *, scope, context, index, event_sequence, expected_root=None,
+                                     snapshot_metadata=None, input_hash=None):
     """Register a verified full read, or explicitly CAS a newer full baseline.
 
     The caller must separately fence the source/dependency revision used by that
@@ -192,6 +246,14 @@ async def persist_flow_content_index(cur, *, scope, context, index, event_sequen
     manifest = index.manifest()
     prepare_flow_bucket_patch(manifest, base_context=context, target_context=context,
                               buckets={}, before_rows=[])
+    metadata_hash = None
+    if snapshot_metadata is not None:
+        _check_snapshot_metadata(snapshot_metadata, context, index.row_count)
+        if not isinstance(input_hash, str) or len(input_hash) != 64 or any(c not in "0123456789abcdef" for c in input_hash):
+            raise ValueError("FLOW snapshot input hash is malformed")
+        metadata_hash = _hash(snapshot_metadata)
+    elif input_hash is not None:
+        raise ValueError("FLOW snapshot input hash lacks metadata")
     # Serializes only first-registration races; normal patches lock the head.
     await cur.execute("select pg_advisory_xact_lock(hashtextextended(%s,0))",
                       ("flow-content:" + scope.org_id + ":" + scope.scope_hash,))
@@ -201,16 +263,25 @@ async def persist_flow_content_index(cur, *, scope, context, index, event_sequen
             if (head["revision"] != context["revision"]
                     or expected_root is not None and head["manifest"]["root"] != expected_root):
                 raise ValueError("FLOW full publication lost its baseline")
+            if snapshot_metadata is not None and (head["snapshot_metadata"] != snapshot_metadata
+                    or head["snapshot_metadata_hash"] != metadata_hash or head["input_hash"] != input_hash):
+                await cur.execute("update business_flow_content_heads set snapshot_metadata=%s,snapshot_metadata_hash=%s,"
+                    "input_hash=%s where org_id=%s and scope_hash=%s",
+                    (Jsonb(snapshot_metadata), metadata_hash, input_hash, scope.org_id, scope.scope_hash))
+                return {"root": manifest["root"], "rows_written": cur.rowcount}
             return {"root": manifest["root"], "rows_written": 0}
         if (expected_root != head["manifest"].get("root") or event_sequence <= head["event_sequence"]):
             raise ValueError("FLOW full publication lost its baseline")
     elif expected_root is not None:
         raise ValueError("FLOW full publication baseline is missing")
     await cur.execute("insert into business_flow_content_heads"
-        "(org_id,scope_hash,scope_identity,revision,event_sequence,manifest) values(%s,%s,%s,%s,%s,%s) "
+        "(org_id,scope_hash,scope_identity,revision,event_sequence,manifest,snapshot_metadata,snapshot_metadata_hash,input_hash) "
+        "values(%s,%s,%s,%s,%s,%s,%s,%s,%s) "
         "on conflict(org_id,scope_hash) do update set revision=excluded.revision,event_sequence=excluded.event_sequence,"
-        "manifest=excluded.manifest,delta_sequence=0,last_operation_id=null",
-        (scope.org_id, scope.scope_hash, Jsonb(scope.identity), context["revision"], event_sequence, Jsonb(manifest)))
+        "manifest=excluded.manifest,delta_sequence=0,last_operation_id=null,snapshot_metadata=excluded.snapshot_metadata,"
+        "snapshot_metadata_hash=excluded.snapshot_metadata_hash,input_hash=excluded.input_hash",
+        (scope.org_id, scope.scope_hash, Jsonb(scope.identity), context["revision"], event_sequence, Jsonb(manifest),
+         Jsonb(snapshot_metadata) if snapshot_metadata is not None else None, metadata_hash, input_hash))
     rows = [{"node_key": key, "bucket_id": number, "node_hash": digest}
             for number in range(256) for key, digest in index.row_hashes(number).items()]
     written = 1 + await _write_hashes(cur, scope, rows)
@@ -273,7 +344,8 @@ async def persist_flow_content_patch(cur, prepared, *, operation_id):
     # Metadata-only publication still advances the CAS head; zero row writes
     # must not leave a newly committed context/root unrecorded.
     await cur.execute("update business_flow_content_heads set revision=%s,event_sequence=%s,manifest=%s,"
-        "delta_sequence=delta_sequence+1,last_operation_id=%s where org_id=%s and scope_hash=%s "
+        "delta_sequence=delta_sequence+1,last_operation_id=%s,snapshot_metadata=null,snapshot_metadata_hash=null,input_hash=null "
+        "where org_id=%s and scope_hash=%s "
         "and revision=%s and event_sequence=%s and delta_sequence=%s and manifest->>'root'=%s returning delta_sequence",
         (prepared.target_revision, prepared.target_event_sequence, Jsonb(target), operation_id,
          scope.org_id, scope.scope_hash, prepared.base_revision, prepared.base_event_sequence,

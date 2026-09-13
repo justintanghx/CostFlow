@@ -364,6 +364,45 @@ def test_flow_block_cache_roundtrip_and_one_bucket_delta_write(tmp_path, monkeyp
     assert cache.load(second.manifest).payload == second.payload
 
 
+@pytest.mark.parametrize("status,code,root_authority,accepted", [
+    (404, "runtime_flow_manifest_missing", True, True),
+    (404, "runtime_flow_manifest_missing", False, False),
+    (403, "runtime_flow_manifest_missing", True, False),
+    (404, "other_missing", True, False),
+])
+def test_missing_flow_manifest_bootstraps_only_verified_root(tmp_path, status, code, root_authority, accepted):
+    from costflow.services import cloud_runtime
+
+    envelope = _block_envelope(root_authority=root_authority)
+
+    class BootstrapAdapter(_Adapter):
+        atomic_calls = 0
+
+        def fetch_snapshot_manifest(self, scope):
+            error = cloud_runtime.CloudRuntimeError("manifest unavailable")
+            error.status_code, error.code = status, code
+            raise error
+
+        def fetch_authoritative_snapshot(self, scope):
+            self.atomic_calls += 1
+            assert scope == envelope.manifest.scope
+            return envelope
+
+    adapter = BootstrapAdapter([], [])
+    cache = cloud_runtime.VerifiedSnapshotStore(tmp_path / "bootstrap.sqlite", protector=_Protector())
+    runtime = cloud_runtime.HttpCloudRuntime(adapter, cache=cache)
+    if accepted:
+        loaded = runtime.load_authoritative_snapshot(envelope.manifest.scope)
+        assert loaded.manifest == envelope.manifest
+        assert cache.load_current(envelope.manifest.scope).payload == envelope.payload
+    else:
+        with pytest.raises(cloud_runtime.CloudRuntimeError):
+            runtime.load_authoritative_snapshot(envelope.manifest.scope)
+        assert cache.load_current(envelope.manifest.scope) is None
+    assert adapter.atomic_calls == int(status == 404 and code == "runtime_flow_manifest_missing")
+    assert adapter.snapshot_calls == 0
+
+
 def test_flow_root_runtime_and_reopened_cache_never_use_legacy_snapshot_hash(tmp_path, monkeypatch):
     from costflow.services import cloud_runtime
 

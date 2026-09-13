@@ -892,6 +892,15 @@ async def _runtime_materialized_snapshot(
             # unavailability is explicit in the new bundle rather than a FLOW
             # prerequisite; when ready, retain the normal before/after fence.
             generation = None
+    if flow_root and not include_preferences and callable(getattr(flow_content_repository, "load_flow_content_manifest", None)):
+        await _runtime_requested_project_ids(provider, scope_key=scope_key, user=user, requested_project_ids=project_ids)
+        stored = await flow_content_repository.load_flow_content_manifest(user=user, scope_key=scope_key,
+            project_ids=project_ids, source_keys=source_keys, event_scope_keys=event_scope_keys,
+            event_sequence=event_sequence, presentation_contract_version=presentation_contract_version, generation=generation)
+        if stored is None:
+            raise HTTPException(status_code=404, detail={"code": "runtime_flow_manifest_missing",
+                "message": "A fresh complete FLOW transfer is required"})
+        return stored
     cache_key = (
         user.org_id,
         permission_identity,
@@ -914,7 +923,7 @@ async def _runtime_materialized_snapshot(
         if flow_root and callable(getattr(flow_content_repository, "capture_flow_content_read", None)):
             flow_read = await flow_content_repository.capture_flow_content_read(user=user, scope_key=scope_key,
                 project_ids=project_ids, source_keys=source_keys, event_scope_keys=event_scope_keys,
-                event_sequence=event_sequence, presentation_contract_version=presentation_contract_version)
+                event_sequence=event_sequence, presentation_contract_version=presentation_contract_version, generation=generation)
         payload = await _runtime_complete_snapshot_payload(
             provider,
             view_key=view_key,
@@ -978,7 +987,7 @@ async def _runtime_materialized_snapshot(
                 from costflow.services.flow_bucket_hash import bundle_root_context
 
                 await flow_content_repository.register_flow_content_read(flow_read,
-                    context=bundle_root_context(binding, payload), index=buckets)
+                    context=bundle_root_context(binding, payload), index=buckets, snapshot_metadata=metadata)
             return {**metadata, FLOW_BUNDLE_GZIP_KEY: encoded}, content_hash, revision, generated_at
         if complete_flow:
             from .runtime_snapshot_transfer import PAYLOAD_GZIP_KEY, encode_published_payload

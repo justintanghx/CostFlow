@@ -14,7 +14,7 @@ from tests.test_project_analysis_outputs_postgres import _seed
 postgres_dsn = _postgres_dsn
 
 
-@pytest.mark.parametrize("postgres_dsn", ["078"], indirect=True)
+@pytest.mark.parametrize("postgres_dsn", ["079"], indirect=True)
 @pytest.mark.parametrize("scope_key", ["project-1", "__org__"])
 def test_complete_flow_api_registers_fenced_digest_baseline(postgres_dsn, monkeypatch, scope_key):
     import asyncio
@@ -62,6 +62,9 @@ def test_complete_flow_api_registers_fenced_digest_baseline(postgres_dsn, monkey
 
             initial = client.portal.call(state)
             assert not initial[0] and not initial[1]
+            missing = client.get("/runtime/snapshots/manifest", params=params, headers=headers)
+            assert missing.status_code == 404 and missing.json()["code"] == "runtime_flow_manifest_missing"
+            assert client.portal.call(state) == initial
             with client.stream("GET", "/runtime/snapshots", params=params, headers=headers) as response:
                 assert response.status_code == 200, response.read()
                 complete = read_flow_bundle(response.iter_raw())
@@ -74,9 +77,35 @@ def test_complete_flow_api_registers_fenced_digest_baseline(postgres_dsn, monkey
             with client.stream("GET", "/runtime/snapshots", params=params, headers=headers) as response:
                 assert response.status_code == 200
                 assert read_flow_bundle(response.iter_raw())["content_hash"] == complete["content_hash"]
-            manifest = client.get("/runtime/snapshots/manifest", params=params, headers=headers)
-            assert manifest.status_code == 200 and manifest.json()["content_hash"] == complete["content_hash"]
+            client.app.state.runtime_snapshot_cache = RuntimeSnapshotCache()
+            with monkeypatch.context() as cold:
+                def no_complete_read(*args, **kwargs):
+                    raise AssertionError("cold manifest rebuilt the complete FLOW")
+
+                cold.setattr(provider, "read_complete_flow_projection_at_event", no_complete_read)
+                cold.setattr(provider, "complete_flow_projection_at_event", no_complete_read)
+                manifest = client.get("/runtime/snapshots/manifest", params=params, headers=headers)
+                assert manifest.status_code == 200 and manifest.json()["content_hash"] == complete["content_hash"]
+                assert not client.app.state.runtime_snapshot_cache._entries
+                unknown = client.get("/runtime/snapshots/manifest", params={**params, "scope_key": "unknown-project"}, headers=headers)
+                assert unknown.status_code == 400 and unknown.json()["code"] == "invalid_runtime_snapshot"
             assert client.portal.call(state) == saved
+
+            async def corrupt_metadata():
+                async with repository._pool.connection() as conn:
+                    await conn.execute("update business_flow_content_heads set snapshot_metadata="
+                        "jsonb_set(snapshot_metadata,'{total_count}','999'::jsonb)")
+
+            async def restore_metadata():
+                async with repository._pool.connection() as conn:
+                    await conn.execute("update business_flow_content_heads set snapshot_metadata="
+                        "jsonb_set(snapshot_metadata,'{total_count}','3'::jsonb)")
+
+            client.portal.call(corrupt_metadata)
+            corrupted = client.get("/runtime/snapshots/manifest", params=params, headers=headers)
+            assert corrupted.status_code == 404 and corrupted.json()["code"] == "runtime_flow_manifest_missing"
+            client.portal.call(restore_metadata)
+            saved = client.portal.call(state)
 
             original = repository.register_flow_content_read
             registrations = []
@@ -95,11 +124,13 @@ def test_complete_flow_api_registers_fenced_digest_baseline(postgres_dsn, monkey
             assert rejected.json()["code"] == "runtime_snapshot_unavailable"
             assert client.portal.call(state)[:2] == saved[:2]
             assert not client.app.state.runtime_snapshot_cache._entries
+            stale = client.get("/runtime/snapshots/manifest", params=params, headers=headers)
+            assert stale.status_code == 404 and stale.json()["code"] == "runtime_flow_manifest_missing"
     finally:
         provider.close()
 
 
-@pytest.mark.parametrize("postgres_dsn", ["078"], indirect=True)
+@pytest.mark.parametrize("postgres_dsn", ["079"], indirect=True)
 def test_flow_content_index_scoped_updates_and_rollback(postgres_dsn):
     from dataclasses import replace
 
@@ -275,9 +306,9 @@ def test_complete_flow_digest_does_not_retain_legacy_row_text():
 
 
 @pytest.mark.parametrize(("postgres_dsn", "extra_rows", "flow_root"), [
-    pytest.param("077", 0, False, id="legacy-small"), pytest.param("078", 0, True, id="root-small"),
+    pytest.param("077", 0, False, id="legacy-small"), pytest.param("079", 0, True, id="root-small"),
     pytest.param("077", 40000, False, id="complete-api-40000"),
-    pytest.param("078", 40000, True, id="complete-api-40000-root"),
+    pytest.param("079", 40000, True, id="complete-api-40000-root"),
 ], indirect=["postgres_dsn"])
 def test_complete_flow_bundle_without_project_financial_publication(postgres_dsn, monkeypatch, extra_rows, flow_root, record_property, tmp_path):
     import threading
@@ -285,6 +316,7 @@ def test_complete_flow_bundle_without_project_financial_publication(postgres_dsn
 
     from business_api.change_events import InMemoryChangeEventStore, PostgresChangeEventStore
     from business_api.models import UserContext
+    from business_api.runtime_snapshot_cache import RuntimeSnapshotCache
     from costflow.services.cloud_financial_display import build_cloud_financial_display
     from scripts.phase9_staging_client_performance import _LiveHttp
     from tests.test_business_api_runtime_events import _client, _headers
@@ -471,9 +503,14 @@ def test_complete_flow_bundle_without_project_financial_publication(postgres_dsn
                     session_registrar=lambda: SessionReady("reader", "session-1", True),
                     flow_bundle_enabled=True, flow_root_enabled=True)
                 scope = CloudScope("reader", "local", "project-1", "flow")
-                manifest = adapter.fetch_snapshot_manifest(scope)
                 runtime = HttpCloudRuntime(adapter, cache=cache, authorized_project_ids=("project-1",))
+                requests = []
+                client.event_hooks["request"].append(lambda request: requests.append(request.url.path))
                 activated = runtime.load_authoritative_snapshot(scope)
+                assert requests.count("/runtime/snapshots/manifest") == 1
+                assert requests.count("/runtime/snapshots") == 1
+                client.app.state.runtime_snapshot_cache = RuntimeSnapshotCache()
+                manifest = adapter.fetch_snapshot_manifest(scope)
                 assert manifest.content_hash_schema == activated.manifest.content_hash_schema == "flow_bucket_root.v1"
                 assert manifest.content_hash == activated.manifest.content_hash
                 assert len(activated.payload["rows"]) == 3

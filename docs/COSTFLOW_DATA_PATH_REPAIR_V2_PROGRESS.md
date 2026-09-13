@@ -19,6 +19,34 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Cold FLOW manifests and one-transfer bootstrap (overall implementation incomplete)
+
+- Migration 079 adds the existing small manifest projection, its digest and an
+  input-fence digest to scoped FLOW heads. It stores no business rows or shared
+  candidate catalogs. Complete registration binds these fields to the verified
+  root, source/dependency/event identities and financial generation. Digest-only
+  patches invalidate this header until exact presentation metadata is supplied.
+- Root manifest reads use a read-only repeatable-read transaction over the head
+  and small input identities. Missing, changed or corrupted headers return
+  `404 runtime_flow_manifest_missing`; this endpoint never builds the full body.
+  Existing scope validation and financial readiness semantics remain in force.
+- Only that exact FLOW response permits the runtime to fetch one atomic complete
+  root bundle. Root/content/scope validation and the existing authority epoch
+  fence precede shared cache activation. Other HTTP failures and legacy bundles
+  cannot enter this bootstrap path. Legacy negotiation is unchanged.
+- Four real PostgreSQL/API integrations passed with migration 079, including
+  cold manifest reads while complete readers are forbidden, stale dependencies,
+  exactly one initial client complete GET and real Windows DPAPI reopening:
+  `.codex/flow-cold-manifest-postgres.xml`. The subsequent fault checks cover
+  corrupted metadata and unknown scopes (`.codex/flow-cold-manifest-faults.xml`).
+- Client, API, transfer and migration regression: 345 passed, one 40k cache
+  performance case excluded (`.codex/flow-cold-manifest-regression.xml`). These
+  small functional checks do not establish the full-scale performance limits.
+- Still open: actual ordinary edit/source FLOW delta production and application,
+  replacement of legacy flat hashes in delta presentation metadata, full-scale
+  timing/memory/concurrent-writer qualification, final Gate and release rehearsal.
+  Root protocol remains opt-in; migration 079 has only run in local test schemas.
+
 ### Register complete FLOW API reads under an input fence (overall implementation incomplete)
 
 - Root-negotiated snapshots and manifests now use the real PostgreSQL repository
