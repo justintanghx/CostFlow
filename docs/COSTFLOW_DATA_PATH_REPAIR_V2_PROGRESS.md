@@ -36,6 +36,29 @@ No production changes, final Gate, production migrations or performance claims h
 made. Each status requires evidence; a passing pure helper test does not satisfy
 PostgreSQL, real UI, independent clients or the full-scale timing requirements.
 
+## Persisted project content-index checkpoint, 2026-09-13
+
+- Migration 072 adds current project content heads and per-node hashes with
+  `(org_id, project_id, bucket_id, node_key)` access, database-checked bucket
+  identity and local-organization RLS. It stores no repeated business bodies.
+  Migration catalog and fixture latest/production-OCC ceiling now include 072;
+  executed prior migrations were not edited.
+- Existing complete publication persists the validated root/index in its own
+  transaction. Node UPSERTs skip equal hashes; head UPSERTs skip identical
+  bindings. Retired nodes are removed only within that project. Legacy output
+  removes its unsupported index and cascades its derived nodes, preserving peers.
+- Real PostgreSQL verification commits the baseline before checking physical
+  xmin, proving an equal replay does not UPDATE nodes. An injected failure after
+  index writes rolls back project heads, full snapshots and indexes. The peer
+  project is unchanged. Nine additional real scalar paths passed with schema 072.
+- 102 migration-catalog/FLOW checks and 10 PostgreSQL index/scalar checks passed;
+  Ruff/diff checks passed. Evidence: `.codex/project-content-index-catalog.xml`
+  and `.codex/project-content-index-scalar-postgres.xml`. Earlier two full
+  publication checks also passed before strengthening the cross-transaction test.
+- Migration ran only in fixture-owned local PostgreSQL schemas. Incremental
+  target-root advancement, client activation, storage/performance qualification,
+  production-equivalent migration/rollback and final Gate remain pending.
+
 ## Complete project bucket-root checkpoint, 2026-09-13
 
 - Added `project_bucket_root.v1`, reusing the existing 256-bucket hash engine

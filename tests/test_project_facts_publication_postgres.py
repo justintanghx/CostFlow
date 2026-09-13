@@ -4,6 +4,8 @@ import gzip
 import json
 import uuid
 
+import pytest
+
 from business_api.postgres_repository import PostgresBusinessRepository
 from business_api.project_analysis_outputs import rebuild_project_analysis
 from tests.test_business_api_postgres_roundtrip import _run_async
@@ -11,6 +13,84 @@ from tests.test_business_api_postgres_roundtrip import postgres_dsn as _postgres
 from tests.test_project_analysis_outputs_postgres import _seed
 
 postgres_dsn = _postgres_dsn
+
+
+def test_project_content_index_publication_is_scoped_and_atomic(postgres_dsn, monkeypatch):
+    import business_api.project_content_publication as content
+    from costflow.services.project_bucket_hash import verify_project_bucket_manifest
+
+    monkeypatch.setenv("BUSINESS_SCALAR_EDIT_MODE", "atomic_v1")
+
+    async def scenario():
+        repository = PostgresBusinessRepository(postgres_dsn)
+        try:
+            await _seed(repository)
+            async with repository._pool.connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute("insert into cloud_project_master(org_id,project_id,project_name) "
+                                      "values('local','peer-project','Unrelated project')")
+                    await rebuild_project_analysis(cur, {"job_id": uuid.uuid4().hex, "project_ids": []})
+                    await conn.commit()  # A later accidental UPDATE must have a different physical xmin.
+                    await cur.execute("select snapshot.payload_gzip,snapshot.content_hash from business_project_analysis_heads head "
+                        "join business_project_runtime_snapshots snapshot on snapshot.org_id=head.org_id "
+                        "and snapshot.project_id=head.project_id and snapshot.revision=head.revision "
+                        "where head.project_id='project-1' and snapshot.view_key='project_facts'")
+                    stored = await cur.fetchone()
+                    facts = json.loads(gzip.decompress(stored["payload_gzip"]))
+                    index = verify_project_bucket_manifest(facts)
+                    await cur.execute("select project_id,publication_revision,transfer_content_hash,manifest,xmin::text as physical "
+                                      "from business_project_content_heads order by project_id")
+                    heads_before = await cur.fetchall()
+                    await cur.execute("select project_id,revision,content_hash from business_project_runtime_snapshots "
+                                      "where view_key='project_facts' order by project_id,revision")
+                    snapshots_before = await cur.fetchall()
+                    head = next(row for row in heads_before if row["project_id"] == "project-1")
+                    assert head["manifest"] == index.manifest()
+                    assert head["publication_revision"] == int(facts["revision"])
+                    assert head["transfer_content_hash"] == stored["content_hash"]
+                    await cur.execute("select project_id,node_key,bucket_id,node_hash,xmin::text as physical "
+                                      "from business_project_content_nodes order by project_id,node_key")
+                    nodes_before = await cur.fetchall()
+                    actual = {(row["bucket_id"], row["node_key"]): row["node_hash"] for row in nodes_before if row["project_id"] == "project-1"}
+                    assert actual == {(number, key): value for number in range(256) for key, value in index.row_hashes(number).items()}
+                    await content.persist_project_content_index(cur, org_id="local", project_id="project-1",
+                        revision=int(facts["revision"]), facts=facts, digest=stored["content_hash"])
+                    await cur.execute("select project_id,node_key,bucket_id,node_hash,xmin::text as physical "
+                                      "from business_project_content_nodes order by project_id,node_key")
+                    assert await cur.fetchall() == nodes_before, "equal hashes and peer nodes must not be physically rewritten"
+                    persist = content.persist_project_content_index
+
+                    async def fail_after_index_write(*args, **kwargs):
+                        await persist(*args, **kwargs)
+                        raise RuntimeError("injected content index publication failure")
+
+                    with monkeypatch.context() as patch:
+                        patch.setattr(content, "persist_project_content_index", fail_after_index_write)
+                        with pytest.raises(RuntimeError, match="injected content index"):
+                            async with conn.transaction():
+                                await rebuild_project_analysis(cur, {"job_id": uuid.uuid4().hex, "project_ids": ["project-1"]})
+                    await cur.execute("select project_id,publication_revision,transfer_content_hash,manifest,xmin::text as physical "
+                                      "from business_project_content_heads order by project_id")
+                    assert await cur.fetchall() == heads_before
+                    await cur.execute("select project_id,node_key,bucket_id,node_hash,xmin::text as physical "
+                                      "from business_project_content_nodes order by project_id,node_key")
+                    assert await cur.fetchall() == nodes_before
+                    await cur.execute("select revision from business_project_analysis_heads where project_id='project-1'")
+                    assert (await cur.fetchone())["revision"] == int(facts["revision"])
+                    await cur.execute("select project_id,revision,content_hash from business_project_runtime_snapshots "
+                                      "where view_key='project_facts' order by project_id,revision")
+                    assert await cur.fetchall() == snapshots_before
+                    legacy = {key: value for key, value in facts.items() if key != "bucket_manifest"}
+                    await content.persist_project_content_index(cur, org_id="local", project_id="project-1",
+                        revision=int(facts["revision"]), facts=legacy, digest=stored["content_hash"])
+                    await cur.execute("select project_id from business_project_content_heads order by project_id")
+                    assert [row["project_id"] for row in await cur.fetchall()] == ["peer-project"]
+                    await cur.execute("select distinct project_id from business_project_content_nodes order by project_id")
+                    assert [row["project_id"] for row in await cur.fetchall()] == ["peer-project"]
+        finally:
+            await repository._pool.close()
+
+    _run_async(scenario())
 
 
 def test_project_publication_stores_one_shared_fact_bundle(postgres_dsn):

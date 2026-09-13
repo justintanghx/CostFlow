@@ -108,6 +108,10 @@ async def persist_project_facts(cur, *, org_id, project_id, revision, previous_r
                        None, Jsonb(metadata), digest, Jsonb(failed_jobs), encoded))
     await cur.execute("delete from business_project_runtime_snapshots where org_id=%s and project_id=%s "
                       "and revision<>all(%s::bigint[])", (org_id, project_id, [revision, previous_revision]))
+    from .project_content_publication import persist_project_content_index
+
+    await persist_project_content_index(cur, org_id=org_id, project_id=project_id,
+                                        revision=revision, facts=facts, digest=digest)
 
 
 def _published_rows(fetchall, *, org_id, project_ids, full=False, encoded=False, input_target=None):

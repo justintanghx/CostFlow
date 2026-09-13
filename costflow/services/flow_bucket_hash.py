@@ -99,3 +99,9 @@ class FlowBucketIndex:
         if type(number) is not int or not 0 <= number < 256:
             raise ValueError("invalid FLOW bucket")
         return iter(self._buckets[number])
+
+    def row_hashes(self, number):
+        """Expose immutable digests for persistence without hashing values again."""
+        if type(number) is not int or not 0 <= number < 256:
+            raise ValueError("invalid content bucket")
+        return self._buckets[number]

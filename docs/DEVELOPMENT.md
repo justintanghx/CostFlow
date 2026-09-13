@@ -3468,3 +3468,12 @@ The root is bound after final publication versions. v2 conversion removes it.
 The shared bucket engine retains the FLOW schema by default and updates only
 touched buckets. Project node-hash persistence and committed target-root
 advancement must still precede client activation of complete scalar candidates.
+
+Migration 072 stores the current project's root manifest and content-node
+digests, indexed by project and bucket. Full publication verifies and writes
+these alongside its canonical snapshot in the same transaction. Equal digests
+and equal head bindings avoid physical UPDATEs; obsolete nodes are removed only
+within the published project. An old-format publication removes its unsupported
+hash index rather than leaving a stale baseline. Business values remain in
+their existing canonical stores. The scalar transaction still needs to advance
+these persisted roots before the desktop can atomically activate its candidates.
