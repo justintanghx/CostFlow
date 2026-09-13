@@ -162,6 +162,9 @@ def test_scalar_receipt_contains_recomputed_saved_ledger_annotation(postgres_dsn
             peer_before = await _rows(repository, "select status,flow_amount,xmin::text as physical "
                                       "from business_financial_ledger_comparisons where row_id='published-2-0' and is_deleted=0")
             assert len(peer_before) == 1
+            comparison_sql = ("select row_kind,row_id,status,ledger_amount,flow_amount,line_refs,project_names,reason "
+                              "from business_financial_ledger_comparisons where project_id='project-1' and is_deleted=0")
+            comparisons_before = await _rows(repository, comparison_sql)
             edit = MutationDryRunRequest(operation="update", entity_type="split_row", entity_id="published-1-0",
                 expected_revision=1, client_mutation_id=uuid.uuid4().hex,
                 payload={"project_id": "project-1", "field_key": "split_amount", "new_value": "35.75"})
@@ -176,6 +179,21 @@ def test_scalar_receipt_contains_recomputed_saved_ledger_annotation(postgres_dsn
             assert annotation == stored
             assert annotation["status"] == MISMATCH and annotation["flow_amount"] == "60.75"
             assert annotation["ledger_amount"] == "50.00"
+            from business_api.ledger_projection import comparison_content_hash
+            from costflow.services.scalar_edit_delta import verified_scalar_delta
+
+            delta = result.authoritative["committed_delta"]["projects"]["project-1"]["ledger_comparison_delta"]
+            assert delta["base_hash"] == comparison_content_hash(comparisons_before)
+            assert delta["target_hash"] == comparison_content_hash(await _rows(repository, comparison_sql))
+            assert {row["row_id"] for row in delta["upserts"]} == {"published-1-0", "published-1-1"}
+            assert delta["deletes"] == []
+            from business_api.change_events import PostgresChangeEventStore
+
+            events = PostgresChangeEventStore(postgres_dsn, connection_pool=repository._pool)
+            page = await events.list_events(scope_key="project-1")
+            event = next(event for event in page.items if event.audit_id == result.audit_id)
+            verified_scalar_delta(event.authoritative, event.content_hash, client_mutation_id=edit.client_mutation_id)
+            assert event.authoritative["committed_delta"]["projects"]["project-1"]["ledger_comparison_delta"] == delta
             assert await _rows(repository, "select status,flow_amount,xmin::text as physical "
                                "from business_financial_ledger_comparisons where row_id='published-2-0' and is_deleted=0") == peer_before
         finally:

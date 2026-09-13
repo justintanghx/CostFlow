@@ -20,6 +20,7 @@ class FinancialCandidate:
     values: FlowValueDict
     presentation_leaf: FlowValueDict | None = None
     presentation_authority: FlowValueDict | None = None
+    ledger_comparison_delta: FlowValueDict | None = None
 
 
 def value_hash(value):
@@ -113,7 +114,49 @@ def verified_scalar_delta(authoritative, content_hash, *, client_mutation_id=Non
                     or not isinstance(digest, str) or len(digest) != 64
                     or any(char not in "0123456789abcdef" for char in digest)):
                 raise ValueError("unchanged scalar financial reference is invalid")
+        if "ledger_comparison_delta" in item:
+            _verify_comparison_delta(item["ledger_comparison_delta"], project)
     return delta
+
+
+def _verify_comparison_delta(delta, project):
+    from decimal import Decimal, InvalidOperation
+
+    if (not isinstance(delta, dict) or delta.get("schema_version") != "ledger_comparison_delta.v1"
+            or delta.get("project_id") != project):
+        raise ValueError("scalar comparison scope is invalid")
+    for key in ("base_hash", "target_hash"):
+        digest = delta.get(key)
+        if not isinstance(digest, str) or len(digest) != 64 or any(char not in "0123456789abcdef" for char in digest):
+            raise ValueError("scalar comparison hash is invalid")
+    identities = set()
+    for action in ("upserts", "deletes"):
+        rows = delta.get(action)
+        if not isinstance(rows, list):
+            raise ValueError("scalar comparison changes are invalid")
+        for row in rows:
+            if (not isinstance(row, dict) or row.get("row_kind") not in {"flow", "off_process"}
+                    or not isinstance(row.get("row_id"), str) or not row["row_id"]):
+                raise ValueError("scalar comparison identity is invalid")
+            identity = (row["row_kind"], row["row_id"])
+            if identity in identities:
+                raise ValueError("scalar comparison changes repeat an identity")
+            identities.add(identity)
+            if action == "upserts" and (not isinstance(row.get("status"), str) or not row["status"]
+                    or not isinstance(row.get("line_refs"), list) or not isinstance(row.get("project_names"), list)
+                    or not isinstance(row.get("reason"), str)):
+                raise ValueError("scalar comparison annotation is invalid")
+            if action == "upserts":
+                for key in ("ledger_amount", "flow_amount"):
+                    if key not in row or row[key] is not None and not isinstance(row[key], str):
+                        raise ValueError("scalar comparison money representation is invalid")
+                    if row[key] is not None:
+                        try:
+                            finite = Decimal(row[key]).is_finite()
+                        except InvalidOperation:
+                            finite = False
+                        if not finite:
+                            raise ValueError("scalar comparison money must be finite")
 
 
 def require_scalar_leaf_base(payload, item):
@@ -157,6 +200,11 @@ def attach_scalar_presentation(candidate, item, scope):
     Scope dictionaries/contracts must already match the receipt's content refs.
     This prepares one row; it does not activate an incomplete project snapshot.
     """
+    if "ledger_comparison_delta" in item:
+        changes = item["ledger_comparison_delta"]
+        if changes["base_hash"] != scope.get("ledger_comparison_hash"):
+            raise ScalarDeltaBaseMismatch("scalar comparison baseline has changed")
+        candidate = replace(candidate, ledger_comparison_delta=freeze_flow_value(changes))
     if "normalized_presentation_leaf" not in item:
         return candidate
     normalized = item["normalized_presentation_leaf"]
@@ -170,6 +218,13 @@ def attach_scalar_presentation(candidate, item, scope):
     if (not isinstance(annotation, dict) or annotation and
             (annotation.get("row_kind") != "flow" or annotation.get("row_id") != item["presentation_leaf"]["row_id"])):
         raise ValueError("scalar ledger annotation belongs to another leaf")
+    if candidate.ledger_comparison_delta is not None:
+        identity = ("flow", item["presentation_leaf"]["row_id"])
+        for row in candidate.ledger_comparison_delta["upserts"]:
+            if (row["row_kind"], row["row_id"]) == identity and row != annotation:
+                raise ValueError("scalar display and comparison delta disagree")
+        if any((row["row_kind"], row["row_id"]) == identity for row in candidate.ledger_comparison_delta["deletes"]) and annotation:
+            raise ValueError("scalar display retains a deleted comparison")
     from .project_fact_views import normalize_project_flow_input, project_contract_entries
 
     expected = normalize_project_flow_input(item["presentation_leaf"],

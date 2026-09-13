@@ -96,7 +96,8 @@ def _runtime(tmp_path, *, canonical_financial_values=False):
                                   "dictionary_changed", "dictionary_invalid", "contracts_changed", "contracts_project",
                                   "normalized_label", "annotation_identity", "unchanged", "unchanged_stale",
                                   "unchanged_invalid", "unchanged_conflict", "leaf_stale", "leaf_duplicate",
-                                  "leaf_source", "leaf_revision", "legacy_leaf"])
+                                  "leaf_source", "leaf_revision", "legacy_leaf", "comparison_stale",
+                                  "comparison_scope", "comparison_duplicate", "comparison_disagreement", "comparison_amount"])
 def test_scalar_ack_verifies_financial_candidate_without_activating_partial_view(tmp_path, monkeypatch, fault):
     from costflow.services.cloud_runtime import MutationCommand, MutationResult
     from costflow.services.scalar_edit_delta import value_hash
@@ -138,7 +139,14 @@ def test_scalar_ack_verifies_financial_candidate_without_activating_partial_view
         entries={row["code"]: row for row in adapter.bundle["scope"]["cost_code_rows"]},
         contract_entries=project_contract_entries(adapter.bundle["scope"].get("contract_rows", ())),
         ledger_annotations={("flow", "leaf-labor-1"): {"row_kind": "flow", "row_id": "leaf-labor-1", "status": "mismatch",
-                                                "ledger_amount": "30.00", "flow_amount": "35.75"}})
+                                                "ledger_amount": "30.00", "flow_amount": "35.75", "line_refs": [],
+                                                "project_names": ["Project 1"], "reason": ""}})
+    from business_api.ledger_projection import comparison_content_hash
+
+    annotation = item["normalized_presentation_leaf"]["ledger_comparison"]
+    item["ledger_comparison_delta"] = {"schema_version": "ledger_comparison_delta.v1", "project_id": "project-1",
+        "base_hash": adapter.bundle["scope"]["ledger_comparison_hash"], "target_hash": comparison_content_hash([annotation]),
+        "upserts": [deepcopy(annotation)], "deletes": []}
     delta = {"schema_version": "scalar_edit.v1", "operation_id": "operation-1",
              "client_mutation_id": "mutation-1", "projects": {"project-1": item}}
     payload = {"committed_delta": delta}
@@ -211,6 +219,16 @@ def test_scalar_ack_verifies_financial_candidate_without_activating_partial_view
         item["base_leaf_revision"] = True
     elif fault == "legacy_leaf":
         del item["base_leaf_revision"], item["target_leaf_revision"]
+    elif fault == "comparison_stale":
+        item["ledger_comparison_delta"]["base_hash"] = "0" * 64
+    elif fault == "comparison_scope":
+        item["ledger_comparison_delta"]["project_id"] = "other-project"
+    elif fault == "comparison_duplicate":
+        item["ledger_comparison_delta"]["deletes"] = [{"row_kind": "flow", "row_id": "leaf-labor-1"}]
+    elif fault == "comparison_disagreement":
+        item["ledger_comparison_delta"]["upserts"][0]["flow_amount"] = "350.75"
+    elif fault == "comparison_amount":
+        item["ledger_comparison_delta"]["upserts"][0]["flow_amount"] = "NaN"
     digest = "0" * 64 if fault == "body_hash" else value_hash(payload)
     result = MutationResult("2", digest, 2, payload)
 
@@ -222,7 +240,7 @@ def test_scalar_ack_verifies_financial_candidate_without_activating_partial_view
     command = MutationCommand("update", "split_row", "leaf-labor-1", field_key="split_amount",
         expected_revision="1", idempotency_key="key-1", client_mutation_id="mutation-1")
     deferred = {"stale_base", "dictionary_changed", "contracts_changed", "unchanged_stale",
-                "leaf_stale", "leaf_duplicate", "legacy_leaf"}
+                "leaf_stale", "leaf_duplicate", "legacy_leaf", "comparison_stale"}
     if fault not in {None, "unchanged", *deferred}:
         with pytest.raises(SnapshotVerificationError):
             runtime.submit_mutation(command, expected_user_id="user-1")
@@ -239,6 +257,7 @@ def test_scalar_ack_verifies_financial_candidate_without_activating_partial_view
             assert candidate.org_id == "local" and candidate.project_id == "project-1"
             assert candidate.presentation_leaf == item["normalized_presentation_leaf"]
             assert candidate.presentation_authority == item["presentation_authority"]
+            assert candidate.ledger_comparison_delta == item["ledger_comparison_delta"]
             assert candidate.presentation_leaf["ledger_comparison"]["flow_amount"] == "35.75"
             with pytest.raises(TypeError):
                 candidate.presentation_leaf["ledger_comparison"]["flow_amount"] = "0"

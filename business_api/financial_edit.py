@@ -97,6 +97,8 @@ def scalar_committed_delta(prepared, publication, *, client_mutation_id):
                 "deleted_cost_codes": sorted(old_facts.keys() - new_facts.keys())}
         elif project in publication.get("unchanged_financial_refs", {}):
             item["unchanged_financial_ref"] = publication["unchanged_financial_refs"][project]
+        if project in prepared.job.get("_ledger_comparison_deltas", {}):
+            item["ledger_comparison_delta"] = prepared.job["_ledger_comparison_deltas"][project]
         projects[project] = item
     return {"schema_version": "scalar_edit.v1", "operation_id": prepared.job["operation_id"],
             "client_mutation_id": client_mutation_id, "projects": projects}

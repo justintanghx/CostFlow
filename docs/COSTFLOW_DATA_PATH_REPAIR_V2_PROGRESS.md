@@ -36,6 +36,25 @@ No production changes, final Gate, production migrations or performance claims h
 made. Each status requires evidence; a passing pure helper test does not satisfy
 PostgreSQL, real UI, independent clients or the full-scale timing requirements.
 
+## Scalar grouped-comparison delta checkpoint, 2026-09-13
+
+- Scalar comparison refresh captures the actual changed annotation identities
+  returned by the shared batch writer, with before/after comparison hashes.
+  Its project-scoped ACK/SSE now includes changed sibling annotations and
+  deletions, not just the directly edited leaf's annotation. Ordinary background
+  publications do not retain this additional scalar receipt payload.
+- Client financial candidates retain the immutable comparison patch only when
+  its base hash matches the cached project comparison context. Scope, duplicate
+  identities, finite money representation and agreement with the edited leaf's
+  displayed annotation are checked. A stale comparison context defers candidate
+  preparation. Complete target-root verification and GUI activation remain work.
+- Seventy runtime checks passed; after adding finite-money validation, all 36
+  scalar runtime cases passed again. Eight real scalar PostgreSQL paths passed,
+  and the saved-ledger path passed after correcting a test's event-store import.
+  That path proves ACK/SSE equality, both affected sibling identities, no peer
+  annotation in the patch, and hashes equal to full persisted before/after data.
+- Ruff/whitespace passed. No full Gate, deployment or performance acceptance.
+
 ## Ledger annotation physical-write checkpoint, 2026-09-13
 
 - Found and removed a shared write amplification in `store_comparisons`: it

@@ -76,6 +76,9 @@ async def refresh_ledger_comparisons(cur, job, *, input_generation=None, org_id=
     from .project_analysis_outputs import _build_with_transaction_reader
 
     guard = await lock_projection_scope(cur, job)
+    capture_deltas = job.get("_edit_mutation_scope") is not None
+    if capture_deltas:
+        job["_ledger_comparison_deltas"] = {}
     scope = guard.scope
     await cur.execute(
         """select ledger.project_id from business_financial_ledgers ledger
@@ -212,7 +215,19 @@ async def refresh_ledger_comparisons(cur, job, *, input_generation=None, org_id=
         previous = await cur.fetchall()
         if max(len(previous), len(annotations)) > _ANALYSIS_INPUT_ROW_LIMIT:
             raise ReadModelUnavailable("ledger comparison exceeds the bounded analysis input")
-        if comparison_content_hash(previous) != comparison_content_hash(annotations):
-            await store_comparisons(cur, org_id=org_id, project_id=project_id, revision=ledger["revision"], rows=annotations)
+        base_hash, target_hash = comparison_content_hash(previous), comparison_content_hash(annotations)
+        if base_hash != target_hash:
+            changes = await store_comparisons(cur, org_id=org_id, project_id=project_id, revision=ledger["revision"], rows=annotations)
+            if capture_deltas:
+                changed_keys = {(item["row_kind"], item["row_id"]) for item in changes if item["action"] == "upsert"}
+                job["_ledger_comparison_deltas"][project_id] = {
+                    "schema_version": "ledger_comparison_delta.v1", "project_id": project_id,
+                    "base_hash": base_hash, "target_hash": target_hash,
+                    "upserts": [{**row, **{key: str(row[key]) if row[key] is not None else None
+                                           for key in ("ledger_amount", "flow_amount")}}
+                                for row in annotations if (row["row_kind"], row["row_id"]) in changed_keys],
+                    "deletes": [{"row_kind": item["row_kind"], "row_id": item["row_id"]}
+                                for item in changes if item["action"] == "delete"],
+                }
             changed.add(project_id)
     return changed
