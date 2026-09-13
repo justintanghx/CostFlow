@@ -3225,3 +3225,11 @@ fixed-field overrides and changed authoritative hashes. Unrecognized legacy
 shapes stay inline, and row-array v1/v2 readers remain compatible. The encoder
 rejects original flow-amount edit routes. Descriptor dictionaries are currently
 restored for existing consumers; lazy client edit profiles remain pending.
+
+
+Cloud Grid candidate payloads build a shared label/value lookup index once per
+catalog during preparation. Semantic edit lookup retains the earliest matching
+candidate across display-label and raw label/value matches, including empty values.
+Rows reference the same payload; no per-cell full option scan is required. These
+catalogs are treated as immutable for their preparation lifetime and rebuilt when
+new source catalogs are parsed.

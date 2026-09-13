@@ -36,6 +36,25 @@ No production changes, final Gate, production migrations or performance claims h
 made. Each status requires evidence; a passing pure helper test does not satisfy
 PostgreSQL, real UI, independent clients or the full-scale timing requirements.
 
+## Shared dropdown lookup index checkpoint, 2026-09-13
+
+- Grid preparation already shared candidate catalogs but scanned every option for
+  every editable cell. Each shared catalog now builds label and label/value indexes
+  once. A lookup compares the original candidate positions across both indexes,
+  preserving first-match semantics rather than giving display labels new priority.
+  Blank values, duplicate labels and cross-matching labels/values keep old behavior.
+- Actual cloud Grid construction test uses 250 rows and 1,000 vendor options. After
+  index construction a guarded options list rejects iteration; all 250 semantic
+  edit values still resolve and every row references the same candidate payload.
+  A separate oracle comparison covers duplicate and empty-value precedence.
+- Contract/runtime regression: 15 passed in 5.31 s,
+  `.codex/flow-dropdown-index-contract-regression.xml`. Isolated candidate/editor
+  regression: 18 passed in 5.69 s,
+  `.codex/flow-dropdown-index-editor-regression.xml`. Ruff/whitespace passed.
+- No full-array deepcopy was removed without establishing row/draft isolation.
+  The P5 row store, copy-on-write display boundary, bucket roots and full-size
+  UI latency/memory qualification remain pending. No final Gate or deployment.
+
 ## FLOW edit-template sharing checkpoint, 2026-09-13
 
 - The staged `normalized-row-arrays.v3` wire format stores fixed edit descriptors

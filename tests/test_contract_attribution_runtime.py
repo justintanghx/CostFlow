@@ -442,3 +442,52 @@ def test_cloud_budget_context_action_opens_transported_detail(qapp, monkeypatch)
         grid.deleteLater()
         host.deleteLater()
         qapp.processEvents()
+
+
+def test_shared_candidate_index_preserves_first_match_and_empty_values():
+    from costflow.app.controllers.cloud_authority import _SharedDropdownCandidatePayload
+
+    options = [{"label": " Shared ", "value": "early"}, {"label": "Later", "value": "Shared"},
+               {"label": "Shared", "value": "late"}, {"label": "Clear", "value": ""},
+               {"label": "", "value": "empty-label"}]
+    source = _SharedDropdownCandidatePayload(options=options)
+    for display in ("Shared", "Later", "Clear", "", "absent"):
+        for raw in ("Shared", "early", "late", "", "empty-label", "absent"):
+            expected = next((str(option.get("value") or "").strip() for option in options
+                if display == str(option.get("label") or "").strip()
+                or raw in {str(option.get("label") or "").strip(), str(option.get("value") or "").strip()}), None)
+            assert source.semantic_value(display, raw) == expected
+
+
+def test_grid_build_resolves_shared_candidates_without_per_row_option_scan(monkeypatch):
+    from costflow.app.controllers.cloud_authority import _SharedDropdownCandidatePayload
+
+    original_init = _SharedDropdownCandidatePayload.__init__
+    indexed = []
+
+    class NoRescan(list):
+        def __iter__(self):
+            raise AssertionError("Grid rescanned shared options after index construction")
+
+    def guarded_init(self, **payload):
+        original_init(self, **payload)
+        indexed.append(self)
+        self["options"] = NoRescan(self["options"])
+
+    monkeypatch.setattr(_SharedDropdownCandidatePayload, "__init__", guarded_init)
+    sources = {"vendor_master": {"state": "ready", "revision": "r1", "message_key": "",
+               "options": [{"label": f"Supplier {i}", "value": f"vendor-{i}"} for i in range(1000)]}}
+    native = {"source_complete": True, "details": [
+        {"row_id": f"leaf-{i}", "record_id": i + 1, "level": 0, "recognized_project_id": "p1",
+         "recognized_vendor_name": "Supplier 999", "vendor_name": "Supplier 999"} for i in range(250)]}
+    payload = normalize_runtime_snapshot("flow", native, candidate_sources=sources)
+    snapshot = SimpleNamespace(rows=tuple(payload["rows"]), presentation=payload["presentation"],
+                               revision="r1", payload=payload)
+    host = SimpleNamespace(_v2_hidden_keys=set(), _v2_is_admin_user=lambda: True)
+    rows, _, _ = CloudAuthorityMixin._v2_cloud_grid_rows_with_metadata(host, snapshot, ViewMode.FLOW)
+    assert len(rows) == 250
+    vendor_source = rows[0].raw_cells["__cloud_dropdown_sources"]["recognized_vendor_name"]
+    assert sum(source is vendor_source for source in indexed) == 1
+    for row in rows:
+        assert row.semantic_edit_values["recognized_vendor_name"] == "vendor-999"
+        assert row.raw_cells["__cloud_dropdown_sources"]["recognized_vendor_name"] is vendor_source

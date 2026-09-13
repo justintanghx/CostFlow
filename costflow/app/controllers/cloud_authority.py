@@ -60,6 +60,27 @@ from costflow.workers.cloud_runtime_worker import (
 class _SharedDropdownCandidatePayload(dict[str, Any]):
     """Keep immutable candidate options shared across copied presentation rows."""
 
+    def __init__(self, **payload):
+        super().__init__(payload)
+        self._label_index = {}
+        self._token_index = {}
+        for position, option in enumerate(self.get("options") or ()):
+            label = str(option.get("label") or "").strip()
+            value = str(option.get("value") or "").strip()
+            match = (position, value)
+            self._label_index.setdefault(label, match)
+            self._token_index.setdefault(label, match)
+            self._token_index.setdefault(value, match)
+
+    def semantic_value(self, display_value: str, raw_value: str) -> str | None:
+        label_match = self._label_index.get(display_value)
+        token_match = self._token_index.get(raw_value)
+        if label_match is None:
+            return token_match[1] if token_match is not None else None
+        if token_match is None:
+            return label_match[1]
+        return min(label_match, token_match, key=lambda match: match[0])[1]
+
     def __deepcopy__(self, memo):
         del memo
         return self
@@ -6469,7 +6490,7 @@ class CloudAuthorityMixin:
             field_mutations = dict(item.get("field_mutations") or {})
             if not is_admin_user:
                 field_mutations.pop("flow_amount", None)
-            dropdown_sources: dict[str, dict[str, Any]] = {}
+            dropdown_sources: dict[str, _SharedDropdownCandidatePayload] = {}
             for field_key, descriptor in field_mutations.items():
                 if not isinstance(descriptor, dict):
                     continue
@@ -6510,12 +6531,9 @@ class CloudAuthorityMixin:
             for field_key, source in dropdown_sources.items():
                 display_value = str(cells.get(field_key) or "").strip()
                 raw_value = str(source_values.get(field_key) or "").strip()
-                for option in source.get("options") or ():
-                    label = str(option.get("label") or "").strip()
-                    value = str(option.get("value") or "").strip()
-                    if display_value == label or raw_value in {label, value}:
-                        semantic_edit_values[field_key] = value
-                        break
+                semantic_value = source.semantic_value(display_value, raw_value)
+                if semantic_value is not None:
+                    semantic_edit_values[field_key] = semantic_value
             contract_ids = source_values.get("contract_ids")
             if isinstance(contract_ids, list):
                 semantic_edit_values["attributed_contract"] = (
