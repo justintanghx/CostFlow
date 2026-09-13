@@ -36,6 +36,25 @@ No production changes, final Gate, production migrations or performance claims h
 made. Each status requires evidence; a passing pure helper test does not satisfy
 PostgreSQL, real UI, independent clients or the full-scale timing requirements.
 
+## Display-only scalar candidate checkpoint, 2026-09-13
+
+- Scalar receipts without a financial delta now include a small reference to
+  the current unchanged financial values when available. The client verifies
+  its cached body hash and financial revision before retaining those values
+  together with the new normalized display row and edit authority. In
+  particular, remark edits no longer disappear from candidate preparation
+  solely because they produce no financial write.
+- This is a scoped read, not a new financial version or calculation job. The
+  extra read is omitted for projects already carrying a financial patch.
+  Stale cache references yield no candidate; malformed or contradictory
+  financial references fail verification. Old receipts remain readable.
+- Sixty-one runtime checks and eight real scalar PostgreSQL paths passed.
+  The remark path asserts its exact prior financial hash/revision, new remark
+  and absence of a financial patch; existing unchanged-version, no-queue,
+  rollback and idempotency assertions remain. Ruff/whitespace passed.
+- Complete project/root and GUI activation, performance acceptance and final
+  Gate remain outstanding. No production mutation or release occurred.
+
 ## Scalar final display row checkpoint, 2026-09-13
 
 - Scalar publication now returns the changed leaf normalized by the same

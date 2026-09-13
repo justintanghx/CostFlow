@@ -99,7 +99,24 @@ def verified_scalar_delta(authoritative, content_hash, *, client_mutation_id=Non
                 digest = patch.get(key)
                 if not isinstance(digest, str) or len(digest) != 64 or any(char not in "0123456789abcdef" for char in digest):
                     raise ValueError("scalar financial hash identity is invalid")
+        if "unchanged_financial_ref" in item:
+            ref = item["unchanged_financial_ref"]
+            digest = ref.get("value_hash") if isinstance(ref, dict) else None
+            if ("financial" in item or not isinstance(ref, dict) or ref.get("value_hash_schema") != "project_values.v1"
+                    or type(ref.get("revision")) is not int or ref["revision"] < 1
+                    or not isinstance(digest, str) or len(digest) != 64
+                    or any(char not in "0123456789abcdef" for char in digest)):
+                raise ValueError("unchanged scalar financial reference is invalid")
     return delta
+
+
+def retain_financial_values(base, reference, *, org_id, project_id):
+    """Retain only the exact financial generation named by a display-only ACK."""
+    if (not isinstance(base, dict) or base.get("summary_project_id") != project_id
+            or base.get("financial_output_revision") != reference["revision"]
+            or value_hash(base) != reference["value_hash"]):
+        raise ScalarDeltaBaseMismatch("unchanged scalar financial generation mismatch")
+    return FinancialCandidate(org_id, project_id, reference["value_hash"], reference["value_hash"], freeze_flow_value(base))
 
 
 def attach_scalar_presentation(candidate, item, scope):

@@ -2388,6 +2388,7 @@ class HttpCloudRuntime:
             ScalarDeltaBaseMismatch,
             apply_financial_values,
             attach_scalar_presentation,
+            retain_financial_values,
             verified_scalar_delta,
         )
 
@@ -2404,7 +2405,7 @@ class HttpCloudRuntime:
                 if (command.entity_type != "split_row" or identities != [command.entity_id]
                         or item["edited_field"] != expected_field):
                     raise ValueError("scalar commit does not match the submitted edit")
-                if "financial" not in item:
+                if "financial" not in item and "unchanged_financial_ref" not in item:
                     continue
                 matches = [snapshot for snapshot in snapshots
                     if snapshot.manifest.scope.account_id == account_id
@@ -2422,8 +2423,12 @@ class HttpCloudRuntime:
                 if len(rows) != 1 or rows[0].get("project_id") != project:
                     raise ValueError("cached scalar financial scope is invalid")
                 try:
-                    candidate = apply_financial_values(rows[0]["values"], item["financial"],
-                        org_id=snapshot.manifest.scope.org_id, project_id=project)
+                    if "financial" in item:
+                        candidate = apply_financial_values(rows[0]["values"], item["financial"],
+                            org_id=snapshot.manifest.scope.org_id, project_id=project)
+                    else:
+                        candidate = retain_financial_values(rows[0]["values"], item["unchanged_financial_ref"],
+                            org_id=snapshot.manifest.scope.org_id, project_id=project)
                     candidate = attach_scalar_presentation(candidate, item, snapshot.payload["scope"])
                 except ScalarDeltaBaseMismatch:
                     continue  # ACK/SSE may arrive after a newer independently verified generation.

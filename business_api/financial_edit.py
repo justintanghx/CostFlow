@@ -95,6 +95,8 @@ def scalar_committed_delta(prepared, publication, *, client_mutation_id):
                 "cost_fact_positions": {row["cost_code"]: index for index, row in enumerate(new["financial_by_cost_code"])
                     if row != old_facts.get(row["cost_code"])},
                 "deleted_cost_codes": sorted(old_facts.keys() - new_facts.keys())}
+        elif project in publication.get("unchanged_financial_refs", {}):
+            item["unchanged_financial_ref"] = publication["unchanged_financial_refs"][project]
         projects[project] = item
     return {"schema_version": "scalar_edit.v1", "operation_id": prepared.job["operation_id"],
             "client_mutation_id": client_mutation_id, "projects": projects}
@@ -190,6 +192,18 @@ async def publish_scalar_edit(cur, prepared: ScalarEditPreparation, *, expected_
     from .project_facts_publication import scalar_project_leaf_authority
 
     context_projects = sorted({prepared.before["project_id"], after["project_id"], *values})
+    from .change_events import canonical_content_hash
+
+    # A display-only edit still names the financial generation the client may
+    # retain. This read does not create a financial version or financial work.
+    unchanged_refs = {}
+    unchanged_projects = sorted(set(context_projects) - values.keys())
+    if unchanged_projects:
+        await cur.execute("select project_id,values from business_project_financial_current_read "
+                          "where org_id=%s and project_id=any(%s::text[])", (after["org_id"], unchanged_projects))
+        unchanged_refs = {row["project_id"]: {"value_hash_schema": "project_values.v1",
+            "value_hash": canonical_content_hash(row["values"]),
+            "revision": row["values"]["financial_output_revision"]} for row in await cur.fetchall()}
     contract_contexts = await _build_with_transaction_reader(cur, lambda fetchall: {
         project: read_cost_scope_contract_rows(fetchall, org_id=after["org_id"], project_ids=(project,))
         for project in context_projects})
@@ -214,6 +228,7 @@ async def publish_scalar_edit(cur, prepared: ScalarEditPreparation, *, expected_
         contract_entries=project_contract_entries(contract_contexts[after["project_id"]]),
         ledger_annotations={("flow", after["row_id"]): annotation})
     return {"leaf": after, "presentation_leaf": display_rows[0],
+            "unchanged_financial_refs": unchanged_refs,
             "normalized_presentation_leaf": normalized,
             "contract_context_refs": contract_context_refs,
             "presentation_authority": scalar_project_leaf_authority(display_rows[0], cost_code_rows=prepared.inputs.cost_code_rows),

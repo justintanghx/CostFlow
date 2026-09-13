@@ -94,7 +94,8 @@ def _runtime(tmp_path, *, canonical_financial_values=False):
                                   "display_project", "display_revision", "display_amount", "route_project",
                                   "route_revision", "route_identity", "raw_amount_route", "deleted_authority",
                                   "dictionary_changed", "dictionary_invalid", "contracts_changed", "contracts_project",
-                                  "normalized_label", "annotation_identity"])
+                                  "normalized_label", "annotation_identity", "unchanged", "unchanged_stale",
+                                  "unchanged_invalid", "unchanged_conflict"])
 def test_scalar_ack_verifies_financial_candidate_without_activating_partial_view(tmp_path, monkeypatch, fault):
     from costflow.services.cloud_runtime import MutationCommand, MutationResult
     from costflow.services.scalar_edit_delta import value_hash
@@ -184,6 +185,15 @@ def test_scalar_ack_verifies_financial_candidate_without_activating_partial_view
         item["normalized_presentation_leaf"]["recognized_cost_code_description"] = "Wrong description"
     elif fault == "annotation_identity":
         item["normalized_presentation_leaf"]["ledger_comparison"]["row_id"] = "other-leaf"
+    elif fault in {"unchanged", "unchanged_stale", "unchanged_invalid", "unchanged_conflict"}:
+        item["unchanged_financial_ref"] = {"value_hash_schema": "project_values.v1", "value_hash": value_hash(base), "revision": 1}
+        if fault != "unchanged_conflict":
+            del item["financial"]
+        if fault == "unchanged_stale":
+            item["unchanged_financial_ref"]["value_hash"] = "0" * 64
+        elif fault == "unchanged_invalid":
+            item["unchanged_financial_ref"]["revision"] = True
+        target = original
     digest = "0" * 64 if fault == "body_hash" else value_hash(payload)
     result = MutationResult("2", digest, 2, payload)
 
@@ -194,17 +204,19 @@ def test_scalar_ack_verifies_financial_candidate_without_activating_partial_view
     monkeypatch.setattr(adapter, "submit_mutation", submit, raising=False)
     command = MutationCommand("update", "split_row", "leaf-1", field_key="split_amount",
         expected_revision="1", idempotency_key="key-1", client_mutation_id="mutation-1")
-    if fault not in (None, "stale_base", "dictionary_changed", "contracts_changed"):
+    if fault not in (None, "stale_base", "dictionary_changed", "contracts_changed", "unchanged", "unchanged_stale"):
         with pytest.raises(SnapshotVerificationError):
             runtime.submit_mutation(command, expected_user_id="user-1")
     else:
         response = runtime.submit_mutation(command, expected_user_id="user-1")
         assert response.payload == payload
-        if fault in ("stale_base", "dictionary_changed", "contracts_changed"):
+        if fault in ("stale_base", "dictionary_changed", "contracts_changed", "unchanged_stale"):
             assert response.financial_candidates == ()
         else:
             candidate, = response.financial_candidates
             assert candidate.values == target
+            if fault == "unchanged":
+                assert candidate.base_value_hash == candidate.target_value_hash == value_hash(original)
             assert candidate.org_id == "local" and candidate.project_id == "project-1"
             assert candidate.presentation_leaf == item["normalized_presentation_leaf"]
             assert candidate.presentation_authority == item["presentation_authority"]

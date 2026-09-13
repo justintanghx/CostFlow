@@ -316,6 +316,13 @@ def test_atomic_scalar_repository_commit_and_idempotent_retry(
                             assert leaf["supplier_name"] == "Recipient B"
                         if field == "remark":
                             assert leaf["remark"] == "Scalar note"
+                            assert "financial" not in project_delta
+                            assert project_delta["unchanged_financial_ref"] == {
+                                "value_hash_schema": "project_values.v1",
+                                "value_hash": canonical_content_hash(values_before[project]),
+                                "revision": values_before[project]["financial_output_revision"],
+                            }
+                            assert project_delta["normalized_presentation_leaf"]["remark"] == "Scalar note"
                     if "financial" in project_delta:
                         patch = project_delta["financial"]
                         reconstructed = json.loads(json.dumps(values_before[project]))
