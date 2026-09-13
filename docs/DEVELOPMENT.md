@@ -3704,3 +3704,9 @@ with project/record scope. Scalar financial leaf reads use this materialized
 row input in a single statement, retaining identity-count and output uniqueness
 checks in that statement. They do not first resolve source identity or collect
 unmodified sibling rows. Canonical source/override/contract semantics are shared.
+
+Financial baseline capture reads the publication header and requested immutable
+project bodies in one statement. A parameterized lateral body read is gated by
+whether the observed revision differs from the retained baseline; unchanged
+revisions return only the header and reuse the prior immutable object. Empty
+project requests still observe the publication revision without loading bodies.

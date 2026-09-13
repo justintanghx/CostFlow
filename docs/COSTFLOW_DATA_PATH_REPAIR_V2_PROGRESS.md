@@ -19,6 +19,23 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Financial baseline header/body read (overall implementation incomplete)
+
+- Combined latest-publication header and requested financial bodies into one
+  consistent SQL statement. The lateral body read is conditional on revision
+  change. Unchanged revisions preserve the verified immutable baseline object
+  and return no financial payload; changed and empty-project cases are explicit.
+- Fourteen publication-input checks passed. The independent-version contract
+  additionally checks one SQL per call, object reuse/no body for unchanged
+  versions, refreshed bodies after revision drift and empty-project behavior.
+  The final lateral form passed the real four-edit Grid/PostgreSQL entry.
+- Including the preceding exact-leaf change, measured SQL counts are now note
+  114, code 153, supplier 157 and amount 155. Local transaction body samples were
+  356-566 ms and still fail the intended service target; no P95 or production
+  acceptance is claimed. Ruff/diff checks passed. No production mutation,
+  final Gate or generated-document pass.
+
+
 ### Single-statement financial leaf reads (overall implementation incomplete)
 
 - Added mutually exclusive exact-row scope to the shared canonical financial

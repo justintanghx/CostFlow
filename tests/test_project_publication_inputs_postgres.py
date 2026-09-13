@@ -491,6 +491,30 @@ def test_independent_financial_version_schema_preserves_history_and_ownership(po
             current = await (await conn.execute("select project_id,values from business_project_financial_current_read "
                                               "order by project_id")).fetchall()
             assert [(row["project_id"], row["values"]["dynamic_cost"]) for row in current] == [("A", 120), ("B", 200)]
+            class BaselineCursor:
+                def __init__(self, cursor):
+                    self.cursor, self.calls, self.rows = cursor, 0, []
+                async def execute(self, *args):
+                    self.calls += 1
+                    return await self.cursor.execute(*args)
+                async def fetchall(self):
+                    self.rows = await self.cursor.fetchall()
+                    return self.rows
+            async with conn.cursor() as cur:
+                probe = BaselineCursor(cur)
+                revision, baseline = await inputs._financial_baseline(probe, "local", ("A",))
+                assert probe.calls == 1 and revision == 2 and baseline["A"]["values"]["dynamic_cost"] == 120
+                snapshot = inputs.ProjectPublicationInputSnapshot(DependencyScope(project_ids=("A",)),
+                    (), ("A",), revision, baseline, True, {})
+                observed, retained = await inputs._financial_baseline(probe, "local", ("A",), snapshot=snapshot)
+                assert probe.calls == 2 and observed == revision and retained is baseline
+                assert len(probe.rows) == 1 and probe.rows[0]["project_id"] is None
+                assert probe.rows[0]["values"] is None, "unchanged baseline must not transfer financial bodies"
+                stale = replace(snapshot, financial_revision=1, financial_baseline={})
+                observed, refreshed = await inputs._financial_baseline(probe, "local", ("A",), snapshot=stale)
+                assert probe.calls == 3 and observed == 2 and refreshed == baseline
+                observed, empty = await inputs._financial_baseline(probe, "local", ())
+                assert probe.calls == 4 and observed == 2 and empty == {}
             historical = await (await conn.execute("select values from business_project_financial_snapshot_read "
                 "where output_revision=42 and project_id='A'")).fetchone()
             assert historical["values"]["dynamic_cost"] == 90

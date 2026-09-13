@@ -56,19 +56,24 @@ class ProjectPublicationInputSnapshot:
 async def _financial_baseline(cur, org_id, projects, *, snapshot=None):
     if snapshot is not None and (snapshot.scope.org_id != org_id or snapshot.financial_project_ids != tuple(projects)):
         raise ReadModelUnavailable("prepared financial baseline has a different project scope")
-    await cur.execute("select output_revision from business_project_rollup_outputs "
-                      "order by output_revision desc limit 1")
-    latest = await cur.fetchone()
-    revision = int(latest["output_revision"]) if latest else 0
+    known_revision = snapshot.financial_revision if snapshot is not None else -1
+    await cur.execute("""with latest as materialized (
+        select coalesce((select output_revision from business_project_rollup_outputs
+          order by output_revision desc limit 1),0) as output_revision)
+        select latest.output_revision,financial.project_id,financial.values,financial.input_hash
+        from latest left join lateral (
+          select project_id,values,input_hash from business_project_financial_snapshot_read
+          where org_id=%s and output_revision=latest.output_revision
+            and project_id=any(%s::text[]) and latest.output_revision<>%s offset 0
+        ) financial on true
+        order by financial.project_id""", (org_id, list(projects), known_revision))
+    rows = await cur.fetchall()
+    revision = int(rows[0]["output_revision"])
     if snapshot is not None and revision == snapshot.financial_revision:
-        # Rows of an already committed F are immutable. An unrelated F advance
-        # still takes the complete values/hash comparison below.
+        # The unchanged immutable generation returns only its version header.
         return revision, snapshot.financial_baseline
-    await cur.execute("select project_id,values,input_hash from business_project_financial_snapshot_read "
-                      "where org_id=%s and output_revision=%s and project_id=any(%s::text[]) order by project_id",
-                      (org_id, revision, list(projects)))
     return revision, {row["project_id"]: {"values": row["values"], "input_hash": row["input_hash"]}
-                      for row in await cur.fetchall()}
+                      for row in rows if row["project_id"] is not None}
 
 
 async def _snapshot_scope(cur, job, *, org_id, selected, write, global_write, captured_scopes=None):
