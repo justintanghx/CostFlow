@@ -21,6 +21,16 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ### Scalar display identity checkpoint (overall implementation incomplete)
 
+- GridModel/Grid now expose authoritative identity reconciliation for row
+  insertion/removal/movement and complete role changes, without main-model
+  reset. A leaf moving down through unchanged rows uses one Qt move. Real Qt
+  tests preserve selected persistent identity and collapsed groups, reject
+  duplicate target identities before mutation, and check full-role signals.
+  Seventeen grid/outline/span tests passed. Controller completion wiring remains
+  pending; this is not a finished edit UX or a latency qualification. Direct Ruff
+  on the legacy grid reports existing modernization debt; use the retained
+  touched-source delta gate rather than rewriting unrelated grid code.
+
 - Same-project business SSE deltas now reuse ACK verification and cache commit,
   binding operation/client mutation/project and scope sequence. A previously
   applied ACK or later verified cursor suppresses duplicate invalidation.

@@ -3532,6 +3532,15 @@ named leaf/source changed, retains the verified bucket index, and leaves its
 baseline immutable. This in-memory candidate path does not yet activate the
 root envelope in the cache or UI.
 
+Grid's explicit authoritative reconciliation entry retains the existing column
+schema and reconciles stable row identities with Qt insert/remove/move signals.
+A single leaf moving down through unchanged rows moves once. Value changes emit
+all affected roles, including colors and edit permissions; no main-model reset
+is used. Selection follows Qt persistent identity, collapsed group identities
+are retained, and spans/visibility/footer are refreshed. It is not yet called by
+the scalar edit completion controller. It currently receives complete display
+ordering and still scans/rebuilds outline metadata on structural changes.
+
 ProjectFactStore's indexed node reader reconstructs only the requested canonical
 node and checks its retained hash. Source/leaf and auxiliary position maps avoid
 enumerating all facts to gather a changed bucket. Metadata container splitting

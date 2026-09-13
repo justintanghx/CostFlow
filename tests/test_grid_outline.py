@@ -6,6 +6,8 @@
 
 import unittest
 
+from PyQt6.QtCore import QPersistentModelIndex
+from PyQt6.QtTest import QSignalSpy
 from PyQt6.QtWidgets import QApplication
 
 from costflow.views.grid import GridModel, GridRow
@@ -18,6 +20,56 @@ def _row(rid: str, level: int) -> GridRow:
 
 
 class GridOutlineModelTest(unittest.TestCase):
+    def test_grid_reconciliation_retains_selected_identity_without_reset(self):
+        from costflow.views.grid import Grid
+        from costflow.views.grid_columns import ViewMode
+
+        grid = Grid()
+        try:
+            a, x, b, y = _row("a", 1), _row("x", 2), _row("b", 1), _row("y", 2)
+            grid.apply_authoritative_rows(rows=[a, x, b, y], mode=ViewMode.COST_CODE)
+            model = grid.grid_model()
+            grid.setCurrentIndex(model.index(1, 0))
+            resets = QSignalSpy(model.modelReset)
+            grid.reconcile_authoritative_rows(rows=[a, b, y, x])
+            self.assertEqual(model.rows()[grid.currentIndex().row()].row_id, "x")
+            self.assertEqual(grid.currentIndex().row(), 3)
+            self.assertEqual(len(resets), 0)
+        finally:
+            grid.close()
+            grid.deleteLater()
+
+    def test_verified_reconciliation_preserves_indexes_outline_and_role_updates(self):
+        from dataclasses import replace
+
+        m = GridModel()
+        a, x, b, y = _row("a", 1), _row("x", 2), _row("b", 1), _row("y", 2)
+        m.set_rows([a, x, b, y])
+        m.toggle_group(2)
+        persistent = QPersistentModelIndex(m.index(1, 0))
+        resets, moves, changes = QSignalSpy(m.modelReset), QSignalSpy(m.rowsMoved), QSignalSpy(m.dataChanged)
+        edited = replace(x, cells={"recognized_cost_code": "02 Concrete"},
+                         cell_backgrounds={"recognized_cost_code": "#c0ffc0"})
+        m.reconcile_authoritative_rows([a, b, y, edited])
+        self.assertEqual([row.row_id for row in m.rows()], ["a", "b", "y", "x"])
+        self.assertTrue(persistent.isValid())
+        self.assertEqual(persistent.row(), 3)
+        self.assertEqual(m.rows()[persistent.row()].cells["recognized_cost_code"], "02 Concrete")
+        self.assertIn(1, m._collapsed)
+        self.assertEqual(len(resets), 0)
+        self.assertEqual(len(moves), 1)
+        self.assertEqual(changes[-1][2], [])
+        removed = QPersistentModelIndex(m.index(2, 0))
+        m.reconcile_authoritative_rows([a, b, _row("z", 2), edited])
+        self.assertFalse(removed.isValid())
+        self.assertTrue(persistent.isValid())
+        self.assertEqual(persistent.row(), 3)
+        before = m.rows()
+        with self.assertRaises(ValueError):
+            m.reconcile_authoritative_rows([a, b, b])
+        self.assertEqual(m.rows(), before)
+        self.assertEqual(len(resets), 0)
+
     def test_groups_from_levels(self):
         m = GridModel()
         # 层级: L1 / L2 / L3 / L1 → L1(行0) 收 1..2, L2(行1) 收 2..2。

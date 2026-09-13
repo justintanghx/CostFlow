@@ -859,8 +859,78 @@ class GridModel(QAbstractTableModel):
             self.dataChanged.emit(
                 self.index(index, 0),
                 self.index(index, last_column),
-                [Qt.ItemDataRole.DisplayRole, Qt.ItemDataRole.EditRole],
+                [],
             )
+
+    def reconcile_authoritative_rows(self, rows: Sequence[GridRow]) -> None:
+        """Reconcile a verified ordered row set without resetting stable indexes.
+
+        The caller supplies the final display order, including outline headers.
+        This does not compute financial values or invent grouping authority.
+        """
+        incoming = list(rows)
+        if any(not isinstance(row, GridRow) for row in incoming):
+            raise ValueError("authoritative grid reconciliation requires grid rows")
+        # Validate outline input before publishing any Qt structural signal.
+        for row in incoming:
+            int(row.cost_code_level or 0)
+        old_ids = [row.row_id for row in self._rows]
+        new_ids = [row.row_id for row in incoming]
+        if (any(not isinstance(identity, str) or not identity for identity in (*old_ids, *new_ids))
+                or len(set(old_ids)) != len(old_ids) or len(set(new_ids)) != len(new_ids)):
+            raise ValueError("authoritative grid reconciliation requires unique row identities")
+        self._remember_collapsed_row_ids()
+        collapsed, expanded = self._saved_collapsed_row_ids(), self._saved_expanded_row_ids()
+
+        def outline():
+            self._recompute_outline(preserve_collapsed_row_ids=collapsed, preserve_expanded_row_ids=expanded)
+
+        wanted = set(new_ids)
+        for index in range(len(self._rows) - 1, -1, -1):
+            if self._rows[index].row_id not in wanted:
+                self.beginRemoveRows(QModelIndex(), index, index)
+                self._rows.pop(index)
+                outline()
+                self.endRemoveRows()
+        current_ids = [row.row_id for row in self._rows]
+        present = set(current_ids)
+        target_positions = {identity: position for position, identity in enumerate(new_ids)}
+        for index, row in enumerate(incoming):
+            if row.row_id not in present:
+                self.beginInsertRows(QModelIndex(), index, index)
+                self._rows.insert(index, row)
+                current_ids.insert(index, row.row_id)
+                present.add(row.row_id)
+                outline()
+                self.endInsertRows()
+                continue
+            if current_ids[index] != row.row_id:
+                destination = target_positions[current_ids[index]]
+                if (index < destination < len(current_ids)
+                        and current_ids[index + 1:destination + 1] == new_ids[index:destination]):
+                    # A leaf moving down should move once, not move every
+                    # intervening header/leaf upward in separate Qt operations.
+                    self.beginMoveRows(QModelIndex(), index, index, QModelIndex(), destination + 1)
+                    self._rows.insert(destination, self._rows.pop(index))
+                    current_ids.insert(destination, current_ids.pop(index))
+                    outline()
+                    self.endMoveRows()
+            position = current_ids.index(row.row_id, index)
+            if position != index:
+                self.beginMoveRows(QModelIndex(), position, position, QModelIndex(), index)
+                self._rows.insert(index, self._rows.pop(position))
+                current_ids.insert(index, current_ids.pop(position))
+                outline()
+                self.endMoveRows()
+            if self._rows[index] != row:
+                outline_changed = (self._rows[index].cost_code_level != row.cost_code_level
+                                   or self._rows[index].default_collapsed != row.default_collapsed)
+                self._rows[index] = row
+                if outline_changed:
+                    outline()
+                if self._cols:
+                    self.dataChanged.emit(self.index(index, 0), self.index(index, len(self._cols) - 1), [])
+        self._remember_collapsed_row_ids()
 
     def _collapsed_row_ids(self) -> set[str]:
         return {
@@ -3414,6 +3484,25 @@ class Grid(QTableView):
         ):
             raise ValueError("authoritative row delta is not flat")
         self._model.replace_flat_rows_by_id(rows)
+
+    def reconcile_authoritative_rows(self, *, rows: Sequence[GridRow], footer: GridRow | None = None) -> None:
+        """Apply verified ordering/roles while retaining the current column schema."""
+        incoming = list(rows)
+        anchor = self._capture_frozen_scroll_anchor()
+        vertical = self.verticalScrollBar().value()
+        self.setUpdatesEnabled(False)
+        try:
+            self._model.reconcile_authoritative_rows(incoming)
+            self.clearSpans()
+            if any(row.merge_group or row.shared_columns or row.span_overrides for row in incoming):
+                self._apply_spans()
+            self._apply_outline_visibility()
+            self.set_footer_row(footer)
+            self._update_footer_geometry()
+            self._restore_frozen_scroll_anchor(anchor)
+            self.verticalScrollBar().setValue(vertical)
+        finally:
+            self.setUpdatesEnabled(True)
 
     def set_marked_header_keys(self, keys: Set[str]) -> None:
         self._header.set_marked_keys(set(keys or ()))
