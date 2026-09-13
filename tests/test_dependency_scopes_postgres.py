@@ -48,7 +48,10 @@ def test_scope_membership_keeps_project_and_record_branches_exact(postgres_dsn, 
                         ('manual-moved',9800,'moved',0,0,'B',1),
                         ('manual-peer',9801,'peer',0,0,'C',0),
                         ('manual-only',9802,'unrelated',0,0,'A',0)""")
-                    scope = await _expand_scope(cur, projects=("A",) if by_project else (),
+                    from scripts.phase9_projection_performance_collect import _RunSqlObserver
+
+                    observed = _RunSqlObserver(cur)
+                    scope = await _expand_scope(observed, projects=("A",) if by_project else (),
                         records=() if by_project else (("speed", "moved"),),
                         expand_project_candidates=True)
                     # Project selection reads A's memberships; record selection
@@ -56,6 +59,9 @@ def test_scope_membership_keeps_project_and_record_branches_exact(postgres_dsn, 
                     assert scope.project_ids == (("A",) if by_project else ("A", "B"))
                     assert scope.flow_numbers == (("MOVED", "UNRELATED") if by_project else ("MOVED",))
                     assert scope.source_records == (() if by_project else (("speed", "moved"),))
+                    # Membership and explicit source absence share one read;
+                    # candidate ledger lookup is the second statement.
+                    assert observed.statement_count == 2
                     class OwnershipOnlyCursor:
                         def __init__(self):
                             self.calls = 0
@@ -279,7 +285,8 @@ def test_five_project_rollups_with_ramp_inputs_do_not_serialize(postgres_dsn):
 
 
 @pytest.mark.parametrize("ramp", [False, True])
-def test_changed_candidate_locks_referencing_ledger_project_before_publish(postgres_dsn, ramp):
+@pytest.mark.parametrize("has_leaf", [False, True])
+def test_changed_candidate_locks_referencing_ledger_project_before_publish(postgres_dsn, ramp, has_leaf):
     async def scenario():
         from psycopg.types.json import Jsonb
 
@@ -291,9 +298,10 @@ def test_changed_candidate_locks_referencing_ledger_project_before_publish(postg
                     await cur.execute("insert into cloud_project_master(org_id,project_id,project_name) values('local','project-2','Project 2')")
                     await cur.execute("""insert into source_transactions(source_key,record_key,request_no,payee,amount)
                     values(%s,'foreign','KNOWN-001','Recipient','100')""", (source,))
-                    await cur.execute("""insert into business_flow_projection_leaf_rows(org_id,source_key,record_key,record_id,
-                    row_id,level,sort_order,is_leaf,recognized_project_id,split_amount,output_revision)
-                    values('local',%s,'foreign',901,'foreign',0,0,true,'project-2',100,1)""", (source,))
+                    if has_leaf:
+                        await cur.execute("""insert into business_flow_projection_leaf_rows(org_id,source_key,record_key,record_id,
+                        row_id,level,sort_order,is_leaf,recognized_project_id,split_amount,output_revision)
+                        values('local',%s,'foreign',901,'foreign',0,0,true,'project-2',100,1)""", (source,))
                     await cur.execute("""insert into business_financial_ledgers(org_id,project_id,version_id,rule_version,
                     ledger_lines,flow_content_hash,updated_by) values('local','project-1','test',%s,%s,'test','test')""",
                         (RULE_VERSION, Jsonb([asdict(PaymentLine(uuid.uuid4().hex, "Payments", 2, "-100",

@@ -237,8 +237,13 @@ async def _expand_scope(cur, *, org_id="local", projects=(), records=(), numbers
         select distinct input.source_key,input.record_key,input.project_id,source.request_no
         from inputs input left join source_transactions source on source.org_id=input.org_id
           and source.source_key=input.source_key and source.record_key=input.record_key
+        union
+        select source.source_key,source.record_key,null::text,source.request_no
+          from selected join source_transactions source
+            on source.source_key=selected.source_key and source.record_key=selected.record_key
+          where source.org_id=%s
         """, (source_keys, record_keys, org_id, sorted(projects), org_id,
-              org_id, sorted(projects), org_id))
+              org_id, sorted(projects), org_id, org_id))
     for row in await cur.fetchall():
         if row["project_id"]:
             projects.add(str(row["project_id"]))
@@ -252,15 +257,8 @@ async def _expand_scope(cur, *, org_id="local", projects=(), records=(), numbers
             raise ValueError("candidate writes require candidate dependencies")
         return DependencyScope(org_id=org_id, project_ids=tuple(sorted(projects)),
                                source_records=tuple(sorted(scoped_records)))
-    if scoped_records:
-        await cur.execute("""select source.request_no,source.source_key,source.record_key from source_transactions source
-          join unnest(%s::text[],%s::text[]) selected(source_key,record_key)
-          on selected.source_key=source.source_key and selected.record_key=source.record_key where source.org_id=%s""",
-          ([r[0] for r in scoped_records], [r[1] for r in scoped_records], org_id))
-        for row in await cur.fetchall():
-            if row["request_no"]:
-                numbers.add(str(row["request_no"]).strip())
-            ramp = ramp or (row["source_key"] == "ramp" and (row["source_key"], row["record_key"]) in scoped_records)
+    # The membership query also retains explicit sources without a leaf or
+    # manual owner, so their number/Ramp absence fences need no second read.
     # A flow appearing or changing in B can change an imported ledger in A.
     # Close over saved candidate references before acquiring sorted project locks.
     while True:

@@ -19,6 +19,25 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Combine exact source and ownership scope reads (overall implementation incomplete)
+
+- `_expand_scope` now obtains explicit source number/Ramp identity in the
+  membership statement, including sources with no projected or manual leaf.
+  This removes a second read of the same source identities. It does not remove
+  the post-lock ownership derivation or the cross-project ledger closure.
+- The existing real membership contract first failed with three statements
+  instead of two, then passed after the combined read. The candidate locking
+  test now covers both present and absent leaves for numbered and Ramp sources.
+  All 25 dependency-scope PostgreSQL tests passed; real Grid edits also passed.
+- In the same four-edit Grid probe, statement counts changed from
+  note/code/supplier/amount 114/153/157/155 to 112/151/153/151. Transaction body
+  samples changed from 436/576/516/529 ms to 390/616/510/512 ms. This proves
+  fewer queries, not a stable latency improvement or the 200 ms acceptance.
+  No concurrent test workload ran during either Grid probe. The remaining
+  authority/display reads and transaction work still require optimization.
+- Ruff and diff checks passed. No production change, full Gate, generated-doc
+  pass or release occurred; overall V2 requirements remain open.
+
 ### Bound source-job evidence expansion (overall implementation incomplete)
 
 - Project input coverage now selects source jobs by exact `(source, record)`

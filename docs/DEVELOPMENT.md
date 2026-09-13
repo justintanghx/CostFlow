@@ -3759,3 +3759,9 @@ because sorting a bulk record array is not a trivial scalar operation. Measure
 both import write cost and coverage lookup cost in staging. Apply 077 before
 deploying the new reader; a prior application can leave these additive objects
 in place during rollback. Index storage and disk recovery are separate metrics.
+
+Dependency ownership reads include explicitly selected source identities even
+when those sources have no projected or manual leaf. Flow-number and Ramp
+absence protection is derived from this same result, without a second source
+lookup. Candidate ledger closure and ownership validation after acquiring new
+locks remain mandatory.
