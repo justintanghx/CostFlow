@@ -1010,6 +1010,16 @@ class PostgresBusinessRepository:
         self._dsn = dsn
         self._pool = connection_pool or AsyncPostgresPool(dsn)
 
+    async def capture_flow_content_read(self, **kwargs):
+        from .flow_content_publication import capture_flow_content_read
+
+        return await capture_flow_content_read(self._pool, **kwargs)
+
+    async def register_flow_content_read(self, read, **kwargs):
+        from .flow_content_publication import register_flow_content_read
+
+        return await register_flow_content_read(self._pool, read, **kwargs)
+
     async def preview_financial_ledger(self, payload: dict, *, user: UserContext) -> dict:
         from .financial_ledger_accounting import prepare_repository_accounting
 

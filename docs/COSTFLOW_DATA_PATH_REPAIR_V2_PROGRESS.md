@@ -19,6 +19,44 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Register complete FLOW API reads under an input fence (overall implementation incomplete)
+
+- Root-negotiated snapshots and manifests now use the real PostgreSQL repository
+  to capture input identities before construction and register the already-built
+  index after encoding. Legacy/non-root requests do not take this path. The same
+  index is reused; registration does not hash or read FLOW business rows again.
+- Each input check is one SQL statement over projection/source heads, relevant
+  project/comparison dependency versions, scoped delivered event heads and exact
+  pending event IDs. Pending IDs cover lower-numbered late commits. No source
+  rows or record proofs are read into this fence or copied into published heads.
+- Registration takes the existing organization dependency gate with write=False
+  only after construction/encoding, then checks inputs, CAS-registers digests,
+  and checks delivery state again before committing. The initial scope advisory
+  lock precedes its head lock. No dependency version, financial value or compute
+  task is written. Changed input/event identities reject registration and keep
+  the previous baseline; failed builds are not admitted to the runtime cache.
+- Real API + PostgreSQL checks passed for project and organization scopes,
+  including complete gzip decoding, stored-root equality, warm snapshot/manifest
+  reads without physical rewrites, and an injected dependency write between
+  encoding and registration returning 503 without replacing the prior baseline.
+  The root-small API/runtime/DPAPI test now uses real repository/event delivery
+  and migration 078 too. Four selected integrations passed:
+  `.codex/flow-root-registration-api.xml`.
+- API/bundle regression: 158 passed, 1 large-row-store performance case
+  deselected (`.codex/flow-registration-api-regression.xml`). Ruff/diff checks
+  passed. The Windows real-API fixture explicitly uses the supported Selector
+  loop for psycopg rather than the TestClient default Proactor loop.
+- The 40,003-row root fixture now includes actual digest registration, so its
+  future end-to-end timing cannot omit these writes. It has NOT been rerun or
+  qualified. The short registration gate temporarily excludes participating
+  writers; its 40k-row hold time and concurrent edit P95 must be measured and
+  brought within the unchanged plan limits. No performance conclusion follows
+  from these small integrations.
+- Still open: cold manifest reads from small durable heads with freshness
+  binding, actual scalar/source transaction root deltas and ACK/SSE application,
+  full-scale performance/memory, final Gate, rehearsals and release. New root
+  negotiation remains opt-in; no production mutation occurred.
+
 ### Durable scoped FLOW digest baselines (overall implementation incomplete)
 
 - Added migration `078_flow_content_indexes.sql` and registered it with the

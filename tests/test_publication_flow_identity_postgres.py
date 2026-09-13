@@ -15,6 +15,91 @@ postgres_dsn = _postgres_dsn
 
 
 @pytest.mark.parametrize("postgres_dsn", ["078"], indirect=True)
+@pytest.mark.parametrize("scope_key", ["project-1", "__org__"])
+def test_complete_flow_api_registers_fenced_digest_baseline(postgres_dsn, monkeypatch, scope_key):
+    import asyncio
+    import selectors
+
+    from business_api.change_events import PostgresChangeEventStore
+    from business_api.models import UserContext
+    from business_api.runtime_snapshot_cache import RuntimeSnapshotCache
+    from costflow.services.flow_bundle import read_flow_bundle
+    from tests.test_business_api_runtime_events import _client, _headers
+
+    monkeypatch.setenv("BUSINESS_PROJECT_PUBLICATION_MODE", "deferred_v1")
+
+    async def seed():
+        repository = PostgresBusinessRepository(postgres_dsn)
+        try:
+            await _seed(repository)
+        finally:
+            await repository._pool.close()
+
+    class Auth:
+        async def user_from_bearer(self, token):
+            return UserContext(user_id="reader", role="editor", project_ids=["project-1"])
+
+    _run_async(seed())
+    repository = PostgresBusinessRepository(postgres_dsn)
+    provider = PostgresReadModelProvider(postgres_dsn)
+    events = PostgresChangeEventStore(postgres_dsn, connection_pool=repository._pool)
+    params = {"scope_key": scope_key, "view_key": "flow", "complete_flow": "true"}
+    headers = {**_headers(), "X-CostFlow-Flow-Bundle": "flow_bundle.v1", "X-CostFlow-Flow-Root": "flow_bucket_root.v1"}
+    try:
+        with _client(events, repository=repository, provider=provider, auth_backend=Auth(),
+                     backend_options={"loop_factory": lambda: asyncio.SelectorEventLoop(selectors.SelectSelector())}) as client:
+            async def state():
+                async with repository._pool.connection() as conn:
+                    async with conn.cursor() as cur:
+                        await cur.execute("select scope_hash,revision,event_sequence,manifest,xmin::text as physical "
+                                          "from business_flow_content_heads order by scope_hash")
+                        heads = await cur.fetchall()
+                        await cur.execute("select scope_hash,row_id,row_hash,xmin::text as physical "
+                                          "from business_flow_content_nodes order by scope_hash,row_id")
+                        nodes = await cur.fetchall()
+                        await cur.execute("select scope_key,revision from business_dependency_revisions order by scope_key")
+                        return heads, nodes, await cur.fetchall()
+
+            initial = client.portal.call(state)
+            assert not initial[0] and not initial[1]
+            with client.stream("GET", "/runtime/snapshots", params=params, headers=headers) as response:
+                assert response.status_code == 200, response.read()
+                complete = read_flow_bundle(response.iter_raw())
+            saved = client.portal.call(state)
+            assert len(saved[0]) == 1 and len(saved[1]) == 3
+            assert saved[0][0]["manifest"] == complete["payload"]["rows"].bucket_index.manifest()
+            assert saved[0][0]["revision"] == complete["revision"]
+            assert saved[0][0]["event_sequence"] == complete["event_sequence"]
+            assert saved[2] == initial[2]  # Registration never widens financial writes.
+            with client.stream("GET", "/runtime/snapshots", params=params, headers=headers) as response:
+                assert response.status_code == 200
+                assert read_flow_bundle(response.iter_raw())["content_hash"] == complete["content_hash"]
+            manifest = client.get("/runtime/snapshots/manifest", params=params, headers=headers)
+            assert manifest.status_code == 200 and manifest.json()["content_hash"] == complete["content_hash"]
+            assert client.portal.call(state) == saved
+
+            original = repository.register_flow_content_read
+            registrations = []
+
+            async def intervening_write(read, **kwargs):
+                async with repository._pool.connection() as conn:
+                    async with conn.cursor() as cur:
+                        await acquire_scope(cur, DependencyScope(org_id="local", project_ids=("project-1",)), write=True)
+                registrations.append(read)
+                return await original(read, **kwargs)
+
+            monkeypatch.setattr(repository, "register_flow_content_read", intervening_write)
+            client.app.state.runtime_snapshot_cache = RuntimeSnapshotCache()
+            rejected = client.get("/runtime/snapshots", params=params, headers=headers)
+            assert registrations and rejected.status_code == 503
+            assert rejected.json()["code"] == "runtime_snapshot_unavailable"
+            assert client.portal.call(state)[:2] == saved[:2]
+            assert not client.app.state.runtime_snapshot_cache._entries
+    finally:
+        provider.close()
+
+
+@pytest.mark.parametrize("postgres_dsn", ["078"], indirect=True)
 def test_flow_content_index_scoped_updates_and_rollback(postgres_dsn):
     from dataclasses import replace
 
@@ -189,16 +274,16 @@ def test_complete_flow_digest_does_not_retain_legacy_row_text():
     assert streamed[2] == streamed[4] == ()
 
 
-@pytest.mark.parametrize(("extra_rows", "flow_root"), [
-    pytest.param(0, False, id="legacy-small"), pytest.param(0, True, id="root-small"),
-    pytest.param(40000, False, id="complete-api-40000"),
-    pytest.param(40000, True, id="complete-api-40000-root"),
-])
+@pytest.mark.parametrize(("postgres_dsn", "extra_rows", "flow_root"), [
+    pytest.param("077", 0, False, id="legacy-small"), pytest.param("078", 0, True, id="root-small"),
+    pytest.param("077", 40000, False, id="complete-api-40000"),
+    pytest.param("078", 40000, True, id="complete-api-40000-root"),
+], indirect=["postgres_dsn"])
 def test_complete_flow_bundle_without_project_financial_publication(postgres_dsn, monkeypatch, extra_rows, flow_root, record_property, tmp_path):
     import threading
     from contextlib import contextmanager
 
-    from business_api.change_events import InMemoryChangeEventStore
+    from business_api.change_events import InMemoryChangeEventStore, PostgresChangeEventStore
     from business_api.models import UserContext
     from costflow.services.cloud_financial_display import build_cloud_financial_display
     from scripts.phase9_staging_client_performance import _LiveHttp
@@ -273,7 +358,15 @@ def test_complete_flow_bundle_without_project_financial_publication(postgres_dsn
         assert coverage["complete"], coverage.get("missing_counts")
         with pytest.raises(ReadModelUnavailable):
             provider.financial_summary(project_ids=("project-1",), scope_key="project-1")
-        with _client(InMemoryChangeEventStore(), provider=provider, auth_backend=Auth()) as client:
+        repository = PostgresBusinessRepository(postgres_dsn) if flow_root else None
+        events = PostgresChangeEventStore(postgres_dsn, connection_pool=repository._pool) if flow_root else InMemoryChangeEventStore()
+        backend_options = None
+        if flow_root:
+            import asyncio
+            import selectors
+
+            backend_options = {"loop_factory": lambda: asyncio.SelectorEventLoop(selectors.SelectSelector())}
+        with _client(events, repository=repository, provider=provider, auth_backend=Auth(), backend_options=backend_options) as client:
             params = {"scope_key": "project-1", "view_key": "flow", "complete_flow": "true"}
             class RecordingClient:
                 @contextmanager

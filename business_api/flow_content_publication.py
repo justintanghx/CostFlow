@@ -67,6 +67,95 @@ def _check_sequence(sequence):
         raise ValueError("FLOW publication event sequence is invalid")
 
 
+@dataclass(frozen=True)
+class FlowContentRead:
+    scope: FlowContentScope
+    event_scope_keys: tuple[str, ...]
+    event_sequence: int
+    inputs: FlowValueDict = field(repr=False)
+
+
+async def _read_inputs(cur, scope, event_scope_keys):
+    """Read small monotonic identities in one SQL snapshot, never FLOW bodies."""
+    selected = scope.project_ids or ((scope.scope_key,) if scope.scope_key != "__org__" else ())
+    if selected:
+        dependency_where = "scope_key=any(%s::text[])"
+        dependency_params = (["global", *("project:" + key for key in selected),
+                              *("comparison:" + key for key in selected)],)
+    else:
+        dependency_where = "(scope_key='global' or scope_key like 'project:%%' or scope_key like 'comparison:%%')"
+        dependency_params = ()
+    # Exact pending IDs cover lower-numbered late commits which max(id) misses.
+    # Every component shares this statement's snapshot, and no per-record input
+    # proofs or recognized/source payloads are read or retained here.
+    await cur.execute(f"""select
+        (select coalesce(jsonb_agg(jsonb_build_object('projection_key',projection_key,'revision',revision)
+          order by projection_key),'[]'::jsonb) from business_projection_revisions) as projections,
+        (select coalesce(jsonb_agg(jsonb_build_object('source_key',source_key,'revision',revision,
+          'content_hash',content_hash,'row_count',row_count,'hash_schema',hash_schema)
+          order by source_key),'[]'::jsonb) from business_source_snapshot_manifests) as sources,
+        (select coalesce(jsonb_agg(jsonb_build_object('scope_key',scope_key,'revision',revision)
+          order by scope_key),'[]'::jsonb) from business_dependency_revisions
+          where org_id=%s and {dependency_where}) as dependencies,
+        (select coalesce(jsonb_agg(jsonb_build_object('scope_key',scope_key,'delivery_sequence',delivery_sequence)
+          order by scope_key),'[]'::jsonb) from business_event_scope_heads
+          where org_id=%s and scope_key=any(%s::text[])) as events,
+        (select coalesce(jsonb_agg(jsonb_build_object('event_sequence',event_sequence)
+          order by event_sequence),'[]'::jsonb) from business_change_events
+          where org_id=%s and delivery_sequence is null and scope_key=any(%s::text[])) as pending""",
+        (scope.org_id, *dependency_params, scope.org_id, list(event_scope_keys), scope.org_id, list(event_scope_keys)))
+    return freeze_flow_value(await cur.fetchone())
+
+
+async def capture_flow_content_read(pool, *, user, scope_key, project_ids, source_keys,
+                                    presentation_contract_version, event_scope_keys, event_sequence):
+    """Capture a server-only read fence after the API has resolved access."""
+    scope = FlowContentScope(user.org_id, scope_key, user.role, tuple(sorted(set(user.project_ids))),
+        tuple(sorted(set(project_ids))), tuple(sorted(set(source_keys))), presentation_contract_version)
+    keys = tuple(sorted(set(event_scope_keys or (scope_key,))))
+    _check_sequence(event_sequence)
+    async with pool.connection() as conn:
+        async with conn.cursor() as cur:
+            inputs = await _read_inputs(cur, scope, keys)
+    if max((row["delivery_sequence"] for row in inputs["events"]), default=0) != event_sequence:
+        from .read_models import ReadModelUnavailable
+
+        raise ReadModelUnavailable("FLOW event cursor changed before complete read")
+    return FlowContentRead(scope, keys, event_sequence, inputs)
+
+
+async def register_flow_content_read(pool, read, *, context, index):
+    """Register the already-built index while briefly fencing participating writes.
+
+    The full scan, normalization and encoding have finished before this lock.
+    write=False never increments dependency versions or schedules computation.
+    """
+    from .dependency_scopes import DependencyScope, acquire_scope
+    from .read_models import ReadModelUnavailable
+
+    if not isinstance(read, FlowContentRead):
+        raise ValueError("FLOW registration requires its captured read")
+    async with pool.connection() as conn:
+        async with conn.transaction():
+            async with conn.cursor() as cur:
+                await acquire_scope(cur, DependencyScope(org_id=read.scope.org_id, global_write=True), write=False)
+                if await _read_inputs(cur, read.scope, read.event_scope_keys) != read.inputs:
+                    raise ReadModelUnavailable("FLOW inputs changed during complete read")
+                await cur.execute("select pg_advisory_xact_lock(hashtextextended(%s,0))",
+                    ("flow-content:" + read.scope.org_id + ":" + read.scope.scope_hash,))
+                head = await _read_head(cur, read.scope)
+                try:
+                    result = await persist_flow_content_index(cur, scope=read.scope, context=context, index=index,
+                        event_sequence=read.event_sequence, expected_root=head["manifest"]["root"] if head else None)
+                except ValueError as exc:
+                    raise ReadModelUnavailable("FLOW full registration baseline changed") from exc
+                # Delivery assignment uses its own ordering lock. Check it again
+                # before commit; a newer delivered cursor needs its own manifest.
+                if await _read_inputs(cur, read.scope, read.event_scope_keys) != read.inputs:
+                    raise ReadModelUnavailable("FLOW event cursor changed during registration")
+                return result
+
+
 async def _read_head(cur, scope):
     await cur.execute("select scope_identity,revision,event_sequence,delta_sequence,manifest "
                       "from business_flow_content_heads where org_id=%s and scope_hash=%s for update",

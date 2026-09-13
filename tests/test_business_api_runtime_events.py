@@ -316,6 +316,7 @@ def _client(
     repository: InMemoryBusinessRepository | None = None,
     provider: object | None = None,
     auth_backend: object | None = None,
+    backend_options: dict | None = None,
 ) -> TestClient:
     settings = Settings(
         api_version="0.1.0",
@@ -330,7 +331,8 @@ def _client(
             read_model_provider=provider or _Provider(),
             change_event_store=store,
             repository=repository,
-        )
+        ),
+        backend_options=backend_options,
     )
 
 

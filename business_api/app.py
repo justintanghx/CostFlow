@@ -777,6 +777,7 @@ async def _runtime_materialized_snapshot(
     complete_flow: bool = False,
     flow_bundle: bool = False,
     flow_root: bool = False,
+    flow_content_repository: Any = None,
     project_facts_schema: str = "project_facts.v2",
 ) -> tuple[dict[str, Any], str, str, str]:
     """Reuse one exact-hash snapshot while its durable event cursor is unchanged."""
@@ -909,6 +910,11 @@ async def _runtime_materialized_snapshot(
         flow_root,
     )
     async def materialize():
+        flow_read = None
+        if flow_root and callable(getattr(flow_content_repository, "capture_flow_content_read", None)):
+            flow_read = await flow_content_repository.capture_flow_content_read(user=user, scope_key=scope_key,
+                project_ids=project_ids, source_keys=source_keys, event_scope_keys=event_scope_keys,
+                event_sequence=event_sequence, presentation_contract_version=presentation_contract_version)
         payload = await _runtime_complete_snapshot_payload(
             provider,
             view_key=view_key,
@@ -968,6 +974,11 @@ async def _runtime_materialized_snapshot(
             if flow_root:
                 binding["content_hash_schema"] = "flow_bucket_root.v1"
             encoded = await run_in_threadpool(lambda: encode_flow_bundle(binding, payload, bucket_index=buckets))
+            if flow_read is not None:
+                from costflow.services.flow_bucket_hash import bundle_root_context
+
+                await flow_content_repository.register_flow_content_read(flow_read,
+                    context=bundle_root_context(binding, payload), index=buckets)
             return {**metadata, FLOW_BUNDLE_GZIP_KEY: encoded}, content_hash, revision, generated_at
         if complete_flow:
             from .runtime_snapshot_transfer import PAYLOAD_GZIP_KEY, encode_published_payload
@@ -1707,6 +1718,7 @@ def create_app(
                 complete_flow=complete_flow,
                 flow_bundle=bool(root_protocol),
                 flow_root=bool(root_protocol),
+                flow_content_repository=app.state.repository,
                 project_facts_schema=request.headers.get("X-CostFlow-Project-Facts", "project_facts.v1"),
             )
         except (ReadModelUnavailable, InvalidReadModelCursor) as exc:
@@ -1852,6 +1864,7 @@ def create_app(
                 complete_flow=complete_flow,
                 flow_bundle=bool(bundle_protocol),
                 flow_root=bool(root_protocol),
+                flow_content_repository=app.state.repository,
                 project_facts_schema=request.headers.get("X-CostFlow-Project-Facts", "project_facts.v1"),
             )
         except (ReadModelUnavailable, InvalidReadModelCursor) as exc:
