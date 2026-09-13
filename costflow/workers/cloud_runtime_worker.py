@@ -30,6 +30,7 @@ class CloudSnapshotWorker(QThread):
         query_first_page: bool = False,
         expected_event_sequence: int = 0,
         prepare_snapshot=None,
+        expected_project_root: str = "",
         parent=None,
     ) -> None:
         super().__init__(parent)
@@ -44,6 +45,7 @@ class CloudSnapshotWorker(QThread):
         self._expected_event_sequence = int(expected_event_sequence)
         self._cancelled = threading.Event()
         self._prepare_snapshot = prepare_snapshot
+        self._expected_project_root = expected_project_root
         self._prepared_identity = None
         self._prepared_rows = None
 
@@ -65,7 +67,7 @@ class CloudSnapshotWorker(QThread):
     def run(self) -> None:
         if self._cancelled.is_set():
             return
-        if not self._cursor and not self._query_first_page:
+        if not self._cursor and not self._query_first_page and not self._expected_project_root:
             load_cached = getattr(self._runtime, "load_last_known_snapshot", None)
             if callable(load_cached):
                 try:
@@ -111,6 +113,7 @@ class CloudSnapshotWorker(QThread):
                     self._runtime,
                     self._scope,
                     generation=self._generation,
+                    **({"expected_project_root": self._expected_project_root} if self._expected_project_root else {}),
                 )
         except Exception as exc:  # noqa: BLE001 - surface every authority failure
             if not self._cancelled.is_set():
@@ -138,7 +141,7 @@ class CloudSnapshotWorker(QThread):
             )
             prepare_views = getattr(self._runtime, "prepare_project_views", None)
             source = getattr(snapshot, "source_manifest", None)
-            if source is not None and callable(prepare_views) and not self._cancelled.is_set():
+            if source is not None and callable(prepare_views) and not self._cancelled.is_set() and not self._expected_project_root:
                 try:
                     prepare_views(self._scope, source, cancelled=self._cancelled.is_set,
                         progress=lambda done, total: self.project_preparation.emit(

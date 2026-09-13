@@ -312,6 +312,7 @@ class CloudAuthorityState:
         scope: Any,
         *,
         generation: int,
+        expected_project_root: str = "",
     ) -> ValidatedViewSnapshot:
         """Load, verify, and atomically publish one complete authoritative snapshot."""
         if not self.is_current(scope, generation):
@@ -324,12 +325,19 @@ class CloudAuthorityState:
         verified_reader = getattr(runtime, "load_validated_view_snapshot", None)
         prepared = None
         if callable(verified_reader):
-            prepared = verified_reader(scope, revalidate=current is not None)
+            prepared = verified_reader(scope, revalidate=current is not None and not expected_project_root)
+            if expected_project_root:
+                source = getattr(prepared, "source_manifest", None)
+                if (source is None or getattr(source, "content_hash_schema", "") != "project_bucket_root.v2"
+                        or source.content_hash != expected_project_root):
+                    raise SnapshotValidationError("committed project display root changed")
             if not isinstance(prepared, ValidatedViewSnapshot) or _scope_signature(prepared.scope) != _scope_signature(scope):
                 raise SnapshotValidationError("verified runtime returned an invalid UI scope")
             envelope = None
             manifest = prepared
         else:
+            if expected_project_root:
+                raise SnapshotValidationError("committed project display requires the verified runtime reader")
             envelope = (
                 revalidate(scope)
                 if current is not None and callable(revalidate)

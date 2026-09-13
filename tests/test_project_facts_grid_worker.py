@@ -156,3 +156,61 @@ def test_facts_prepare_off_thread_and_fresh_generation_respects_installed_grid(
         if worker is not None:
             worker.cancel()
             worker.wait(5000)
+
+
+def test_committed_root_uses_worker_and_reconciles_current_grid_without_download(
+    tmp_path, loaded_window, qapp, monkeypatch,
+):
+    from dataclasses import replace
+    from types import SimpleNamespace
+
+    from PyQt6.QtTest import QSignalSpy
+
+    from costflow.services.cloud_runtime import _scope_key
+    from costflow.services.flow_row_store import thaw_flow_value
+    from costflow.services.project_bucket_hash import project_bucket_index
+    from costflow.services.project_fact_store import ProjectFactStore
+
+    runtime, adapter, _, scope = _runtime(tmp_path, canonical_financial_values=True)
+    adapter.bundle["bucket_manifest"] = project_bucket_index(adapter.bundle).manifest()
+    window = loaded_window
+    monkeypatch.setattr(window._v2_undo_stack, "request_refresh", lambda: None)
+    window._v2_configure_cloud_runtime(runtime, account_id=scope.account_id, org_id=scope.org_id,
+        project_id=scope.project_id, authorized_project_ids=(scope.project_id,), scope_factory=CloudScope)
+    window._v2_view_mode = ViewMode.COST_CODE
+    monkeypatch.setattr(window, "_v2_ensure_cloud_change_listener", lambda *_: None)
+    try:
+        assert window._v2_request_authoritative_view()
+        assert _wait_until(qapp, lambda: window._v2_cloud_loading_scope is None
+                           and window.__dict__.get("_v2_project_preload_state", {}).get("state") == "ready")
+        facts_scope = runtime._project_facts_scope(scope)
+        base = runtime._memory_snapshots[_scope_key(facts_scope)]
+        target = thaw_flow_value(base.payload)
+        target["leaves"][0]["remark"] = "Committed display note"
+        target["bucket_manifest"] = project_bucket_index(target).manifest()
+        store = ProjectFactStore(target)
+        # Supply an already committed generation to isolate the real worker/UI
+        # handoff. PostgreSQL ACK/SSE acceptance is tested separately.
+        committed = replace(base, payload=store, manifest=replace(base.manifest,
+            content_hash_schema="project_bucket_root.v2", content_hash=store.bucket_index.root,
+            event_sequence=base.manifest.event_sequence + 1))
+        runtime._memory_snapshots[_scope_key(facts_scope)] = committed
+        model = window._v2_dyn_grid.grid_model()
+        resets = QSignalSpy(model.modelReset)
+        before_downloads = adapter.snapshot_calls
+        before_manifests = adapter.manifest_calls
+        request = SimpleNamespace(financial_candidates=(SimpleNamespace(
+            project_id=scope.project_id, org_id=scope.org_id, project_store=store),))
+        window._v2_cloud_active_mutation = {"generation": 777, "context": {}}
+        window._v2_on_authoritative_mutation_completed(777, request)
+        assert window._v2_cloud_active_mutation is None
+        assert _wait_until(qapp, lambda: window._v2_cloud_loading_scope is None
+                           and window._v2_cloud_snapshot.source_manifest.content_hash == store.bucket_index.root)
+        assert len(resets) == 0
+        assert adapter.snapshot_calls == before_downloads
+        assert adapter.manifest_calls == before_manifests
+        assert any(row.cells.get("remark") == "Committed display note" for row in model.rows())
+    finally:
+        for worker in list(window.__dict__.get("_v2_cloud_workers", [])):
+            worker.cancel()
+            worker.wait(5000)

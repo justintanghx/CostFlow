@@ -21,6 +21,23 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ### Scalar display identity checkpoint (overall implementation incomplete)
 
+- Scalar completion and applied SSE callbacks now schedule the existing worker
+  with an expected committed root. State publication verifies that exact source
+  root; the worker skips forced manifest/last-known/sibling preparation. Matching
+  scope/grid/context uses Grid reconciliation. The real loaded-window test enters
+  the mutation-completed callback with an injected already-committed generation:
+  the remark updates, zero main-model resets, no new manifest or body request.
+  This isolates UI handoff; it is not a combined PostgreSQL-to-Qt edit test.
+- Six project-grid worker checks passed. Wider GUI regression recorded 288
+  passes and 20 failures: 17 count the initialization source_metadata request as
+  a business load; three blocking fake runtimes use len(all scopes)>1 to block
+  their first business view after that metadata request. These remain explicit
+  test debt, not an all-green gate. Rechecking the three timeouts still failed;
+  code inspection identifies their unseparated fake request counters. Production
+  metadata refresh was not disabled to make those assertions pass. No final Gate
+  or performance qualification has run. Full view-row preparation still needs
+  profiling/affected-row optimization, and late metadata ordering remains open.
+
 - GridModel/Grid now expose authoritative identity reconciliation for row
   insertion/removal/movement and complete role changes, without main-model
   reset. A leaf moving down through unchanged rows uses one Qt move. Real Qt

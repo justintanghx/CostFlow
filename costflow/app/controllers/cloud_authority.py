@@ -3022,6 +3022,7 @@ class CloudAuthorityMixin:
         mode: ViewMode | None = None,
         *,
         preserve_verified_surface: bool = False,
+        expected_project_root: str = "",
     ) -> bool:
         runtime = self._v2_cloud_runtime_instance()
         grid = getattr(self, "_v2_dyn_grid", None)
@@ -3039,7 +3040,7 @@ class CloudAuthorityMixin:
             prior_generation = int(getattr(prior, "_generation", 0) or 0)
             loading_scope = self.__dict__.get("_v2_cloud_loading_scope")
             if (
-                prior_generation > 0
+                prior_generation > 0 and not expected_project_root
                 and _cloud_scope_identity(loading_scope) == _cloud_scope_identity(scope)
                 and state.is_current(scope, prior_generation)
             ):
@@ -3064,6 +3065,10 @@ class CloudAuthorityMixin:
         ) != _cloud_scope_identity(scope):
             self._v2_cancel_cloud_change_listener()
         generation = state.begin(scope)
+        self._v2_cloud_incremental_installation = ({
+            "generation": generation, "scope": _cloud_scope_identity(scope), "root": expected_project_root,
+            "grid": grid, "context": _capture_cloud_grid_context(self, mode, candidate_fallback=False).identity,
+        } if expected_project_root else None)
         self._v2_cloud_project_repair_token = None
         cached_snapshot = state.current(scope)
         if (self.__dict__.get("_v2_cloud_leaf_edit_binding") != self._v2_leaf_edit_binding()
@@ -3170,6 +3175,7 @@ class CloudAuthorityMixin:
             scope=scope,
             generation=generation,
             prepare_snapshot=prepare,
+            **({"expected_project_root": expected_project_root} if expected_project_root else {}),
             parent=self,
         )
         worker.prepared.connect(self._v2_on_cloud_grid_prepared)
@@ -3684,20 +3690,31 @@ class CloudAuthorityMixin:
                 flat_layout,
                 complete=presentation_complete,
             )
-            self._v2_dyn_grid.apply_authoritative_rows(
-                rows=display_rows,
-                mode=mode,
-                hidden_keys=getattr(self, "_v2_hidden_keys", set()),
-                flat_layout=display_flat_layout,
-                footer=footer,
-                frozen_count=int(
-                    (
-                        getattr(self, "_v2_frozen_count_by_mode", {}) or {}
-                    ).get(mode.value, 0)
-                    or 0
-                ),
-                collapsed_groups=self._v2_collapsed_groups_for_mode(mode),
-            )
+            incremental = self.__dict__.get("_v2_cloud_incremental_installation")
+            source = getattr(snapshot, "source_manifest", None)
+            if (incremental is not None and incremental["generation"] == generation
+                    and incremental["scope"] == _cloud_scope_identity(scope)
+                    and incremental["grid"] is self._v2_dyn_grid and source is not None
+                    and incremental["root"] == source.content_hash
+                    and getattr(source, "content_hash_schema", "") == "project_bucket_root.v2"
+                    and incremental["context"] == _capture_cloud_grid_context(self, mode, candidate_fallback=False).identity):
+                self._v2_dyn_grid.reconcile_authoritative_rows(rows=display_rows, footer=footer)
+            else:
+                self._v2_dyn_grid.apply_authoritative_rows(
+                    rows=display_rows,
+                    mode=mode,
+                    hidden_keys=getattr(self, "_v2_hidden_keys", set()),
+                    flat_layout=display_flat_layout,
+                    footer=footer,
+                    frozen_count=int(
+                        (
+                            getattr(self, "_v2_frozen_count_by_mode", {}) or {}
+                        ).get(mode.value, 0)
+                        or 0
+                    ),
+                    collapsed_groups=self._v2_collapsed_groups_for_mode(mode),
+                )
+            self._v2_cloud_incremental_installation = None
             if mode in _PREPARED_FACT_GRID_MODES and getattr(snapshot, "source_manifest", None) is not None:
                 model = self._v2_dyn_grid.grid_model()
                 self._v2_cloud_grid_installation = {
@@ -4569,6 +4586,8 @@ class CloudAuthorityMixin:
             return
         target_scope = self._v2_cloud_scope_for_mode(mode)
         if _cloud_scope_identity(scope) != _cloud_scope_identity(target_scope):
+            return
+        if getattr(event, "project_delta_applied", False) and self._v2_request_committed_project_display(event):
             return
         if str(getattr(event, "event_type", "") or "") == "stream_disconnected":
             self._v2_on_cloud_transport_disconnected(scope)
@@ -8002,6 +8021,33 @@ class CloudAuthorityMixin:
             )
             hint.setStyleSheet("color: #b3261e; font-weight: bold;")
 
+    def _v2_request_committed_project_display(self, result) -> bool:
+        if not getattr(result, "financial_candidates", ()) and not getattr(result, "project_delta_applied", False):
+            return False
+        mode = getattr(self, "_v2_view_mode", None)
+        if mode not in _PREPARED_FACT_GRID_MODES or self.__dict__.get("_v2_cloud_showing_last_known"):
+            return False
+        snapshot = self.__dict__.get("_v2_cloud_snapshot")
+        scope = self._v2_cloud_scope_for_mode(mode)
+        if snapshot is None or _cloud_scope_identity(snapshot.scope) != _cloud_scope_identity(scope):
+            return False
+        candidates = [candidate for candidate in getattr(result, "financial_candidates", ())
+                      if candidate.project_id == scope.project_id and candidate.org_id == scope.org_id
+                      and candidate.project_store is not None]
+        if len(candidates) == 1:
+            root = candidates[0].project_store.bucket_index.root
+        elif not candidates and getattr(result, "project_delta_applied", False):
+            runtime = self._v2_cloud_runtime_instance()
+            facts = runtime.peek_verified_snapshot(replace(scope, view_key="project_facts")) if runtime is not None else None
+            if facts is None or getattr(facts.manifest, "content_hash_schema", "") != "project_bucket_root.v2":
+                return False
+            root = facts.manifest.content_hash
+        else:
+            return False
+        if getattr(getattr(snapshot, "source_manifest", None), "content_hash", None) == root:
+            return True
+        return self._v2_request_authoritative_view(mode, preserve_verified_surface=True, expected_project_root=root)
+
     def _v2_on_authoritative_mutation_completed(self, generation, result) -> None:
         entry = self._v2_take_active_mutation(generation)
         if entry is None:
@@ -8017,6 +8063,11 @@ class CloudAuthorityMixin:
             ).strip()
         )
         preference_mode = self._v2_apply_completed_cloud_preference(entry, result)
+        if self._v2_request_committed_project_display(result):
+            self._v2_rebase_queued_entity_mutations(entry, result)
+            self._v2_refresh_scoped_dialog_after_mutation(entry)
+            self._v2_continue_authoritative_mutations(refresh=False)
+            return
         amount_applied = self._v2_apply_completed_amount_mutation(entry, result)
         if amount_applied is not None:
             if amount_applied:

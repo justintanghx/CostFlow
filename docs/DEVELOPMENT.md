@@ -3537,8 +3537,13 @@ schema and reconciles stable row identities with Qt insert/remove/move signals.
 A single leaf moving down through unchanged rows moves once. Value changes emit
 all affected roles, including colors and edit permissions; no main-model reset
 is used. Selection follows Qt persistent identity, collapsed group identities
-are retained, and spans/visibility/footer are refreshed. It is not yet called by
-the scalar edit completion controller. It currently receives complete display
+are retained, and spans/visibility/footer are refreshed. Scalar completion and
+applied SSE callbacks now request a worker build bound to the committed project
+root. That worker skips last-known publication, forced manifest revalidation
+and sibling-view preloading. CloudAuthorityState rejects a different root before
+publishing. An unchanged scope/grid/column context installs the result through
+reconciliation; ordinary loads retain their existing installation path.
+It currently receives complete display
 ordering and still scans/rebuilds outline metadata on structural changes.
 
 ProjectFactStore's indexed node reader reconstructs only the requested canonical
