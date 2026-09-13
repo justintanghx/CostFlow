@@ -2859,7 +2859,9 @@ def test_real_publisher_reuses_peer_versions_and_keeps_history(postgres_dsn, mon
 
 
 def test_financial_leaf_read_uses_one_scoped_query_and_keeps_sibling_amount(postgres_dsn):
+    from business_api.analysis_projections import read_cost_scope_flow_rows
     from business_api.financial_edit import read_financial_edit_leaf
+    from business_api.project_analysis_outputs import _build_with_transaction_reader
 
     class CountedCursor:
         def __init__(self, cursor):
@@ -2888,6 +2890,25 @@ def test_financial_leaf_read_uses_one_scoped_query_and_keeps_sibling_amount(post
                         with pytest.raises(ValueError, match="authority is unavailable"):
                             await read_financial_edit_leaf(counted, org_id=org, row_id=row)
                     assert counted.calls == 4
+                    def compare_display(fetchall):
+                        complete = read_cost_scope_flow_rows(fetchall, org_id="local", project_ids=("project-1",),
+                                                            include_non_dynamic=True)
+                        for target in (first, sibling):
+                            captured = []
+                            def exact_reader(sql, params, captured=captured):
+                                captured.append((sql, params))
+                                return fetchall(sql, params)
+                            exact = read_cost_scope_flow_rows(exact_reader, org_id="local", project_ids=("project-1",),
+                                leaf_identity=(target["source_key"], target["record_key"], target["row_id"]),
+                                include_non_dynamic=True)
+                            assert exact == [row for row in complete if row["row_id"] == target["row_id"]]
+                            assert len(exact) == 1 and exact[0]["split_amount"] == 25
+                            assert len(captured) == 1
+                            sql, params = captured[0]
+                            assert "canonical_flow_cost_facts_row_leaves as materialized" in sql
+                            assert "join selected_scope_rows selected" not in sql
+                            assert params[:3] == ("local", [target["row_id"]], "local")
+                    await _build_with_transaction_reader(cur, compare_display)
         finally:
             await repository._pool.close()
     _run_async(scenario())

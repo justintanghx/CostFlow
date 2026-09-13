@@ -3710,3 +3710,10 @@ project bodies in one statement. A parameterized lateral body read is gated by
 whether the observed revision differs from the retained baseline; unchanged
 revisions return only the header and reuse the prior immutable object. Empty
 project requests still observe the publication revision without loading bodies.
+
+Exact scalar display reads use the same canonical row-ID input and enforce the
+requested source/record/project identity separately. They do not compute sibling
+display facts or traverse ancestors; sibling project membership remains available
+through its narrow identity query. Complete project display reads retain their
+existing hierarchy behavior. Statement-level timings in the existing real Grid
+integration test record hashes and relation names, never business parameters.

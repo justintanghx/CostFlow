@@ -954,7 +954,9 @@ def read_cost_scope_flow_rows(fetchall: QueryRunner, *, org_id: str,
     """Share the project display input query with exact committed-leaf reads.
 
     A leaf identity is (source_key, record_key, row_id) and requires one project.
-    It narrows both canonical inputs and the recursive seed, never just LIMIT.
+    It narrows canonical inputs and the selection to the edited row's full
+    source identity, never just LIMIT. Sibling project membership is read
+    separately without deriving every sibling's financial and display fields.
     """
     if leaf_identity is not None and (
         len(project_ids) != 1 or not isinstance(leaf_identity, tuple)
@@ -965,7 +967,7 @@ def read_cost_scope_flow_rows(fetchall: QueryRunner, *, org_id: str,
     project_scoped = len(project_ids) == 1 and not record_scoped
     canonical_parameters = (org_id, list(project_ids), org_id) if project_scoped else (org_id,)
     if record_scoped:
-        canonical_parameters = (org_id, [leaf_identity[0]], [leaf_identity[1]], org_id)
+        canonical_parameters = (org_id, [leaf_identity[2]], org_id)
     leaf_filter = "and scoped.source_key=%s and scoped.record_key=%s and scoped.row_id=%s" if record_scoped else ""
     leaf_parameters = leaf_identity if record_scoped else ()
     dynamic_filter = "" if include_non_dynamic else "and fact.include_in_dynamic='yes'"
@@ -989,10 +991,23 @@ def read_cost_scope_flow_rows(fetchall: QueryRunner, *, org_id: str,
                and selected.record_key=parent.record_key
             ),
         """
+    ancestor_selection = "" if record_scoped else f"""
+              union
+              select parent.org_id,parent.source_key,parent.record_key,
+                     parent.row_id,parent.parent_row_id,
+                     selected.origin_row_id,selected.project_id,
+                     selected.selected_split_amount
+              from {parent_relation} parent
+              join selected_scope_rows selected
+                on selected.org_id=parent.org_id
+               and selected.source_key=parent.source_key
+               and selected.record_key=parent.record_key
+               and selected.parent_row_id=parent.row_id
+    """
     flow_rows = list(
         fetchall(
             f"""
-            with recursive {canonical_flow_cost_facts_cte(project_scoped=project_scoped, materialized=project_scoped or record_scoped, record_scoped=record_scoped)},
+            with recursive {canonical_flow_cost_facts_cte(project_scoped=project_scoped, materialized=project_scoped or record_scoped, row_scoped=record_scoped)},
             {parent_candidates_cte}
             selected_scope_rows as (
               select scoped.org_id,scoped.source_key,scoped.record_key,
@@ -1005,17 +1020,7 @@ def read_cost_scope_flow_rows(fetchall: QueryRunner, *, org_id: str,
                 and scoped.is_leaf=true
                 and scoped.recognized_project_id=any(%s)
                 {leaf_filter}
-              union
-              select parent.org_id,parent.source_key,parent.record_key,
-                     parent.row_id,parent.parent_row_id,
-                     selected.origin_row_id,selected.project_id,
-                     selected.selected_split_amount
-              from {parent_relation} parent
-              join selected_scope_rows selected
-                on selected.org_id=parent.org_id
-               and selected.source_key=parent.source_key
-               and selected.record_key=parent.record_key
-               and selected.parent_row_id=parent.row_id
+              {ancestor_selection}
             ), scoped_records as materialized (
               select org_id,source_key,record_key,row_id,
                      min(project_id) as project_id,

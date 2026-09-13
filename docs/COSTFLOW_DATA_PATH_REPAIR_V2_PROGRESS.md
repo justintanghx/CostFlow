@@ -19,6 +19,29 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Exact display-leaf reads and statement attribution (overall implementation incomplete)
+
+- Extended the existing real Grid/PostgreSQL edit measurement with SQL hashes,
+  relation names, counts and execution time; no SQL parameters or business
+  payloads are recorded. This separates the transaction bridge's generic
+  `query` calls into inspectable statement shapes.
+- Before the change, the two display reads per edit accounted for 36-50 ms
+  in the local fixture. Both computed canonical fields for an entire source
+  record despite requesting one leaf. They now bind canonical inputs to the
+  target row and omit ancestor recursion for exact reads. Source identity,
+  project checks, sibling project membership and full-project reads remain.
+- The real PostgreSQL contract compares each exact sibling read to the same
+  row in a complete project result. Thirteen focused checks passed, including
+  atomic edits, idempotent retries, outbox-failure rollback and identity checks.
+  The real four-edit Grid entry also passed without full snapshot reload/reset.
+- No stable latency improvement is established: row-only fixture transactions
+  still measured 472-610 ms; subsequent no-ancestor correctness runs overlapped
+  another test process and are not performance benchmarks. SQL counts remain
+  114/153/157/155 for note/code/supplier/amount. This narrows unnecessary work
+  but does not meet the 200 ms service target or complete the broader plan.
+- Ruff and diff checks passed. No production writes, migration, release, full
+  Gate or generated-document pass were performed; final candidate work remains.
+
 ### Financial baseline header/body read (overall implementation incomplete)
 
 - Combined latest-publication header and requested financial bodies into one

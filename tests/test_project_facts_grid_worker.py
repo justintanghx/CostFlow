@@ -222,7 +222,9 @@ def test_committed_root_uses_worker_and_reconciles_current_grid_without_download
 def test_grid_edit_commits_postgres_and_installs_root_without_reload(
     postgres_dsn, tmp_path, loaded_window, qapp, monkeypatch, record_testsuite_property,
 ):
+    import hashlib
     import json
+    import re
     import sys
     import time
     import uuid
@@ -290,6 +292,7 @@ def test_grid_edit_commits_postgres_and_installs_root_without_reload(
                     payload={**command.payload, "project_id": "project-1", "field_key": command.field_key})
                 phase_ms = {}
                 sql_callers = {}
+                sql_shapes = {}
                 original_transaction = repository._commit_mutation_in_transaction
                 class TimedCursor:
                     def __init__(self, cursor):
@@ -303,12 +306,25 @@ def test_grid_edit_commits_postgres_and_installs_root_without_reload(
                         del frame
                         entry = sql_callers.setdefault(caller, {"count": 0, "execute_ms": 0.0})
                         entry["count"] += 1
+                        # Record statement identity and schema relations, never parameters
+                        # or business text. The bridge's generic `query` caller otherwise
+                        # hides which synchronous publication reader spends the time.
+                        sql = str(args[0])
+                        shape = hashlib.sha256(sql.encode("utf-8")).hexdigest()[:16]
+                        statement = sql_shapes.setdefault(shape, {
+                            "caller": caller,
+                            "relations": sorted(set(re.findall(
+                                r"\b(?:from|join)\s+([a-z_][a-z_0-9]*)", sql, re.IGNORECASE))),
+                            "count": 0, "execute_ms": 0.0,
+                        })
+                        statement["count"] += 1
                         phase_ms["transaction_sql_statement_count"] = phase_ms.get("transaction_sql_statement_count", 0) + 1
                         try:
                             return await self.cursor.execute(*args, **kwargs)
                         finally:
                             elapsed = (time.perf_counter() - began) * 1000
                             entry["execute_ms"] += elapsed
+                            statement["execute_ms"] += elapsed
                             phase_ms["transaction_sql_execute_ms"] = phase_ms.get("transaction_sql_execute_ms", 0) + elapsed
                 async def timed_transaction(cursor, *args, **kwargs):
                     began = time.perf_counter()
@@ -332,6 +348,7 @@ def test_grid_edit_commits_postgres_and_installs_root_without_reload(
                 measurements.append({"operation_id": operation_id, "field": command.field_key,
                     "repository_commit_warm_pool_ms": (finished - started) * 1000, **phase_ms,
                     "sql_callers": sql_callers,
+                    "sql_shapes": sql_shapes,
                     "ack_parse_ms": (time.perf_counter() - finished) * 1000,
                     "request_json_bytes": len(body.model_dump_json().encode("utf-8")),
                     "response_json_bytes": len(json.dumps(response, ensure_ascii=False).encode("utf-8"))})
