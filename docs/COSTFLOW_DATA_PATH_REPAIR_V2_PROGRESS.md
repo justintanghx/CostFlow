@@ -36,6 +36,28 @@ No production changes, final Gate, production migrations or performance claims h
 made. Each status requires evidence; a passing pure helper test does not satisfy
 PostgreSQL, real UI, independent clients or the full-scale timing requirements.
 
+## Source amount editing boundary checkpoint, 2026-09-13
+
+- Template inspection found `_flow_mutations` still publishing an original
+  `flow_amount` override route. Removed that descriptor from the shared FLOW and
+  cost-code detail authority builder, including its unused sibling write-scope
+  construction. `editable_fields` and `field_revisions` derive from the remaining
+  descriptors; recognized `split_amount` still targets the exact leaf and revision.
+- Updated existing authority, real parent-dialog and PostgreSQL/client expectations
+  to enforce the V2 boundary instead of the retired source-amount editing affordance.
+  Admin parent dialogs also keep original amount read-only and recognized amount
+  editable. This code does not modify persisted source or historical overrides.
+- Mutation contract regression: 67 passed in 4.75 s,
+  `.codex/flow-source-readonly-regression.xml`; isolated Qt parent-dialog suite:
+  10 passed in 4.85 s, `.codex/flow-source-readonly-dialog.xml`; real PostgreSQL →
+  HTTP → runtime cache → Qt path: 1 passed in 10.98 s,
+  `.codex/flow-source-readonly-postgres-client.xml`. Ruff/whitespace passed.
+- This is the current runtime editing-route boundary only. Historical amount
+  override presentation and compatibility write APIs still need explicit V2 audit;
+  do not claim original-value semantics are fully qualified from these tests.
+  Shared edit-template encoding remains the next implementation work, along with
+  other outstanding packages. No final Gate, production migration or deployment.
+
 ## Shared FLOW identity vectors checkpoint, 2026-09-13
 
 - The staged bundle emits `normalized-row-arrays.v2`: repeated string lists in

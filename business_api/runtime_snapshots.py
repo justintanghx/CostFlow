@@ -1060,21 +1060,6 @@ def _flow_mutations(
 ) -> dict[str, dict[str, Any]]:
     row_id = str(row.get("row_id") or values.get("row_id") or "")
     project_id = str(values.get("recognized_project_id") or "")
-    raw_project_ids = values.get("project_ids")
-    project_ids = sorted(
-        {
-            str(value or "").strip()
-            for value in (
-                raw_project_ids
-                if isinstance(raw_project_ids, (list, tuple, set))
-                else ()
-            )
-            if str(value or "").strip()
-        }
-    )
-    if project_id and project_id not in project_ids:
-        project_ids.append(project_id)
-        project_ids.sort()
     mutations = {
         column: _descriptor(
             entity_type="split_row",
@@ -1093,23 +1078,8 @@ def _flow_mutations(
             "recognized_vendor_name": "recognized_vendor_name",
         }.items()
     }
-    record_id = _int(values.get("record_id"))
-    if record_id:
-        mutations["flow_amount"] = _descriptor(
-            entity_type="flow_amount_override",
-            entity_id=str(record_id),
-            field_key="amount",
-            expected_revision=_int(values.get("flow_amount_override_revision")),
-            payload={
-                "record_id": record_id,
-                "source_key": str(values.get("source_key") or ""),
-                "record_key": str(values.get("record_key") or ""),
-                "project_id": project_id,
-                "project_ids": project_ids,
-                "field_key": "amount",
-                "affected_row_ids": list(values.get("record_row_ids") or ()),
-            },
-        )
+    # Source amount is display-only. Users edit the recognized leaf split amount;
+    # never publish a route that offers to change the original flow amount.
     mutations["attributed_contract"] = _descriptor(
         entity_type="contract_row_override",
         entity_id=row_id,

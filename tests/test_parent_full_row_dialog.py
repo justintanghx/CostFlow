@@ -528,7 +528,7 @@ def test_parent_full_row_failure_exposes_only_a_diagnostic_reference(
     dialog.close()
 
 
-def test_admin_parent_dialog_retains_server_issued_flow_amount_mutation(qapp) -> None:
+def test_admin_parent_dialog_keeps_source_amount_readonly_and_split_editable(qapp) -> None:
     payload = _flow_record_payload()
     window = _ParentControllerWindow(payload, admin=True)
     dialog = ParentFullRowDialog(parent=window)
@@ -569,10 +569,10 @@ def test_admin_parent_dialog_retains_server_issued_flow_amount_mutation(qapp) ->
 
     first = dialog.grid.grid_model().rows()[0]
     metadata = dialog.authority_context(ViewMode.FLOW)["row_metadata"]["leaf-a"]
-    assert "flow_amount" in first.editable_override
-    assert metadata["field_mutations"]["flow_amount"]["entity_type"] == (
-        "flow_amount_override"
-    )
+    assert "flow_amount" not in first.editable_override
+    assert "flow_amount" not in metadata["field_mutations"]
+    assert "split_amount" in first.editable_override
+    assert metadata["field_mutations"]["split_amount"]["entity_type"] == "split_row"
     dialog.close()
 
 

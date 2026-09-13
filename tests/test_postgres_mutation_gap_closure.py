@@ -1282,7 +1282,6 @@ def test_flow_snapshot_edits_recognition_fields_without_exposing_source_fields()
         "recognized_cost_code",
         "recognized_vendor_name",
         "split_amount",
-        "flow_amount",
         "include_in_dynamic",
         "remark",
     } <= set(mutations)
@@ -1293,10 +1292,9 @@ def test_flow_snapshot_edits_recognition_fields_without_exposing_source_fields()
     assert mutations["recognized_cost_code"]["entity_type"] == "split_row"
     assert mutations["recognized_vendor_name"]["entity_type"] == "split_row"
     assert mutations["recognized_vendor_name"]["expected_revision"] == 5
-    assert mutations["flow_amount"]["entity_type"] == "flow_amount_override"
-    assert mutations["flow_amount"]["payload"]["field_key"] == "amount"
-    assert mutations["flow_amount"]["expected_revision"] == 4
-    assert mutations["flow_amount"]["payload"]["project_ids"] == ["p1", "p2"]
+    assert "flow_amount" not in mutations
+    assert mutations["split_amount"]["entity_type"] == "split_row"
+    assert mutations["split_amount"]["expected_revision"] == 5
     assert mutations["include_in_dynamic"]["payload"]["project_id"] == "p1"
     assert mutations["remark"]["entity_type"] == "split_row"
     assert mutations["remark"]["entity_id"] == "split-recognition"

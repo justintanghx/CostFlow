@@ -3207,3 +3207,11 @@ read-only shared lists before content-hash verification. Copy/deepcopy retain th
 lists; callers replace row data rather than mutating a shared identity list. The
 reader keeps row-array v1 compatibility. This does not yet provide the P5 row store
 or shared edit templates.
+
+
+V2 runtime authority no longer publishes `flow_amount` mutation descriptors for
+FLOW or cost-code detail rows. Original amount is read-only in the current table
+and parent full-row dialog, including for administrators. Recognized `split_amount`
+continues to use the current leaf's split-row OCC authority. Persisted legacy amount
+overrides and their compatibility APIs require separate historical-semantics audit;
+removing the UI descriptor does not migrate those records.

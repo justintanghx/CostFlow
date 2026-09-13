@@ -213,7 +213,9 @@ def test_real_project_facts_http_runtime_cache_and_qt_views(postgres_dsn, tmp_pa
             from business_api.runtime_snapshots import normalize_runtime_snapshot
             normalized_flow = normalize_runtime_snapshot("flow", complete_flow)
             normalized_row = next(row for row in normalized_flow["rows"] if row["row_key"] == "published-1-0")
-            assert normalized_row["field_mutations"]["flow_amount"]["payload"]["affected_row_ids"] == scoped_row["record_row_ids"]
+            assert "flow_amount" not in normalized_row["field_mutations"]
+            assert "flow_amount" not in normalized_row["editable_fields"]
+            assert normalized_row["field_mutations"]["split_amount"]["entity_id"] == scoped_row["row_id"]
             for row_id, _, serialized in inventories:
                 row = next(item for item in complete_flow["details"] if item["row_id"] == row_id)
                 native_values = _decode_flow_inventory_values(serialized)
