@@ -1,8 +1,23 @@
 """Persist current project hash baselines inside the existing publication transaction."""
 
+from dataclasses import dataclass, field
+
 from psycopg.types.json import Jsonb
 
+from costflow.services.flow_row_store import FlowValueDict, freeze_flow_value
 from costflow.services.project_bucket_hash import verify_project_bucket_manifest
+
+
+@dataclass(frozen=True)
+class PreparedProjectContentPatch:
+    org_id: str
+    project_id: str
+    base_publication_revision: int
+    base_delta_sequence: int
+    changes: FlowValueDict = field(repr=False)
+    hash_rows_read: int
+    rows_read: int
+    sql_statement_count: int
 
 
 async def prepare_project_content_patch(cur, *, org_id, project_id, expected_root, upserts=(), deletes=()):
@@ -17,7 +32,7 @@ async def prepare_project_content_patch(cur, *, org_id, project_id, expected_roo
 
     upserts, deletes = list(upserts), list(deletes)
     touched = sorted({bucket_id(row["row_key"]) for row in upserts} | {bucket_id(key) for key in deletes})
-    await cur.execute("select publication_revision,manifest from business_project_content_heads "
+    await cur.execute("select publication_revision,delta_sequence,manifest from business_project_content_heads "
                       "where org_id=%s and project_id=%s for update", (org_id, project_id))
     head = await cur.fetchone()
     if head is None or head["manifest"].get("root") != expected_root:
@@ -34,9 +49,55 @@ async def prepare_project_content_patch(cur, *, org_id, project_id, expected_roo
             buckets[number][key] = row["node_hash"]
     patch = prepare_project_bucket_patch(head["manifest"], org_id=org_id, project_id=project_id,
                                          buckets=buckets, upserts=upserts, deletes=deletes)
-    return {**patch, "base_publication_revision": head["publication_revision"],
-            "hash_rows_read": sum(map(len, buckets.values())), "rows_read": 1 + sum(map(len, buckets.values())),
-            "sql_statement_count": 2 if touched else 1}
+    count = sum(map(len, buckets.values()))
+    return PreparedProjectContentPatch(org_id, project_id, head["publication_revision"], head["delta_sequence"],
+                                       freeze_flow_value(patch), count, count + 1, 2 if touched else 1)
+
+
+async def persist_project_content_patch(cur, prepared, *, operation_id):
+    """CAS a prepared target inside the caller's financial/outbox transaction."""
+    if not isinstance(prepared, PreparedProjectContentPatch) or not isinstance(operation_id, str) or not operation_id.strip():
+        raise ValueError("project content commit requires a prepared patch and operation")
+    changes = prepared.changes
+    upserts, deletes = changes["upserted_hashes"], changes["deleted_node_keys"]
+    target = changes["target_manifest"]
+    sequence = prepared.base_delta_sequence
+    scope = (prepared.org_id, prepared.project_id, prepared.base_publication_revision, sequence, changes["base_root"])
+    rows_written = 0
+    if upserts or deletes:
+        await cur.execute("update business_project_content_heads set manifest=%s,delta_sequence=delta_sequence+1,last_operation_id=%s "
+            "where org_id=%s and project_id=%s and publication_revision=%s and delta_sequence=%s and manifest->>'root'=%s "
+            "returning delta_sequence", (Jsonb(target), operation_id, *scope))
+        updated = await cur.fetchone()
+        if updated is None:
+            raise ValueError("project content commit lost its baseline")
+        sequence = updated["delta_sequence"]
+        rows_written = 1
+        if upserts:
+            await cur.execute("insert into business_project_content_nodes(org_id,project_id,node_key,bucket_id,node_hash) "
+                "select %s,%s,node_key,bucket_id,node_hash from jsonb_to_recordset(%s::jsonb) "
+                "as input(node_key text,bucket_id smallint,node_hash text) "
+                "on conflict(org_id,project_id,node_key) do update set bucket_id=excluded.bucket_id,node_hash=excluded.node_hash "
+                "where business_project_content_nodes.node_hash is distinct from excluded.node_hash "
+                "or business_project_content_nodes.bucket_id is distinct from excluded.bucket_id",
+                (prepared.org_id, prepared.project_id, Jsonb(upserts)))
+            rows_written += cur.rowcount
+        if deletes:
+            await cur.execute("delete from business_project_content_nodes where org_id=%s and project_id=%s "
+                              "and node_key=any(%s::text[])", (prepared.org_id, prepared.project_id, list(deletes)))
+            if cur.rowcount != len(deletes):
+                raise ValueError("project content deletion lost its baseline")
+            rows_written += cur.rowcount
+    else:
+        await cur.execute("select 1 from business_project_content_heads where org_id=%s and project_id=%s "
+            "and publication_revision=%s and delta_sequence=%s and manifest->>'root'=%s for update", scope)
+        if await cur.fetchone() is None:
+            raise ValueError("project content commit lost its baseline")
+    return {"operation_id": operation_id, "base_publication_revision": prepared.base_publication_revision,
+            "base_delta_sequence": prepared.base_delta_sequence, "target_delta_sequence": sequence,
+            "base_root": changes["base_root"], "target_root": target["root"],
+            "changed_bucket_hashes": changes["changed_bucket_hashes"], "node_count": target["row_count"],
+            "rows_written": rows_written}
 
 
 async def persist_project_content_index(cur, *, org_id, project_id, revision, facts, digest):
@@ -54,10 +115,11 @@ async def persist_project_content_index(cur, *, org_id, project_id, revision, fa
     await cur.execute("insert into business_project_content_heads"
         "(org_id,project_id,publication_revision,transfer_content_hash,manifest) values(%s,%s,%s,%s,%s) "
         "on conflict(org_id,project_id) do update set publication_revision=excluded.publication_revision,"
-        "transfer_content_hash=excluded.transfer_content_hash,manifest=excluded.manifest "
+        "transfer_content_hash=excluded.transfer_content_hash,manifest=excluded.manifest,delta_sequence=0,last_operation_id=null "
         "where (business_project_content_heads.publication_revision,business_project_content_heads.transfer_content_hash,"
         "business_project_content_heads.manifest) is distinct from "
-        "(excluded.publication_revision,excluded.transfer_content_hash,excluded.manifest)",
+        "(excluded.publication_revision,excluded.transfer_content_hash,excluded.manifest) "
+        "or business_project_content_heads.delta_sequence<>0",
         (org_id, project_id, revision, digest, Jsonb(index.manifest())))
     await cur.execute("insert into business_project_content_nodes(org_id,project_id,node_key,bucket_id,node_hash) "
         "select %s,%s,node_key,bucket_id,node_hash from jsonb_to_recordset(%s::jsonb) "

@@ -68,16 +68,16 @@ def test_project_content_index_publication_is_scoped_and_atomic(postgres_dsn, mo
                     assert len(upserts) == 1
                     patch = await content.prepare_project_content_patch(cur, org_id="local", project_id="project-1",
                         expected_root=index.root, upserts=upserts)
-                    assert patch["target_manifest"] == project_bucket_index(candidate).manifest()
+                    assert patch.changes["target_manifest"] == project_bucket_index(candidate).manifest()
                     number = bucket_id(upserts[0]["row_key"])
-                    assert patch["hash_rows_read"] == len(index.row_hashes(number)) < index.row_count
-                    assert patch["rows_read"] == 1 + patch["hash_rows_read"] and patch["sql_statement_count"] == 2
-                    assert len(patch["upserted_hashes"]) == 1 and patch["deleted_node_keys"] == []
+                    assert patch.hash_rows_read == len(index.row_hashes(number)) < index.row_count
+                    assert patch.rows_read == 1 + patch.hash_rows_read and patch.sql_statement_count == 2
+                    assert len(patch.changes["upserted_hashes"]) == 1 and patch.changes["deleted_node_keys"] == []
                     unchanged = await content.prepare_project_content_patch(cur, org_id="local", project_id="project-1",
                         expected_root=index.root)
-                    assert unchanged["target_manifest"] == index.manifest()
-                    assert unchanged["rows_read"] == unchanged["sql_statement_count"] == 1
-                    assert unchanged["hash_rows_read"] == 0
+                    assert unchanged.changes["target_manifest"] == index.manifest()
+                    assert unchanged.rows_read == unchanged.sql_statement_count == 1
+                    assert unchanged.hash_rows_read == 0
                     with pytest.raises(ValueError, match="baseline has changed"):
                         await content.prepare_project_content_patch(cur, org_id="local", project_id="project-1",
                             expected_root="0" * 64, upserts=upserts)
@@ -92,8 +92,8 @@ def test_project_content_index_publication_is_scoped_and_atomic(postgres_dsn, mo
                         await persist(*args, **kwargs)
                         raise RuntimeError("injected content index publication failure")
 
-                    with monkeypatch.context() as patch:
-                        patch.setattr(content, "persist_project_content_index", fail_after_index_write)
+                    with monkeypatch.context() as injection:
+                        injection.setattr(content, "persist_project_content_index", fail_after_index_write)
                         with pytest.raises(RuntimeError, match="injected content index"):
                             async with conn.transaction():
                                 await rebuild_project_analysis(cur, {"job_id": uuid.uuid4().hex, "project_ids": ["project-1"]})
@@ -108,6 +108,64 @@ def test_project_content_index_publication_is_scoped_and_atomic(postgres_dsn, mo
                     await cur.execute("select project_id,revision,content_hash from business_project_runtime_snapshots "
                                       "where view_key='project_facts' order by project_id,revision")
                     assert await cur.fetchall() == snapshots_before
+                    with pytest.raises(TypeError):
+                        patch.changes["target_manifest"]["root"] = "unverified"
+                    receipt = await content.persist_project_content_patch(cur, patch, operation_id="root-edit-1")
+                    assert receipt["target_delta_sequence"] == 1 and receipt["rows_written"] == 2
+                    assert receipt["target_root"] == project_bucket_index(candidate).root
+                    await conn.commit()
+                    await cur.execute("select publication_revision,transfer_content_hash,manifest,delta_sequence,last_operation_id,"
+                                      "xmin::text as physical from business_project_content_heads where project_id='project-1'")
+                    committed_head = await cur.fetchone()
+                    assert committed_head["publication_revision"] == int(facts["revision"])
+                    assert committed_head["transfer_content_hash"] == stored["content_hash"]
+                    assert committed_head["manifest"] == patch.changes["target_manifest"]
+                    assert committed_head["last_operation_id"] == "root-edit-1"
+                    current_empty = await content.prepare_project_content_patch(cur, org_id="local", project_id="project-1",
+                        expected_root=receipt["target_root"])
+                    empty_receipt = await content.persist_project_content_patch(cur, current_empty, operation_id="empty-edit")
+                    assert empty_receipt["target_delta_sequence"] == 1 and empty_receipt["rows_written"] == 0
+                    with pytest.raises(ValueError, match="lost its baseline"):
+                        await content.persist_project_content_patch(cur, patch, operation_id="stale-edit")
+                    with pytest.raises(ValueError, match="lost its baseline"):
+                        await content.persist_project_content_patch(cur, unchanged, operation_id="stale-empty")
+                    following = deepcopy(candidate)
+                    following["leaves"][0]["split_amount"] = 45.75
+                    new_values = {row["row_key"]: row for row in project_content_nodes(following)}
+                    next_patch = await content.prepare_project_content_patch(cur, org_id="local", project_id="project-1",
+                        expected_root=receipt["target_root"], upserts=[new_values[upserts[0]["row_key"]]])
+
+                    class FailingCursor:
+                        def __getattr__(self, name):
+                            return getattr(cur, name)
+
+                        async def execute(self, sql, args):
+                            await cur.execute(sql, args)
+                            if sql.startswith("insert into business_project_content_nodes"):
+                                raise RuntimeError("injected node write failure")
+
+                    with pytest.raises(RuntimeError, match="injected node write"):
+                        async with conn.transaction():
+                            await content.persist_project_content_patch(FailingCursor(), next_patch, operation_id="root-edit-2")
+                    await cur.execute("select publication_revision,transfer_content_hash,manifest,delta_sequence,last_operation_id,"
+                                      "xmin::text as physical from business_project_content_heads where project_id='project-1'")
+                    assert await cur.fetchone() == committed_head
+                    await cur.execute("select project_id,node_key,bucket_id,node_hash,xmin::text as physical "
+                                      "from business_project_content_nodes order by project_id,node_key")
+                    changed_nodes = await cur.fetchall()
+                    expected_node = patch.changes["upserted_hashes"][0]
+                    differences = [row for old, row in zip(nodes_before, changed_nodes, strict=True) if row != old]
+                    assert len(differences) == 1 and differences[0]["project_id"] == "project-1"
+                    assert all(differences[0][key] == value for key, value in expected_node.items())
+                    next_receipt = await content.persist_project_content_patch(cur, next_patch, operation_id="root-edit-2")
+                    assert next_receipt["base_delta_sequence"] == 1 and next_receipt["target_delta_sequence"] == 2
+                    assert next_receipt["target_root"] == project_bucket_index(following).root
+                    await content.persist_project_content_index(cur, org_id="local", project_id="project-1",
+                        revision=int(facts["revision"]), facts=facts, digest=stored["content_hash"])
+                    await cur.execute("select delta_sequence,last_operation_id,manifest from business_project_content_heads "
+                                      "where project_id='project-1'")
+                    reset = await cur.fetchone()
+                    assert reset == {"delta_sequence": 0, "last_operation_id": None, "manifest": index.manifest()}
                     legacy = {key: value for key, value in facts.items() if key != "bucket_manifest"}
                     await content.persist_project_content_index(cur, org_id="local", project_id="project-1",
                         revision=int(facts["revision"]), facts=legacy, digest=stored["content_hash"])

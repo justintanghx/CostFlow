@@ -36,6 +36,30 @@ No production changes, final Gate, production migrations or performance claims h
 made. Each status requires evidence; a passing pure helper test does not satisfy
 PostgreSQL, real UI, independent clients or the full-scale timing requirements.
 
+## Transactional root CAS checkpoint, 2026-09-13
+
+- Migration 073 adds a delta sequence and last operation identity to content
+  heads. Publication revision/transfer hash continue to identify the full
+  snapshot anchor; advancing an incremental root does not invent a new full
+  packet digest. Full publication resets the delta sequence and operation.
+- Preparation returns an immutable, scope-bound patch. Persistence compares
+  publication revision, delta sequence and base root before advancing the head,
+  then changes only named nodes. Empty patches verify the baseline with zero
+  writes. Transaction ownership stays with the financial/outbox caller.
+- Real PostgreSQL tests verified one-node writes (one head plus one node),
+  stale normal/empty rejection, immutable preparation, sequence 1 then 2,
+  unchanged peer nodes, full-baseline reset and legacy index retirement. Fault
+  injection after node writes restored the committed head and node state.
+  An initial test failure was a shadowed test variable; it was corrected.
+- 102 migration/FLOW checks and 10 root-index/scalar PostgreSQL checks passed;
+  Ruff/diff checks passed. Evidence: `.codex/project-root-cas-catalog.xml` and
+  `.codex/project-root-cas-scalar-postgres.xml`. Migration 073 ran only in local
+  fixture schemas; prior executed migrations were not edited.
+- Root persistence is not yet invoked by the real scalar mutation path: all
+  canonical node changes and version metadata must first be assembled and
+  checked against the actual edit baseline. Financial/outbox coupling, desktop
+  activation, production-equivalent rollback and performance acceptance remain.
+
 ## Bounded target-root preparation checkpoint, 2026-09-13
 
 - `prepare_project_content_patch` locks the requested project head, verifies its

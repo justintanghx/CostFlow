@@ -3485,3 +3485,12 @@ reading canonical business bodies. Equal updates emit no hash writes. Returned
 SQL/row counters describe this bounded read. Preparation alone does not publish
 the target: the scalar transaction must still bind complete node changes,
 versions and outbox before atomically advancing the stored root.
+
+Migration 073 separates a content head's incremental sequence/operation from
+its full snapshot revision and transfer-hash anchor. Prepared patches are
+immutable. Persistence uses all three baseline identities (publication,
+sequence, root) for compare-and-swap, updating only named nodes in the caller's
+transaction. Empty patches write nothing; full publication resets the sequence.
+This storage primitive does not itself validate a business edit or publish its
+outbox. The scalar path must assemble and validate every canonical node change
+before using it with financial writes and delivery.
