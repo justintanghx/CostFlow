@@ -117,6 +117,10 @@ def verified_scalar_delta(authoritative, content_hash, *, client_mutation_id=Non
     for project, item in projects.items():
         if not isinstance(project, str) or not project or not isinstance(item, dict):
             raise ValueError("scalar commit project identity is invalid")
+        if "content_delta" in item:
+            from .project_bucket_hash import validate_project_content_receipt
+
+            validate_project_content_receipt(item["content_delta"], operation_id=delta["operation_id"])
         if "flow_identity_delta" in item:
             _verify_flow_identity_delta(item["flow_identity_delta"], project)
         if "dictionary_refs" in item:

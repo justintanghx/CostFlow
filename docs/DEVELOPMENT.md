@@ -3496,6 +3496,14 @@ SQL/row counters describe this bounded read. Preparation alone does not publish
 the target: the scalar transaction must still bind complete node changes,
 versions and outbox before atomically advancing the stored root.
 
+Scalar receipt parsing checks operation binding, root schema, revision/sequence
+continuity and canonical bucket hashes. `project_manifest_from_receipt` verifies
+the announced root transition against an account-scoped caller's base manifest
+using only 256 hashes. It does not validate candidate row bytes or activate a
+snapshot: that additionally requires matching the candidate's touched buckets
+and an explicit bucket-root authority contract, distinct from the existing
+canonical full-packet content hash.
+
 Migration 073 separates a content head's incremental sequence/operation from
 its full snapshot revision and transfer-hash anchor. Prepared patches are
 immutable. Persistence uses all three baseline identities (publication,

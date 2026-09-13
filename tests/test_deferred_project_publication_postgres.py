@@ -592,7 +592,10 @@ def test_atomic_scalar_repository_commit_and_idempotent_retry(
                 result = await repository.commit_mutation(body, **kwargs)
                 assert result.queued_jobs == [] and result.event_sequence > 0
                 if base_facts is not None:
-                    from costflow.services.project_bucket_hash import project_bucket_index
+                    from costflow.services.project_bucket_hash import (
+                        project_bucket_index,
+                        project_manifest_from_receipt,
+                    )
                     from costflow.services.scalar_edit_delta import (
                         apply_financial_values,
                         apply_scalar_project_leaves,
@@ -620,6 +623,11 @@ def test_atomic_scalar_repository_commit_and_idempotent_retry(
                     assert item["content_delta"]["base_root"] == base_facts["bucket_manifest"]["root"]
                     assert item["content_delta"]["target_root"] == project_bucket_index(candidate.project_facts).root
                     assert item["content_delta"]["target_delta_sequence"] == 1
+                    receipt_manifest = project_manifest_from_receipt(item["content_delta"], base_facts["bucket_manifest"],
+                        org_id="local", project_id="project-1",
+                        operation_id=result.authoritative["committed_delta"]["operation_id"],
+                        publication_revision=int(base_facts["revision"]), delta_sequence=0)
+                    assert receipt_manifest == project_bucket_index(candidate.project_facts).manifest()
                     stored_root = (await _rows(repository, "select manifest from business_project_content_heads "
                         "where project_id='project-1'"))[0]["manifest"]
                     assert stored_root == project_bucket_index(candidate.project_facts).manifest()

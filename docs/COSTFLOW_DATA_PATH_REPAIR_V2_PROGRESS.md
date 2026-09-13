@@ -21,6 +21,22 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ### Scalar display identity checkpoint (overall implementation incomplete)
 
+- Client scalar receipt validation now checks the committed operation, supported
+  root schema, integer revision/sequence transition, canonical bucket numbers,
+  digests and no-op consistency. A bounded manifest verifier reconstructs the
+  announced target from the verified base and 256 bucket hashes. Four pure
+  update/insert/delete/no-op cases cover corrupted bindings, scope, counts,
+  hashes and sequences. Four real PostgreSQL scalar paths compare the receipt's
+  reconstructed manifest with the independently assembled complete candidate;
+  all passed. Ruff passed.
+- This verifies the announced transition, not arbitrary candidate bytes.
+  Desktop activation still needs an immutable verified base/index, candidate
+  touched-node verification, and an explicit root-authority schema through
+  SnapshotEnvelope/source-authority checks. Existing `_verify_snapshot` uses
+  the legacy canonical whole-packet digest; a bucket root must never be inserted
+  into that digest field and claimed to be the same algorithm. ACK/SSE sequence
+  handling and atomic cache/UI replacement remain required.
+
 - Same-project amount, recognized cost-code, remark and contract edits now
   produce the shared transactional content-root patch. The real PostgreSQL
   commit test starts with an existing complete packet and compares the ACK

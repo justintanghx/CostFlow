@@ -260,6 +260,69 @@ def verify_project_bucket_manifest(payload):
     return index
 
 
+def validate_project_content_receipt(receipt, *, operation_id):
+    """Validate a committed receipt's shape, not the candidate's business bytes."""
+    def digest(value):
+        return isinstance(value, str) and re.fullmatch(r"[0-9a-f]{64}", value) is not None
+
+    if (not isinstance(receipt, dict) or receipt.get("schema_version") != "project_content_delta.v1"
+            or receipt.get("root_schema") != ProjectBucketIndex.schema
+            or not isinstance(operation_id, str) or not operation_id or receipt.get("operation_id") != operation_id
+            or any(type(receipt.get(key)) is not int or receipt[key] < minimum for key, minimum in (
+                ("base_publication_revision", 1), ("base_delta_sequence", 0), ("target_delta_sequence", 0),
+                ("node_count", 0), ("rows_written", 0)))
+            or not all(digest(receipt.get(key)) for key in ("base_root", "target_root"))):
+        raise ValueError("project content receipt identity is invalid")
+    hashes = receipt.get("changed_bucket_hashes")
+    if (not isinstance(hashes, dict) or len(hashes) > 256
+            or any(not isinstance(key, str) or re.fullmatch(r"0|[1-9][0-9]{0,2}", key) is None
+                   or int(key) > 255 or not digest(value) for key, value in hashes.items())):
+        raise ValueError("project content receipt buckets are invalid")
+    changed = receipt["base_root"] != receipt["target_root"]
+    if (receipt["target_delta_sequence"] != receipt["base_delta_sequence"] + int(changed)
+            or bool(hashes) != changed or bool(receipt["rows_written"]) != changed):
+        raise ValueError("project content receipt transition is invalid")
+
+
+def project_manifest_from_receipt(receipt, manifest, *, org_id, project_id, operation_id,
+                                  publication_revision, delta_sequence):
+    """Verify the announced root transition using only 256 hashes.
+
+    The caller must separately compare its candidate's touched content buckets.
+    This does not validate row values, activate a cache, or confer authority on
+    a locally constructed body merely because its metadata matches a receipt.
+    """
+    validate_project_content_receipt(receipt, operation_id=operation_id)
+    project_node_key(org_id, project_id)
+    context = _hash({"schema": ProjectBucketIndex.schema, "org_id": org_id, "project_id": project_id})
+    hashes = manifest.get("bucket_hashes") if isinstance(manifest, dict) else None
+    if (not isinstance(manifest, dict) or manifest.get("schema") != ProjectBucketIndex.schema
+            or manifest.get("context_hash") != context
+            or type(manifest.get("row_count")) is not int or manifest["row_count"] < 0
+            or not isinstance(hashes, list) or len(hashes) != 256
+            or any(not isinstance(value, str) or re.fullmatch(r"[0-9a-f]{64}", value) is None for value in hashes)
+            or manifest.get("root") != _hash({"schema": ProjectBucketIndex.schema,
+                "context_hash": context, "row_count": manifest["row_count"], "buckets": hashes})):
+        raise ValueError("project content receipt baseline manifest is invalid")
+    if (type(publication_revision) is not int or type(delta_sequence) is not int
+            or receipt["base_publication_revision"] != publication_revision
+            or receipt["base_delta_sequence"] != delta_sequence or receipt["base_root"] != manifest["root"]):
+        raise ValueError("project content receipt does not follow its cached baseline")
+    target_hashes = list(hashes)
+    for key, value in receipt["changed_bucket_hashes"].items():
+        number = int(key)
+        if target_hashes[number] == value:
+            raise ValueError("project content receipt repeats an unchanged bucket")
+        target_hashes[number] = value
+    target = {"schema": ProjectBucketIndex.schema, "context_hash": context,
+              "row_count": receipt["node_count"], "bucket_hashes": target_hashes}
+    target["root"] = _hash({"schema": target["schema"], "context_hash": context,
+                            "row_count": target["row_count"], "buckets": target_hashes})
+    if target["root"] != receipt["target_root"]:
+        raise ValueError("project content receipt target root disagrees with its buckets")
+    return target
+
+
 def prepare_project_bucket_patch(manifest, *, org_id, project_id, buckets, before_nodes, upserts=(), deletes=()):
     """Verify the domain before-images against touched buckets before deriving a target.
 

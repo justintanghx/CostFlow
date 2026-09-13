@@ -845,6 +845,7 @@ def test_financial_content_node_changes_match_complete_root(action):
         prepare_project_bucket_patch,
         project_bucket_index,
         project_financial_node_changes,
+        project_manifest_from_receipt,
     )
 
     before = {"project_id": "project-1", "output_revision": 1, "values": {
@@ -868,6 +869,36 @@ def test_financial_content_node_changes_match_complete_root(action):
     patch = prepare_project_bucket_patch(index.manifest(), org_id="local", project_id="project-1",
         buckets={bucket_id(key): dict(index.row_hashes(bucket_id(key))) for key in keys}, **changes)
     assert patch["target_manifest"] == project_bucket_index(target).manifest()
+    changed = action != "noop"
+    receipt = {"schema_version": "project_content_delta.v1", "root_schema": index.schema,
+        "operation_id": "committed-edit", "base_publication_revision": 1,
+        "base_delta_sequence": 4, "target_delta_sequence": 4 + int(changed),
+        "base_root": index.root, "target_root": patch["target_manifest"]["root"],
+        "changed_bucket_hashes": patch["changed_bucket_hashes"],
+        "node_count": patch["target_manifest"]["row_count"], "rows_written": int(changed)}
+    binding = {"org_id": "local", "project_id": "project-1", "operation_id": "committed-edit",
+               "publication_revision": 1, "delta_sequence": 4}
+    manifest = index.manifest()
+    saved = deepcopy(manifest)
+    assert project_manifest_from_receipt(receipt, manifest, **binding) == project_bucket_index(target).manifest()
+    assert manifest == saved
+    for key, value in (("org_id", "foreign"), ("project_id", "foreign"), ("operation_id", "different-edit"),
+                       ("publication_revision", 2), ("delta_sequence", 3), ("delta_sequence", True)):
+        with pytest.raises(ValueError):
+            project_manifest_from_receipt(receipt, manifest, **{**binding, key: value})
+    for key, value in (("root_schema", "project_bucket_root.v1"), ("target_root", "f" * 64),
+                       ("base_root", "f" * 64), ("node_count", receipt["node_count"] + 1),
+                       ("target_delta_sequence", 8), ("base_delta_sequence", True), ("rows_written", -1),
+                       ("changed_bucket_hashes", {"256": "a" * 64}),
+                       ("changed_bucket_hashes", {"01": "a" * 64}),
+                       ("changed_bucket_hashes", {1: "a" * 64}),
+                       ("changed_bucket_hashes", {"1": "invalid"})):
+        with pytest.raises(ValueError):
+            project_manifest_from_receipt({**receipt, key: value}, manifest, **binding)
+    bad_manifest = deepcopy(manifest)
+    bad_manifest["bucket_hashes"][0] = "f" * 64
+    with pytest.raises(ValueError):
+        project_manifest_from_receipt(receipt, bad_manifest, **binding)
     if action == "noop":
         assert changes == {"before_nodes": [], "upserts": [], "deletes": []}
 
