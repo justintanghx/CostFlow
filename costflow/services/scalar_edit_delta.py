@@ -51,6 +51,15 @@ def verified_scalar_delta(authoritative, content_hash, *, client_mutation_id=Non
                     or not isinstance(digest, str) or len(digest) != 64
                     or any(char not in "0123456789abcdef" for char in digest)):
                 raise ValueError("scalar dictionary content version is invalid")
+        if "display_context_refs" in item:
+            refs = item["display_context_refs"]
+            ref = refs.get("contracts") if isinstance(refs, dict) else None
+            digest = ref.get("content_hash") if isinstance(ref, dict) else None
+            if (not isinstance(ref, dict) or set(refs) != {"contracts"}
+                    or ref.get("schema_version") != "project_contract_context.v1" or ref.get("project_id") != project
+                    or not isinstance(digest, str) or len(digest) != 64
+                    or any(char not in "0123456789abcdef" for char in digest)):
+                raise ValueError("scalar contract context version is invalid")
         if item.get("edited_field") not in {"recognized_cost_code", "recognized_project_name", "split_amount",
                                            "include_in_dynamic", "recognized_vendor_name", "remark", "attributed_contract"}:
             raise ValueError("scalar commit edited field is invalid")

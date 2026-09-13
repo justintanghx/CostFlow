@@ -1139,6 +1139,72 @@ def read_cost_scope_flow_rows(fetchall: QueryRunner, *, org_id: str,
     return flow_rows
 
 
+def read_cost_scope_contract_rows(fetchall: QueryRunner, *, org_id: str,
+                                 project_ids: tuple[str, ...]) -> list[dict[str, Any]]:
+    """Read the existing project contract display scope and effective amounts."""
+    # Keep nullable tombstones compatible while exposing column statistics;
+    # COALESCE here can misestimate both catalogs and choose a pairwise join.
+    contract_rows = list(
+        fetchall(
+            """
+            select contract.id as contract_id,contract.contract_name,
+                   coalesce(override_vendor.vendor_name,imported_vendor.vendor_name,
+                            contract.vendor_name) as vendor_name,
+                   contract.contract_amount,
+                   contract.signed_date,contract.contracting_method,
+                   contract.award_status,
+                   contract.project_id as contract_project_id,
+                   line.id as line_id,line.project_id as line_project_id,
+                   line.scope_cost_code,line.split_amount,
+                   line.raw_json as line_raw_json,
+                   coalesce(project.project_name,
+                            nullif(line.project_id,''),
+                            contract.project_id) as contract_project_name
+            from cloud_contract_ledger contract
+            left join cloud_contract_ledger_lines line
+              on line.org_id=contract.org_id and line.contract_id=contract.id
+             and (line.is_deleted=0 or line.is_deleted is null)
+            left join cloud_custom_cell_values vendor_override
+              on vendor_override.org_id=contract.org_id
+             and vendor_override.view_key='contract_ledger'
+             and vendor_override.row_key=contract.id
+             and vendor_override.column_key='recognized_vendor_id'
+             and coalesce(vendor_override.is_deleted,0)=0
+            left join cloud_vendor_master override_vendor
+              on override_vendor.org_id=contract.org_id
+             and override_vendor.vendor_id=vendor_override.value
+             and coalesce(override_vendor.is_deleted,0)=0
+            left join cloud_vendor_master imported_vendor
+              on imported_vendor.org_id=contract.org_id
+             and imported_vendor.vendor_id=contract.vendor_id
+             and coalesce(imported_vendor.is_deleted,0)=0
+            left join cloud_project_master project
+              on project.org_id=contract.org_id
+             and project.project_id=coalesce(nullif(line.project_id,''),contract.project_id)
+             and coalesce(project.is_deleted,0)=0
+            where contract.org_id=%s and (contract.is_deleted=0 or contract.is_deleted is null)
+              and coalesce(nullif(line.project_id,''),contract.project_id)=any(%s)
+            order by contract.created_at,contract.id,line.created_at,line.id
+            limit %s
+            """,
+            (
+                org_id,
+                list(project_ids),
+                _ANALYSIS_INPUT_ROW_LIMIT + 1,
+            ),
+        )
+    )
+    if len(contract_rows) > _ANALYSIS_INPUT_ROW_LIMIT:
+        raise ReadModelUnavailable("contract ledger exceeds the bounded analysis input")
+    from costflow.services.contract_ledger_split import (
+        reconcile_effective_contract_line_amounts,
+    )
+
+    contract_rows = reconcile_effective_contract_line_amounts(contract_rows)
+
+    return contract_rows
+
+
 def _load_cost_scope(
     fetchall: QueryRunner,
     *,
@@ -1230,65 +1296,7 @@ def _load_cost_scope(
             "project rollup facts are incomplete for the analysis scope"
         )
 
-    # Keep nullable tombstones compatible while exposing column statistics;
-    # COALESCE here can misestimate both catalogs and choose a pairwise join.
-    contract_rows = list(
-        fetchall(
-            """
-            select contract.id as contract_id,contract.contract_name,
-                   coalesce(override_vendor.vendor_name,imported_vendor.vendor_name,
-                            contract.vendor_name) as vendor_name,
-                   contract.contract_amount,
-                   contract.signed_date,contract.contracting_method,
-                   contract.award_status,
-                   contract.project_id as contract_project_id,
-                   line.id as line_id,line.project_id as line_project_id,
-                   line.scope_cost_code,line.split_amount,
-                   line.raw_json as line_raw_json,
-                   coalesce(project.project_name,
-                            nullif(line.project_id,''),
-                            contract.project_id) as contract_project_name
-            from cloud_contract_ledger contract
-            left join cloud_contract_ledger_lines line
-              on line.org_id=contract.org_id and line.contract_id=contract.id
-             and (line.is_deleted=0 or line.is_deleted is null)
-            left join cloud_custom_cell_values vendor_override
-              on vendor_override.org_id=contract.org_id
-             and vendor_override.view_key='contract_ledger'
-             and vendor_override.row_key=contract.id
-             and vendor_override.column_key='recognized_vendor_id'
-             and coalesce(vendor_override.is_deleted,0)=0
-            left join cloud_vendor_master override_vendor
-              on override_vendor.org_id=contract.org_id
-             and override_vendor.vendor_id=vendor_override.value
-             and coalesce(override_vendor.is_deleted,0)=0
-            left join cloud_vendor_master imported_vendor
-              on imported_vendor.org_id=contract.org_id
-             and imported_vendor.vendor_id=contract.vendor_id
-             and coalesce(imported_vendor.is_deleted,0)=0
-            left join cloud_project_master project
-              on project.org_id=contract.org_id
-             and project.project_id=coalesce(nullif(line.project_id,''),contract.project_id)
-             and coalesce(project.is_deleted,0)=0
-            where contract.org_id=%s and (contract.is_deleted=0 or contract.is_deleted is null)
-              and coalesce(nullif(line.project_id,''),contract.project_id)=any(%s)
-            order by contract.created_at,contract.id,line.created_at,line.id
-            limit %s
-            """,
-            (
-                org_id,
-                list(project_ids),
-                _ANALYSIS_INPUT_ROW_LIMIT + 1,
-            ),
-        )
-    )
-    if len(contract_rows) > _ANALYSIS_INPUT_ROW_LIMIT:
-        raise ReadModelUnavailable("contract ledger exceeds the bounded analysis input")
-    from costflow.services.contract_ledger_split import (
-        reconcile_effective_contract_line_amounts,
-    )
-
-    contract_rows = reconcile_effective_contract_line_amounts(contract_rows)
+    contract_rows = read_cost_scope_contract_rows(fetchall, org_id=org_id, project_ids=project_ids)
 
     project_master_rows = list(
         fetchall(

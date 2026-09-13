@@ -3335,3 +3335,11 @@ generation, otherwise retaining revalidation. Old packets remain readable and
 v2 conversion omits the reference, but a packet lacking it cannot satisfy a new
 receipt's dictionary binding. Other context and complete-root checks remain
 required before delta activation.
+
+The same rule applies to `project_contract_context.v1`: complete project facts
+and scalar receipts reference the exact project contract display scope read by
+one shared query/reconciliation entry. Effective allocations, contract metadata
+and project labels participate. Foreign-project allocations do not. Runtime
+candidates require a matching context reference; a newer contract context keeps
+the existing revalidation path. This check does not redistribute amounts or
+replace comparison, event-order and complete-root verification.

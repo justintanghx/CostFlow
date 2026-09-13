@@ -67,6 +67,46 @@ async def _rows(repository, sql, params=()):
         return [dict(row) for row in await (await conn.execute(sql, params)).fetchall()]
 
 
+def test_contract_display_context_ignores_other_project_allocations(postgres_dsn):
+    from business_api.analysis_projections import read_cost_scope_contract_rows
+    from business_api.project_analysis_outputs import _build_with_transaction_reader
+    from costflow.services.project_facts import project_contract_context_ref
+
+    async def scenario():
+        repository = PostgresBusinessRepository(postgres_dsn)
+        try:
+            await _seed(repository)
+            async with repository._pool.connection() as conn:
+                await conn.execute("insert into cloud_contract_ledger(id,org_id,project_id,contract_name,contract_amount) "
+                                   "values('context-contract','local','project-1','Shared contract',100)")
+                await conn.execute("insert into cloud_contract_ledger_lines(id,org_id,contract_id,project_id,scope_cost_code,split_amount) "
+                                   "values('context-a','local','context-contract','project-1','01-01-0010',60),"
+                                   "('context-b','local','context-contract','context-peer','01-01-0010',40)")
+
+            async def read():
+                async with repository._pool.connection() as conn:
+                    async with conn.cursor() as cur:
+                        return await _build_with_transaction_reader(cur, lambda fetchall: read_cost_scope_contract_rows(
+                            fetchall, org_id="local", project_ids=("project-1",)))
+
+            before = await read()
+            assert len(before) == 1 and before[0]["line_id"] == "context-a"
+            assert before[0]["split_amount"] == 60
+            reference = project_contract_context_ref(before, project_id="project-1")
+            async with repository._pool.connection() as conn:
+                await conn.execute("update cloud_contract_ledger_lines set split_amount=35,revision=revision+1 where id='context-b'")
+            assert project_contract_context_ref(await read(), project_id="project-1") == reference
+            async with repository._pool.connection() as conn:
+                await conn.execute("update cloud_contract_ledger set vendor_name='Updated supplier',revision=revision+1 where id='context-contract'")
+            after = await read()
+            assert after[0]["split_amount"] == 60
+            assert project_contract_context_ref(after, project_id="project-1") != reference
+        finally:
+            await repository._pool.close()
+
+    _run_async(scenario())
+
+
 async def _initial_financial(repository):
     await _seed(repository)
     async with repository._pool.connection() as conn:
@@ -249,6 +289,7 @@ def test_atomic_scalar_repository_commit_and_idempotent_retry(
                             facts, _, _, _ = _read_clients(postgres_dsn, expected_cost=expected_cost)
                             assert facts["schema_version"] == "project_facts.v3"
                             assert facts["dictionary_refs"] == project_delta["dictionary_refs"]
+                            assert facts["display_context_refs"] == project_delta["display_context_refs"]
                             assert "facts" not in facts["scope"]
                             authority = project_delta["presentation_authority"]
                             assert facts["authority"]["cost_code"][authority["row_key"]] == authority["descriptor"]

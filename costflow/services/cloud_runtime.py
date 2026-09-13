@@ -2415,6 +2415,8 @@ class HttpCloudRuntime:
                 snapshot = matches[0]
                 if "dictionary_refs" in item and item["dictionary_refs"] != snapshot.payload.get("dictionary_refs"):
                     continue  # A valid ACK can depend on a newer dictionary than this cached generation.
+                if "display_context_refs" in item and item["display_context_refs"] != snapshot.payload.get("display_context_refs"):
+                    continue  # Contract context cannot be borrowed from another committed generation.
                 rows = snapshot.payload.get("scope", {}).get("project_financial_rows", ())
                 if len(rows) != 1 or rows[0].get("project_id") != project:
                     raise ValueError("cached scalar financial scope is invalid")

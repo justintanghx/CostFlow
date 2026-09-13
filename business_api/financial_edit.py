@@ -77,6 +77,7 @@ def scalar_committed_delta(prepared, publication, *, client_mutation_id):
             item["presentation_schema"] = "project_flow_input.v1"
             item["presentation_leaf"] = publication["presentation_leaf"] if after["project_id"] == project else None
             item["presentation_authority"] = publication["presentation_authority"] if after["project_id"] == project else None
+            item["display_context_refs"] = {"contracts": publication["contract_context_refs"][project]}
         if project in current:
             old, new = previous[project], current[project]
             old_facts = {row["cost_code"]: row for row in old["financial_by_cost_code"]}
@@ -175,7 +176,9 @@ async def publish_scalar_edit(cur, prepared: ScalarEditPreparation, *, expected_
         await cur.execute("select project_id,values from business_project_financial_current_read "
                           "where org_id=%s and project_id=any(%s::text[])", (prepared.before["org_id"], list(projects)))
         values = {row["project_id"]: row["values"] for row in await cur.fetchall()}
-    from .analysis_projections import read_cost_scope_flow_rows
+    from costflow.services.project_facts import project_contract_context_ref
+
+    from .analysis_projections import read_cost_scope_contract_rows, read_cost_scope_flow_rows
     from .project_analysis_outputs import _build_with_transaction_reader
 
     display_rows = await _build_with_transaction_reader(cur, lambda fetchall: read_cost_scope_flow_rows(
@@ -185,7 +188,13 @@ async def publish_scalar_edit(cur, prepared: ScalarEditPreparation, *, expected_
         raise ValueError("committed display leaf identity is unavailable")
     from .project_facts_publication import scalar_project_leaf_authority
 
+    context_projects = sorted({prepared.before["project_id"], after["project_id"], *values})
+    contract_context_refs = await _build_with_transaction_reader(cur, lambda fetchall: {
+        project: project_contract_context_ref(read_cost_scope_contract_rows(
+            fetchall, org_id=after["org_id"], project_ids=(project,)), project_id=project)
+        for project in context_projects})
     return {"leaf": after, "presentation_leaf": display_rows[0],
+            "contract_context_refs": contract_context_refs,
             "presentation_authority": scalar_project_leaf_authority(display_rows[0], cost_code_rows=prepared.inputs.cost_code_rows),
             "flow_revision": flow.output_revision, "financial_revision": revision,
             "changed_project_ids": patch.changed_project_ids, "financial_values": values}

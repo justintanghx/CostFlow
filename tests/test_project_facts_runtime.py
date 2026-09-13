@@ -93,7 +93,7 @@ def _runtime(tmp_path, *, canonical_financial_values=False):
 @pytest.mark.parametrize("fault", [None, "body_hash", "mutation", "row", "field", "target_hash", "position", "stale_base",
                                   "display_project", "display_revision", "display_amount", "route_project",
                                   "route_revision", "route_identity", "raw_amount_route", "deleted_authority",
-                                  "dictionary_changed", "dictionary_invalid"])
+                                  "dictionary_changed", "dictionary_invalid", "contracts_changed", "contracts_project"])
 def test_scalar_ack_verifies_financial_candidate_without_activating_partial_view(tmp_path, monkeypatch, fault):
     from costflow.services.cloud_runtime import MutationCommand, MutationResult
     from costflow.services.scalar_edit_delta import value_hash
@@ -118,6 +118,7 @@ def test_scalar_ack_verifies_financial_candidate_without_activating_partial_view
          "output_revision": 2, "split_amount": "35.75"}], "financial": patch}
     item["presentation_schema"] = "project_flow_input.v1"
     item["dictionary_refs"] = deepcopy(adapter.bundle["dictionary_refs"])
+    item["display_context_refs"] = deepcopy(adapter.bundle["display_context_refs"])
     item["presentation_leaf"] = {**item["upserted_leaves"][0], "row_revision": 2}
     from business_api.project_facts_publication import scalar_project_leaf_authority
 
@@ -163,6 +164,10 @@ def test_scalar_ack_verifies_financial_candidate_without_activating_partial_view
         item["presentation_leaf"] = None
     elif fault in {"dictionary_changed", "dictionary_invalid"}:
         item["dictionary_refs"]["cost_code_dict"]["content_hash"] = "0" * 64 if fault == "dictionary_changed" else "invalid"
+    elif fault == "contracts_changed":
+        item["display_context_refs"]["contracts"]["content_hash"] = "0" * 64
+    elif fault == "contracts_project":
+        item["display_context_refs"]["contracts"]["project_id"] = "other-project"
     digest = "0" * 64 if fault == "body_hash" else value_hash(payload)
     result = MutationResult("2", digest, 2, payload)
 
@@ -173,13 +178,13 @@ def test_scalar_ack_verifies_financial_candidate_without_activating_partial_view
     monkeypatch.setattr(adapter, "submit_mutation", submit, raising=False)
     command = MutationCommand("update", "split_row", "leaf-1", field_key="split_amount",
         expected_revision="1", idempotency_key="key-1", client_mutation_id="mutation-1")
-    if fault not in (None, "stale_base", "dictionary_changed"):
+    if fault not in (None, "stale_base", "dictionary_changed", "contracts_changed"):
         with pytest.raises(SnapshotVerificationError):
             runtime.submit_mutation(command, expected_user_id="user-1")
     else:
         response = runtime.submit_mutation(command, expected_user_id="user-1")
         assert response.payload == payload
-        if fault in ("stale_base", "dictionary_changed"):
+        if fault in ("stale_base", "dictionary_changed", "contracts_changed"):
             assert response.financial_candidates == ()
         else:
             candidate, = response.financial_candidates

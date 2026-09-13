@@ -36,6 +36,31 @@ No production changes, final Gate, production migrations or performance claims h
 made. Each status requires evidence; a passing pure helper test does not satisfy
 PostgreSQL, real UI, independent clients or the full-scale timing requirements.
 
+## Scalar contract display context checkpoint, 2026-09-13
+
+- The original project contract read/reconciliation now has one shared entry.
+  Scalar publication reads only its before/after project scopes through this
+  entry and emits a small `project_contract_context.v1` reference. New v3 facts
+  carry and verify the same reference over their contract display rows, including
+  supplier/name/effective allocations and project labels. No contract list is
+  copied into every receipt, and financial allocation rules are unchanged.
+- Runtime candidate preparation requires matching contract context as well as
+  dictionary and financial baselines. A legitimate newer context retains
+  revalidation; malformed/wrong-project references are rejected. Old v3 reads
+  remain available; v2 conversion drops the additional context member.
+- Client/view/analysis checks: 171 passed in 23.72 s
+  (`.codex/scalar-contract-context-client.xml`). Eight real PostgreSQL scalar
+  cases passed in 29.52 s (`.codex/scalar-contract-context-postgres.xml`), retaining
+  receipt-size, OCC, rollback, peer and materialized-readback checks. A separate
+  real contract fixture passed in 6.04 s (`.codex/scalar-contract-context-scopes.xml`):
+  editing another project's allocation leaves this reference unchanged, while
+  changing the shared supplier changes it without redistributing this project's
+  amount. The fixture uses the retained production OCC trigger and increments
+  the mutation revision; it does not disable that guard.
+- Ruff/whitespace passed. Comparison state, target roots, event order and atomic
+  desktop activation remain open, as do the other unfinished V2 packages. No
+  final Gate, full-scale performance result or production action is claimed.
+
 ## Scalar dictionary context checkpoint, 2026-09-13
 
 - New v3 project facts and scalar ACK/SSE share a `cost_code_dictionary.v1`

@@ -72,6 +72,17 @@ def cost_code_dictionary_ref(rows) -> dict:
         {"rows": sorted(selected, key=lambda row: row["code"])})}
 
 
+def project_contract_context_ref(rows, *, project_id: str) -> dict:
+    """Bind the exact project contract display rows, including effective amounts."""
+    rows = list(rows)
+    keys = [(str(row.get("contract_id") or ""), str(row.get("line_id") or "")) for row in rows]
+    if (not project_id or any(not key[0] for key in keys) or len(set(keys)) != len(keys)
+            or any(str(row.get("line_project_id") or row.get("contract_project_id") or "") != project_id for row in rows)):
+        raise ReadModelUnavailable("project contract context identity is ambiguous")
+    return {"schema_version": "project_contract_context.v1", "project_id": project_id,
+            "content_hash": project_facts_content_hash({"rows": [row for _, row in sorted(zip(keys, rows, strict=True))]})}
+
+
 def pack_project_facts(scope, *, org_id, project_id, revision, component_revisions,
                        profile=None, supplier_masters=(), payment_facts=None, contract_links=None,
                        authority=None, presentation_context=None, canonical_financial_values=False):
@@ -130,6 +141,8 @@ def pack_project_facts(scope, *, org_id, project_id, revision, component_revisio
     }
     if canonical_financial_values:
         payload["dictionary_refs"] = {"cost_code_dict": cost_code_dictionary_ref(compact_scope["cost_code_rows"])}
+        payload["display_context_refs"] = {"contracts": project_contract_context_ref(
+            compact_scope.get("contract_rows") or (), project_id=project_id)}
     # Freeze database Decimals/dates into precisely the representation hashed
     # and transmitted by the API, without retaining database-owned objects.
     return json.loads(json.dumps(payload, ensure_ascii=False, default=_json_default, allow_nan=False))
@@ -185,6 +198,7 @@ def project_facts_v2(payload):
     result["schema_version"] = SCHEMA_VERSION
     result["scope"]["facts"] = scope["facts"]
     result.pop("dictionary_refs", None)
+    result.pop("display_context_refs", None)
     for row in result["scope"]["project_financial_rows"]:
         row["values"].pop("financial_by_cost_code", None)
     return result
@@ -232,6 +246,10 @@ def _unpack_project_scope(payload, expected_project_id):
         "cost_code_dict": cost_code_dictionary_ref(scope.get("cost_code_rows") or ())
     }:
         raise ReadModelUnavailable("project dictionary content version mismatch")
+    if "display_context_refs" in payload and payload["display_context_refs"] != {
+        "contracts": project_contract_context_ref(scope.get("contract_rows") or (), project_id=str(expected_project_id))
+    }:
+        raise ReadModelUnavailable("project display context version mismatch")
     sources = list(payload.get("source_records") or ())
     source_fields = _LEGACY_SOURCE_FIELDS if payload.get("schema_version") == "project_facts.v1" else _SOURCE_FIELDS
     flows, row_ids = [], set()

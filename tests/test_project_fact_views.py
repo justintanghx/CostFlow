@@ -71,6 +71,30 @@ def test_canonical_dictionary_reference_binds_content_and_preserves_legacy_reads
                              expected_org_id="local", expected_project_id="project-1")
 
 
+def test_contract_context_reference_binds_scoped_display_rows():
+    from costflow.services.project_facts import project_contract_context_ref
+
+    scope, _old, packet = _canonical_financial_fixture()
+    scope["contract_rows"] = [
+        {"contract_id": "contract-a", "line_id": "line-a", "line_project_id": "project-1",
+         "contract_project_id": "project-1", "vendor_name": "Supplier A", "split_amount": "100.00"},
+        {"contract_id": "contract-a", "line_id": "line-b", "line_project_id": "project-1",
+         "contract_project_id": "project-1", "vendor_name": "Supplier A", "split_amount": "200.00"},
+    ]
+    packet = pack_project_facts(scope, org_id="local", project_id="project-1", revision=int(packet["revision"]),
+        component_revisions=packet["component_revisions"], canonical_financial_values=True)
+    rows = packet["scope"]["contract_rows"]
+    assert rows
+    assert packet["display_context_refs"]["contracts"] == project_contract_context_ref(
+        reversed(rows), project_id="project-1")
+    with pytest.raises(ReadModelUnavailable, match="contract context identity"):
+        project_contract_context_ref(rows, project_id="other-project")
+    packet["scope"]["contract_rows"][0]["vendor_name"] = "Supplier changed after publication"
+    with pytest.raises(ReadModelUnavailable, match="display context version"):
+        unpack_project_facts(packet, expected_hash=project_facts_content_hash(packet),
+                             expected_org_id="local", expected_project_id="project-1")
+
+
 def test_shared_leaf_normalization_preserves_sources_and_explicit_context():
     from costflow.services.project_fact_views import normalize_project_flow_input
 
