@@ -2388,6 +2388,7 @@ class HttpCloudRuntime:
             ScalarDeltaBaseMismatch,
             apply_financial_values,
             attach_scalar_presentation,
+            require_scalar_leaf_base,
             retain_financial_values,
             verified_scalar_delta,
         )
@@ -2423,6 +2424,7 @@ class HttpCloudRuntime:
                 if len(rows) != 1 or rows[0].get("project_id") != project:
                     raise ValueError("cached scalar financial scope is invalid")
                 try:
+                    require_scalar_leaf_base(snapshot.payload, item)
                     if "financial" in item:
                         candidate = apply_financial_values(rows[0]["values"], item["financial"],
                             org_id=snapshot.manifest.scope.org_id, project_id=project)

@@ -323,6 +323,27 @@ def test_atomic_scalar_repository_commit_and_idempotent_retry(
                                 "revision": values_before[project]["financial_output_revision"],
                             }
                             assert project_delta["normalized_presentation_leaf"]["remark"] == "Scalar note"
+                            from costflow.services.scalar_edit_delta import (
+                                ScalarDeltaBaseMismatch,
+                                require_scalar_leaf_base,
+                                retain_financial_values,
+                                verified_scalar_delta,
+                            )
+
+                            verified_scalar_delta(event.authoritative, event.content_hash,
+                                                  client_mutation_id=body.client_mutation_id)
+                            _admit(postgres_dsn, project)
+                            materialized = await repository.run_queued_compute_jobs(max_jobs=1)
+                            assert materialized.completed == 1 and not materialized.failed
+                            latest_facts, _, _, _ = _read_clients(postgres_dsn, expected_cost=expected_cost)
+                            # Another client already fetched the committed remark.
+                            # Its financial body still matches this ACK, but applying
+                            # the same leaf transition again must be rejected.
+                            retained = retain_financial_values(latest_facts["scope"]["project_financial_rows"][0]["values"],
+                                project_delta["unchanged_financial_ref"], org_id="local", project_id=project)
+                            assert retained.values == values_before[project]
+                            with pytest.raises(ScalarDeltaBaseMismatch):
+                                require_scalar_leaf_base(latest_facts, project_delta)
                     if "financial" in project_delta:
                         patch = project_delta["financial"]
                         reconstructed = json.loads(json.dumps(values_before[project]))

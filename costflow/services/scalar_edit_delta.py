@@ -73,6 +73,12 @@ def verified_scalar_delta(authoritative, content_hash, *, client_mutation_id=Non
         if any(not isinstance(leaf, dict) or leaf.get("project_id") != project
                or not isinstance(leaf.get("row_id"), str) or not leaf["row_id"] for leaf in upserts):
             raise ValueError("scalar commit leaf ownership mismatch")
+        if "base_leaf_revision" in item or "target_leaf_revision" in item:
+            base, target = item.get("base_leaf_revision"), item.get("target_leaf_revision")
+            if (type(target) is not int or target < 1 or base is not None and
+                    (type(base) is not int or base < 1 or base >= target)
+                    or upserts and upserts[0].get("output_revision") != target):
+                raise ValueError("scalar leaf revision transition is invalid")
         if "presentation_schema" in item or "presentation_leaf" in item:
             display = item.get("presentation_leaf")
             if item.get("presentation_schema") != "project_flow_input.v1":
@@ -108,6 +114,32 @@ def verified_scalar_delta(authoritative, content_hash, *, client_mutation_id=Non
                     or any(char not in "0123456789abcdef" for char in digest)):
                 raise ValueError("unchanged scalar financial reference is invalid")
     return delta
+
+
+def require_scalar_leaf_base(payload, item):
+    """Fence delayed ACK/SSE even when financial values did not change."""
+    if "base_leaf_revision" not in item or "target_leaf_revision" not in item:
+        raise ScalarDeltaBaseMismatch("scalar receipt lacks a leaf baseline")
+    identities = [row["row_id"] for row in item["upserted_leaves"]] + item["deleted_leaf_ids"]
+    if len(identities) != 1:
+        raise ValueError("scalar receipt requires exactly one changed leaf")
+    leaves = [row for row in payload.get("leaves", ()) if row.get("row_id") == identities[0]]
+    if len(leaves) > 1:
+        raise ValueError("cached scalar leaf identity is ambiguous")
+    base = item["base_leaf_revision"]
+    if base is None:
+        if leaves:
+            raise ScalarDeltaBaseMismatch("incoming scalar leaf already exists in the cached generation")
+        return
+    if len(leaves) != 1 or leaves[0].get("output_revision") != base:
+        raise ScalarDeltaBaseMismatch("scalar leaf baseline has changed")
+    if item["upserted_leaves"]:
+        index = leaves[0].get("source_index")
+        sources = payload.get("source_records", ())
+        if type(index) is not int or not 0 <= index < len(sources):
+            raise ValueError("cached scalar source reference is invalid")
+        if any(sources[index].get(key) != item["upserted_leaves"][0].get(key) for key in ("source_key", "record_key")):
+            raise ValueError("scalar leaf changed its immutable source identity")
 
 
 def retain_financial_values(base, reference, *, org_id, project_id):

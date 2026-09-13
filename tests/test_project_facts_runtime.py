@@ -95,7 +95,8 @@ def _runtime(tmp_path, *, canonical_financial_values=False):
                                   "route_revision", "route_identity", "raw_amount_route", "deleted_authority",
                                   "dictionary_changed", "dictionary_invalid", "contracts_changed", "contracts_project",
                                   "normalized_label", "annotation_identity", "unchanged", "unchanged_stale",
-                                  "unchanged_invalid", "unchanged_conflict"])
+                                  "unchanged_invalid", "unchanged_conflict", "leaf_stale", "leaf_duplicate",
+                                  "leaf_source", "leaf_revision", "legacy_leaf"])
 def test_scalar_ack_verifies_financial_candidate_without_activating_partial_view(tmp_path, monkeypatch, fault):
     from costflow.services.cloud_runtime import MutationCommand, MutationResult
     from costflow.services.scalar_edit_delta import value_hash
@@ -116,8 +117,9 @@ def test_scalar_ack_verifies_financial_candidate_without_activating_partial_view
              "upserted_cost_facts": [fact], "deleted_cost_codes": [],
              "cost_fact_positions": {fact["cost_code"]: 0}}
     item = {"edited_field": "split_amount", "deleted_leaf_ids": [], "upserted_leaves": [
-        {"row_id": "leaf-1", "project_id": "project-1", "source_key": "speed_lark", "record_key": "record-1",
-         "output_revision": 2, "split_amount": "35.75"}], "financial": patch}
+        {"row_id": "leaf-labor-1", "project_id": "project-1", "source_key": "speed", "record_key": "record-labor",
+         "output_revision": 8, "manual_revision": 2, "split_amount": "35.75"}], "financial": patch}
+    item["base_leaf_revision"], item["target_leaf_revision"] = 7, 8
     item["presentation_schema"] = "project_flow_input.v1"
     item["dictionary_refs"] = deepcopy(adapter.bundle["dictionary_refs"])
     item["display_context_refs"] = deepcopy(adapter.bundle["display_context_refs"])
@@ -135,7 +137,7 @@ def test_scalar_ack_verifies_financial_candidate_without_activating_partial_view
     item["normalized_presentation_leaf"] = normalize_project_flow_input(item["presentation_leaf"],
         entries={row["code"]: row for row in adapter.bundle["scope"]["cost_code_rows"]},
         contract_entries=project_contract_entries(adapter.bundle["scope"].get("contract_rows", ())),
-        ledger_annotations={("flow", "leaf-1"): {"row_kind": "flow", "row_id": "leaf-1", "status": "mismatch",
+        ledger_annotations={("flow", "leaf-labor-1"): {"row_kind": "flow", "row_id": "leaf-labor-1", "status": "mismatch",
                                                 "ledger_amount": "30.00", "flow_amount": "35.75"}})
     delta = {"schema_version": "scalar_edit.v1", "operation_id": "operation-1",
              "client_mutation_id": "mutation-1", "projects": {"project-1": item}}
@@ -173,7 +175,7 @@ def test_scalar_ack_verifies_financial_candidate_without_activating_partial_view
         descriptor["field_mutations"]["flow_amount"] = {}
     elif fault == "deleted_authority":
         item["upserted_leaves"] = []
-        item["deleted_leaf_ids"] = ["leaf-1"]
+        item["deleted_leaf_ids"] = ["leaf-labor-1"]
         item["presentation_leaf"] = None
     elif fault in {"dictionary_changed", "dictionary_invalid"}:
         item["dictionary_refs"]["cost_code_dict"]["content_hash"] = "0" * 64 if fault == "dictionary_changed" else "invalid"
@@ -194,6 +196,21 @@ def test_scalar_ack_verifies_financial_candidate_without_activating_partial_view
         elif fault == "unchanged_invalid":
             item["unchanged_financial_ref"]["revision"] = True
         target = original
+    elif fault in {"leaf_stale", "leaf_duplicate"}:
+        del item["financial"]
+        item["unchanged_financial_ref"] = {"value_hash_schema": "project_values.v1", "value_hash": value_hash(base), "revision": 1}
+        item["base_leaf_revision"] = 6
+        if fault == "leaf_duplicate":
+            item["target_leaf_revision"] = 7
+            for row in (item["upserted_leaves"][0], item["presentation_leaf"], item["normalized_presentation_leaf"]):
+                row["output_revision"] = 7
+    elif fault == "leaf_source":
+        for row in (item["upserted_leaves"][0], item["presentation_leaf"], item["normalized_presentation_leaf"]):
+            row["record_key"] = "another-record"
+    elif fault == "leaf_revision":
+        item["base_leaf_revision"] = True
+    elif fault == "legacy_leaf":
+        del item["base_leaf_revision"], item["target_leaf_revision"]
     digest = "0" * 64 if fault == "body_hash" else value_hash(payload)
     result = MutationResult("2", digest, 2, payload)
 
@@ -202,15 +219,17 @@ def test_scalar_ack_verifies_financial_candidate_without_activating_partial_view
         return result
 
     monkeypatch.setattr(adapter, "submit_mutation", submit, raising=False)
-    command = MutationCommand("update", "split_row", "leaf-1", field_key="split_amount",
+    command = MutationCommand("update", "split_row", "leaf-labor-1", field_key="split_amount",
         expected_revision="1", idempotency_key="key-1", client_mutation_id="mutation-1")
-    if fault not in (None, "stale_base", "dictionary_changed", "contracts_changed", "unchanged", "unchanged_stale"):
+    deferred = {"stale_base", "dictionary_changed", "contracts_changed", "unchanged_stale",
+                "leaf_stale", "leaf_duplicate", "legacy_leaf"}
+    if fault not in {None, "unchanged", *deferred}:
         with pytest.raises(SnapshotVerificationError):
             runtime.submit_mutation(command, expected_user_id="user-1")
     else:
         response = runtime.submit_mutation(command, expected_user_id="user-1")
         assert response.payload == payload
-        if fault in ("stale_base", "dictionary_changed", "contracts_changed", "unchanged_stale"):
+        if fault in deferred:
             assert response.financial_candidates == ()
         else:
             candidate, = response.financial_candidates

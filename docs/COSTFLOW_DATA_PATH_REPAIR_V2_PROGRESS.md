@@ -36,6 +36,23 @@ No production changes, final Gate, production migrations or performance claims h
 made. Each status requires evidence; a passing pure helper test does not satisfy
 PostgreSQL, real UI, independent clients or the full-scale timing requirements.
 
+## Scalar leaf baseline checkpoint, 2026-09-13
+
+- Financial hashes alone cannot fence delayed display-only receipts: two
+  successive remarks may have identical costs. Candidate preparation now
+  requires the cached leaf's exact base output revision and immutable source
+  identity. Incoming project moves require the leaf to be absent. Delayed,
+  duplicated or unbound legacy transitions defer to full verification instead
+  of preparing an old row over a newer one; malformed transitions fail.
+- Sixty-six runtime cases and eight PostgreSQL scalar paths passed. The real
+  remark case materializes and reads the committed generation through two
+  independent providers: its unchanged financial reference still matches,
+  while replaying that receipt's leaf transition is correctly rejected.
+  Source identity mismatch and invalid revision types also fail verification.
+- Ruff and whitespace checks passed. Complete root/cache/GUI activation and
+  the remaining V2 packages are still required. No performance claim, final
+  Gate or production write was made.
+
 ## Display-only scalar candidate checkpoint, 2026-09-13
 
 - Scalar receipts without a financial delta now include a small reference to
