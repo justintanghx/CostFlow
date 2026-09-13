@@ -73,7 +73,7 @@ def test_canonical_dictionary_reference_binds_content_and_preserves_legacy_reads
 
 def test_canonical_comparison_baseline_is_shared_complete_and_legacy_compatible():
     from costflow.services.financial_ledger import comparison_content_hash
-    from costflow.services.project_facts import project_facts_v2
+    from costflow.services.project_facts import project_facts_v2, project_native_metadata
 
     scope, _, packet = _canonical_financial_fixture()
     annotation = {"row_kind": "flow", "row_id": scope["flows"][0]["row_id"], "status": "matched",
@@ -85,6 +85,7 @@ def test_canonical_comparison_baseline_is_shared_complete_and_legacy_compatible(
     args = {"org_id": "local", "project_id": "project-1", "revision": int(packet["revision"]),
             **{key: packet[key] for key in ("component_revisions", "profile", "supplier_masters", "payment_facts",
                                            "contract_links", "authority", "presentation_context")}}
+    args["presentation_context"] = {**packet["presentation_context"], "native": project_native_metadata(packet)}
     canonical = pack_project_facts(scope, **args, canonical_financial_values=True)
     legacy = pack_project_facts(scope, **args)
     assert len(canonical["scope"]["ledger_comparisons"]) == 2
@@ -324,6 +325,40 @@ def test_scalar_project_leaf_candidate_preserves_shared_sources(action):
     assert packet == before
     with pytest.raises(TypeError):
         result.project_leaves[0]["remark"] = "unverified"
+
+
+def test_compact_project_metadata_rebuilds_financial_and_status_identity_together():
+    from costflow.services.project_facts import project_facts_v2, project_native_metadata
+    from costflow.services.scope_status_summary import (
+        build_scope_status_summary,
+        validate_scope_status_summary,
+    )
+
+    scope, old, _ = _canonical_financial_fixture()
+    context = deepcopy(old["presentation_context"])
+    financial = context["native"]["financial_contract"]
+    context["native"]["scope_status_summary"] = build_scope_status_summary(scope_key="project-1",
+        authorized_project_ids=("project-1",), flow_identity={"scope_key": "project-1",
+            "authorized_project_ids": ["project-1"], "flow_projection_revision": "7", "flow_count": 3},
+        financial_contract=financial)
+    packet = pack_project_facts(scope, org_id="local", project_id="project-1", revision=old["revision"],
+        component_revisions=old["component_revisions"], presentation_context=context, canonical_financial_values=True)
+    native = packet["presentation_context"]["native"]
+    assert "financial_contract" not in native and "scope_status_summary" not in native
+    assert project_native_metadata(packet) == context["native"]
+    assert project_facts_v2(packet)["presentation_context"]["native"] == context["native"]
+    values = packet["scope"]["project_financial_rows"][0]["values"]
+    values["summary_dynamic_cost"] = 123.45
+    values["financial_output_revision"] = 10
+    updated = project_native_metadata(packet)
+    assert updated["financial_contract"]["metrics"]["dynamic_cost"] == 123.45
+    assert updated["financial_contract"]["project_revisions"] == {"project-1": 10}
+    status = validate_scope_status_summary(updated["scope_status_summary"])
+    assert status["financial_contract_content_hash"] == updated["financial_contract"]["content_hash"]
+    assert status["flow_count"] == 3 and status["flow_projection_revision"] == "7"
+    native["financial_contract"] = financial
+    with pytest.raises(ReadModelUnavailable, match="ambiguous"):
+        project_native_metadata(packet)
 
 
 def _args(bundle):

@@ -106,6 +106,44 @@ def project_contract_context_ref(rows, *, project_id: str) -> dict:
             "content_hash": project_facts_content_hash({"rows": [row for _, row in sorted(zip(keys, rows, strict=True))]})}
 
 
+def compact_project_native_metadata(native):
+    """Keep financial identity in canonical values, retaining only FLOW identity."""
+    native = dict(native)
+    if "financial_contract" not in native:
+        return native
+    native.pop("financial_contract")
+    native["financial_metadata_schema"] = "project_values.v1"
+    status = native.pop("scope_status_summary", None)
+    if status is not None:
+        from .scope_status_summary import validate_scope_status_summary
+
+        status = validate_scope_status_summary(status)
+        native["scope_status_flow_identity"] = {**status["scope"],
+            "flow_projection_revision": status["flow_projection_revision"], "flow_count": status["flow_count"]}
+    return native
+
+
+def project_native_metadata(payload):
+    """Rebuild display contracts from this already-verified financial generation."""
+    native = dict((payload.get("presentation_context") or {}).get("native") or {})
+    marker = native.pop("financial_metadata_schema", None)
+    if marker is None:
+        return native
+    if marker != "project_values.v1" or "financial_contract" in native or "scope_status_summary" in native:
+        raise ReadModelUnavailable("project financial metadata is ambiguous")
+    from .financial_contract import build_financial_contract
+    from .scope_status_summary import build_scope_status_summary
+
+    project = payload["project_id"]
+    contract = build_financial_contract(payload["scope"]["project_financial_rows"], scope_key=project)
+    native["financial_contract"] = contract
+    flow_identity = native.pop("scope_status_flow_identity", None)
+    if flow_identity is not None:
+        native["scope_status_summary"] = build_scope_status_summary(scope_key=project,
+            authorized_project_ids=(project,), flow_identity=flow_identity, financial_contract=contract)
+    return native
+
+
 def split_project_flow_values(raw):
     """Use one source/leaf field boundary for complete and incremental packing."""
     flow = dict(raw)
@@ -192,6 +230,8 @@ def pack_project_facts(scope, *, org_id, project_id, revision, component_revisio
             payload["payment_facts"]["financial_context_schema"] = "project_values.v1"
             payload["payment_facts"]["context"] = {key: value for key, value in
                 (payload["payment_facts"].get("context") or {}).items() if key not in FINANCIAL_CONTEXT_KEYS}
+        if "native" in payload["presentation_context"]:
+            payload["presentation_context"]["native"] = compact_project_native_metadata(payload["presentation_context"]["native"])
     # Freeze database Decimals/dates into precisely the representation hashed
     # and transmitted by the API, without retaining database-owned objects.
     return json.loads(json.dumps(payload, ensure_ascii=False, default=_json_default, allow_nan=False))
@@ -245,6 +285,8 @@ def project_facts_v2(payload):
     scope = _unpack_project_scope(payload, payload["project_id"])
     result = deepcopy(payload)
     result["schema_version"] = SCHEMA_VERSION
+    if "native" in result["presentation_context"]:
+        result["presentation_context"]["native"] = project_native_metadata(payload)
     if result.pop("leaf_scope", None) is not None:
         visible_ids = {flow["row_id"] for flow in scope["flows"]}
         result["leaves"] = [leaf for leaf in result["leaves"] if leaf["row_id"] in visible_ids]

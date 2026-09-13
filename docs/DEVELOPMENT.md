@@ -3403,3 +3403,13 @@ The initiating ACK may include both authorized project scopes; former-project
 SSE omits the source record to avoid revealing destination membership. Such an
 event does not yet prepare a complete source-indexed candidate. Remaining
 component/root and GUI/cache checks are required before complete activation.
+
+Financial contracts and scope-status metadata are built by shared database-free
+services, with compatible Business API exports. Staged v3 native metadata uses
+`financial_metadata_schema=project_values.v1` and retains only the small FLOW
+identity needed by the footer. Financial contracts and the status-summary hash
+are expanded from canonical project values after verification, using the same
+server builders. The final publisher compacts only after binding authoritative
+revisions. v2 readers receive restored metadata; unmarked older packets retain
+their existing representation. Updating FLOW identity and activating complete
+project candidates remain separate required steps.

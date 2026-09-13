@@ -36,6 +36,29 @@ No production changes, final Gate, production migrations or performance claims h
 made. Each status requires evidence; a passing pure helper test does not satisfy
 PostgreSQL, real UI, independent clients or the full-scale timing requirements.
 
+## Canonical financial metadata checkpoint, 2026-09-13
+
+- The existing currency, financial-contract and scope-status rules now live in
+  database-free shared service modules. Business API modules retain compatible
+  exports; the server and desktop use the same builders, error classes, hashes,
+  warnings and currency checks rather than separate financial definitions.
+- Staged v3 native metadata marks financial contracts as derived from canonical
+  project values. It retains the small FLOW count/revision identity, omitting
+  repeated financial-contract and status-summary bodies. The final publisher
+  binds its authoritative values before compacting; desktop view construction
+  and v2 conversion expand both bodies from those exact values. Duplicate or
+  unknown compact representations fail verification.
+- 210 project, runtime, currency, financial-consistency and scope-status checks
+  passed; nine real PostgreSQL scalar paths passed. New checks prove exact
+  old/new metadata equality and v2 restoration, then change canonical totals
+  and financial revision and verify the financial contract/status hash update
+  together while the unchanged FLOW identity remains intact. Existing tests
+  were adapted for decoded legacy inputs and the current financial snapshot
+  read view, keeping their scope, amount and query-count assertions.
+- FLOW identity changes, remaining components, complete target roots and
+  GUI/cache atomic activation still need integration. No production write,
+  final Gate, generated-document pass or performance acceptance.
+
 ## Source-indexed leaf candidate checkpoint, 2026-09-13
 
 - Complete packing and scalar receipts now use one source/leaf field splitter.

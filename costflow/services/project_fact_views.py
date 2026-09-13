@@ -105,7 +105,11 @@ def build_project_view_native(payload, view_key, *, expected_hash, expected_org_
         payment_widget_from_facts,
         project_payment_facts,
     )
-    from costflow.services.project_facts import VIEW_KEYS, unpack_project_facts
+    from costflow.services.project_facts import (
+        VIEW_KEYS,
+        project_native_metadata,
+        unpack_project_facts,
+    )
 
     if view_key not in VIEW_KEYS:
         raise ReadModelUnavailable("project facts view is unsupported")
@@ -113,7 +117,7 @@ def build_project_view_native(payload, view_key, *, expected_hash, expected_org_
                                  expected_project_id=expected_project_id)
     context = payload.get("presentation_context") or {}
     native = {
-        **deepcopy(dict(context.get("native") or {})),
+        **deepcopy(project_native_metadata(payload)),
         **deepcopy(dict((context.get("by_view") or {}).get(view_key) or {})),
         "view_key": view_key, "schema_version": payload["schema_version"],
         "project_id": payload["project_id"], "project_ids": [payload["project_id"]],

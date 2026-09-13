@@ -259,7 +259,7 @@ def test_postgres_provider_reads_one_persisted_rollup_contract_for_the_scope() -
     assert contract["project_revisions"] == {"P-1": 17}
     assert len(calls) == 1
     sql, params = calls[0]
-    assert "business_project_rollup_snapshot_rows" in sql
+    assert "business_project_financial_snapshot_read" in sql
     assert "business_project_rollup_outputs" in sql
     assert params == ("org-1",)
 

@@ -463,7 +463,13 @@ def bind_project_facts(prepared, *, revision, directory=None, shared_subtrees=No
     native["scope_status_summary"] = build_scope_status_summary(
         scope_key=facts["project_id"], authorized_project_ids=(facts["project_id"],),
         flow_identity={**prepared["flow_identity"], "flow_projection_revision": str(revision)}, financial_contract=financial)
-    facts["presentation_context"]["native"] = native
+    from costflow.services.project_facts import (
+        CANONICAL_FINANCIAL_SCHEMA,
+        compact_project_native_metadata,
+    )
+
+    facts["presentation_context"]["native"] = (compact_project_native_metadata(native)
+        if facts["schema_version"] == CANONICAL_FINANCIAL_SCHEMA else native)
     encoded_result = encode_project_facts(facts, shared_subtrees=shared_subtrees, include_size=include_size)
     encoded, digest = encoded_result[:2]
     manifest = {"projection_revision": str(revision), "generated_at": str(native["generated_at"]),

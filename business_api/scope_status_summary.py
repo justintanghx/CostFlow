@@ -1,164 +1,38 @@
-"""Revision-bound fixed status summary identity for one runtime scope."""
+"""Compatibility exports for shared, database-free scope_status_summary rules."""
 
-from __future__ import annotations
-
-import hashlib
-import json
-from collections.abc import Mapping, Sequence
-from typing import Any
-
-from .change_events import ORG_SCOPE_KEY
-from .financial_consistency import validate_financial_contract
-
-SCHEMA_VERSION = "scope_status_summary.v1"
-
-
-class ScopeStatusSummaryError(ValueError):
-    """The fixed status summary cannot be trusted for the requested scope."""
-
-
-def build_scope_status_summary(
-    *,
-    scope_key: str,
-    authorized_project_ids: Sequence[str],
-    flow_identity: Mapping[str, Any],
-    financial_contract: Mapping[str, Any],
-) -> dict[str, Any]:
-    """Bind distinct flow count to the exact flow and financial revisions."""
-
-    clean_scope, clean_projects = _validated_scope(scope_key, authorized_project_ids)
-    actual_scope = _text(flow_identity.get("scope_key"))
-    actual_projects = _canonical_project_ids(
-        flow_identity.get("authorized_project_ids") or ()
-    )
-    if actual_scope != clean_scope or actual_projects != clean_projects:
-        raise ScopeStatusSummaryError("scope status flow scope identity mismatch")
-
-    flow_revision = _required_revision(flow_identity.get("flow_projection_revision"))
-    flow_count = _nonnegative_int(flow_identity.get("flow_count"))
-    try:
-        financial = validate_financial_contract(financial_contract)
-    except ValueError as exc:
-        raise ScopeStatusSummaryError("scope status financial contract is invalid") from exc
-    financial_scope = _mapping(financial.get("scope"))
-    financial_scope_key = _text(financial_scope.get("scope_key"))
-    financial_projects = _canonical_project_ids(financial_scope.get("project_ids") or ())
-    project_scope_matches = (
-        set(financial_projects).issubset(clean_projects)
-        if clean_scope == ORG_SCOPE_KEY
-        else financial_projects == clean_projects
-    )
-    if financial_scope_key != clean_scope or not project_scope_matches:
-        raise ScopeStatusSummaryError("scope status financial scope identity mismatch")
-
-    identity = {
-        "schema_version": SCHEMA_VERSION,
-        "scope": {
-            "scope_key": clean_scope,
-            "authorized_project_ids": list(clean_projects),
-        },
-        "flow_projection_revision": flow_revision,
-        "financial_contract_revision": _text(financial.get("revision")),
-        "financial_contract_content_hash": _text(financial.get("content_hash")),
-        "flow_count": flow_count,
-    }
-    return {**identity, "content_hash": _canonical_hash(identity)}
-
-
-def validate_scope_status_summary(contract: Mapping[str, Any]) -> dict[str, Any]:
-    """Return a copy only when all scope and revision identities still hash."""
-
-    bound = dict(contract)
-    scope = _mapping(bound.get("scope"))
-    try:
-        clean_scope, clean_projects = _validated_scope(
-            scope.get("scope_key"),
-            scope.get("authorized_project_ids") or (),
-        )
-        identity = {
-            "schema_version": bound.get("schema_version"),
-            "scope": {
-                "scope_key": clean_scope,
-                "authorized_project_ids": list(clean_projects),
-            },
-            "flow_projection_revision": _required_revision(
-                bound.get("flow_projection_revision")
-            ),
-            "financial_contract_revision": _required_revision(
-                bound.get("financial_contract_revision")
-            ),
-            "financial_contract_content_hash": _required_hash(
-                bound.get("financial_contract_content_hash")
-            ),
-            "flow_count": _nonnegative_int(bound.get("flow_count")),
-        }
-    except ScopeStatusSummaryError as exc:
-        raise ScopeStatusSummaryError("scope status summary identity is invalid") from exc
-    if (
-        identity["schema_version"] != SCHEMA_VERSION
-        or bound.get("scope") != identity["scope"]
-        or _text(bound.get("content_hash")) != _canonical_hash(identity)
-    ):
-        raise ScopeStatusSummaryError("scope status summary identity is invalid")
-    return bound
-
-
-def _validated_scope(
-    scope_key: Any,
-    authorized_project_ids: Sequence[Any],
-) -> tuple[str, tuple[str, ...]]:
-    clean_scope = _text(scope_key)
-    if not clean_scope:
-        raise ScopeStatusSummaryError("scope status scope key is required")
-    clean_projects = _canonical_project_ids(authorized_project_ids)
-    if clean_scope != ORG_SCOPE_KEY and clean_projects != (clean_scope,):
-        raise ScopeStatusSummaryError("scope status project scope identity is invalid")
-    return clean_scope, clean_projects
-
-
-def _canonical_project_ids(values: Sequence[Any]) -> tuple[str, ...]:
-    return tuple(sorted({_text(value) for value in values if _text(value)}))
-
-
-def _required_revision(value: Any) -> str:
-    revision = _text(value)
-    if not revision or revision == "0":
-        raise ScopeStatusSummaryError("scope status revision is unavailable")
-    return revision
-
-
-def _nonnegative_int(value: Any) -> int:
-    if isinstance(value, bool):
-        raise ScopeStatusSummaryError("scope status flow count is invalid")
-    try:
-        number = int(value)
-    except (TypeError, ValueError) as exc:
-        raise ScopeStatusSummaryError("scope status flow count is invalid") from exc
-    if number < 0 or str(value).strip() != str(number):
-        raise ScopeStatusSummaryError("scope status flow count is invalid")
-    return number
-
-
-def _required_hash(value: Any) -> str:
-    digest = _text(value)
-    if len(digest) != 64 or any(char not in "0123456789abcdef" for char in digest.casefold()):
-        raise ScopeStatusSummaryError("scope status financial content hash is invalid")
-    return digest
-
-
-def _mapping(value: Any) -> dict[str, Any]:
-    return dict(value) if isinstance(value, Mapping) else {}
-
-
-def _text(value: Any) -> str:
-    return str(value or "").strip()
-
-
-def _canonical_hash(value: Mapping[str, Any]) -> str:
-    encoded = json.dumps(
-        value,
-        ensure_ascii=False,
-        sort_keys=True,
-        separators=(",", ":"),
-    ).encode("utf-8")
-    return hashlib.sha256(encoded).hexdigest()
+from costflow.services.scope_status_summary import (
+    SCHEMA_VERSION as SCHEMA_VERSION,
+)
+from costflow.services.scope_status_summary import (
+    ScopeStatusSummaryError as ScopeStatusSummaryError,
+)
+from costflow.services.scope_status_summary import (
+    _canonical_hash as _canonical_hash,
+)
+from costflow.services.scope_status_summary import (
+    _canonical_project_ids as _canonical_project_ids,
+)
+from costflow.services.scope_status_summary import (
+    _mapping as _mapping,
+)
+from costflow.services.scope_status_summary import (
+    _nonnegative_int as _nonnegative_int,
+)
+from costflow.services.scope_status_summary import (
+    _required_hash as _required_hash,
+)
+from costflow.services.scope_status_summary import (
+    _required_revision as _required_revision,
+)
+from costflow.services.scope_status_summary import (
+    _text as _text,
+)
+from costflow.services.scope_status_summary import (
+    _validated_scope as _validated_scope,
+)
+from costflow.services.scope_status_summary import (
+    build_scope_status_summary as build_scope_status_summary,
+)
+from costflow.services.scope_status_summary import (
+    validate_scope_status_summary as validate_scope_status_summary,
+)
