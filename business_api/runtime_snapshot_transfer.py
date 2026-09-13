@@ -287,8 +287,27 @@ def _compressed(parts):
     # One standard gzip member works with both urllib and HTTP client decoders.
     # Compression runs in StreamingResponse's worker iterator, off the API loop.
     encoder = zlib.compressobj(level=1, wbits=31)
+    pending = bytearray()
     for part in parts:
-        if chunk := encoder.compress(part):
+        if len(part) <= CHUNK_BYTES - len(pending):
+            pending.extend(part)
+            if len(pending) == CHUNK_BYTES:
+                if chunk := encoder.compress(pending):
+                    yield chunk
+                pending.clear()
+            continue
+        view = memoryview(part)
+        offset = 0
+        while offset < len(view):
+            count = min(CHUNK_BYTES - len(pending), len(view) - offset)
+            pending.extend(view[offset:offset + count])
+            offset += count
+            if len(pending) == CHUNK_BYTES:
+                if chunk := encoder.compress(pending):
+                    yield chunk
+                pending.clear()
+    if pending:
+        if chunk := encoder.compress(pending):
             yield chunk
     yield encoder.flush()
 

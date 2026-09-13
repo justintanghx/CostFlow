@@ -17,6 +17,32 @@ from business_api.runtime_snapshot_transfer import (
 from costflow.services.cloud_runtime import canonical_snapshot_content_hash
 
 
+def test_stream_compression_coalesces_small_parts_with_bounded_input(monkeypatch):
+    import business_api.runtime_snapshot_transfer as transfer
+
+    make_encoder = transfer.zlib.compressobj
+    input_sizes = []
+
+    class CountedEncoder:
+        def __init__(self, **kwargs):
+            self.encoder = make_encoder(**kwargs)
+
+        def compress(self, data):
+            input_sizes.append(len(data))
+            return self.encoder.compress(data)
+
+        def flush(self):
+            return self.encoder.flush()
+
+    monkeypatch.setattr(transfer.zlib, "compressobj", CountedEncoder)
+    parts = [b'"value":', b'123,'] * 40000 + [b'x' * (transfer.CHUNK_BYTES * 2 + 3)]
+    encoded = b"".join(transfer._compressed(iter(parts)))
+    expected = b"".join(parts)
+    assert gzip.decompress(encoded) == expected
+    assert max(input_sizes) <= transfer.CHUNK_BYTES
+    assert len(input_sizes) == (len(expected) + transfer.CHUNK_BYTES - 1) // transfer.CHUNK_BYTES
+
+
 def test_project_canonical_encoder_combines_exact_hash_and_gzip_without_changing_generic():
     import hashlib
 

@@ -19,6 +19,26 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Bound and coalesce gzip input fragments (overall implementation incomplete)
+
+- The shared gzip iterator previously called zlib for every JSON fragment.
+  It now buffers at most `CHUNK_BYTES` (256 KiB) of input, appends ordinary small
+  fragments directly, and splits only fragments crossing that boundary. The
+  stream remains one gzip member with the same decoded bytes and final trailer.
+- The regression first failed on the old path's oversized compressor input.
+  Its 80,001 input fragments now produce four bounded compression calls while
+  preserving the complete decoded body. All 93 transfer/bundle tests passed,
+  including malformed/truncated streams, content roots and final-frame checks.
+  Ruff/diff checks passed after correcting the new test's import placement.
+- A local synthetic 40,000-row fragment sample exposed a slower first draft;
+  removing its per-fragment memoryview loop reduced compression from about
+  67–69 ms to 22–24 ms in two alternating samples. Compressed bytes increased
+  from 62,004 to 63,365 in this highly repetitive sample. These are compressor
+  microbenchmarks only, not total FLOW performance or representative network
+  measurements. No full-scale acceptance threshold is declared satisfied.
+- Full FLOW scalar publication/incremental activation and the other V2 business
+  terminals remain open. No final Gate, generated-doc pass or release occurred.
+
 ### Profile-guided SQL scalar conversion fast path (overall implementation incomplete)
 
 - A temporary cProfile probe around the 40,004-row complete reader found
