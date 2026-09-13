@@ -399,6 +399,10 @@ def test_complete_flow_bundle_without_project_financial_publication(postgres_dsn
 
             backend_options = {"loop_factory": lambda: asyncio.SelectorEventLoop(selectors.SelectSelector())}
         with _client(events, repository=repository, provider=provider, auth_backend=Auth(), backend_options=backend_options) as client:
+            def forbidden_page_warmup(*args, **kwargs):
+                raise AssertionError("complete FLOW must not scan the legacy organization page inventory")
+
+            monkeypatch.setattr(provider, "warm_flow_projection", forbidden_page_warmup)
             params = {"scope_key": "project-1", "view_key": "flow", "complete_flow": "true"}
             class RecordingClient:
                 @contextmanager
@@ -685,8 +689,13 @@ def test_complete_flow_one_detail_query_matches_legacy_pages(postgres_dsn, proje
                 for table in ("source_transactions", "business_flow_projection_leaf_rows", "business_adjustment_history"):
                     await conn.execute("analyze " + table)
             started = perf_counter()
-            complete = await asyncio.to_thread(provider.read_complete_flow_projection_at_event,
-                project_ids=projects, event_sequence=7)
+            with monkeypatch.context() as complete_path:
+                def forbidden_native_encoding(*args, **kwargs):
+                    raise AssertionError("complete runtime inputs encoded a discarded native checksum")
+
+                complete_path.setattr("business_api.postgres_read_models._flow_canonical_hash", forbidden_native_encoding)
+                complete = await asyncio.to_thread(provider.read_complete_flow_projection_at_event,
+                    project_ids=projects, event_sequence=7)
             record_property("complete_reader_ms", (perf_counter() - started) * 1000)
             record_property("complete_reader_sql_count", len(provider.queries))
             assert provider._flow_base_cache_payload is None, "complete reads must not retain legacy full-text inventories"

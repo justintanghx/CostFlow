@@ -1689,7 +1689,9 @@ def create_app(
         scope = _require_runtime_scope_access(scope_key, user)
         provider: ReadModelProvider = app.state.read_model_provider
         try:
-            if presentation_contract_version != PRESENTATION_CONTRACT_VERSION:
+            # Complete reads build their own consistent inventory. Warming the
+            # legacy organization pages first duplicates that scan and cache.
+            if presentation_contract_version != PRESENTATION_CONTRACT_VERSION and not complete_flow:
                 await await_flow_projection_warm(view_key)
             event_store: ChangeEventStore = app.state.change_event_store
             event_scope_keys = await _runtime_event_scope_keys(
@@ -1842,7 +1844,7 @@ def create_app(
         scope = _require_runtime_scope_access(scope_key, user)
         provider: ReadModelProvider = app.state.read_model_provider
         try:
-            if presentation_contract_version != PRESENTATION_CONTRACT_VERSION:
+            if presentation_contract_version != PRESENTATION_CONTRACT_VERSION and not complete_flow:
                 await await_flow_projection_warm(view_key)
             event_store: ChangeEventStore = app.state.change_event_store
             event_scope_keys = await _runtime_event_scope_keys(

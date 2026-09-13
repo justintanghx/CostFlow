@@ -19,6 +19,29 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Remove discarded complete-input encoding and legacy prewarm (overall implementation incomplete)
+
+- The dedicated complete runtime input reader no longer JSON-encodes the whole
+  native payload for `canonical_hash`, which the runtime normalizer discards.
+  Legacy page readers retain that contract. SQL row checksums, normalization
+  parity checks, final envelope/root, body digest and end/EOF validation remain.
+- Complete snapshot and manifest endpoints no longer await the old organization
+  page-cache warmup, regardless of presentation contract. Their own consistent
+  complete read still validates source readiness. A real API test exposed this
+  prewarm while checking discarded encoding; it had performed an extra inventory
+  scan before the requested complete scan. Non-complete legacy entry is unchanged.
+- Five PostgreSQL checks passed: complete reader equality with legacy pages for
+  organization/project/empty scopes, and both complete bundle authorities
+  (`.codex/complete-flow-native-checksum.xml`). The reader test forbids the native
+  encoder specifically during complete reads. After removing prewarm, both API
+  paths passed while legacy warmup was forbidden
+  (`.codex/complete-flow-no-page-warmup.xml`). API/read-model regression: 80 passed
+  (`.codex/complete-flow-read-regression.xml`).
+- No 40k performance qualification: current host free physical memory was
+  1,465,920 KiB and free virtual/commit capacity 1,550,444 KiB. The host resource
+  anomaly remains unresolved; no services/settings were changed. Full performance,
+  FLOW transaction deltas and all remaining plan terminals are still required.
+
 ### Cold FLOW manifests and one-transfer bootstrap (overall implementation incomplete)
 
 - Migration 079 adds the existing small manifest projection, its digest and an

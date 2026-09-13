@@ -1934,7 +1934,12 @@ class PostgresReadModelProvider:
     def read_complete_flow_projection_at_event(
         self, *, project_ids: tuple[str, ...], event_sequence: int = 0,
     ) -> dict[str, Any]:
-        """Read the full authorized FLOW in one consistent database transaction."""
+        """Read complete runtime inputs, with their row checksum and footer.
+
+        The runtime normalizer discards native canonical_hash; complete inputs
+        omit that unused whole-object encoding. The published runtime envelope
+        still computes and verifies its own complete content identity.
+        """
         return self._flow_projection_transaction(
             project_ids=project_ids, limit=1, cursor="", max_limit=1,
             event_sequence=event_sequence, complete_scan=True,
@@ -2969,7 +2974,8 @@ class PostgresReadModelProvider:
             "source_complete": True,
             "empty_authority_verified": not details and not has_more and not cursor,
         }
-        payload["canonical_hash"] = _flow_canonical_hash(payload)
+        if not complete_scan:
+            payload["canonical_hash"] = _flow_canonical_hash(payload)
         return payload
 
     def project_budget(
