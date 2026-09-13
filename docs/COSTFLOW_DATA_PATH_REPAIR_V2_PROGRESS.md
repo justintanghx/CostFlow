@@ -36,6 +36,24 @@ No production changes, final Gate, production migrations or performance claims h
 made. Each status requires evidence; a passing pure helper test does not satisfy
 PostgreSQL, real UI, independent clients or the full-scale timing requirements.
 
+## Domain before-image root guard checkpoint, 2026-09-13
+
+- Root preparation now requires server-derived canonical before-images, matching
+  every affected existing node to the persisted index. A valid root alone
+  cannot authorize a patch calculated from stale values. Omission explicitly
+  asserts a new node; duplicate/unrelated images and false presence fail.
+- Validation reuses the touched buckets, with no added SQL, business-body read
+  or full packet decode. Empty patches still need only the scoped head read.
+- Ten focused root tests and one real PostgreSQL transaction test passed;
+  Ruff and diff checks passed. Evidence: `.codex/project-root-before-images.xml`
+  and `.codex/project-root-before-images-postgres.xml`. The database test rejects
+  a wrong financial before-image under the correct root and retains committed
+  physical-row, peer-isolation and fault-rollback assertions.
+- Complete scalar node assembly and desktop activation remain pending. The
+  source membership field is also consumed by ledger cross-project warnings;
+  it has not been dropped to bypass the outgoing-event permission boundary.
+  No production change, final Gate or performance qualification occurred.
+
 ## Transactional root CAS checkpoint, 2026-09-13
 
 - Migration 073 adds a delta sequence and last operation identity to content

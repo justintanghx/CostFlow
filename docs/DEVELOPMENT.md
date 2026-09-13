@@ -3493,4 +3493,9 @@ sequence, root) for compare-and-swap, updating only named nodes in the caller's
 transaction. Empty patches write nothing; full publication resets the sequence.
 This storage primitive does not itself validate a business edit or publish its
 outbox. The scalar path must assemble and validate every canonical node change
-before using it with financial writes and delivery.
+before using it with financial writes and delivery. Preparation requires the
+server's canonical before-images for every existing affected node; omission
+asserts a new identity. Each image must match its persisted node hash even when
+the overall root is valid. Stale inputs, accidental insertion over an existing
+node, duplicate or unrelated before-images fail without writes. This check
+uses the already-read touched buckets and adds no SQL or whole-packet decode.

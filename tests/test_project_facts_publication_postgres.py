@@ -66,21 +66,25 @@ def test_project_content_index_publication_is_scoped_and_atomic(postgres_dsn, mo
                     old_nodes = {row["row_key"]: row for row in project_content_nodes(facts)}
                     upserts = [row for row in project_content_nodes(candidate) if old_nodes.get(row["row_key"]) != row]
                     assert len(upserts) == 1
+                    before_nodes = [old_nodes[row["row_key"]] for row in upserts]
+                    with pytest.raises(ValueError, match="before-image differs"):
+                        await content.prepare_project_content_patch(cur, org_id="local", project_id="project-1",
+                            expected_root=index.root, before_nodes=upserts, upserts=upserts)
                     patch = await content.prepare_project_content_patch(cur, org_id="local", project_id="project-1",
-                        expected_root=index.root, upserts=upserts)
+                        expected_root=index.root, before_nodes=before_nodes, upserts=upserts)
                     assert patch.changes["target_manifest"] == project_bucket_index(candidate).manifest()
                     number = bucket_id(upserts[0]["row_key"])
                     assert patch.hash_rows_read == len(index.row_hashes(number)) < index.row_count
                     assert patch.rows_read == 1 + patch.hash_rows_read and patch.sql_statement_count == 2
                     assert len(patch.changes["upserted_hashes"]) == 1 and patch.changes["deleted_node_keys"] == []
                     unchanged = await content.prepare_project_content_patch(cur, org_id="local", project_id="project-1",
-                        expected_root=index.root)
+                        expected_root=index.root, before_nodes=[])
                     assert unchanged.changes["target_manifest"] == index.manifest()
                     assert unchanged.rows_read == unchanged.sql_statement_count == 1
                     assert unchanged.hash_rows_read == 0
                     with pytest.raises(ValueError, match="baseline has changed"):
                         await content.prepare_project_content_patch(cur, org_id="local", project_id="project-1",
-                            expected_root="0" * 64, upserts=upserts)
+                            expected_root="0" * 64, before_nodes=before_nodes, upserts=upserts)
                     await content.persist_project_content_index(cur, org_id="local", project_id="project-1",
                         revision=int(facts["revision"]), facts=facts, digest=stored["content_hash"])
                     await cur.execute("select project_id,node_key,bucket_id,node_hash,xmin::text as physical "
@@ -122,7 +126,7 @@ def test_project_content_index_publication_is_scoped_and_atomic(postgres_dsn, mo
                     assert committed_head["manifest"] == patch.changes["target_manifest"]
                     assert committed_head["last_operation_id"] == "root-edit-1"
                     current_empty = await content.prepare_project_content_patch(cur, org_id="local", project_id="project-1",
-                        expected_root=receipt["target_root"])
+                        expected_root=receipt["target_root"], before_nodes=[])
                     empty_receipt = await content.persist_project_content_patch(cur, current_empty, operation_id="empty-edit")
                     assert empty_receipt["target_delta_sequence"] == 1 and empty_receipt["rows_written"] == 0
                     with pytest.raises(ValueError, match="lost its baseline"):
@@ -133,7 +137,8 @@ def test_project_content_index_publication_is_scoped_and_atomic(postgres_dsn, mo
                     following["leaves"][0]["split_amount"] = 45.75
                     new_values = {row["row_key"]: row for row in project_content_nodes(following)}
                     next_patch = await content.prepare_project_content_patch(cur, org_id="local", project_id="project-1",
-                        expected_root=receipt["target_root"], upserts=[new_values[upserts[0]["row_key"]]])
+                        expected_root=receipt["target_root"], before_nodes=upserts,
+                        upserts=[new_values[upserts[0]["row_key"]]])
 
                     class FailingCursor:
                         def __getattr__(self, name):

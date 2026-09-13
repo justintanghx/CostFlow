@@ -78,8 +78,13 @@ def verify_project_bucket_manifest(payload):
     return index
 
 
-def prepare_project_bucket_patch(manifest, *, org_id, project_id, buckets, upserts=(), deletes=()):
-    """Compute a target from verified touched buckets, never from a whole packet."""
+def prepare_project_bucket_patch(manifest, *, org_id, project_id, buckets, before_nodes, upserts=(), deletes=()):
+    """Verify the domain before-images against touched buckets before deriving a target.
+
+    Every existing changed node needs its canonical before-image. An omitted
+    before-image asserts absence (an insertion), not permission to overwrite
+    whatever happens to be stored under a valid root.
+    """
     context = {"schema": ProjectBucketIndex.schema, "org_id": org_id, "project_id": project_id}
     project_node_key(org_id, project_id)
     hashes = manifest.get("bucket_hashes") if isinstance(manifest, dict) else None
@@ -108,6 +113,17 @@ def prepare_project_bucket_patch(manifest, *, org_id, project_id, buckets, upser
                 or _bucket_hash(rows) != hashes[number]):
             raise ValueError("project content bucket differs from its baseline manifest")
         working[number] = dict(rows)
+    before = {}
+    for row in before_nodes:
+        if not isinstance(row, dict) or row.get("row_key") not in keys:
+            raise ValueError("project content before-image is outside the patch")
+        key = row["row_key"]
+        if key in before:
+            raise ValueError("project content before-image repeats a node identity")
+        before[key] = _hash(row)
+    for key in keys:
+        if working[bucket_id(key)].get(key) != before.get(key):
+            raise ValueError("project content before-image differs from its published baseline")
     removed = []
     for key in deletes:
         if working[bucket_id(key)].pop(key, None) is None:

@@ -20,12 +20,14 @@ class PreparedProjectContentPatch:
     sql_statement_count: int
 
 
-async def prepare_project_content_patch(cur, *, org_id, project_id, expected_root, upserts=(), deletes=()):
+async def prepare_project_content_patch(cur, *, org_id, project_id, expected_root, before_nodes, upserts=(), deletes=()):
     """Lock the scoped baseline and read only buckets needed by a server patch.
 
     The caller owns authorization, publication locks and the transaction. This
     does not persist or claim an edit: its target must accompany the financial
     writes/outbox and later be atomically stored under the same baseline lock.
+    Before-images come from the server's locked financial inputs, never from a
+    client's claimed old values. Missing images assert that nodes are new.
     """
     from costflow.services.flow_bucket_hash import bucket_id
     from costflow.services.project_bucket_hash import prepare_project_bucket_patch
@@ -48,7 +50,7 @@ async def prepare_project_content_patch(cur, *, org_id, project_id, expected_roo
                 raise ValueError("project content index contains an invalid node identity")
             buckets[number][key] = row["node_hash"]
     patch = prepare_project_bucket_patch(head["manifest"], org_id=org_id, project_id=project_id,
-                                         buckets=buckets, upserts=upserts, deletes=deletes)
+                                         buckets=buckets, before_nodes=before_nodes, upserts=upserts, deletes=deletes)
     count = sum(map(len, buckets.values()))
     return PreparedProjectContentPatch(org_id, project_id, head["publication_revision"], head["delta_sequence"],
                                        freeze_flow_value(patch), count, count + 1, 2 if touched else 1)

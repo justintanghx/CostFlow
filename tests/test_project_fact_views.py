@@ -585,14 +585,16 @@ def test_project_bucket_changes_match_complete_root_and_reuse_untouched_buckets(
     from costflow.services.project_bucket_hash import prepare_project_bucket_patch
 
     buckets = {number: dict(before.row_hashes(number)) for number in touched}
+    before_nodes = [old_nodes[row["row_key"]] for row in upserts]
     patch = prepare_project_bucket_patch(before.manifest(), org_id=packet["org_id"], project_id=packet["project_id"],
-                                         buckets=buckets, upserts=upserts)
+                                         buckets=buckets, before_nodes=before_nodes, upserts=upserts)
     assert patch["target_manifest"] == changed.manifest()
     assert len(patch["upserted_hashes"]) == 2
     assert set(patch["changed_bucket_hashes"]) == {str(number) for number in touched}
     for failure in ("bucket_hash", "missing_bucket", "context", "duplicate", "delete_missing"):
         broken = deepcopy(buckets)
-        arguments = {"org_id": packet["org_id"], "project_id": packet["project_id"], "buckets": broken, "upserts": upserts}
+        arguments = {"org_id": packet["org_id"], "project_id": packet["project_id"], "buckets": broken,
+                     "before_nodes": before_nodes, "upserts": upserts}
         if failure == "bucket_hash":
             number = next(iter(broken))
             broken[number][next(iter(broken[number]))] = "0" * 64
@@ -635,12 +637,47 @@ def test_project_bucket_patch_node_membership_matches_complete_content(action):
         upserts = [next(iter(old.values()))]
     touched = {bucket_id(key) for key in deletes} | {bucket_id(row["row_key"]) for row in upserts}
     patch = prepare_project_bucket_patch(index.manifest(), org_id="local", project_id="project-1",
-        buckets={number: dict(index.row_hashes(number)) for number in touched}, upserts=upserts, deletes=deletes)
+        buckets={number: dict(index.row_hashes(number)) for number in touched},
+        before_nodes=[old[key] for key in {*deletes, *(row["row_key"] for row in upserts)} if key in old],
+        upserts=upserts, deletes=deletes)
     assert patch["target_manifest"] == project_bucket_index(target).manifest()
     assert len(patch["upserted_hashes"]) == (1 if action == "insert" else 0)
     assert len(patch["deleted_node_keys"]) == (1 if action == "delete" else 0)
     if action == "noop":
         assert patch["changed_bucket_hashes"] == {}
+
+
+@pytest.mark.parametrize("failure", ["old_amount", "missing_existing", "duplicate", "unrelated", "false_presence"])
+def test_project_bucket_patch_rejects_wrong_domain_baseline_under_valid_root(failure):
+    from costflow.services.flow_bucket_hash import bucket_id
+    from costflow.services.project_bucket_hash import (
+        prepare_project_bucket_patch,
+        project_bucket_index,
+        project_content_nodes,
+    )
+
+    _, _, packet = _canonical_financial_fixture()
+    index = project_bucket_index(packet)
+    nodes = list(project_content_nodes(packet))
+    old = next(row for row in nodes if row["row_key"].startswith('["leaf",'))
+    updated = deepcopy(old)
+    updated["value"]["split_amount"] = 35.75
+    before_nodes = [deepcopy(old)]
+    if failure == "old_amount":
+        before_nodes[0]["value"]["split_amount"] = -999
+    elif failure == "missing_existing":
+        before_nodes = []
+    elif failure == "duplicate":
+        before_nodes *= 2
+    elif failure == "unrelated":
+        before_nodes.append(next(row for row in nodes if row["row_key"] != old["row_key"]))
+    else:
+        updated["row_key"] = '[\"leaf\",\"absent\"]'
+        before_nodes[0]["row_key"] = updated["row_key"]
+    number = bucket_id(updated["row_key"])
+    with pytest.raises(ValueError, match="before-image"):
+        prepare_project_bucket_patch(index.manifest(), org_id="local", project_id="project-1",
+            buckets={number: dict(index.row_hashes(number))}, before_nodes=before_nodes, upserts=[updated])
 
 
 def test_compact_project_metadata_rebuilds_financial_and_status_identity_together():
