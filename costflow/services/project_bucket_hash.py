@@ -105,6 +105,54 @@ def advance_project_edit_metadata(metadata, binding, *, project_id, record_count
             "upserts": upserts, "flow_identity": target_flow}
 
 
+def project_financial_content_nodes(row):
+    """One financial summary and individually addressable cost-code facts."""
+    project, values = row["project_id"], row["values"]
+    for fact in values.get("financial_by_cost_code", ()):
+        yield {"row_key": project_node_key("financial_fact", project, fact["cost_code"]), "value": fact}
+    yield {"row_key": project_node_key("financial", project), "value": {**row, "values": {
+        key: value for key, value in values.items() if key != "financial_by_cost_code"}}}
+
+
+def project_financial_node_changes(before, after):
+    if before["project_id"] != after["project_id"]:
+        raise ValueError("project financial node patch changes project identity")
+    old, new = {}, {}
+    for rows, target in ((project_financial_content_nodes(before), old), (project_financial_content_nodes(after), new)):
+        for row in rows:
+            if row["row_key"] in target:
+                raise ValueError("project financial node identity is duplicated")
+            target[row["row_key"]] = row
+    upserts = [row for key, row in new.items() if row != old.get(key)]
+    deletes = sorted(old.keys() - new.keys())
+    return {"before_nodes": [old[row["row_key"]] for row in upserts if row["row_key"] in old] + [old[key] for key in deletes],
+            "upserts": upserts, "deletes": deletes}
+
+
+def project_comparison_node_changes(previous, delta):
+    """Retain only changed comparison before-images from the existing read."""
+    def node(row):
+        value = {**row, **{key: str(row[key]) if row[key] is not None else None
+                           for key in ("ledger_amount", "flow_amount")}}
+        return {"row_key": project_node_key("comparison", row["row_kind"], row["row_id"]), "value": value}
+    old = {}
+    for row in previous:
+        item = node(row)
+        if item["row_key"] in old:
+            raise ValueError("project comparison baseline identity is duplicated")
+        old[item["row_key"]] = item
+    upserts = [node(row) for row in delta["upserts"]]
+    deletes = [project_node_key("comparison", row["row_kind"], row["row_id"]) for row in delta["deletes"]]
+    keys = [row["row_key"] for row in upserts] + deletes
+    if len(set(keys)) != len(keys) or any(key not in old for key in deletes):
+        raise ValueError("project comparison node patch identities are invalid")
+    before = [old[key] for key in keys if key in old]
+    key = project_node_key("scope", "ledger_comparison_hash")
+    before.append({"row_key": key, "value": delta["base_hash"]})
+    upserts.append({"row_key": key, "value": delta["target_hash"]})
+    return {"before_nodes": before, "upserts": upserts, "deletes": deletes}
+
+
 def project_content_nodes(payload, *, schema=ProjectBucketIndex.schema):
     """Hash shared source bodies once; source positions are transport details."""
     def node(parts, value, **extra):
@@ -148,12 +196,7 @@ def project_content_nodes(payload, *, schema=ProjectBucketIndex.schema):
     for row in scope.get("ledger_comparisons", ()):
         yield node(("comparison", row["row_kind"], row["row_id"]), row)
     for row in scope["project_financial_rows"]:
-        project = row["project_id"]
-        values = row["values"]
-        for fact in values.get("financial_by_cost_code", ()):
-            yield node(("financial_fact", project, fact["cost_code"]), fact)
-        yield node(("financial", project), {**row, "values": {
-            key: value for key, value in values.items() if key != "financial_by_cost_code"}})
+        yield from project_financial_content_nodes(row)
     for key, value in scope.items():
         if key not in {"ledger_comparisons", "project_financial_rows"}:
             yield node(("scope", key), value)

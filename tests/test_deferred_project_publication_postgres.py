@@ -240,6 +240,26 @@ def test_scalar_receipt_contains_recomputed_saved_ledger_annotation(postgres_dsn
             assert {key: value for key, value in server_metadata.items() if key != "base_root"} == financial_candidate.metadata_changes
             candidate_facts = financial_candidate.project_facts
             assert candidate_facts is not None and "bucket_manifest" not in candidate_facts
+            import json
+
+            from costflow.services.project_bucket_hash import project_content_nodes
+
+            base_nodes = {row["row_key"]: row for row in project_content_nodes(base_facts)}
+            target_nodes = {row["row_key"]: row for row in project_content_nodes(candidate_facts)}
+            for name, categories in (("financial_node_changes", {"financial", "financial_fact"}),
+                                     ("comparison_node_changes", {"comparison"})):
+                def selected(key, categories=categories, name=name):
+                    parts = json.loads(key)
+                    return parts[0] in categories or (name == "comparison_node_changes" and
+                        parts == ["scope", "ledger_comparison_hash"])
+                expected_upserts = {key: row for key, row in target_nodes.items()
+                                    if selected(key) and row != base_nodes.get(key)}
+                expected_deletes = {key for key in base_nodes.keys() - target_nodes.keys() if selected(key)}
+                expected_before = {key: base_nodes[key] for key in expected_upserts.keys() | expected_deletes if key in base_nodes}
+                node_changes = publications[0][name]["project-1"]
+                assert {row["row_key"]: row for row in node_changes["upserts"]} == expected_upserts
+                assert set(node_changes["deletes"]) == expected_deletes
+                assert {row["row_key"]: row for row in node_changes["before_nodes"]} == expected_before
             binding_revision = committed["project_binding"]["project_revision"]
             stored_financial = (await _rows(repository, "select values,output_revision from "
                 "business_project_financial_current_read where project_id='project-1'"))[0]

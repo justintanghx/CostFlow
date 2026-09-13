@@ -3542,3 +3542,12 @@ monotonic target versions and a timezone-bound generation time. The desktop
 also compares its leaf-derived count with this result. These metadata changes
 remain internal preparation until all business nodes participate in root CAS;
 they are not an independent success receipt or client activation authority.
+
+Scalar publication now also prepares per-project financial node changes from
+its existing before/after authority values. The full and incremental paths
+share the same financial summary/cost-code node encoding. Display-only edits
+retain exact financial values while binding the appropriate publication row.
+Saved-ledger refresh retains only changed comparison before-images from its
+existing read, with exact decimal strings and the comparison-summary hash node.
+These internal changes add no database read and are not copied into the ACK;
+complete leaf/source/authority coverage must join them before root activation.

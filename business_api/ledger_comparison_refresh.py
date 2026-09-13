@@ -79,6 +79,7 @@ async def refresh_ledger_comparisons(cur, job, *, input_generation=None, org_id=
     capture_deltas = job.get("_edit_mutation_scope") is not None
     if capture_deltas:
         job["_ledger_comparison_deltas"] = {}
+        job["_ledger_comparison_node_changes"] = {}
     scope = guard.scope
     await cur.execute(
         """select ledger.project_id from business_financial_ledgers ledger
@@ -229,5 +230,9 @@ async def refresh_ledger_comparisons(cur, job, *, input_generation=None, org_id=
                     "deletes": [{"row_kind": item["row_kind"], "row_id": item["row_id"]}
                                 for item in changes if item["action"] == "delete"],
                 }
+                from costflow.services.project_bucket_hash import project_comparison_node_changes
+
+                job["_ledger_comparison_node_changes"][project_id] = project_comparison_node_changes(
+                    previous, job["_ledger_comparison_deltas"][project_id])
             changed.add(project_id)
     return changed

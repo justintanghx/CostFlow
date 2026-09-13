@@ -221,6 +221,7 @@ async def publish_scalar_edit(cur, prepared: ScalarEditPreparation, *, expected_
     # A display-only edit still names the financial generation the client may
     # retain. This read does not create a financial version or financial work.
     unchanged_refs = {}
+    unchanged_values = {}
     unchanged_projects = sorted(set(context_projects) - values.keys())
     if unchanged_projects:
         await cur.execute("select project_id,values,output_revision from business_project_financial_current_read "
@@ -230,6 +231,7 @@ async def publish_scalar_edit(cur, prepared: ScalarEditPreparation, *, expected_
             "value_hash": canonical_content_hash(row["values"]),
             "revision": row["values"]["financial_output_revision"]} for row in financial_rows}
         publication_revisions.update({row["project_id"]: row["output_revision"] for row in financial_rows})
+        unchanged_values = {row["project_id"]: row["values"] for row in financial_rows}
     contract_contexts = await _build_with_transaction_reader(cur, lambda fetchall: {
         project: read_cost_scope_contract_rows(fetchall, org_id=after["org_id"], project_ids=(project,))
         for project in context_projects})
@@ -283,13 +285,28 @@ async def publish_scalar_edit(cur, prepared: ScalarEditPreparation, *, expected_
     bindings = {project: {"schema_version": "project_scalar_binding.v1", "project_id": project,
         "project_revision": publication_revisions[project], "flow_revision": flow.output_revision,
         "generated_at": generated_at} for project in context_projects}
-    from costflow.services.project_bucket_hash import advance_project_edit_metadata
+    from costflow.services.project_bucket_hash import (
+        advance_project_edit_metadata,
+        project_financial_node_changes,
+        project_node_key,
+    )
 
     metadata_changes = {project: {"base_root": baseline["root"], **advance_project_edit_metadata(
         baseline["metadata"], bindings[project], project_id=project, record_count_delta=record_count_deltas.get(project, 0))}
         for project, baseline in (prepared.content_baselines or {}).items() if project in bindings}
+    financial_nodes = {}
+    for project, baseline in (prepared.content_baselines or {}).items():
+        if project not in bindings:
+            continue
+        old = prior[project] if project in prior else unchanged_values[project]
+        current = values[project] if project in values else unchanged_values[project]
+        old_revision = int(baseline["metadata"][project_node_key("metadata", "revision")]["value"])
+        financial_nodes[project] = project_financial_node_changes(
+            {"project_id": project, "values": old, "output_revision": old_revision},
+            {"project_id": project, "values": current, "output_revision": bindings[project]["project_revision"]})
     return {"leaf": after, "presentation_leaf": display_rows[0], **supplier_delta, "project_bindings": bindings,
-            "metadata_changes": metadata_changes,
+            "metadata_changes": metadata_changes, "financial_node_changes": financial_nodes,
+            "comparison_node_changes": prepared.job.get("_ledger_comparison_node_changes", {}),
             "unchanged_financial_refs": unchanged_refs,
             "normalized_presentation_leaf": normalized,
             "contract_context_refs": contract_context_refs,

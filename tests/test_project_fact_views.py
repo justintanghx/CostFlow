@@ -838,6 +838,75 @@ def test_bounded_edit_metadata_advancement_matches_complete_binding(count_delta)
             advance_project_edit_metadata(bad, target, project_id="project-1", record_count_delta=delta)
 
 
+@pytest.mark.parametrize("action", ["update", "insert", "delete", "noop"])
+def test_financial_content_node_changes_match_complete_root(action):
+    from costflow.services.flow_bucket_hash import bucket_id
+    from costflow.services.project_bucket_hash import (
+        prepare_project_bucket_patch,
+        project_bucket_index,
+        project_financial_node_changes,
+    )
+
+    before = {"project_id": "project-1", "output_revision": 1, "values": {
+        "financial_by_cost_code": [{"cost_code": "01", "dynamic_cost": "10"}, {"cost_code": "02", "dynamic_cost": "20"}],
+        "total": "30"}}
+    after = deepcopy(before)
+    if action == "update":
+        after["values"]["financial_by_cost_code"][0]["dynamic_cost"], after["values"]["total"] = "11", "31"
+    elif action == "insert":
+        after["values"]["financial_by_cost_code"].append({"cost_code": "03", "dynamic_cost": "10"})
+        after["values"]["total"] = "40"
+    elif action == "delete":
+        after["values"]["financial_by_cost_code"].pop()
+        after["values"]["total"] = "10"
+    packet = {"schema_version": "project_facts.v3", "org_id": "local", "project_id": "project-1",
+        "source_records": [], "leaves": [], "scope": {"project_financial_rows": [before]}}
+    target = {**packet, "scope": {"project_financial_rows": [after]}}
+    index = project_bucket_index(packet)
+    changes = project_financial_node_changes(before, after)
+    keys = [row["row_key"] for row in changes["upserts"]] + changes["deletes"]
+    patch = prepare_project_bucket_patch(index.manifest(), org_id="local", project_id="project-1",
+        buckets={bucket_id(key): dict(index.row_hashes(bucket_id(key))) for key in keys}, **changes)
+    assert patch["target_manifest"] == project_bucket_index(target).manifest()
+    if action == "noop":
+        assert changes == {"before_nodes": [], "upserts": [], "deletes": []}
+
+
+def test_comparison_content_nodes_preserve_exact_money_and_changed_membership():
+    from decimal import Decimal
+
+    from costflow.services.financial_ledger import comparison_content_hash
+    from costflow.services.flow_bucket_hash import bucket_id
+    from costflow.services.project_bucket_hash import (
+        prepare_project_bucket_patch,
+        project_bucket_index,
+        project_comparison_node_changes,
+    )
+
+    row = {"row_kind": "flow", "row_id": "leaf-1", "status": "matched", "ledger_amount": "10.00",
+           "flow_amount": "10.00", "line_refs": [], "project_names": [], "reason": ""}
+    previous = [row, {**row, "row_id": "removed"}]
+    target = [{**row, "status": "mismatch", "flow_amount": "10.01"}, {**row, "row_id": "added"}]
+    before_hash, target_hash = comparison_content_hash(previous), comparison_content_hash(target)
+    delta = {"base_hash": before_hash, "target_hash": target_hash, "upserts": target,
+             "deletes": [{"row_kind": "flow", "row_id": "removed"}]}
+    db_rows = [{**item, "ledger_amount": Decimal(item["ledger_amount"]), "flow_amount": Decimal(item["flow_amount"])}
+               for item in previous]
+    changes = project_comparison_node_changes(db_rows, delta)
+    packet = {"schema_version": "project_facts.v3", "org_id": "local", "project_id": "project-1",
+        "source_records": [], "leaves": [], "scope": {"project_financial_rows": [],
+        "ledger_comparisons": previous, "ledger_comparison_hash": before_hash}}
+    after = {**packet, "scope": {**packet["scope"], "ledger_comparisons": target, "ledger_comparison_hash": target_hash}}
+    index = project_bucket_index(packet)
+    keys = [row["row_key"] for row in changes["upserts"]] + changes["deletes"]
+    patch = prepare_project_bucket_patch(index.manifest(), org_id="local", project_id="project-1",
+        buckets={bucket_id(key): dict(index.row_hashes(bucket_id(key))) for key in keys}, **changes)
+    assert patch["target_manifest"] == project_bucket_index(after).manifest()
+    assert len(changes["before_nodes"]) == len(changes["upserts"]) == 3
+    assert len(changes["deletes"]) == 1
+    assert db_rows[0]["flow_amount"] == Decimal("10.00")
+
+
 def test_compact_project_metadata_rebuilds_financial_and_status_identity_together():
     from costflow.services.project_facts import project_facts_v2, project_native_metadata
     from costflow.services.scope_status_summary import (

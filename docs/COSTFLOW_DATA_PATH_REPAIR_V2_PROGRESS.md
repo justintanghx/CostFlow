@@ -36,6 +36,29 @@ No production changes, final Gate, production migrations or performance claims h
 made. Each status requires evidence; a passing pure helper test does not satisfy
 PostgreSQL, real UI, independent clients or the full-scale timing requirements.
 
+## Financial and comparison root-node preparation checkpoint, 2026-09-13
+
+- Real scalar publication now derives financial summary/cost-code node changes
+  from its existing authoritative before/after values. Complete publication
+  and incremental preparation share the same node encoder. Exact unchanged
+  financial values are retained for display-only edits; publication row
+  identity is bound separately from immutable financial content versions.
+- Saved-ledger refresh keeps changed comparison before-images from the old
+  rows it already reads. It includes insertion/deletion membership and the
+  comparison-summary hash node, preserving decimal strings. The internal job
+  and publication retain these changes without extra SQL or larger ACKs.
+- Seventeen focused node/root checks and nine real PostgreSQL edit paths
+  passed; Ruff/diff checks passed. The real saved-ledger edit compares both
+  node groups against the complete desktop candidate's actual before/after
+  content nodes, including before-images and deleted identities. Pure checks
+  cover financial update/insert/delete/no-op and comparison amount/membership
+  changes with exact Decimal conversion.
+- Evidence: `.codex/scalar-business-nodes.xml` and
+  `.codex/scalar-business-nodes-postgres.xml`. Leaf/source and edit-authority
+  node preparation still must join these groups before complete root CAS and
+  ACK/SSE activation. No migration, production change, final Gate, generated
+  docs or performance terminal was claimed in this slice.
+
 ## Shared edit metadata transition checkpoint, 2026-09-13
 
 - Real scalar preparation now reads/locks only eligible v2 former/target
