@@ -21,6 +21,56 @@ from tests.test_projection_replay_postgres import _business_hashes
 postgres_dsn = _postgres_dsn
 
 
+def test_comparison_storage_writes_only_changed_rows(postgres_dsn):
+    from business_api.ledger_projection import store_comparisons
+
+    def row(identity, amount="10.00"):
+        return {"row_kind": "flow", "row_id": identity, "status": "matched", "ledger_amount": amount,
+                "flow_amount": amount, "line_refs": [], "project_names": ["Project"], "reason": ""}
+
+    async def scenario():
+        repository = PostgresBusinessRepository(postgres_dsn)
+        try:
+            async def save(rows, project="project-1", revision=1):
+                async with repository._pool.connection() as conn:
+                    async with conn.cursor() as cur:
+                        return await store_comparisons(cur, org_id="local", project_id=project, revision=revision, rows=rows)
+
+            async def physical():
+                async with repository._pool.connection() as conn:
+                    records = await (await conn.execute("select project_id,row_id,xmin::text as physical,is_deleted "
+                        "from business_financial_ledger_comparisons")).fetchall()
+                    return {(item["project_id"], item["row_id"]): (item["physical"], item["is_deleted"]) for item in records}
+
+            original = [row("a"), row("b"), row("c")]
+            await save(original)
+            await save([row("peer")], "project-2")
+            before = await physical()
+            assert await save(original) == []
+            assert await save(original, revision=2) == []
+            assert await physical() == before
+            changed = await save([row("a", "12.34"), row("c"), row("d")])
+            assert {(item["action"], item["row_id"]) for item in changed} == {("upsert", "a"), ("delete", "b"), ("upsert", "d")}
+            after = await physical()
+            assert after[("project-1", "c")] == before[("project-1", "c")]
+            assert after[("project-2", "peer")] == before[("project-2", "peer")]
+            assert after[("project-1", "a")][0] != before[("project-1", "a")][0]
+            assert after[("project-1", "b")][1] == 1
+            restored = await save([row("a", "12.34"), row("b"), row("c"), row("d")])
+            assert restored == [{"action": "upsert", "row_kind": "flow", "row_id": "b"}]
+            assert (await physical())[("project-1", "b")][1] == 0
+            with pytest.raises(ValueError, match="unique"):
+                await save([row("a"), row("a")])
+            deleted = await save([])
+            assert len(deleted) == 4 and {item["action"] for item in deleted} == {"delete"}
+            assert await save([]) == []
+            assert (await physical())[("project-2", "peer")] == before[("project-2", "peer")]
+        finally:
+            await repository._pool.close()
+
+    _run_async(scenario())
+
+
 def test_comparison_refresh_waits_only_for_an_actual_financial_scope(postgres_dsn):
     from business_api.ledger_projection import comparison_published_or_pending
     from tests.test_projection_project_concurrency_postgres import _queue_job

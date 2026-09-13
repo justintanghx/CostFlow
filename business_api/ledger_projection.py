@@ -60,25 +60,48 @@ async def comparison_published_or_pending(cur, *, org_id, project_id, content_ha
 
 
 async def store_comparisons(cur, *, org_id, project_id, revision, rows):
+    """Persist actual annotation differences; publication seals bind freshness.
+
+    An unchanged row retains the ledger revision that last changed its body.
+    Current readiness is verified with the publication's comparison input hash.
+    """
     from psycopg.types.json import Jsonb
 
-    await cur.execute("update business_financial_ledger_comparisons set is_deleted=1 "
-                      "where org_id=%s and project_id=%s and is_deleted=0", (org_id, project_id))
-    for row in rows:
-        await cur.execute(
-            """insert into business_financial_ledger_comparisons(
+    incoming = [{**row, **{key: str(row[key]) if row[key] is not None else None
+                           for key in ("ledger_amount", "flow_amount")}} for row in rows]
+    identities = {(row["row_kind"], row["row_id"]) for row in incoming}
+    if len(identities) != len(incoming):
+        raise ValueError("ledger comparison identities must be unique")
+    await cur.execute(
+        """with incoming as materialized (
+            select * from jsonb_to_recordset(%s::jsonb) as item(
+                row_kind text,row_id text,status text,ledger_amount numeric,flow_amount numeric,
+                line_refs jsonb,project_names jsonb,reason text)
+        ), retired as (
+            update business_financial_ledger_comparisons stored set is_deleted=1
+            where stored.org_id=%s and stored.project_id=%s and stored.is_deleted=0
+              and not exists(select 1 from incoming where incoming.row_kind=stored.row_kind and incoming.row_id=stored.row_id)
+            returning stored.row_kind,stored.row_id
+        ), changed as (
+            insert into business_financial_ledger_comparisons as stored(
             org_id,project_id,row_kind,row_id,ledger_revision,status,ledger_amount,flow_amount,
             line_refs,project_names,reason,is_deleted)
-            values(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,0)
+            select %s,%s,row_kind,row_id,%s,status,ledger_amount,flow_amount,line_refs,project_names,reason,0
+            from incoming order by row_kind,row_id
             on conflict(org_id,project_id,row_kind,row_id) do update set
               ledger_revision=excluded.ledger_revision,status=excluded.status,
               ledger_amount=excluded.ledger_amount,flow_amount=excluded.flow_amount,
               line_refs=excluded.line_refs,project_names=excluded.project_names,
-              reason=excluded.reason,is_deleted=0""",
-            (org_id, project_id, row["row_kind"], row["row_id"], revision, row["status"],
-             row["ledger_amount"], row["flow_amount"], Jsonb(row["line_refs"]),
-             Jsonb(row["project_names"]), row["reason"]),
-        )
+              reason=excluded.reason,is_deleted=0
+            where (stored.status,stored.ledger_amount::text,stored.flow_amount::text,
+                   stored.line_refs,stored.project_names,stored.reason,stored.is_deleted)
+              is distinct from (excluded.status,excluded.ledger_amount::text,excluded.flow_amount::text,
+                                excluded.line_refs,excluded.project_names,excluded.reason,0)
+            returning row_kind,row_id
+        ) select 'delete' as action,row_kind,row_id from retired
+          union all select 'upsert' as action,row_kind,row_id from changed""",
+        (Jsonb(incoming), org_id, project_id, org_id, project_id, revision))
+    return [dict(row) for row in await cur.fetchall()]
 
 
 def load_ledger_details(fetchall, *, org_id, project_ids, limit):

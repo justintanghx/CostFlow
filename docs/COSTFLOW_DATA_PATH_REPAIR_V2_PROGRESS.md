@@ -36,6 +36,26 @@ No production changes, final Gate, production migrations or performance claims h
 made. Each status requires evidence; a passing pure helper test does not satisfy
 PostgreSQL, real UI, independent clients or the full-scale timing requirements.
 
+## Ledger annotation physical-write checkpoint, 2026-09-13
+
+- Found and removed a shared write amplification in `store_comparisons`: it
+  previously marked every active project annotation deleted and then performed
+  an upsert per result. One scoped SQL statement now retires missing identities
+  and upserts only new/changed bodies, returning actual changed identities.
+  Duplicate input identities fail before mutation. Restore and empty-result
+  behavior remain explicit; unrelated projects are not touched.
+- Unchanged bodies retain their original physical version, including across
+  a ledger revision advance. Readiness remains bound by the current comparison
+  input/content publication seal. Monetary scale remains part of comparison
+  equality to preserve the existing hash representation.
+- Eighteen real PostgreSQL paths passed. Direct storage evidence checks xmin
+  for unchanged rows, removal, restore, duplicates and empty replay. The real
+  scalar/ledger path now also proves that editing the Recipient A payment group
+  updates its mismatch while Recipient B's annotation and xmin stay unchanged.
+  Ruff/whitespace passed; architecture notes explain the retained row revision.
+- This reduces annotation SQL/write amplification; it is not an end-to-end
+  performance pass or completed GUI activation. Final Gate/deployment pending.
+
 ## Scalar leaf baseline checkpoint, 2026-09-13
 
 - Financial hashes alone cannot fence delayed display-only receipts: two

@@ -315,6 +315,13 @@ cross-project numbers, unknown-project records and Ramp candidates without addin
 an organization-wide readiness scan. Shared supplier aliases use coherent published
 names, preserving existing whitespace normalization and excluding mixed versions.
 
+Ledger annotation publication uses one scoped batch statement: retire absent
+identities, insert new identities and update changed bodies. Unchanged rows retain
+their physical versions and the ledger revision that last changed their body.
+Current readiness comes from the publication's comparison input/content hashes,
+not a requirement that all annotation rows carry one uniform ledger revision.
+Money text scale is preserved because it participates in the existing content hash.
+
 Future deployment must apply migrations057/058 and republish corrected project
 heads before claiming the changes live. All API/worker writers must use the same
 dependency protocol. Migration058 shares terminal-job coverage by content hash;

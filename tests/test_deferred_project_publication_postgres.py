@@ -159,6 +159,9 @@ def test_scalar_receipt_contains_recomputed_saved_ledger_annotation(postgres_dsn
             before = (await _rows(repository, "select status,flow_amount from business_financial_ledger_comparisons "
                                   "where row_id='published-1-0' and is_deleted=0"))[0]
             assert before["status"] == MATCHED and before["flow_amount"] == 50
+            peer_before = await _rows(repository, "select status,flow_amount,xmin::text as physical "
+                                      "from business_financial_ledger_comparisons where row_id='published-2-0' and is_deleted=0")
+            assert len(peer_before) == 1
             edit = MutationDryRunRequest(operation="update", entity_type="split_row", entity_id="published-1-0",
                 expected_revision=1, client_mutation_id=uuid.uuid4().hex,
                 payload={"project_id": "project-1", "field_key": "split_amount", "new_value": "35.75"})
@@ -173,6 +176,8 @@ def test_scalar_receipt_contains_recomputed_saved_ledger_annotation(postgres_dsn
             assert annotation == stored
             assert annotation["status"] == MISMATCH and annotation["flow_amount"] == "60.75"
             assert annotation["ledger_amount"] == "50.00"
+            assert await _rows(repository, "select status,flow_amount,xmin::text as physical "
+                               "from business_financial_ledger_comparisons where row_id='published-2-0' and is_deleted=0") == peer_before
         finally:
             await repository._pool.close()
 
