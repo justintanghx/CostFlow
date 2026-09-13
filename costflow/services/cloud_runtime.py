@@ -2397,6 +2397,7 @@ class HttpCloudRuntime:
             ScalarDeltaBaseMismatch,
             apply_financial_values,
             apply_scalar_project_leaves,
+            attach_scalar_flow_identity,
             attach_scalar_presentation,
             require_scalar_leaf_base,
             retain_financial_values,
@@ -2450,6 +2451,7 @@ class HttpCloudRuntime:
                             org_id=snapshot.manifest.scope.org_id, project_id=project)
                     candidate = attach_scalar_presentation(candidate, item, snapshot.payload["scope"])
                     candidate = apply_scalar_project_leaves(candidate, item, snapshot.payload)
+                    candidate = attach_scalar_flow_identity(candidate, item, snapshot.payload)
                 except ScalarDeltaBaseMismatch:
                     continue  # ACK/SSE may arrive after a newer independently verified generation.
                 candidates.append(candidate)

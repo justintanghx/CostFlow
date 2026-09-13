@@ -73,6 +73,9 @@ def scalar_committed_delta(prepared, publication, *, client_mutation_id):
                 "edited_field": prepared.field,
                 "base_leaf_revision": before["output_revision"] if before["project_id"] == project else None,
                 "target_leaf_revision": after["output_revision"], "dictionary_refs": dictionary_refs}
+        item["flow_identity_delta"] = {"schema_version": "project_flow_identity_delta.v1", "project_id": project,
+            "target_revision": str(publication["flow_revision"]),
+            "record_count_delta": publication.get("record_count_deltas", {}).get(project, 0)}
         if "presentation_leaf" in publication:
             item["presentation_schema"] = "project_flow_input.v1"
             item["presentation_leaf"] = publication["presentation_leaf"] if after["project_id"] == project else None
@@ -230,12 +233,23 @@ async def publish_scalar_edit(cur, prepared: ScalarEditPreparation, *, expected_
         entries={row["code"]: row for row in prepared.inputs.cost_code_rows},
         contract_entries=project_contract_entries(contract_contexts[after["project_id"]]),
         ledger_annotations={("flow", after["row_id"]): annotation})
+    record_count_deltas = {}
+    if prepared.before["project_id"] != after["project_id"]:
+        await cur.execute("select distinct recognized_project_id from business_flow_projection_leaf_rows "
+                          "where org_id=%s and source_key=%s and record_key=%s and is_leaf=true "
+                          "and row_id<>%s and recognized_project_id=any(%s::text[])",
+                          (after["org_id"], after["source_key"], after["record_key"], after["row_id"],
+                           [prepared.before["project_id"], after["project_id"]]))
+        peers = {row["recognized_project_id"] for row in await cur.fetchall()}
+        record_count_deltas = {prepared.before["project_id"]: 0 if prepared.before["project_id"] in peers else -1,
+                               after["project_id"]: 0 if after["project_id"] in peers else 1}
     return {"leaf": after, "presentation_leaf": display_rows[0],
             "unchanged_financial_refs": unchanged_refs,
             "normalized_presentation_leaf": normalized,
             "contract_context_refs": contract_context_refs,
             "presentation_authority": scalar_project_leaf_authority(display_rows[0], cost_code_rows=prepared.inputs.cost_code_rows),
             "flow_revision": flow.output_revision, "financial_revision": revision,
+            "record_count_deltas": record_count_deltas,
             "changed_project_ids": patch.changed_project_ids, "financial_values": values}
 
 

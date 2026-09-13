@@ -3413,3 +3413,11 @@ server builders. The final publisher compacts only after binding authoritative
 revisions. v2 readers receive restored metadata; unmarked older packets retain
 their existing representation. Updating FLOW identity and activating complete
 project candidates remain separate required steps.
+
+Scalar FLOW identity patches carry the committed FLOW revision and distinct
+source-record count change. Normal edits do not query a project-wide count;
+cross-project moves check only that record's sibling membership. Candidate
+verification compares the complete retained source identities before and after
+the edit with the server count delta. Inactive flows count; off-process costs
+do not. Footer publication retains the actual captured FLOW revision rather
+than substituting the financial publication counter.

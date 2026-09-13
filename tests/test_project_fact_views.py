@@ -277,7 +277,11 @@ def test_inactive_flow_baseline_is_retained_without_adding_display_costs():
 @pytest.mark.parametrize("action", ["update", "delete", "insert_shared", "insert_source", "raw_change", "wrong_source", "duplicate_source"])
 def test_scalar_project_leaf_candidate_preserves_shared_sources(action):
     from costflow.services.project_facts import split_project_flow_values
-    from costflow.services.scalar_edit_delta import FinancialCandidate, apply_scalar_project_leaves
+    from costflow.services.scalar_edit_delta import (
+        FinancialCandidate,
+        apply_scalar_project_leaves,
+        attach_scalar_flow_identity,
+    )
 
     scope, old, _ = _canonical_financial_fixture()
     scope["flows"] = json.loads(json.dumps(scope["flows"], default=str))
@@ -309,6 +313,19 @@ def test_scalar_project_leaf_candidate_preserves_shared_sources(action):
             apply_scalar_project_leaves(candidate, item, packet)
         return
     result = apply_scalar_project_leaves(candidate, item, packet)
+    base_count = len({(source["source_key"], source["record_key"]) for source in packet["source_records"]})
+    packet["presentation_context"]["native"] = {"scope_status_flow_identity": {"scope_key": "project-1",
+        "authorized_project_ids": ["project-1"], "flow_projection_revision": "7", "flow_count": base_count}}
+    count_change = 1 if action == "insert_source" else 0
+    item["flow_identity_delta"] = {"schema_version": "project_flow_identity_delta.v1", "project_id": "project-1",
+                                   "target_revision": "8", "record_count_delta": count_change}
+    bound = attach_scalar_flow_identity(result, item, packet)
+    assert bound.flow_identity["flow_count"] == base_count + count_change
+    assert bound.flow_identity["flow_projection_revision"] == "8"
+    item["flow_identity_delta"]["record_count_delta"] = -1
+    with pytest.raises(ValueError):
+        attach_scalar_flow_identity(result, item, packet)
+    packet["presentation_context"] = before["presentation_context"]
     rows = {row["row_id"]: {**result.source_records[row["source_index"]],
                            **{key: value for key, value in row.items() if key != "source_index"}}
             for row in result.project_leaves}

@@ -36,6 +36,30 @@ No production changes, final Gate, production migrations or performance claims h
 made. Each status requires evidence; a passing pure helper test does not satisfy
 PostgreSQL, real UI, independent clients or the full-scale timing requirements.
 
+## Incremental FLOW count identity checkpoint, 2026-09-13
+
+- Scalar receipts now carry a project-scoped distinct-record count change and
+  committed FLOW revision. Ordinary edits emit zero count change without an
+  extra query. Cross-project moves query only sibling membership for the one
+  source record and the two affected projects: a source leaves the old count
+  only with its last leaf and enters the destination count only with its first.
+- Client candidates verify baseline distinct source counts against the complete
+  retained leaves, including inactive flows and excluding off-process costs.
+  They verify the new count against the leaf candidate and commit delta before
+  retaining immutable FLOW identity metadata. Schema, scope, integer and revision
+  mismatches fail or require baseline revalidation.
+- Found and corrected an existing publisher mistake that replaced the true FLOW
+  revision in footer identity with the financial publication revision. The
+  publisher now preserves its captured FLOW identity while separately binding
+  the current financial contract.
+- 171 project/runtime/status checks passed and nine real PostgreSQL scalar paths
+  passed. The saved-ledger case checks the baseline's actual database FLOW
+  revision and binds the post-edit candidate count/revision. Cross-project tests
+  assert current-scope-only count patches and first/last sibling semantics.
+- Complete target roots, remaining project components and atomic GUI/cache
+  activation remain pending. No final Gate, production write or performance
+  acceptance.
+
 ## Canonical financial metadata checkpoint, 2026-09-13
 
 - The existing currency, financial-contract and scope-status rules now live in

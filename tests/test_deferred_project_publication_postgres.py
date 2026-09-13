@@ -185,6 +185,8 @@ def test_scalar_receipt_contains_recomputed_saved_ledger_annotation(postgres_dsn
                 return sorted([[project, code, paid.isoformat(), amount] for project, code, paid, amount in values])
 
             assert base_facts["payment_facts"]["flow_events_schema"] == "project_leaf_payment.v1"
+            flow_revision = (await _rows(repository, "select max(output_revision) as revision from business_flow_projection_outputs"))[0]["revision"]
+            assert base_facts["presentation_context"]["native"]["scope_status_flow_identity"]["flow_projection_revision"] == str(flow_revision)
             assert sorted(project_payment_facts(base_facts)["events"]) == await sql_payment_events()
             assert "ledger_comparisons" in base_facts["scope"]
             assert all("ledger_comparison" not in leaf for leaf in base_facts["leaves"])
@@ -203,6 +205,7 @@ def test_scalar_receipt_contains_recomputed_saved_ledger_annotation(postgres_dsn
             from costflow.services.scalar_edit_delta import (
                 apply_financial_values,
                 apply_scalar_project_leaves,
+                attach_scalar_flow_identity,
                 attach_scalar_presentation,
             )
 
@@ -211,6 +214,9 @@ def test_scalar_receipt_contains_recomputed_saved_ledger_annotation(postgres_dsn
                 committed["financial"], org_id="local", project_id="project-1")
             financial_candidate = attach_scalar_presentation(financial_candidate, committed, base_facts["scope"])
             financial_candidate = apply_scalar_project_leaves(financial_candidate, committed, base_facts)
+            financial_candidate = attach_scalar_flow_identity(financial_candidate, committed, base_facts)
+            assert financial_candidate.flow_identity["flow_count"] == base_facts["presentation_context"]["native"]["scope_status_flow_identity"]["flow_count"]
+            assert financial_candidate.flow_identity["flow_projection_revision"] == committed["flow_identity_delta"]["target_revision"]
             changed = next(row for row in financial_candidate.project_leaves if row["row_id"] == edit.entity_id)
             assert changed["split_amount"] == updated_leaf["split_amount"]
             assert "ledger_comparison" not in changed
@@ -338,6 +344,8 @@ def test_atomic_scalar_repository_commit_and_idempotent_retry(
                     event = next(item for item in page.items if item.audit_id == result.audit_id)
                     event_delta = event.authoritative["committed_delta"]
                     expected_event_project = dict(project_delta)
+                    assert project_delta["flow_identity_delta"]["record_count_delta"] == (
+                        1 if field == "recognized_project_name" and project == "deferred-peer" else 0)
                     if expected_event_project.get("deleted_leaf_ids"):
                         expected_event_project.pop("source_record", None)
                     assert event_delta == {**delta, "projects": {project: expected_event_project}}
@@ -541,6 +549,14 @@ def test_atomic_scalar_repository_commit_and_idempotent_retry(
                 restored_delta = restored_result.authoritative["committed_delta"]["projects"]["project-1"]
                 require_scalar_leaf_base(inactive_facts, restored_delta)
                 assert restored_delta["normalized_presentation_leaf"]["include_in_dynamic"] == "yes"
+            if field == "recognized_project_name":
+                second = body.model_copy(update={"entity_id": "published-1-1", "client_mutation_id": uuid.uuid4().hex})
+                second_result = await repository.commit_mutation(second,
+                    **{**kwargs, "operation_id": second.client_mutation_id})
+                assert not second_result.queued_jobs
+                count_changes = {project: delta["flow_identity_delta"]["record_count_delta"] for project, delta
+                                 in second_result.authoritative["committed_delta"]["projects"].items()}
+                assert count_changes == {"project-1": -1, "deferred-peer": 0}
         finally:
             await repository._pool.close()
 

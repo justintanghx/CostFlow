@@ -462,7 +462,7 @@ def bind_project_facts(prepared, *, revision, directory=None, shared_subtrees=No
                                        project_ids=(facts["project_id"],))
     native["scope_status_summary"] = build_scope_status_summary(
         scope_key=facts["project_id"], authorized_project_ids=(facts["project_id"],),
-        flow_identity={**prepared["flow_identity"], "flow_projection_revision": str(revision)}, financial_contract=financial)
+        flow_identity=prepared["flow_identity"], financial_contract=financial)
     from costflow.services.project_facts import (
         CANONICAL_FINANCIAL_SCHEMA,
         compact_project_native_metadata,

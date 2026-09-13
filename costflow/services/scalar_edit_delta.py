@@ -24,6 +24,7 @@ class FinancialCandidate:
     ledger_comparisons: FlowValueList | None = None
     project_leaves: FlowValueList | None = None
     source_records: FlowValueList | None = None
+    flow_identity: FlowValueDict | None = None
 
 
 def value_hash(value):
@@ -48,6 +49,8 @@ def verified_scalar_delta(authoritative, content_hash, *, client_mutation_id=Non
     for project, item in projects.items():
         if not isinstance(project, str) or not project or not isinstance(item, dict):
             raise ValueError("scalar commit project identity is invalid")
+        if "flow_identity_delta" in item:
+            _verify_flow_identity_delta(item["flow_identity_delta"], project)
         if "dictionary_refs" in item:
             refs = item["dictionary_refs"]
             ref = refs.get("cost_code_dict") if isinstance(refs, dict) else None
@@ -245,6 +248,52 @@ def apply_scalar_project_leaves(candidate, item, payload):
     rows = [row if indices[row["source_index"]] == row["source_index"] else
             {**row, "source_index": indices[row["source_index"]]} for row in rows]
     return replace(candidate, project_leaves=freeze_flow_value(rows), source_records=freeze_flow_value(sources))
+
+
+def _verify_flow_identity_delta(patch, project):
+    revision = patch.get("target_revision") if isinstance(patch, dict) else None
+    change = patch.get("record_count_delta") if isinstance(patch, dict) else None
+    if (not isinstance(patch, dict) or patch.get("schema_version") != "project_flow_identity_delta.v1"
+            or patch.get("project_id") != project or type(change) is not int or change not in {-1, 0, 1}
+            or not isinstance(revision, str) or not revision.isascii() or not revision.isdecimal()
+            or int(revision) <= 0 or str(int(revision)) != revision):
+        raise ValueError("scalar FLOW identity delta is invalid")
+    return revision, change
+
+
+def attach_scalar_flow_identity(candidate, item, payload):
+    """Bind distinct source counts to the committed project leaf candidate."""
+    patch = item.get("flow_identity_delta")
+    if patch is None or candidate.project_leaves is None or candidate.source_records is None:
+        return candidate
+    revision, change = _verify_flow_identity_delta(patch, candidate.project_id)
+    identity = (payload.get("presentation_context") or {}).get("native", {}).get("scope_status_flow_identity")
+    if not isinstance(identity, dict):
+        raise ScalarDeltaBaseMismatch("scalar project lacks a FLOW count baseline")
+    if identity.get("scope_key") != candidate.project_id or identity.get("authorized_project_ids") != [candidate.project_id]:
+        raise ValueError("scalar FLOW count baseline is outside the project")
+
+    def count(sources, rows):
+        identities = set()
+        for row in rows:
+            if row.get("is_off_process"):
+                continue
+            index = row.get("source_index")
+            if type(index) is not int or not 0 <= index < len(sources):
+                raise ValueError("scalar FLOW count source reference is invalid")
+            identities.add((sources[index]["source_key"], sources[index]["record_key"]))
+        return len(identities)
+
+    before = count(payload["source_records"], payload["leaves"])
+    if type(identity.get("flow_count")) is not int or identity["flow_count"] != before:
+        raise ScalarDeltaBaseMismatch("scalar FLOW count differs from the complete baseline")
+    target_count = count(candidate.source_records, candidate.project_leaves)
+    if target_count != before + change:
+        raise ValueError("scalar FLOW count delta differs from the leaf change")
+    if int(revision) <= int(identity["flow_projection_revision"]):
+        raise ScalarDeltaBaseMismatch("scalar FLOW count baseline has advanced")
+    return replace(candidate, flow_identity=freeze_flow_value({**identity,
+        "flow_count": target_count, "flow_projection_revision": revision}))
 
 
 def apply_comparison_delta(rows, delta):
