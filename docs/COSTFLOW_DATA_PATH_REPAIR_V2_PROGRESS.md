@@ -19,6 +19,33 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Shared template construction and vector field layouts (overall implementation incomplete)
+
+- Removed unused per-binding template dictionaries from the measured bundle
+  preparation path. Every descriptor still validates its fields, entity identity,
+  revision and static value types. Only a new template key materializes its wire
+  descriptor; first-occurrence key ordering and unknown legacy inline fallback
+  remain lossless. No cross-request cache or retained row-binding copy was added.
+- Vector-capable field positions are now computed once for the bundle schema.
+  Row arrays load values once and look up shared vectors only for these positions,
+  rather than checking every ordinary scalar column on every row.
+- A same-process 4,000-row real-authority fixture compared the prior commit's
+  encoder with the template change: 0.813/0.922 s versus 0.714/0.728 s, identical
+  501,580-byte gzip output. This is a focused comparison, not overall acceptance.
+- Added a protocol contract for a late template variant and an unknown legacy
+  descriptor. All 96 transfer/bundle tests and nine focused template contracts
+  passed; Ruff/diff checks passed. The real 40,003-row PostgreSQL/API test also
+  passed, including the independent old-encoder hash oracle and verified EOF.
+- Final complete fixture: 69,439,996 decoded bytes, 3,890,152 gzip bytes;
+  read 12,538.01 ms, normalize 6,845.38 ms, canonical 8,365.43 ms,
+  bundle 13,897.33 ms; server/transfer wait 54,299.20 ms plus client decode
+  27,424.69 ms = 81,723.88 ms. Evidence:
+  `.codex/complete-flow-api-40000-template-layout.xml`. Prior bundle time was
+  15,817.33 ms; host variability still limits whole-path attribution.
+- The full 15-second target is not met. The remaining expanded canonical
+  representation, other server stages, actual network/Grid/memory and 438-project
+  qualification remain open. No final Gate, generated docs, migration or release.
+
 ### Server bundle preparation measurement and bounded frames (overall implementation incomplete)
 
 - Extended the retained 40,003-row PostgreSQL/API fixture with actual wall-clock

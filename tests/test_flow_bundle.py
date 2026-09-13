@@ -557,6 +557,20 @@ def test_real_flow_edit_routes_share_templates_and_keep_each_row_binding():
         assert row["field_mutations"]["attributed_contract"]["payload"]["expected_assignment_revision"] == index + 3
 
 
+def test_edit_catalog_keeps_late_template_variants_and_unknown_legacy_descriptors():
+    metadata, payload, _ = _edit_fixture()
+    payload["rows"][-1]["field_mutations"]["recognized_vendor_name"]["options_source"] = "vendor_override.v2"
+    payload["rows"][1]["field_mutations"]["remark"]["future_descriptor"] = {"preserved": True}
+    metadata["content_hash"] = canonical_snapshot_content_hash(payload)
+    encoded = encode_flow_bundle(metadata, payload)
+    frames = [json.loads(line) for line in gzip.decompress(encoded).splitlines()]
+    vendor_templates = [template for template in frames[1]["edit_templates"]
+                        if template["field"] == "recognized_vendor_name"]
+    assert len(vendor_templates) == 2
+    assert frames[3]["rows"][0][6] is None  # Unknown legacy descriptors stay inline.
+    assert read_flow_bundle([encoded]) == {**metadata, "payload": payload}
+
+
 @pytest.mark.parametrize("fault", ["reference", "duplicate", "revision", "entity", "payload", "template", "executable"])
 def test_edit_template_or_binding_tampering_never_passes_authoritative_hash(fault):
     _, _, encoded = _edit_fixture()

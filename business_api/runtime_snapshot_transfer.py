@@ -267,39 +267,41 @@ def _flow_shared_vectors(rows):
     return vectors, {key: index for index, key in enumerate(vectors)}
 
 
-def _flow_row_array(fields, source, vector_indices):
-    values, references = [], []
-    for index, field in enumerate(fields):
-        value = source.get(field)
-        vector = (tuple(value) if field in _FLOW_SHARED_VECTOR_FIELDS and isinstance(value, (list, tuple))
-                  and all(isinstance(item, str) for item in value) else None)
-        reference = vector_indices.get(vector)
-        if reference is not None:
-            references.append([index, reference])
-            value = None
-        values.append(value)
+def _flow_row_array(fields, source, vector_indices, vector_positions):
+    values, references = list(map(source.get, fields)), []
+    # The field layout is shared by the whole bundle. Ordinary scalar columns
+    # never need a vector lookup or a fresh field-type decision on each row.
+    for index in vector_positions:
+        value = values[index]
+        if isinstance(value, (list, tuple)) and all(isinstance(item, str) for item in value):
+            reference = vector_indices.get(tuple(value))
+            if reference is not None:
+                references.append([index, reference])
+                values[index] = None
     return values, references
 
 
 _FLOW_EDIT_FIXED = frozenset({"operation", "entity_type", "field_key", "revision_scope", "options_source"})
+_FLOW_EDIT_FIXED_ORDER = tuple(sorted(_FLOW_EDIT_FIXED))
+_FLOW_EDIT_ALLOWED = _FLOW_EDIT_FIXED | {"entity_id", "expected_revision", "payload"}
 _FLOW_EDIT_FIELDS = frozenset({"recognized_project_name", "recognized_cost_code", "split_amount",
                               "include_in_dynamic", "remark", "recognized_vendor_name", "attributed_contract"})
 
 
-def _flow_edit_template(field, descriptor):
+def _flow_edit_template_key(field, descriptor):
+    """Validate each binding without rebuilding its shared template objects."""
     if (field not in _FLOW_EDIT_FIELDS or not isinstance(descriptor, dict)
-            or set(descriptor) - (_FLOW_EDIT_FIXED | {"entity_id", "expected_revision", "payload"})
+            or not _FLOW_EDIT_ALLOWED.issuperset(descriptor)
             or not isinstance(descriptor.get("payload"), dict)
             or not isinstance(descriptor.get("entity_id"), str)
             or type(descriptor.get("expected_revision")) is not int):
         return None
-    fixed = {key: value for key, value in descriptor.items() if key in _FLOW_EDIT_FIXED}
+    fixed = tuple((key, descriptor[key]) for key in _FLOW_EDIT_FIXED_ORDER if key in descriptor)
     payload_field = descriptor["payload"].get("field_key")
-    if any(not isinstance(value, str) for value in fixed.values()) or (payload_field is not None and not isinstance(payload_field, str)):
+    if any(not isinstance(value, str) for _, value in fixed) or (payload_field is not None and not isinstance(payload_field, str)):
         return None
-    fixed_payload = {"field_key": payload_field} if "field_key" in descriptor["payload"] else {}
-    key = (field, tuple(sorted(fixed.items())), tuple(fixed_payload.items()))
-    return key, {"field": field, "descriptor": fixed, "payload": fixed_payload}
+    fixed_payload = (("field_key", payload_field),) if "field_key" in descriptor["payload"] else ()
+    return field, fixed, fixed_payload
 
 
 def _flow_edit_catalog(rows):
@@ -311,10 +313,14 @@ def _flow_edit_catalog(rows):
         if "flow_amount" in mutations:
             raise ReadModelUnavailable("FLOW bundle cannot publish an original amount edit route")
         for field, descriptor in mutations.items():
-            result = _flow_edit_template(field, descriptor)
-            if result is not None and result[0] not in indices:
-                indices[result[0]] = len(templates)
-                templates.append(result[1])
+            key = _flow_edit_template_key(field, descriptor)
+            if key is not None and key not in indices:
+                indices[key] = len(templates)
+                # Preserve the first descriptor's wire ordering as well as its
+                # values. Materialize only unique templates, never per row.
+                templates.append({"field": field, "descriptor": {
+                    name: value for name, value in descriptor.items() if name in _FLOW_EDIT_FIXED},
+                    "payload": dict(key[2])})
     return templates, indices
 
 
@@ -323,10 +329,10 @@ def _flow_edit_bindings(mutations, indices):
         return None
     bindings = []
     for field, descriptor in mutations.items():
-        result = _flow_edit_template(field, descriptor)
-        if result is None:
+        key = _flow_edit_template_key(field, descriptor)
+        if key is None:
             return None  # Unrecognized legacy descriptors remain lossless inline values.
-        bindings.append([indices[result[0]], descriptor["entity_id"], descriptor["expected_revision"],
+        bindings.append([indices[key], descriptor["entity_id"], descriptor["expected_revision"],
                          {key: value for key, value in descriptor["payload"].items() if key != "field_key"}])
     return bindings
 
@@ -336,6 +342,8 @@ def _flow_bundle_parts(metadata, payload):
     rows = payload["rows"]
     row_fields = sorted({key for row in rows for key in row if key != "values"})
     value_fields = sorted({key for row in rows for key in row["values"]})
+    row_vector_positions = tuple(index for index, key in enumerate(row_fields) if key in _FLOW_SHARED_VECTOR_FIELDS)
+    value_vector_positions = tuple(index for index, key in enumerate(value_fields) if key in _FLOW_SHARED_VECTOR_FIELDS)
     vectors, vector_indices = _flow_shared_vectors(rows)
     edit_templates, edit_indices = _flow_edit_catalog(rows)
     digest = hashlib.sha256()
@@ -368,8 +376,8 @@ def _flow_bundle_parts(metadata, payload):
         key: value for key, value in payload.items() if key != "rows"}, "shared_vectors": vectors, "edit_templates": edit_templates})
     for row in rows:
         values = row["values"]
-        row_array, row_refs = _flow_row_array(row_fields, row, vector_indices)
-        value_array, value_refs = _flow_row_array(value_fields, values, vector_indices)
+        row_array, row_refs = _flow_row_array(row_fields, row, vector_indices, row_vector_positions)
+        value_array, value_refs = _flow_row_array(value_fields, values, vector_indices, value_vector_positions)
         edit_bindings = _flow_edit_bindings(row.get("field_mutations"), edit_indices)
         if edit_bindings is not None:
             row_array[row_fields.index("field_mutations")] = None
