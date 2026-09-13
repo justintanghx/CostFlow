@@ -220,8 +220,11 @@ def test_committed_root_uses_worker_and_reconciles_current_grid_without_download
 
 @pytest.mark.parametrize("postgres_dsn", ["production_occ"], indirect=True)
 def test_grid_edit_commits_postgres_and_installs_root_without_reload(
-    postgres_dsn, tmp_path, loaded_window, qapp, monkeypatch,
+    postgres_dsn, tmp_path, loaded_window, qapp, monkeypatch, record_testsuite_property,
 ):
+    import json
+    import sys
+    import time
     import uuid
     from decimal import Decimal
 
@@ -274,6 +277,7 @@ def test_grid_edit_commits_postgres_and_installs_root_without_reload(
     adapter = _FactsAdapter(facts)
     adapter.user_id = "reader"
     committed = []
+    measurements = []
 
     def submit(command, *, expected_user_id):
         assert expected_user_id == "reader"
@@ -284,11 +288,55 @@ def test_grid_edit_commits_postgres_and_installs_root_without_reload(
                     entity_id=command.entity_id, client_mutation_id=command.client_mutation_id,
                     expected_revision=command.expected_revision,
                     payload={**command.payload, "project_id": "project-1", "field_key": command.field_key})
+                phase_ms = {}
+                sql_callers = {}
+                original_transaction = repository._commit_mutation_in_transaction
+                class TimedCursor:
+                    def __init__(self, cursor):
+                        self.cursor = cursor
+                    def __getattr__(self, key):
+                        return getattr(self.cursor, key)
+                    async def execute(self, *args, **kwargs):
+                        began = time.perf_counter()
+                        frame = sys._getframe(1)
+                        caller = frame.f_code.co_name
+                        del frame
+                        entry = sql_callers.setdefault(caller, {"count": 0, "execute_ms": 0.0})
+                        entry["count"] += 1
+                        phase_ms["transaction_sql_statement_count"] = phase_ms.get("transaction_sql_statement_count", 0) + 1
+                        try:
+                            return await self.cursor.execute(*args, **kwargs)
+                        finally:
+                            elapsed = (time.perf_counter() - began) * 1000
+                            entry["execute_ms"] += elapsed
+                            phase_ms["transaction_sql_execute_ms"] = phase_ms.get("transaction_sql_execute_ms", 0) + elapsed
+                async def timed_transaction(cursor, *args, **kwargs):
+                    began = time.perf_counter()
+                    try:
+                        return await original_transaction(TimedCursor(cursor), *args, **kwargs)
+                    finally:
+                        phase_ms["business_transaction_body_ms"] = (time.perf_counter() - began) * 1000
+                repository._commit_mutation_in_transaction = timed_transaction
+                pool_started = time.perf_counter()
+                async with repository._pool.connection():
+                    pass
+                phase_ms["pool_start_ms"] = (time.perf_counter() - pool_started) * 1000
+                operation_id = uuid.uuid4().hex
+                started = time.perf_counter()
                 result = await repository.commit_mutation(body, user=UserContext(user_id="reader", role="super_admin"),
-                    impact=ImpactGraph().resolve(body.operation, body.entity_type), operation_id=uuid.uuid4().hex,
+                    impact=ImpactGraph().resolve(body.operation, body.entity_type), operation_id=operation_id,
                     diagnostics_id="grid-postgres-edit")
+                finished = time.perf_counter()
+                response = result.model_dump(mode="json")
+                parsed = HttpxCloudRuntimeAdapter._mutation_result(response)
+                measurements.append({"operation_id": operation_id, "field": command.field_key,
+                    "repository_commit_warm_pool_ms": (finished - started) * 1000, **phase_ms,
+                    "sql_callers": sql_callers,
+                    "ack_parse_ms": (time.perf_counter() - finished) * 1000,
+                    "request_json_bytes": len(body.model_dump_json().encode("utf-8")),
+                    "response_json_bytes": len(json.dumps(response, ensure_ascii=False).encode("utf-8"))})
                 committed.append(result)
-                return HttpxCloudRuntimeAdapter._mutation_result(result.model_dump(mode="json"))
+                return parsed
             finally:
                 await repository._pool.close()
         return _run_async(commit())
@@ -317,9 +365,15 @@ def test_grid_edit_commits_postgres_and_installs_root_without_reload(
             old_row_id = model.rows()[row].row_id
             column = next(index for index, current in enumerate(model.columns()) if current.key == field)
             count = len(committed)
+            edit_started = time.perf_counter()
             assert model.setData(model.index(row, column), value, Qt.ItemDataRole.EditRole)
+            feedback_done = time.perf_counter()
             assert _wait_until(qapp, lambda count=count: len(committed) > count and window._v2_cloud_active_mutation is None
                 and window._v2_cloud_loading_scope is None, timeout=10.0)
+            displayed = time.perf_counter()
+            measurements[-1].update(grid_edit_feedback_ms=(feedback_done - edit_started) * 1000,
+                grid_edit_to_authoritative_display_ms=(displayed - edit_started) * 1000)
+            record_testsuite_property("grid_postgres_operation", json.dumps(measurements[-1], sort_keys=True))
             result = committed[-1]
             root = result.authoritative["committed_delta"]["projects"]["project-1"]["content_delta"]["target_root"]
             assert window._v2_cloud_snapshot.source_manifest.content_hash == root

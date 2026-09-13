@@ -19,6 +19,30 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Edit latency probe and SQL amplification (overall implementation incomplete)
+
+- Existing real Grid/PostgreSQL test now records per-operation numeric timings,
+  JSON encoding byte counts and SQL execution caller counts in JUnit suite
+  properties. It records no request/response body or SQL parameters. Pool warmup,
+  repository commit, business transaction body, ACK parse, immediate Grid
+  feedback and edit-to-authoritative-display remain distinct. These are local
+  fixture samples, not P95 or full-scale/network acceptance; JSON bytes are not
+  observed HTTP wire bytes. The production P0 collector still needs completion.
+- Initial local sample: 665-772 ms from edit to authoritative display, 556-665 ms
+  repository commit including pool startup, request+response about 12-16 KB.
+  Warm-pool follow-up still showed 478-631 ms transaction bodies; pool startup
+  was 9-32 ms. Another counted run found 127 statements for a note, 166 for code
+  and supplier, 164 for amount, with SQL execute waiting dominating body time.
+- Caller attribution identifies `_expand_scope` at 15 SQL calls for every edit,
+  `projects` at six, `read_financial_edit_leaf` at four; financial reads/publication
+  also repeat. These counts identify the next inspection targets, not permission
+  to remove OCC, authorization or dependency validation. The UI/protocol fix has
+  not achieved the required 200 ms service target.
+- Instrumented real-entry test and Ruff passed. No full Gate, generated docs or
+  production mutation. SQL execute timing includes driver/server wait and does
+  not claim engine rows read or isolate pure computation.
+
+
 ### Real Grid to PostgreSQL edit entry (overall implementation incomplete)
 
 - Added a Qt/PostgreSQL test entering GridModel.setData for four consecutive
