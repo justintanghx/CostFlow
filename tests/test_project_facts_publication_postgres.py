@@ -53,6 +53,34 @@ def test_project_content_index_publication_is_scoped_and_atomic(postgres_dsn, mo
                     nodes_before = await cur.fetchall()
                     actual = {(row["bucket_id"], row["node_key"]): row["node_hash"] for row in nodes_before if row["project_id"] == "project-1"}
                     assert actual == {(number, key): value for number in range(256) for key, value in index.row_hashes(number).items()}
+                    from copy import deepcopy
+
+                    from costflow.services.flow_bucket_hash import bucket_id
+                    from costflow.services.project_bucket_hash import (
+                        project_bucket_index,
+                        project_content_nodes,
+                    )
+
+                    candidate = deepcopy(facts)
+                    candidate["leaves"][0]["split_amount"] = 35.75
+                    old_nodes = {row["row_key"]: row for row in project_content_nodes(facts)}
+                    upserts = [row for row in project_content_nodes(candidate) if old_nodes.get(row["row_key"]) != row]
+                    assert len(upserts) == 1
+                    patch = await content.prepare_project_content_patch(cur, org_id="local", project_id="project-1",
+                        expected_root=index.root, upserts=upserts)
+                    assert patch["target_manifest"] == project_bucket_index(candidate).manifest()
+                    number = bucket_id(upserts[0]["row_key"])
+                    assert patch["hash_rows_read"] == len(index.row_hashes(number)) < index.row_count
+                    assert patch["rows_read"] == 1 + patch["hash_rows_read"] and patch["sql_statement_count"] == 2
+                    assert len(patch["upserted_hashes"]) == 1 and patch["deleted_node_keys"] == []
+                    unchanged = await content.prepare_project_content_patch(cur, org_id="local", project_id="project-1",
+                        expected_root=index.root)
+                    assert unchanged["target_manifest"] == index.manifest()
+                    assert unchanged["rows_read"] == unchanged["sql_statement_count"] == 1
+                    assert unchanged["hash_rows_read"] == 0
+                    with pytest.raises(ValueError, match="baseline has changed"):
+                        await content.prepare_project_content_patch(cur, org_id="local", project_id="project-1",
+                            expected_root="0" * 64, upserts=upserts)
                     await content.persist_project_content_index(cur, org_id="local", project_id="project-1",
                         revision=int(facts["revision"]), facts=facts, digest=stored["content_hash"])
                     await cur.execute("select project_id,node_key,bucket_id,node_hash,xmin::text as physical "

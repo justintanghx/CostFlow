@@ -5,6 +5,40 @@ from psycopg.types.json import Jsonb
 from costflow.services.project_bucket_hash import verify_project_bucket_manifest
 
 
+async def prepare_project_content_patch(cur, *, org_id, project_id, expected_root, upserts=(), deletes=()):
+    """Lock the scoped baseline and read only buckets needed by a server patch.
+
+    The caller owns authorization, publication locks and the transaction. This
+    does not persist or claim an edit: its target must accompany the financial
+    writes/outbox and later be atomically stored under the same baseline lock.
+    """
+    from costflow.services.flow_bucket_hash import bucket_id
+    from costflow.services.project_bucket_hash import prepare_project_bucket_patch
+
+    upserts, deletes = list(upserts), list(deletes)
+    touched = sorted({bucket_id(row["row_key"]) for row in upserts} | {bucket_id(key) for key in deletes})
+    await cur.execute("select publication_revision,manifest from business_project_content_heads "
+                      "where org_id=%s and project_id=%s for update", (org_id, project_id))
+    head = await cur.fetchone()
+    if head is None or head["manifest"].get("root") != expected_root:
+        raise ValueError("project content baseline has changed or is unavailable")
+    buckets = {number: {} for number in touched}
+    if touched:
+        await cur.execute("select node_key,bucket_id,node_hash from business_project_content_nodes "
+                          "where org_id=%s and project_id=%s and bucket_id=any(%s::smallint[]) "
+                          "order by bucket_id,node_key", (org_id, project_id, touched))
+        for row in await cur.fetchall():
+            number, key = row["bucket_id"], row["node_key"]
+            if number not in buckets or key in buckets[number]:
+                raise ValueError("project content index contains an invalid node identity")
+            buckets[number][key] = row["node_hash"]
+    patch = prepare_project_bucket_patch(head["manifest"], org_id=org_id, project_id=project_id,
+                                         buckets=buckets, upserts=upserts, deletes=deletes)
+    return {**patch, "base_publication_revision": head["publication_revision"],
+            "hash_rows_read": sum(map(len, buckets.values())), "rows_read": 1 + sum(map(len, buckets.values())),
+            "sql_statement_count": 2 if touched else 1}
+
+
 async def persist_project_content_index(cur, *, org_id, project_id, revision, facts, digest):
     if (facts.get("org_id") != org_id or facts.get("project_id") != project_id
             or facts.get("revision") != str(revision)):

@@ -3477,3 +3477,11 @@ within the published project. An old-format publication removes its unsupported
 hash index rather than leaving a stale baseline. Business values remain in
 their existing canonical stores. The scalar transaction still needs to advance
 these persisted roots before the desktop can atomically activate its candidates.
+
+Target-root preparation locks a scoped content head and loads only touched
+buckets using the project/bucket index. It verifies their hashes against the
+expected root, then computes changed hashes and a target manifest without
+reading canonical business bodies. Equal updates emit no hash writes. Returned
+SQL/row counters describe this bounded read. Preparation alone does not publish
+the target: the scalar transaction must still bind complete node changes,
+versions and outbox before atomically advancing the stored root.

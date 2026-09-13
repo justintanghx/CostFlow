@@ -36,6 +36,29 @@ No production changes, final Gate, production migrations or performance claims h
 made. Each status requires evidence; a passing pure helper test does not satisfy
 PostgreSQL, real UI, independent clients or the full-scale timing requirements.
 
+## Bounded target-root preparation checkpoint, 2026-09-13
+
+- `prepare_project_content_patch` locks the requested project head, verifies its
+  expected root and reads only the buckets touched by server-generated node
+  upserts/deletes. It returns actual hash-row/total returned-row counts and SQL
+  statement count, not organization/table cardinality.
+- Shared root preparation validates the baseline scope/root and every touched
+  bucket before replacing hashes. It rejects missing/corrupt buckets, wrong
+  project, repeated updates and absent deletions. Equal node bodies generate no
+  physical hash updates or changed-bucket entries. Target roots match complete
+  canonical recomputation for updates, insertions and deletions.
+- 183 project/candidate/FLOW checks passed. Two real PostgreSQL publication
+  checks passed, including a one-node patch reading only its bucket and matching
+  the complete candidate root. A final focused PostgreSQL rerun confirmed an
+  empty patch reads only the head (one SQL row/statement, zero hash rows).
+  Evidence: `.codex/project-bucket-patch-contracts.xml`,
+  `.codex/project-bucket-patch-postgres.xml`,
+  `.codex/project-bucket-empty-patch-postgres.xml`.
+- This prepares a target only; it neither changes the stored head nor reports a
+  user edit as complete. Coupling all canonical node changes, committed version
+  metadata, target-root persistence and outbox in the scalar transaction remains
+  required before desktop activation. No final Gate or performance acceptance.
+
 ## Persisted project content-index checkpoint, 2026-09-13
 
 - Migration 072 adds current project content heads and per-node hashes with

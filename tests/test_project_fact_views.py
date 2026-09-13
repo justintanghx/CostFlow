@@ -582,6 +582,65 @@ def test_project_bucket_changes_match_complete_root_and_reuse_untouched_buckets(
     touched = {bucket_id(row["row_key"]) for row in upserts}
     for number in set(range(256)) - touched:
         assert changed._buckets[number] is before._buckets[number]
+    from costflow.services.project_bucket_hash import prepare_project_bucket_patch
+
+    buckets = {number: dict(before.row_hashes(number)) for number in touched}
+    patch = prepare_project_bucket_patch(before.manifest(), org_id=packet["org_id"], project_id=packet["project_id"],
+                                         buckets=buckets, upserts=upserts)
+    assert patch["target_manifest"] == changed.manifest()
+    assert len(patch["upserted_hashes"]) == 2
+    assert set(patch["changed_bucket_hashes"]) == {str(number) for number in touched}
+    for failure in ("bucket_hash", "missing_bucket", "context", "duplicate", "delete_missing"):
+        broken = deepcopy(buckets)
+        arguments = {"org_id": packet["org_id"], "project_id": packet["project_id"], "buckets": broken, "upserts": upserts}
+        if failure == "bucket_hash":
+            number = next(iter(broken))
+            broken[number][next(iter(broken[number]))] = "0" * 64
+        elif failure == "missing_bucket":
+            broken.pop(next(iter(broken)))
+        elif failure == "context":
+            arguments["project_id"] = "foreign"
+        elif failure == "duplicate":
+            arguments["upserts"] = [*upserts, upserts[0]]
+        else:
+            key = "missing-node"
+            number = bucket_id(key)
+            broken[number] = dict(before.row_hashes(number))
+            arguments["deletes"] = [key]
+        with pytest.raises(ValueError):
+            prepare_project_bucket_patch(before.manifest(), **arguments)
+
+
+@pytest.mark.parametrize("action", ["delete", "insert", "noop"])
+def test_project_bucket_patch_node_membership_matches_complete_content(action):
+    from costflow.services.flow_bucket_hash import bucket_id
+    from costflow.services.project_bucket_hash import (
+        prepare_project_bucket_patch,
+        project_bucket_index,
+        project_content_nodes,
+    )
+
+    _, _, packet = _canonical_financial_fixture()
+    index = project_bucket_index(packet)
+    target = deepcopy(packet)
+    if action == "delete":
+        target["leaves"].pop(0)
+    elif action == "insert":
+        target["leaves"].append({**target["leaves"][0], "row_id": "incoming-leaf"})
+    old = {row["row_key"]: row for row in project_content_nodes(packet)}
+    new = {row["row_key"]: row for row in project_content_nodes(target)}
+    upserts = [row for key, row in new.items() if old.get(key) != row]
+    deletes = sorted(old.keys() - new.keys())
+    if action == "noop":
+        upserts = [next(iter(old.values()))]
+    touched = {bucket_id(key) for key in deletes} | {bucket_id(row["row_key"]) for row in upserts}
+    patch = prepare_project_bucket_patch(index.manifest(), org_id="local", project_id="project-1",
+        buckets={number: dict(index.row_hashes(number)) for number in touched}, upserts=upserts, deletes=deletes)
+    assert patch["target_manifest"] == project_bucket_index(target).manifest()
+    assert len(patch["upserted_hashes"]) == (1 if action == "insert" else 0)
+    assert len(patch["deleted_node_keys"]) == (1 if action == "delete" else 0)
+    if action == "noop":
+        assert patch["changed_bucket_hashes"] == {}
 
 
 def test_compact_project_metadata_rebuilds_financial_and_status_identity_together():
