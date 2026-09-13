@@ -19,6 +19,25 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Avoid a duplicate full FLOW byte inventory on reopen (overall implementation incomplete)
+
+- `load_cached_complete_snapshot` no longer eagerly encodes and retains a
+  whole-table byte inventory for legacy delta processing. The legacy event path
+  still builds and validates that inventory when it actually needs it. Immutable
+  base rows, completeness/scope validation and old event compatibility remain.
+- The new runtime-entry regression failed at the eager inventory call before
+  the fix. A fixture first lacked `result_content_hash`; that was corrected to
+  exercise the real validated entry. The runtime module then passed 148 checks.
+- Expanded reopening checks passed for 400 and 40,000 rows, preserving the exact
+  base row object, issuing no additional manifest/body requests, and retaining
+  no legacy inventory. The test also validates the subsequently requested legacy
+  inventory against the authoritative complete hash. The 40,000-row runtime
+  reopen measured 125.48 ms in this local single sample; it excludes Grid drawing,
+  is not a P95 benchmark and does not prove overall page performance acceptance.
+- Ruff/diff checks passed. Full FLOW bucket ACK/SSE delivery, production-scale
+  qualification and the remaining V2 work are still open. No production writes,
+  final Gate, generated-doc pass or release occurred.
+
 ### Complete FLOW independent of unavailable project finance (overall implementation incomplete)
 
 - Only negotiated `flow_bundle.v1` may publish independently verified complete

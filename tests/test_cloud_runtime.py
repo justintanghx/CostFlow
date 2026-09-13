@@ -198,20 +198,52 @@ class _Protector:
         return ciphertext[len(prefix) :]
 
 
-def _block_envelope(*, revision="r1", changed=False, scope=None):
+def _block_envelope(*, revision="r1", changed=False, scope=None, row_count=400):
     from costflow.services.cloud_runtime import canonical_flow_content_hash
     from costflow.services.flow_bucket_hash import bundle_root_context
     from costflow.services.flow_row_store import FlowRowStore
 
     scope = scope or _scope()
     payload = _ui_payload([{"id": f"leaf-{number}", "split_amount": 35 if changed and number == 10 else number}
-                           for number in range(400)], project_id=scope.project_id)
-    payload["paging"] = {"cursor": "", "next_cursor": "", "has_more": False, "page_count": 400,
-                         "total_count": 400, "logical_hash": revision,
+                           for number in range(row_count)], project_id=scope.project_id)
+    payload["paging"] = {"cursor": "", "next_cursor": "", "has_more": False, "page_count": row_count,
+                         "total_count": row_count, "logical_hash": revision,
                          "full_content_hash": canonical_flow_content_hash(payload["rows"])}
+    payload["paging"]["result_content_hash"] = payload["paging"]["full_content_hash"]
     payload["rows"] = FlowRowStore(bundle_root_context({"scope_key": scope.project_id, "view_key": "flow",
         "revision": revision}, payload), payload["rows"])
     return _envelope(_manifest(revision, payload, 2 if changed else 1, scope=scope), payload)
+
+
+@pytest.mark.parametrize("row_count", [400, 40000])
+def test_reopen_complete_flow_does_not_build_legacy_content_copy(tmp_path, monkeypatch, record_property, row_count):
+    from time import perf_counter
+
+    from costflow.services.cloud_runtime import HttpCloudRuntime, VerifiedSnapshotStore
+
+    envelope = _block_envelope(row_count=row_count)
+    cache = VerifiedSnapshotStore(tmp_path / "reopen.sqlite", protector=_Protector())
+    adapter = _Adapter([envelope.manifest], [envelope])
+    runtime = HttpCloudRuntime(adapter, cache=cache)
+    first = runtime.load_authoritative_snapshot(envelope.manifest.scope)
+    calls = (adapter.manifest_calls, adapter.snapshot_calls)
+
+    def reject_inventory(*args, **kwargs):
+        raise AssertionError("reopening complete FLOW encoded a redundant whole-table inventory")
+
+    with monkeypatch.context() as guard:
+        guard.setattr(runtime, "_ensure_flow_content_inventory", reject_inventory)
+        started = perf_counter()
+        reopened = runtime.load_cached_complete_snapshot(envelope.manifest.scope)
+        record_property("runtime_reopen_ms", (perf_counter() - started) * 1000)
+    assert reopened.payload["rows"] is first.payload["rows"]
+    assert len(reopened.payload["rows"]) == row_count
+    assert (adapter.manifest_calls, adapter.snapshot_calls) == calls
+    assert not runtime._flow_content_inventories
+    # The legacy event path can still request and validate its inventory lazily.
+    inventory = runtime._ensure_flow_content_inventory(reopened)
+    assert inventory["full_content_hash"] == envelope.manifest.full_content_hash
+    assert len(inventory["row_positions"]) == row_count
 
 
 def test_flow_block_cache_roundtrip_and_one_bucket_delta_write(tmp_path, monkeypatch):

@@ -2082,7 +2082,9 @@ class HttpCloudRuntime:
             expected_scope=scope,
             authorized_project_ids=self._authorized_project_ids,
         )
-        self._ensure_flow_content_inventory(complete)
+        # Legacy delta application builds its byte inventory only when needed.
+        # Opening an already verified complete snapshot must not retain another
+        # whole-table encoded representation beside the immutable row store.
         scope_key = _scope_key(scope)
         self._memory_snapshots[scope_key] = complete
         cache_base = self._cache.current_manifest(scope)
