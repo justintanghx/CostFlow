@@ -326,7 +326,8 @@ async def prepare_project_facts(cur, *, org_id, project_id, financial_values, so
                 or metadata["component_revisions"].get("project_rollup") != 1):
             raise ReadModelUnavailable("prepared project metadata has no sealed input identity")
         scope = _load_cost_scope(fetchall, org_id=org_id, project_ids=(project_id,), metadata=metadata,
-                                 prepared_financial_rows=financial_rows)
+                                 prepared_financial_rows=financial_rows,
+                                 include_inactive_flow_baseline=os.environ.get("BUSINESS_SCALAR_EDIT_MODE") == "atomic_v1")
         masters = list(fetchall(
             "select vendor_id,vendor_number,vendor_name,scope_of_work,scope_cost_codes,is_supplemental,retirement_notes,revision "
             "from cloud_vendor_master where org_id=%s and vendor_id=any(%s::text[]) and coalesce(is_deleted,0)=0",

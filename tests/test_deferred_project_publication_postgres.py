@@ -503,6 +503,26 @@ def test_atomic_scalar_repository_commit_and_idempotent_retry(
             assert await _rows(repository, "select row_id,split_amount,xmin::text as physical "
                 "from business_flow_projection_leaf_rows where row_id<>'published-1-0' order by row_id") == peers_before
             assert (await _rows(repository, "select amount from source_transactions where record_key='published-1'"))[0]["amount"] == "50"
+            if field == "include_in_dynamic":
+                from costflow.services.project_facts import _unpack_project_scope
+                from costflow.services.scalar_edit_delta import require_scalar_leaf_base
+
+                _admit(postgres_dsn, "project-1")
+                publication = await repository.run_queued_compute_jobs(max_jobs=1)
+                assert publication.completed == 1 and not publication.failed
+                inactive_facts, _, _, _ = _read_clients(postgres_dsn, expected_cost=95)
+                assert inactive_facts["leaf_scope"] == "all_project_flows.v1"
+                retained = next(row for row in inactive_facts["leaves"] if row["row_id"] == body.entity_id)
+                assert retained["include_in_dynamic"] == "no"
+                assert body.entity_id not in {row["row_id"] for row in _unpack_project_scope(inactive_facts, "project-1")["flows"]}
+                restored = body.model_copy(update={"client_mutation_id": uuid.uuid4().hex,
+                    "expected_revision": result.revision, "payload": {**body.payload, "new_value": "yes"}})
+                restored_result = await repository.commit_mutation(restored,
+                    **{**kwargs, "operation_id": restored.client_mutation_id})
+                assert not restored_result.queued_jobs
+                restored_delta = restored_result.authoritative["committed_delta"]["projects"]["project-1"]
+                require_scalar_leaf_base(inactive_facts, restored_delta)
+                assert restored_delta["normalized_presentation_leaf"]["include_in_dynamic"] == "yes"
         finally:
             await repository._pool.close()
 

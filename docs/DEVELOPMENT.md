@@ -3386,3 +3386,11 @@ override grouping fields. Shared date parsing and exact Decimal grouping precede
 the original display rounding, preserving SQL semantics. Payment display and v2
 conversion expand the compact events. Whole-project delta activation still needs
 the remaining root and GUI/cache integration.
+
+Staged v3 project publication retains inactive flow leaves with their stable
+identity and output revision under `leaf_scope=all_project_flows.v1`. The same
+scoped query supplies active and inactive baselines; financial/display assembly
+uses only active flows. Verified unpacking filters inactive leaves from views,
+and v2 conversion omits them. Their retained revisions let a later re-enable
+receipt validate its actual old leaf instead of treating it as a new insertion.
+Unmarked older packets preserve the previous interpretation.

@@ -250,6 +250,29 @@ def test_payment_leaf_events_group_exact_amounts_before_display_rounding():
         project_leaf_payment_events([{**row, "split_amount": "NaN"}], project_id="p")
 
 
+def test_inactive_flow_baseline_is_retained_without_adding_display_costs():
+    from costflow.services.project_facts import project_facts_v2
+    from costflow.services.scalar_edit_delta import require_scalar_leaf_base
+
+    scope, old, _ = _canonical_financial_fixture()
+    for row in scope["flows"]:
+        row["include_in_dynamic"] = "yes"
+    hidden = {**scope["flows"][0], "row_id": "inactive-leaf", "include_in_dynamic": "no", "output_revision": 7}
+    scope["inactive_flows"] = [hidden]
+    packet = pack_project_facts(scope, org_id="local", project_id="project-1", revision=old["revision"],
+        component_revisions=old["component_revisions"], canonical_financial_values=True)
+    assert packet["leaf_scope"] == "all_project_flows.v1"
+    assert "inactive-leaf" in {row["row_id"] for row in packet["leaves"]}
+    visible = unpack_project_facts(packet, **_args(packet))["flows"]
+    assert "inactive-leaf" not in {row["row_id"] for row in visible}
+    legacy = project_facts_v2(packet)
+    assert "leaf_scope" not in legacy and "inactive-leaf" not in {row["row_id"] for row in legacy["leaves"]}
+    assert {row["row_id"] for row in visible} == {row["row_id"] for row in scope["flows"]}
+    assert packet["scope"]["project_financial_rows"][0]["values"] == scope["project_financial_rows"][0]["values"]
+    require_scalar_leaf_base(packet, {"base_leaf_revision": 7, "target_leaf_revision": 8,
+        "upserted_leaves": [{**hidden, "include_in_dynamic": "yes", "output_revision": 8}], "deleted_leaf_ids": []})
+
+
 def _args(bundle):
     return dict(expected_hash=project_facts_content_hash(bundle), expected_org_id="local", expected_project_id="project-1")
 

@@ -119,7 +119,11 @@ def pack_project_facts(scope, *, org_id, project_id, revision, component_revisio
     comparisons = (_comparison_index(scope["ledger_comparisons"], scope.get("ledger_comparison_hash"))
                    if canonical_financial_values and "ledger_comparisons" in scope else None)
     row_ids = set()
-    for raw in scope.get("flows") or ():
+    flow_inputs = list(scope.get("flows") or ())
+    complete_leaf_scope = canonical_financial_values and "inactive_flows" in scope
+    if complete_leaf_scope:
+        flow_inputs.extend(scope["inactive_flows"])
+    for raw in flow_inputs:
         flow = dict(raw)
         if comparisons is not None:
             if flow.pop("ledger_comparison", {}) != comparisons.get(_flow_comparison_key(flow), {}):
@@ -170,6 +174,8 @@ def pack_project_facts(scope, *, org_id, project_id, revision, component_revisio
         "authority": dict(authority or {}), "presentation_context": dict(presentation_context or {}),
     }
     if canonical_financial_values:
+        if complete_leaf_scope:
+            payload["leaf_scope"] = "all_project_flows.v1"
         payload["dictionary_refs"] = {"cost_code_dict": cost_code_dictionary_ref(compact_scope["cost_code_rows"])}
         payload["display_context_refs"] = {"contracts": project_contract_context_ref(
             compact_scope.get("contract_rows") or (), project_id=project_id)}
@@ -232,6 +238,9 @@ def project_facts_v2(payload):
     scope = _unpack_project_scope(payload, payload["project_id"])
     result = deepcopy(payload)
     result["schema_version"] = SCHEMA_VERSION
+    if result.pop("leaf_scope", None) is not None:
+        visible_ids = {flow["row_id"] for flow in scope["flows"]}
+        result["leaves"] = [leaf for leaf in result["leaves"] if leaf["row_id"] in visible_ids]
     from .project_fact_payment import project_payment_facts
 
     result["payment_facts"] = deepcopy(project_payment_facts(payload))
@@ -240,8 +249,9 @@ def project_facts_v2(payload):
     result.pop("display_context_refs", None)
     if "ledger_comparisons" in result["scope"]:
         result["scope"].pop("ledger_comparisons")
-        for leaf, flow in zip(result["leaves"], scope["flows"], strict=True):
-            leaf["ledger_comparison"] = flow["ledger_comparison"]
+        by_id = {flow["row_id"]: flow for flow in scope["flows"]}
+        for leaf in result["leaves"]:
+            leaf["ledger_comparison"] = by_id[leaf["row_id"]]["ledger_comparison"]
     for row in result["scope"]["project_financial_rows"]:
         row["values"].pop("financial_by_cost_code", None)
     return result
@@ -317,6 +327,10 @@ def _unpack_project_scope(payload, expected_project_id):
             raise ReadModelUnavailable("project facts leaf is outside the authorized project")
         row_ids.add(row_id)
         flows.append(flow)
+    if "leaf_scope" in payload:
+        if payload["leaf_scope"] != "all_project_flows.v1" or payload.get("schema_version") != CANONICAL_FINANCIAL_SCHEMA:
+            raise ReadModelUnavailable("project leaf scope schema is unsupported")
+        flows = [row for row in flows if row.get("is_off_process") or row.get("include_in_dynamic") == "yes"]
     overrides = {}
     for item in scope.pop("cost_code_override_revisions", ()):
         key = (str(item["cost_code"]), str(item["field_key"]))

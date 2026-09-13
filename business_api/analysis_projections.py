@@ -1217,6 +1217,7 @@ def _load_cost_scope(
     project_ids: tuple[str, ...],
     metadata: Mapping[str, Any],
     prepared_financial_rows: Sequence[Mapping[str, Any]] | None = None,
+    include_inactive_flow_baseline: bool = False,
 ) -> dict[str, Any]:
     revisions = metadata.get("component_revisions")
     if not isinstance(revisions, Mapping):
@@ -1274,7 +1275,8 @@ def _load_cost_scope(
                 override_row.get("revision")
             )
 
-    flow_rows = read_cost_scope_flow_rows(fetchall, org_id=org_id, project_ids=project_ids)
+    flow_rows = read_cost_scope_flow_rows(fetchall, org_id=org_id, project_ids=project_ids,
+                                        include_non_dynamic=include_inactive_flow_baseline)
 
     project_rows = list(prepared_financial_rows) if prepared_financial_rows is not None else list(
         fetchall(
@@ -1359,6 +1361,10 @@ def _load_cost_scope(
     flow_rows.extend(off_process_rows)
     normalized_flows = [normalize_project_flow_input(row, entries=entries,
         contract_entries=contract_entries, ledger_annotations=ledger_annotations) for row in flow_rows]
+    inactive_flows = []
+    if include_inactive_flow_baseline:
+        inactive_flows = [row for row in normalized_flows if not row.get("is_off_process") and row.get("include_in_dynamic") != "yes"]
+        normalized_flows = [row for row in normalized_flows if row.get("is_off_process") or row.get("include_in_dynamic") == "yes"]
     facts = _financial_facts_by_code(
         project_rows,
         project_ids=project_ids,
@@ -1378,6 +1384,7 @@ def _load_cost_scope(
         "entries": entries,
         "facts": facts,
         "flows": normalized_flows,
+        **({"inactive_flows": inactive_flows} if include_inactive_flow_baseline else {}),
         "cost_code_rows": [dict(row) for row in cost_code_rows],
         "contract_rows": [dict(row) for row in contract_rows],
         "project_master_rows": [dict(row) for row in project_master_rows],

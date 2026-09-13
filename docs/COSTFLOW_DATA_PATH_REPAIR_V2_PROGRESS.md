@@ -36,6 +36,32 @@ No production changes, final Gate, production migrations or performance claims h
 made. Each status requires evidence; a passing pure helper test does not satisfy
 PostgreSQL, real UI, independent clients or the full-scale timing requirements.
 
+## Inactive leaf baseline checkpoint, 2026-09-13
+
+- The project baseline audit found that excluded flow leaves disappeared from
+  canonical project packets, preventing a later re-enable edit from finding its
+  previous leaf revision. Staged v3 publication now obtains active and inactive
+  project flow leaves in the same scoped query and marks the packet
+  `leaf_scope=all_project_flows.v1`. Inactive leaves remain baseline data only.
+- Financial presentation, contract displays, displayed scope codes and view
+  authority still use active flows. Unpacking filters inactive leaves for
+  displays after verifying their identities; payment grouping also excludes
+  them. v2 conversion removes the new marker and inactive display leaves while
+  preserving valid source references. Older unmarked packets retain their
+  prior behavior.
+- 139 project-view/runtime checks passed, including inactive baseline retention,
+  unchanged financial values, exclusion from displays and v2 output, and
+  admitting the subsequent re-enable receipt against its retained revision.
+  A synthetic fixture lacked explicit active flags and was corrected to model
+  the canonical SQL output; no production inclusion rule was loosened.
+- Nine real PostgreSQL scalar paths passed. The inclusion path publishes the
+  excluded leaf, verifies identical independent-client views and cost 95, then
+  re-enables it atomically with no queued job and validates the receipt against
+  the retained inactive revision. Ruff and diff checks passed.
+- This closes a prerequisite for complete project leaf patching, not the
+  remaining root, source-reference update or GUI/cache activation work. No
+  performance acceptance, production write, final Gate or generated-doc pass.
+
 ## Payment events from canonical leaves checkpoint, 2026-09-13
 
 - Staged project publication now marks flow payment events as derived from its
