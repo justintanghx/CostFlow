@@ -19,6 +19,21 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### GUI request-accounting regression checkpoint (overall implementation incomplete)
+
+- Source freshness initialization remains a real organization-scoped request.
+  Business-view regression counters now exclude that metadata request while
+  retaining the full request log. Refresh blockers likewise wait only for a
+  subsequent business request; metadata no longer blocks the first view load.
+- All 20 failures from the previous 308-case run passed on focused recheck.
+  Nine worker and request-isolation checks also passed, including the explicit
+  single metadata request assertion and committed-root grid reconciliation.
+  Ruff and diff whitespace checks passed. The entire 308-case selection was not
+  repeated, and this is not a full product Gate or performance qualification.
+- This checkpoint changes test accounting only. No product behavior was disabled,
+  no production mutation occurred, and no generated documentation was rebuilt.
+
+
 ### Scalar display identity checkpoint (overall implementation incomplete)
 
 - Scalar completion and applied SSE callbacks now schedule the existing worker

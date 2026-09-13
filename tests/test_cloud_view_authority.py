@@ -110,6 +110,11 @@ class _Envelope:
         )
 
 
+def _business_scopes(runtime):
+    """Count business loads separately from source freshness initialization."""
+    return [scope for scope in runtime.scopes if scope.view_key != "source_metadata"]
+
+
 class _Runtime:
     def __init__(self, envelopes: dict[str, _Envelope]) -> None:
         self.envelopes = envelopes
@@ -4309,7 +4314,7 @@ def test_same_scope_sse_reread_keeps_verified_rows_without_applying_event_payloa
 
         def load_authoritative_snapshot(self, requested_scope):
             self.scopes.append(requested_scope)
-            if len(self.scopes) > 1:
+            if requested_scope.view_key != "source_metadata" and len(_business_scopes(self)) > 1:
                 self.refresh_started.set()
                 if not self.release_refresh.wait(5.0):
                     raise RuntimeError("timed out waiting to release SSE refresh")
@@ -4829,7 +4834,7 @@ def test_org_scope_budget_loads_server_validated_organization_projection(
 
     assert main_window._v2_request_authoritative_view() is True
     assert _wait_until(qapp, lambda: main_window._v2_cloud_snapshot is not None)
-    assert runtime.scopes == [scope]
+    assert _business_scopes(runtime) == [scope]
     assert main_window._v2_center_stack.currentWidget() is main_window._v2_budget_workbook
 
 
@@ -5411,7 +5416,7 @@ def test_snapshot_refresh_hides_previous_revision_until_atomic_publish(loaded_wi
 
     assert window._v2_cloud_snapshot_worker is current_worker
     assert window._v2_cloud_authority_state.is_current(scope, current_generation)
-    assert runtime.scopes == [scope]
+    assert _business_scopes(runtime) == [scope]
 
     assert window._v2_cloud_snapshot is None
     assert window._v2_dyn_grid.grid_model().rows() == []
@@ -5544,7 +5549,7 @@ def test_real_view_switch_entry_routes_all_modes_without_local_presenter(
             assert rows[0].raw_cells["marker"] == "cloud"
             assert window._v2_dyn_grid.grid_model()._mode == mode
 
-    assert [scope.view_key for scope in runtime.scopes] == list(CLOUD_VIEW_KEYS)
+    assert [scope.view_key for scope in _business_scopes(runtime)] == list(CLOUD_VIEW_KEYS)
 
 
 def test_revisiting_loaded_view_is_local_and_does_not_download_again(
@@ -5574,7 +5579,7 @@ def test_revisiting_loaded_view_is_local_and_does_not_download_again(
 
     def load_snapshot(scope):
         nonlocal load_calls
-        load_calls += 1
+        load_calls += int(scope.view_key != "source_metadata")
         return original_load(scope)
 
     monkeypatch.setattr(runtime, "load_authoritative_snapshot", load_snapshot)
@@ -5671,7 +5676,7 @@ def test_cached_view_restore_cancels_unrelated_worker_without_downloading(
 
     def load_snapshot(scope):
         nonlocal load_calls
-        load_calls += 1
+        load_calls += int(scope.view_key != "source_metadata")
         return original_load(scope)
 
     monkeypatch.setattr(runtime, "load_authoritative_snapshot", load_snapshot)
@@ -5802,7 +5807,7 @@ def test_flow_group_and_split_visibility_are_local_and_zero_download(
 
     def load_snapshot(request_scope):
         nonlocal load_calls
-        load_calls += 1
+        load_calls += int(request_scope.view_key != "source_metadata")
         return original_load(request_scope)
 
     monkeypatch.setattr(runtime, "load_authoritative_snapshot", load_snapshot)
@@ -5837,7 +5842,7 @@ def test_flow_group_and_split_visibility_are_local_and_zero_download(
     qapp.processEvents()
 
     assert load_calls == 1
-    assert runtime.scopes == [scope]
+    assert _business_scopes(runtime) == [scope]
     assert ungrouped_ids == ["flow-row"]
     assert window._v2_dyn_grid.grid_model().rowCount() == 2
     assert window._v2_dyn_grid.isRowHidden(1)
@@ -5854,7 +5859,7 @@ def test_flow_project_source_and_status_filters_use_contract_fields_locally(
 
     def load_snapshot(request_scope):
         nonlocal load_calls
-        load_calls += 1
+        load_calls += int(request_scope.view_key != "source_metadata")
         return original_load(request_scope)
 
     monkeypatch.setattr(runtime, "load_authoritative_snapshot", load_snapshot)
@@ -6091,7 +6096,7 @@ def test_flow_local_filter_working_set_survives_presentation_toggles_without_dow
 
     def load_snapshot(request_scope):
         nonlocal load_calls
-        load_calls += 1
+        load_calls += int(request_scope.view_key != "source_metadata")
         return original_load(request_scope)
 
     monkeypatch.setattr(runtime, "load_authoritative_snapshot", load_snapshot)
@@ -6862,7 +6867,7 @@ def test_cross_client_flow_amount_delta_repaints_group_and_footer_without_blank_
     assert window._v2_cloud_snapshot.event_sequence == 8
     assert published_empty == []
     assert reloaded == []
-    assert runtime.scopes == [scope]
+    assert _business_scopes(runtime) == [scope]
 
 
 def test_rapid_admin_flow_amount_acks_rebase_without_reloading_snapshot(
@@ -7672,7 +7677,7 @@ def test_display_preferences_are_device_local_and_never_reload_cloud_rows(
 
     def load_snapshot(request_scope):
         nonlocal load_calls
-        load_calls += 1
+        load_calls += int(request_scope.view_key != "source_metadata")
         return original_load(request_scope)
 
     monkeypatch.setattr(runtime, "load_authoritative_snapshot", load_snapshot)
@@ -7780,7 +7785,7 @@ def test_freeze_is_device_local_and_does_not_reload_cloud_rows(
 
     def load_snapshot(request_scope):
         nonlocal load_calls
-        load_calls += 1
+        load_calls += int(request_scope.view_key != "source_metadata")
         return original_load(request_scope)
 
     monkeypatch.setattr(runtime, "load_authoritative_snapshot", load_snapshot)
@@ -7880,7 +7885,7 @@ def test_cost_code_outline_is_local_and_survives_cached_view_revisit(
 
     def load_snapshot(scope):
         nonlocal load_calls
-        load_calls += 1
+        load_calls += int(scope.view_key != "source_metadata")
         return original_load(scope)
 
     monkeypatch.setattr(runtime, "load_authoritative_snapshot", load_snapshot)
@@ -7950,7 +7955,7 @@ def test_legacy_cloud_preferences_coalesce_without_reloading_business_rows(
 
     def load_snapshot(request_scope):
         nonlocal load_calls
-        load_calls += 1
+        load_calls += int(request_scope.view_key != "source_metadata")
         runtime.scopes.append(request_scope)
         return runtime.envelopes[request_scope.view_key]
 
@@ -8008,7 +8013,7 @@ def test_late_cloud_preference_ack_never_reloads_business_rows(
 
     def load_snapshot(request_scope):
         nonlocal load_calls
-        load_calls += 1
+        load_calls += int(request_scope.view_key != "source_metadata")
         return runtime.envelopes[request_scope.view_key]
 
     monkeypatch.setattr(runtime, "load_authoritative_snapshot", load_snapshot)
@@ -8050,7 +8055,7 @@ def test_column_group_toggle_is_device_local_and_zero_business_reloads(
 
     def load_snapshot(request_scope):
         nonlocal load_calls
-        load_calls += 1
+        load_calls += int(request_scope.view_key != "source_metadata")
         return original_load(request_scope)
 
     monkeypatch.setattr(runtime, "load_authoritative_snapshot", load_snapshot)
@@ -8094,7 +8099,7 @@ def test_cost_code_group_toggle_preserves_frozen_scroll_anchor_without_reload(
 
     def load_snapshot(request_scope):
         nonlocal load_calls
-        load_calls += 1
+        load_calls += int(request_scope.view_key != "source_metadata")
         return original_load(request_scope)
 
     monkeypatch.setattr(runtime, "load_authoritative_snapshot", load_snapshot)
@@ -8742,7 +8747,7 @@ def test_rejected_edit_retranslates_terminal_empty_state_without_reload(
         assert window._v2_submit_authoritative_cell_edit(
             "flow-1", "project_name", "Old", "New"
         )
-        request_count = len(runtime.scopes)
+        request_count = len(_business_scopes(runtime))
         assert window.lbl_table_hint.text() == t("status.cloud.snapshot_edit_rejected")
 
         set_language("en")
@@ -8751,7 +8756,7 @@ def test_rejected_edit_retranslates_terminal_empty_state_without_reload(
 
         assert window.lbl_table_hint.text() == t("status.cloud.snapshot_edit_rejected")
         assert window.lbl_table_hint.text() == window._v2_data_state_banner.text()
-        assert len(runtime.scopes) == request_count
+        assert len(_business_scopes(runtime)) == request_count
     finally:
         set_language(previous_language)
 
@@ -10889,7 +10894,7 @@ def test_recognized_project_ack_keeps_verified_rows_visible_while_refresh_loads(
 
         def load_authoritative_snapshot(self, requested_scope):
             self.scopes.append(requested_scope)
-            if len(self.scopes) > 1:
+            if requested_scope.view_key != "source_metadata" and len(_business_scopes(self)) > 1:
                 self.refresh_started.set()
                 if not self.release_refresh.wait(5.0):
                     raise RuntimeError("timed out waiting to release refreshed snapshot")
@@ -10989,7 +10994,7 @@ def test_recognized_code_grid_input_ack_and_publication_have_separate_states(loa
             return super().submit_mutation(command)
 
         def load_authoritative_snapshot(self, requested_scope):
-            if self.scopes:
+            if requested_scope.view_key != "source_metadata" and _business_scopes(self):
                 self.refresh_entered.set()
                 assert self.release_refresh.wait(5)
                 self.envelopes["flow"] = envelope("flow:r2", 8, "02-00-0000")
