@@ -789,6 +789,55 @@ def test_project_root_metadata_versions_do_not_rehash_candidate_directories(sche
     assert project_bucket_index(absent).root != project_bucket_index(empty).root
 
 
+@pytest.mark.parametrize("count_delta", [-1, 0, 1])
+def test_bounded_edit_metadata_advancement_matches_complete_binding(count_delta):
+    from costflow.services.project_bucket_hash import (
+        advance_project_edit_metadata,
+        project_edit_metadata,
+        project_node_key,
+    )
+
+    flow = {"scope_key": "project-1", "authorized_project_ids": ["project-1"],
+            "flow_projection_revision": "7", "flow_count": 3}
+    components = {"flow": 7, "project_rollup": 9}
+    packet = {"bucket_manifest": {"schema": "project_bucket_root.v2"}, "revision": "9",
+        "component_revisions": components, "presentation_context": {"native": {
+            "projection_revision": "9", "component_revisions": components,
+            "generated_at": "2026-09-13T10:00:00+00:00", "scope_status_flow_identity": flow}}}
+    binding = {"schema_version": "project_scalar_binding.v1", "project_id": "project-1",
+        "project_revision": 10, "flow_revision": 8, "generated_at": "2026-09-13T11:00:00+00:00"}
+    before = project_edit_metadata(packet)
+    changes = advance_project_edit_metadata(before, binding, project_id="project-1", record_count_delta=count_delta)
+    expected = deepcopy(packet)
+    expected["revision"] = "10"
+    expected["component_revisions"].update(project_rollup=10, flow=8)
+    expected["presentation_context"]["native"].update(projection_revision="10", generated_at=binding["generated_at"],
+        scope_status_flow_identity={**flow, "flow_projection_revision": "8", "flow_count": 3 + count_delta})
+    assert changes["metadata"] == project_edit_metadata(expected)
+    assert len(changes["upserts"]) == len(changes["before_nodes"]) == 8
+    assert project_edit_metadata(packet) == before
+    assert len(json.dumps(changes).encode()) < 8192
+    for failure in ("missing", "project", "revision", "negative_count", "bool_delta", "time", "stale"):
+        bad, target, delta = deepcopy(before), dict(binding), count_delta
+        flow_node = bad[project_node_key("metadata", "presentation_context", "native", "scope_status_flow_identity")]
+        if failure == "missing":
+            bad.pop(next(iter(bad)))
+        elif failure == "project":
+            flow_node["value"]["authorized_project_ids"] = ["foreign"]
+        elif failure == "revision":
+            flow_node["value"]["flow_projection_revision"] = "6"
+        elif failure == "negative_count":
+            flow_node["value"]["flow_count"], delta = 0, -1
+        elif failure == "bool_delta":
+            delta = True
+        elif failure == "time":
+            target["generated_at"] = "2026-09-13T12:00:00"
+        else:
+            target["project_revision"] = 8
+        with pytest.raises(ValueError):
+            advance_project_edit_metadata(bad, target, project_id="project-1", record_count_delta=delta)
+
+
 def test_compact_project_metadata_rebuilds_financial_and_status_identity_together():
     from costflow.services.project_facts import project_facts_v2, project_native_metadata
     from costflow.services.scope_status_summary import (

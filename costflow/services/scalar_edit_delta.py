@@ -28,6 +28,7 @@ class FinancialCandidate:
     supplier_masters: FlowValueList | None = None
     authority: FlowValueDict | None = None
     project_facts: FlowValueDict | None = None
+    metadata_changes: FlowValueDict | None = None
 
 
 def value_hash(value):
@@ -71,6 +72,18 @@ def assemble_scalar_project_candidate(candidate, item, payload):
     native = payload["presentation_context"]["native"]
     if native.get("financial_metadata_schema") != "project_values.v1":
         raise ScalarDeltaBaseMismatch("scalar project metadata is not canonical")
+    from .project_bucket_hash import advance_project_edit_metadata, project_edit_metadata
+
+    base_metadata = project_edit_metadata(payload)
+    metadata_changes = None
+    if base_metadata is not None:
+        try:
+            metadata_changes = advance_project_edit_metadata(base_metadata, binding, project_id=candidate.project_id,
+                record_count_delta=item["flow_identity_delta"]["record_count_delta"])
+        except ValueError as exc:
+            raise ScalarDeltaBaseMismatch("scalar project metadata baseline cannot advance") from exc
+        if metadata_changes["flow_identity"] != candidate.flow_identity:
+            raise ValueError("scalar metadata and leaf-derived FLOW counts disagree")
     components = {**components, "project_rollup": revision, "flow": flow_revision}
     scope = {**payload["scope"], "project_financial_rows": [
         {**financial_rows[0], "output_revision": revision, "values": candidate.values}]}
@@ -84,7 +97,7 @@ def assemble_scalar_project_candidate(candidate, item, payload):
             **native, "projection_revision": str(revision), "component_revisions": components,
             "generated_at": binding["generated_at"], "scope_status_flow_identity": candidate.flow_identity}}}
     facts.pop("bucket_manifest", None)
-    return replace(candidate, project_facts=freeze_flow_value(facts))
+    return replace(candidate, project_facts=freeze_flow_value(facts), metadata_changes=freeze_flow_value(metadata_changes))
 
 
 def verified_scalar_delta(authoritative, content_hash, *, client_mutation_id=None):

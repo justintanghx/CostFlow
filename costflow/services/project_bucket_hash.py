@@ -60,6 +60,51 @@ def project_edit_metadata(payload):
     return result
 
 
+def advance_project_edit_metadata(metadata, binding, *, project_id, record_count_delta):
+    """Derive the eight binding nodes without reading a complete project packet."""
+    from datetime import datetime
+
+    if (not isinstance(metadata, dict) or set(metadata) != PROJECT_EDIT_METADATA_KEYS
+            or any(not isinstance(row, dict) or set(row) != {"row_key", "value"} or row["row_key"] != key
+                   for key, row in metadata.items())):
+        raise ValueError("project edit metadata baseline is incomplete")
+    if (not isinstance(binding, dict) or binding.get("schema_version") != "project_scalar_binding.v1"
+            or binding.get("project_id") != project_id
+            or any(type(binding.get(key)) is not int or binding[key] < 1 for key in ("project_revision", "flow_revision"))
+            or not isinstance(binding.get("generated_at"), str)
+            or type(record_count_delta) is not int or record_count_delta not in {-1, 0, 1}):
+        raise ValueError("project edit metadata target binding is invalid")
+    if datetime.fromisoformat(binding["generated_at"]).utcoffset() is None:
+        raise ValueError("project edit metadata target time requires a timezone")
+    def value(*path):
+        return metadata[project_node_key("metadata", *path)]["value"]
+    old_project, old_flow = value("component_revisions", "project_rollup"), value("component_revisions", "flow")
+    native = ("presentation_context", "native")
+    flow = value(*native, "scope_status_flow_identity")
+    if (type(old_project) is not int or old_project < 1 or type(old_flow) is not int or old_flow < 1
+            or value("revision") != str(old_project) or value(*native, "projection_revision") != str(old_project)
+            or value(*native, "component_revisions", "project_rollup") != old_project
+            or value(*native, "component_revisions", "flow") != old_flow
+            or not isinstance(flow, dict) or flow.get("scope_key") != project_id
+            or flow.get("authorized_project_ids") != [project_id]
+            or flow.get("flow_projection_revision") != str(old_flow)
+            or type(flow.get("flow_count")) is not int or flow["flow_count"] < 0):
+        raise ValueError("project edit metadata baseline versions or scope disagree")
+    revision, flow_revision = binding["project_revision"], binding["flow_revision"]
+    if revision < old_project or flow_revision < old_flow or flow["flow_count"] + record_count_delta < 0:
+        raise ValueError("project edit metadata target regresses its baseline")
+    target_flow = {**flow, "flow_projection_revision": str(flow_revision), "flow_count": flow["flow_count"] + record_count_delta}
+    replacements = (str(revision), flow_revision, revision, binding["generated_at"], str(revision),
+                    flow_revision, revision, target_flow)
+    target = {}
+    for path, replacement in zip(PROJECT_EDIT_METADATA_PATHS, replacements, strict=True):
+        key = project_node_key("metadata", *path)
+        target[key] = {"row_key": key, "value": replacement}
+    upserts = [row for key, row in target.items() if row != metadata[key]]
+    return {"metadata": target, "before_nodes": [metadata[row["row_key"]] for row in upserts],
+            "upserts": upserts, "flow_identity": target_flow}
+
+
 def project_content_nodes(payload, *, schema=ProjectBucketIndex.schema):
     """Hash shared source bodies once; source positions are transport details."""
     def node(parts, value, **extra):

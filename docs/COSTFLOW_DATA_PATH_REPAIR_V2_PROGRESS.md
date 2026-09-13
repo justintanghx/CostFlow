@@ -36,6 +36,27 @@ No production changes, final Gate, production migrations or performance claims h
 made. Each status requires evidence; a passing pure helper test does not satisfy
 PostgreSQL, real UI, independent clients or the full-scale timing requirements.
 
+## Shared edit metadata transition checkpoint, 2026-09-13
+
+- Real scalar preparation now reads/locks only eligible v2 former/target
+  project metadata heads, ordered by project. Internal publication derives the
+  eight binding-node changes from this small baseline without reading a full
+  project packet. This adds one bounded head query to staged preparation.
+- Server and desktop use `advance_project_edit_metadata` for the transition.
+  It rejects inconsistent project/FLOW/native versions, missing nodes, foreign
+  scope, invalid timestamps/count deltas and regressing versions/counts. The
+  desktop compares its independently leaf-derived flow count with the result.
+- 188 client checks and nine real PostgreSQL edit paths passed; Ruff passed.
+  The real saved-ledger edit captures the actual server publication result and
+  verifies that its metadata nodes equal the desktop complete candidate's
+  transition. Pure checks cover distinct-record count changes -1/0/+1 and
+  malformed/stale/foreign baselines without altering the original values.
+- Evidence: `.codex/scalar-metadata-shared.xml` and
+  `.codex/scalar-metadata-shared-postgres.xml`. No new migration in this slice.
+  Complete leaf/financial/comparison/authority node assembly and root CAS must
+  still be wired before ACK/SSE cache activation. No production change, final
+  Gate, generated-doc run or end-to-end performance claim occurred.
+
 ## Small edit metadata baseline checkpoint, 2026-09-13
 
 - Migration 075 adds nullable metadata to the existing content head. Verified

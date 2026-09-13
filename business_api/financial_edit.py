@@ -40,6 +40,7 @@ class ScalarEditPreparation:
     snapshot: object
     guard: object
     job: dict
+    content_baselines: dict | None = None
 
 
 def scalar_edit_enabled(body):
@@ -156,7 +157,13 @@ async def prepare_scalar_edit(cur, body, user, *, operation_id):
     guard = await lock_project_publication_snapshot(cur, job, snapshot)
     before = await read_financial_edit_leaf(cur, org_id=user.org_id, row_id=body.entity_id)
     inputs = await load_project_financial_inputs(cur, projects, org_id=user.org_id)
-    return ScalarEditPreparation(field, before, inputs, snapshot, guard, job)
+    await cur.execute("select project_id,manifest->>'root' as root,edit_metadata "
+                      "from business_project_content_heads where org_id=%s and project_id=any(%s::text[]) "
+                      "and manifest->>'schema'='project_bucket_root.v2' and edit_metadata is not null "
+                      "order by project_id for update", (user.org_id, sorted({before["project_id"], *projects})))
+    content_baselines = {row["project_id"]: {"root": row["root"], "metadata": row["edit_metadata"]}
+                         for row in await cur.fetchall()}
+    return ScalarEditPreparation(field, before, inputs, snapshot, guard, job, content_baselines)
 
 
 async def publish_scalar_edit(cur, prepared: ScalarEditPreparation, *, expected_manual_revision):
@@ -276,7 +283,13 @@ async def publish_scalar_edit(cur, prepared: ScalarEditPreparation, *, expected_
     bindings = {project: {"schema_version": "project_scalar_binding.v1", "project_id": project,
         "project_revision": publication_revisions[project], "flow_revision": flow.output_revision,
         "generated_at": generated_at} for project in context_projects}
+    from costflow.services.project_bucket_hash import advance_project_edit_metadata
+
+    metadata_changes = {project: {"base_root": baseline["root"], **advance_project_edit_metadata(
+        baseline["metadata"], bindings[project], project_id=project, record_count_delta=record_count_deltas.get(project, 0))}
+        for project, baseline in (prepared.content_baselines or {}).items() if project in bindings}
     return {"leaf": after, "presentation_leaf": display_rows[0], **supplier_delta, "project_bindings": bindings,
+            "metadata_changes": metadata_changes,
             "unchanged_financial_refs": unchanged_refs,
             "normalized_presentation_leaf": normalized,
             "contract_context_refs": contract_context_refs,

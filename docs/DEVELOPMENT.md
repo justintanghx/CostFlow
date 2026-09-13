@@ -3532,3 +3532,13 @@ changed metadata against verified before-images, and CAS persistence advances
 its target map in the same head write as the root/sequence. Financial/outbox
 callers still need to supply the complete actual edit node set before this
 storage path can drive desktop activation.
+
+The staged scalar preparation locks at most the former/target project's
+eligible v2 metadata heads in project order. Its internal publication derives
+metadata before-images/upserts from those heads through the same bounded
+function used by the desktop candidate assembler. The function checks matching
+scope and native/component versions, nonnegative distinct-record counts,
+monotonic target versions and a timezone-bound generation time. The desktop
+also compares its leaf-derived count with this result. These metadata changes
+remain internal preparation until all business nodes participate in root CAS;
+they are not an independent success receipt or client activation authority.

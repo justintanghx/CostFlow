@@ -193,6 +193,17 @@ def test_scalar_receipt_contains_recomputed_saved_ledger_annotation(postgres_dsn
             edit = MutationDryRunRequest(operation="update", entity_type="split_row", entity_id="published-1-0",
                 expected_revision=1, client_mutation_id=uuid.uuid4().hex,
                 payload={"project_id": "project-1", "field_key": "split_amount", "new_value": "35.75"})
+            import business_api.financial_edit as scalar_publication
+
+            publish = scalar_publication.publish_scalar_edit
+            publications = []
+
+            async def capture_publication(*args, **kwargs):
+                publication = await publish(*args, **kwargs)
+                publications.append(publication)
+                return publication
+
+            monkeypatch.setattr(scalar_publication, "publish_scalar_edit", capture_publication)
             result = await repository.commit_mutation(edit, user=user, impact=ImpactGraph().resolve("update", "split_row"),
                 operation_id=edit.client_mutation_id, diagnostics_id="scalar-ledger-edit")
             assert not result.queued_jobs
@@ -224,6 +235,9 @@ def test_scalar_receipt_contains_recomputed_saved_ledger_annotation(postgres_dsn
             financial_candidate = attach_scalar_supplier_masters(financial_candidate, committed, base_facts)
             financial_candidate = attach_scalar_project_authority(financial_candidate, committed, base_facts)
             financial_candidate = assemble_scalar_project_candidate(financial_candidate, committed, base_facts)
+            server_metadata = publications[0]["metadata_changes"]["project-1"]
+            assert server_metadata["base_root"] == base_facts["bucket_manifest"]["root"]
+            assert {key: value for key, value in server_metadata.items() if key != "base_root"} == financial_candidate.metadata_changes
             candidate_facts = financial_candidate.project_facts
             assert candidate_facts is not None and "bucket_manifest" not in candidate_facts
             binding_revision = committed["project_binding"]["project_revision"]
