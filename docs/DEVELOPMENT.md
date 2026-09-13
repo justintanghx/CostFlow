@@ -3731,3 +3731,11 @@ The shared dialog-suppression test fixture does not require Qt in a server-only
 environment. This only removes irrelevant dialog monkeypatching when PyQt6 is
 absent; it does not skip GUI tests, provide a substitute runtime, or suppress
 errors from an installed but broken Qt library.
+
+Display reads use canonical facts directly after scope selection; they do not
+rejoin the persisted leaf merely to retrieve identical identity/revision fields.
+Exact edit reads filter the canonical singleton by its full organization,
+project, source, record and row identity before display enrichment. Complete
+project reads still retain recursive hierarchy selection and all reads retain
+the separate sibling-project identity list. This keeps the same business
+derivation while reducing the outer query's join-planning work.

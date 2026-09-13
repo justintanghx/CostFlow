@@ -2946,6 +2946,7 @@ def test_financial_leaf_read_uses_one_scoped_query_and_keeps_sibling_amount(post
                             sql, params = captured[0]
                             assert "canonical_flow_cost_facts_row_leaves as materialized" in sql
                             assert "join selected_scope_rows selected" not in sql
+                            assert "selected_scope_rows as" not in sql
                             assert params[:3] == ("local", [target["row_id"]], "local")
                             # A read-only EXPLAIN separates PostgreSQL planning/
                             # execution from driver and transport waiting. Do
@@ -2956,6 +2957,13 @@ def test_financial_leaf_read_uses_one_scoped_query_and_keeps_sibling_amount(post
                                 "execution_ms": explanation["Execution Time"],
                                 "returned_rows": explanation["Plan"]["Actual Rows"],
                             }))
+                        for project, identity in (
+                            ("absent-project", (first["source_key"], first["record_key"], first["row_id"])),
+                            ("project-1", ("wrong-source", first["record_key"], first["row_id"])),
+                            ("project-1", (first["source_key"], "wrong-record", first["row_id"])),
+                        ):
+                            assert read_cost_scope_flow_rows(fetchall, org_id="local", project_ids=(project,),
+                                leaf_identity=identity, include_non_dynamic=True) == []
                     await _build_with_transaction_reader(cur, compare_display)
         finally:
             await repository._pool.close()

@@ -968,7 +968,6 @@ def read_cost_scope_flow_rows(fetchall: QueryRunner, *, org_id: str,
     canonical_parameters = (org_id, list(project_ids), org_id) if project_scoped else (org_id,)
     if record_scoped:
         canonical_parameters = (org_id, [leaf_identity[2]], org_id)
-    leaf_filter = "and scoped.source_key=%s and scoped.record_key=%s and scoped.row_id=%s" if record_scoped else ""
     leaf_parameters = leaf_identity if record_scoped else ()
     dynamic_filter = "" if include_non_dynamic else "and fact.include_in_dynamic='yes'"
     parent_relation = "business_flow_projection_leaf_rows"
@@ -991,7 +990,17 @@ def read_cost_scope_flow_rows(fetchall: QueryRunner, *, org_id: str,
                and selected.record_key=parent.record_key
             ),
         """
-    ancestor_selection = "" if record_scoped else f"""
+    scope_ctes = f"""
+            {parent_candidates_cte}
+            selected_scope_rows as (
+              select scoped.org_id,scoped.source_key,scoped.record_key,
+                     scoped.row_id,scoped.parent_row_id,
+                     scoped.row_id as origin_row_id,
+                     scoped.recognized_project_id as project_id,
+                     scoped.split_amount as selected_split_amount
+              from business_flow_projection_leaf_rows scoped
+              where scoped.org_id=%s and scoped.is_leaf=true
+                and scoped.recognized_project_id=any(%s)
               union
               select parent.org_id,parent.source_key,parent.record_key,
                      parent.row_id,parent.parent_row_id,
@@ -1003,24 +1012,6 @@ def read_cost_scope_flow_rows(fetchall: QueryRunner, *, org_id: str,
                and selected.source_key=parent.source_key
                and selected.record_key=parent.record_key
                and selected.parent_row_id=parent.row_id
-    """
-    flow_rows = list(
-        fetchall(
-            f"""
-            with recursive {canonical_flow_cost_facts_cte(project_scoped=project_scoped, materialized=project_scoped or record_scoped, row_scoped=record_scoped)},
-            {parent_candidates_cte}
-            selected_scope_rows as (
-              select scoped.org_id,scoped.source_key,scoped.record_key,
-                     scoped.row_id,scoped.parent_row_id,
-                     scoped.row_id as origin_row_id,
-                     scoped.recognized_project_id as project_id,
-                     scoped.split_amount as selected_split_amount
-              from business_flow_projection_leaf_rows scoped
-              where scoped.org_id=%s
-                and scoped.is_leaf=true
-                and scoped.recognized_project_id=any(%s)
-                {leaf_filter}
-              {ancestor_selection}
             ), scoped_records as materialized (
               select org_id,source_key,record_key,row_id,
                      min(project_id) as project_id,
@@ -1028,7 +1019,27 @@ def read_cost_scope_flow_rows(fetchall: QueryRunner, *, org_id: str,
               from selected_scope_rows
               group by org_id,source_key,record_key,row_id
             )
-            select scope.project_id,
+    """
+    fact_from = """from scoped_records scope join canonical_flow_cost_facts fact
+              on fact.org_id=scope.org_id and fact.source_key=scope.source_key
+             and fact.record_key=scope.record_key and fact.row_id=scope.row_id"""
+    project_filter = "and fact.project_id=scope.project_id"
+    if record_scoped:
+        # The canonical row already carries these identity fields. Do not
+        # scan the leaf table again solely to join that same row back to it.
+        scope_ctes = """scoped_records as materialized (
+            select * from canonical_flow_cost_facts
+            where org_id=%s and project_id=any(%s)
+              and source_key=%s and record_key=%s and row_id=%s
+        )"""
+        fact_from = "from scoped_records fact"
+        project_filter = ""
+    flow_rows = list(
+        fetchall(
+            f"""
+            with recursive {canonical_flow_cost_facts_cte(project_scoped=project_scoped, materialized=project_scoped or record_scoped, row_scoped=record_scoped)},
+            {scope_ctes}
+            select fact.project_id,
                    fact.source_key,fact.record_key,fact.record_id,fact.row_id,
                    array(
                      -- Read one record before sorting its project names.  Without
@@ -1037,9 +1048,9 @@ def read_cost_scope_flow_rows(fetchall: QueryRunner, *, org_id: str,
                      with record_projects as materialized (
                        select sibling.recognized_project_id
                        from business_flow_projection_leaf_rows sibling
-                       where sibling.org_id=leaf.org_id
-                         and sibling.source_key=leaf.source_key
-                         and sibling.record_key=leaf.record_key
+                       where sibling.org_id=fact.org_id
+                         and sibling.source_key=fact.source_key
+                         and sibling.record_key=fact.record_key
                          and sibling.is_leaf=true
                          and nullif(btrim(sibling.recognized_project_id),'') is not null
                      )
@@ -1057,7 +1068,7 @@ def read_cost_scope_flow_rows(fetchall: QueryRunner, *, org_id: str,
                    fact.projection_split_basis,
                    fact.warning_flags,fact.is_user_modified,
                    fact.output_revision,fact.flow_project as project_name,
-                   coalesce(manual.revision,leaf.output_revision,0) as row_revision,
+                   coalesce(manual.revision,fact.output_revision,0) as row_revision,
                    fact.source_row,fact.flow_amount,fact.request_no,
                    fact.flow_type,fact.flow_status,
                    fact.cost_code as payment_cost_code,
@@ -1097,41 +1108,31 @@ def read_cost_scope_flow_rows(fetchall: QueryRunner, *, org_id: str,
                      as vendor_override_revision,
                    coalesce(flow_amount_override_revision.revision,0)
                      as flow_amount_override_revision
-            from scoped_records scope
-            join business_flow_projection_leaf_rows leaf
-              on leaf.org_id=scope.org_id
-             and leaf.source_key=scope.source_key
-             and leaf.record_key=scope.record_key
-             and leaf.row_id=scope.row_id
-            join canonical_flow_cost_facts fact
-              on fact.org_id=leaf.org_id
-             and fact.source_key=leaf.source_key
-             and fact.record_key=leaf.record_key
-             and fact.row_id=leaf.row_id
+            {fact_from}
             left join business_vendor_resolution_rows vendor
-              on vendor.org_id=leaf.org_id
-             and vendor.source_key=leaf.source_key
-             and vendor.record_key=leaf.record_key
+              on vendor.org_id=fact.org_id
+             and vendor.source_key=fact.source_key
+             and vendor.record_key=fact.record_key
             left join split_rows manual
-              on manual.org_id=leaf.org_id and manual.row_id=leaf.row_id
+              on manual.org_id=fact.org_id and manual.row_id=fact.row_id
              and coalesce(manual.is_deleted,0)=0
             left join cloud_contract_row_overrides override
-              on override.org_id=leaf.org_id and override.row_id=leaf.row_id
+              on override.org_id=fact.org_id and override.row_id=fact.row_id
              and coalesce(override.is_deleted,0)=0
             left join business_revisions vendor_override_revision
               on vendor_override_revision.entity_key=
-                 'vendor_resolution_override:' || leaf.record_id::text
+                 'vendor_resolution_override:' || fact.record_id::text
             left join business_revisions flow_amount_override_revision
               on flow_amount_override_revision.entity_key=
-                 'flow_amount_override:' || leaf.record_id::text
+                 'flow_amount_override:' || fact.record_id::text
             left join business_contract_attribution_rows attribution
-              on attribution.org_id=leaf.org_id
-             and attribution.row_id=leaf.row_id
-            where leaf.org_id=%s and leaf.is_leaf=true
-              and fact.project_id=scope.project_id
+              on attribution.org_id=fact.org_id
+             and attribution.row_id=fact.row_id
+            where fact.org_id=%s
+              {project_filter}
               {dynamic_filter}
-            order by scope.project_id,leaf.source_key,
-                     leaf.record_key,leaf.row_id
+            order by fact.project_id,fact.source_key,
+                     fact.record_key,fact.row_id
             limit %s
             """,
             (

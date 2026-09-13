@@ -19,6 +19,28 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Remove duplicate display identity joins (overall implementation incomplete)
+
+- Project display reads now join scoped identity directly to canonical facts,
+  instead of joining the same persisted leaf again between those two inputs.
+  Canonical facts already enforce leaf membership and carry the same source,
+  record, row, organization and revision fields.
+- Exact edit reads additionally filter the canonical singleton directly by
+  organization/project/source/record/row. They no longer build an independent
+  selected-leaf scope and join that row back to itself. Full-project hierarchy
+  selection and sibling membership queries remain in their original roles.
+- Read-only EXPLAIN samples for the exact display path moved from roughly
+  8-10 ms planning to 3.25/6.40 ms, with 0.89/1.53 ms execution. This is a
+  narrow local observation, not a qualified P95 or end-to-end improvement.
+- Thirteen real PostgreSQL scalar/identity/atomicity checks passed, including
+  exact-vs-complete row equality and wrong project/source/record rejection.
+  Two canonical-interface checks, two real project-publication checks and
+  the real four-edit Grid entry passed. The publication checks cover subject,
+  supplier, fee and payment output plus atomic failure/shared-directory reads.
+- Ruff/diff checks passed. No production changes, final Gate, generated docs
+  or release occurred. Full V2 implementation and performance qualification
+  remain incomplete; this does not replace the 200 ms/5 s/15 s requirements.
+
 ### Separate database planning from connection latency (overall implementation incomplete)
 
 - Added a bounded `SELECT 1`/fetch probe to the existing projection collector
