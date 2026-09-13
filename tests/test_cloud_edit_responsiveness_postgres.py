@@ -191,6 +191,8 @@ def test_two_desktops_edit_code_and_amount_without_waiting_for_other_project(
                         windows[index].__dict__.get('_v2_cloud_loading_scope'))
                 record_property(f"desktop_{index}_ack_seconds", time.perf_counter() - before)
                 if index == 0:
+                    assert models[0].data(cell(0, 0)) == "01-01-0020 Changed"
+                    assert models[0].data(cell(0, 0), models[0].SEMANTIC_EDIT_ROLE) == "01-01-0020"
                     assert _wait_until(qapp, lambda: bool(models[0].flags(cell(0, 0, "remark"))
                                                          & Qt.ItemFlag.ItemIsEditable), timeout=10), {
                         "error": windows[0]._v2_cloud_last_mutation_error,
@@ -207,7 +209,13 @@ def test_two_desktops_edit_code_and_amount_without_waiting_for_other_project(
                 acknowledgments.append(copy.deepcopy(windows[index]._v2_cloud_leaf_edit_acks))
             # Code edits allow the next independent record before publication.
             # Amounts retain the existing candidate/financial revalidation fence.
-            assert all(window._v2_cloud_snapshot is snapshot for window, snapshot in zip(windows, originals, strict=True))
+            # An unrelated contiguous SSE can advance the verified event cursor
+            # by replacing the envelope. Its financial generation must stay put.
+            for window, snapshot in zip(windows, originals, strict=True):
+                current = window._v2_cloud_snapshot
+                assert current.revision == snapshot.revision
+                assert current.content_hash == snapshot.content_hash
+                assert current.payload == snapshot.payload
 
             async def work():
                 while not worker_stop.is_set():
@@ -216,7 +224,7 @@ def test_two_desktops_edit_code_and_amount_without_waiting_for_other_project(
                     await asyncio.sleep(0.01)
 
             worker_future = asyncio.run_coroutine_threadsafe(work(), loop)
-            assert _wait_until(qapp, lambda: all(window._v2_cloud_snapshot is not original
+            assert _wait_until(qapp, lambda: all(window._v2_cloud_snapshot.content_hash != original.content_hash
                 and not window._v2_cloud_leaf_edit_acks and window._v2_cloud_loading_scope is None
                 and not window._v2_cloud_page_unavailable_reason
                 for window, original in zip(windows, originals, strict=True)), timeout=45), [

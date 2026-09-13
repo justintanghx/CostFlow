@@ -1189,6 +1189,10 @@ class GridModel(QAbstractTableModel):
             old = str(r.semantic_edit_values.get(c.key, old_display) or "")
             new = str(value if value is not None else "")
             new_display = new
+            source = (r.raw_cells.get("__cloud_dropdown_sources") or {}).get(c.key)
+            display_label = getattr(source, "display_label", None)
+            if callable(display_label):
+                new_display = display_label(new)
         if old == new and not ((r.row_id, c.key) in self._pending_retry_cells and old_display != new_display):
             return True
         r.cells[c.key] = new_display

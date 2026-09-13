@@ -36,6 +36,34 @@ No production changes, final Gate, production migrations or performance claims h
 made. Each status requires evidence; a passing pure helper test does not satisfy
 PostgreSQL, real UI, independent clients or the full-scale timing requirements.
 
+## Pending edit display checkpoint, 2026-09-13
+
+- Tracing the actual desktop completion path found that pending/ACK overlays
+  replaced Cost Code labels with the bare submitted token and emitted a repaint
+  for the entire table. Shared dropdown payloads now expose indexed label lookup;
+  both direct Grid edits and retained overlays preserve code plus description
+  while submitting the original semantic code. Only changed overlay cells emit
+  display/edit/semantic-role notifications; a repeated unchanged overlay emits
+  none. This does not relabel a pending financial generation as completed.
+- Fourteen actual-window pending edit/OCC/failure/retry checks passed in 17.85 s
+  (`.codex/scalar-overlay-display.xml`). Dropdown, delegate and clipboard checks:
+  32 passed in 7.23 s (`.codex/scalar-overlay-grid-regression.xml`).
+- Two real desktop windows over loopback HTTP/SSE and production-OCC PostgreSQL
+  passed in 20.05 s (`.codex/scalar-overlay-desktops.xml`), verifying the label,
+  semantic submission, unchanged original authority and eventual peer readback.
+  An initial failure exposed an outdated object-identity assertion: a contiguous
+  SSE can replace the envelope with the same revision/body and a later cursor.
+  The test now checks unchanged revision/hash/full payload before publication
+  and requires a changed content hash afterwards; it retains financial, peer,
+  original-source and OCC checks.
+- Staged Ruff comparison passed with zero added diagnostics; a plain full-file
+  Ruff scan still reports 90 pre-existing diagnostics in Grid. No unrelated
+  lint rewrite or suppression was added. Whitespace checks passed.
+- This fixes immediate label and repaint behavior, not full scalar financial
+  activation. ACK/SSE leaf/templates, authoritative grouping/colors/aggregates,
+  complete roots, performance qualification and remaining packages stay open.
+  No final Gate, generated documentation pass or production mutation occurred.
+
 ## Client scalar financial verification checkpoint, 2026-09-13
 
 - The actual `HttpCloudRuntime.submit_mutation` path now verifies staged scalar

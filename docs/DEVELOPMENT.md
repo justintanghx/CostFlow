@@ -3294,3 +3294,10 @@ baseline produces no candidate; invalid target bindings raise verification error
 These candidates are separate from the signed/hashed response payload and do not
 activate partial project facts or bypass existing dependency invalidation. Full
 leaf/template/root and ACK/SSE activation remains required before default cutover.
+
+Pending desktop Cost Code edits use the verified shared candidate label index
+for code-plus-description display, while the mutation retains the semantic code.
+The same index is used when an ACK or failed draft is overlaid after a refresh.
+Only changed overlay cells emit display/edit/semantic notifications; unchanged
+overlays do not repaint the whole Grid. These private display values do not
+change the verified snapshot, cached financial body or server revision binding.

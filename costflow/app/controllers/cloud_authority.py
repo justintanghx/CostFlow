@@ -81,6 +81,10 @@ class _SharedDropdownCandidatePayload(dict[str, Any]):
             return label_match[1]
         return min(label_match, token_match, key=lambda match: match[0])[1]
 
+    def display_label(self, value: str) -> str:
+        match = self._token_index.get(value)
+        return str(self["options"][match[0]]["label"]) if match is not None else value
+
     def __deepcopy__(self, memo):
         del memo
         return self
@@ -869,6 +873,8 @@ class CloudAuthorityMixin:
 
     def _v2_overlay_leaf_edit_values(self):
         """Paint private GridRows only; verified facts, OCC and caches stay intact."""
+        from PyQt6.QtCore import Qt
+
         grid = getattr(self, "_v2_dyn_grid", None)
         model = grid.grid_model() if grid is not None else None
         if model is None:
@@ -881,8 +887,11 @@ class CloudAuthorityMixin:
         context = active if active.get("leaf_edit_contract") else failed if failed.get("retain_leaf_input") else {}
         if context.get("leaf_edit_binding") != self._v2_leaf_edit_binding():
             context = {}
+        if not acks and not context:
+            return
+        column_positions = {column.key: index for index, column in enumerate(model.columns())}
         covered = set()
-        for row in model.rows():
+        for position, row in enumerate(model.rows()):
             for field in ("recognized_cost_code", "remark"):
                 contract = self._v2_leaf_edit_contract(row, field)
                 if contract is None:
@@ -903,15 +912,24 @@ class CloudAuthorityMixin:
                 if value is not None:
                     if context.get("retain_leaf_input"):
                         context["verified_retry_value"] = row.semantic_edit_values.get(field, row.raw_cells.get(field, ""))
-                    row.cells[field] = value
+                    display = value
+                    if field == "recognized_cost_code":
+                        sources = row.raw_cells.get("__cloud_dropdown_sources") or {}
+                        source = sources.get(field)
+                        if isinstance(source, _SharedDropdownCandidatePayload):
+                            display = source.display_label(str(value))
+                    previous = (row.cells.get(field), row.semantic_edit_values.get(field))
+                    row.cells[field] = display
                     # A confirmed failure retains its proposed display, but the
                     # semantic value stays authoritative so re-entering the same
                     # input after a fresh read is an explicit new retry.
                     row.semantic_edit_values[field] = context["verified_retry_value"] if context.get("retain_leaf_input") else value
+                    if previous != (display, row.semantic_edit_values[field]) and field in column_positions:
+                        index = model.index(position, column_positions[field])
+                        model.dataChanged.emit(index, index, [Qt.ItemDataRole.DisplayRole,
+                            Qt.ItemDataRole.EditRole, model.SEMANTIC_EDIT_ROLE])
         for identity in covered:
             acks.pop(identity, None)
-        if model.rowCount() and model.columnCount():
-            model.dataChanged.emit(model.index(0, 0), model.index(model.rowCount() - 1, model.columnCount() - 1), [])
 
     def _v2_update_transient_read_only_state(self) -> str:
         """Keep freshness confirmation distinct from a failed cloud connection."""

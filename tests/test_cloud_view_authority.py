@@ -11030,7 +11030,7 @@ def test_recognized_code_grid_input_ack_and_publication_have_separate_states(loa
     assert not model._business_read_only
 
 
-def _pending_leaf_edit_window(window, qapp):
+def _pending_leaf_edit_window(window, qapp, *, candidate_sources=None):
     from costflow.services.cloud_runtime import CloudRuntimeError, canonical_content_hash
 
     scope = _Scope("acct", "org", "project", "flow")
@@ -11043,7 +11043,11 @@ def _pending_leaf_edit_window(window, qapp):
 
     class Runtime(_Runtime):
         def __init__(self):
-            super().__init__({"flow": _editable_recognized_project_envelope(scope, details=details)})
+            packet = _editable_recognized_project_envelope(scope, details=details)
+            if candidate_sources is not None:
+                packet.payload["candidate_sources"] = candidate_sources
+                packet = replace(packet, manifest=replace(packet.manifest, content_hash=_hash(packet.payload)))
+            super().__init__({"flow": packet})
             self.release = threading.Event()
             self.release.set()
             self.bad_hash = False
@@ -11097,6 +11101,40 @@ def _pending_leaf_edit_window(window, qapp):
                            and bool(window._v2_cloud_page_unavailable_reason))
 
     return runtime, scope, model, cell, wait_pending
+
+
+def test_pending_code_overlay_keeps_label_and_repaints_only_changed_cell(loaded_window, qapp):
+    window = loaded_window
+    source = {"cost_code_dict": {"state": "ready", "revision": "1", "options": [
+        {"value": "01-00-0000", "label": "01-00-0000 General"},
+        {"value": "02-00-0000", "label": "02-00-0000 Demolition"}]}}
+    runtime, _scope, model, cell, wait_pending = _pending_leaf_edit_window(window, qapp, candidate_sources=source)
+    original = copy.deepcopy(window._v2_cloud_snapshot.payload)
+    index = cell("leaf-a", "recognized_cost_code")
+    runtime.release.clear()
+    try:
+        assert model.setData(index, "02-00-0000")
+        assert _wait_until(qapp, lambda: bool(runtime.mutations))
+        assert model.data(index) == "02-00-0000 Demolition"
+        assert model.data(index, model.SEMANTIC_EDIT_ROLE) == "02-00-0000"
+        runtime.release.set()
+        wait_pending()
+        assert model.data(index) == "02-00-0000 Demolition"
+        assert runtime.mutations[0].payload["new_value"] == "02-00-0000"
+        row = model.rows()[index.row()]
+        row.cells["recognized_cost_code"] = "02-00-0000"
+        changes = []
+        model.dataChanged.connect(lambda start, end, roles: changes.append(
+            (start.row(), start.column(), end.row(), end.column(), roles)))
+        window._v2_overlay_leaf_edit_values()
+        assert len(changes) == 1
+        assert changes[0][:4] == (index.row(), index.column(), index.row(), index.column())
+        assert model.SEMANTIC_EDIT_ROLE in changes[0][4]
+        window._v2_overlay_leaf_edit_values()
+        assert len(changes) == 1, "Unchanged overlays must not repaint the table"
+        assert window._v2_cloud_snapshot.payload == original
+    finally:
+        runtime.release.set()
 
 
 def test_pending_leaf_edits_keep_independent_occ_and_busy_fence_without_changing_verified_snapshot(loaded_window, qapp):
