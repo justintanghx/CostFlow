@@ -547,3 +547,37 @@ def test_job_creator_observes_expanded_terminal_scope_without_new_edit_permissio
             await repository._pool.close()
 
     _run_async(scenario())
+
+
+def test_preheld_mutation_scope_keeps_first_read_and_skips_duplicate(postgres_dsn, monkeypatch):
+    import business_api.dependency_scopes as scopes
+
+    async def scenario():
+        repository = PostgresBusinessRepository(postgres_dsn)
+        user = UserContext(user_id="scope-test", role="super_admin")
+        reads = []
+        original = scopes.mutation_scope
+        async def count(*args, **kwargs):
+            value = await original(*args, **kwargs)
+            reads.append(value)
+            return value
+        monkeypatch.setattr(scopes, "mutation_scope", count)
+        try:
+            async with repository._pool.connection() as conn:
+                async with conn.cursor() as cur:
+                    first = await scopes.lock_mutation_scope(cur, (), user, extra_project_ids=("project-1",))
+                    assert not first.locks_preheld and len(reads) == 2
+                    again = await scopes.lock_mutation_scope(cur, (), user, extra_project_ids=("project-1",))
+                    assert again.locks_preheld and len(reads) == 3
+                    assert again.transaction_id == first.transaction_id
+                    with pytest.raises(MutationRejected, match="Input scope changed"):
+                        await scopes.lock_mutation_scope(cur, (), user, extra_project_ids=("project-1", "unheld-project"))
+            async with repository._pool.connection() as conn:
+                async with conn.cursor() as cur:
+                    start = len(reads)
+                    fresh = await scopes.lock_mutation_scope(cur, (), user, extra_project_ids=("project-1",))
+                    assert not fresh.locks_preheld and len(reads) == start + 2
+                    assert fresh.transaction_id != first.transaction_id
+        finally:
+            await repository._pool.close()
+    _run_async(scenario())

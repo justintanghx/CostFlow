@@ -120,6 +120,7 @@ class ScopeGuard:
     versions: tuple[tuple[str, int], ...]
     transaction_id: int
     connection: int
+    locks_preheld: bool = field(default=False, compare=False, repr=False)
 
     @property
     def project_ids(self):
@@ -148,7 +149,7 @@ async def acquire_scope(cur, scope, *, write=True, expected_versions=None):
             versions = await _versions(cur, scope)
             if expected_versions is not None and versions != expected_versions:
                 raise _rejected(409, "ledger_preview_stale", "Accounting inputs changed; review again")
-            return ScopeGuard(scope, versions, transaction_id, id(connection))
+            return ScopeGuard(scope, versions, transaction_id, id(connection), locks_preheld=True)
         raise _rejected(409, "dependency_scope_expanded", "Input scope changed; retry the complete operation")
     gate = "pg_advisory_xact_lock" if scope.global_write else "pg_advisory_xact_lock_shared"
     await cur.execute(f"select {gate}(hashtextextended(%s,0))", (f"costflow-dependency:{scope.org_id}:gate",))
@@ -519,6 +520,8 @@ async def lock_mutation_scope(cur, bodies, user, *, extra_project_ids=(), expect
     bodies = tuple(bodies)
     scope = await mutation_scope(cur, bodies, user, extra_project_ids=extra_project_ids)
     guard = await acquire_scope(cur, scope, expected_versions=expected_versions)
-    if await mutation_scope(cur, bodies, user, extra_project_ids=extra_project_ids) != scope:
+    # With an already-held covering fence, the initial derivation was itself
+    # protected. Newly acquired locks still require the post-wait ownership read.
+    if not guard.locks_preheld and await mutation_scope(cur, bodies, user, extra_project_ids=extra_project_ids) != scope:
         raise _rejected(409, "project_scope_changed", "Project ownership changed; refresh and retry")
     return guard

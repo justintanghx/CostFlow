@@ -19,6 +19,25 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Reuse already-held dependency protection (overall implementation incomplete)
+
+- acquire_scope now exposes its existing verified same-transaction lock reuse
+  as an internal guard flag. lock_mutation_scope skips its second derivation
+  only when the covering locks were held during the first derivation. Initial
+  acquisition retains the post-wait ownership read. Version comparison,
+  expansion rejection, project permission and typed locks remain unchanged.
+- All 23 dependency-scope checks passed, including real concurrency/transaction
+  cases. A new check proves two reads on first acquisition, one on reuse,
+  rejected expansion and two again in a new transaction. The real four-edit
+  Grid/PostgreSQL entry also passed; Ruff and diff checks passed.
+- That exact probe's SQL counts fell by six per edit: note 127 to 121, code and
+  supplier 166 to 160, amount 164 to 158. _expand_scope SQL calls fell 15 to 12.
+  Timing remains variable and above target; no performance qualification is
+  claimed. Next targets remain redundant candidate/project reads and repeated
+  financial/publication inputs. No production mutation, final Gate or generated
+  documentation pass.
+
+
 ### Edit latency probe and SQL amplification (overall implementation incomplete)
 
 - Existing real Grid/PostgreSQL test now records per-operation numeric timings,

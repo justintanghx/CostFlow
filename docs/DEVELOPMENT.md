@@ -3684,3 +3684,11 @@ and unchanged active peer leaves; it does not remove a master still used by a
 sibling. Client activation continues to require exact base and target roots.
 Cross-project movement still requires separate membership/identity coverage;
 this extension is not a default-cutover or performance qualification.
+
+A mutation scope acquired under an already-held covering dependency fence may
+reuse its first scope derivation: those reads occurred while the transaction's
+locks were held. ScopeGuard carries an internal locks_preheld observation from
+acquire_scope only after transaction/connection, coverage and version checks.
+New acquisition retains the post-wait ownership reread. Expansion and stale
+transaction guards remain rejected; project authorization and typed-row locks
+are unchanged. This removes duplicate reads, not concurrency protection.
