@@ -2451,7 +2451,8 @@ class PostgresReadModelProvider:
                            'id', selected.contract_id,
                            'resolved', contract.id is not null,
                            'name', contract.contract_name,
-                           'vendor', coalesce(contract_vendor.vendor_name, contract.vendor_name),
+                           'vendor', coalesce(contract_manual_vendor.vendor_name,contract_vendor.vendor_name,
+                             contract_named_vendor.vendor_name,contract.vendor_name,''),
                            'contract_method', contract.contracting_method,
                            'total_amount', contract.contract_amount
                          ) order by selected.position), '[]'::jsonb)
@@ -2468,11 +2469,20 @@ class PostgresReadModelProvider:
                           and contract_vendor_override.row_key=contract.id
                           and contract_vendor_override.column_key='recognized_vendor_id'
                           and coalesce(contract_vendor_override.is_deleted,0)=0
+                         left join cloud_vendor_master contract_manual_vendor
+                           on contract_manual_vendor.org_id=contract.org_id
+                          and contract_manual_vendor.vendor_id=contract_vendor_override.value
+                          and coalesce(contract_manual_vendor.is_deleted,0)=0
                          left join cloud_vendor_master contract_vendor
                            on contract_vendor.org_id=contract.org_id
-                          and contract_vendor.vendor_id=coalesce(
-                            contract_vendor_override.value,contract.vendor_id)
+                          and contract_vendor.vendor_id=contract.vendor_id
                           and coalesce(contract_vendor.is_deleted,0)=0
+                         left join lateral (
+                           select vendor_name from cloud_vendor_master named
+                           where named.org_id=contract.org_id and coalesce(named.is_deleted,0)=0
+                             and lower(btrim(named.vendor_name))=lower(btrim(contract.vendor_name))
+                           order by named.vendor_id limit 1
+                         ) contract_named_vendor on true
                        ) as attributed_contract_entries,
                        coalesce(override.revision, attribution.output_revision, 0)
                          as contract_override_revision,
@@ -4642,7 +4652,13 @@ def _flow_detail(row: Mapping[str, Any]) -> dict[str, Any]:
         "cell_state_revision": _int(row.get("cell_state_revision")),
         "remark_state_revision": _int(row.get("remark_state_revision")),
         "contract_ids": _json_value(row.get("contract_ids_json")),
-        "attributed_contract_entries": _json_value(row.get("attributed_contract_entries")) or [],
+        "attributed_contract_entries": [
+            {"id": entry["id"], "resolved": False} if not entry.get("resolved") else {
+                "id": entry["id"], "resolved": True,
+                **{key: str(entry.get(key) or "") for key in ("name", "vendor", "contract_method")},
+                "total_amount": None if entry.get("total_amount") is None else float(entry["total_amount"]),
+            } for entry in (_json_value(row.get("attributed_contract_entries")) or [])
+        ],
         "contract_override_revision": _int(row.get("contract_override_revision")),
         "allocation_line_id": _text(row.get("allocation_line_id")),
         "allocation_assignment_revision": _int(row.get("allocation_assignment_revision")),

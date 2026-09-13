@@ -94,6 +94,81 @@ def test_flow_patch_rows_match_complete_rows_in_owning_transaction(postgres_dsn,
     _run_async(exercise())
 
 
+@pytest.mark.parametrize("postgres_dsn", ["082"], indirect=True)
+@pytest.mark.parametrize("vendor_mode", ["raw", "named", "direct", "manual", "stale_manual"])
+def test_flow_patch_normalization_matches_full_contract_presentation(postgres_dsn, monkeypatch, vendor_mode):
+    from business_api.contract_candidates import contract_candidate_catalog
+    from business_api.runtime_snapshots import normalize_runtime_snapshot
+
+    monkeypatch.setenv("BUSINESS_PROJECT_PUBLICATION_MODE", "deferred_v1")
+
+    async def exercise():
+        repository = PostgresBusinessRepository(postgres_dsn)
+        try:
+            await _seed(repository)
+            async with repository._pool.connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute("insert into cloud_contract_ledger(id,org_id,project_id,contract_name,contract_amount,vendor_name) "
+                                      "values('assigned','local','project-1','Assigned contract',120,'Home Depot')")
+                    await cur.execute("insert into business_contract_attribution_rows(org_id,row_id,contract_ids_json,output_revision) "
+                                      "values('local','published-1-0','[\"assigned\"]',1),"
+                                      "('local','published-1-1','[\"missing-contract\"]',1)")
+                    if vendor_mode != "raw":
+                        await cur.execute("insert into cloud_vendor_master(org_id,vendor_id,vendor_name) values "
+                            "('local','named-a','HOME DEPOT'),('local','named-b','Home Depot'),"
+                            "('local','direct','Direct supplier'),('local','manual','Manual supplier')")
+                    if vendor_mode == "named":
+                        await cur.execute("insert into cloud_vendor_master(org_id,vendor_id,vendor_name) "
+                            "select 'local','unrelated-'||n,'Unrelated supplier '||n from generate_series(1,10000) n")
+                        await cur.execute("analyze cloud_vendor_master")
+                    if vendor_mode in {"direct", "manual", "stale_manual"}:
+                        await cur.execute("update cloud_contract_ledger set vendor_id='direct',revision=revision+1 where id='assigned'")
+                    if vendor_mode in {"manual", "stale_manual"}:
+                        await cur.execute("insert into cloud_custom_cell_values(org_id,view_key,row_key,column_key,value) "
+                            "values('local','contract_ledger','assigned','recognized_vendor_id',%s)",
+                            ("manual" if vendor_mode == "manual" else "missing-supplier",))
+
+                    def build(fetchall):
+                        provider = PostgresReadModelProvider("", query_runner=fetchall, query_runner_trust_jsonb=True)
+                        native = provider.read_complete_flow_projection_at_event(project_ids=("project-1",), event_sequence=0)
+                        catalog = contract_candidate_catalog(provider.contract_ledger(project_ids=("project-1",)))
+                        full = normalize_runtime_snapshot("flow", native, candidate_sources={"contract_ledger": catalog})
+                        observed = []
+
+                        def capture(sql, params):
+                            observed.append((sql, params))
+                            return fetchall(sql, params)
+
+                        provider._query_runner = capture
+                        rows = provider.flow_patch_rows(project_ids=("project-1",), row_ids=("published-1-0", "published-1-1"))
+                        assert len(observed) == 1
+                        if vendor_mode == "named":
+                            sql, params = observed[0]
+                            plan = next(iter(fetchall("explain (analyze,format json) " + sql, params)[0].values()))[0]
+                            nodes = [plan["Plan"]]
+                            for node in nodes:
+                                nodes.extend(node.get("Plans", []))
+                            named = [node for node in nodes if node.get("Alias") == "named"]
+                            assert named and all(node.get("Index Name") == "cloud_vendor_master_contract_name_idx" for node in named)
+                        patch = normalize_runtime_snapshot("flow", {"details": rows})
+                        return full["rows"], patch["rows"]
+
+                    full, patch = await _build_with_transaction_reader(cur, build)
+                    expected = [row for row in full if row["row_key"] in {"published-1-0", "published-1-1"}]
+                    for actual, reference in zip(patch, expected, strict=True):
+                        assert {key: (actual["values"].get(key), reference["values"].get(key))
+                                for key in actual["values"].keys() | reference["values"].keys()
+                                if actual["values"].get(key) != reference["values"].get(key)} == {}
+                    assert patch == [row for row in full if row["row_key"] in {"published-1-0", "published-1-1"}]
+                    from costflow.services.flow_bucket_hash import _hash
+
+                    assert _hash(patch) == _hash(expected), "value equality alone can conceal integer/float hash differences"
+        finally:
+            await repository._pool.close()
+
+    _run_async(exercise())
+
+
 @pytest.mark.parametrize("postgres_dsn", ["080"], indirect=True)
 @pytest.mark.parametrize("scope_key", ["project-1", "__org__"])
 def test_complete_flow_api_registers_fenced_digest_baseline(postgres_dsn, monkeypatch, scope_key):

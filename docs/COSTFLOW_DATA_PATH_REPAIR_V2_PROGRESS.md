@@ -19,6 +19,38 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Align assigned-contract FLOW row representations (overall implementation incomplete)
+
+- A real PostgreSQL comparison found that exact FLOW rows, normalized without
+  the full candidate directory, differed from fully loaded rows: SQL JSON
+  retained a null method and an integer amount, whereas the candidate catalog
+  supplied an empty string and a floating display amount. Missing contracts
+  also retained extra null fields. Equal-looking rows could therefore produce
+  different bucket hashes and fail incremental activation.
+- `_flow_detail` now uses the same assigned-contract display representation:
+  unresolved references carry their identity and unresolved state; resolved
+  entries normalize nullable text and the existing floating display amount.
+  This does not change stored contract values or financial Decimal arithmetic.
+- Assigned-contract SQL now follows the directory's exact supplier precedence:
+  valid manual ID, valid direct ID, normalized name (vendor-ID tie break), then
+  raw name. A stale manual ID can no longer suppress a valid direct supplier.
+  Migration `082` indexes the existing trim/case name identity and tie break;
+  it is an additional secondary index, not a new copy of the vendor directory.
+- Focused PostgreSQL checks compare complete normalized rows and canonical
+  hashes for raw, named, direct, manual and stale-manual suppliers, including a
+  missing contract. The named case includes 10,000 unrelated suppliers and
+  checks the actual query plan uses the new index. These checks cover assigned
+  contract presentation; they do not prove full authorized-scope candidate
+  changes, the actual scalar ACK/SSE path or its timing.
+- Final focused results: **8 PostgreSQL cases passed** (five representation
+  variants plus three complete-reader parity cases); **91 read-model and
+  shadow-gate regression checks passed**. Ruff and diff whitespace checks
+  passed. The index migration ran only in isolated local test schemas.
+- Ordinary scalar/source publication still needs the complete FLOW scope/root
+  producer and commit-versus-delivery cursor binding. No default protocol
+  cutover, production migration, full-scale performance acceptance, final Gate
+  or release was performed in this slice.
+
 ### Exact transactional FLOW rows and indexed history lookup (overall implementation incomplete)
 
 - Added `PostgresReadModelProvider.flow_patch_rows` for transaction-owned
