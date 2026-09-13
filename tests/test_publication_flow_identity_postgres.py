@@ -14,6 +14,18 @@ from tests.test_project_analysis_outputs_postgres import _seed
 postgres_dsn = _postgres_dsn
 
 
+def test_complete_flow_digest_does_not_retain_legacy_row_text():
+    rows = [{"source_key": "ramp", "record_key": str(n), "row_id": str(n), "record_id": n,
+             "canonical_content_row": "fixture:" + str(n), "is_leaf": True,
+             "split_amount": "1.25", "flow_amount": "2.50"} for n in range(40000)]
+    retained = PostgresReadModelProvider._flow_inventory_from_rows(rows)
+    streamed = PostgresReadModelProvider._flow_inventory_from_rows(rows, retain_inventory=False)
+    assert streamed[:2] == retained[:2] and streamed[3] == retained[3]
+    assert streamed[0] == 40000 and streamed[3] == {"flow_amount": 100000.0, "split_amount": 50000.0}
+    assert len(retained[2]) == len(retained[4]) == 40000
+    assert streamed[2] == streamed[4] == ()
+
+
 def test_complete_flow_bundle_without_project_financial_publication(postgres_dsn, monkeypatch):
     import gzip
 
@@ -159,16 +171,22 @@ async def _assert_publication_flow_identities(dsn, *, mode):
         await repository._pool.close()
 
 
-@pytest.mark.parametrize("projects", [(), ("project-1",), ("empty-project",)])
-def test_complete_flow_one_detail_query_matches_legacy_pages(postgres_dsn, projects, monkeypatch):
+@pytest.mark.parametrize("projects,row_count", [((), 1010), (("project-1",), 1010),
+    (("empty-project",), 1010), pytest.param((), 40000, id="complete-40000")])
+def test_complete_flow_one_detail_query_matches_legacy_pages(postgres_dsn, projects, row_count, monkeypatch, record_property):
     monkeypatch.setenv("BUSINESS_PROJECT_PUBLICATION_MODE", "deferred_v1")
     import asyncio
+    from time import perf_counter
 
     class CountedProvider(PostgresReadModelProvider):
         def _fetchall(self, sql, params):
             self.queries.append(sql)
             if "flow_history_keys as materialized" in sql:
                 self.complete_query = (sql, params)
+                if row_count == 40000:
+                    import json
+                    plan = self._read_context.connection.execute("explain (format json) " + sql, params).fetchone()
+                    record_property("complete_estimated_plan", json.dumps(plan))
                 self._read_context.connection.execute("set local statement_timeout='15s'")
             return super()._fetchall(sql, params)
 
@@ -180,11 +198,11 @@ def test_complete_flow_one_detail_query_matches_legacy_pages(postgres_dsn, proje
             await _seed(repository)
             async with repository._pool.connection() as conn:
                 await conn.execute("insert into source_transactions(source_key,record_key,amount,flow_type,status) "
-                    "select 'ramp','complete-'||n,'1','Ramp','Approved' from generate_series(1,1010) n")
+                    "select 'ramp','complete-'||n,'1','Ramp','Approved' from generate_series(1,%s) n", (row_count,))
                 await conn.execute("insert into business_flow_projection_leaf_rows(org_id,source_key,record_key,record_id,"
                     "row_id,level,sort_order,is_leaf,recognized_project_id,split_amount,output_revision) "
                     "select 'local','ramp','complete-'||n,10000+n,'complete-'||n,0,0,true,'project-1',1,1 "
-                    "from generate_series(1,1010) n")
+                    "from generate_series(1,%s) n", (row_count,))
                 await conn.execute("insert into business_flow_projection_leaf_rows(org_id,source_key,record_key,record_id,"
                     "row_id,level,sort_order,is_leaf,recognized_project_id,split_amount,output_revision) values "
                     "('local','ramp','published-1',901,'shared-other-project',0,3,true,'project-2',10,1),"
@@ -210,10 +228,19 @@ def test_complete_flow_one_detail_query_matches_legacy_pages(postgres_dsn, proje
                         "values(%s,'fixture',%s,%s::jsonb,'2026-09-13T00:00:00Z')", (key, reference, json.dumps(payload)))
                 await conn.execute("insert into business_adjustment_history(source_key,source_name,reference_key,payload) "
                     "select 'unrelated-'||n,'fixture','unrelated-'||n,'{}'::jsonb from generate_series(1,10000) n")
+                # The fixture just bulk-created its entire dataset. Give the
+                # planner the cardinality a populated database normally has;
+                # do not benchmark an estimated one-row empty-schema plan.
+                for table in ("source_transactions", "business_flow_projection_leaf_rows", "business_adjustment_history"):
+                    await conn.execute("analyze " + table)
+            started = perf_counter()
             complete = await asyncio.to_thread(provider.read_complete_flow_projection_at_event,
                 project_ids=projects, event_sequence=7)
+            record_property("complete_reader_ms", (perf_counter() - started) * 1000)
+            record_property("complete_reader_sql_count", len(provider.queries))
+            assert provider._flow_base_cache_payload is None, "complete reads must not retain legacy full-text inventories"
             assert not complete["has_more"] and not complete["next_cursor"]
-            assert len(complete["details"]) == (0 if projects == ("empty-project",) else 1013 if projects else 1014)
+            assert len(complete["details"]) == (0 if projects == ("empty-project",) else row_count + 3 if projects else row_count + 4)
             if complete["details"]:
                 rows = {row["row_id"]: row for row in complete["details"]}
                 for row_id, contracts, revision in (
@@ -240,7 +267,10 @@ def test_complete_flow_one_detail_query_matches_legacy_pages(postgres_dsn, proje
                 async with repository._pool.connection() as conn:
                     query, params = provider.complete_query
                     plan_row = await (await conn.execute("explain (analyze, format json) " + query, params)).fetchone()
-                plan = next(iter(plan_row.values()))[0]["Plan"]
+                explained = next(iter(plan_row.values()))[0]
+                record_property("complete_sql_execution_ms", explained["Execution Time"])
+                record_property("complete_sql_planning_ms", explained["Planning Time"])
+                plan = explained["Plan"]
                 nodes = [plan]
                 scans = []
                 for node in nodes:
@@ -253,7 +283,7 @@ def test_complete_flow_one_detail_query_matches_legacy_pages(postgres_dsn, proje
                 assert len(token_scans) == 1 and token_scans[0]["Actual Loops"] == 3, token_scans
                 sibling_groups = [node for node in nodes if node.get("Subplan Name") == "CTE flow_record_siblings"]
                 assert len(sibling_groups) == 1 and sibling_groups[0]["Actual Loops"] == 1, sibling_groups
-                assert sibling_groups[0]["Actual Rows"] == 1012
+                assert sibling_groups[0]["Actual Rows"] == row_count + 2
             assert not any("attribution_lookup" in sql or "attribution_map" in sql for sql in provider.queries)
             assert sum("as canonical_content_row" in sql for sql in provider.queries) == 1
             assert not any(") canonical_rows order by" in sql for sql in provider.queries)

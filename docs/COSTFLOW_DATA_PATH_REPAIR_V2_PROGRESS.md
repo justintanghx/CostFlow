@@ -19,6 +19,32 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Full-scale database read evidence and legacy inventory retention (overall implementation incomplete)
+
+- Expanded the existing PostgreSQL complete-reader parity check to 40,004
+  authorized leaves. Before fixture ANALYZE, the planner estimated about one row
+  and the detail query exceeded its unchanged 15-second timeout. Updating only
+  fixture-owned source/leaf/history statistics made the complete read succeed.
+  This initial failure is not evidence of the production database's statistics.
+- Before the retention fix below, the 40,004-row complete reader took 13,535.74 ms
+  using three SQL statements; EXPLAIN ANALYZE measured the detail SQL at 4,762.15
+  ms plus 30.93 ms planning. Every row, complete hash, counts, footer and rollups
+  matched the legacy reader. The whole test took 306 seconds because it also
+  iterated the legacy comparison pages. This is database-layer evidence only:
+  API normalization/encoding, transfer and client activation remain additional.
+- Complete reads were also retaining full legacy canonical-text and encoded
+  inventories in the provider. They now calculate the same digest/footer without
+  retaining those arrays or populating the legacy cache. Old paged consumers
+  retain their own original cache behavior. Three real PostgreSQL complete/legacy
+  parity paths passed after this fix, with a new no-retained-cache assertion.
+  A 40,000-row digest contract also passed, preserving hashes and exact totals
+  while returning no retained text/encoding inventory. Ruff passed.
+- No post-fix full-scale latency improvement or memory target is claimed. The
+  complete-scale acceptance case remains in the existing suite; no new runner,
+  production mutation, timeout increase, final Gate or release was performed.
+  FLOW scalar ACK/SSE still needs an independent server FLOW-root publication
+  contract; project content roots cannot be substituted for it.
+
 ### Avoid a duplicate full FLOW byte inventory on reopen (overall implementation incomplete)
 
 - `load_cached_complete_snapshot` no longer eagerly encodes and retains a

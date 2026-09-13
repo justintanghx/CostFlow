@@ -2844,7 +2844,7 @@ class PostgresReadModelProvider:
                     base_footer_totals,
                     encoded_inventory,
                 ) = (
-                    self._flow_inventory_from_rows(fetched)
+                    self._flow_inventory_from_rows(fetched, retain_inventory=False)
                     if complete_scan else self._flow_content_inventory(
                         unpaged_detail_query, detail_params,
                     )
@@ -2858,16 +2858,17 @@ class PostgresReadModelProvider:
                         "flow projection full-content hash input count changed during read"
                     )
                 with self._flow_base_cache_lock:
-                    self._flow_base_cache_key = base_cache_key
-                    self._flow_base_cache_payload = {
-                        "rollups": tuple(deepcopy(row) for row in rollups),
-                        "total_count": base_total_count,
-                        "full_content_hash": full_content_hash,
-                        "event_sequence": int(event_sequence),
-                        "content_inventory": content_inventory,
-                        "encoded_inventory": encoded_inventory,
-                        "footer_totals": dict(base_footer_totals),
-                    }
+                    if not complete_scan:
+                        self._flow_base_cache_key = base_cache_key
+                        self._flow_base_cache_payload = {
+                            "rollups": tuple(deepcopy(row) for row in rollups),
+                            "total_count": base_total_count,
+                            "full_content_hash": full_content_hash,
+                            "event_sequence": int(event_sequence),
+                            "content_inventory": content_inventory,
+                            "encoded_inventory": encoded_inventory,
+                            "footer_totals": dict(base_footer_totals),
+                        }
             if flow_query is None:
                 total_count = base_total_count
                 result_content_hash = full_content_hash
@@ -4191,6 +4192,7 @@ class PostgresReadModelProvider:
     @staticmethod
     def _flow_inventory_from_rows(
         rows: Sequence[Mapping[str, Any]],
+        *, retain_inventory: bool = True,
     ) -> tuple[int, str, tuple[tuple[str, int, str], ...], dict[str, float], tuple[bytes, ...]]:
         digest = hashlib.sha256()
         inventory: list[tuple[str, int, str]] = []
@@ -4203,10 +4205,11 @@ class PostgresReadModelProvider:
             )
             encoded = _flow_inventory_line(entry[2])
             digest.update(encoded)
-            inventory.append(entry)
-            encoded_inventory.append(encoded)
+            if retain_inventory:
+                inventory.append(entry)
+                encoded_inventory.append(encoded)
         return (
-            len(inventory),
+            len(rows),
             digest.hexdigest(),
             tuple(inventory),
             _flow_footer_totals(rows),
