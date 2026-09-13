@@ -19,6 +19,42 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Durable scoped FLOW digest baselines (overall implementation incomplete)
+
+- Added migration `078_flow_content_indexes.sql` and registered it with the
+  existing migration discovery entry. Tables retain scope identities, manifest
+  heads and row digests only; no raw/recognized business rows, candidate catalogs,
+  dictionaries or transfer bodies are copied. RLS follows the existing business
+  role/local-organization contract. Existing applied migrations were untouched.
+- Added `flow_content_publication.py`. Scope identity binds organization, role,
+  authorized project IDs, selected projects/sources and presentation contract.
+  Full registration is idempotent; replacement requires its exact prior root and
+  a newer event sequence. Index/context mismatches and late full reads fail.
+  Source/dependency readiness and user authorization remain the caller's duties;
+  this head must not be treated as proof that current sources are ready.
+- Patch preparation locks the selected head and reads only touched digest
+  buckets; verified before-images use the shared algorithm. Persistence CASes
+  revision, event, delta sequence and root, then writes actual changed digests.
+  Metadata-only publication updates the head even with zero changed rows. There
+  are no internal commits; financial/outbox callers retain atomicity.
+- Real PostgreSQL fixture explicitly runs migration 078 and verifies physical
+  writes: one changed digest plus head, no unrelated scope/row writes; insertion
+  and deletion; metadata-only head writes; identical registration with zero
+  writes; stale patch/full-read rejection; digest failure and simulated later
+  outbox failure rollback; full re-anchoring without digest rewrites; local-org
+  RLS rejection. Evidence: `.codex/flow-content-persistence-postgres.xml` (1
+  integration scenario passed). This is digest persistence, not yet a real
+  ordinary-edit-to-FLOW publication terminal or two-client acceptance.
+- Existing migration/bundle regression: 150 passed, 1 large-row-store performance
+  case deselected (`.codex/flow-content-migration-regression.xml`). Ruff/diff
+  checks passed. No production migration, disk cleanup, protocol default switch,
+  full Gate or release was performed.
+- Next integration still required: register fenced full FLOW reads, publish
+  scoped root changes in actual source/scalar transactions and outbox, expose
+  small ready heads/deltas and apply through the actual ACK/SSE client route.
+  Do not widen writes to unrelated projects or treat a digest-only test as proof
+  of the P3/P4/P5 performance and synchronization requirements.
+
 ### Shared server bucket patch calculation for FLOW (overall implementation incomplete)
 
 - Investigation confirmed that complete FLOW root construction has no server

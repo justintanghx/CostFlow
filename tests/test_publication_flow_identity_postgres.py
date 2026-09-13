@@ -14,6 +14,169 @@ from tests.test_project_analysis_outputs_postgres import _seed
 postgres_dsn = _postgres_dsn
 
 
+@pytest.mark.parametrize("postgres_dsn", ["078"], indirect=True)
+def test_flow_content_index_scoped_updates_and_rollback(postgres_dsn):
+    from dataclasses import replace
+
+    from psycopg.errors import InsufficientPrivilege
+
+    from business_api.flow_content_publication import (
+        FlowContentScope,
+        persist_flow_content_index,
+        persist_flow_content_patch,
+        prepare_flow_content_patch,
+    )
+    from costflow.services.flow_bucket_hash import FlowBucketIndex
+    from costflow.services.flow_bundle import read_flow_bundle
+    from tests.test_flow_bundle import _root_fixture
+
+    _, _, encoded = _root_fixture()
+    store = read_flow_bundle([encoded])["payload"]["rows"]
+    scope = FlowContentScope("local", "__org__", "editor", ("p1", "p2"), (), (), "fixture.v1")
+    peer_scope = replace(scope, source_keys=("ramp",))
+    context = {**store.context, "payload_metadata": {**store.context["payload_metadata"],
+                                                   "presentation_contract_version": "fixture.v1"}}
+    index = FlowBucketIndex(context, store)
+    replacement = {**store[0], "values": {**store[0]["values"], "split_amount": 35}}
+    target_context = {**context, "revision": "2"}
+    target_index = index.changed(context=target_context, upserts=[replacement])
+
+    async def scenario():
+        repository = PostgresBusinessRepository(postgres_dsn)
+        try:
+            async with repository._pool.connection() as conn:
+                async with conn.cursor() as cur:
+                    for selected in (scope, peer_scope):
+                        first = await persist_flow_content_index(cur, scope=selected, context=context,
+                            index=index, event_sequence=1)
+                        assert first["rows_written"] == 1 + len(store)
+                    await conn.commit()
+
+                    async def state():
+                        await cur.execute("select scope_hash,row_id,bucket_id,row_hash,xmin::text as physical "
+                                          "from business_flow_content_nodes order by scope_hash,row_id")
+                        nodes = await cur.fetchall()
+                        await cur.execute("select scope_hash,revision,event_sequence,delta_sequence,manifest,"
+                                          "last_operation_id,xmin::text as physical "
+                                          "from business_flow_content_heads order by scope_hash")
+                        return nodes, await cur.fetchall()
+
+                    baseline = await state()
+                    identical = await persist_flow_content_index(cur, scope=scope, context=context,
+                        index=index, event_sequence=1)
+                    assert identical["rows_written"] == 0 and await state() == baseline
+
+                    async def prepare():
+                        return await prepare_flow_content_patch(cur, scope=scope, expected_root=index.root,
+                            base_context=context, target_context=target_context, event_sequence=2,
+                            before_rows=[store[0]], upserts=[replacement])
+
+                    prepared = await prepare()
+                    assert prepared.sql_statement_count == 2
+                    assert 0 < prepared.hash_rows_read < len(store)
+                    assert prepared.rows_read == prepared.hash_rows_read + 1
+                    with pytest.raises(TypeError):
+                        prepared.changes["target_manifest"]["root"] = "invalid"
+                    with pytest.raises(ValueError, match="before-image"):
+                        await prepare_flow_content_patch(cur, scope=scope, expected_root=index.root,
+                            base_context=context, target_context=target_context, event_sequence=2,
+                            before_rows=[], upserts=[replacement])
+                    assert await state() == baseline
+
+                    class FailingCursor:
+                        def __getattr__(self, name):
+                            return getattr(cur, name)
+
+                        async def execute(self, query, params=()):
+                            if query.startswith("insert into business_flow_content_nodes"):
+                                raise RuntimeError("injected digest write failure")
+                            return await cur.execute(query, params)
+
+                    with pytest.raises(RuntimeError, match="injected"):
+                        async with conn.transaction():
+                            await persist_flow_content_patch(FailingCursor(), prepared, operation_id="rollback-hashes")
+                    assert await state() == baseline
+                    with pytest.raises(RuntimeError, match="outbox"):
+                        async with conn.transaction():
+                            await persist_flow_content_patch(cur, prepared, operation_id="rollback-outbox")
+                            raise RuntimeError("injected outbox failure")
+                    assert await state() == baseline
+
+                    receipt = await persist_flow_content_patch(cur, prepared, operation_id="flow-edit-1")
+                    assert receipt["rows_written"] == 2
+                    assert receipt["target_root"] == target_index.root
+                    assert receipt["base_delta_sequence"] == 0 and receipt["target_delta_sequence"] == 1
+                    await conn.commit()
+                    updated = await state()
+                    old_nodes = {(r["scope_hash"], r["row_id"]): r for r in baseline[0]}
+                    changed = [(r["scope_hash"], r["row_id"]) for r in updated[0]
+                               if r != old_nodes[(r["scope_hash"], r["row_id"])]]
+                    assert changed == [(scope.scope_hash, store[0]["row_key"])]
+                    assert [r for r in updated[1] if r["scope_hash"] == peer_scope.scope_hash] == [
+                        r for r in baseline[1] if r["scope_hash"] == peer_scope.scope_hash]
+                    with pytest.raises(ValueError, match="lost its baseline"):
+                        await persist_flow_content_patch(cur, prepared, operation_id="stale-edit")
+                    with pytest.raises(ValueError, match="lost its baseline"):
+                        await persist_flow_content_index(cur, scope=scope, context=context, index=index,
+                            event_sequence=1, expected_root=target_index.root)
+                    assert await state() == updated
+
+                    next_context = {**target_context, "revision": "3"}
+                    metadata = await prepare_flow_content_patch(cur, scope=scope, expected_root=target_index.root,
+                        base_context=target_context, target_context=next_context, event_sequence=3, before_rows=[])
+                    assert metadata.hash_rows_read == 0 and metadata.rows_read == metadata.sql_statement_count == 1
+                    meta_receipt = await persist_flow_content_patch(cur, metadata, operation_id="metadata-only")
+                    assert meta_receipt["rows_written"] == 1 and meta_receipt["changed_bucket_hashes"] == {}
+                    assert meta_receipt["target_root"] == target_index.changed(context=next_context).root
+                    await conn.commit()
+                    assert (await state())[0] == updated[0]
+
+                    with pytest.raises(InsufficientPrivilege):
+                        async with conn.transaction():
+                            await persist_flow_content_index(cur, scope=replace(scope, org_id="another-org"),
+                                context=context, index=index, event_sequence=1)
+                    assert (await state())[0] == updated[0]
+
+                    before_membership = target_index.changed(context=next_context)
+                    membership_context = {**next_context, "revision": "4"}
+                    added = {**store[1], "row_key": "new-row", "entity_id": "new-row"}
+                    membership = await prepare_flow_content_patch(cur, scope=scope,
+                        expected_root=before_membership.root, base_context=next_context,
+                        target_context=membership_context, event_sequence=4,
+                        before_rows=[store[1]], upserts=[added], deletes=[store[1]["row_key"]])
+                    membership_receipt = await persist_flow_content_patch(cur, membership, operation_id="membership")
+                    expected_membership = before_membership.changed(context=membership_context,
+                        upserts=[added], deletes=[store[1]["row_key"]])
+                    assert membership_receipt["target_root"] == expected_membership.root
+                    assert membership_receipt["rows_written"] == 3
+                    assert membership_receipt["total_count"] == len(store)
+                    await conn.commit()
+                    membership_state = await state()
+                    ids = {r["row_id"] for r in membership_state[0] if r["scope_hash"] == scope.scope_hash}
+                    assert "new-row" in ids and store[1]["row_key"] not in ids
+
+                    # A fresh complete transfer can re-anchor the same digests;
+                    # only its head changes. The old delta cannot follow it.
+                    rebase_context = {**membership_context, "revision": "5"}
+                    rebase_index = expected_membership.changed(context=rebase_context)
+                    rebase = await persist_flow_content_index(cur, scope=scope, context=rebase_context,
+                        index=rebase_index, event_sequence=5, expected_root=expected_membership.root)
+                    assert rebase["rows_written"] == 1
+                    await conn.commit()
+                    rebased = await state()
+                    assert rebased[0] == membership_state[0]
+                    head = next(r for r in rebased[1] if r["scope_hash"] == scope.scope_hash)
+                    assert head["delta_sequence"] == 0 and head["event_sequence"] == 5
+                    assert head["manifest"] == rebase_index.manifest()
+                    with pytest.raises(ValueError, match="lost its baseline"):
+                        await persist_flow_content_patch(cur, membership, operation_id="pre-rebase-edit")
+                    assert await state() == rebased
+        finally:
+            await repository._pool.close()
+
+    _run_async(scenario())
+
+
 def test_complete_flow_digest_does_not_retain_legacy_row_text():
     rows = [{"source_key": "ramp", "record_key": str(n), "row_id": str(n), "record_id": n,
              "canonical_content_row": "fixture:" + str(n), "is_leaf": True,
