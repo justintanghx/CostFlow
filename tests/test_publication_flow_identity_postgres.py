@@ -14,6 +14,55 @@ from tests.test_project_analysis_outputs_postgres import _seed
 postgres_dsn = _postgres_dsn
 
 
+def test_complete_flow_bundle_without_project_financial_publication(postgres_dsn, monkeypatch):
+    import gzip
+
+    from business_api.change_events import InMemoryChangeEventStore
+    from business_api.models import UserContext
+    from costflow.services.cloud_financial_display import build_cloud_financial_display
+    from costflow.services.flow_bundle import read_flow_bundle
+    from tests.test_business_api_runtime_events import _client, _headers
+
+    monkeypatch.setenv("BUSINESS_PROJECT_PUBLICATION_MODE", "deferred_v1")
+
+    async def seed():
+        repository = PostgresBusinessRepository(postgres_dsn)
+        try:
+            await _seed(repository)
+        finally:
+            await repository._pool.close()
+
+    class Auth:
+        async def user_from_bearer(self, token):
+            return UserContext(user_id="reader", role="editor", project_ids=["project-1"])
+
+    _run_async(seed())
+    provider = PostgresReadModelProvider(postgres_dsn)
+    try:
+        with pytest.raises(ReadModelUnavailable):
+            provider.financial_summary(project_ids=("project-1",), scope_key="project-1")
+        with _client(InMemoryChangeEventStore(), provider=provider, auth_backend=Auth()) as client:
+            params = {"scope_key": "project-1", "view_key": "flow", "complete_flow": "true"}
+            response = client.get("/runtime/snapshots", params=params,
+                headers={**_headers(), "X-CostFlow-Flow-Bundle": "flow_bundle.v1", "Accept-Encoding": "gzip"})
+            assert response.status_code == 200, response.text
+            payload = read_flow_bundle([gzip.compress(response.content)])["payload"]
+            assert payload["complete"] and len(payload["rows"]) == 3
+            metadata = payload["presentation"]["metadata"]
+            assert "financial_contract" not in metadata
+            display = build_cloud_financial_display(rows=payload["rows"], columns=[], view_key="flow",
+                scope_key="project-1", snapshot_revision=payload["projection_revision"], financial_contract=None,
+                scope_status_summary=metadata["scope_status_summary"], language="zh")
+            assert display.fixed_summary_text == "流程总数 2 | 财务汇总暂不可用"
+            assert display.project_metrics == {}
+            assert client.get("/runtime/snapshots", params=params, headers=_headers()).status_code == 503
+            unknown = client.get("/runtime/snapshots", params={**params, "scope_key": "unknown-project"},
+                headers={**_headers(), "X-CostFlow-Flow-Bundle": "flow_bundle.v1", "Accept-Encoding": "gzip"})
+            assert unknown.status_code == 400 and unknown.json()["code"] == "invalid_runtime_snapshot"
+    finally:
+        provider.close()
+
+
 @pytest.mark.parametrize("mode", ["eager", "deferred_v1"])
 def test_publication_flow_identities_equal_independent_singletons(postgres_dsn, monkeypatch, mode):
     monkeypatch.setenv("BUSINESS_PROJECT_PUBLICATION_MODE", mode)

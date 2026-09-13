@@ -9164,6 +9164,13 @@ def test_cloud_flow_summary_uses_only_verified_fixed_scope_status(monkeypatch) -
     monkeypatch.setattr("costflow.services.i18n.current_language", lambda: "en")
     MainWindow._v2_update_grid_summary_bar(fake, rows=[])
     assert summary.value.startswith("Flows 12")
+    fake._v2_cloud_financial_display.financial_available = False
+    fake._v2_cloud_financial_display.project_metrics = {}
+    MainWindow._v2_update_grid_summary_bar(fake, rows=[])
+    assert summary.value == "Flows 12 | Financial summary unavailable"
+    monkeypatch.setattr("costflow.services.i18n.current_language", lambda: "zh")
+    MainWindow._v2_update_grid_summary_bar(fake, rows=[])
+    assert summary.value == "流程总数 12 | 财务汇总暂不可用"
 
 
 def test_cloud_flow_summary_omits_totals_when_verified_contract_is_missing() -> None:

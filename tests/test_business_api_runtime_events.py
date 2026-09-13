@@ -2195,6 +2195,80 @@ def test_complete_flow_direct_reader_retains_integrity_guards(monkeypatch, fault
     assert provider.calls == 1
 
 
+@pytest.mark.parametrize("ready_during_read", [False, True])
+def test_flow_bundle_remains_usable_when_project_financials_are_unavailable(ready_during_read):
+    import gzip
+
+    from costflow.services.cloud_financial_display import (
+        CloudFinancialDisplayError,
+        build_cloud_financial_display,
+    )
+    from costflow.services.cloud_runtime import canonical_flow_content_hash
+    from costflow.services.flow_bundle import read_flow_bundle
+
+    class IndependentFlowProvider(_Provider):
+        financial_ready = False
+        source_broken = False
+        ready_during_read = False
+        def require_runtime_project_inputs(self, query):
+            if not self.financial_ready:
+                raise ReadModelUnavailable("financial project generation is pending")
+            return "ready"
+        def financial_summary(self, **kwargs):
+            if self.ready_during_read:
+                self.financial_ready = True
+            if not self.financial_ready:
+                raise ReadModelUnavailable("financial project generation is pending")
+            return super().financial_summary(**kwargs)
+        def read_complete_flow_projection_at_event(self, *, project_ids, event_sequence):
+            return {"details": [], "project_ids": list(project_ids), "source_complete": True,
+                "empty_authority_verified": True, "projection_revision": "1", "output_revision": "1",
+                "total_count": 0, "logical_hash": "generation-1",
+                "full_content_hash": "bad" if self.source_broken else canonical_flow_content_hash([]),
+                "has_more": False, "next_cursor": ""}
+
+    events = InMemoryChangeEventStore()
+    provider = IndependentFlowProvider()
+    client = _client(events, provider=provider)
+    params = {"scope_key": "p1", "view_key": "flow", "complete_flow": "true"}
+    headers = {**_headers(), "X-CostFlow-Flow-Bundle": "flow_bundle.v1", "Accept-Encoding": "gzip"}
+    response = client.get("/runtime/snapshots", params=params, headers=headers)
+    assert response.status_code == 200, response.text
+    decoded = read_flow_bundle([gzip.compress(response.content)])
+    payload = decoded["payload"]
+    assert payload["complete"] and payload["state"] == "verified_empty"
+    metadata = payload["presentation"]["metadata"]
+    assert "financial_contract" not in metadata
+    args = dict(rows=[], columns=[], view_key="flow", scope_key="p1",
+        snapshot_revision=payload["projection_revision"], financial_contract=None,
+        scope_status_summary=metadata["scope_status_summary"], language="zh")
+    display = build_cloud_financial_display(**args)
+    assert display.project_metrics == {} and not display.contract_revision and not display.contract_hash
+    assert "财务汇总暂不可用" in display.fixed_summary_text
+    assert "0.00" not in display.fixed_summary_text
+    for changes in ({"view_key": "cost_code"}, {"snapshot_revision": "wrong"}, {"scope_key": "other"},
+                    {"scope_status_summary": {**metadata["scope_status_summary"], "flow_count": 5}}):
+        with pytest.raises(CloudFinancialDisplayError):
+            build_cloud_financial_display(**{**args, **changes})
+    assert client.get("/runtime/snapshots", params=params, headers=_headers()).status_code == 503
+    events.items.append(_event(1))
+    if ready_during_read:
+        provider.ready_during_read = True
+        # A financial result acquired after an unavailable initial fence cannot
+        # be published as though its generation was verified before the read.
+        assert client.get("/runtime/snapshots", params=params, headers=headers).status_code == 503
+    else:
+        provider.financial_ready = True
+    recovered = client.get("/runtime/snapshots", params=params, headers=headers)
+    assert recovered.status_code == 200, recovered.text
+    ready_metadata = read_flow_bundle([gzip.compress(recovered.content)])["payload"]["presentation"]["metadata"]
+    assert ready_metadata["financial_contract"]["metrics"]
+    assert ready_metadata["scope_status_summary"]["schema_version"] == "scope_status_summary.v1"
+    provider.source_broken = True
+    events.items.append(_event(2))
+    assert client.get("/runtime/snapshots", params=params, headers=headers).status_code == 503
+
+
 def test_runtime_flow_bundle_negotiation_uses_complete_authorized_entry(monkeypatch):
     import hashlib
     import json

@@ -567,11 +567,14 @@ async def _runtime_complete_snapshot_payload(
     event_sequence: int = 0,
     presentation_contract_version: str = PRESENTATION_CONTRACT_VERSION,
     complete_flow: bool = False,
+    independent_flow_financial: bool = False,
 ) -> dict[str, Any]:
     """Publish a complete view, with an opt-in complete FLOW transfer and legacy pages."""
     clean_view = canonical_view_key(view_key)
     if complete_flow and (clean_view != "flow" or cursor):
         raise ValueError("complete FLOW transfer requires the first FLOW scope")
+    if independent_flow_financial and not complete_flow:
+        raise ValueError("independent financial availability requires complete FLOW")
     if str(cursor or "").strip() and clean_view != "flow":
         raise ValueError("runtime snapshots are complete and do not accept a page cursor")
     requested_project_ids = tuple(project_ids)
@@ -704,22 +707,26 @@ async def _runtime_complete_snapshot_payload(
         merged["project_ids"] = list(project_ids)
     else:
         merged["project_id"] = scope_key
-    # Every view carries the same scope-wide financial contract.  A row can be
-    # hidden from Cost Summary presentation without disappearing from the
-    # financial authority used by the other views.
-    financial = await run_in_threadpool(
-        lambda: provider.financial_summary(
-            project_ids=() if implicit_org_scope else project_ids,
-            scope_key=scope_key,
+    # Complete bundle FLOW retains source authority independently of financial
+    # availability. Other views and legacy clients require their normal contract.
+    financial_unavailable = False
+    try:
+        financial = await run_in_threadpool(
+            lambda: provider.financial_summary(
+                project_ids=() if implicit_org_scope else project_ids,
+                scope_key=scope_key,
+            )
         )
-    )
-    merged = attach_financial_contract(
-        merged,
-        financial,
-        scope_key=scope_key,
-        project_ids=project_ids,
-        allow_financial_project_subset=implicit_org_scope,
-    )
+    except ReadModelUnavailable:
+        if not independent_flow_financial:
+            raise
+        financial = None
+        financial_unavailable = True
+    if not financial_unavailable:
+        merged = attach_financial_contract(merged, financial, scope_key=scope_key,
+            project_ids=project_ids, allow_financial_project_subset=implicit_org_scope)
+    else:
+        merged.pop("financial_contract", None)
     scope_status_reader = getattr(provider, "scope_status_flow_identity", None)
     if not callable(scope_status_reader):
         raise ReadModelUnavailable("scope status flow identity is unavailable")
@@ -764,12 +771,14 @@ async def _runtime_complete_snapshot_payload(
         flow_identity["flow_projection_revision"] = str(
             merged.get("projection_revision") or ""
         ).strip()
-    merged["scope_status_summary"] = build_scope_status_summary(
-        scope_key=scope_key,
-        authorized_project_ids=project_ids,
-        flow_identity=flow_identity,
-        financial_contract=financial,
-    )
+    if financial is None:
+        from costflow.services.scope_status_summary import build_flow_only_status_summary
+
+        merged["scope_status_summary"] = build_flow_only_status_summary(scope_key=scope_key,
+            authorized_project_ids=project_ids, flow_identity=flow_identity)
+    else:
+        merged["scope_status_summary"] = build_scope_status_summary(scope_key=scope_key,
+            authorized_project_ids=project_ids, flow_identity=flow_identity, financial_contract=financial)
     if preferences is None:
         preference_reader = getattr(provider, "user_column_preferences", None)
         if callable(preference_reader):

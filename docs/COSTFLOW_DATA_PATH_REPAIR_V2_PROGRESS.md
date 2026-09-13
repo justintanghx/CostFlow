@@ -19,6 +19,31 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Complete FLOW independent of unavailable project finance (overall implementation incomplete)
+
+- Only negotiated `flow_bundle.v1` may publish independently verified complete
+  FLOW while project financial inputs are unavailable. Source coverage, revision,
+  count, final content hash and complete transport validation remain required.
+  Ready financial reads retain the existing generation fence. Legacy JSON and
+  other financial views retain mandatory financial availability.
+- The new revision-bound flow-only status carries no financial contract or fake
+  zero totals. Client display and main-window language refresh explicitly render
+  financial unavailability while retaining the authoritative workflow count.
+- API suite: 72 passed, including rejecting a financial generation that becomes
+  ready during the read without its initial fence, then successfully retrying.
+  The real PostgreSQL/API/bundle-decoder/display path passed
+  with three leaves from two workflows and no project financial publication;
+  legacy rejection and unknown-scope rejection were checked. The latter initially
+  expected 403 incorrectly: the existing runtime read contract rejects unknown
+  scopes with 400, independently of write permissions. That assertion now checks
+  the exact existing error code. No permission behavior was changed.
+- Three focused display/main-window tests and 77 scope/bundle checks passed.
+  Ruff and diff checks passed. No complete
+  40–50k client/server memory, latency or independent-client qualification is
+  claimed from these small fixtures. Full FLOW edit bucket deltas and the other
+  remaining V2 terminals still require implementation and qualification.
+- No production mutation, final Gate, generated-doc pass, migration or release.
+
 ### Avoid detail expansion in organization financial summaries (overall implementation incomplete)
 
 - Organization reads now use the same independent-head/publication reader as

@@ -17,6 +17,31 @@ class ScopeStatusSummaryError(ValueError):
     """The fixed status summary cannot be trusted for the requested scope."""
 
 
+def build_flow_only_status_summary(*, scope_key, authorized_project_ids, flow_identity):
+    """A complete FLOW identity with explicitly unavailable financial totals."""
+    scope, projects = _validated_scope(scope_key, authorized_project_ids)
+    if (flow_identity.get("scope_key") != scope or
+            _canonical_project_ids(flow_identity.get("authorized_project_ids") or ()) != projects):
+        raise ScopeStatusSummaryError("scope status flow scope identity mismatch")
+    identity = {"schema_version": "scope_status_flow_only.v1",
+        "scope": {"scope_key": scope, "authorized_project_ids": list(projects)},
+        "flow_projection_revision": _required_revision(flow_identity.get("flow_projection_revision")),
+        "flow_count": _nonnegative_int(flow_identity.get("flow_count")), "financial_state": "unavailable"}
+    return {**identity, "content_hash": _canonical_hash(identity)}
+
+
+def validate_flow_only_status_summary(summary, *, scope_key, flow_revision):
+    if not isinstance(summary, Mapping):
+        raise ScopeStatusSummaryError("flow-only status summary is missing")
+    scope = _mapping(summary.get("scope"))
+    expected = build_flow_only_status_summary(scope_key=scope_key,
+        authorized_project_ids=scope.get("authorized_project_ids") or (), flow_identity={
+            **scope, "flow_projection_revision": flow_revision, "flow_count": summary.get("flow_count")})
+    if dict(summary) != expected:
+        raise ScopeStatusSummaryError("flow-only status summary identity is invalid")
+    return expected
+
+
 def build_scope_status_summary(
     *,
     scope_key: str,

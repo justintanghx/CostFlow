@@ -67,6 +67,7 @@ class CloudFinancialDisplay:
     budget_warnings: tuple[dict[str, Any], ...] = ()
     contract_count: int = 0
     contract_line_count: int = 0
+    financial_available: bool = True
 
 
 def build_cloud_financial_display(
@@ -76,7 +77,7 @@ def build_cloud_financial_display(
     view_key: str,
     scope_key: str,
     snapshot_revision: str,
-    financial_contract: Mapping[str, Any],
+    financial_contract: Mapping[str, Any] | None,
     authoritative_footer: Mapping[str, Any] | None = None,
     expected_query_hash: str = "",
     expected_total_count: int | None = None,
@@ -90,7 +91,18 @@ def build_cloud_financial_display(
     ``authoritative_footer`` is required by paged FLOW callers.  A caller may
     omit it only when ``rows`` is itself the complete verified working set.
     """
-    contract = _validated_contract(financial_contract, scope_key=scope_key)
+    flow_only_status = None
+    if financial_contract is None and view_key == "flow":
+        from .scope_status_summary import ScopeStatusSummaryError, validate_flow_only_status_summary
+
+        try:
+            flow_only_status = validate_flow_only_status_summary(scope_status_summary,
+                scope_key=scope_key, flow_revision=snapshot_revision)
+        except ScopeStatusSummaryError as exc:
+            raise CloudFinancialDisplayError("FLOW financial availability identity is invalid") from exc
+        contract = {"revision": "", "content_hash": ""}
+    else:
+        contract = _validated_contract(financial_contract, scope_key=scope_key)
     amount_keys = [
         str(getattr(column, "key", "") or "")
         for column in columns
@@ -131,7 +143,7 @@ def build_cloud_financial_display(
         for key, value in _mapping(contract.get("metrics")).items()
     }
     project_count = int(contract.get("project_count") or 0)
-    status_contract = (
+    status_contract = flow_only_status or (
         _validated_scope_status_summary(
             scope_status_summary,
             scope_key=scope_key,
@@ -154,6 +166,7 @@ def build_cloud_financial_display(
             budget=float(metrics.get("budget_amount", 0.0)),
             dynamic=float(metrics.get("dynamic_cost", 0.0)),
             language=language,
+            financial_available=flow_only_status is None,
         )
         if scope_flow_count is not None
         else ""
@@ -286,6 +299,7 @@ def build_cloud_financial_display(
         summary_text=summary,
         scope_flow_count=scope_flow_count,
         fixed_summary_text=fixed_summary,
+        financial_available=flow_only_status is None,
         budget_warnings=tuple(
             dict(item)
             for item in contract.get("warnings") or ()
@@ -303,11 +317,14 @@ def cloud_fixed_scope_summary_text(
     budget: float,
     dynamic: float,
     language: str = "en",
+    financial_available: bool = True,
 ) -> str:
     """Format the filter-invariant status for one verified scope revision."""
 
     from costflow.services.i18n import t_for_language
 
+    if not financial_available:
+        return t_for_language("status.flow_financial_unavailable", language).format(flows=flow_count)
     return t_for_language("status.fixed_scope_summary", language).format(
         flows=flow_count,
         budget=budget,

@@ -879,7 +879,15 @@ async def _runtime_materialized_snapshot(
     guarded_view = clean_view in {"flow", "cost_summary", "metrics", "cost_code", "supplier", "fee_category", "payment"}
     generation = ()
     if guarded_view and callable(project_barrier):
-        generation = await run_in_threadpool(lambda: project_barrier(query))
+        try:
+            generation = await run_in_threadpool(lambda: project_barrier(query))
+        except ReadModelUnavailable:
+            if not (flow_bundle and clean_view == "flow"):
+                raise
+            # Source completeness remains independently validated. Financial
+            # unavailability is explicit in the new bundle rather than a FLOW
+            # prerequisite; when ready, retain the normal before/after fence.
+            generation = None
     cache_key = (
         user.org_id,
         permission_identity,
@@ -910,13 +918,15 @@ async def _runtime_materialized_snapshot(
             event_sequence=event_sequence,
             presentation_contract_version=presentation_contract_version,
             complete_flow=complete_flow,
+            independent_flow_financial=flow_bundle,
         )
         def finalize():
             compact = _compact_runtime_payload(clean_view, payload)
             return compact, canonical_snapshot_content_hash(compact)
 
         payload, content_hash = await run_in_threadpool(finalize)
-        if guarded_view and callable(project_barrier):
+        metadata = (payload.get("presentation") or {}).get("metadata") or {}
+        if guarded_view and callable(project_barrier) and (generation is not None or metadata.get("financial_contract") is not None):
             current_generation = await run_in_threadpool(lambda: project_barrier(query))
             if current_generation != generation:
                 raise ReadModelUnavailable("project generation changed during runtime read")

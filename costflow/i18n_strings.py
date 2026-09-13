@@ -1564,6 +1564,10 @@ EXTENDED_STRINGS: dict[str, dict[str, str]] = {
         "zh": "{label} 导入预览\n记录：{rows}\n模式：{import_mode}\n内容未变：{exact_existing}\n需上传并核对：{upload_rows}\n缺失并将移除：{retired}\n导入编号：{run_id}",
         "en": "{label} import preview\nRecords: {rows}\nMode: {import_mode}\nUnchanged content: {exact_existing}\nUpload and verify: {upload_rows}\nMissing records to remove: {retired}\nImport ID: {run_id}",
     },
+    "status.flow_financial_unavailable": {
+        "zh": "流程总数 {flows:,} | 财务汇总暂不可用",
+        "en": "Flows {flows:,} | Financial summary unavailable",
+    },
     "import.preview.summary": {
         "zh": (
             "{label} 已上传并生成可恢复的服务器预览。\n\n"

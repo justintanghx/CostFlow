@@ -4974,6 +4974,7 @@ class MainWindow(
                         budget=float(metrics.get("budget_amount", 0.0)),
                         dynamic=float(metrics.get("dynamic_cost", 0.0)),
                         language=current_language(),
+                        financial_available=bool(getattr(display, "financial_available", True)),
                     )
             self._v2_grid_summary_bar.setText(fixed_text)
             return
