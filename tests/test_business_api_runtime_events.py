@@ -2152,7 +2152,7 @@ def test_revision_conflict_response_keeps_cloud_value_modifier_and_time() -> Non
     assert stale.json()["modified_at"]
 
 
-@pytest.mark.parametrize("fault", ["", "count", "hash", "more", "cursor", "bytes"])
+@pytest.mark.parametrize("fault", ["", "count", "hash", "more", "cursor"])
 def test_complete_flow_direct_reader_retains_integrity_guards(monkeypatch, fault):
     from costflow.services.cloud_runtime import canonical_flow_content_hash
 
@@ -2162,18 +2162,25 @@ def test_complete_flow_direct_reader_retains_integrity_guards(monkeypatch, fault
         def read_complete_flow_projection_at_event(self, *, project_ids, event_sequence):
             self.calls += 1
             assert project_ids == ("p1",) and event_sequence == 7
-            return {"details": [], "project_ids": list(project_ids), "source_complete": True,
+            self.raw_result = {"details": [], "project_ids": list(project_ids), "source_complete": True,
                 "empty_authority_verified": True, "projection_revision": "1", "output_revision": "1",
                 "total_count": 1 if fault == "count" else 0, "logical_hash": "generation-1",
                 "full_content_hash": "wrong" if fault == "hash" else canonical_flow_content_hash([]),
                 "has_more": fault == "more", "next_cursor": "next" if fault == "cursor" else ""}
+            return self.raw_result
 
         def flow_projection(self, **kwargs):
             raise AssertionError("complete reader must not load pages")
 
     provider = DirectProvider()
-    if fault == "bytes":
-        monkeypatch.setattr("business_api.runtime_snapshot_transfer.MAX_JSON_BYTES", 1)
+    import json
+
+    original_encode = json.JSONEncoder.iterencode
+    def no_intermediate_size_pass(encoder, value, *args, **kwargs):
+        if value is getattr(provider, "raw_result", None):
+            raise AssertionError("complete FLOW must not serialize its intermediate result for byte counting")
+        return original_encode(encoder, value, *args, **kwargs)
+    monkeypatch.setattr(json.JSONEncoder, "iterencode", no_intermediate_size_pass)
 
     def build():
         return asyncio.run(_runtime_complete_snapshot_payload(provider, view_key="flow", scope_key="p1",
@@ -2205,6 +2212,14 @@ def test_runtime_flow_bundle_negotiation_uses_complete_authorized_entry(monkeypa
     client = _client(InMemoryChangeEventStore(), provider=BundleProvider())
     params = {"scope_key": "p1", "view_key": "flow", "complete_flow": "true"}
     headers = {**_headers(), "X-CostFlow-Flow-Bundle": "flow_bundle.v1", "Accept-Encoding": "gzip"}
+    # Both final encoders must reject capacity before caching a published body.
+    # Retrying after restoring capacity must build a complete valid response.
+    for limit in ("MAX_JSON_BYTES", "MAX_ENCODED_BYTES"):
+        with monkeypatch.context() as capacity:
+            capacity.setattr("business_api.runtime_snapshot_transfer." + limit, 1)
+            for request_headers in (headers, _headers()):
+                rejected = client.get("/runtime/snapshots", params=params, headers=request_headers)
+                assert rejected.status_code == 503
     response = client.get("/runtime/snapshots", params=params, headers=headers)
     assert response.status_code == 200, response.text
     assert response.headers["content-encoding"] == "gzip"

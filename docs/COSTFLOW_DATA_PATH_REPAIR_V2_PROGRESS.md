@@ -19,6 +19,26 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Remove duplicate complete-FLOW byte-count serialization (overall implementation incomplete)
+
+- The dedicated complete reader's intermediate payload was serialized solely
+  to estimate bytes, before normalization and final publication encoding. This
+  repeated the whole table and measured a representation different from the
+  compact wire bundle. The extra pass is removed; final encoders retain their
+  actual decoded/encoded capacity limits before returning a cacheable body.
+- An existing direct-reader regression first failed on the intermediate
+  serialization and now passes without it. Count/hash and no-page/no-cursor
+  rejection remain enforced. API negotiation checks now force both decoded
+  and compressed limits for bundle and legacy complete responses: each rejects
+  with 503, and restoring capacity produces a valid complete response, proving
+  the failed transfer was not cached as success. Six focused API checks and
+  all 92 transfer/bundle tests passed; Ruff and diff checks passed.
+- Full FLOW ACK/SSE bucket authority still needs end-to-end binding. Inspection
+  also found the common runtime builder calls `financial_summary` for FLOW;
+  this dependency requires explicit separation while preserving the footer's
+  financial availability/version semantics. It is not fixed by this change.
+  Complete-scale latency/memory, full Gate and release remain unqualified.
+
 ### FLOW replacement-only store updates (overall implementation incomplete)
 
 - `FlowRowStore.prepare_delta` previously inspected every unchanged row identity

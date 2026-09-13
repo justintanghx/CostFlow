@@ -3779,3 +3779,9 @@ only the reference vector and replace known positions, without inspecting the
 unchanged rows. Insert/delete candidates rebuild order as required. Activation
 still requires validated scope, base/target roots, buckets and event authority;
 the legacy runtime delta path is a separate compatibility implementation.
+
+The dedicated complete FLOW reader does not serialize its intermediate result
+for byte estimation. Final publication encoders enforce decoded and compressed
+limits on the actual outgoing representation before returning a cacheable body.
+Count/content verification still precedes publication; a capacity failure must
+not leave a partial successful cache entry.

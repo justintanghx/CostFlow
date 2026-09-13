@@ -613,14 +613,10 @@ async def _runtime_complete_snapshot_payload(
         )
         if not isinstance(merged, dict) or merged.get("has_more") or merged.get("next_cursor"):
             raise ReadModelUnavailable("complete FLOW reader returned an incomplete result")
-        from .runtime_snapshot_transfer import MAX_JSON_BYTES
-
-        encoded_size = await run_in_threadpool(
-            lambda: sum(len(chunk.encode("utf-8")) for chunk in
-                        json.JSONEncoder(default=str, ensure_ascii=False).iterencode(merged))
-        )
-        if encoded_size > MAX_JSON_BYTES:
-            raise ReadModelUnavailable("complete FLOW transfer exceeds its byte limit")
+        # The final published encoder checks actual decoded/encoded bytes before
+        # returning a cacheable body. Serializing this intermediate representation
+        # only to count bytes repeats the entire table and measures the wrong
+        # representation for the compact bundle protocol.
         merged["page_cursor"] = ""
     else:
         pages: list[Any] = []
