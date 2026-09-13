@@ -101,6 +101,16 @@ def test_complete_project_cache_freezes_values_and_reuses_verified_indexes(tmp_p
     assert store.bucket_index.manifest() == packet["bucket_manifest"]
     assert canonical_snapshot_content_hash(store) == digest
     assert cache.activate(activated).payload is store
+    from costflow.services.project_bucket_hash import project_content_nodes
+
+    expected_nodes = list(project_content_nodes(store))
+    def no_content_enumeration(*args, **kwargs):
+        raise AssertionError("indexed node lookup must not enumerate complete content")
+    with monkeypatch.context() as guard:
+        guard.setattr("costflow.services.project_bucket_hash.project_content_nodes", no_content_enumeration)
+        assert [store.content_node(node["row_key"]) for node in expected_nodes] == expected_nodes
+    with pytest.raises(KeyError):
+        store.content_node('["leaf","missing"]')
     root_manifest = replace(manifest, content_hash_schema="project_bucket_root.v2", content_hash=store.bucket_index.root)
     for schema in ("snapshot_canonical.v1", "project_bucket_root.v2", "unknown", None, {}):
         parsed = _manifest_from_payload(manifest.scope, {"revision": manifest.revision, "content_hash": digest,

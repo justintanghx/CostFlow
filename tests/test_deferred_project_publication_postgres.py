@@ -277,6 +277,12 @@ def test_scalar_candidate_chain_keeps_transfer_anchor_without_reopening(postgres
                 server = (await _rows(repository, "select manifest,delta_sequence from business_project_content_heads where project_id='project-1'"))[0]
                 assert server["manifest"] == successor.bucket_index.manifest()
                 assert server["delta_sequence"] == sequence
+                from costflow.services.project_bucket_hash import project_content_nodes
+
+                complete_nodes = {node["row_key"]: node for node in project_content_nodes(successor)}
+                for number in item["content_delta"]["changed_bucket_hashes"]:
+                    for key in successor.bucket_index.row_ids(int(number)):
+                        assert successor.content_node(key) == complete_nodes[key]
                 with pytest.raises(ScalarDeltaBaseMismatch):
                     verify_scalar_candidate_content(candidate, item, successor, operation_id=delta["operation_id"])
                 assert await _rows(repository, packet_sql) == original_packets

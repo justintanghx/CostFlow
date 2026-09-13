@@ -21,6 +21,18 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ### Scalar display identity checkpoint (overall implementation incomplete)
 
+- ProjectFactStore can now retrieve canonical source, leaf, supplier,
+  comparison, financial, authority and metadata nodes by their indexed key.
+  Each returned node is checked against its retained hash. Metadata splitting
+  uses the same declared paths as full encoding. Auxiliary position indexes
+  are refreshed on successors, without retaining another copy of node values.
+- Eighteen focused content/store checks and the real PostgreSQL three-edit
+  successor chain passed, including equality between indexed reads and full
+  encoding for every node in changed buckets. The direct lookup test disables
+  complete content enumeration. This provides the data-access prerequisite for
+  encrypted changed-bucket writes; those writes and restart recovery are not
+  implemented by this checkpoint. No cache/UI activation or performance claim.
+
 - Verified scalar candidates now retain a successor ProjectFactStore with the
   original full-transfer publication revision and advancing content delta
   sequence. The next candidate uses that binding instead of assuming sequence

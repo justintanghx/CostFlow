@@ -1,9 +1,23 @@
 """Immutable complete project facts with reusable content and identity indexes."""
 
+import json
 from types import MappingProxyType
 
 from .flow_row_store import FlowValueDict, freeze_flow_value
 from .project_bucket_hash import verify_project_bucket_manifest
+
+
+def _auxiliary_positions(facts):
+    positions = {}
+    for number, row in enumerate(facts.get("supplier_masters", ())):
+        positions[("supplier", row["vendor_id"])] = number
+    for number, row in enumerate(facts["scope"].get("ledger_comparisons", ())):
+        positions[("comparison", row["row_kind"], row["row_id"])] = number
+    for number, row in enumerate(facts["scope"]["project_financial_rows"]):
+        positions[("financial", row["project_id"])] = number
+        for position, item in enumerate(row["values"].get("financial_by_cost_code", ())):
+            positions[("financial_fact", row["project_id"], item["cost_code"])] = (number, position)
+    return MappingProxyType(positions)
 
 
 class ProjectFactStore(FlowValueDict):
@@ -26,6 +40,7 @@ class ProjectFactStore(FlowValueDict):
         object.__setattr__(self, "bucket_index", index)
         object.__setattr__(self, "publication_revision", int(revision))
         object.__setattr__(self, "delta_sequence", 0)
+        object.__setattr__(self, "_auxiliary_positions", _auxiliary_positions(frozen))
         object.__setattr__(self, "leaf_positions", MappingProxyType({
             leaf["row_id"]: position for position, leaf in enumerate(self["leaves"])}))
         object.__setattr__(self, "source_positions", MappingProxyType({
@@ -40,6 +55,57 @@ class ProjectFactStore(FlowValueDict):
 
     def leaf(self, row_id):
         return self["leaves"][self.leaf_positions[row_id]]
+
+    def content_node(self, key):
+        """Read one indexed canonical node without enumerating project facts."""
+        from .flow_bucket_hash import _hash, bucket_id
+        from .project_bucket_hash import (
+            PROJECT_METADATA_SPLIT_PATHS,
+            ProjectBucketIndex,
+            _project_leaf_node,
+        )
+
+        if self.bucket_index.schema != ProjectBucketIndex.schema:
+            raise ValueError("indexed project node reads require the current root schema")
+        expected = self.bucket_index.row_hashes(bucket_id(key)).get(key)
+        if expected is None:
+            raise KeyError(key)
+        parts = tuple(json.loads(key))
+        kind = parts[0]
+        if kind == "source":
+            value = self["source_records"][self.source_positions[parts[1:]]]
+        elif kind == "leaf":
+            leaf = self.leaf(parts[1])
+            source = self["source_records"][leaf["source_index"]]
+            node = _project_leaf_node(leaf, (source["source_key"], source["record_key"]))
+            value = None
+        elif kind == "supplier":
+            value = self["supplier_masters"][self._auxiliary_positions[parts]]
+        elif kind == "comparison":
+            value = self["scope"]["ledger_comparisons"][self._auxiliary_positions[parts]]
+        elif kind == "authority":
+            value = self["authority"][parts[1]][parts[2]]
+        elif kind == "financial_fact":
+            number, position = self._auxiliary_positions[parts]
+            value = self["scope"]["project_financial_rows"][number]["values"]["financial_by_cost_code"][position]
+        elif kind == "financial":
+            row = self["scope"]["project_financial_rows"][self._auxiliary_positions[parts]]
+            value = {**row, "values": {name: item for name, item in row["values"].items() if name != "financial_by_cost_code"}}
+        elif kind == "scope":
+            value = self["scope"][parts[1]]
+        elif kind == "metadata":
+            value = self
+            for part in parts[1:]:
+                value = value[part]
+            if parts in PROJECT_METADATA_SPLIT_PATHS and isinstance(value, dict):
+                value = {}
+        else:
+            raise ValueError("unsupported indexed project content node")
+        if kind != "leaf":
+            node = {"row_key": key, "value": value}
+        if _hash(node) != expected:
+            raise ValueError("indexed project value differs from its verified node hash")
+        return node
 
     def _retain_verified_successor(self, facts, index, receipt, *, changed_leaf_id):
         """Internal final step after controlled scalar nodes were verified.
@@ -69,6 +135,7 @@ class ProjectFactStore(FlowValueDict):
         object.__setattr__(result, "bucket_index", index)
         object.__setattr__(result, "publication_revision", self.publication_revision)
         object.__setattr__(result, "delta_sequence", receipt["target_delta_sequence"])
+        object.__setattr__(result, "_auxiliary_positions", _auxiliary_positions(facts))
         object.__setattr__(result, "leaf_positions", self.leaf_positions)
         object.__setattr__(result, "source_positions", self.source_positions)
         return result

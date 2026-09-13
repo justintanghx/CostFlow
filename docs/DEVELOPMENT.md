@@ -3532,6 +3532,12 @@ named leaf/source changed, retains the verified bucket index, and leaves its
 baseline immutable. This in-memory candidate path does not yet activate the
 root envelope in the cache or UI.
 
+ProjectFactStore's indexed node reader reconstructs only the requested canonical
+node and checks its retained hash. Source/leaf and auxiliary position maps avoid
+enumerating all facts to gather a changed bucket. Metadata container splitting
+shares the full encoder's path declaration. This reader prepares the persistence
+path; encrypted project-block writing and recovery remain separate pending work.
+
 Migration 073 separates a content head's incremental sequence/operation from
 its full snapshot revision and transfer-hash anchor. Prepared patches are
 immutable. Persistence uses all three baseline identities (publication,

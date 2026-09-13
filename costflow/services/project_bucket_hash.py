@@ -36,6 +36,15 @@ class LegacyProjectBucketIndex(ProjectBucketIndex):
     schema = "project_bucket_root.v1"
 
 
+PROJECT_METADATA_SPLIT_PATHS = frozenset({
+    ("metadata", "component_revisions"), ("metadata", "presentation_context"),
+    ("metadata", "presentation_context", "native"),
+    ("metadata", "presentation_context", "native", "component_revisions"),
+    ("metadata", "presentation_context", "candidate_sources"),
+    ("metadata", "presentation_context", "by_view"),
+})
+
+
 def _index_type(schema):
     for kind in (ProjectBucketIndex, LegacyProjectBucketIndex):
         if kind.schema == schema:
@@ -213,12 +222,7 @@ def project_content_nodes(payload, *, schema=ProjectBucketIndex.schema):
     def metadata_nodes(parts, value):
         # Split only declared structural maps. Container markers preserve the
         # distinction between an absent key and a present empty object.
-        split_maps = {("metadata", "component_revisions"), ("metadata", "presentation_context"),
-            ("metadata", "presentation_context", "native"),
-            ("metadata", "presentation_context", "native", "component_revisions"),
-            ("metadata", "presentation_context", "candidate_sources"),
-            ("metadata", "presentation_context", "by_view")}
-        if schema == ProjectBucketIndex.schema and parts in split_maps and isinstance(value, dict):
+        if schema == ProjectBucketIndex.schema and parts in PROJECT_METADATA_SPLIT_PATHS and isinstance(value, dict):
             yield node(parts, {})
             for key, item in value.items():
                 yield from metadata_nodes((*parts, key), item)
