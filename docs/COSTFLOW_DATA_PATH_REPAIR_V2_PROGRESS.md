@@ -19,6 +19,27 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Profile-guided SQL scalar conversion fast path (overall implementation incomplete)
+
+- A temporary cProfile probe around the 40,004-row complete reader found
+  3,120,354 `_json_value` calls and 21,442,484 `isinstance` calls. Ordinary SQL
+  scalars traversed UUID/date/Mapping checks before reaching their final branch.
+  With profiling overhead, `_row_dict` accumulated 15.56 seconds and the reader
+  31.95 seconds; these are hotspot evidence, not normal latency measurements.
+  Main SQL EXPLAIN execution was 4,980.04 ms. The full legacy parity comparison
+  passed; its separate slow reads brought this diagnostic test to 645.72 seconds.
+- `_json_value` now handles null, text and exact native numeric/bool values
+  first. Existing JSON-text parsing, raw string whitespace, Decimal/date/UUID,
+  mapping and trusted JSONB behavior remain. `_row_dict` no longer makes an
+  intermediate dictionary copy before constructing the converted output.
+- Twelve read-model contracts, four scalar/JSONB conversion contracts and three
+  real PostgreSQL full-reader/legacy parity paths passed after the change. Ruff
+  passed. The temporary profiler was removed rather than retained in normal
+  tests. Its local diagnostic XML remains under the preserved `.codex/` folder.
+- No post-change full-scale end-to-end performance, production migration,
+  deployment, final Gate or release is claimed. FLOW delta publication and the
+  remaining V2 acceptance work remain open.
+
 ### Full-scale database read evidence and legacy inventory retention (overall implementation incomplete)
 
 - Expanded the existing PostgreSQL complete-reader parity check to 40,004

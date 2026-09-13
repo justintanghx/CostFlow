@@ -4468,11 +4468,25 @@ def _row_dict(
     trust_jsonb: bool = True,
 ) -> dict[str, Any]:
     return {
-        str(key): _json_value(value, trust_jsonb=trust_jsonb) for key, value in dict(row).items()
+        str(key): _json_value(value, trust_jsonb=trust_jsonb) for key, value in row.items()
     }
 
 
 def _json_value(value: Any, *, trust_jsonb: bool = True) -> Any:
+    # Most FLOW cells are already scalar SQL values. Keep their existing
+    # conversion semantics without sending millions through the Mapping ABC.
+    if value is None:
+        return None
+    if isinstance(value, str):
+        text = value.strip()
+        if text.startswith("{") or text.startswith("["):
+            try:
+                return _json_value(json.loads(text), trust_jsonb=trust_jsonb)
+            except json.JSONDecodeError:
+                return value
+        return value
+    if type(value) in (int, float, bool):
+        return value
     if isinstance(value, UUID):
         return str(value)
     if isinstance(value, Decimal):
@@ -4488,13 +4502,6 @@ def _json_value(value: Any, *, trust_jsonb: bool = True) -> Any:
         return {str(key): _json_value(item, trust_jsonb=trust_jsonb) for key, item in value.items()}
     if isinstance(value, (list, tuple)):
         return [_json_value(item, trust_jsonb=trust_jsonb) for item in value]
-    if isinstance(value, str):
-        text = value.strip()
-        if text.startswith("{") or text.startswith("["):
-            try:
-                return _json_value(json.loads(text), trust_jsonb=trust_jsonb)
-            except json.JSONDecodeError:
-                return value
     return value
 
 
