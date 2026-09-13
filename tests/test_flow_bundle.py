@@ -253,6 +253,29 @@ def _fixture():
     return metadata, payload, encode_flow_bundle(metadata, payload)
 
 
+def test_long_frame_search_scans_each_decoded_byte_once(monkeypatch):
+    import costflow.services.flow_bundle as reader
+
+    metadata, payload, _ = _fixture()
+    payload["rows"][0]["values"]["remark"] = "原始备注" * 100000
+    metadata["full_content_hash"] = canonical_flow_content_hash(payload["rows"])
+    metadata["content_hash"] = canonical_snapshot_content_hash(payload)
+    encoded = encode_flow_bundle(metadata, payload)
+    searched = 0
+
+    class CountedBuffer(bytearray):
+        def find(self, needle, start=0):
+            nonlocal searched
+            position = super().find(needle, start)
+            searched += (position + 1 if position >= 0 else len(self)) - start
+            return position
+
+    monkeypatch.setattr(reader, "bytearray", CountedBuffer, raising=False)
+    decoded = read_flow_bundle([encoded])
+    assert decoded["payload"] == payload
+    assert searched <= len(gzip.decompress(encoded)), "partial frames were repeatedly scanned from their beginning"
+
+
 @pytest.mark.parametrize("chunk_size", [1, 7, 65536])
 def test_complete_bundle_roundtrip_requires_transport_eof(chunk_size):
     metadata, payload, encoded = _fixture()

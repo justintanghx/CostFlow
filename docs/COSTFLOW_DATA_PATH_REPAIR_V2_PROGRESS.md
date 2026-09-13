@@ -19,6 +19,24 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Linear newline search across large FLOW frames (overall implementation incomplete)
+
+- The client streaming reader restarted newline search at the beginning of
+  each unfinished frame on every decoded chunk. Long remarks or dictionary
+  frames therefore caused repeated searches over their already examined prefix.
+  Search now begins at the previous buffer length; after consuming a complete
+  line it resumes at the next frame's beginning. Frame bytes and hashes are
+  unchanged, and no business text is truncated.
+- A real gzip roundtrip containing a 400,000-character Chinese remark first
+  failed the bounded-search contract: 1,218,514 decoded bytes incurred 12,411,508
+  searched bytes. The repaired path searches each decoded byte at most once and
+  reconstructs the same complete payload. All 94 bundle/transfer checks passed,
+  including incomplete end/trailer, duplicate identities and content-root failures.
+  Ruff/diff checks passed. This proves removal of redundant scanning, not overall
+  40,000-row latency or memory acceptance.
+- FLOW scalar publication and the remaining V2 terminals remain unfinished;
+  no production mutation, final Gate, generated-doc pass or release occurred.
+
 ### Bound and coalesce gzip input fragments (overall implementation incomplete)
 
 - The shared gzip iterator previously called zlib for every JSON fragment.

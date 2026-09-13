@@ -155,10 +155,14 @@ def read_flow_bundle(chunks):
     rows = []
     identities = set()
     for chunk in _decoded_chunks(chunks):
+        # An unfinished frame's existing prefix was already searched. Long
+        # business text can span many chunks; only scan newly received bytes.
+        search_from = len(buffer)
         buffer.extend(chunk)
-        while (newline := buffer.find(b"\n")) >= 0:
+        while (newline := buffer.find(b"\n", search_from)) >= 0:
             line = bytes(buffer[:newline + 1])
             del buffer[:newline + 1]
+            search_from = 0
             if end is not None:
                 raise FlowBundleError("frame after bundle end")
             try:
