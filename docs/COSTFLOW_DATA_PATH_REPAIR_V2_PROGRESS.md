@@ -19,6 +19,34 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### FLOW root metadata cursor and cache identity (overall implementation incomplete)
+
+- Reproduced three failures through the real runtime/cache path: the lightweight
+  cache manifest dropped `content_hash_schema`; FLOW root metadata SSE events
+  did not persist their consumed cursor; an older manifest read decrypted and
+  could evict a valid snapshot after its metadata cursor advanced.
+- Cache manifest reads now preserve the stored hash protocol. A mismatching
+  protocol/cursor is a cache miss before decryption, not grounds to delete the
+  current snapshot. Complete verified FLOW root stores can retain metadata-only
+  cursors using the existing conditional SQLite update; no row blocks, hashes,
+  content revisions or financial values change.
+- SSE tests exercise consecutive and duplicate metadata events and verify
+  unchanged row object identity, unchanged encrypted blocks, no HTTP requests,
+  no whole-table encoding/protection and persistence through restart. Invalidated
+  authority, an unapplied business event, another account and closed runtimes do
+  not advance this cursor. Real Windows DPAPI tests cover reopen after a cursor
+  advance and an intervening stale reader.
+- Focused checks: 12 passed (`.codex/flow-root-metadata-cursor.xml`). Related
+  runtime/project-facts/bundle regression: 323 passed, 3 large-performance cases
+  deselected, 1 warning (`.codex/flow-root-cursor-regression.xml`). Ruff and diff
+  checks passed. Windows available commit was 1,033,080 KiB during this run;
+  there is no new complete-scale performance qualification or relaxed limit.
+- This fixes cache/event prerequisites, not business-row delta publication.
+  The server still needs authoritative FLOW bucket deltas and the consumer
+  still needs the ordinary edit/source-event path; root negotiation remains
+  opt-in. Full P0-P9 acceptance, generated docs, final Gate, production-equivalent
+  rehearsal and release remain open. No production or resource cleanup occurred.
+
 ### FLOW root client verification, manifest and encrypted cache (overall implementation incomplete)
 
 - The runtime now accepts the explicit FLOW root schema only for complete FLOW.

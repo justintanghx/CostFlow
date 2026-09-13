@@ -537,6 +537,12 @@ class VerifiedSnapshotStore:
             if row is None:
                 return None
             try:
+                # The same content key survives metadata-only cursor advances.
+                # An older request is a cache miss, not proof the newer payload
+                # is corrupt; do not decrypt or evict that active snapshot.
+                if (int(row["event_sequence"]) != manifest.event_sequence
+                        or str(row["content_hash_schema"]) != manifest.content_hash_schema):
+                    return None
                 payload = self._decode_stored_payload(conn, bytes(row["payload"]), _scope_key(manifest.scope))
                 envelope = SnapshotEnvelope(
                     manifest=SnapshotManifest(
@@ -711,7 +717,7 @@ class VerifiedSnapshotStore:
 
         with self._lock, self._connect() as conn:
             row = conn.execute(
-                """SELECT revision,content_hash,event_sequence,total_count,
+                """SELECT revision,content_hash,content_hash_schema,event_sequence,total_count,
                           full_content_hash,logical_hash,state,
                           presentation_contract_version,missing_requirements,
                           authoritative_footer
@@ -724,6 +730,7 @@ class VerifiedSnapshotStore:
             scope=scope,
             revision=str(row["revision"]),
             content_hash=str(row["content_hash"]),
+            content_hash_schema=str(row["content_hash_schema"]),
             event_sequence=int(row["event_sequence"]),
             state=str(row["state"]),
             presentation_contract_version=str(row["presentation_contract_version"]),
@@ -2682,13 +2689,20 @@ class HttpCloudRuntime:
 
     def _retain_metadata_cursor(self, scope, event, observed_sequence):
         """Bridge consumed metadata without blessing an unresolved business gap."""
+        from .flow_row_store import FlowRowStore
         from .project_fact_store import ProjectFactStore
 
         target_scope = self._project_facts_scope(scope) if self._uses_project_facts(scope) else scope
         key = _scope_key(target_scope)
         with self._authority_lock:
             current = self._memory_snapshots.get(key)
-            if (self._closed or current is None or not isinstance(current.payload, ProjectFactStore)
+            if self._closed or current is None:
+                return
+            root_flow = (target_scope.view_key == "flow"
+                         and current.manifest.content_hash_schema == "flow_bucket_root.v1"
+                         and current.payload.get("complete") is True
+                         and isinstance(current.payload.get("rows"), FlowRowStore))
+            if (not (isinstance(current.payload, ProjectFactStore) or root_flow)
                     or self._scope_epoch(target_scope) != self._scope_validation_versions.get(key, 0)
                     or not observed_sequence <= current.manifest.event_sequence < event.sequence):
                 return

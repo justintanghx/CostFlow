@@ -386,6 +386,110 @@ def test_flow_root_runtime_and_reopened_cache_never_use_legacy_snapshot_hash(tmp
     assert (adapter.manifest_calls, adapter.snapshot_calls) == calls
 
 
+@pytest.mark.parametrize("root_authority", [False, True])
+def test_flow_cache_manifest_preserves_hash_protocol_without_decrypting(tmp_path, monkeypatch, root_authority):
+    from costflow.services.cloud_runtime import VerifiedSnapshotStore
+
+    envelope = _block_envelope(root_authority=root_authority)
+    cache = VerifiedSnapshotStore(tmp_path / "manifest.sqlite", protector=_Protector())
+    cache.activate_page(envelope)
+    with monkeypatch.context() as guard:
+        guard.setattr(cache, "_decode_stored_payload", lambda *a: pytest.fail("manifest decrypted complete FLOW"))
+        manifest = cache.current_manifest(envelope.manifest.scope)
+    assert manifest == envelope.manifest
+    assert cache.load(manifest).payload == envelope.payload
+    assert cache.load_current(manifest.scope).manifest == manifest
+
+
+@pytest.mark.parametrize("entity_type", ["source_metadata", "edit_history"])
+def test_flow_root_metadata_sse_retains_disk_cursor_without_rewriting_rows(tmp_path, monkeypatch, entity_type):
+    from dataclasses import replace
+
+    from costflow.services import cloud_runtime
+
+    envelope = _block_envelope(root_authority=True)
+    scope = envelope.manifest.scope
+    event = cloud_runtime.ChangeEvent(sequence=2, scope=scope, revision="metadata-2",
+        content_hash="metadata-hash", event_type="mutation", entity_type=entity_type,
+        payload={"updated_at": "2026-09-14T00:00:00Z"})
+    stop = threading.Event()
+    adapter = _Adapter([envelope.manifest], [envelope], [[event, event, replace(event, sequence=3)]])
+    path = tmp_path / "metadata-root.sqlite"
+    cache = cloud_runtime.VerifiedSnapshotStore(path, protector=_Protector())
+    runtime = cloud_runtime.HttpCloudRuntime(adapter, cache=cache)
+    loaded = runtime.load_authoritative_snapshot(scope)
+    calls = adapter.manifest_calls, adapter.snapshot_calls
+    with cache._connect() as conn:
+        before = [tuple(row) for row in conn.execute("SELECT bucket_id,payload FROM verified_flow_blocks ORDER BY bucket_id")]
+
+    def no_whole_table(*args, **kwargs):
+        pytest.fail("metadata event rewrote or rehashed complete FLOW")
+
+    with monkeypatch.context() as guard:
+        guard.setattr(cache._protector, "protect", no_whole_table)
+        guard.setattr(runtime, "_ensure_flow_content_inventory", no_whole_table)
+        guard.setattr(cloud_runtime, "canonical_snapshot_content_hash", no_whole_table)
+        stream = runtime.subscribe_scope_changes(scope, last_event_id=1, stop_event=stop)
+        try:
+            assert next(stream) == event
+            assert next(stream).sequence == 3  # Duplicate sequence 2 is ignored.
+            stop.set()
+            assert list(stream) == []
+            warm = runtime.load_cached_complete_snapshot(scope)
+        finally:
+            stream.close()
+    assert warm.manifest == replace(envelope.manifest, event_sequence=3)
+    assert warm.payload["rows"] is loaded.payload["rows"]
+    assert (adapter.manifest_calls, adapter.snapshot_calls) == calls
+    reopened = cloud_runtime.VerifiedSnapshotStore(path, protector=_Protector()).load_current(scope)
+    assert reopened is not None and reopened.manifest == warm.manifest
+    assert reopened.payload == loaded.payload
+    with cache._connect() as conn:
+        assert [tuple(row) for row in conn.execute("SELECT bucket_id,payload FROM verified_flow_blocks ORDER BY bucket_id")] == before
+
+
+@pytest.mark.parametrize("root_authority", [False, True])
+def test_stale_flow_manifest_never_evicts_newer_metadata_cursor(tmp_path, monkeypatch, root_authority):
+    from costflow.services.cloud_runtime import VerifiedSnapshotStore
+
+    envelope = _block_envelope(root_authority=root_authority)
+    cache = VerifiedSnapshotStore(tmp_path / "cursor-race.sqlite", protector=_Protector())
+    cache.activate_page(envelope)
+    updated = cache.advance_metadata_cursor(envelope, sequence=2)
+    with monkeypatch.context() as guard:
+        guard.setattr(cache, "_decode_stored_payload", lambda *a: pytest.fail("stale manifest decrypted current FLOW"))
+        assert cache.load(envelope.manifest) is None
+    assert cache.current_manifest(updated.manifest.scope) == updated.manifest
+    assert cache.load(updated.manifest).payload == envelope.payload
+
+
+@pytest.mark.parametrize("boundary", ["invalidated", "unapplied_event", "other_account", "closed"])
+def test_flow_root_metadata_does_not_bless_unverified_base(tmp_path, boundary):
+    from dataclasses import replace
+
+    from costflow.services import cloud_runtime
+
+    envelope = _block_envelope(root_authority=True)
+    scope = envelope.manifest.scope
+    cache = cloud_runtime.VerifiedSnapshotStore(tmp_path / "metadata-boundary.sqlite", protector=_Protector())
+    runtime = cloud_runtime.HttpCloudRuntime(_Adapter([envelope.manifest], [envelope]), cache=cache)
+    loaded = runtime.load_authoritative_snapshot(scope)
+    observed = 1
+    if boundary == "invalidated":
+        runtime._mark_all_scopes_invalidated()
+    elif boundary == "unapplied_event":
+        observed = 2
+    elif boundary == "other_account":
+        scope = replace(scope, account_id="another-account")
+    else:
+        runtime.close()
+    event = cloud_runtime.ChangeEvent(sequence=3, scope=scope, revision="metadata-3",
+        content_hash="metadata", entity_type="source_metadata", event_type="mutation", payload={})
+    runtime._retain_metadata_cursor(scope, event, observed)
+    assert cache.current_manifest(envelope.manifest.scope) == loaded.manifest
+    assert cache.load_current(envelope.manifest.scope).payload == loaded.payload
+
+
 @pytest.mark.parametrize("fault", ["hash", "scope", "revision", "view", "mutable", "metadata", "paging", "malformed", "partial"])
 def test_flow_root_cache_rejects_unbound_envelope_before_replacing_current(tmp_path, fault):
     from dataclasses import replace
@@ -478,6 +582,11 @@ def test_flow_block_cache_reopens_with_real_windows_dpapi(tmp_path, root_authori
         ciphertext = bytes(conn.execute("SELECT payload FROM verified_flow_blocks LIMIT 1").fetchone()[0])
     assert not ciphertext.startswith(b"protected:")
     assert "rows" in reopened._decode_payload(ciphertext)
+    updated = reopened.advance_metadata_cursor(envelope, sequence=2)
+    assert reopened.load(envelope.manifest) is None
+    restarted = VerifiedSnapshotStore(path)
+    assert restarted.current_manifest(envelope.manifest.scope) == updated.manifest
+    assert restarted.load_current(envelope.manifest.scope).payload == envelope.payload
 
 
 def test_production_defaults_use_filed_domain_without_ip_fallback():
