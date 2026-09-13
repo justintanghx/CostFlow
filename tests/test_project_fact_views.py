@@ -273,6 +273,59 @@ def test_inactive_flow_baseline_is_retained_without_adding_display_costs():
         "upserted_leaves": [{**hidden, "include_in_dynamic": "yes", "output_revision": 8}], "deleted_leaf_ids": []})
 
 
+@pytest.mark.parametrize("action", ["update", "delete", "insert_shared", "insert_source", "raw_change", "wrong_source", "duplicate_source"])
+def test_scalar_project_leaf_candidate_preserves_shared_sources(action):
+    from costflow.services.project_facts import split_project_flow_values
+    from costflow.services.scalar_edit_delta import FinancialCandidate, apply_scalar_project_leaves
+
+    scope, old, _ = _canonical_financial_fixture()
+    scope["flows"] = json.loads(json.dumps(scope["flows"], default=str))
+    scope["inactive_flows"] = []
+    original = scope["flows"][0]
+    original["output_revision"] = 7
+    packet = pack_project_facts(scope, org_id="local", project_id="project-1", revision=old["revision"],
+        component_revisions=old["component_revisions"], canonical_financial_values=True)
+    before = deepcopy(packet)
+    after = {**original, "remark": "Edited", "output_revision": 8}
+    if action.startswith("insert"):
+        after["row_id"] = "incoming-leaf"
+    if action == "insert_source":
+        after.update(record_key="incoming-record", record_id="incoming-record")
+    source, _ = split_project_flow_values(after)
+    item = {"base_leaf_revision": None if action.startswith("insert") else 7, "target_leaf_revision": 8,
+        "upserted_leaves": [] if action == "delete" else [after],
+        "deleted_leaf_ids": [after["row_id"]] if action == "delete" else [], "source_record": source}
+    candidate = FinancialCandidate("local", "project-1", "base", "target", {},
+                                   presentation_leaf=None if action == "delete" else after)
+    if action == "raw_change":
+        source["flow_amount"] = "999999"
+    elif action == "wrong_source":
+        source["record_key"] = "wrong-record"
+    elif action == "duplicate_source":
+        packet["source_records"].append(dict(source))
+    if action in {"raw_change", "wrong_source", "duplicate_source"}:
+        with pytest.raises(ValueError):
+            apply_scalar_project_leaves(candidate, item, packet)
+        return
+    result = apply_scalar_project_leaves(candidate, item, packet)
+    rows = {row["row_id"]: {**result.source_records[row["source_index"]],
+                           **{key: value for key, value in row.items() if key != "source_index"}}
+            for row in result.project_leaves}
+    expected = {row["row_id"]: row for row in scope["flows"]}
+    if action == "delete":
+        expected.pop(after["row_id"])
+    else:
+        expected[after["row_id"]] = after
+    if "ledger_comparisons" in packet["scope"]:
+        expected = {key: {field: value for field, value in row.items() if field != "ledger_comparison"}
+                    for key, row in expected.items()}
+    assert rows == expected
+    assert len(result.source_records) == len({(row["source_key"], row["record_key"]) for row in expected.values()})
+    assert packet == before
+    with pytest.raises(TypeError):
+        result.project_leaves[0]["remark"] = "unverified"
+
+
 def _args(bundle):
     return dict(expected_hash=project_facts_content_hash(bundle), expected_org_id="local", expected_project_id="project-1")
 

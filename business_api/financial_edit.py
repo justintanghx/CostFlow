@@ -58,7 +58,7 @@ def scalar_committed_delta(prepared, publication, *, client_mutation_id):
     Financial hashes identify these value bodies only. They are not FLOW bucket
     roots, whose protocol/cache integration is a separate publication contract.
     """
-    from costflow.services.project_facts import cost_code_dictionary_ref
+    from costflow.services.project_facts import cost_code_dictionary_ref, split_project_flow_values
 
     from .change_events import canonical_content_hash
 
@@ -79,6 +79,7 @@ def scalar_committed_delta(prepared, publication, *, client_mutation_id):
             item["presentation_authority"] = publication["presentation_authority"] if after["project_id"] == project else None
             item["normalized_presentation_leaf"] = publication["normalized_presentation_leaf"] if after["project_id"] == project else None
             item["display_context_refs"] = {"contracts": publication["contract_context_refs"][project]}
+            item["source_record"] = split_project_flow_values(publication["normalized_presentation_leaf"])[0]
         if project in current:
             old, new = previous[project], current[project]
             old_facts = {row["cost_code"]: row for row in old["financial_by_cost_code"]}

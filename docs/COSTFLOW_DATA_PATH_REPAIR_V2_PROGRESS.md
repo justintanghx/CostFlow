@@ -36,6 +36,30 @@ No production changes, final Gate, production migrations or performance claims h
 made. Each status requires evidence; a passing pure helper test does not satisfy
 PostgreSQL, real UI, independent clients or the full-scale timing requirements.
 
+## Source-indexed leaf candidate checkpoint, 2026-09-13
+
+- Complete packing and scalar receipts now use one source/leaf field splitter.
+  ACK project patches carry the committed source record. After existing scope,
+  leaf, financial, dictionary, contract, comparison and presentation checks,
+  runtime candidates prepare immutable project leaves and source references.
+- Candidate preparation reuses a shared source, rejects changed raw fields or
+  ambiguous identities, adds incoming records, removes outgoing leaves, and
+  retires unreferenced sources while remapping affected indices. Original
+  cached packets remain unchanged. Legacy packets lacking the complete leaf
+  baseline retain revalidation rather than guessing insertion identities.
+- 143 project-view/runtime checks passed; a further seven targeted source
+  cases passed after adding raw-change/wrong-identity/duplicate guards. Nine
+  real PostgreSQL scalar paths passed; saved-ledger editing now composes the
+  financial, comparison, normalized leaf and source-indexed candidates from
+  an actual complete baseline. Ruff/diff checks passed.
+- Cross-project tests caught destination IDs leaking through source membership
+  in the former project's SSE. That event now omits the source patch while the
+  initiating authorized ACK retains it. The original no-destination-identity
+  assertions still pass. Complete source updates for former-project subscribers
+  remain work; their partial candidates cannot activate a complete generation.
+- Target roots, remaining project components and atomic GUI/cache activation
+  remain pending. No final Gate, production write or performance acceptance.
+
 ## Inactive leaf baseline checkpoint, 2026-09-13
 
 - The project baseline audit found that excluded flow leaves disappeared from

@@ -200,6 +200,21 @@ def test_scalar_receipt_contains_recomputed_saved_ledger_annotation(postgres_dsn
             updated_events = [[project, code, paid.isoformat(), amount] for project, code, paid, amount
                               in project_leaf_payment_events(updated_flows, project_id="project-1")]
             assert sorted(updated_events + base_facts["payment_facts"]["events"]) == await sql_payment_events()
+            from costflow.services.scalar_edit_delta import (
+                apply_financial_values,
+                apply_scalar_project_leaves,
+                attach_scalar_presentation,
+            )
+
+            committed = result.authoritative["committed_delta"]["projects"]["project-1"]
+            financial_candidate = apply_financial_values(base_facts["scope"]["project_financial_rows"][0]["values"],
+                committed["financial"], org_id="local", project_id="project-1")
+            financial_candidate = attach_scalar_presentation(financial_candidate, committed, base_facts["scope"])
+            financial_candidate = apply_scalar_project_leaves(financial_candidate, committed, base_facts)
+            changed = next(row for row in financial_candidate.project_leaves if row["row_id"] == edit.entity_id)
+            assert changed["split_amount"] == updated_leaf["split_amount"]
+            assert "ledger_comparison" not in changed
+            assert financial_candidate.source_records[changed["source_index"]] == committed["source_record"]
             annotation = result.authoritative["committed_delta"]["projects"]["project-1"]["normalized_presentation_leaf"]["ledger_comparison"]
             stored = (await _rows(repository, "select row_kind,row_id,status,ledger_amount,flow_amount,line_refs,project_names,reason "
                                   "from business_financial_ledger_comparisons where row_id='published-1-0' and is_deleted=0"))[0]
@@ -322,7 +337,10 @@ def test_atomic_scalar_repository_commit_and_idempotent_retry(
                     page = await events.list_events(scope_key=project)
                     event = next(item for item in page.items if item.audit_id == result.audit_id)
                     event_delta = event.authoritative["committed_delta"]
-                    assert event_delta == {**delta, "projects": {project: project_delta}}
+                    expected_event_project = dict(project_delta)
+                    if expected_event_project.get("deleted_leaf_ids"):
+                        expected_event_project.pop("source_record", None)
+                    assert event_delta == {**delta, "projects": {project: expected_event_project}}
                     assert canonical_content_hash(event.authoritative) == event.content_hash
                     assert event_delta["client_mutation_id"] == body.client_mutation_id
                     if field == "recognized_project_name" and project == "project-1":

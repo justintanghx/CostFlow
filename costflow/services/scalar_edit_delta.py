@@ -22,6 +22,8 @@ class FinancialCandidate:
     presentation_authority: FlowValueDict | None = None
     ledger_comparison_delta: FlowValueDict | None = None
     ledger_comparisons: FlowValueList | None = None
+    project_leaves: FlowValueList | None = None
+    source_records: FlowValueList | None = None
 
 
 def value_hash(value):
@@ -184,6 +186,65 @@ def require_scalar_leaf_base(payload, item):
             raise ValueError("cached scalar source reference is invalid")
         if any(sources[index].get(key) != item["upserted_leaves"][0].get(key) for key in ("source_key", "record_key")):
             raise ValueError("scalar leaf changed its immutable source identity")
+
+
+def apply_scalar_project_leaves(candidate, item, payload):
+    """Prepare source-indexed rows without changing the cached project generation."""
+    from .project_facts import split_project_flow_values
+
+    if "source_record" not in item:
+        return candidate
+    if payload.get("leaf_scope") != "all_project_flows.v1":
+        raise ScalarDeltaBaseMismatch("scalar project requires the complete leaf baseline")
+    require_scalar_leaf_base(payload, item)
+    source = item["source_record"]
+    if not isinstance(source, dict) or split_project_flow_values(source)[1]:
+        raise ValueError("scalar source record contains leaf fields")
+    identity = (source.get("source_key"), source.get("record_key"))
+    if any(not isinstance(value, str) or not value for value in identity):
+        raise ValueError("scalar source record identity is invalid")
+    sources = list(payload["source_records"])
+    matches = [index for index, row in enumerate(sources)
+               if (row.get("source_key"), row.get("record_key")) == identity]
+    if len(matches) > 1:
+        raise ValueError("scalar cached source identity is duplicated")
+    if matches:
+        index = matches[0]
+        if {key: value for key, value in sources[index].items() if key != "record_project_ids"} != {
+                key: value for key, value in source.items() if key != "record_project_ids"}:
+            raise ScalarDeltaBaseMismatch("scalar source values differ from the cached generation")
+        sources[index] = source
+    else:
+        index = len(sources)
+        sources.append(source)
+    rows = list(payload["leaves"])
+    changed_id = (item["deleted_leaf_ids"] or [item["upserted_leaves"][0]["row_id"]])[0]
+    positions = [position for position, row in enumerate(rows) if row["row_id"] == changed_id]
+    if positions and rows[positions[0]]["source_index"] != index:
+        raise ValueError("scalar leaf source reference changed identity")
+    if item["deleted_leaf_ids"]:
+        rows.pop(positions[0])
+    else:
+        normalized = candidate.presentation_leaf
+        if normalized is None:
+            raise ScalarDeltaBaseMismatch("scalar normalized project leaf is unavailable")
+        actual_source, leaf = split_project_flow_values(normalized)
+        if actual_source != source:
+            raise ValueError("scalar source record differs from its normalized leaf")
+        if "ledger_comparisons" in payload.get("scope", {}):
+            leaf.pop("ledger_comparison", None)
+        leaf["source_index"] = index
+        if positions:
+            rows[positions[0]] = leaf
+        else:
+            rows.append(leaf)
+    # Retire unreferenced records; remap only leaves whose source index moved.
+    referenced = {row["source_index"] for row in rows}
+    indices = {old: new for new, old in enumerate(sorted(referenced))}
+    sources = [row for old, row in enumerate(sources) if old in referenced]
+    rows = [row if indices[row["source_index"]] == row["source_index"] else
+            {**row, "source_index": indices[row["source_index"]]} for row in rows]
+    return replace(candidate, project_leaves=freeze_flow_value(rows), source_records=freeze_flow_value(sources))
 
 
 def apply_comparison_delta(rows, delta):

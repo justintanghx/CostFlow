@@ -741,7 +741,14 @@ async def _append_change_event(
         authoritative = {"row_id": body.entity_id, "revision": revision,
                          "is_deleted": bool(authoritative.get("is_deleted"))}
         if isinstance(delta, dict) and scope_key in delta.get("projects", {}):
-            authoritative["committed_delta"] = {**delta, "projects": {scope_key: delta["projects"][scope_key]}}
+            project_delta = dict(delta["projects"][scope_key])
+            if project_delta.get("deleted_leaf_ids"):
+                # The initiating ACK may name both authorized projects. A
+                # former-project subscriber must not learn destination IDs
+                # from shared source membership. Without this source patch,
+                # complete project candidate activation still revalidates.
+                project_delta.pop("source_record", None)
+            authoritative["committed_delta"] = {**delta, "projects": {scope_key: project_delta}}
         content_hash = _authoritative_content_hash(authoritative)
     if invalidation:
         visible_scope = scope_key if scope_key is not None else _event_scope_key(body)

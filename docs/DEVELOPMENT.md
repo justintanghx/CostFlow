@@ -3394,3 +3394,12 @@ uses only active flows. Verified unpacking filters inactive leaves from views,
 and v2 conversion omits them. Their retained revisions let a later re-enable
 receipt validate its actual old leaf instead of treating it as a new insertion.
 Unmarked older packets preserve the previous interpretation.
+
+Scalar project candidates use the same source/leaf field boundary as complete
+packing. A committed source record plus normalized leaf updates the immutable
+candidate arrays, preserving shared references and retiring orphaned records.
+Raw source differences and ambiguous references prevent candidate admission.
+The initiating ACK may include both authorized project scopes; former-project
+SSE omits the source record to avoid revealing destination membership. Such an
+event does not yet prepare a complete source-indexed candidate. Remaining
+component/root and GUI/cache checks are required before complete activation.

@@ -106,6 +106,13 @@ def project_contract_context_ref(rows, *, project_id: str) -> dict:
             "content_hash": project_facts_content_hash({"rows": [row for _, row in sorted(zip(keys, rows, strict=True))]})}
 
 
+def split_project_flow_values(raw):
+    """Use one source/leaf field boundary for complete and incremental packing."""
+    flow = dict(raw)
+    source = {key: flow.pop(key) for key in tuple(flow) if key in _SOURCE_FIELDS}
+    return source, flow
+
+
 def pack_project_facts(scope, *, org_id, project_id, revision, component_revisions,
                        profile=None, supplier_masters=(), payment_facts=None, contract_links=None,
                        authority=None, presentation_context=None, canonical_financial_values=False):
@@ -135,7 +142,7 @@ def pack_project_facts(scope, *, org_id, project_id, revision, component_revisio
         if str(flow.get("project_id") or flow.get("recognized_project_id") or "") != project_id:
             raise ReadModelUnavailable("project facts contain an out-of-scope leaf")
         row_ids.add(row_id)
-        source = {key: flow.pop(key) for key in tuple(flow) if key in _SOURCE_FIELDS}
+        source, flow = split_project_flow_values(flow)
         if identity not in source_indices:
             source_indices[identity] = len(sources)
             sources.append(source)
