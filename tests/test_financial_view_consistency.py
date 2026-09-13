@@ -261,7 +261,8 @@ def test_postgres_provider_reads_one_persisted_rollup_contract_for_the_scope() -
     sql, params = calls[0]
     assert "business_project_financial_snapshot_read" in sql
     assert "business_project_rollup_outputs" in sql
-    assert params == ("org-1",)
+    assert "business_project_financial_heads" in sql
+    assert params == ("org-1", ["P-1"], "org-1", ["P-1"])
 
 
 def test_postgres_provider_fails_closed_when_requested_project_is_missing() -> None:

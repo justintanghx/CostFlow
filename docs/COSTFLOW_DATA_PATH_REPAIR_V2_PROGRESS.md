@@ -19,6 +19,27 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Read scoped financial summaries from selected heads (overall implementation incomplete)
+
+- `financial_summary` previously fetched every project financial body and then
+  selected requested projects in Python. Explicit scopes now read only selected
+  independent heads, joined to their matching current publication and display
+  overlay. Summary expansion excludes per-code bodies first. Legacy storage
+  remains readable through its scoped snapshot branch; unscoped organization
+  reads retain full manifest-count verification. Existing readiness checks are
+  unchanged, and missing requested projects still fail rather than become zero.
+- The reader contract first failed because it did not use project heads. All
+  27 financial-consistency tests now pass. A real PostgreSQL test with two
+  published projects confirms the selected request performs one query returning
+  one project row with the same money and financial revision as organization
+  authority; missing-project rejection also passes. Repeated-note reopen and
+  edit passed, plus the existing real financial-contract and shared fact-packet
+  publication tests (four PostgreSQL checks in total). Ruff/diff checks passed.
+- This removes scoped over-reading but does not separate FLOW readiness from
+  financial availability. That protocol/display change, full FLOW delta binding,
+  complete-scale qualification and the other V2 terminals remain open. No
+  production change, final Gate, generated-document pass or release occurred.
+
 ### Remove duplicate complete-FLOW byte-count serialization (overall implementation incomplete)
 
 - The dedicated complete reader's intermediate payload was serialized solely

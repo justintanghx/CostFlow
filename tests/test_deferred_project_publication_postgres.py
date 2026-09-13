@@ -119,6 +119,38 @@ async def _initial_financial(repository):
     assert await _rows(repository, "select project_id from business_project_runtime_snapshots") == []
 
 
+def test_scoped_financial_summary_reads_only_selected_head(postgres_dsn, monkeypatch):
+    monkeypatch.setenv("BUSINESS_PROJECT_PUBLICATION_MODE", DEFERRED_PUBLICATION_MODE)
+
+    async def scenario():
+        repository = PostgresBusinessRepository(postgres_dsn)
+        try:
+            await _initial_financial(repository)
+            with Connection.connect(postgres_dsn, row_factory=dict_row) as conn:
+                conn.execute("set transaction isolation level repeatable read read only")
+                batches = []
+                def reader(sql, params):
+                    rows = conn.execute(sql, params).fetchall()
+                    batches.append(rows)
+                    return rows
+                provider = PostgresReadModelProvider(postgres_dsn, org_id="local", query_runner=reader)
+                full = provider.financial_summary(project_ids=(), scope_key="__org__")
+                assert full["project_count"] == 2
+                batches.clear()
+                scoped = provider.financial_summary(project_ids=("project-1",), scope_key="project-1")
+                assert len(batches) == 1 and len(batches[0]) == 1
+                assert batches[0][0]["project_id"] == "project-1"
+                assert scoped["project_count"] == 1
+                assert scoped["metrics"]["incurred_cost"] == full["metrics"]["incurred_cost"] == 120
+                assert scoped["project_revisions"] == {"project-1": full["project_revisions"]["project-1"]}
+                from business_api.read_models import ReadModelUnavailable
+                with pytest.raises(ReadModelUnavailable, match="incomplete for requested projects"):
+                    provider.financial_summary(project_ids=("missing",), scope_key="missing")
+        finally:
+            await repository._pool.close()
+    _run_async(scenario())
+
+
 def test_repeated_notes_reopen_without_financial_versions_then_amount_edit(postgres_dsn, monkeypatch):
     from business_api.flow_financial_changes import (
         FinancialLeafBaseline,

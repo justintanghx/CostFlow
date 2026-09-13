@@ -1113,7 +1113,7 @@ class PostgresReadModelProvider:
         clean_project_ids = {_text(item) for item in project_ids if _text(item)}
         if deferred_publication_enabled() and self._query_runner is None:
             self.require_runtime_project_inputs({"scope_key": scope_key, "project_ids": tuple(clean_project_ids)})
-        snapshot = self._project_rollup_snapshot()
+        snapshot = self._project_rollup_snapshot(project_ids=tuple(sorted(clean_project_ids)))
         rows = [
             {
                 "project_id": row["project_id"],
@@ -1132,10 +1132,44 @@ class PostgresReadModelProvider:
             )
         return build_financial_contract(rows, scope_key=scope_key)
 
-    def _project_rollup_snapshot(self) -> dict[str, Any]:
-        """Load and verify the latest complete immutable project-rollup manifest."""
+    def _scoped_project_financial_snapshot(self, project_ids):
+        # Heads and their presentation bindings are read in the caller's same
+        # consistent snapshot. Exclude per-code bodies before display expansion;
+        # this contract needs project metrics, not every project's detail rows.
+        return self._fetchall("""with latest as materialized (
+            select output_revision,row_count,content_hash,content_hash_schema,created_at,storage_schema
+            from business_project_rollup_outputs order by output_revision desc limit 1
+          ), scoped as (
+            select head.project_id,business_project_financial_display(
+              version.values - 'financial_by_cost_code',presentation.values) as values
+            from latest join business_project_financial_heads head
+              on latest.storage_schema='project_versions.v1'
+              and head.org_id=%s and head.project_id=any(%s::text[])
+            join business_project_financial_versions version
+              on version.org_id=head.org_id and version.project_id=head.project_id
+              and version.financial_revision=head.financial_revision
+            join business_project_financial_publications publication
+              on publication.org_id=head.org_id and publication.project_id=head.project_id
+              and publication.financial_revision=head.financial_revision
+              and publication.output_revision=latest.output_revision
+            left join business_project_financial_presentations presentation
+              on presentation.org_id=publication.org_id
+              and presentation.content_hash=publication.presentation_hash
+            union all
+            select snapshot.project_id,snapshot.values - 'financial_by_cost_code' as values
+            from latest join business_project_financial_snapshot_read snapshot
+              on latest.storage_schema<>'project_versions.v1'
+              and snapshot.output_revision=latest.output_revision
+              and snapshot.org_id=%s and snapshot.project_id=any(%s::text[])
+          ) select latest.output_revision,latest.row_count,latest.content_hash,latest.content_hash_schema,
+            latest.created_at as generated_at,scoped.project_id,scoped.values
+          from latest left join scoped on true order by scoped.project_id""",
+          (self._org_id, list(project_ids), self._org_id, list(project_ids)))
+
+    def _project_rollup_snapshot(self, *, project_ids=()) -> dict[str, Any]:
+        """Read the publication header and full catalog or selected project heads."""
         try:
-            rows = self._fetchall(
+            rows = self._scoped_project_financial_snapshot(project_ids) if project_ids else self._fetchall(
                 """
                 with latest as (
                   select output_revision,row_count,content_hash,content_hash_schema,created_at
@@ -1179,7 +1213,8 @@ class PostgresReadModelProvider:
         if (
             output_revision <= 0
             or not generated_at
-            or len(snapshot_rows) != expected_count
+            or (not project_ids and len(snapshot_rows) != expected_count)
+            or (project_ids and len(snapshot_rows) > expected_count)
             or len(expected_hash) != 64
             or len({row["project_id"] for row in snapshot_rows}) != len(snapshot_rows)
         ):

@@ -3785,3 +3785,10 @@ for byte estimation. Final publication encoders enforce decoded and compressed
 limits on the actual outgoing representation before returning a cacheable body.
 Count/content verification still precedes publication; a capacity failure must
 not leave a partial successful cache entry.
+
+Explicit project financial-summary scopes read selected independent heads and
+their matching publication/display bindings in the consistent read transaction.
+They do not deserialize the organization catalog and filter it in Python.
+Per-code detail bodies are excluded before summary display expansion. Legacy
+storage keeps its scoped snapshot branch; organization-wide reads still validate
+the complete publication count. Missing selected projects remain unavailable.
