@@ -36,6 +36,29 @@ No production changes, final Gate, production migrations or performance claims h
 made. Each status requires evidence; a passing pure helper test does not satisfy
 PostgreSQL, real UI, independent clients or the full-scale timing requirements.
 
+## Client scalar financial verification checkpoint, 2026-09-13
+
+- The actual `HttpCloudRuntime.submit_mutation` path now verifies staged scalar
+  response hashes, operation identity, submitted leaf/field and project ownership.
+  From a unique cached v3 baseline it prepares immutable financial candidates,
+  applying exact replacements/deletions and cost-code positions, then checking
+  the target revision and full financial value hash. It performs no financial
+  arithmetic and does not download a complete view to verify that candidate.
+- A stale financial base yields no candidate. Invalid operation/body/target
+  bindings fail visibly through snapshot verification. Candidate creation does
+  not activate a partial project packet, rewrite its cached authority or remove
+  existing invalidation; leaf/template/scope-root and ACK/SSE application still
+  need implementation before ordinary edits can avoid full revalidation.
+- Eight runtime-entry checks passed in 5.85 s, including bad hashes, mutation,
+  row, field, cost position and stale bases (`.codex/scalar-financial-client.xml`).
+  Eight real PostgreSQL scalar transaction cases passed in 28.91 s; the client
+  applies the actual scoped event patch and reproduces the published values,
+  including project moves (`.codex/scalar-financial-client-postgres.xml`).
+  Combined project/runtime regression: 183 passed in 25.09 s
+  (`.codex/scalar-financial-client-runtime-regression.xml`). Ruff and whitespace
+  checks passed; existing deprecations remain. No full-scale performance,
+  independent GUI convergence, final Gate or production claim is made.
+
 ## Canonical financial baseline checkpoint, 2026-09-13
 
 - `scalar_edit.v1` hashes full project financial values, but v2 fact packets removed

@@ -197,6 +197,17 @@ def test_atomic_scalar_repository_commit_and_idempotent_retry(
                         published = (await _rows(repository, "select values from business_project_financial_current_read where project_id=%s", (project,)))[0]["values"]
                         assert reconstructed == published
                         assert canonical_content_hash(reconstructed) == patch["target_value_hash"]
+                        from costflow.services.scalar_edit_delta import (
+                            apply_financial_values,
+                            verified_scalar_delta,
+                        )
+
+                        verified_scalar_delta(event.authoritative, event.content_hash,
+                                              client_mutation_id=body.client_mutation_id)
+                        candidate = apply_financial_values(values_before[project], patch,
+                                                           org_id="local", project_id=project)
+                        assert candidate.values == published
+                        assert candidate.target_value_hash == patch["target_value_hash"]
                         if field == "split_amount" and project == "project-1":
                             _admit(postgres_dsn, project)
                             materialized = await repository.run_queued_compute_jobs(max_jobs=1)

@@ -1,0 +1,117 @@
+"""Verify committed scalar patches without treating a partial view as complete."""
+
+import hashlib
+import json
+from dataclasses import dataclass
+
+from .flow_row_store import FlowValueDict, freeze_flow_value
+
+
+class ScalarDeltaBaseMismatch(ValueError):
+    """The verified cache is not the baseline named by this committed event."""
+
+
+@dataclass(frozen=True)
+class FinancialCandidate:
+    org_id: str
+    project_id: str
+    base_value_hash: str
+    target_value_hash: str
+    values: FlowValueDict
+
+
+def value_hash(value):
+    return hashlib.sha256(json.dumps(value, ensure_ascii=False, sort_keys=True,
+        separators=(",", ":"), allow_nan=False).encode("utf-8")).hexdigest()
+
+
+def verified_scalar_delta(authoritative, content_hash, *, client_mutation_id=None):
+    delta = authoritative.get("committed_delta")
+    if delta is None:
+        return None
+    if value_hash(authoritative) != content_hash:
+        raise ValueError("scalar commit content hash mismatch")
+    if (not isinstance(delta, dict) or delta.get("schema_version") != "scalar_edit.v1"
+            or not isinstance(delta.get("operation_id"), str) or not delta["operation_id"]
+            or not isinstance(delta.get("client_mutation_id"), str) or not delta["client_mutation_id"]
+            or client_mutation_id is not None and delta["client_mutation_id"] != client_mutation_id):
+        raise ValueError("scalar commit operation identity mismatch")
+    projects = delta.get("projects")
+    if not isinstance(projects, dict) or not 1 <= len(projects) <= 2:
+        raise ValueError("scalar commit project scope is invalid")
+    for project, item in projects.items():
+        if not isinstance(project, str) or not project or not isinstance(item, dict):
+            raise ValueError("scalar commit project identity is invalid")
+        if item.get("edited_field") not in {"recognized_cost_code", "recognized_project_name", "split_amount",
+                                           "include_in_dynamic", "recognized_vendor_name", "remark", "attributed_contract"}:
+            raise ValueError("scalar commit edited field is invalid")
+        upserts, deletes = item.get("upserted_leaves"), item.get("deleted_leaf_ids")
+        if (not isinstance(upserts, list) or len(upserts) > 1 or not isinstance(deletes, list)
+                or len(deletes) > 1 or upserts and deletes
+                or any(not isinstance(identity, str) or not identity for identity in deletes)):
+            raise ValueError("scalar commit leaf scope is invalid")
+        if any(not isinstance(leaf, dict) or leaf.get("project_id") != project
+               or not isinstance(leaf.get("row_id"), str) or not leaf["row_id"] for leaf in upserts):
+            raise ValueError("scalar commit leaf ownership mismatch")
+        if "financial" in item:
+            patch = item["financial"]
+            if not isinstance(patch, dict) or patch.get("value_hash_schema") != "project_values.v1":
+                raise ValueError("scalar financial patch schema is invalid")
+            for key in ("base_value_hash", "target_value_hash"):
+                digest = patch.get(key)
+                if not isinstance(digest, str) or len(digest) != 64 or any(char not in "0123456789abcdef" for char in digest):
+                    raise ValueError("scalar financial hash identity is invalid")
+    return delta
+
+
+def apply_financial_values(base, patch, *, org_id, project_id):
+    """Verify and prepare exact values; no arithmetic or view/cache activation."""
+    if (not isinstance(base, dict) or not isinstance(patch, dict) or patch.get("value_hash_schema") != "project_values.v1"
+            or base.get("summary_project_id") != project_id):
+        raise ValueError("scalar financial scope or schema mismatch")
+    if value_hash(base) != patch.get("base_value_hash"):
+        raise ScalarDeltaBaseMismatch("scalar financial base hash mismatch")
+    if (type(patch.get("base_revision")) is not int or patch["base_revision"] < 1
+            or patch["base_revision"] != base.get("financial_output_revision")
+            or type(patch.get("target_revision")) is not int
+            or patch["target_revision"] < patch["base_revision"]):
+        raise ValueError("scalar financial revision mismatch")
+    changes, removed_values = patch.get("changed_values"), patch.get("deleted_value_keys")
+    if (not isinstance(changes, dict) or "financial_by_cost_code" in changes
+            or not isinstance(removed_values, list) or any(not isinstance(key, str) for key in removed_values)
+            or len(set(removed_values)) != len(removed_values)
+            or any(key not in base or key in changes or key == "financial_by_cost_code" for key in removed_values)):
+        raise ValueError("scalar financial value patch is invalid")
+    original = base.get("financial_by_cost_code")
+    upserts, deleted, positions = patch.get("upserted_cost_facts"), patch.get("deleted_cost_codes"), patch.get("cost_fact_positions")
+    if not isinstance(original, list) or not isinstance(upserts, list) or not isinstance(deleted, list) or not isinstance(positions, dict):
+        raise ValueError("scalar financial facts patch is invalid")
+
+    def indexed(rows):
+        result = {}
+        for row in rows:
+            code = row.get("cost_code") if isinstance(row, dict) else None
+            if not isinstance(code, str) or not code or code in result:
+                raise ValueError("scalar financial cost identity is invalid")
+            result[code] = row
+        return result
+
+    old, new = indexed(original), indexed(upserts)
+    if (any(not isinstance(code, str) for code in deleted) or len(set(deleted)) != len(deleted)
+            or set(deleted) - old.keys() or set(deleted) & new.keys() or positions.keys() != new.keys()
+            or any(type(position) is not int or position < 0 for position in positions.values())
+            or len(set(positions.values())) != len(positions)):
+        raise ValueError("scalar financial cost positions are invalid")
+    removed = set(deleted) | new.keys()
+    facts = [row for row in original if row["cost_code"] not in removed]
+    for code in sorted(new, key=positions.__getitem__):
+        if positions[code] > len(facts):
+            raise ValueError("scalar financial cost position is outside the target")
+        facts.insert(positions[code], new[code])
+    values = {key: value for key, value in base.items() if key not in removed_values}
+    values.update(changes)
+    values["financial_by_cost_code"] = facts
+    if (values.get("summary_project_id") != project_id or values.get("financial_output_revision") != patch["target_revision"]
+            or value_hash(values) != patch.get("target_value_hash")):
+        raise ValueError("scalar financial target hash or revision mismatch")
+    return FinancialCandidate(org_id, project_id, patch["base_value_hash"], patch["target_value_hash"], freeze_flow_value(values))

@@ -90,6 +90,72 @@ def _runtime(tmp_path, *, canonical_financial_values=False):
     return runtime, adapter, cache, scope
 
 
+@pytest.mark.parametrize("fault", [None, "body_hash", "mutation", "row", "field", "target_hash", "position", "stale_base"])
+def test_scalar_ack_verifies_financial_candidate_without_activating_partial_view(tmp_path, monkeypatch, fault):
+    from costflow.services.cloud_runtime import MutationCommand, MutationResult
+    from costflow.services.scalar_edit_delta import value_hash
+
+    runtime, adapter, cache, scope = _runtime(tmp_path, canonical_financial_values=True)
+    base = adapter.bundle["scope"]["project_financial_rows"][0]["values"]
+    base["financial_output_revision"] = 1
+    base["summary_project_id"] = "project-1"
+    original = deepcopy(base)
+    snapshot = runtime.load_authoritative_snapshot(scope)
+    target = deepcopy(base)
+    target["financial_output_revision"] = 2
+    fact = target["financial_by_cost_code"][0]
+    fact["incurred"] = 35.75
+    patch = {"value_hash_schema": "project_values.v1", "base_revision": 1, "target_revision": 2,
+             "base_value_hash": value_hash(base), "target_value_hash": value_hash(target),
+             "changed_values": {"financial_output_revision": 2}, "deleted_value_keys": [],
+             "upserted_cost_facts": [fact], "deleted_cost_codes": [],
+             "cost_fact_positions": {fact["cost_code"]: 0}}
+    item = {"edited_field": "split_amount", "deleted_leaf_ids": [], "upserted_leaves": [
+        {"row_id": "leaf-1", "project_id": "project-1"}], "financial": patch}
+    delta = {"schema_version": "scalar_edit.v1", "operation_id": "operation-1",
+             "client_mutation_id": "mutation-1", "projects": {"project-1": item}}
+    payload = {"committed_delta": delta}
+    if fault == "mutation":
+        delta["client_mutation_id"] = "other"
+    elif fault == "row":
+        item["upserted_leaves"][0]["row_id"] = "other"
+    elif fault == "field":
+        item["edited_field"] = "remark"
+    elif fault == "target_hash":
+        patch["target_value_hash"] = "0" * 64
+    elif fault == "position":
+        patch["cost_fact_positions"][fact["cost_code"]] = 100000
+    elif fault == "stale_base":
+        patch["base_value_hash"] = "0" * 64
+    digest = "0" * 64 if fault == "body_hash" else value_hash(payload)
+    result = MutationResult("2", digest, 2, payload)
+
+    def submit(command, *, expected_user_id):
+        assert expected_user_id == "user-1"
+        return result
+
+    monkeypatch.setattr(adapter, "submit_mutation", submit, raising=False)
+    command = MutationCommand("update", "split_row", "leaf-1", field_key="split_amount",
+        expected_revision="1", idempotency_key="key-1", client_mutation_id="mutation-1")
+    if fault not in (None, "stale_base"):
+        with pytest.raises(SnapshotVerificationError):
+            runtime.submit_mutation(command, expected_user_id="user-1")
+    else:
+        response = runtime.submit_mutation(command, expected_user_id="user-1")
+        assert response.payload == payload
+        if fault == "stale_base":
+            assert response.financial_candidates == ()
+        else:
+            candidate, = response.financial_candidates
+            assert candidate.values == target
+            assert candidate.org_id == "local" and candidate.project_id == "project-1"
+            with pytest.raises(TypeError):
+                candidate.values["financial_output_revision"] = 3
+    assert base == original
+    assert cache.load_current(snapshot.source_manifest.scope).payload["scope"]["project_financial_rows"][0]["values"] == original
+    assert adapter.snapshot_calls == 1
+
+
 def test_two_views_download_and_persist_one_facts_generation(tmp_path, qapp):
     runtime, adapter, cache, scope = _runtime(tmp_path)
     first = runtime.load_authoritative_snapshot(scope)

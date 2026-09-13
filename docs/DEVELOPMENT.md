@@ -3284,3 +3284,13 @@ remain readable and unchanged. `HttpxCloudRuntimeAdapter` opts in with
 integration. A v2 packet lacks the full baseline and must not be relabeled or
 treated as proof for a v3 delta. Client whole-scope delta application and final
 protocol cutover remain separate required work.
+
+The runtime scalar submit path validates the committed body hash and its binding
+to the submitted mutation, leaf and field. A unique cached v3 financial baseline
+can produce an immutable `MutationResult.financial_candidates` entry by applying
+the server's exact value/fact replacements and positions, then verifying the
+target revision and value hash. No financial formula runs in this step. A stale
+baseline produces no candidate; invalid target bindings raise verification errors.
+These candidates are separate from the signed/hashed response payload and do not
+activate partial project facts or bypass existing dependency invalidation. Full
+leaf/template/root and ACK/SSE activation remains required before default cutover.

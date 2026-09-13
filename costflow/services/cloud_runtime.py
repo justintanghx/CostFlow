@@ -27,6 +27,7 @@ from typing import Any, Protocol
 
 from costflow.dynamic_cost import effective_in_dynamic
 from costflow.paths import state_dir
+from costflow.services.scalar_edit_delta import FinancialCandidate
 
 from .business_api_read_cache import DpapiPayloadProtector, PayloadProtector
 from .off_process_cost import normalised_in_dynamic
@@ -215,6 +216,7 @@ class MutationResult:
     content_hash: str
     event_sequence: int
     payload: dict[str, Any] = field(default_factory=dict)
+    financial_candidates: tuple[FinancialCandidate, ...] = field(default=(), compare=False, repr=False)
 
 
 @dataclass(frozen=True)
@@ -2376,8 +2378,53 @@ class HttpCloudRuntime:
         if self.ensure_session_ready().user_id != ready.user_id:
             raise CloudRuntimeAuthError("account changed while submitting the edit", code="account_changed")
         _validate_mutation_result(result)
+        result = self._prepare_committed_financial_candidates(result, command, ready.user_id)
         self._invalidate_authoritative_dependencies(result.payload)
         return result
+
+    def _prepare_committed_financial_candidates(self, result, command, account_id):
+        from .project_facts import CANONICAL_FINANCIAL_SCHEMA
+        from .scalar_edit_delta import (
+            ScalarDeltaBaseMismatch,
+            apply_financial_values,
+            verified_scalar_delta,
+        )
+
+        try:
+            delta = verified_scalar_delta(result.payload, result.content_hash, client_mutation_id=command.client_mutation_id)
+            if delta is None:
+                return result
+            expected_field = command.field_key or command.payload.get("field_key")
+            candidates = []
+            with self._authority_lock:
+                snapshots = tuple(self._memory_snapshots.values())
+            for project, item in delta["projects"].items():
+                identities = [leaf["row_id"] for leaf in item["upserted_leaves"]] + item["deleted_leaf_ids"]
+                if (command.entity_type != "split_row" or identities != [command.entity_id]
+                        or item["edited_field"] != expected_field):
+                    raise ValueError("scalar commit does not match the submitted edit")
+                if "financial" not in item:
+                    continue
+                matches = [snapshot for snapshot in snapshots
+                    if snapshot.manifest.scope.account_id == account_id
+                    and snapshot.manifest.scope.view_key == "project_facts"
+                    and snapshot.manifest.scope.project_id == project
+                    and snapshot.payload.get("schema_version") == CANONICAL_FINANCIAL_SCHEMA]
+                if len(matches) != 1:
+                    continue  # Complete authority is still required when no unique base is cached.
+                snapshot = matches[0]
+                rows = snapshot.payload.get("scope", {}).get("project_financial_rows", ())
+                if len(rows) != 1 or rows[0].get("project_id") != project:
+                    raise ValueError("cached scalar financial scope is invalid")
+                try:
+                    candidate = apply_financial_values(rows[0]["values"], item["financial"],
+                        org_id=snapshot.manifest.scope.org_id, project_id=project)
+                except ScalarDeltaBaseMismatch:
+                    continue  # ACK/SSE may arrive after a newer independently verified generation.
+                candidates.append(candidate)
+            return replace(result, financial_candidates=tuple(candidates))
+        except (ValueError, TypeError, KeyError) as exc:
+            raise SnapshotVerificationError("committed scalar delta verification failed") from exc
 
     def get_edit_history(self, *, expected_user_id: str = "") -> dict[str, Any]:
         ready = self.ensure_session_ready()
@@ -4218,6 +4265,12 @@ def _validate_mutation_result(result: MutationResult) -> None:
         raise SnapshotVerificationError("mutation response omitted authoritative event sequence")
     if not isinstance(result.payload, dict):
         raise SnapshotVerificationError("mutation response omitted authoritative payload")
+    from .scalar_edit_delta import verified_scalar_delta
+
+    try:
+        verified_scalar_delta(result.payload, result.content_hash)
+    except (ValueError, TypeError, KeyError) as exc:
+        raise SnapshotVerificationError("committed scalar response failed verification") from exc
 
 
 def _recoverable_mutation_from_payload(value: Any) -> RecoverableMutation:
