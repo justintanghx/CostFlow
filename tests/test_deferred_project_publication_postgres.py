@@ -914,7 +914,10 @@ def test_scalar_receipt_contains_recomputed_saved_ledger_annotation(postgres_dsn
     ("split_amount", "35.75", 130.75, ["project-1"], True),
     ("recognized_cost_code", "01-01-0000", 120, ["project-1"], False),
     ("recognized_vendor_name", "Recipient B", 120, [], False),
+    ("recognized_vendor_name", "Recipient D", 120, [], False),
+    ("recognized_vendor_name", "Recipient B", 120, [], True),
     ("include_in_dynamic", "no", 95, ["project-1"], False),
+    ("include_in_dynamic", "no", 95, ["project-1"], True),
     ("remark", "Scalar note", 120, [], False),
     ("remark", "Scalar note", 120, [], True),
     ("attributed_contract", "", 120, [], False),
@@ -940,6 +943,11 @@ def test_atomic_scalar_repository_commit_and_idempotent_retry(
         repository = PostgresBusinessRepository(postgres_dsn)
         try:
             await _initial_financial(repository)
+            if field == "recognized_vendor_name" and value == "Recipient D":
+                async with repository._pool.connection() as conn:
+                    await conn.execute("insert into cloud_vendor_master(org_id,vendor_id,vendor_name) "
+                                       "values('local','D','Recipient D')")
+
             async with repository._pool.connection() as conn:
                 async with conn.cursor() as cur:
                     await publish_financial_leaf_baseline(cur, org_id="local", source_key="", source_records=None,
@@ -951,7 +959,8 @@ def test_atomic_scalar_repository_commit_and_idempotent_retry(
             values_before = {row["project_id"]: row["values"] for row in await _rows(repository,
                 "select project_id,values from business_project_financial_current_read")}
             base_facts = None
-            if field in {"split_amount", "recognized_cost_code", "remark", "attributed_contract"}:
+            if field in {"split_amount", "recognized_cost_code", "remark", "attributed_contract",
+                         "recognized_vendor_name", "include_in_dynamic"}:
                 _admit(postgres_dsn)
                 materialized = await repository.run_queued_compute_jobs(max_jobs=1)
                 assert materialized.completed == 1 and not materialized.failed
@@ -967,6 +976,10 @@ def test_atomic_scalar_repository_commit_and_idempotent_retry(
                       "impact": ImpactGraph().resolve("update", "split_row"),
                       "operation_id": uuid.uuid4().hex, "diagnostics_id": "scalar-repository-test"}
             if outbox_failure:
+                content_sql = "select project_id,manifest,delta_sequence,last_operation_id from business_project_content_heads order by project_id"
+                nodes_sql = "select project_id,node_key,node_hash,xmin::text as physical from business_project_content_nodes order by project_id,node_key"
+                content_before = await _rows(repository, content_sql)
+                nodes_before = await _rows(repository, nodes_sql)
                 display_before = await _rows(repository, "select scope_key,revision from business_dependency_revisions "
                     "where scope_key like %s order by scope_key", ("project-display:%",))
                 async def reject_event(*args, **kwargs):
@@ -975,6 +988,8 @@ def test_atomic_scalar_repository_commit_and_idempotent_retry(
                 with pytest.raises(RuntimeError, match="injected scalar outbox failure"):
                     await repository.commit_mutation(body, **kwargs)
                 assert await _rows(repository, "select project_id,financial_revision from business_project_financial_heads order by project_id") == before
+                assert await _rows(repository, content_sql) == content_before
+                assert await _rows(repository, nodes_sql) == nodes_before
                 assert await _rows(repository, "select row_id from split_rows where row_id='published-1-0'") == []
                 assert await _rows(repository, "select scope_key,revision from business_dependency_revisions "
                     "where scope_key like %s order by scope_key", ("project-display:%",)) == display_before
@@ -1029,6 +1044,10 @@ def test_atomic_scalar_repository_commit_and_idempotent_retry(
                         with pytest.raises(ValueError):
                             verify_scalar_candidate_content(bad, item, base_facts,
                                 operation_id=result.authoritative["committed_delta"]["operation_id"])
+                    if field in {"recognized_vendor_name", "include_in_dynamic"}:
+                        supplier_ids = {row["vendor_id"] for row in candidate.supplier_masters}
+                        assert "A" in supplier_ids, "the untouched active sibling retains supplier A"
+                        assert supplier_ids == ({"A", "B", "D"} if value == "Recipient D" else {"A", "B"})
                     assert candidate.content_index is not None
                     assert candidate.project_facts is not None
                     assert item["content_delta"]["base_root"] == base_facts["bucket_manifest"]["root"]
@@ -1127,7 +1146,7 @@ def test_atomic_scalar_repository_commit_and_idempotent_retry(
                         assert leaf["is_user_modified"]
                         assert project_delta["base_leaf_revision"] == (None if project == "deferred-peer" else 1)
                         if field == "recognized_vendor_name":
-                            assert leaf["supplier_name"] == "Recipient B"
+                            assert leaf["supplier_name"] == value
                         if field in {"recognized_vendor_name", "recognized_project_name", "include_in_dynamic"}:
                             from business_api.analysis_projections import (
                                 read_project_supplier_masters,
@@ -1289,7 +1308,7 @@ def test_atomic_scalar_repository_commit_and_idempotent_retry(
             assert await _rows(repository, "select row_id,split_amount,xmin::text as physical "
                 "from business_flow_projection_leaf_rows where row_id<>'published-1-0' order by row_id") == peers_before
             assert (await _rows(repository, "select amount from source_transactions where record_key='published-1'"))[0]["amount"] == "50"
-            if field == "include_in_dynamic":
+            if field == "include_in_dynamic" and not outbox_failure:
                 from costflow.services.project_facts import _unpack_project_scope
                 from costflow.services.scalar_edit_delta import require_scalar_leaf_base
 

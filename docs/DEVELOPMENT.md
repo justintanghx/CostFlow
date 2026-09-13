@@ -3675,3 +3675,12 @@ It returns `project_content_delta.v1` in the existing scoped ACK/SSE body, keepi
 the full snapshot anchor separate. Same-key retries reuse that receipt without
 advancing the sequence. Root publication for other fields and desktop root
 verification/activation still require implementation and qualification.
+
+Same-project supplier recognition and dynamic-cost membership edits now include
+supplier-master and supplier-route nodes in the scalar content transaction.
+The shared canonical node differ covers these bodies on server and client.
+Server membership lookup is scoped to the current project, old/new supplier IDs,
+and unchanged active peer leaves; it does not remove a master still used by a
+sibling. Client activation continues to require exact base and target roots.
+Cross-project movement still requires separate membership/identity coverage;
+this extension is not a default-cutover or performance qualification.

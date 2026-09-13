@@ -347,10 +347,10 @@ async def publish_scalar_edit(cur, prepared: ScalarEditPreparation, *, expected_
             before_authority=scalar_project_leaf_authority(prepared.presentation_before, cost_code_rows=prepared.inputs.cost_code_rows),
             after_authority=presentation_authority)
     content_deltas = {}
-    if prepared.field in {"split_amount", "recognized_cost_code", "remark", "attributed_contract"} and after["project_id"] in leaf_nodes:
-        # These same-project edits have complete source/leaf/financial coverage.
-        # Other fields still need supplier/move node coverage before
-        # they may claim a committed complete root.
+    if prepared.field in {"split_amount", "recognized_cost_code", "remark", "attributed_contract",
+                          "recognized_vendor_name", "include_in_dynamic"} and after["project_id"] in leaf_nodes:
+        # Same-project edits cover source, leaf, finance, suppliers and routes.
+        # Cross-project movement still needs source membership and identity patches.
         from .project_content_publication import (
             persist_project_content_patch,
             prepare_project_content_patch,
@@ -358,6 +358,8 @@ async def publish_scalar_edit(cur, prepared: ScalarEditPreparation, *, expected_
 
         project = after["project_id"]
         groups = [metadata_changes[project], financial_nodes[project], leaf_nodes[project]]
+        if prepared.field in {"recognized_vendor_name", "include_in_dynamic"}:
+            groups.append(await _scalar_supplier_content_changes(cur, previous_normalized, normalized, org_id=after["org_id"]))
         comparison = prepared.job.get("_ledger_comparison_node_changes", {}).get(project)
         if comparison is not None:
             groups.append(comparison)
@@ -380,6 +382,40 @@ async def publish_scalar_edit(cur, prepared: ScalarEditPreparation, *, expected_
             "flow_revision": flow.output_revision, "financial_revision": revision,
             "record_count_deltas": record_count_deltas,
             "changed_project_ids": patch.changed_project_ids, "financial_values": values}
+
+
+async def _scalar_supplier_content_changes(cur, before, after, *, org_id):
+    """Read only the old/new vendors and membership of their unchanged peers."""
+    from costflow.services.project_bucket_hash import project_supplier_node_changes
+
+    from .analysis_projections import read_project_supplier_masters
+    from .canonical_cost_facts import canonical_flow_cost_facts_cte
+    from .project_analysis_outputs import _build_with_transaction_reader
+    from .project_facts_publication import project_supplier_authority
+
+    identities = sorted({row["vendor_id"] for row in (before, after) if row.get("vendor_id")})
+    if not identities:
+        return {"before_nodes": [], "upserts": [], "deletes": []}
+    org, project = org_id, after["project_id"]
+    await cur.execute(f"""with {canonical_flow_cost_facts_cte(project_scoped=True)}
+        select distinct coalesce(fact.leaf_vendor_id,resolution.recognized_vendor_id,'') as vendor_id
+        from canonical_flow_cost_facts fact
+        left join business_vendor_resolution_rows resolution on resolution.org_id=fact.org_id
+          and resolution.source_key=fact.source_key and resolution.record_key=fact.record_key
+        where fact.project_id=%s and fact.row_id<>%s and fact.include_in_dynamic='yes'
+          and coalesce(fact.leaf_vendor_id,resolution.recognized_vendor_id,'')=any(%s::text[])
+        """, (org, [project], org, project, after["row_id"], identities))
+    peers = {row["vendor_id"] for row in await cur.fetchall()}
+    masters = await _build_with_transaction_reader(cur, lambda fetchall: read_project_supplier_masters(
+        fetchall, org_id=org, vendor_ids=identities))
+    def selected(leaf):
+        active = peers | ({leaf["vendor_id"]} if leaf.get("vendor_id") and leaf["include_in_dynamic"] == "yes" else set())
+        return [master for master in masters if master["vendor_id"] in active]
+    old, new = selected(before), selected(after)
+    native = {"project_id": project, "project_ids": [project]}
+    return project_supplier_node_changes(old, new,
+        before_authority=project_supplier_authority(old, native=native),
+        after_authority=project_supplier_authority(new, native=native))
 
 
 def financial_patch_values(prior_values: dict, patch: FinancialPatch, *, source_tokens_by_project: dict) -> dict:

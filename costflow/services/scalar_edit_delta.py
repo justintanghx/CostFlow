@@ -114,7 +114,8 @@ def verify_scalar_candidate_content(candidate, item, payload, *, operation_id):
             or receipt["base_publication_revision"] != payload.publication_revision
             or receipt["base_delta_sequence"] != payload.delta_sequence):
         raise ScalarDeltaBaseMismatch("scalar content receipt follows another cached generation")
-    if (item["edited_field"] not in {"split_amount", "recognized_cost_code", "remark", "attributed_contract"}
+    if (item["edited_field"] not in {"split_amount", "recognized_cost_code", "remark", "attributed_contract",
+                                      "recognized_vendor_name", "include_in_dynamic"}
             or candidate.project_facts is None or candidate.metadata_changes is None
             or len(item["upserted_leaves"]) != 1 or item["deleted_leaf_ids"]):
         raise ValueError("scalar content verification lacks a complete supported candidate")
@@ -124,6 +125,7 @@ def verify_scalar_candidate_content(candidate, item, payload, *, operation_id):
         project_comparison_node_changes,
         project_financial_node_changes,
         project_node_key,
+        project_supplier_node_changes,
     )
 
     row_id = item["upserted_leaves"][0]["row_id"]
@@ -148,6 +150,9 @@ def verify_scalar_candidate_content(candidate, item, payload, *, operation_id):
     groups = [candidate.metadata_changes, _node_changes(leaf_nodes(payload), leaf_nodes(facts)),
         project_financial_node_changes(payload["scope"]["project_financial_rows"][0],
                                       facts["scope"]["project_financial_rows"][0])]
+    groups.append(project_supplier_node_changes(payload["supplier_masters"], facts["supplier_masters"],
+        before_authority=payload["authority"].get("supplier", {}),
+        after_authority=facts["authority"].get("supplier", {})))
     if candidate.ledger_comparison_delta is not None:
         groups.append(project_comparison_node_changes(payload["scope"]["ledger_comparisons"], candidate.ledger_comparison_delta))
     index = payload.prepare_content_index(item["content_delta"], operation_id=operation_id,

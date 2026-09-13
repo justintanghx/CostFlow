@@ -188,6 +188,16 @@ def project_leaf_node_changes(before, after, *, before_authority, after_authorit
     return _node_changes(nodes(before, before_authority), nodes(after, after_authority))
 
 
+def project_supplier_node_changes(before_masters, after_masters, *, before_authority, after_authority):
+    """Canonical supplier bodies and routes share the same changed-node contract."""
+    def nodes(masters, authority):
+        for master in masters:
+            yield {"row_key": project_node_key("supplier", master["vendor_id"]), "value": master}
+        for key, descriptor in authority.items():
+            yield {"row_key": project_node_key("authority", "supplier", key), "value": descriptor}
+    return _node_changes(nodes(before_masters, before_authority), nodes(after_masters, after_authority))
+
+
 def project_comparison_node_changes(previous, delta):
     """Retain only changed comparison before-images from the existing read."""
     def node(row):

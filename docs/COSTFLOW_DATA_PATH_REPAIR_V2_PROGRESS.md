@@ -19,6 +19,27 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Supplier and dynamic-cost content coverage (overall implementation incomplete)
+
+- Same-project recognized-vendor and dynamic-cost edits now publish complete
+  supplier/master-route node changes together with leaf/source, financial,
+  comparison and metadata changes. Old/new supplier identity lookup and active
+  peer membership are project-scoped. Shared suppliers survive an edited leaf;
+  an added supplier obtains the same master/route representation as full facts.
+- Client scalar root verification derives supplier nodes from its actual
+  candidate. Existing root, publication, revision and before-image checks remain.
+- Twelve PostgreSQL scalar commit cases were exercised: eleven passed initially;
+  the new dynamic-cost rollback case exposed a success-only restoration branch
+  in the test, corrected and passed on focused recheck. Added rollback assertions
+  compare content heads and physical content-node rows, alongside financial,
+  typed-write, FLOW, dependency and audit rollback. The first assertion query
+  used operation_id instead of last_operation_id; corrected, then all four
+  content/financial rollback cases passed.
+- Forty-four scalar client verification checks passed; Ruff and whitespace
+  checks passed. Last-supplier removal, combined runtime/Qt entry and full-scale
+  timing still need qualification. No production mutation or final Gate.
+
+
 ### ACK-before-metadata checkpoint (overall implementation incomplete)
 
 - Reproduced the second edit returning zero candidates when ACK sequence 6
