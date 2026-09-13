@@ -2534,8 +2534,11 @@ class HttpCloudRuntime:
                     continue  # Legacy/unbound receipts cannot advance a complete project generation.
                 event = scope_events[0]
                 if (event.previous_scope_sequence is None
-                        or not event.previous_scope_sequence <= snapshot.manifest.event_sequence < event.event_sequence):
-                    continue  # Fill earlier project events before applying this committed edit.
+                        or snapshot.manifest.event_sequence >= event.event_sequence):
+                    continue  # Legacy or already-covered receipts cannot advance this generation.
+                sequence_gap = snapshot.manifest.event_sequence < event.previous_scope_sequence
+                if sequence_gap and "content_delta" not in item:
+                    continue  # Legacy receipts still require the preceding events.
                 if "dictionary_refs" in item and item["dictionary_refs"] != snapshot.payload.get("dictionary_refs"):
                     continue  # A valid ACK can depend on a newer dictionary than this cached generation.
                 if "display_context_refs" in item and item["display_context_refs"] != snapshot.payload.get("display_context_refs"):
@@ -2560,6 +2563,8 @@ class HttpCloudRuntime:
                     candidate = verify_scalar_candidate_content(candidate, item, snapshot.payload, operation_id=delta["operation_id"])
                 except ScalarDeltaBaseMismatch:
                     continue  # ACK/SSE may arrive after a newer independently verified generation.
+                if sequence_gap and candidate.project_store is None:
+                    continue  # Only exact base-root/publication/delta verification can bridge metadata.
                 if candidate.project_store is not None and invalidation_version is not None:
                     target = SnapshotEnvelope(replace(snapshot.manifest,
                         revision=candidate.project_store["revision"], content_hash_schema="project_bucket_root.v2",

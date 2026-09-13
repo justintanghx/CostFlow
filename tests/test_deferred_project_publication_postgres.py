@@ -191,7 +191,8 @@ def test_repeated_notes_reopen_without_financial_versions_then_amount_edit(postg
     _run_async(scenario())
 
 
-def test_scalar_candidate_chain_keeps_transfer_anchor_without_reopening(postgres_dsn, monkeypatch, tmp_path):
+@pytest.mark.parametrize("ack_before_metadata", [False, True])
+def test_scalar_candidate_chain_keeps_transfer_anchor_without_reopening(postgres_dsn, monkeypatch, tmp_path, ack_before_metadata):
     from dataclasses import replace
 
     from business_api.flow_financial_changes import (
@@ -302,8 +303,40 @@ def test_scalar_candidate_chain_keeps_transfer_anchor_without_reopening(postgres
                     ack_runtime.load_authoritative_snapshot(active_envelope.manifest.scope)
                     peer_adapter.sequence = ack_adapter.sequence
                     peer_runtime.load_authoritative_snapshot(active_envelope.manifest.scope)
+                def delivered_ack(command, *, expected_user_id, response=parsed_ack):
+                    assert expected_user_id == "reader"
+                    return response
+                monkeypatch.setattr(ack_adapter, "submit_mutation", delivered_ack, raising=False)
+                command = MutationCommand("update", "split_row", "published-1-0",
+                    field_key=field, expected_revision=str(sequence), idempotency_key=body.client_mutation_id,
+                    client_mutation_id=body.client_mutation_id)
+                def accept_ack(command=command):
+                    return ack_runtime.submit_mutation(command, expected_user_id="reader")
+                ack_cached = ack_runtime._cache.load_current(active_envelope.manifest.scope)
+                if ack_before_metadata and sequence == 2:
+                    import copy
+
+                    from costflow.services.scalar_edit_delta import value_hash
+
+                    for fault in ("base_root", "base_publication_revision", "base_delta_sequence"):
+                        bad_payload = copy.deepcopy(parsed_ack.payload)
+                        receipt = bad_payload["committed_delta"]["projects"]["project-1"]["content_delta"]
+                        if fault == "base_root":
+                            receipt[fault] = "0" * 64
+                        else:
+                            receipt[fault] += 1
+                            if fault == "base_delta_sequence":
+                                receipt["target_delta_sequence"] += 1
+                        bad_ack = replace(parsed_ack, payload=bad_payload, content_hash=value_hash(bad_payload))
+                        with monkeypatch.context() as guard:
+                            guard.setattr(ack_adapter, "submit_mutation",
+                                lambda command, *, expected_user_id, response=bad_ack: response)
+                            assert accept_ack().financial_candidates == ()
+                        retained = ack_runtime._cache.load_current(active_envelope.manifest.scope)
+                        assert retained.manifest == ack_cached.manifest
+                        assert retained.payload.bucket_index.root == ack_cached.payload.bucket_index.root
+                delivered = accept_ack() if ack_before_metadata else None
                 if sequence > 1:
-                    ack_cached = ack_runtime._cache.load_current(active_envelope.manifest.scope)
                     from costflow.services.cloud_runtime import ChangeEvent
 
                     history_event = (await _rows(repository,
@@ -322,22 +355,22 @@ def test_scalar_candidate_chain_keeps_transfer_anchor_without_reopening(postgres
                     assert next(events) == notice
                     events.close()
                     after_metadata = ack_runtime._cache.load_current(ack_cached.manifest.scope)
-                    assert after_metadata.manifest.event_sequence == notice.sequence
-                    assert after_metadata.payload == ack_cached.payload
-                    assert after_metadata.payload.delta_sequence == sequence - 1
+                    if ack_before_metadata:
+                        assert len(delivered.financial_candidates) == 1
+                        assert after_metadata.manifest.event_sequence == parsed_ack.event_sequence
+                        assert after_metadata.payload.delta_sequence == sequence
+                    else:
+                        assert after_metadata.manifest.event_sequence == notice.sequence
+                        assert after_metadata.payload == ack_cached.payload
+                        assert after_metadata.payload.delta_sequence == sequence - 1
                     assert ack_adapter.snapshot_calls == 1
                     monkeypatch.setattr(peer_adapter, "stream_scope_changes", history_stream, raising=False)
                     peer_events = peer_runtime.subscribe_scope_changes(ack_cached.manifest.scope,
                                                                        last_event_id=ack_cached.manifest.event_sequence)
                     assert next(peer_events) == notice
                     peer_events.close()
-                def delivered_ack(command, *, expected_user_id, response=parsed_ack):
-                    assert expected_user_id == "reader"
-                    return response
-                monkeypatch.setattr(ack_adapter, "submit_mutation", delivered_ack, raising=False)
-                delivered = ack_runtime.submit_mutation(MutationCommand("update", "split_row", "published-1-0",
-                    field_key=field, expected_revision=str(sequence), idempotency_key=body.client_mutation_id,
-                    client_mutation_id=body.client_mutation_id), expected_user_id="reader")
+                if not ack_before_metadata:
+                    delivered = accept_ack()
                 assert len(delivered.financial_candidates) == 1
                 assert ack_adapter.snapshot_calls == 1
                 delta = result.authoritative["committed_delta"]

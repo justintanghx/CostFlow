@@ -3580,12 +3580,15 @@ events still defer activation. Consuming a contiguous metadata-only notification
 now advances a verified project cache's event cursor with a compare-and-swap
 UPDATE, without rewriting protected content. The project must already cover
 the observed stream position and remain validated; pending business publication
-cannot gain authority from a metadata notification. ACK arriving before its
-required metadata still defers; replay after metadata remains pending. Scoped
+cannot gain authority from a metadata notification. An ACK arriving before a
+metadata notification may advance only when its complete content receipt proves
+the exact cached root, publication anchor and delta sequence, and the assembled
+target verifies against the committed root. A mismatched business baseline or
+legacy partial receipt still defers; event ordering alone never grants authority. Scoped
 split-row SSE deltas now use the same scalar verifier/cache commit and emit local
 candidate/applied markers. Events already covered by a validated project cursor
-do not invalidate it again. These markers are local only; GUI
-application. Project unpacking and view
+do not invalidate it again. These markers are local only; GUI installation uses
+the expected-root worker and identity-preserving reconciliation. Project unpacking and view
 assembly explicitly accept the root hash schema only with an immutable verified
 ProjectFactStore. Derived views bind that schema in their source authority;
 canonical legacy views keep their existing authority shape. Complete project

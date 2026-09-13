@@ -19,6 +19,24 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### ACK-before-metadata checkpoint (overall implementation incomplete)
+
+- Reproduced the second edit returning zero candidates when ACK sequence 6
+  preceded edit-history sequence 5 and the cached cursor remained 4. Root-bound
+  receipts now bridge that ordering only after exact base root, publication and
+  delta-sequence verification plus complete target-content verification. Legacy
+  receipts and actual business-base mismatches still defer without activation.
+- Real PostgreSQL three-edit chains pass both arrival orders. Two independent
+  runtime/cache instances converge after each edit, retain one full download
+  each, and handle duplicate business events. Faults in each of the three base
+  identities leave the durable cache unchanged. Test adapters deliver actual
+  committed ACK/event bodies; this is not live-network/Qt performance evidence.
+- Both PostgreSQL cases and 68 focused runtime scalar/gap/metadata/pending checks
+  passed; Ruff and whitespace checks passed. No production mutation, final Gate
+  or generated-document pass. Other fields, integrated user-entry timing and
+  full-scale qualification remain open under the complete V2 plan.
+
+
 ### GUI request-accounting regression checkpoint (overall implementation incomplete)
 
 - Source freshness initialization remains a real organization-scoped request.
