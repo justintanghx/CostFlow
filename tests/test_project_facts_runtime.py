@@ -90,7 +90,8 @@ def _runtime(tmp_path, *, canonical_financial_values=False):
     return runtime, adapter, cache, scope
 
 
-@pytest.mark.parametrize("fault", [None, "body_hash", "mutation", "row", "field", "target_hash", "position", "stale_base"])
+@pytest.mark.parametrize("fault", [None, "body_hash", "mutation", "row", "field", "target_hash", "position", "stale_base",
+                                  "display_project", "display_revision", "display_amount"])
 def test_scalar_ack_verifies_financial_candidate_without_activating_partial_view(tmp_path, monkeypatch, fault):
     from costflow.services.cloud_runtime import MutationCommand, MutationResult
     from costflow.services.scalar_edit_delta import value_hash
@@ -111,7 +112,10 @@ def test_scalar_ack_verifies_financial_candidate_without_activating_partial_view
              "upserted_cost_facts": [fact], "deleted_cost_codes": [],
              "cost_fact_positions": {fact["cost_code"]: 0}}
     item = {"edited_field": "split_amount", "deleted_leaf_ids": [], "upserted_leaves": [
-        {"row_id": "leaf-1", "project_id": "project-1"}], "financial": patch}
+        {"row_id": "leaf-1", "project_id": "project-1", "source_key": "speed_lark", "record_key": "record-1",
+         "output_revision": 2, "split_amount": "35.75"}], "financial": patch}
+    item["presentation_schema"] = "project_flow_input.v1"
+    item["presentation_leaf"] = {**item["upserted_leaves"][0], "row_revision": 2}
     delta = {"schema_version": "scalar_edit.v1", "operation_id": "operation-1",
              "client_mutation_id": "mutation-1", "projects": {"project-1": item}}
     payload = {"committed_delta": delta}
@@ -127,6 +131,12 @@ def test_scalar_ack_verifies_financial_candidate_without_activating_partial_view
         patch["cost_fact_positions"][fact["cost_code"]] = 100000
     elif fault == "stale_base":
         patch["base_value_hash"] = "0" * 64
+    elif fault == "display_project":
+        item["presentation_leaf"]["project_id"] = "other-project"
+    elif fault == "display_revision":
+        item["presentation_leaf"]["row_revision"] = 0
+    elif fault == "display_amount":
+        item["presentation_leaf"]["split_amount"] = "350.75"
     digest = "0" * 64 if fault == "body_hash" else value_hash(payload)
     result = MutationResult("2", digest, 2, payload)
 

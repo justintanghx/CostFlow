@@ -944,72 +944,27 @@ def _fee_category_rows(
     return [row for row in rows if not cursor_key or row["_sort_key"] > cursor_key][:limit]
 
 
-def _load_cost_scope(
-    fetchall: QueryRunner,
-    *,
-    org_id: str,
-    project_ids: tuple[str, ...],
-    metadata: Mapping[str, Any],
-    prepared_financial_rows: Sequence[Mapping[str, Any]] | None = None,
-) -> dict[str, Any]:
-    revisions = metadata.get("component_revisions")
-    if not isinstance(revisions, Mapping):
-        raise ReadModelUnavailable("analysis projection revision binding is unavailable")
-    flow_revision = _int(revisions.get("flow"))
-    project_rollup_revision = _int(revisions.get("project_rollup"))
-    contract_rollup_revision = _int(revisions.get("contract_rollup"))
-    if min(flow_revision, project_rollup_revision, contract_rollup_revision) <= 0:
-        raise ReadModelUnavailable("analysis projection revision binding is incomplete")
+def read_cost_scope_flow_rows(fetchall: QueryRunner, *, org_id: str,
+                              project_ids: tuple[str, ...], leaf_identity=None,
+                              include_non_dynamic: bool = False) -> list[dict[str, Any]]:
+    """Share the project display input query with exact committed-leaf reads.
 
-    cost_code_rows = list(
-        fetchall(
-            """
-            select code,description,desc_zh,scope_en,scope_zh,level,sort_index
-            from cloud_cost_code_dict
-            where org_id=%s and coalesce(is_deleted,0)=0
-            order by sort_index,code
-            limit %s
-            """,
-            (org_id, _ANALYSIS_INPUT_ROW_LIMIT + 1),
-        )
-    )
-    if len(cost_code_rows) > _ANALYSIS_INPUT_ROW_LIMIT:
-        raise ReadModelUnavailable("cost-code dictionary exceeds the bounded analysis input")
-
-    # Cost-code header edits are intentionally a single-project authority.
-    # Include tombstoned rows so a cleared/cascaded override keeps its real
-    # OCC revision instead of being presented as a first write again.
-    cost_code_override_revisions: dict[tuple[str, str], int] = {}
-    if len(project_ids) == 1:
-        override_rows = list(
-            fetchall(
-                """
-                select cost_code,field_key,revision
-                from cloud_cost_code_overrides
-                where org_id=%s and project_id=%s
-                  and cost_code<>'*'
-                  and field_key in ('incurred','incurred_manual','unincurred','unincurred_remark')
-                order by cost_code,field_key
-                limit %s
-                """,
-                (org_id, project_ids[0], _ANALYSIS_INPUT_ROW_LIMIT + 1),
-            )
-        )
-        if len(override_rows) > _ANALYSIS_INPUT_ROW_LIMIT:
-            raise ReadModelUnavailable("cost-code override revisions exceed the bounded input")
-        for override_row in override_rows:
-            identity = (
-                _text(override_row.get("cost_code")),
-                _text(override_row.get("field_key")),
-            )
-            if not all(identity) or identity in cost_code_override_revisions:
-                raise ReadModelUnavailable("cost-code override revision identity is ambiguous")
-            cost_code_override_revisions[identity] = _int(
-                override_row.get("revision")
-            )
-
-    project_scoped = len(project_ids) == 1
+    A leaf identity is (source_key, record_key, row_id) and requires one project.
+    It narrows both canonical inputs and the recursive seed, never just LIMIT.
+    """
+    if leaf_identity is not None and (
+        len(project_ids) != 1 or not isinstance(leaf_identity, tuple)
+        or len(leaf_identity) != 3 or any(not isinstance(value, str) or not value for value in leaf_identity)
+    ):
+        raise ReadModelUnavailable("display leaf requires one project and a stable source identity")
+    record_scoped = leaf_identity is not None
+    project_scoped = len(project_ids) == 1 and not record_scoped
     canonical_parameters = (org_id, list(project_ids), org_id) if project_scoped else (org_id,)
+    if record_scoped:
+        canonical_parameters = (org_id, [leaf_identity[0]], [leaf_identity[1]], org_id)
+    leaf_filter = "and scoped.source_key=%s and scoped.record_key=%s and scoped.row_id=%s" if record_scoped else ""
+    leaf_parameters = leaf_identity if record_scoped else ()
+    dynamic_filter = "" if include_non_dynamic else "and fact.include_in_dynamic='yes'"
     parent_relation = "business_flow_projection_leaf_rows"
     parent_candidates_cte = ""
     if project_scoped:
@@ -1033,7 +988,7 @@ def _load_cost_scope(
     flow_rows = list(
         fetchall(
             f"""
-            with recursive {canonical_flow_cost_facts_cte(project_scoped=project_scoped, materialized=project_scoped)},
+            with recursive {canonical_flow_cost_facts_cte(project_scoped=project_scoped, materialized=project_scoped or record_scoped, record_scoped=record_scoped)},
             {parent_candidates_cte}
             selected_scope_rows as (
               select scoped.org_id,scoped.source_key,scoped.record_key,
@@ -1045,6 +1000,7 @@ def _load_cost_scope(
               where scoped.org_id=%s
                 and scoped.is_leaf=true
                 and scoped.recognized_project_id=any(%s)
+                {leaf_filter}
               union
               select parent.org_id,parent.source_key,parent.record_key,
                      parent.row_id,parent.parent_row_id,
@@ -1162,7 +1118,7 @@ def _load_cost_scope(
              and attribution.row_id=leaf.row_id
             where leaf.org_id=%s and leaf.is_leaf=true
               and fact.project_id=scope.project_id
-              and fact.include_in_dynamic='yes'
+              {dynamic_filter}
             order by scope.project_id,leaf.source_key,
                      leaf.record_key,leaf.row_id
             limit %s
@@ -1171,6 +1127,7 @@ def _load_cost_scope(
                 *canonical_parameters,
                 org_id,
                 list(project_ids),
+                *leaf_parameters,
                 org_id,
                 _ANALYSIS_INPUT_ROW_LIMIT + 1,
             ),
@@ -1178,6 +1135,75 @@ def _load_cost_scope(
     )
     if len(flow_rows) > _ANALYSIS_INPUT_ROW_LIMIT:
         raise ReadModelUnavailable("flow projection exceeds the bounded analysis input")
+
+    return flow_rows
+
+
+def _load_cost_scope(
+    fetchall: QueryRunner,
+    *,
+    org_id: str,
+    project_ids: tuple[str, ...],
+    metadata: Mapping[str, Any],
+    prepared_financial_rows: Sequence[Mapping[str, Any]] | None = None,
+) -> dict[str, Any]:
+    revisions = metadata.get("component_revisions")
+    if not isinstance(revisions, Mapping):
+        raise ReadModelUnavailable("analysis projection revision binding is unavailable")
+    flow_revision = _int(revisions.get("flow"))
+    project_rollup_revision = _int(revisions.get("project_rollup"))
+    contract_rollup_revision = _int(revisions.get("contract_rollup"))
+    if min(flow_revision, project_rollup_revision, contract_rollup_revision) <= 0:
+        raise ReadModelUnavailable("analysis projection revision binding is incomplete")
+
+    cost_code_rows = list(
+        fetchall(
+            """
+            select code,description,desc_zh,scope_en,scope_zh,level,sort_index
+            from cloud_cost_code_dict
+            where org_id=%s and coalesce(is_deleted,0)=0
+            order by sort_index,code
+            limit %s
+            """,
+            (org_id, _ANALYSIS_INPUT_ROW_LIMIT + 1),
+        )
+    )
+    if len(cost_code_rows) > _ANALYSIS_INPUT_ROW_LIMIT:
+        raise ReadModelUnavailable("cost-code dictionary exceeds the bounded analysis input")
+
+    # Cost-code header edits are intentionally a single-project authority.
+    # Include tombstoned rows so a cleared/cascaded override keeps its real
+    # OCC revision instead of being presented as a first write again.
+    cost_code_override_revisions: dict[tuple[str, str], int] = {}
+    if len(project_ids) == 1:
+        override_rows = list(
+            fetchall(
+                """
+                select cost_code,field_key,revision
+                from cloud_cost_code_overrides
+                where org_id=%s and project_id=%s
+                  and cost_code<>'*'
+                  and field_key in ('incurred','incurred_manual','unincurred','unincurred_remark')
+                order by cost_code,field_key
+                limit %s
+                """,
+                (org_id, project_ids[0], _ANALYSIS_INPUT_ROW_LIMIT + 1),
+            )
+        )
+        if len(override_rows) > _ANALYSIS_INPUT_ROW_LIMIT:
+            raise ReadModelUnavailable("cost-code override revisions exceed the bounded input")
+        for override_row in override_rows:
+            identity = (
+                _text(override_row.get("cost_code")),
+                _text(override_row.get("field_key")),
+            )
+            if not all(identity) or identity in cost_code_override_revisions:
+                raise ReadModelUnavailable("cost-code override revision identity is ambiguous")
+            cost_code_override_revisions[identity] = _int(
+                override_row.get("revision")
+            )
+
+    flow_rows = read_cost_scope_flow_rows(fetchall, org_id=org_id, project_ids=project_ids)
 
     project_rows = list(prepared_financial_rows) if prepared_financial_rows is not None else list(
         fetchall(

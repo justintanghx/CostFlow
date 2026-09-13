@@ -1101,7 +1101,9 @@ class _AnalysisRunner:
             return [
                 dict(self.project_financial_rows[project_id]) for project_id in sorted(project_ids)
             ]
-        if "from business_project_rollup_rows" in normalized:
+        if ("from business_project_rollup_rows" in normalized
+                or "from business_project_financial_current_read rollup" in normalized
+                and "as dynamic_unit_metric" in normalized):
             return self._page(self.metric_rows, params)
         if "leaf_groups as" in normalized and "grouped as" in normalized:
             return self._page(self.supplier_rows, params)
@@ -2470,7 +2472,7 @@ def test_metrics_analysis_projection_matches_local_cost_summary_mapping() -> Non
             "values": expected,
         }
     ]
-    metric_sql = next(sql for sql, _params in runner.calls if "business_project_rollup_rows" in sql)
+    metric_sql = next(sql for sql, _params in runner.calls if "business_project_financial_current_read rollup" in sql)
     assert "cloud_project_master" in metric_sql
     assert " offset " not in f" {metric_sql} "
     assert " limit %s" in metric_sql
@@ -2540,7 +2542,7 @@ def test_analysis_projection_empty_edit_scope_retains_organization_read_access()
     assert [(row["group_key"], row["values"]["project_name"]) for row in payload["rows"]] == [
         ("project-1", "Project One"), ("project-2", "Project Two"),
     ]
-    assert any("business_project_rollup_rows" in sql for sql, _params in runner.calls)
+    assert any("business_project_financial_current_read rollup" in sql for sql, _params in runner.calls)
 
 
 def test_payment_projection_is_flat_zero_filled_and_revision_scoped() -> None:

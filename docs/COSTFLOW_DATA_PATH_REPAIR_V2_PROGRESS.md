@@ -36,6 +36,37 @@ No production changes, final Gate, production migrations or performance claims h
 made. Each status requires evidence; a passing pure helper test does not satisfy
 PostgreSQL, real UI, independent clients or the full-scale timing requirements.
 
+## Scalar project display input checkpoint, 2026-09-13
+
+- The narrow financial leaf previously omitted the raw/project display inputs
+  and manual OCC revision needed for a client row update. The project reader's
+  existing flow query is now shared through `read_cost_scope_flow_rows`. Normal
+  project reads retain their original filtering and fields. Scalar commits bind
+  one project and one `(source_key, record_key, row_id)` at both the canonical
+  input and recursive seed, obtaining the same display input without reading
+  every project row and slicing the result afterwards.
+- Staged scalar ACK/SSE carries `project_flow_input.v1` presentation input for
+  the destination project only. A move's old project receives null display
+  input. Rows excluded from dynamic cost are still returned for the edit receipt
+  so the client can remove their financial display without losing the committed
+  source/leaf identity. Complete raw source JSON is not copied into this input.
+- Client verification binds its project, row/source identity, leaf output
+  revision, amount and manual/OCC revision to the committed leaf. This is a
+  display input, not a new permission grant or a complete activated view packet.
+  Shared normalization, permission/template updates and whole-scope roots remain
+  required for final ACK/SSE application.
+- Eight real PostgreSQL scalar/OCC/outbox cases passed in 29.45 s
+  (`.codex/scalar-display-leaf-postgres.xml`). The targeted input equals the
+  complete project query; a wrong source cannot select the row by row ID alone.
+  Existing raw-source, peer-version, scoped-event, financial-value and 128 KiB ACK
+  assertions remain. Client/project/analysis contracts: 156 passed in 15.29 s
+  (`.codex/scalar-display-leaf-client-views.xml`).
+- Broadening the analysis regression exposed a stale metrics fixture still
+  matching the retired organization rollup table. Its SQL matcher/assertions now
+  bind the already-used per-project current financial reader; metric value,
+  scope and cursor assertions remain intact. Ruff/whitespace passed. No final
+  Gate, performance acceptance, migration or production change is claimed.
+
 ## Pending edit display checkpoint, 2026-09-13
 
 - Tracing the actual desktop completion path found that pending/ACK overlays

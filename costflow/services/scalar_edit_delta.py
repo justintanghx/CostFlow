@@ -53,6 +53,22 @@ def verified_scalar_delta(authoritative, content_hash, *, client_mutation_id=Non
         if any(not isinstance(leaf, dict) or leaf.get("project_id") != project
                or not isinstance(leaf.get("row_id"), str) or not leaf["row_id"] for leaf in upserts):
             raise ValueError("scalar commit leaf ownership mismatch")
+        if "presentation_schema" in item or "presentation_leaf" in item:
+            display = item.get("presentation_leaf")
+            if item.get("presentation_schema") != "project_flow_input.v1":
+                raise ValueError("scalar display leaf schema is invalid")
+            if deletes:
+                if display is not None:
+                    raise ValueError("scalar deleted leaf carries another project's display")
+            elif (len(upserts) != 1 or not isinstance(display, dict)
+                  or display.get("project_id") != project
+                  or any(not isinstance(display.get(key), str) or not display[key]
+                         for key in ("row_id", "source_key", "record_key"))
+                  or any(display.get(key) != upserts[0].get(key)
+                         for key in ("row_id", "source_key", "record_key", "output_revision", "split_amount"))
+                  or type(display.get("row_revision")) is not int or display["row_revision"] < 1
+                  or display["row_revision"] != (upserts[0].get("manual_revision") or upserts[0].get("output_revision"))):
+                raise ValueError("scalar display leaf authority mismatch")
         if "financial" in item:
             patch = item["financial"]
             if not isinstance(patch, dict) or patch.get("value_hash_schema") != "project_values.v1":

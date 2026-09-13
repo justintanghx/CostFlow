@@ -175,6 +175,32 @@ def test_atomic_scalar_repository_commit_and_idempotent_retry(
                         assert "deferred-peer" not in json.dumps(event.authoritative)
                     if project_delta["upserted_leaves"]:
                         leaf = project_delta["upserted_leaves"][0]
+                        from business_api.analysis_projections import read_cost_scope_flow_rows
+                        from business_api.project_analysis_outputs import (
+                            _build_with_transaction_reader,
+                        )
+
+                        async with repository._pool.connection() as display_conn:
+                            async with display_conn.cursor() as display_cur:
+                                complete_rows = await _build_with_transaction_reader(display_cur, lambda fetchall, project=project:
+                                    read_cost_scope_flow_rows(fetchall, org_id="local", project_ids=(project,),
+                                                              include_non_dynamic=True))
+                        display = project_delta["presentation_leaf"]
+                        assert project_delta["presentation_schema"] == "project_flow_input.v1"
+                        expected_display = next(row for row in complete_rows if row["row_id"] == body.entity_id)
+                        assert canonical_content_hash(display) == canonical_content_hash(expected_display)
+                        assert display["row_revision"] == int(result.revision)
+                        assert display["source_key"] == leaf["source_key"]
+                        assert display["record_key"] == leaf["record_key"]
+                        assert "raw_json" not in display
+                        if field == "split_amount":
+                            async with repository._pool.connection() as display_conn:
+                                async with display_conn.cursor() as display_cur:
+                                    absent = await _build_with_transaction_reader(display_cur, lambda fetchall:
+                                        read_cost_scope_flow_rows(fetchall, org_id="local", project_ids=("project-1",),
+                                            leaf_identity=("missing-source", "missing-record", body.entity_id),
+                                            include_non_dynamic=True))
+                            assert absent == [], "A row ID cannot bypass the supplied source identity"
                         assert leaf["project_id"] == project and leaf["cost_code_description"] == "Labor"
                         assert leaf["is_user_modified"]
                         assert project_delta["base_leaf_revision"] == (None if project == "deferred-peer" else 1)

@@ -3301,3 +3301,12 @@ The same index is used when an ACK or failed draft is overlaid after a refresh.
 Only changed overlay cells emit display/edit/semantic notifications; unchanged
 overlays do not repaint the whole Grid. These private display values do not
 change the verified snapshot, cached financial body or server revision binding.
+
+Scalar publications also carry `project_flow_input.v1` for the destination leaf.
+The project display query is shared with ordinary reads and narrows scalar reads
+by project plus stable source/record/row identity before scanning canonical facts.
+It retains non-dynamic rows for committed edit receipts. The old side of a move
+contains no destination display input. Client verification binds this input's
+identity, amount, output revision and manual edit revision to the committed leaf.
+This input still requires the shared display normalization and permission/root
+binding before a complete project view can be activated.
