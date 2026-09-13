@@ -33,6 +33,12 @@ def test_invalid_server_policy_fails_instead_of_silently_mixing_modes(monkeypatc
 def test_target_reuses_same_project_inputs_but_isolates_scope_and_financial_changes():
     identity = {"org_id": "local", "project_id": "p1", "input_hash": "a" * 64, "financial_output_revision": 8}
     target = project_facts_target_key(**identity)
+    assert project_facts_target_key(**identity, display_revision=0) == target
+    assert project_facts_target_key(**identity, display_revision=2) != target
+    assert project_facts_target_key(**identity, display_revision=2) != project_facts_target_key(**identity, display_revision=3)
+    for invalid in (True, -1, "2", None):
+        with pytest.raises(ReadModelUnavailable):
+            project_facts_target_key(**identity, display_revision=invalid)
     # Global financial publication F is deliberately not a target input. A
     # different project's publication can keep this immutable packet usable.
     assert project_facts_target_key(**{**identity, "financial_output_revision": "8"}) == target

@@ -119,6 +119,145 @@ async def _initial_financial(repository):
     assert await _rows(repository, "select project_id from business_project_runtime_snapshots") == []
 
 
+def test_repeated_notes_reopen_without_financial_versions_then_amount_edit(postgres_dsn, monkeypatch):
+    from business_api.flow_financial_changes import (
+        FinancialLeafBaseline,
+        publish_financial_leaf_baseline,
+        publish_resolved_financial_leaf_outputs,
+    )
+    from business_api.impact import ImpactGraph
+    from business_api.models import MutationDryRunRequest
+
+    monkeypatch.setenv("BUSINESS_PROJECT_PUBLICATION_MODE", DEFERRED_PUBLICATION_MODE)
+    monkeypatch.setenv("BUSINESS_SCALAR_EDIT_MODE", "atomic_v1")
+
+    async def scenario():
+        repository = PostgresBusinessRepository(postgres_dsn)
+        try:
+            await _initial_financial(repository)
+            async with repository._pool.connection() as conn:
+                async with conn.cursor() as cur:
+                    await publish_financial_leaf_baseline(cur, org_id="local", source_key="", source_records=None,
+                        before=FinancialLeafBaseline({}, 0))
+                    await publish_resolved_financial_leaf_outputs(cur, org_id="local", source_key="", source_records=None)
+            _admit(postgres_dsn)
+            assert (await repository.run_queued_compute_jobs(max_jobs=1)).completed == 1
+            _, previous_digest, initial_revision, _ = _read_clients(postgres_dsn)
+            financial_sql = "select project_id,financial_revision,xmin::text as physical from business_project_financial_heads order by project_id"
+            financial_before = await _rows(repository, financial_sql)
+            packet_sql = ("select revision,content_hash,payload_gzip from business_project_runtime_snapshots "
+                          "where project_id='project-1' order by revision,content_hash")
+            revision = 1
+            targets = set()
+            for field, value, cost in (("remark", "First note", 120), ("remark", "Second note", 120),
+                                       ("split_amount", "35.75", 130.75)):
+                packets_before = await _rows(repository, packet_sql)
+                body = MutationDryRunRequest(operation="update", entity_type="split_row", entity_id="published-1-0",
+                    client_mutation_id=uuid.uuid4().hex, expected_revision=revision,
+                    payload={"project_id": "project-1", "field_key": field, "new_value": value})
+                kwargs = {"user": UserContext(user_id="test", role="super_admin"),
+                          "impact": ImpactGraph().resolve("update", "split_row"),
+                          "operation_id": uuid.uuid4().hex, "diagnostics_id": "display-generation"}
+                result = await repository.commit_mutation(body, **kwargs)
+                repeated = await repository.commit_mutation(body, **kwargs)
+                assert repeated.authoritative == result.authoritative
+                revision += 1
+                state = _status(postgres_dsn)
+                target = target_for_status(org_id="local", project_id="project-1", status=state)
+                assert target not in targets
+                targets.add(target)
+                assert _admit(postgres_dsn) == "pending"
+                run = await repository.run_queued_compute_jobs(max_jobs=1)
+                assert run.completed == 1 and run.failed == 0, run.model_dump()
+                facts, digest, packet_revision, _ = _read_clients(postgres_dsn, expected_cost=cost)
+                assert _admit(postgres_dsn) == "ready"
+                assert digest != previous_digest
+                leaf = next(row for row in facts["leaves"] if row["row_id"] == body.entity_id)
+                assert leaf["remark"] == (value if field == "remark" else "Second note")
+                packets = await _rows(repository, packet_sql)
+                assert len(packets) == 2
+                retained = next(row for row in packets_before if row["content_hash"] == previous_digest)
+                assert retained in packets  # Existing canonical bytes are never overwritten.
+                if field == "remark":
+                    assert packet_revision == initial_revision
+                    assert await _rows(repository, financial_sql) == financial_before
+                else:
+                    assert [row for row in await _rows(repository, financial_sql) if row["project_id"] != "project-1"] == [
+                        row for row in financial_before if row["project_id"] != "project-1"]
+                previous_digest = digest
+        finally:
+            await repository._pool.close()
+
+    _run_async(scenario())
+
+
+def test_note_committed_during_packet_preparation_supersedes_old_display(postgres_dsn, monkeypatch):
+    import business_api.project_facts_publication as publication
+    from business_api.flow_financial_changes import (
+        FinancialLeafBaseline,
+        publish_financial_leaf_baseline,
+        publish_resolved_financial_leaf_outputs,
+    )
+    from business_api.impact import ImpactGraph
+    from business_api.models import MutationDryRunRequest
+
+    monkeypatch.setenv("BUSINESS_PROJECT_PUBLICATION_MODE", DEFERRED_PUBLICATION_MODE)
+    monkeypatch.setenv("BUSINESS_SCALAR_EDIT_MODE", "atomic_v1")
+
+    async def scenario():
+        repository = PostgresBusinessRepository(postgres_dsn)
+        entered, release = asyncio.Event(), asyncio.Event()
+        original_prepare = publication.prepare_project_facts
+        running = None
+
+        async def pause(*args, **kwargs):
+            result = await original_prepare(*args, **kwargs)
+            entered.set()
+            await release.wait()
+            return result
+
+        try:
+            await _initial_financial(repository)
+            async with repository._pool.connection() as conn:
+                async with conn.cursor() as cur:
+                    await publish_financial_leaf_baseline(cur, org_id="local", source_key="", source_records=None,
+                        before=FinancialLeafBaseline({}, 0))
+                    await publish_resolved_financial_leaf_outputs(cur, org_id="local", source_key="", source_records=None)
+            state_before = _status(postgres_dsn)
+            assert _admit(postgres_dsn) == "pending"
+            monkeypatch.setattr(publication, "prepare_project_facts", pause)
+            running = asyncio.create_task(repository.run_queued_compute_jobs(max_jobs=1))
+            await asyncio.wait_for(entered.wait(), 10)
+            body = MutationDryRunRequest(operation="update", entity_type="split_row", entity_id="published-1-0",
+                client_mutation_id=uuid.uuid4().hex, expected_revision=1,
+                payload={"project_id": "project-1", "field_key": "remark", "new_value": "Newer than prepared packet"})
+            await repository.commit_mutation(body, user=UserContext(user_id="test", role="super_admin"),
+                impact=ImpactGraph().resolve("update", "split_row"), operation_id=uuid.uuid4().hex,
+                diagnostics_id="interleaved-display")
+            release.set()
+            run = await asyncio.wait_for(running, 15)
+            assert run.failed == 0, run.model_dump()
+            assert await _rows(repository, "select project_id from business_project_analysis_heads") == []
+            assert await _rows(repository, "select project_id from business_project_runtime_snapshots") == []
+            state_after = _status(postgres_dsn)
+            assert state_after["financial_values"] == state_before["financial_values"]
+            assert state_after["input_hash"] == state_before["input_hash"]
+            assert state_after["display_revision"] > state_before["display_revision"]
+            monkeypatch.setattr(publication, "prepare_project_facts", original_prepare)
+            assert _admit(postgres_dsn) == "pending"
+            run = await repository.run_queued_compute_jobs(max_jobs=1)
+            assert run.completed == 1 and run.failed == 0, run.model_dump()
+            facts, _, _, _ = _read_clients(postgres_dsn)
+            assert next(row for row in facts["leaves"] if row["row_id"] == body.entity_id)["remark"] == "Newer than prepared packet"
+        finally:
+            release.set()
+            if running is not None and not running.done():
+                await asyncio.wait_for(running, 15)
+            await repository._pool.close()
+
+    _run_async(scenario())
+
+
 def test_scalar_receipt_contains_recomputed_saved_ledger_annotation(postgres_dsn, monkeypatch):
     from dataclasses import asdict
 
@@ -388,6 +527,7 @@ def test_scalar_receipt_contains_recomputed_saved_ledger_annotation(postgres_dsn
     ("recognized_vendor_name", "Recipient B", 120, [], False),
     ("include_in_dynamic", "no", 95, ["project-1"], False),
     ("remark", "Scalar note", 120, [], False),
+    ("remark", "Scalar note", 120, [], True),
     ("attributed_contract", "", 120, [], False),
     ("recognized_project_name", "Independent project", 95, ["deferred-peer", "project-1"], False),
 ])
@@ -435,6 +575,8 @@ def test_atomic_scalar_repository_commit_and_idempotent_retry(
                       "impact": ImpactGraph().resolve("update", "split_row"),
                       "operation_id": uuid.uuid4().hex, "diagnostics_id": "scalar-repository-test"}
             if outbox_failure:
+                display_before = await _rows(repository, "select scope_key,revision from business_dependency_revisions "
+                    "where scope_key like %s order by scope_key", ("project-display:%",))
                 async def reject_event(*args, **kwargs):
                     raise RuntimeError("injected scalar outbox failure")
                 monkeypatch.setattr(repository_module, "_append_change_event", reject_event)
@@ -442,6 +584,8 @@ def test_atomic_scalar_repository_commit_and_idempotent_retry(
                     await repository.commit_mutation(body, **kwargs)
                 assert await _rows(repository, "select project_id,financial_revision from business_project_financial_heads order by project_id") == before
                 assert await _rows(repository, "select row_id from split_rows where row_id='published-1-0'") == []
+                assert await _rows(repository, "select scope_key,revision from business_dependency_revisions "
+                    "where scope_key like %s order by scope_key", ("project-display:%",)) == display_before
                 assert await _rows(repository, "select output_revision from business_flow_projection_outputs where output_revision>1") == []
                 assert await _rows(repository, "select audit_id from business_mutations where entity_type='split_row'") == []
             else:

@@ -205,6 +205,12 @@ async def publish_scalar_edit(cur, prepared: ScalarEditPreparation, *, expected_
 
     after, flow = await publish_scalar_flow_edit(cur, before=prepared.before, field=prepared.field,
         expected_manual_revision=expected_manual_revision, guard=prepared.guard)
+    if prepared.field == "remark":
+        # The existing record/publication fences protect this display input.
+        # Its FLOW generation is monotonic and is not a financial dependency.
+        await cur.execute("insert into business_dependency_revisions(org_id,scope_key,revision) values(%s,%s,%s) "
+                          "on conflict(org_id,scope_key) do update set revision=excluded.revision",
+                          (after["org_id"], "project-display:" + after["project_id"], flow.output_revision))
     patch = compute_financial_patch(prepared.inputs, derive_edit_impact(prepared.before, after, prepared.field))
     prior = {project: entry["values"] for project, entry in prepared.snapshot.financial_baseline.items()}
     tokens = await _load_summary_source_project_tokens(cur, patch.changed_project_ids)

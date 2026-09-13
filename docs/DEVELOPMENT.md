@@ -3478,9 +3478,15 @@ within the published project. An old-format publication removes its unsupported
 hash index rather than leaving a stale baseline. Business values remain in
 their existing canonical stores. Eligible same-project amount, recognized-code,
 remark and contract edits advance these roots in their scalar transaction.
-Other fields still need complete node coverage. Remark candidate roots verify,
-but complete-cache reopening still needs an independent display identity;
-the regression remains failing. Desktop atomic candidate activation is pending.
+Other fields still need complete node coverage. Remark writes also advance a
+project-specific `project-display:` dependency revision in their transaction.
+Demand targets include this revision without rewriting financial seals or
+financial versions. Migration 076 adds the content hash to the immutable runtime
+packet key; head reads bind both revision and hash. Current and previous packet
+identities are retained even when they share one financial revision. Preparation
+refreshes stale FLOW presentation metadata and rechecks the display target
+under the existing input fences before publishing. Desktop atomic candidate
+activation is still pending; this fallback refresh is not the final edit path.
 
 Target-root preparation locks a scoped content head and loads only touched
 buckets using the project/bucket index. It verifies their hashes against the

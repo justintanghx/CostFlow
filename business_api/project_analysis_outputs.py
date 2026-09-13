@@ -53,6 +53,7 @@ class PreparedProjectMaterialization:
     existing: dict | None = None
     superseded: bool = False
     retained_bytes: int = 0
+    display_revision: int = 0
 
 
 def _serialized_preparation_bytes(value):
@@ -85,6 +86,7 @@ def _validated_manifest(value):
     if isinstance(value, dict) and "facts" in value:
         facts = value["facts"]
         if (value.get("views") != sorted(PROJECT_ANALYSIS_VIEWS)
+                or type(value.get("display_revision", 0)) is not int or value.get("display_revision", 0) < 0
                 or not isinstance(facts, dict) or len(str(facts.get("content_hash") or "")) != 64
                 or type(facts.get("row_count")) is not int or facts["row_count"] < 0
                 or canonical_content_hash({key: item for key, item in value.items() if key != "content_hash"}) != value.get("content_hash")):
@@ -478,7 +480,8 @@ async def _prepare_project_materialization(cur, job, snapshot):
     revision = int(state.get("financial_revision") or request.get("financial_revision") or 0)
     values = state.get("financial_values") or {}
     current_target = (project_facts_target_key(org_id=org_id, project_id=project,
-        input_hash=state["input_hash"], financial_output_revision=int(values.get("financial_output_revision") or 0))
+        input_hash=state["input_hash"], financial_output_revision=int(values.get("financial_output_revision") or 0),
+        display_revision=state.get("display_revision", 0))
         if state.get("state") == "ready" else None)
     if current_target != target or state.get("input_hash") != input_hash:
         return PreparedProjectMaterialization(snapshot, org_id, project, revision, target, input_hash,
@@ -505,6 +508,19 @@ async def _prepare_project_materialization(cur, job, snapshot):
             or len(publication["candidate_inputs_hash"]) != 64):
         raise ReadModelUnavailable("project financial inputs have no sealed publication coverage")
     candidates = await prepare_publication_candidates(cur, org_id=org_id, project_ids=(project,), master_only=True)
+    if state.get("display_revision", 0) > int(publication["metadata"]["component_revisions"].get("flow") or 0):
+        from .postgres_read_models import PostgresReadModelProvider
+
+        # Financial seals deliberately survive notes. Refresh only presentation
+        # metadata/identity under the captured input snapshot, not their money.
+        def current_display(fetchall):
+            provider = PostgresReadModelProvider("", org_id=org_id, query_runner=fetchall,
+                                                 query_runner_trust_jsonb=True)
+            return (_financial_publication_metadata(fetchall, org_id=org_id, project_ids=(project,))[project],
+                    provider.publication_flow_identities(project_ids=(project,))[project])
+
+        metadata, flow_identity = await _build_with_transaction_reader(cur, current_display)
+        publication = {**publication, "metadata": metadata, "flow_identity": flow_identity}
     prepared = await prepare_project_facts(cur, org_id=org_id, project_id=project, financial_values=values,
         source_coverage=publication.get("source_coverage"), flow_identity=publication.get("flow_identity"),
         prepared_metadata=publication.get("metadata"), financial_changed=False, candidate_inputs=candidates)
@@ -524,7 +540,8 @@ async def _prepare_project_materialization(cur, job, snapshot):
     if retained_bytes > MAX_PREPARED_BYTES:
         raise ReadModelUnavailable("project preparation exceeds the bounded publication capacity")
     return PreparedProjectMaterialization(snapshot, org_id, project, revision, target, input_hash,
-                                           publication=publication, bound=bound, retained_bytes=retained_bytes)
+                                           publication=publication, bound=bound, retained_bytes=retained_bytes,
+                                           display_revision=state.get("display_revision", 0))
 
 
 async def materialize_project_facts(cur, job):
@@ -557,7 +574,7 @@ async def materialize_project_facts(cur, job):
     manifest = await publish_project_analysis(cur, org_id=plan.org_id, project_id=plan.project_id, revision=plan.revision,
         candidate_inputs_hash=plan.publication.get("candidate_inputs_hash", ""), bound=plan.bound,
         ledger_comparison_input_hash=plan.publication.get("ledger_comparison_input_hash", ""),
-        terminal_jobs=[], input_hash=plan.input_hash, target_key=plan.target_key)
+        terminal_jobs=[], input_hash=plan.input_hash, target_key=plan.target_key, display_revision=plan.display_revision)
     if manifest.get("target_key") != plan.target_key or manifest.get("input_hash") != plan.input_hash:
         raise ReadModelUnavailable("project materialization did not publish its requested input identity")
     await validate_projection_scope(cur, guard)
@@ -578,7 +595,7 @@ async def _complete_project_fact_head(cur, *, org_id, project_id, target_key, in
     await cur.execute("select head.revision,head.schema_version,head.manifest,snapshot.content_hash,"
                       "snapshot.payload_gzip,snapshot.contract_version from business_project_analysis_heads head "
                       "left join business_project_runtime_snapshots snapshot on snapshot.org_id=head.org_id "
-                      "and snapshot.project_id=head.project_id and snapshot.revision=head.revision "
+                      "and snapshot.project_id=head.project_id and snapshot.revision=head.revision and snapshot.content_hash=head.manifest#>>'{facts,content_hash}' "
                       "and snapshot.view_key='project_facts' where head.org_id=%s and head.project_id=%s",
                       (org_id, project_id))
     row = await cur.fetchone()
@@ -605,7 +622,8 @@ async def _complete_project_fact_head(cur, *, org_id, project_id, target_key, in
         financial_rows = facts["scope"]["project_financial_rows"]
         if (len(financial_rows) != 1 or financial_rows[0]["project_id"] != project_id
                 or project_facts_target_key(org_id=org_id, project_id=project_id, input_hash=input_hash,
-                    financial_output_revision=financial_rows[0]["values"].get("financial_output_revision")) != target_key):
+                    financial_output_revision=financial_rows[0]["values"].get("financial_output_revision"),
+                    display_revision=manifest.get("display_revision", 0)) != target_key):
             raise ReadModelUnavailable("requested project head has a different financial identity")
         return {"revision": int(row["revision"]), "row_count": len(facts["leaves"])}
 
@@ -614,7 +632,8 @@ async def _complete_project_fact_head(cur, *, org_id, project_id, target_key, in
 
 async def publish_project_analysis(cur, *, org_id: str, project_id: str, revision: int, candidate_inputs_hash="",
                                    source_coverage=None, prepared=None, ledger_comparison_input_hash=None, terminal_jobs=None,
-                                   candidate_inputs=None, input_hash=None, target_key=None, bound=None) -> dict:
+                                   candidate_inputs=None, input_hash=None, target_key=None, bound=None,
+                                   display_revision=0) -> dict:
     """Store one compact project generation and switch its head atomically."""
     from psycopg.types.json import Jsonb
 
@@ -626,12 +645,18 @@ async def publish_project_analysis(cur, *, org_id: str, project_id: str, revisio
                       (org_id, project_id))
     previous = await cur.fetchone()
     previous_revision = int(previous["revision"]) if previous else revision
+    if type(display_revision) is not int or display_revision < 0:
+        raise ReadModelUnavailable("analysis display revision is malformed")
     if previous and previous_revision >= revision:
-        if previous_revision == revision:
-            await cur.execute("select manifest from business_project_analysis_heads where org_id=%s and project_id=%s",
-                              (org_id, project_id))
-            return _validated_manifest((await cur.fetchone())["manifest"])
-        raise ReadModelUnavailable("analysis publication revision did not advance")
+        if previous_revision > revision:
+            raise ReadModelUnavailable("analysis publication revision did not advance")
+        prior_display = previous["manifest"].get("display_revision", 0)
+        if display_revision == prior_display:
+            if target_key is not None and previous["manifest"].get("target_key") != target_key:
+                raise ReadModelUnavailable("analysis publication target changed without a new display identity")
+            return _validated_manifest(previous["manifest"])
+        if display_revision < prior_display:
+            raise ReadModelUnavailable("analysis display revision did not advance")
     if prepared is None and bound is None:
         if source_coverage is None:
             source_coverage = await _build_with_transaction_reader(cur, lambda fetchall:
@@ -659,6 +684,8 @@ async def publish_project_analysis(cur, *, org_id: str, project_id: str, revisio
         if not isinstance(input_hash, str) or len(input_hash) != 64 or not isinstance(target_key, str) or len(target_key) != 64:
             raise ReadModelUnavailable("project fact publication has an invalid input identity")
         manifest.update(input_hash=input_hash, target_key=target_key)
+    if display_revision:
+        manifest["display_revision"] = display_revision
     manifest["content_hash"] = canonical_content_hash(manifest)
     await cur.execute("insert into business_project_analysis_heads(org_id,project_id,revision,schema_version,manifest) "
                       "values(%s,%s,%s,%s,%s) on conflict(org_id,project_id) do update set revision=excluded.revision,"
@@ -667,7 +694,8 @@ async def publish_project_analysis(cur, *, org_id: str, project_id: str, revisio
     await persist_project_facts(cur, org_id=org_id, project_id=project_id, revision=revision,
                                 previous_revision=previous_revision, facts=facts, digest=digest,
                                 metadata=metadata, encoded=encoded,
-                                included_terminal_jobs=covered_jobs, terminal_jobs=terminal_jobs)
+                                included_terminal_jobs=covered_jobs, terminal_jobs=terminal_jobs,
+                                previous_content_hash=(previous or {}).get("manifest", {}).get("facts", {}).get("content_hash"))
     await cur.execute("delete from business_project_analysis_rows where org_id=%s and project_id=%s and revision<>%s",
                       (org_id, project_id, previous_revision))
     return manifest

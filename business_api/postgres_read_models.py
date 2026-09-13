@@ -1765,10 +1765,12 @@ class PostgresReadModelProvider:
     def publication_flow_identities(self, *, project_ids: tuple[str, ...]) -> dict[str, dict[str, Any]]:
         """Read physical workflow identities once for a guarded publication.
 
-        The caller owns the transaction and its dependency scope. Missing heads
-        use the latest FLOW revision, as in the singleton preparation reader;
-        final publication replaces that temporary revision before exposure.
+        The caller owns the transaction and its dependency scope. Deferred
+        publication uses the physical FLOW revision, as does the singleton
+        reader. Legacy eager mode retains its project-head fallback semantics.
         """
+        from .deferred_project_publication import deferred_publication_enabled
+
         if self._query_runner is None:
             raise ValueError("publication flow identities require a transaction-owned reader")
         projects = tuple(sorted({_text(project) for project in project_ids if _text(project)}))
@@ -1801,6 +1803,7 @@ class PostgresReadModelProvider:
         if len(rows) != len(projects) or {row.get("project_id") for row in rows} != set(projects):
             raise ReadModelUnavailable("scope status flow identity is unavailable")
         result = {}
+        physical_revision = deferred_publication_enabled()
         for row in rows:
             output_revision = _int(row.get("output_revision"))
             raw_flow_count = row.get("flow_count")
@@ -1816,7 +1819,8 @@ class PostgresReadModelProvider:
             project_revision = _int(row.get("project_revision"))
             result[project] = {
                 "scope_key": project, "authorized_project_ids": [project],
-                "flow_projection_revision": str(project_revision if project_revision > 0 else output_revision),
+                "flow_projection_revision": str(output_revision if physical_revision
+                                                else project_revision if project_revision > 0 else output_revision),
                 "flow_count": flow_count,
             }
         return {project: result[project] for project in projects}

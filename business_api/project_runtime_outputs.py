@@ -87,7 +87,8 @@ def read_terminal_coverages(fetchall, *, org_id, hashes):
 
 
 async def persist_project_facts(cur, *, org_id, project_id, revision, previous_revision,
-                                 facts, digest, metadata, encoded, included_terminal_jobs=None, terminal_jobs=None):
+                                 facts, digest, metadata, encoded, included_terminal_jobs=None, terminal_jobs=None,
+                                 previous_content_hash=None):
     from psycopg.types.json import Jsonb
 
     if len(facts["leaves"]) > MAX_PROJECT_RUNTIME_ROWS:
@@ -107,7 +108,9 @@ async def persist_project_facts(cur, *, org_id, project_id, revision, previous_r
                       (org_id, project_id, revision, PRESENTATION_CONTRACT_VERSION,
                        None, Jsonb(metadata), digest, Jsonb(failed_jobs), encoded))
     await cur.execute("delete from business_project_runtime_snapshots where org_id=%s and project_id=%s "
-                      "and revision<>all(%s::bigint[])", (org_id, project_id, [revision, previous_revision]))
+                      "and not (revision=%s and content_hash=%s) "
+                      "and not (revision=%s and (%s::text is null or content_hash=%s))",
+                      (org_id, project_id, revision, digest, previous_revision, previous_content_hash, previous_content_hash))
     from .project_content_publication import persist_project_content_index
 
     await persist_project_content_index(cur, org_id=org_id, project_id=project_id,
@@ -130,7 +133,7 @@ def _published_rows(fetchall, *, org_id, project_ids, full=False, encoded=False,
             "join cloud_project_master project on project.org_id=head.org_id and project.project_id=head.project_id "
             "and coalesce(project.is_deleted,0)=0 "
             "join business_project_runtime_snapshots snapshot on snapshot.org_id=head.org_id "
-            "and snapshot.project_id=head.project_id and snapshot.revision=head.revision "
+            "and snapshot.project_id=head.project_id and snapshot.revision=head.revision and snapshot.content_hash=head.manifest#>>'{facts,content_hash}' "
             "where head.org_id=%s and head.project_id=any(%s::text[]) and snapshot.view_key=%s "
             "and snapshot.contract_version=%s and head.manifest->>'target_key'=%s order by head.project_id",
             (org_id, list(project_ids), "project_facts", PRESENTATION_CONTRACT_VERSION, input_target),
@@ -147,7 +150,7 @@ def _published_rows(fetchall, *, org_id, project_ids, full=False, encoded=False,
           join cloud_project_master project on project.org_id=head.org_id and project.project_id=head.project_id
             and coalesce(project.is_deleted,0)=0
           join business_project_runtime_snapshots snapshot on snapshot.org_id=head.org_id
-            and snapshot.project_id=head.project_id and snapshot.revision=head.revision
+            and snapshot.project_id=head.project_id and snapshot.revision=head.revision and snapshot.content_hash=head.manifest#>>'{{facts,content_hash}}'
           where head.org_id=%s and head.project_id=any(%s::text[])
             and snapshot.view_key=%s and snapshot.contract_version=%s
         ), jobs as materialized (

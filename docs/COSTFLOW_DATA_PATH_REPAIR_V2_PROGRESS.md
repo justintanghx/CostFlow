@@ -19,7 +19,7 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
-### Current scalar cache regression (implementation incomplete)
+### Scalar display identity checkpoint (overall implementation incomplete)
 
 - Same-project amount, recognized cost-code, remark and contract edits now
   produce the shared transactional content-root patch. The real PostgreSQL
@@ -29,27 +29,38 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
   correctly have no financial write projects. A shared dictionary-only read
   now preserves descriptions and dictionary references without loading or
   recalculating project financial inputs.
-- Latest focused result: 7 passed, 1 failed in
-  `.codex/scalar-common-field-roots-postgres.xml`; the remaining remark failure
-  is intentional regression evidence, not an accepted exception. Its candidate
-  root and unchanged financial versions pass, but reopening the project admits
-  the old cached packet as ready. No test assertion was removed or skipped.
-- Root cause: `project_facts_target_key` binds only the financial input seal
-  and financial output version. `publish_project_analysis` also returns the
-  previous packet when that version is unchanged. `bind_project_facts` couples
-  packet identity and financial presentation version. A display-only edit
-  therefore needs an independent, durable display identity through admission,
-  preparation, persistence and read validation. Merely marking a cache stale
-  would reuse a succeeded job target; rewriting a financial seal would defeat
-  the zero-financial-write contract. Reusing an immutable snapshot key is not
-  an acceptable fix.
-- Next work must preserve historical packet identities, fence display changes
-  during materialization, bind current FLOW metadata rather than the old
-  financial seal's metadata, and prove two successive remarks followed by a
-  financial edit reopen correctly without changing peer financial versions.
-- The 14 focused legacy financial-edit contracts and Ruff passed. This remains
-  an unfinished development checkpoint, with no final Gate, release or
-  performance qualification.
+- The prior 7-pass/1-failure cache regression now passes all eight original
+  PostgreSQL cases (`.codex/scalar-display-identity-postgres.xml`). Remark writes
+  advance a separate project display revision; admission and final publication
+  bind it without changing the financial seal or allocating financial versions.
+- Migration 076 extends the immutable packet key with its content hash. All
+  head readers bind the exact hash; publishing a new display packet never
+  overwrites the previous canonical bytes. Existing current/previous retention
+  now selects exact packet identities rather than retaining unlimited packets
+  with the same financial version. Old zero-display targets keep their hashes.
+- Repeated-note coverage passes: reopen after each of two notes, then change an
+  amount, preserving prior bytes, two-packet retention, note financial heads
+  including xmin, and peer financial heads after the amount edit. It exposed a
+  second mismatch: batch FLOW identity used the financial head revision in
+  deferred mode. Batch and singleton readers now use the physical FLOW revision
+  in that mode and retain legacy eager behavior. Both modes pass identity tests.
+- Four focused PostgreSQL integration paths passed, including a newer note
+  committed during old packet preparation (old packet is never published),
+  HTTP cached reads across financial revisions, and atomic/scoped publication.
+  Three materializer interruption paths also passed; 31 pure target/identity
+  contracts passed. Fixture setup/count failures were corrected without
+  relaxing business assertions.
+- Amount and remark outbox-failure checks both passed; the display dependency
+  row rolls back with the typed edit, FLOW publication and financial state
+  (`.codex/display-outbox-rollback-postgres.xml`). Ruff passed.
+- Migration 076 has only run in disposable local fixture schemas. Old servers
+  that join packets solely by financial revision cannot be rollback candidates
+  after same-revision display writes start: deploy hash-bound readers first and
+  qualify a reader-compatible rollback before enabling those writes. No
+  production migration, physical cleanup, final Gate or release was performed.
+- ACK/SSE desktop activation, other edit fields, performance and the remaining
+  V2 packages are still pending. Whole-packet refresh on reopening is a fallback,
+  not a substitute for the required local incremental edit path.
 
 | Package | Status | Required terminal |
 | --- | --- | --- |

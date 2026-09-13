@@ -399,7 +399,7 @@ async def prepare_project_candidates(cur, *, org_id, project_id, candidate_input
     await cur.execute("select snapshot.payload_gzip,snapshot.content_hash,"
                       "coalesce(coverage.job_ids,snapshot.included_terminal_jobs) as covered_jobs "
                       "from business_project_analysis_heads head join business_project_runtime_snapshots snapshot "
-                      "on snapshot.org_id=head.org_id and snapshot.project_id=head.project_id and snapshot.revision=head.revision "
+                      "on snapshot.org_id=head.org_id and snapshot.project_id=head.project_id and snapshot.revision=head.revision and snapshot.content_hash=head.manifest#>>'{facts,content_hash}' "
                       "left join business_project_terminal_coverage coverage on coverage.org_id=snapshot.org_id "
                       "and coverage.content_hash=snapshot.terminal_coverage_hash "
                       "where head.org_id=%s and head.project_id=%s and snapshot.view_key='project_facts'",

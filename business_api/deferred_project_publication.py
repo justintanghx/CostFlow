@@ -34,17 +34,21 @@ def publication_request_scope(job_type, scope):
     return result
 
 
-def project_facts_target_key(*, org_id, project_id, input_hash, financial_output_revision):
+def project_facts_target_key(*, org_id, project_id, input_hash, financial_output_revision, display_revision=0):
     if (not isinstance(input_hash, str) or not _DIGEST.fullmatch(input_hash)
             or isinstance(financial_output_revision, bool)
             or not str(financial_output_revision).isdigit() or int(financial_output_revision) <= 0
+            or type(display_revision) is not int or display_revision < 0
             or not org_id or not project_id):
         raise ReadModelUnavailable("project fact target identity is malformed")
-    return canonical_content_hash({
+    identity = {
         "org_id": org_id, "project_id": project_id, "input_hash": input_hash,
         "financial_output_revision": int(financial_output_revision),
         "schema_version": SCHEMA_VERSION, "assembler_version": ASSEMBLER_VERSION,
-    })
+    }
+    if display_revision:
+        identity["display_revision"] = display_revision
+    return canonical_content_hash(identity)
 
 
 def read_project_input_statuses(fetchall, *, org_id, project_ids):
@@ -115,6 +119,7 @@ def read_project_input_statuses(fetchall, *, org_id, project_ids):
         where snapshot.org_id=%s and snapshot.project_id=any(%s::text[])
       ) select project.project_id,latest.output_revision,snapshot.values,
         snapshot.input_proof,snapshot.input_hash,
+        coalesce(display.revision,0) as display_revision,
         exists(select 1 from pending_jobs
           where global_financial or project_ids ? project.project_id or directory) as pending,
         exists(select 1 from (
@@ -125,6 +130,8 @@ def read_project_input_statuses(fetchall, *, org_id, project_ids):
         ) uncovered where global_financial or (empty_scope_global and project_ids='[]'::jsonb)
           or project_ids ? project.project_id or directory) as blocked
       from cloud_project_master project left join latest on true
+      left join business_dependency_revisions display on display.org_id=project.org_id
+        and display.scope_key='project-display:' || project.project_id
       left join snapshots snapshot
         on snapshot.org_id=project.org_id and snapshot.project_id=project.project_id
         and snapshot.output_revision=latest.output_revision
@@ -184,6 +191,7 @@ def read_project_input_statuses(fetchall, *, org_id, project_ids):
             "state": state, "financial_revision": int(row.get("output_revision") or 0),
             "financial_values": values, "input_proof": proof, "input_hash": digest,
             "included_terminal_jobs": coverage,
+            "display_revision": int(row.get("display_revision") or 0),
         }
     current = project_input_proofs_are_current(fetchall, org_id=org_id, proofs_by_project=proofs) if proofs else {}
     if set(current) != set(proofs):
@@ -214,6 +222,7 @@ def target_for_status(*, org_id, project_id, status):
     return project_facts_target_key(
         org_id=org_id, project_id=project_id, input_hash=status["input_hash"],
         financial_output_revision=status["financial_values"].get("financial_output_revision"),
+        display_revision=status.get("display_revision", 0),
     )
 
 

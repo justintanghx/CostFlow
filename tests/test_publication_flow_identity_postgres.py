@@ -14,11 +14,13 @@ from tests.test_project_analysis_outputs_postgres import _seed
 postgres_dsn = _postgres_dsn
 
 
-def test_publication_flow_identities_equal_independent_singletons(postgres_dsn):
-    _run_async(_assert_publication_flow_identities(postgres_dsn))
+@pytest.mark.parametrize("mode", ["eager", "deferred_v1"])
+def test_publication_flow_identities_equal_independent_singletons(postgres_dsn, monkeypatch, mode):
+    monkeypatch.setenv("BUSINESS_PROJECT_PUBLICATION_MODE", mode)
+    _run_async(_assert_publication_flow_identities(postgres_dsn, mode=mode))
 
 
-async def _assert_publication_flow_identities(dsn):
+async def _assert_publication_flow_identities(dsn, *, mode):
     repository = PostgresBusinessRepository(dsn)
 
     async def read(cur, projects, *, grouped):
@@ -79,14 +81,14 @@ async def _assert_publication_flow_identities(dsn):
                 independent, original_queries = await read(cur, projects, grouped=False)
                 batch, queries = await read(cur, projects, grouped=True)
                 assert batch == independent
-                assert len(original_queries) == 2 * len(projects)
+                assert len(original_queries) == (1 if mode == "deferred_v1" else 2) * len(projects)
                 assert len(queries) == 1
                 assert {project: item["flow_count"] for project, item in batch.items()} == {
                     "P-a": 3, "P-b": 1, "P-empty": 0, "project-1": 2,
                 }
                 # Existing off-process costs/payments and split leaves do not
                 # add physical workflows; dynamic-cost exclusion does not remove them.
-                assert batch["project-1"]["flow_projection_revision"] == "7"
+                assert batch["project-1"]["flow_projection_revision"] == ("11" if mode == "deferred_v1" else "7")
                 assert batch["P-a"]["flow_projection_revision"] == "11"
                 subset, _ = await read(cur, ("P-b",), grouped=True)
                 assert subset == {"P-b": independent["P-b"]}

@@ -1213,7 +1213,7 @@ async def complete_compute_job(
                               "octet_length(snapshot.payload_gzip) as byte_count "
                               "from business_project_analysis_heads head join business_project_runtime_snapshots snapshot "
                               "on snapshot.org_id=head.org_id and snapshot.project_id=head.project_id "
-                              "and snapshot.revision=head.revision and snapshot.view_key='project_facts' "
+                              "and snapshot.revision=head.revision and snapshot.content_hash=head.manifest#>>'{facts,content_hash}' and snapshot.view_key='project_facts' "
                               "where head.org_id=%s and head.project_id=%s", (org_id, project))
             row = await cur.fetchone()
             if row is None:
