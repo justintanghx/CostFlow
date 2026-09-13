@@ -493,6 +493,10 @@ def bind_project_facts(prepared, *, revision, directory=None, shared_subtrees=No
 
     facts["presentation_context"]["native"] = (compact_project_native_metadata(native)
         if facts["schema_version"] == CANONICAL_FINANCIAL_SCHEMA else native)
+    if facts["schema_version"] == CANONICAL_FINANCIAL_SCHEMA:
+        from costflow.services.project_bucket_hash import project_bucket_index
+
+        facts["bucket_manifest"] = project_bucket_index(facts).manifest()
     encoded_result = encode_project_facts(facts, shared_subtrees=shared_subtrees, include_size=include_size)
     encoded, digest = encoded_result[:2]
     manifest = {"projection_revision": str(revision), "generated_at": str(native["generated_at"]),

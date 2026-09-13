@@ -38,6 +38,8 @@ def bundle_root_context(metadata, payload):
 class FlowBucketIndex:
     """Index hashes only; authoritative values stay in the caller's row store."""
 
+    schema = SCHEMA
+
     def __init__(self, context, rows):
         buckets = [{} for _ in range(256)]
         for row in rows:
@@ -53,7 +55,7 @@ class FlowBucketIndex:
         self.root = self._root()
 
     def _root(self):
-        return _hash({"schema": SCHEMA, "context_hash": self._context_hash,
+        return _hash({"schema": self.schema, "context_hash": self._context_hash,
                       "row_count": self.row_count, "buckets": self.bucket_hashes})
 
     def changed(self, *, context, upserts=(), deletes=()):
@@ -89,7 +91,7 @@ class FlowBucketIndex:
         return updated
 
     def manifest(self):
-        return {"schema": SCHEMA, "root": self.root, "row_count": self.row_count,
+        return {"schema": self.schema, "root": self.root, "row_count": self.row_count,
                 "context_hash": self._context_hash, "bucket_hashes": list(self.bucket_hashes)}
 
     def row_ids(self, number):

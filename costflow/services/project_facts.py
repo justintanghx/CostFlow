@@ -289,6 +289,7 @@ def project_facts_v2(payload):
     scope = _unpack_project_scope(payload, payload["project_id"])
     result = deepcopy(payload)
     result["schema_version"] = SCHEMA_VERSION
+    result.pop("bucket_manifest", None)
     if "native" in result["presentation_context"]:
         result["presentation_context"]["native"] = project_native_metadata(payload)
     if result.pop("leaf_scope", None) is not None:

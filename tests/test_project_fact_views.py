@@ -530,6 +530,60 @@ def test_contract_display_uses_server_allocations_and_current_leaves(amount, mon
         _unpack_project_scope(packet, "project-1")
 
 
+def test_project_bucket_root_ignores_source_positions_but_binds_business_and_authority():
+    from costflow.services.project_bucket_hash import (
+        project_bucket_index,
+        verify_project_bucket_manifest,
+    )
+
+    _, _, packet = _canonical_financial_fixture()
+    packet["authority"] = {"cost_code": {"example": {"editable_fields": [], "row_revision": 3}}}
+    packet["bucket_manifest"] = project_bucket_index(packet).manifest()
+    original = deepcopy(packet)
+    count = len(packet["source_records"])
+    assert count > 1
+    packet["source_records"].reverse()
+    for row in packet["leaves"]:
+        row["source_index"] = count - row["source_index"] - 1
+    assert verify_project_bucket_manifest(packet).manifest() == original["bucket_manifest"]
+    packet["preferences"] = {"personal": "not shared financial authority"}
+    assert project_bucket_index(packet).manifest() == original["bucket_manifest"]
+    for mutation in (lambda value: value["leaves"][0].update(split_amount=999),
+                     lambda value: value["authority"]["cost_code"]["example"].update(row_revision=4),
+                     lambda value: value["scope"]["cost_code_rows"][0].update(description="Changed"),
+                     lambda value: value.update(project_id="other-project")):
+        changed = deepcopy(packet)
+        mutation(changed)
+        with pytest.raises(ValueError, match="manifest differs"):
+            verify_project_bucket_manifest(changed)
+
+
+def test_project_bucket_changes_match_complete_root_and_reuse_untouched_buckets():
+    from costflow.services.flow_bucket_hash import bucket_id
+    from costflow.services.project_bucket_hash import (
+        ProjectBucketIndex,
+        project_bucket_index,
+        project_content_nodes,
+    )
+
+    _, _, packet = _canonical_financial_fixture()
+    before = project_bucket_index(packet)
+    target = deepcopy(packet)
+    target["leaves"][0]["split_amount"] = 35.75
+    target["revision"] = "10"
+    old_nodes = {row["row_key"]: row for row in project_content_nodes(packet)}
+    new_nodes = {row["row_key"]: row for row in project_content_nodes(target)}
+    upserts = [row for key, row in new_nodes.items() if old_nodes.get(key) != row]
+    assert len(upserts) == 2  # One leaf and the explicit publication version.
+    context = {"schema": ProjectBucketIndex.schema, "org_id": packet["org_id"], "project_id": packet["project_id"]}
+    changed = before.changed(context=context, upserts=upserts)
+    assert changed.manifest() == project_bucket_index(target).manifest()
+    assert changed.manifest()["schema"] == "project_bucket_root.v1"
+    touched = {bucket_id(row["row_key"]) for row in upserts}
+    for number in set(range(256)) - touched:
+        assert changed._buckets[number] is before._buckets[number]
+
+
 def test_compact_project_metadata_rebuilds_financial_and_status_identity_together():
     from costflow.services.project_facts import project_facts_v2, project_native_metadata
     from costflow.services.scope_status_summary import (

@@ -493,6 +493,11 @@ def test_atomic_scalar_repository_commit_and_idempotent_retry(
                             assert materialized.completed == 1 and not materialized.failed
                             facts, _, _, _ = _read_clients(postgres_dsn, expected_cost=expected_cost)
                             assert facts["schema_version"] == "project_facts.v3"
+                            from costflow.services.project_bucket_hash import (
+                                verify_project_bucket_manifest,
+                            )
+
+                            verify_project_bucket_manifest(facts)
                             assert facts["dictionary_refs"] == project_delta["dictionary_refs"]
                             assert facts["display_context_refs"] == project_delta["display_context_refs"]
                             assert "facts" not in facts["scope"]

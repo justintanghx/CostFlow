@@ -183,6 +183,12 @@ def test_binding_reuses_unchanged_json_members_with_exact_hash_and_occ(monkeypat
     assert json.loads(gzip.decompress(encoded)) == updated
     assert digest == project_facts_content_hash(updated)
     row = updated["scope"]["project_financial_rows"][0]
+    if canonical:
+        from costflow.services.project_bucket_hash import verify_project_bucket_manifest
+        from costflow.services.project_facts import project_facts_v2
+
+        assert verify_project_bucket_manifest(updated).root == updated["bucket_manifest"]["root"]
+        assert "bucket_manifest" not in project_facts_v2(updated)
     assert row["output_revision"] == 10
     assert row["values"]["financial_output_revision"] == (original["scope"]["project_financial_rows"][0]["output_revision"]
                                                            if candidate_only else 10)

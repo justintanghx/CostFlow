@@ -3458,3 +3458,13 @@ Scalar receipts reuse the same server descriptor so an older cache can gain
 that group when an unmatched leaf arrives. Admission checks the exact read-only
 shape; standard dictionary headers and their manual-override OCC are unchanged.
 This requires neither a database lookup nor a new client-generated edit route.
+
+Staged complete v3 project publications include `project_bucket_root.v1`,
+distinct from `flow_bucket_root.v1` and the canonical transfer digest. Stable
+content nodes bind sources, leaves, financial facts/summary, supplier masters,
+comparisons, edit authority and scope/metadata. Source positions are replaced
+by stable source identities for hashing; account preferences remain separate.
+The root is bound after final publication versions. v2 conversion removes it.
+The shared bucket engine retains the FLOW schema by default and updates only
+touched buckets. Project node-hash persistence and committed target-root
+advancement must still precede client activation of complete scalar candidates.

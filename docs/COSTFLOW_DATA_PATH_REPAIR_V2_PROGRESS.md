@@ -36,6 +36,30 @@ No production changes, final Gate, production migrations or performance claims h
 made. Each status requires evidence; a passing pure helper test does not satisfy
 PostgreSQL, real UI, independent clients or the full-scale timing requirements.
 
+## Complete project bucket-root checkpoint, 2026-09-13
+
+- Added `project_bucket_root.v1`, reusing the existing 256-bucket hash engine
+  under a separate schema. The existing FLOW manifest/hash algorithm is
+  unchanged. Complete staged v3 publication binds this manifest after final
+  financial/native revisions; canonical transfer hashing still covers the full
+  packet, including the new manifest. Legacy v2 conversion omits the v3 root.
+- Stable nodes cover source records, leaves, financial facts/summary, supplier
+  masters, comparisons, edit authority and remaining scope/metadata components.
+  Leaves reference source identities rather than positional source indices.
+  Scope identity is in root context; account preferences remain independently
+  verified and outside shared project content.
+- 180 focused project, candidate-publication and FLOW bucket checks passed.
+  Source-array reordering preserves the root; changed amounts, authority,
+  dictionary and scope fail the old manifest. Incremental node updates match a
+  complete root while retaining untouched buckets. Nine real PostgreSQL scalar
+  paths passed, including verification of a newly published v3 root.
+- Evidence: `.codex/project-bucket-root.xml` and
+  `.codex/project-bucket-root-postgres.xml`. Ruff/diff checks passed.
+- This establishes complete publication baselines only. Server node-hash
+  persistence, transactional target-root advancement, client activation and
+  full-scale timing remain required. Complete publication currently builds the
+  node index in a separate pass; no incremental performance or final Gate claim.
+
 ## Unrecognized scope authority checkpoint, 2026-09-13
 
 - Complete project authority now includes one stable read-only unrecognized
