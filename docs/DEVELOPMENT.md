@@ -3692,3 +3692,9 @@ acquire_scope only after transaction/connection, coverage and version checks.
 New acquisition retains the post-wait ownership reread. Expansion and stale
 transaction guards remain rejected; project authorization and typed-row locks
 are unchanged. This removes duplicate reads, not concurrency protection.
+
+Mutation batches consisting only of recognized-code classification and/or notes
+now derive source/project ownership without separately expanding flow-number,
+Ramp or ledger candidate dependencies. Mixed batches and candidate-changing
+fields retain the normal candidate reads. Old/manual source ownership fences
+are unchanged; financial write scope is still derived separately from reads.

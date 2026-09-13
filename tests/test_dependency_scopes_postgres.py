@@ -56,6 +56,22 @@ def test_scope_membership_keeps_project_and_record_branches_exact(postgres_dsn, 
                     assert scope.project_ids == (("A",) if by_project else ("A", "B"))
                     assert scope.flow_numbers == (("MOVED", "UNRELATED") if by_project else ("MOVED",))
                     assert scope.source_records == (() if by_project else (("speed", "moved"),))
+                    class OwnershipOnlyCursor:
+                        def __init__(self):
+                            self.calls = 0
+                        async def execute(self, sql, params):
+                            self.calls += 1
+                            assert "business_financial_ledgers" not in sql
+                            return await cur.execute(sql, params)
+                        async def fetchall(self):
+                            return await cur.fetchall()
+                    ownership_cursor = OwnershipOnlyCursor()
+                    ownership = await _expand_scope(ownership_cursor, projects=("A",) if by_project else (),
+                        records=() if by_project else (("speed", "moved"),), candidate_dependencies=False)
+                    assert ownership_cursor.calls == 1
+                    assert ownership.project_ids == scope.project_ids
+                    assert ownership.source_records == scope.source_records
+                    assert not ownership.flow_numbers and not ownership.ramp
                     empty = await _expand_scope(cur)
                     assert not empty.project_ids and not empty.flow_numbers and not empty.global_write
         finally:

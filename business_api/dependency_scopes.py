@@ -203,7 +203,7 @@ async def validate_projection_scope(cur, guard):
 
 async def _expand_scope(cur, *, org_id="local", projects=(), records=(), numbers=(), ramp=False,
                         global_write=False, candidate_write=False, expand_ledgers=False, comparison_write=False,
-                        expand_project_candidates=False):
+                        expand_project_candidates=False, candidate_dependencies=True):
     projects, records, numbers = set(filter(None, projects)), set(records), set(filter(None, numbers))
     if global_write:
         return DependencyScope(org_id=org_id, global_write=True,
@@ -247,6 +247,11 @@ async def _expand_scope(cur, *, org_id="local", projects=(), records=(), numbers
         if row["request_no"] and candidate:
             numbers.add(str(row["request_no"]).strip())
         ramp = ramp or (row["source_key"] == "ramp" and candidate)
+    if not candidate_dependencies:
+        if candidate_write or comparison_write or expand_ledgers or expand_project_candidates:
+            raise ValueError("candidate writes require candidate dependencies")
+        return DependencyScope(org_id=org_id, project_ids=tuple(sorted(projects)),
+                               source_records=tuple(sorted(scoped_records)))
     if scoped_records:
         await cur.execute("""select source.request_no,source.source_key,source.record_key from source_transactions source
           join unnest(%s::text[],%s::text[]) selected(source_key,record_key)
@@ -481,24 +486,21 @@ async def mutation_scope(cur, bodies, user, *, extra_project_ids=()):
           where split.org_id=%s and (split.record_id=any(%s::bigint[]) or split.row_id=any(%s::text[]))""",
           (user.org_id, sorted(ids), sorted(row_ids), user.org_id, sorted(ids), sorted(row_ids)))
         records.update((r["source_key"], r["record_key"]) for r in await cur.fetchall())
+    classification_only = bool(bodies) and all(
+        (body.entity_type, body.operation, _descriptor_field_key(body)) in {
+            ("split_row", "update", "recognized_cost_code"), ("split_row", "update", "remark"),
+            ("cell_state", "upsert", "remark")}
+        for body in bodies
+    )
     scope = await _expand_scope(cur, org_id=user.org_id, projects=projects, records=records,
                                 numbers=numbers, ramp=ramp, global_write=global_write,
                                 candidate_write=candidate_write, expand_ledgers=candidate_write,
-                                comparison_write=comparison_write)
+                                comparison_write=comparison_write, candidate_dependencies=not classification_only)
     leaf_writes = await _leaf_value_write_projects(cur, bodies, user)
     if leaf_writes is not None:
         scope = replace(scope, project_ids=tuple(sorted(set(scope.project_ids) | set(leaf_writes))),
                         write_project_ids=leaf_writes,
                         comparison_project_ids=scope.project_ids if comparison_write else ())
-    if bodies and all(
-        (body.entity_type, body.operation, _descriptor_field_key(body)) in {
-            ("split_row", "update", "recognized_cost_code"), ("cell_state", "upsert", "remark")}
-        for body in bodies
-    ):
-        # Classification and notes cannot change a ledger's matching candidates.
-        # Keep exact record/project fences (including shared-source ownership),
-        # without taking the cross-project flow-number or Ramp candidate locks.
-        scope = replace(scope, flow_numbers=(), ramp=False)
     return scope
 
 

@@ -19,6 +19,24 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Classification and note scope reads (overall implementation incomplete)
+
+- Classification/note-only mutation batches skip candidate-specific source and
+  ledger reads during scope expansion. Their old/manual project ownership and
+  exact source-record fences remain. Candidate-changing fields and mixed batches
+  retain normal candidate expansion; inconsistent flags reject rather than
+  silently omit required protection. Split-row notes now use the same explicit
+  classification-only rule as cell-state notes.
+- All 23 dependency-scope checks and the real four-edit Grid/PostgreSQL probe
+  passed. The membership test additionally proves one ownership SQL, no ledger
+  scan, unchanged project/source scope and empty candidate keys. Ruff passed.
+- Relative to the prior checkpoint, note/code lose another four SQL calls:
+  121 to 117 and 160 to 156. Supplier/amount remain 160/158. Local transaction
+  timings still exceed target and vary; reduced counts are not a latency pass.
+  Financial/publication repeated reads remain the next bottleneck. No production
+  mutation, final Gate or generated-document pass.
+
+
 ### Reuse already-held dependency protection (overall implementation incomplete)
 
 - acquire_scope now exposes its existing verified same-transaction lock reuse
