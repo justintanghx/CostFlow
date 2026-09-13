@@ -21,6 +21,19 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ### Scalar display identity checkpoint (overall implementation incomplete)
 
+- VerifiedSnapshotStore now has an explicit consecutive-project-candidate
+  commit entry with an in-transaction active key/event/root comparison. Root
+  algorithm identity is stored separately from the digest, and reopening keeps
+  the original full-publication anchor and advancing content delta sequence.
+  Root activation without its base remains rejected. The real PostgreSQL
+  three-edit test commits each candidate, reopens the cache and continues;
+  replaying the old base fails, and an interrupted protection operation leaves
+  the prior envelope recoverable. Envelope event sequences in this cache test
+  are supplied by the fixture, not an exercised HTTP/SSE dispatcher.
+  Runtime/view regression: 262 passed; focused PostgreSQL path passed; Ruff
+  passed after a test closure binding correction. HTTP ACK/SSE dispatch, GUI
+  application and performance qualification remain incomplete.
+
 - Complete canonical project snapshots now use the existing cache entry points
   to persist protected content buckets, layout and the small protected head in
   one transaction. Reopening reconstructs ProjectFactStore before canonical

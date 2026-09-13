@@ -398,6 +398,7 @@ class VerifiedSnapshotStore:
                     scope_key TEXT NOT NULL,
                     revision TEXT NOT NULL,
                     content_hash TEXT NOT NULL,
+                    content_hash_schema TEXT NOT NULL DEFAULT 'snapshot_canonical.v1',
                     event_sequence INTEGER NOT NULL,
                     state TEXT NOT NULL DEFAULT 'incomplete',
                     presentation_contract_version TEXT NOT NULL DEFAULT '',
@@ -418,6 +419,8 @@ class VerifiedSnapshotStore:
             snapshot_columns = {
                 str(row[1]) for row in conn.execute("PRAGMA table_info(verified_snapshots)")
             }
+            if "content_hash_schema" not in snapshot_columns:
+                conn.execute("ALTER TABLE verified_snapshots ADD COLUMN content_hash_schema TEXT NOT NULL DEFAULT 'snapshot_canonical.v1'")
             for column, ddl in (
                 ("total_count", "INTEGER NOT NULL DEFAULT 0"),
                 ("full_content_hash", "TEXT NOT NULL DEFAULT ''"),
@@ -523,7 +526,7 @@ class VerifiedSnapshotStore:
         with self._lock, self._connect() as conn:
             conn.execute("BEGIN")
             row = conn.execute(
-                "SELECT payload, revision, content_hash, event_sequence, "
+                "SELECT payload, revision, content_hash, content_hash_schema, event_sequence, "
                 "state,presentation_contract_version,missing_requirements,"
                 "total_count,full_content_hash,logical_hash,authoritative_footer "
                 "FROM verified_snapshots WHERE cache_key=?",
@@ -538,6 +541,7 @@ class VerifiedSnapshotStore:
                         scope=manifest.scope,
                         revision=str(row["revision"]),
                         content_hash=str(row["content_hash"]),
+                        content_hash_schema=str(row["content_hash_schema"]),
                         event_sequence=int(row["event_sequence"]),
                         state=str(row["state"]),
                         presentation_contract_version=str(
@@ -570,7 +574,7 @@ class VerifiedSnapshotStore:
         with self._lock, self._connect() as conn:
             conn.execute("BEGIN")
             row = conn.execute(
-                "SELECT cache_key, payload, revision, content_hash, event_sequence, "
+                "SELECT cache_key, payload, revision, content_hash, content_hash_schema, event_sequence, "
                 "state,presentation_contract_version,missing_requirements,"
                 "total_count,full_content_hash,logical_hash,authoritative_footer "
                 "FROM verified_snapshots WHERE scope_key=?",
@@ -582,6 +586,7 @@ class VerifiedSnapshotStore:
                 scope=scope,
                 revision=str(row["revision"]),
                 content_hash=str(row["content_hash"]),
+                        content_hash_schema=str(row["content_hash_schema"]),
                 event_sequence=int(row["event_sequence"]),
                 state=str(row["state"]),
                 presentation_contract_version=str(row["presentation_contract_version"]),
@@ -1226,10 +1231,25 @@ class VerifiedSnapshotStore:
             SnapshotEnvelope(manifest=merged_manifest, payload=payload)
         )
 
-    def _activate_verified_envelope(self, envelope: SnapshotEnvelope, *, expected_flow_base_root=None) -> SnapshotEnvelope:
+    def commit_project_candidate(self, envelope: SnapshotEnvelope, *, base: SnapshotEnvelope) -> SnapshotEnvelope:
+        """Commit a verified scalar successor only against its active disk base."""
+        from .project_fact_store import ProjectFactStore
+
+        before, after = base.payload, envelope.payload
+        if (not isinstance(before, ProjectFactStore) or not isinstance(after, ProjectFactStore)
+                or envelope.manifest.scope != base.manifest.scope
+                or envelope.manifest.content_hash_schema != "project_bucket_root.v2"
+                or after.publication_revision != before.publication_revision
+                or after.delta_sequence != before.delta_sequence + 1
+                or envelope.manifest.event_sequence <= base.manifest.event_sequence):
+            raise SnapshotVerificationError("project candidate lacks a consecutive verified base")
+        _verify_snapshot(envelope, expected=envelope.manifest)
+        return self._activate_verified_envelope(envelope, expected_project_base=base)
+
+    def _activate_verified_envelope(self, envelope: SnapshotEnvelope, *, expected_flow_base_root=None, expected_project_base=None) -> SnapshotEnvelope:
         """Persist an envelope already verified and validated by ``HttpCloudRuntime``."""
-        if envelope.manifest.content_hash_schema != "snapshot_canonical.v1":
-            raise SnapshotVerificationError("project root cache persistence is not yet supported")
+        if envelope.manifest.content_hash_schema != "snapshot_canonical.v1" and expected_project_base is None:
+            raise SnapshotVerificationError("project root cache persistence is not yet supported without its verified base")
         if (envelope.manifest.scope.view_key == "project_facts"
                 and envelope.payload.get("schema_version") == "project_facts.v3"
                 and "bucket_manifest" in envelope.payload):
@@ -1254,8 +1274,20 @@ class VerifiedSnapshotStore:
         with self._lock, self._connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
             if project_store:
+                previous = None
+                if expected_project_base is not None:
+                    current = conn.execute("SELECT cache_key,payload,event_sequence FROM verified_snapshots WHERE scope_key=?",
+                                           (scope_key,)).fetchone()
+                    previous = self._decode_payload(bytes(current["payload"])).get("_verified_project_blocks_v1") if current else None
+                    base_manifest, base_store = expected_project_base.manifest, expected_project_base.payload
+                    if (current is None or current["cache_key"] != _cache_key(base_manifest)
+                            or current["event_sequence"] != base_manifest.event_sequence or not previous
+                            or previous.get("publication_revision") != base_store.publication_revision
+                            or previous.get("delta_sequence") != base_store.delta_sequence
+                            or previous.get("manifest", {}).get("root") != base_store.bucket_index.root):
+                        raise SnapshotVerificationError("project cache base changed before commit")
                 head = write_project(conn, scope_key, envelope.payload,
-                    lambda value: self._protector.protect(_compressed_snapshot_payload(value)))
+                    lambda value: self._protector.protect(_compressed_snapshot_payload(value)), previous=previous)
                 stub = {"_verified_project_blocks_v1": head}
                 if "preferences" in envelope.payload:
                     stub["preferences"] = envelope.payload["preferences"]
@@ -1279,17 +1311,18 @@ class VerifiedSnapshotStore:
             conn.execute(
                 """
                 INSERT OR REPLACE INTO verified_snapshots(
-                    cache_key, scope_key, revision, content_hash,
+                    cache_key, scope_key, revision, content_hash, content_hash_schema,
                     event_sequence,state,presentation_contract_version,
                     missing_requirements,total_count,full_content_hash,logical_hash,
                     authoritative_footer,payload, activated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     cache_key,
                     scope_key,
                     manifest.revision,
                     manifest.content_hash,
+                    manifest.content_hash_schema,
                     manifest.event_sequence,
                     manifest.state,
                     manifest.presentation_contract_version,
@@ -1324,17 +1357,17 @@ class VerifiedSnapshotStore:
             from .project_fact_store import ProjectFactStore
 
             head = payload["_verified_project_blocks_v1"]
-            # Full canonical snapshots are the only activated project blocks
-            # until committed-root envelope persistence is connected.
-            if head.get("delta_sequence") != 0:
-                raise SnapshotVerificationError("incremental project cache requires root authority")
             facts = read_project(conn, scope_key, head, self._decode_payload,
                                  org_id=head.get("org_id"), project_id=head.get("project_id"))
             if "preferences" in payload:
                 facts["preferences"] = payload["preferences"]
             store = ProjectFactStore(facts)
-            if store.publication_revision != head.get("publication_revision"):
+            if (type(head.get("publication_revision")) is not int or head["publication_revision"] < 1
+                    or type(head.get("delta_sequence")) is not int or head["delta_sequence"] < 0
+                    or (head["delta_sequence"] == 0 and store.publication_revision != head["publication_revision"])):
                 raise SnapshotVerificationError("project cache publication anchor mismatch")
+            object.__setattr__(store, "publication_revision", head["publication_revision"])
+            object.__setattr__(store, "delta_sequence", head["delta_sequence"])
             return store
         if isinstance(payload, dict) and REFERENCE in payload:
             return read(conn, scope_key, payload, self._decode_payload)

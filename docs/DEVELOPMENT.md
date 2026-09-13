@@ -3553,7 +3553,14 @@ VerifiedSnapshotStore. The protected head and optional preferences commit with
 the blocks and layout in one transaction. Load reconstructs the store before
 the existing canonical envelope verification. Scope clearing removes both
 project tables; legacy root formats retain their prior whole-payload path.
-Incremental-root envelope activation remains pending and guarded. Layout construction currently scans
+Incremental root envelopes use `commit_project_candidate` with an explicit
+verified base. The cache checks scope, publication anchor, consecutive delta
+sequence and increasing event sequence, then compares the active disk key,
+event sequence and protected head/root inside the write transaction. Changed
+buckets and the new head commit together. Snapshot rows preserve the explicit
+hash schema; restart restores the protected publication anchor/delta sequence.
+Unqualified root activation remains rejected. HTTP ACK/SSE dispatch and UI
+application are not yet connected to this entry. Layout construction currently scans
 identity lists and needs retained-layout optimization before performance claims.
 
 Migration 073 separates a content head's incremental sequence/operation from

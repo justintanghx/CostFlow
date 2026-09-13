@@ -244,6 +244,20 @@ def test_scalar_candidate_chain_keeps_transfer_anchor_without_reopening(postgres
             local_cache = sqlite3.connect(tmp_path / "project-blocks.sqlite")
             initialize(local_cache)
             protector, encoded_buckets = _Protector(), []
+            from costflow.services.cloud_runtime import (
+                CloudScope,
+                SnapshotEnvelope,
+                SnapshotManifest,
+                SnapshotVerificationError,
+                VerifiedSnapshotStore,
+                canonical_snapshot_content_hash,
+            )
+
+            active_cache = VerifiedSnapshotStore(tmp_path / "active-project.sqlite", protector=_Protector())
+            active_envelope = active_cache.activate(SnapshotEnvelope(
+                SnapshotManifest(CloudScope("reader", "local", "project-1", "project_facts"),
+                    revision=original["revision"], content_hash=canonical_snapshot_content_hash(original),
+                    event_sequence=0, state="ready"), original))
             def encode(value):
                 if "bucket_id" in value:
                     encoded_buckets.append(value["bucket_id"])
@@ -298,6 +312,35 @@ def test_scalar_candidate_chain_keeps_transfer_anchor_without_reopening(postgres
                 server = (await _rows(repository, "select manifest,delta_sequence from business_project_content_heads where project_id='project-1'"))[0]
                 assert server["manifest"] == successor.bucket_index.manifest()
                 assert server["delta_sequence"] == sequence
+                target_envelope = SnapshotEnvelope(SnapshotManifest(active_envelope.manifest.scope,
+                    revision=successor["revision"], content_hash=successor.bucket_index.root,
+                    content_hash_schema="project_bucket_root.v2", event_sequence=sequence, state="ready"), successor)
+                previous_envelope = active_envelope
+                protect_calls = 0
+                original_protect = active_cache._protector.protect
+                def fail_cache_protection(body, protect=original_protect):
+                    nonlocal protect_calls
+                    protect_calls += 1
+                    if protect_calls == 2:
+                        raise RuntimeError("interrupted incremental cache transaction")
+                    return protect(body)
+                with monkeypatch.context() as guard:
+                    guard.setattr(active_cache._protector, "protect", fail_cache_protection)
+                    with pytest.raises(RuntimeError, match="incremental cache transaction"):
+                        active_cache.commit_project_candidate(target_envelope, base=previous_envelope)
+                assert active_cache.load_current(previous_envelope.manifest.scope) == previous_envelope
+                active_envelope = active_cache.commit_project_candidate(target_envelope, base=previous_envelope)
+                reopened_cache = VerifiedSnapshotStore(tmp_path / "active-project.sqlite", protector=_Protector())
+                reloaded = reopened_cache.load_current(active_envelope.manifest.scope)
+                assert reloaded is not None and reloaded.manifest == active_envelope.manifest
+                assert reloaded.payload == successor
+                assert reloaded.payload.publication_revision == original.publication_revision
+                assert reloaded.payload.delta_sequence == sequence
+                assert reopened_cache.load(active_envelope.manifest).payload == successor
+                with pytest.raises(SnapshotVerificationError, match="base changed"):
+                    reopened_cache.commit_project_candidate(target_envelope, base=previous_envelope)
+                assert reopened_cache.load_current(active_envelope.manifest.scope).payload == successor
+                active_cache, active_envelope = reopened_cache, reloaded
                 blocks_before = persisted_blocks()
                 encoded_buckets.clear()
                 def failing_encode(value):
