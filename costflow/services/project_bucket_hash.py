@@ -14,6 +14,23 @@ from .flow_bucket_hash import FlowBucketIndex, _bucket_hash, _hash, bucket_id
 class ProjectBucketIndex(FlowBucketIndex):
     schema = "project_bucket_root.v2"
 
+    def __init__(self, context, rows):
+        super().__init__(context, rows)
+        object.__setattr__(self, "_sealed", True)
+
+    def __setattr__(self, name, value):
+        if getattr(self, "_sealed", False):
+            raise TypeError("verified project content index is immutable")
+        object.__setattr__(self, name, value)
+
+    def __delattr__(self, name):
+        raise TypeError("verified project content index is immutable")
+
+    def changed(self, *, context, upserts=(), deletes=()):
+        candidate = super().changed(context=context, upserts=upserts, deletes=deletes)
+        object.__setattr__(candidate, "_sealed", True)
+        return candidate
+
 
 class LegacyProjectBucketIndex(ProjectBucketIndex):
     schema = "project_bucket_root.v1"

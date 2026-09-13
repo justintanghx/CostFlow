@@ -51,6 +51,17 @@ def freeze_flow_value(value):
     return value
 
 
+def thaw_flow_value(value):
+    """Explicit mutable copy for legacy adapters, never for ordinary edits."""
+    from copy import deepcopy
+
+    if isinstance(value, dict):
+        return {key: thaw_flow_value(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [thaw_flow_value(item) for item in value]
+    return deepcopy(value)
+
+
 class FlowRowStore(FlowValueList):
     """One base collection, identity positions and its versioned bucket index.
 

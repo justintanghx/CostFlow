@@ -244,7 +244,12 @@ def require_scalar_leaf_base(payload, item):
     identities = [row["row_id"] for row in item["upserted_leaves"]] + item["deleted_leaf_ids"]
     if len(identities) != 1:
         raise ValueError("scalar receipt requires exactly one changed leaf")
-    leaves = [row for row in payload.get("leaves", ()) if row.get("row_id") == identities[0]]
+    from .project_fact_store import ProjectFactStore
+
+    if isinstance(payload, ProjectFactStore):
+        leaves = [payload.leaf(identities[0])] if identities[0] in payload.leaf_positions else []
+    else:
+        leaves = [row for row in payload.get("leaves", ()) if row.get("row_id") == identities[0]]
     if len(leaves) > 1:
         raise ValueError("cached scalar leaf identity is ambiguous")
     base = item["base_leaf_revision"]
@@ -279,8 +284,13 @@ def apply_scalar_project_leaves(candidate, item, payload):
     if any(not isinstance(value, str) or not value for value in identity):
         raise ValueError("scalar source record identity is invalid")
     sources = list(payload["source_records"])
-    matches = [index for index, row in enumerate(sources)
-               if (row.get("source_key"), row.get("record_key")) == identity]
+    from .project_fact_store import ProjectFactStore
+
+    if isinstance(payload, ProjectFactStore):
+        matches = [payload.source_positions[identity]] if identity in payload.source_positions else []
+    else:
+        matches = [index for index, row in enumerate(sources)
+                   if (row.get("source_key"), row.get("record_key")) == identity]
     if len(matches) > 1:
         raise ValueError("scalar cached source identity is duplicated")
     if matches:

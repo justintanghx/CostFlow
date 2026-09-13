@@ -257,7 +257,9 @@ def legacy_project_facts(payload):
         payload = project_facts_v2(payload)
     if payload.get("schema_version") != SCHEMA_VERSION:
         raise ReadModelUnavailable("project facts schema is unsupported")
-    result = deepcopy(payload)
+    from .flow_row_store import thaw_flow_value
+
+    result = thaw_flow_value(payload)
     shared = {}
     for leaf in result["leaves"]:
         source_index = leaf["source_index"]
@@ -287,7 +289,9 @@ def project_facts_v2(payload):
     if payload.get("schema_version") != CANONICAL_FINANCIAL_SCHEMA:
         raise ReadModelUnavailable("canonical project facts schema is unsupported")
     scope = _unpack_project_scope(payload, payload["project_id"])
-    result = deepcopy(payload)
+    from .flow_row_store import thaw_flow_value
+
+    result = thaw_flow_value(payload)
     result["schema_version"] = SCHEMA_VERSION
     result.pop("bucket_manifest", None)
     if "native" in result["presentation_context"]:

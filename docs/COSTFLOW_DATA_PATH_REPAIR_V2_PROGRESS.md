@@ -21,6 +21,20 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ### Scalar display identity checkpoint (overall implementation incomplete)
 
+- Complete verified v3 project packets are now retained as `ProjectFactStore`
+  on fresh and disk-cache activation. Nested values, identity maps and content
+  indexes reject ordinary mutation; repeated activation reuses the same store.
+  Scalar baseline/source lookup uses its indexes. A test forbids iteration of
+  the frozen lists while verifying a leaf baseline, proving that lookup does
+  not scan the project. Legacy format adapters explicitly thaw their own copy.
+- Verification: 115 project-view checks, 13 project runtime checks, then 21
+  content/index checks and 34 scalar checks after the final index changes
+  passed; the focused no-scan cache check and Ruff passed. Existing byte hashes
+  remain unchanged. This is not full-size memory or latency qualification.
+  Full-load validation/index construction still needs consolidation; candidate
+  lists and legacy digest paths still require replacement before final P5
+  acceptance. No ACK/SSE candidate has been activated by this checkpoint.
+
 - Client scalar receipt validation now checks the committed operation, supported
   root schema, integer revision/sequence transition, canonical bucket numbers,
   digests and no-op consistency. A bounded manifest verifier reconstructs the

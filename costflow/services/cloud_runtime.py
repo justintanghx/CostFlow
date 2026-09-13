@@ -1223,6 +1223,13 @@ class VerifiedSnapshotStore:
 
     def _activate_verified_envelope(self, envelope: SnapshotEnvelope, *, expected_flow_base_root=None) -> SnapshotEnvelope:
         """Persist an envelope already verified and validated by ``HttpCloudRuntime``."""
+        if (envelope.manifest.scope.view_key == "project_facts"
+                and envelope.payload.get("schema_version") == "project_facts.v3"
+                and "bucket_manifest" in envelope.payload):
+            from .project_fact_store import ProjectFactStore
+
+            if not isinstance(envelope.payload, ProjectFactStore):
+                envelope = replace(envelope, payload=ProjectFactStore(envelope.payload))
         manifest = envelope.manifest
         cache_key = _cache_key(manifest)
         scope_key = _scope_key(manifest.scope)
@@ -1646,11 +1653,11 @@ class HttpCloudRuntime:
                     self._cache.clear_scope(scope)
                 raise
             self._require_authority_epoch(invalidation_version, scope)
+            if scope.view_key == "project_facts":
+                cached = self._cache._activate_verified_envelope(cached)
             self._memory_snapshots[_scope_key(scope)] = cached
             self._known_hashes[_scope_key(scope)] = manifest.content_hash
             self._mark_scope_validated(scope, invalidation_version)
-            if scope.view_key == "project_facts":
-                self._cache._activate_verified_envelope(cached)
             return cached
         downloaded = self._adapter.fetch_snapshot(manifest)
         try:

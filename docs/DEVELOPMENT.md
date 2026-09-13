@@ -3504,6 +3504,13 @@ snapshot: that additionally requires matching the candidate's touched buckets
 and an explicit bucket-root authority contract, distinct from the existing
 canonical full-packet content hash.
 
+Verified v3 project cache activation retains a `ProjectFactStore`: immutable
+JSON-compatible values, sealed content index and leaf/source identity maps.
+Ordinary scalar baseline checks use these maps; unchanged immutable subtrees
+can be shared by candidates. Complete-transfer authority is still verified by
+the surrounding envelope before store activation. Legacy project adapters use
+an explicit mutable copy rather than mutating a shared frozen deepcopy.
+
 Migration 073 separates a content head's incremental sequence/operation from
 its full snapshot revision and transfer-hash anchor. Prepared patches are
 immutable. Persistence uses all three baseline identities (publication,

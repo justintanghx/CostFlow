@@ -71,6 +71,69 @@ def test_canonical_dictionary_reference_binds_content_and_preserves_legacy_reads
                              expected_org_id="local", expected_project_id="project-1")
 
 
+def test_complete_project_cache_freezes_values_and_reuses_verified_indexes(tmp_path, monkeypatch):
+    from costflow.services.cloud_runtime import (
+        CloudScope,
+        SnapshotEnvelope,
+        SnapshotManifest,
+        VerifiedSnapshotStore,
+    )
+    from costflow.services.project_bucket_hash import project_bucket_index
+    from costflow.services.project_fact_store import ProjectFactStore
+    from costflow.services.project_facts import project_facts_v2
+    from tests.test_cloud_runtime import _Protector
+
+    _scope, old, packet = _canonical_financial_fixture()
+    packet["bucket_manifest"] = project_bucket_index(packet).manifest()
+    digest = canonical_snapshot_content_hash(packet)
+    manifest = SnapshotManifest(CloudScope("reader", "local", "project-1", "project_facts"),
+        revision=packet["revision"], content_hash=digest, event_sequence=3, state="ready")
+    cache = VerifiedSnapshotStore(tmp_path / "project.sqlite", protector=_Protector())
+    activated = cache.activate(SnapshotEnvelope(manifest, packet))
+    store = activated.payload
+    assert isinstance(store, ProjectFactStore)
+    assert store.bucket_index.manifest() == packet["bucket_manifest"]
+    assert canonical_snapshot_content_hash(store) == digest
+    assert cache.activate(activated).payload is store
+    assert deepcopy(store) is store
+    leaf = store["leaves"][0]
+    assert store.leaf(leaf["row_id"]) is leaf
+    from costflow.services.flow_row_store import FlowValueList
+    from costflow.services.scalar_edit_delta import require_scalar_leaf_base
+
+    source = store["source_records"][leaf["source_index"]]
+    receipt = {"base_leaf_revision": leaf["output_revision"], "target_leaf_revision": 99,
+        "upserted_leaves": [{"row_id": leaf["row_id"], "source_key": source["source_key"],
+                             "record_key": source["record_key"]}], "deleted_leaf_ids": []}
+    def no_scan(_self):
+        raise AssertionError("cached leaf baseline must use the identity index")
+    with monkeypatch.context() as patch:
+        patch.setattr(FlowValueList, "__iter__", no_scan)
+        require_scalar_leaf_base(store, receipt)
+    with pytest.raises(TypeError):
+        leaf["remark"] = "Uncommitted mutation"
+    with pytest.raises(TypeError):
+        store.leaf_positions[leaf["row_id"]] = 1
+    with pytest.raises(TypeError):
+        store.bucket_index = None
+    with pytest.raises(TypeError):
+        store.bucket_index.root = "f" * 64
+    with pytest.raises(TypeError):
+        store.__init__(packet)
+    unchanged_index = store.bucket_index.changed(context={"schema": store.bucket_index.schema,
+        "org_id": "local", "project_id": "project-1"})
+    assert unchanged_index.manifest() == store.bucket_index.manifest()
+    assert unchanged_index.row_hashes(0) is store.bucket_index.row_hashes(0)
+    with pytest.raises(TypeError):
+        unchanged_index.root = "f" * 64
+    packet["leaves"][0]["remark"] = "Caller changed its input"
+    assert canonical_snapshot_content_hash(store) == digest
+    legacy = project_facts_v2(store)
+    assert legacy == old
+    legacy["leaves"][0]["remark"] = "Mutable legacy adapter"
+    assert canonical_snapshot_content_hash(store) == digest
+
+
 @pytest.mark.parametrize("failure", [None, "project", "flow", "stale", "time", "incomplete"])
 def test_scalar_project_candidate_binds_versions_without_claiming_root_authority(failure):
     from dataclasses import replace
