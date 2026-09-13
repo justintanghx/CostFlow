@@ -2269,7 +2269,8 @@ def test_flow_bundle_remains_usable_when_project_financials_are_unavailable(read
     assert client.get("/runtime/snapshots", params=params, headers=headers).status_code == 503
 
 
-def test_runtime_flow_bundle_negotiation_uses_complete_authorized_entry(monkeypatch):
+@pytest.mark.parametrize("flow_root", [False, True])
+def test_runtime_flow_bundle_negotiation_uses_complete_authorized_entry(monkeypatch, flow_root):
     import hashlib
     import json
 
@@ -2286,6 +2287,8 @@ def test_runtime_flow_bundle_negotiation_uses_complete_authorized_entry(monkeypa
     client = _client(InMemoryChangeEventStore(), provider=BundleProvider())
     params = {"scope_key": "p1", "view_key": "flow", "complete_flow": "true"}
     headers = {**_headers(), "X-CostFlow-Flow-Bundle": "flow_bundle.v1", "Accept-Encoding": "gzip"}
+    if flow_root:
+        headers["X-CostFlow-Flow-Root"] = "flow_bucket_root.v1"
     # Both final encoders must reject capacity before caching a published body.
     # Retrying after restoring capacity must build a complete valid response.
     for limit in ("MAX_JSON_BYTES", "MAX_ENCODED_BYTES"):
@@ -2302,13 +2305,29 @@ def test_runtime_flow_bundle_negotiation_uses_complete_authorized_entry(monkeypa
     frames = [json.loads(line) for line in lines]
     assert [frame["type"] for frame in frames] == ["header", "dictionary", "end"]
     assert frames[0]["envelope"]["scope_key"] == "p1"
+    assert frames[0]["envelope"].get("content_hash_schema", "snapshot_canonical.v1") == (
+        "flow_bucket_root.v1" if flow_root else "snapshot_canonical.v1")
+    if flow_root:
+        assert frames[0]["envelope"]["content_hash"] == frames[-1]["bucket_manifest"]["root"]
     assert frames[-1]["body_sha256"] == hashlib.sha256(b"".join(lines[:-1])).hexdigest()
+    opposite_headers = {**headers}
+    if flow_root:
+        opposite_headers.pop("X-CostFlow-Flow-Root")
+    else:
+        opposite_headers["X-CostFlow-Flow-Root"] = "flow_bucket_root.v1"
+    opposite = client.get("/runtime/snapshots", params=params, headers=opposite_headers)
+    assert opposite.status_code == 200
+    opposite_header = json.loads(opposite.content.splitlines()[0])["envelope"]
+    assert opposite_header.get("content_hash_schema", "snapshot_canonical.v1") != frames[0]["envelope"].get(
+        "content_hash_schema", "snapshot_canonical.v1")
     def no_reencode(*args, **kwargs):
         raise AssertionError("cached bundle must be sent without rebuilding or recompressing")
 
     monkeypatch.setattr("business_api.runtime_snapshot_transfer.encode_flow_bundle", no_reencode)
     repeated = client.get("/runtime/snapshots", params=params, headers=headers)
     assert repeated.status_code == 200 and repeated.content == response.content
+    repeated_opposite = client.get("/runtime/snapshots", params=params, headers=opposite_headers)
+    assert repeated_opposite.status_code == 200 and repeated_opposite.content == opposite.content
     legacy = client.get("/runtime/snapshots", params=params, headers=_headers())
     assert legacy.status_code == 200
     preferences = client.get(frames[0]["preferences_resource"], params={"scope_key": "p1"}, headers=_headers())
@@ -2323,3 +2342,7 @@ def test_runtime_flow_bundle_negotiation_uses_complete_authorized_entry(monkeypa
         assert client.get("/runtime/snapshots", params={**params, **changes}, headers=headers).status_code == 400
     assert client.get("/runtime/snapshots", params=params,
         headers={**headers, "Accept-Encoding": "identity"}).status_code == 400
+    assert client.get("/runtime/snapshots", params=params,
+        headers={**headers, "X-CostFlow-Flow-Root": "unknown"}).status_code == 400
+    assert client.get("/runtime/snapshots", params=params,
+        headers={**_headers(), "X-CostFlow-Flow-Root": "flow_bucket_root.v1"}).status_code == 400

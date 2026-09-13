@@ -183,6 +183,10 @@ def read_flow_bundle(chunks, *, measurements=None):
                         or type(frame.get("expected_rows")) is not int or frame["expected_rows"] < 0):
                     raise FlowBundleError("invalid bundle header")
                 header = frame
+                hash_schema = header["envelope"].get("content_hash_schema", "snapshot_canonical.v1")
+                if (not isinstance(hash_schema, str) or hash_schema not in {"snapshot_canonical.v1", "flow_bucket_root.v1"}
+                        or (hash_schema == "flow_bucket_root.v1" and header.get("bucket_root_schema") != hash_schema)):
+                    raise FlowBundleError("unsupported bundle content hash schema")
                 shared_encoding = frame["row_encoding"] != "normalized-row-arrays.v1"
                 template_encoding = frame["row_encoding"] == "normalized-row-arrays.v3"
                 row_fields = _fields(header.get("row_fields"))
@@ -241,7 +245,8 @@ def read_flow_bundle(chunks, *, measurements=None):
     payload["rows"] = rows
     content_hash = canonical_flow_content_hash(rows)
     if (end.get("full_content_hash") != content_hash or metadata.get("full_content_hash") != content_hash
-            or canonical_snapshot_content_hash(payload) != metadata.get("content_hash")):
+            or (hash_schema == "snapshot_canonical.v1"
+                and canonical_snapshot_content_hash(payload) != metadata.get("content_hash"))):
         raise FlowBundleError("bundle content hash mismatch")
     if header.get("bucket_root_schema") is not None or "bucket_manifest" in end:
         from .flow_bucket_hash import bundle_root_context
@@ -253,6 +258,8 @@ def read_flow_bundle(chunks, *, measurements=None):
                                            expected_manifest=end["bucket_manifest"])
         except ValueError as exc:
             raise FlowBundleError("bundle bucket root mismatch") from exc
+    if hash_schema == "flow_bucket_root.v1" and payload["rows"].bucket_index.root != metadata.get("content_hash"):
+        raise FlowBundleError("bundle authoritative content root mismatch")
     if measurements is not None:
         measurements["response_decoded_bytes"] = decoded_bytes
     return {**metadata, "payload": payload}

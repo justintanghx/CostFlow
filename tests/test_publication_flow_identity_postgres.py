@@ -26,8 +26,12 @@ def test_complete_flow_digest_does_not_retain_legacy_row_text():
     assert streamed[2] == streamed[4] == ()
 
 
-@pytest.mark.parametrize("extra_rows", [0, pytest.param(40000, id="complete-api-40000")])
-def test_complete_flow_bundle_without_project_financial_publication(postgres_dsn, monkeypatch, extra_rows, record_property):
+@pytest.mark.parametrize(("extra_rows", "flow_root"), [
+    pytest.param(0, False, id="legacy-small"), pytest.param(0, True, id="root-small"),
+    pytest.param(40000, False, id="complete-api-40000"),
+    pytest.param(40000, True, id="complete-api-40000-root"),
+])
+def test_complete_flow_bundle_without_project_financial_publication(postgres_dsn, monkeypatch, extra_rows, flow_root, record_property):
     import threading
     from contextlib import contextmanager
 
@@ -119,11 +123,34 @@ def test_complete_flow_bundle_without_project_financial_publication(postgres_dsn
             collector = object.__new__(_LiveHttp)
             collector.client = RecordingClient()
             collector.business_url = "http://testserver"
-            collector._headers = lambda: {**_headers(), "X-CostFlow-Operation-Id": "complete-api-fixture"}
+            collector._headers = lambda: {**_headers(), "X-CostFlow-Operation-Id": "complete-api-fixture",
+                **({"X-CostFlow-Flow-Root": "flow_bucket_root.v1"} if flow_root else {})}
             collector.timeout_seconds = 180
             collector._deadline_expired = threading.Event()
+            bucket_builds = []
+            if flow_root:
+                from costflow.services import cloud_runtime
+                from costflow.services.flow_bucket_hash import FlowBucketIndex
+
+                def forbidden_snapshot_encoding(*args, **kwargs):
+                    raise AssertionError("complete root bundles must not re-encode the legacy snapshot")
+
+                original_init = FlowBucketIndex.__init__
+
+                def counted_init(self, *args, **kwargs):
+                    bucket_builds.append(1)
+                    original_init(self, *args, **kwargs)
+
+                monkeypatch.setattr(cloud_runtime, "canonical_snapshot_content_hash", forbidden_snapshot_encoding)
+                monkeypatch.setattr("business_api.app.canonical_snapshot_content_hash", forbidden_snapshot_encoding)
+                monkeypatch.setattr(FlowBucketIndex, "__init__", counted_init)
             result, elapsed, measurements = collector.request({"path": "/runtime/snapshots",
                 "params": params, "response_protocol": "flow_bundle.v1"}, {})
+            if flow_root:
+                assert len(bucket_builds) == 2  # One server index, one independently verified client index.
+                assert result["content_hash_schema"] == "flow_bucket_root.v1"
+                assert result["content_hash"] == result["payload"]["rows"].bucket_index.root
+                record_property("flow_bucket_builds", len(bucket_builds))
             for key, value in measurements.items():
                 record_property(key, value)
             record_property("in_process_request_ms", elapsed)

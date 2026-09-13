@@ -776,11 +776,14 @@ async def _runtime_materialized_snapshot(
     include_preferences: bool = True,
     complete_flow: bool = False,
     flow_bundle: bool = False,
+    flow_root: bool = False,
     project_facts_schema: str = "project_facts.v2",
 ) -> tuple[dict[str, Any], str, str, str]:
     """Reuse one exact-hash snapshot while its durable event cursor is unchanged."""
 
     clean_view = canonical_view_key(view_key)
+    if flow_root and not (flow_bundle and complete_flow and clean_view == "flow" and not cursor):
+        raise ValueError("FLOW content roots require a complete bundle")
     if project_facts_schema not in {"project_facts.v1", "project_facts.v2", "project_facts.v3"}:
         raise ValueError("unsupported project facts contract")
     if complete_flow and (clean_view != "flow" or cursor):
@@ -903,6 +906,7 @@ async def _runtime_materialized_snapshot(
         generation,
         complete_flow,
         flow_bundle,
+        flow_root,
     )
     async def materialize():
         payload = await _runtime_complete_snapshot_payload(
@@ -922,9 +926,19 @@ async def _runtime_materialized_snapshot(
         )
         def finalize():
             compact = _compact_runtime_payload(clean_view, payload)
-            return compact, canonical_snapshot_content_hash(compact)
+            if flow_root:
+                from costflow.services.flow_bucket_hash import FlowBucketIndex, bundle_root_context
 
-        payload, content_hash = await run_in_threadpool(finalize)
+                root_revision = str(compact.get("projection_revision") or "").strip()
+                if not root_revision:
+                    raise ReadModelUnavailable("FLOW root revision is missing")
+                context = bundle_root_context({"scope_key": scope_key, "view_key": clean_view,
+                                               "revision": root_revision}, compact)
+                buckets = FlowBucketIndex(context, compact["rows"])
+                return compact, buckets.root, buckets
+            return compact, canonical_snapshot_content_hash(compact), None
+
+        payload, content_hash, buckets = await run_in_threadpool(finalize)
         metadata = (payload.get("presentation") or {}).get("metadata") or {}
         if guarded_view and callable(project_barrier) and (generation is not None or metadata.get("financial_contract") is not None):
             current_generation = await run_in_threadpool(lambda: project_barrier(query))
@@ -951,7 +965,9 @@ async def _runtime_materialized_snapshot(
                 authoritative_footer=dict((payload.get("presentation") or {}).get("metadata", {}).get("authoritative_footer") or {}),
                 payload=None,
             ).model_dump(mode="json", exclude={"payload"})
-            encoded = await run_in_threadpool(lambda: encode_flow_bundle(binding, payload))
+            if flow_root:
+                binding["content_hash_schema"] = "flow_bucket_root.v1"
+            encoded = await run_in_threadpool(lambda: encode_flow_bundle(binding, payload, bucket_index=buckets))
             return {**metadata, FLOW_BUNDLE_GZIP_KEY: encoded}, content_hash, revision, generated_at
         if complete_flow:
             from .runtime_snapshot_transfer import PAYLOAD_GZIP_KEY, encode_published_payload
@@ -1779,6 +1795,9 @@ def create_app(
         user: UserContext = Depends(_require_user),
     ) -> RuntimeSnapshotEnvelope:
         bundle_protocol = request.headers.get("X-CostFlow-Flow-Bundle", "")
+        root_protocol = request.headers.get("X-CostFlow-Flow-Root", "")
+        if root_protocol and (root_protocol != "flow_bucket_root.v1" or not bundle_protocol):
+            raise HTTPException(status_code=400, detail={"code": "invalid_flow_content_root_request"})
         if bundle_protocol:
             from .runtime_snapshot_transfer import FLOW_BUNDLE_PROTOCOL, accepts_gzip
 
@@ -1819,6 +1838,7 @@ def create_app(
                 presentation_contract_version=presentation_contract_version,
                 complete_flow=complete_flow,
                 flow_bundle=bool(bundle_protocol),
+                flow_root=bool(root_protocol),
                 project_facts_schema=request.headers.get("X-CostFlow-Project-Facts", "project_facts.v1"),
             )
         except (ReadModelUnavailable, InvalidReadModelCursor) as exc:

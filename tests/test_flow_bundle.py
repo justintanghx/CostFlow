@@ -253,6 +253,63 @@ def _fixture():
     return metadata, payload, encode_flow_bundle(metadata, payload)
 
 
+def _root_fixture():
+    from costflow.services.flow_bucket_hash import bundle_root_context
+
+    metadata, payload, _ = _edit_fixture()
+    index = FlowBucketIndex(bundle_root_context(metadata, payload), payload["rows"])
+    metadata = {**metadata, "content_hash_schema": index.schema, "content_hash": index.root}
+    return metadata, payload, encode_flow_bundle(metadata, payload, bucket_index=index)
+
+
+def test_flow_root_bundle_verifies_all_rows_without_legacy_snapshot_encoding(monkeypatch):
+    from costflow.services import cloud_runtime
+
+    metadata, payload, encoded = _root_fixture()
+
+    def forbidden_legacy_hash(*args, **kwargs):
+        raise AssertionError("root-authoritative bundles must not re-encode the whole snapshot")
+
+    monkeypatch.setattr(cloud_runtime, "canonical_snapshot_content_hash", forbidden_legacy_hash)
+    result = read_flow_bundle([encoded])
+    assert result == {**metadata, "payload": payload}
+    assert result["payload"]["rows"].bucket_index.root == metadata["content_hash"]
+
+
+def test_flow_root_encoder_rejects_prepared_index_from_another_scope():
+    from business_api.read_models import ReadModelUnavailable
+    from costflow.services.flow_bucket_hash import bundle_root_context
+
+    metadata, payload, _ = _root_fixture()
+    wrong_index = FlowBucketIndex(bundle_root_context({**metadata, "scope_key": "another"}, payload), payload["rows"])
+    with pytest.raises(ReadModelUnavailable, match="preparation binding"):
+        encode_flow_bundle(metadata, payload, bucket_index=wrong_index)
+
+
+@pytest.mark.parametrize("fault", ["schema", "downgrade", "root", "scope", "revision", "dictionary", "permissions"])
+def test_flow_root_bundle_rejects_changed_authority_even_with_rehashed_body(fault):
+    _, _, encoded = _root_fixture()
+    frames = [json.loads(line) for line in gzip.decompress(encoded).splitlines()]
+    header = frames[0]["envelope"]
+    if fault == "schema":
+        header["content_hash_schema"] = ["flow_bucket_root.v1"]
+    elif fault == "downgrade":
+        header["content_hash_schema"] = "snapshot_canonical.v1"
+    elif fault == "root":
+        header["content_hash"] = "0" * 64
+    elif fault in {"scope", "revision"}:
+        header["scope_key" if fault == "scope" else "revision"] = "changed"
+    elif fault == "dictionary":
+        frames[1]["payload_metadata"]["candidate_sources"] = {"unexpected": True}
+    else:
+        frames[2]["rows"][0][6][0][2] += 1  # Change the row's OCC permission binding.
+    prefix = b"".join(json.dumps(frame).encode() + b"\n" for frame in frames[:-1])
+    frames[-1]["body_sha256"] = hashlib.sha256(prefix).hexdigest()
+    changed = gzip.compress(prefix + json.dumps(frames[-1]).encode() + b"\n")
+    with pytest.raises(FlowBundleError):
+        read_flow_bundle([changed])
+
+
 def test_bundle_encodes_nested_row_whole_and_streams_oversized_text(monkeypatch):
     from business_api import runtime_snapshot_transfer as transfer
 

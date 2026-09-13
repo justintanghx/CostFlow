@@ -337,7 +337,7 @@ def _flow_edit_bindings(mutations, indices):
     return bindings
 
 
-def _flow_bundle_parts(metadata, payload):
+def _flow_bundle_parts(metadata, payload, *, bucket_index=None):
     """Emit lossless row arrays; the end digest covers exact preceding frame bytes."""
     rows = payload["rows"]
     row_fields = sorted({key for row in rows for key in row if key != "values"})
@@ -387,15 +387,24 @@ def _flow_bundle_parts(metadata, payload):
             [index for index, key in enumerate(value_fields) if key not in values],
             row_refs, value_refs, edit_bindings,
         ]]})
-    from costflow.services.flow_bucket_hash import FlowBucketIndex, bundle_root_context
+    from costflow.services.flow_bucket_hash import FlowBucketIndex, _hash, bundle_root_context
 
-    buckets = FlowBucketIndex(bundle_root_context(metadata, payload), rows)
+    context = bundle_root_context(metadata, payload)
+    buckets = bucket_index if bucket_index is not None else FlowBucketIndex(context, rows)
+    if (not isinstance(buckets, FlowBucketIndex) or buckets.row_count != len(rows)
+            or buckets.manifest()["context_hash"] != _hash(context)):
+        raise ReadModelUnavailable("FLOW bundle bucket preparation binding mismatch")
+    hash_schema = metadata.get("content_hash_schema", "snapshot_canonical.v1")
+    if hash_schema not in {"snapshot_canonical.v1", FlowBucketIndex.schema}:
+        raise ReadModelUnavailable("FLOW bundle content hash schema is unsupported")
+    if hash_schema == FlowBucketIndex.schema and metadata.get("content_hash") != buckets.root:
+        raise ReadModelUnavailable("FLOW bundle content root mismatch")
     yield from emit({"type": "end", "bucket_manifest": buckets.manifest(), "actual_rows": len(rows),
         "full_content_hash": metadata["full_content_hash"],
         "body_sha256": digest.hexdigest(), "complete": True}, hashed=False)
 
 
-def encode_flow_bundle(metadata, payload):
+def encode_flow_bundle(metadata, payload, *, bucket_index=None):
     """Publish the protocol body once; request preferences are separate metadata."""
     rows = payload.get("rows")
     paging = payload.get("paging") or {}
@@ -405,7 +414,7 @@ def encode_flow_bundle(metadata, payload):
             or any(not isinstance(row, dict) or not isinstance(row.get("values"), dict) for row in rows)):
         raise ReadModelUnavailable("FLOW bundle requires a verified complete row payload")
     output = io.BytesIO()
-    for chunk in _compressed(_flow_bundle_parts(metadata, {**payload, "preferences": {}})):
+    for chunk in _compressed(_flow_bundle_parts(metadata, {**payload, "preferences": {}}, bucket_index=bucket_index)):
         output.write(chunk)
         if output.tell() > MAX_ENCODED_BYTES:
             raise ReadModelUnavailable("complete FLOW bundle exceeds its encoded byte limit")

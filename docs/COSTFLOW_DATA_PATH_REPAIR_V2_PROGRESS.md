@@ -19,6 +19,42 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Explicit FLOW root authority: server/decoder preparation (overall implementation incomplete)
+
+- Added opt-in `X-CostFlow-Flow-Root: flow_bucket_root.v1` only alongside the
+  complete `flow_bundle.v1` snapshot request. Unsupported roots, non-bundle,
+  partial and non-FLOW requests fail. The cache key separates root and legacy
+  canonical variants at the same scope/revision. Legacy requests stay unchanged.
+- Root mode builds one server bucket index and reuses it during encoding. Its
+  content hash explicitly declares `flow_bucket_root.v1`; it does not masquerade
+  as `snapshot_canonical.v1`. The decoder still verifies full row identity,
+  legacy business-surface hash, frame digest, end/EOF and an independently built
+  bucket index, but avoids legacy whole-snapshot canonical encoding in root mode.
+  Prepared-index scope/context/count mismatches fail before publication succeeds.
+- Added rejection contracts for schema downgrade, scope/revision/dictionary and
+  row OCC-binding changes even after the body digest is recomputed. The API test
+  exercises both schema variants in one cache and verifies neither is rebuilt or
+  confused on repeated requests. Tests cover unknown-schema rejection and legacy
+  fallback; no default desktop negotiation/cache behavior was switched yet.
+- Focused transfer/bundle checks: 104 passed; API/bundle selection: 68 passed;
+  final root/cache-isolation selection: 11 passed. Two real PostgreSQL small paths
+  (legacy and root) passed. Ruff/diff checks passed. The root PostgreSQL fixture
+  forbids both server and decoder legacy whole-snapshot hashing and requires
+  exactly two bucket constructions (server plus independently verified client).
+- The 40,003-row root run FAILED with `MemoryError` during normalization, before
+  root construction; it provides no performance result. Evidence:
+  `.codex/complete-flow-api-40000-root-authority.xml`. Afterwards Windows reported
+  1,327,168 KiB available commit and 2,188,616 KiB available physical memory;
+  AppXSvc PID 25728 held 34,699 MiB private memory and StorSvc PID 11408 1,840 MiB.
+  No service was stopped or system resource setting changed. Do not qualify
+  timings under this resource anomaly or treat it as proof of acceptable software
+  memory use. Server/client memory targets and a complete successful rerun remain.
+- Next required integration: manifest negotiation, verified encrypted cache,
+  runtime activation/reopen and delta/SSE consumers must accept and verify the
+  explicit FLOW root before enabling desktop default negotiation. This checkpoint
+  only prepares dual server/decoder support; it does not complete P4/P5 or V2.
+  No final Gate, generated docs, migration or release performed.
+
 ### Shared template construction and vector field layouts (overall implementation incomplete)
 
 - Removed unused per-binding template dictionaries from the measured bundle
