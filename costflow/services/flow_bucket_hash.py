@@ -91,3 +91,9 @@ class FlowBucketIndex:
     def manifest(self):
         return {"schema": SCHEMA, "root": self.root, "row_count": self.row_count,
                 "context_hash": self._context_hash, "bucket_hashes": list(self.bucket_hashes)}
+
+    def row_ids(self, number):
+        """Iterate bucket identities without scanning the complete row store."""
+        if type(number) is not int or not 0 <= number < 256:
+            raise ValueError("invalid FLOW bucket")
+        return iter(self._buckets[number])

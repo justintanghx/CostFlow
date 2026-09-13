@@ -39,6 +39,8 @@ def test_row_store_retains_verified_rows_and_prepares_isolated_delta():
     candidate = store.prepare_delta(base_root=store.bucket_index.root, target_context=target_context,
         target_root=target_index.root, changed_bucket_hashes=changes, upserts=[replacement])
     assert candidate.row("r2") is store.row("r2")
+    assert candidate.identity_order is store.identity_order
+    assert candidate.order_hash == store.order_hash
     assert candidate.row("r1")["values"]["split_amount"] == 35
     assert store.row("r1")["values"]["split_amount"] == 1.25
     replacement["values"]["split_amount"] = 777

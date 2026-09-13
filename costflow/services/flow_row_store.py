@@ -1,5 +1,7 @@
 """Immutable JSON-compatible FLOW values and verified copy-on-write candidates."""
 
+import hashlib
+import json
 from types import MappingProxyType
 
 from .flow_bucket_hash import FlowBucketIndex
@@ -7,6 +9,10 @@ from .flow_bucket_hash import FlowBucketIndex
 
 def _readonly(*args, **kwargs):
     raise TypeError("verified FLOW values are immutable; prepare a separate edit")
+
+
+def identity_order_hash(identities):
+    return hashlib.sha256(json.dumps(identities, ensure_ascii=False, separators=(",", ":")).encode("utf-8")).hexdigest()
 
 
 class FlowValueList(list):
@@ -59,6 +65,8 @@ class FlowRowStore(FlowValueList):
         if expected_manifest is not None and self.bucket_index.manifest() != expected_manifest:
             raise ValueError("FLOW row store bucket manifest mismatch")
         self.row_id_to_position = MappingProxyType({row["row_key"]: index for index, row in enumerate(self)})
+        self.identity_order = FlowValueList(self.row_id_to_position)
+        self.order_hash = identity_order_hash(self.identity_order)
 
     def row(self, identity):
         return self[self.row_id_to_position[identity]]
@@ -92,4 +100,9 @@ class FlowRowStore(FlowValueList):
         candidate.bucket_index = index
         candidate.row_id_to_position = MappingProxyType({row["row_key"]: position
                                                          for position, row in enumerate(candidate)})
+        if not deletes and all(row["row_key"] in self.row_id_to_position for row in upserts):
+            candidate.identity_order, candidate.order_hash = self.identity_order, self.order_hash
+        else:
+            candidate.identity_order = FlowValueList(candidate.row_id_to_position)
+            candidate.order_hash = identity_order_hash(candidate.identity_order)
         return candidate

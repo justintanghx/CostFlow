@@ -198,6 +198,123 @@ class _Protector:
         return ciphertext[len(prefix) :]
 
 
+def _block_envelope(*, revision="r1", changed=False, scope=None):
+    from costflow.services.cloud_runtime import canonical_flow_content_hash
+    from costflow.services.flow_bucket_hash import bundle_root_context
+    from costflow.services.flow_row_store import FlowRowStore
+
+    scope = scope or _scope()
+    payload = _ui_payload([{"id": f"leaf-{number}", "split_amount": 35 if changed and number == 10 else number}
+                           for number in range(400)], project_id=scope.project_id)
+    payload["paging"] = {"cursor": "", "next_cursor": "", "has_more": False, "page_count": 400,
+                         "total_count": 400, "logical_hash": revision,
+                         "full_content_hash": canonical_flow_content_hash(payload["rows"])}
+    payload["rows"] = FlowRowStore(bundle_root_context({"scope_key": scope.project_id, "view_key": "flow",
+        "revision": revision}, payload), payload["rows"])
+    return _envelope(_manifest(revision, payload, 2 if changed else 1, scope=scope), payload)
+
+
+def test_flow_block_cache_roundtrip_and_one_bucket_delta_write(tmp_path, monkeypatch):
+    from costflow.services.cloud_runtime import SnapshotVerificationError, VerifiedSnapshotStore
+    from costflow.services.flow_bucket_hash import bucket_id
+    from costflow.services.flow_row_store import FlowRowStore
+
+    class CountProtector(_Protector):
+        calls = 0
+
+        def protect(self, plaintext):
+            self.calls += 1
+            return super().protect(plaintext)
+
+    protector = CountProtector()
+    cache = VerifiedSnapshotStore(tmp_path / "blocks.sqlite", protector=protector)
+    first = _block_envelope()
+    assert cache.activate_page(first) is first
+    assert protector.calls == 258  # 256 buckets, one order block and one head.
+    loaded = cache.load(first.manifest)
+    assert loaded is not None and loaded.payload == first.payload
+    assert isinstance(loaded.payload["rows"], FlowRowStore)
+    assert loaded.payload["rows"].bucket_index.root == first.payload["rows"].bucket_index.root
+    with cache._connect() as conn:
+        assert conn.execute("SELECT count(*) FROM verified_snapshot_row_owners").fetchone()[0] == 0
+        conn.execute("CREATE TABLE bucket_writes(bucket INTEGER)")
+        conn.execute("CREATE TRIGGER count_bucket_writes AFTER INSERT ON verified_flow_blocks "
+                     "BEGIN INSERT INTO bucket_writes VALUES(NEW.bucket_id); END")
+        old_order = bytes(conn.execute("SELECT payload FROM verified_flow_order").fetchone()[0])
+    second = _block_envelope(revision="r2", changed=True)
+    base_root = first.payload["rows"].bucket_index.root
+    calls = protector.calls
+    def no_full_iteration(self):
+        raise AssertionError("incremental cache write scanned all FLOW rows")
+
+    with monkeypatch.context() as guard:
+        guard.setattr(FlowRowStore, "__iter__", no_full_iteration)
+        cache._activate_verified_envelope(second, expected_flow_base_root=base_root)
+    assert protector.calls - calls == 2
+    with cache._connect() as conn:
+        assert [row[0] for row in conn.execute("SELECT bucket FROM bucket_writes")] == [bucket_id(first.payload["rows"][10]["row_key"])]
+        assert bytes(conn.execute("SELECT payload FROM verified_flow_order").fetchone()[0]) == old_order
+    assert cache.load(second.manifest).payload == second.payload
+    assert cache.load(first.manifest) is None
+    with pytest.raises(SnapshotVerificationError, match="base root"):
+        cache._activate_verified_envelope(second, expected_flow_base_root=base_root)
+    assert cache.load(second.manifest).payload == second.payload
+
+
+def test_flow_block_cache_transaction_failure_preserves_old_head_and_blocks(tmp_path):
+    from costflow.services.cloud_runtime import VerifiedSnapshotStore
+
+    cache = VerifiedSnapshotStore(tmp_path / "rollback.sqlite", protector=_Protector())
+    first = _block_envelope()
+    cache.activate_page(first)
+    with cache._connect() as conn:
+        conn.execute("CREATE TRIGGER fail_head BEFORE INSERT ON verified_snapshots BEGIN SELECT RAISE(ABORT,'injected'); END")
+        blocks = [tuple(row) for row in conn.execute("SELECT * FROM verified_flow_blocks ORDER BY bucket_id")]
+    with pytest.raises(sqlite3.IntegrityError, match="injected"):
+        cache._activate_verified_envelope(_block_envelope(revision="r2", changed=True),
+                                          expected_flow_base_root=first.payload["rows"].bucket_index.root)
+    assert cache.load_current(first.manifest.scope).payload == first.payload
+    with cache._connect() as conn:
+        assert [tuple(row) for row in conn.execute("SELECT * FROM verified_flow_blocks ORDER BY bucket_id")] == blocks
+
+
+def test_flow_block_cache_rejects_missing_blocks_and_clears_only_own_scope(tmp_path):
+    from dataclasses import replace
+
+    from costflow.services.cloud_runtime import VerifiedSnapshotStore
+
+    cache = VerifiedSnapshotStore(tmp_path / "isolation.sqlite", protector=_Protector())
+    first = _block_envelope()
+    other = _block_envelope(scope=replace(first.manifest.scope, account_id="u2"))
+    cache.activate_page(first)
+    cache.activate_page(other)
+    cache.clear_scope(first.manifest.scope)
+    assert cache.load_current(first.manifest.scope) is None
+    assert cache.load(other.manifest).payload == other.payload
+    with cache._connect() as conn:
+        conn.execute("DELETE FROM verified_flow_blocks WHERE bucket_id=0")
+    assert cache.load(other.manifest) is None
+
+
+def test_flow_block_cache_reopens_with_real_windows_dpapi(tmp_path):
+    import os
+
+    from costflow.services.cloud_runtime import VerifiedSnapshotStore
+
+    if os.name != "nt":
+        pytest.skip("Windows DPAPI integration")
+    path = tmp_path / "dpapi-blocks.sqlite"
+    cache = VerifiedSnapshotStore(path)
+    envelope = _block_envelope()
+    cache.activate_page(envelope)
+    reopened = VerifiedSnapshotStore(path)
+    assert reopened.load(envelope.manifest).payload == envelope.payload
+    with reopened._connect() as conn:
+        ciphertext = bytes(conn.execute("SELECT payload FROM verified_flow_blocks LIMIT 1").fetchone()[0])
+    assert not ciphertext.startswith(b"protected:")
+    assert "rows" in reopened._decode_payload(ciphertext)
+
+
 def test_production_defaults_use_filed_domain_without_ip_fallback():
     from costflow.services.business_api_client import DEFAULT_BUSINESS_API_URL
     from costflow.services.cloud import DEFAULT_ADMIN_API_URL, DEFAULT_SUPABASE_URL

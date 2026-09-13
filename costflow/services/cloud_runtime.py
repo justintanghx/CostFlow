@@ -373,6 +373,9 @@ class VerifiedSnapshotStore:
         self._lock = threading.RLock()
         Path(self.path).parent.mkdir(parents=True, exist_ok=True)
         with self._connect() as conn:
+            from .flow_block_cache import initialize
+
+            initialize(conn)
             schema_upgraded = False
             conn.execute(
                 """
@@ -489,6 +492,8 @@ class VerifiedSnapshotStore:
             )
             if schema_upgraded:
                 for table in (
+                    "verified_flow_blocks",
+                    "verified_flow_order",
                     "verified_snapshot_deltas",
                     "verified_snapshot_row_owners",
                     "verified_snapshot_pages",
@@ -500,6 +505,7 @@ class VerifiedSnapshotStore:
         _validate_manifest(manifest)
         cache_key = _cache_key(manifest)
         with self._lock, self._connect() as conn:
+            conn.execute("BEGIN")
             row = conn.execute(
                 "SELECT payload, revision, content_hash, event_sequence, "
                 "state,presentation_contract_version,missing_requirements,"
@@ -510,7 +516,7 @@ class VerifiedSnapshotStore:
             if row is None:
                 return None
             try:
-                payload = self._decode_payload(bytes(row["payload"]))
+                payload = self._decode_stored_payload(conn, bytes(row["payload"]), _scope_key(manifest.scope))
                 envelope = SnapshotEnvelope(
                     manifest=SnapshotManifest(
                         scope=manifest.scope,
@@ -546,6 +552,7 @@ class VerifiedSnapshotStore:
         """Return the self-verified active snapshot before consulting online metadata."""
         scope_key = _scope_key(scope)
         with self._lock, self._connect() as conn:
+            conn.execute("BEGIN")
             row = conn.execute(
                 "SELECT cache_key, payload, revision, content_hash, event_sequence, "
                 "state,presentation_contract_version,missing_requirements,"
@@ -573,7 +580,7 @@ class VerifiedSnapshotStore:
                 ),
             )
             try:
-                payload = self._decode_payload(bytes(row["payload"]))
+                payload = self._decode_stored_payload(conn, bytes(row["payload"]), scope_key)
                 envelope = SnapshotEnvelope(manifest=manifest, payload=payload)
                 _verify_snapshot(envelope, expected=manifest)
                 return envelope
@@ -705,6 +712,8 @@ class VerifiedSnapshotStore:
         )
 
     def activate_page(self, envelope: SnapshotEnvelope) -> SnapshotEnvelope:
+        from .flow_row_store import FlowRowStore
+
         manifest = envelope.manifest
         paging = _validate_flow_page_identity(
             envelope,
@@ -713,6 +722,10 @@ class VerifiedSnapshotStore:
         )
         cursor = str(paging.get("cursor") or "")
         logical_hash = str(paging.get("logical_hash") or "")
+        if isinstance(envelope.payload.get("rows"), FlowRowStore):
+            if cursor or paging.get("has_more") or paging.get("next_cursor"):
+                raise SnapshotVerificationError("FLOW block cache requires a complete snapshot")
+            return self._activate_verified_envelope(envelope)
         page_key = _page_cache_key(
             manifest.scope,
             cursor=cursor,
@@ -973,6 +986,7 @@ class VerifiedSnapshotStore:
         if manifest.scope.view_key != "flow":
             return None
         with self._lock, self._connect() as conn:
+            conn.execute("BEGIN")
             row = conn.execute(
                 """SELECT base_cache_key,base_revision,base_event_sequence,
                           base_total_count,base_full_content_hash,revision,
@@ -1017,7 +1031,7 @@ class VerifiedSnapshotStore:
             ):
                 return None
             try:
-                base_payload = self._decode_payload(bytes(base["payload"]))
+                base_payload = self._decode_stored_payload(conn, bytes(base["payload"]), _scope_key(manifest.scope))
                 if first_page:
                     base_payload = self._expand_page_payload(
                         conn,
@@ -1196,15 +1210,32 @@ class VerifiedSnapshotStore:
             SnapshotEnvelope(manifest=merged_manifest, payload=payload)
         )
 
-    def _activate_verified_envelope(self, envelope: SnapshotEnvelope) -> SnapshotEnvelope:
+    def _activate_verified_envelope(self, envelope: SnapshotEnvelope, *, expected_flow_base_root=None) -> SnapshotEnvelope:
         """Persist an envelope already verified and validated by ``HttpCloudRuntime``."""
         manifest = envelope.manifest
         cache_key = _cache_key(manifest)
         scope_key = _scope_key(manifest.scope)
-        encoded = _compressed_snapshot_payload(envelope.payload)
-        protected = self._protector.protect(encoded)
+        from .flow_block_cache import REFERENCE, clear, write
+        from .flow_row_store import FlowRowStore
+
+        block_store = isinstance(envelope.payload.get("rows"), FlowRowStore)
+        protected = None if block_store else self._protector.protect(_compressed_snapshot_payload(envelope.payload))
         with self._lock, self._connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
+            if not block_store:
+                if expected_flow_base_root is not None:
+                    raise SnapshotVerificationError("FLOW delta commit requires a verified row store")
+                clear(conn, scope_key)
+            if block_store:
+                previous = None
+                if expected_flow_base_root is not None:
+                    current = conn.execute("SELECT payload FROM verified_snapshots WHERE scope_key=?", (scope_key,)).fetchone()
+                    previous = self._decode_payload(bytes(current["payload"])).get(REFERENCE) if current else None
+                    if not previous or previous.get("manifest", {}).get("root") != expected_flow_base_root:
+                        raise SnapshotVerificationError("FLOW cache base root changed before commit")
+                stub = write(conn, scope_key, envelope.payload,
+                    lambda value: self._protector.protect(_compressed_snapshot_payload(value)), previous=previous)
+                protected = self._protector.protect(_compressed_snapshot_payload(stub))
             conn.execute(
                 """
                 INSERT OR REPLACE INTO verified_snapshots(
@@ -1244,8 +1275,19 @@ class VerifiedSnapshotStore:
             encoded = zlib.decompress(encoded[len(_SNAPSHOT_CACHE_ZLIB_PREFIX) :])
         return json.loads(encoded.decode("utf-8"))
 
+    def _decode_stored_payload(self, conn, protected, scope_key):
+        from .flow_block_cache import REFERENCE, read
+
+        payload = self._decode_payload(protected)
+        if isinstance(payload, dict) and REFERENCE in payload:
+            return read(conn, scope_key, payload, self._decode_payload)
+        return payload
+
     def clear_scope(self, scope: CloudScope) -> None:
         with self._lock, self._connect() as conn:
+            from .flow_block_cache import clear
+
+            clear(conn, _scope_key(scope))
             conn.execute(
                 "DELETE FROM verified_snapshots WHERE scope_key=?",
                 (_scope_key(scope),),

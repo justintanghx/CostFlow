@@ -3253,5 +3253,17 @@ inputs retain their defensive-copy behavior. A draft copies the fields it change
 `prepare_delta` checks base/target roots, scope/schema and changed buckets before
 returning a separate candidate with unchanged row objects shared. Runtime event
 ordering, authorization and atomic cache/UI activation still need to be connected;
-this helper alone grants no authority. The current legacy content-blob path,
-persistent encrypted block cache and remaining display copies are not yet replaced.
+this helper alone grants no authority. The current legacy in-memory content-blob
+path and remaining display copies are not yet replaced.
+
+Verified-cache persistence recognizes `FlowRowStore` and stores 256 independently
+compressed DPAPI-protected buckets plus a separate protected row-order block and
+head in the existing SQLite database. Every block binds its account/organization/
+view/scope cache key. Reopening verifies coverage, order, bucket roots and the
+existing manifest/content contract. Reads use one SQLite transaction for the head
+and blocks. Candidate commits may require an expected base root; inside the existing
+write transaction only changed buckets and changed order are protected/written,
+then the head switches atomically. A failed write rolls back all blocks. Clearing
+the scope also removes these derived blocks. This persistence path is connected to
+staged complete loads; ACK/SSE candidate activation is still pending, so it does not
+by itself make ordinary editing use the new path.

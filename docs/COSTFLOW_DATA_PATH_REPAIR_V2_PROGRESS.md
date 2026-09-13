@@ -26,7 +26,7 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 | P2 | Shared proofs and version publisher implemented; qualification in progress | Shared proof references; independent immutable project versions; compatible readers |
 | P3 | Staged single-edit repository and scoped response/event deltas connected; desktop/complete root protocol pending | Atomic financial edit and bounded authoritative ACK/SSE |
 | P4 | Single detail query and staged cached NDJSON/HTTPX validation connected; sharing and qualification pending | One consistent FLOW scan; complete gzip NDJSON; one streaming decode |
-| P5 | Staged immutable row store, shared values and bucket candidates connected to bundle reader; cache/UI delta activation pending | Single row store, 256-bucket roots, local display changes |
+| P5 | Staged row store, bucket persistence and local candidate commits connected; ACK/SSE/UI activation pending | Single row store, 256-bucket roots, local display changes |
 | P6 | Pending | Independent analysis_enabled; archive and restore manual content |
 | P7 | Pending | Candidate fetch, editable reconciliation, atomic accounting, formatted Excel |
 | P8 | In progress | Session, navigation, source timestamps, supplier directories, metrics |
@@ -35,6 +35,40 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 No production changes, final Gate, production migrations or performance claims have been
 made. Each status requires evidence; a passing pure helper test does not satisfy
 PostgreSQL, real UI, independent clients or the full-scale timing requirements.
+
+## Encrypted FLOW block-cache checkpoint, 2026-09-13
+
+- The existing verified SQLite cache now stores staged `FlowRowStore` payloads
+  in 256 compressed/protected bucket blocks, one protected identity-order block
+  and a small protected head. It does not create per-row owner INSERT/SELECT
+  records for the complete bundle or persist a second complete body. Legacy
+  readers remain available. Account/organization/view/scope cache keys bind each
+  protected block; count, identity order and the complete bucket root are verified
+  during reconstruction before the ordinary snapshot verifier accepts the cache.
+- A candidate commit can provide its expected base root. The existing transaction
+  checks that root against the current protected head, writes only changed buckets,
+  reuses unchanged order bytes and atomically switches the head. Failed head writes
+  roll back earlier block writes. Read transactions hold one SQLite snapshot for
+  head and blocks. Scope clearing and legacy schema invalidation include the blocks.
+- Actual SQLite fixture with 400 rows: initial protection calls are 258 (256 buckets,
+  order and head); a single-row delta uses two calls (changed bucket and head).
+  A SQL trigger confirms exactly one block INSERT; the order ciphertext is identical.
+  Stale-base retries preserve the current version. Injected head failure restores
+  all old block bytes and old values. Another account remains readable after clearing
+  the first account; incomplete coverage is rejected.
+- Bucket identities now select only changed rows for persistence, with no scan of
+  all row values. The row store retains its immutable identity order and order hash
+  across updates that do not insert/delete rows; neither is rebuilt by the cache.
+- Existing runtime regression: 139 passed in 17.23 s,
+  `.codex/flow-block-cache-runtime.xml`. Focused block checks including real Windows
+  DPAPI protection, process-object reopen and exact readback: 4 passed in 3.22 s,
+  `.codex/flow-block-cache-dpapi.xml`. No real multi-account Windows login switch or
+  full-scale latency/memory claim. ACK/SSE does not yet invoke these candidate
+  commits, and legacy in-memory content blobs remain pending replacement.
+- After removing whole-store traversal, a guarded iterator proves the actual
+  cache delta commit cannot scan all FLOW rows. Four focused cache checks passed
+  in 3.01 s (`.codex/flow-block-cache-no-scan.xml`); 52 codec/row-store checks passed
+  in 6.23 s (`.codex/flow-block-cache-row-order.xml`). Ruff/whitespace passed.
 
 ## Immutable FLOW row store checkpoint, 2026-09-13
 
