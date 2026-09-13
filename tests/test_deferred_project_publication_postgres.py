@@ -295,6 +295,30 @@ def test_scalar_candidate_chain_keeps_transfer_anchor_without_reopening(postgres
                     ack_adapter.sequence = next(event.previous_scope_sequence for event in parsed_ack.scope_events
                                                 if event.scope_key == "project-1")
                     ack_runtime.load_authoritative_snapshot(active_envelope.manifest.scope)
+                if sequence > 1:
+                    ack_cached = ack_runtime._cache.load_current(active_envelope.manifest.scope)
+                    from costflow.services.cloud_runtime import ChangeEvent
+
+                    history_event = (await _rows(repository,
+                        "select delivery_sequence,previous_scope_sequence,revision,content_hash,authoritative_result "
+                        "from business_change_events where entity_type='edit_history' and delivery_sequence>%s "
+                        "order by delivery_sequence limit 1", (ack_cached.manifest.event_sequence,)))[0]
+                    notice = ChangeEvent(sequence=history_event["delivery_sequence"], scope=ack_cached.manifest.scope,
+                        revision=str(history_event["revision"]), content_hash=history_event["content_hash"],
+                        entity_type="edit_history", event_type="mutation", payload=history_event["authoritative_result"],
+                        previous_visible_sequence=history_event["previous_scope_sequence"])
+                    def history_stream(scope, *, last_event_id, stop_event=None, event=notice):
+                        yield event
+                    monkeypatch.setattr(ack_adapter, "stream_scope_changes", history_stream, raising=False)
+                    events = ack_runtime.subscribe_scope_changes(ack_cached.manifest.scope,
+                                                                 last_event_id=ack_cached.manifest.event_sequence)
+                    assert next(events) == notice
+                    events.close()
+                    after_metadata = ack_runtime._cache.load_current(ack_cached.manifest.scope)
+                    assert after_metadata.manifest.event_sequence == notice.sequence
+                    assert after_metadata.payload == ack_cached.payload
+                    assert after_metadata.payload.delta_sequence == sequence - 1
+                    assert ack_adapter.snapshot_calls == 1
                 def delivered_ack(command, *, expected_user_id, response=parsed_ack):
                     assert expected_user_id == "reader"
                     return response
@@ -302,10 +326,7 @@ def test_scalar_candidate_chain_keeps_transfer_anchor_without_reopening(postgres
                 delivered = ack_runtime.submit_mutation(MutationCommand("update", "split_row", "published-1-0",
                     field_key=field, expected_revision=str(sequence), idempotency_key=body.client_mutation_id,
                     client_mutation_id=body.client_mutation_id), expected_user_id="reader")
-                # The server currently publishes a separate organization edit-history
-                # event after each mutation. Until that event is consumed, the next
-                # ACK must retain its gap protection instead of skipping the cursor.
-                assert len(delivered.financial_candidates) == (1 if sequence == 1 else 0)
+                assert len(delivered.financial_candidates) == 1
                 assert ack_adapter.snapshot_calls == 1
                 delta = result.authoritative["committed_delta"]
                 item = delta["projects"]["project-1"]
@@ -342,9 +363,8 @@ def test_scalar_candidate_chain_keeps_transfer_anchor_without_reopening(postgres
                 assert server["manifest"] == successor.bucket_index.manifest()
                 assert server["delta_sequence"] == sequence
                 ack_cached = ack_runtime._cache.load_current(active_envelope.manifest.scope)
-                if sequence == 1:
-                    assert ack_cached.payload.bucket_index.root == successor.bucket_index.root
-                assert ack_cached.payload.delta_sequence == 1
+                assert ack_cached.payload.bucket_index.root == successor.bucket_index.root
+                assert ack_cached.payload.delta_sequence == sequence
                 assert ack_cached.manifest.content_hash_schema == "project_bucket_root.v2"
                 target_envelope = SnapshotEnvelope(SnapshotManifest(active_envelope.manifest.scope,
                     revision=successor["revision"], content_hash=successor.bucket_index.root,

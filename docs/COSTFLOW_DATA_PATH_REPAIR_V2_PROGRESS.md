@@ -21,6 +21,18 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ### Scalar display identity checkpoint (overall implementation incomplete)
 
+- Consumed metadata notices now advance the retained verified project event
+  cursor in memory and SQLite without rewriting business buckets. This fixes
+  the stale cached cursor after a history notification. The PostgreSQL sequence
+  test consumes actual history events before subsequent ACKs and now activates
+  all three edits with one complete project download. Unknown business gaps and
+  pending publication still cannot advance this cursor. Ten focused stream
+  gap/pending checks passed after limiting this project-facts path to its actual
+  persisted immutable store; PostgreSQL and Ruff passed. The combined runtime
+  run had 224 passes and two pending-state failures before that correction.
+  ACK-before-notice replay, business SSE activation and GUI application remain
+  incomplete; this fixture delivery is not a real-network performance result.
+
 - Single-edit runtime ACK processing now invalidates before deriving candidates,
   then commits root-verified candidates against the unchanged memory object and
   authority epoch, retaining the new memory/cache generation as validated.

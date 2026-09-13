@@ -1246,6 +1246,20 @@ class VerifiedSnapshotStore:
         _verify_snapshot(envelope, expected=envelope.manifest)
         return self._activate_verified_envelope(envelope, expected_project_base=base)
 
+    def advance_metadata_cursor(self, envelope: SnapshotEnvelope, *, sequence: int) -> SnapshotEnvelope:
+        """Retain verified content when the caller consumed a metadata-only event."""
+        if type(sequence) is not int or sequence <= envelope.manifest.event_sequence:
+            raise SnapshotVerificationError("metadata cursor must advance its verified base")
+        with self._lock, self._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            changed = conn.execute(
+                "UPDATE verified_snapshots SET event_sequence=? WHERE cache_key=? AND scope_key=? AND event_sequence=?",
+                (sequence, _cache_key(envelope.manifest), _scope_key(envelope.manifest.scope),
+                 envelope.manifest.event_sequence))
+            if changed.rowcount != 1:
+                raise SnapshotVerificationError("metadata cache base changed before commit")
+        return replace(envelope, manifest=replace(envelope.manifest, event_sequence=sequence))
+
     def _activate_verified_envelope(self, envelope: SnapshotEnvelope, *, expected_flow_base_root=None, expected_project_base=None) -> SnapshotEnvelope:
         """Persist an envelope already verified and validated by ``HttpCloudRuntime``."""
         if envelope.manifest.content_hash_schema != "snapshot_canonical.v1" and expected_project_base is None:
@@ -2616,6 +2630,21 @@ class HttpCloudRuntime:
             _validate_recoverable_mutation(item)
         return tuple(items)
 
+    def _retain_metadata_cursor(self, scope, event, observed_sequence):
+        """Bridge consumed metadata without blessing an unresolved business gap."""
+        from .project_fact_store import ProjectFactStore
+
+        target_scope = self._project_facts_scope(scope) if self._uses_project_facts(scope) else scope
+        key = _scope_key(target_scope)
+        with self._authority_lock:
+            current = self._memory_snapshots.get(key)
+            if (self._closed or current is None or not isinstance(current.payload, ProjectFactStore)
+                    or self._scope_epoch(target_scope) != self._scope_validation_versions.get(key, 0)
+                    or not observed_sequence <= current.manifest.event_sequence < event.sequence):
+                return
+            updated = self._cache.advance_metadata_cursor(current, sequence=event.sequence)
+            self._memory_snapshots[key] = updated
+
     def start_job(self, command: JobCommand) -> JobStatus:
         ready = self.ensure_session_ready()
         _validate_requested_scope(
@@ -2733,6 +2762,8 @@ class HttpCloudRuntime:
                                 previous_content_hash=known_hash,
                             )
                         else:
+                            if not publication_observation_pending:
+                                self._retain_metadata_cursor(scope, event, observed_sequence)
                             observed_sequence = event.sequence
                             if not publication_observation_pending:
                                 last_sequence = observed_sequence

@@ -3562,9 +3562,13 @@ hash schema; restart restores the protected publication anchor/delta sequence.
 Unqualified root activation remains rejected. The single-edit runtime ACK path
 now commits a root-verified candidate when its cached object and invalidation
 epoch still match, then retains it as validated memory authority. Missing scope
-events still defer activation. In particular, the separate organization-wide
-edit-history refresh event currently requires consumption before the next ACK;
-automatic bridging and SSE candidate activation remain pending, as does GUI
+events still defer activation. Consuming a contiguous metadata-only notification
+now advances a verified project cache's event cursor with a compare-and-swap
+UPDATE, without rewriting protected content. The project must already cover
+the observed stream position and remain validated; pending business publication
+cannot gain authority from a metadata notification. ACK arriving before its
+required metadata still defers; replay after metadata and SSE candidate activation
+remain pending, as does GUI
 application. Project unpacking and view
 assembly explicitly accept the root hash schema only with an immutable verified
 ProjectFactStore. Derived views bind that schema in their source authority;
