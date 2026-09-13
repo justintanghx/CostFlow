@@ -260,7 +260,7 @@ class _Protector:
         return ciphertext[len(prefix) :]
 
 
-def _block_envelope(*, revision="r1", changed=False, scope=None, row_count=400):
+def _block_envelope(*, revision="r1", changed=False, scope=None, row_count=400, root_authority=False):
     from costflow.services.cloud_runtime import canonical_flow_content_hash
     from costflow.services.flow_bucket_hash import bundle_root_context
     from costflow.services.flow_row_store import FlowRowStore
@@ -272,9 +272,17 @@ def _block_envelope(*, revision="r1", changed=False, scope=None, row_count=400):
                          "total_count": row_count, "logical_hash": revision,
                          "full_content_hash": canonical_flow_content_hash(payload["rows"])}
     payload["paging"]["result_content_hash"] = payload["paging"]["full_content_hash"]
+    if root_authority:
+        payload["projection_revision"] = revision
     payload["rows"] = FlowRowStore(bundle_root_context({"scope_key": scope.project_id, "view_key": "flow",
         "revision": revision}, payload), payload["rows"])
-    return _envelope(_manifest(revision, payload, 2 if changed else 1, scope=scope), payload)
+    manifest = _manifest(revision, payload, 2 if changed else 1, scope=scope)
+    if root_authority:
+        from dataclasses import replace
+
+        manifest = replace(manifest, content_hash_schema="flow_bucket_root.v1",
+                           content_hash=payload["rows"].bucket_index.root)
+    return _envelope(manifest, payload)
 
 
 @pytest.mark.parametrize("row_count", [400, 40000])
@@ -308,7 +316,8 @@ def test_reopen_complete_flow_does_not_build_legacy_content_copy(tmp_path, monke
     assert len(inventory["row_positions"]) == row_count
 
 
-def test_flow_block_cache_roundtrip_and_one_bucket_delta_write(tmp_path, monkeypatch):
+@pytest.mark.parametrize("root_authority", [False, True])
+def test_flow_block_cache_roundtrip_and_one_bucket_delta_write(tmp_path, monkeypatch, root_authority):
     from costflow.services.cloud_runtime import SnapshotVerificationError, VerifiedSnapshotStore
     from costflow.services.flow_bucket_hash import bucket_id
     from costflow.services.flow_row_store import FlowRowStore
@@ -322,7 +331,7 @@ def test_flow_block_cache_roundtrip_and_one_bucket_delta_write(tmp_path, monkeyp
 
     protector = CountProtector()
     cache = VerifiedSnapshotStore(tmp_path / "blocks.sqlite", protector=protector)
-    first = _block_envelope()
+    first = _block_envelope(root_authority=root_authority)
     assert cache.activate_page(first) is first
     assert protector.calls == 258  # 256 buckets, one order block and one head.
     loaded = cache.load(first.manifest)
@@ -335,7 +344,7 @@ def test_flow_block_cache_roundtrip_and_one_bucket_delta_write(tmp_path, monkeyp
         conn.execute("CREATE TRIGGER count_bucket_writes AFTER INSERT ON verified_flow_blocks "
                      "BEGIN INSERT INTO bucket_writes VALUES(NEW.bucket_id); END")
         old_order = bytes(conn.execute("SELECT payload FROM verified_flow_order").fetchone()[0])
-    second = _block_envelope(revision="r2", changed=True)
+    second = _block_envelope(revision="r2", changed=True, root_authority=root_authority)
     base_root = first.payload["rows"].bucket_index.root
     calls = protector.calls
     def no_full_iteration(self):
@@ -355,31 +364,92 @@ def test_flow_block_cache_roundtrip_and_one_bucket_delta_write(tmp_path, monkeyp
     assert cache.load(second.manifest).payload == second.payload
 
 
-def test_flow_block_cache_transaction_failure_preserves_old_head_and_blocks(tmp_path):
+def test_flow_root_runtime_and_reopened_cache_never_use_legacy_snapshot_hash(tmp_path, monkeypatch):
+    from costflow.services import cloud_runtime
+
+    envelope = _block_envelope(root_authority=True)
+    path = tmp_path / "root-runtime.sqlite"
+    cache = cloud_runtime.VerifiedSnapshotStore(path, protector=_Protector())
+    adapter = _Adapter([envelope.manifest], [envelope])
+    runtime = cloud_runtime.HttpCloudRuntime(adapter, cache=cache)
+
+    def no_legacy_hash(*args, **kwargs):
+        raise AssertionError("FLOW root verification re-encoded the complete legacy snapshot")
+
+    monkeypatch.setattr(cloud_runtime, "canonical_snapshot_content_hash", no_legacy_hash)
+    loaded = runtime.load_authoritative_snapshot(envelope.manifest.scope)
+    reopened = cloud_runtime.VerifiedSnapshotStore(path, protector=_Protector()).load(envelope.manifest)
+    assert reopened is not None and reopened.payload == loaded.payload
+    calls = adapter.manifest_calls, adapter.snapshot_calls
+    warm = runtime.load_cached_complete_snapshot(envelope.manifest.scope)
+    assert warm.payload["rows"] is loaded.payload["rows"]
+    assert (adapter.manifest_calls, adapter.snapshot_calls) == calls
+
+
+@pytest.mark.parametrize("fault", ["hash", "scope", "revision", "view", "mutable", "metadata", "paging", "malformed", "partial"])
+def test_flow_root_cache_rejects_unbound_envelope_before_replacing_current(tmp_path, fault):
+    from dataclasses import replace
+
+    from costflow.services.cloud_runtime import (
+        SnapshotEnvelope,
+        SnapshotVerificationError,
+        VerifiedSnapshotStore,
+    )
+
+    cache = VerifiedSnapshotStore(tmp_path / "root-rejection.sqlite", protector=_Protector())
+    original = _block_envelope(root_authority=True)
+    cache.activate_page(original)
+    manifest, payload = original.manifest, dict(original.payload)
+    if fault == "hash":
+        manifest = replace(manifest, content_hash="0" * 64)
+    elif fault == "scope":
+        manifest = replace(manifest, scope=replace(manifest.scope, project_id="other"))
+    elif fault == "revision":
+        manifest = replace(manifest, revision="other")
+    elif fault == "view":
+        manifest = replace(manifest, scope=replace(manifest.scope, view_key="metrics"))
+    elif fault == "mutable":
+        payload["rows"] = list(payload["rows"])
+    elif fault == "metadata":
+        payload["candidate_sources"] = {"changed": True}
+    elif fault == "paging":
+        payload["paging"] = {**payload["paging"], "logical_hash": "wrong"}
+    elif fault == "malformed":
+        payload["paging"] = ["not a mapping"]
+    else:
+        manifest = replace(manifest, next_cursor="next")
+    with pytest.raises(SnapshotVerificationError):
+        cache._activate_verified_envelope(SnapshotEnvelope(manifest, payload))
+    assert cache.load(original.manifest).payload == original.payload
+
+
+@pytest.mark.parametrize("root_authority", [False, True])
+def test_flow_block_cache_transaction_failure_preserves_old_head_and_blocks(tmp_path, root_authority):
     from costflow.services.cloud_runtime import VerifiedSnapshotStore
 
     cache = VerifiedSnapshotStore(tmp_path / "rollback.sqlite", protector=_Protector())
-    first = _block_envelope()
+    first = _block_envelope(root_authority=root_authority)
     cache.activate_page(first)
     with cache._connect() as conn:
         conn.execute("CREATE TRIGGER fail_head BEFORE INSERT ON verified_snapshots BEGIN SELECT RAISE(ABORT,'injected'); END")
         blocks = [tuple(row) for row in conn.execute("SELECT * FROM verified_flow_blocks ORDER BY bucket_id")]
     with pytest.raises(sqlite3.IntegrityError, match="injected"):
-        cache._activate_verified_envelope(_block_envelope(revision="r2", changed=True),
+        cache._activate_verified_envelope(_block_envelope(revision="r2", changed=True, root_authority=root_authority),
                                           expected_flow_base_root=first.payload["rows"].bucket_index.root)
     assert cache.load_current(first.manifest.scope).payload == first.payload
     with cache._connect() as conn:
         assert [tuple(row) for row in conn.execute("SELECT * FROM verified_flow_blocks ORDER BY bucket_id")] == blocks
 
 
-def test_flow_block_cache_rejects_missing_blocks_and_clears_only_own_scope(tmp_path):
+@pytest.mark.parametrize("root_authority", [False, True])
+def test_flow_block_cache_rejects_missing_blocks_and_clears_only_own_scope(tmp_path, root_authority):
     from dataclasses import replace
 
     from costflow.services.cloud_runtime import VerifiedSnapshotStore
 
     cache = VerifiedSnapshotStore(tmp_path / "isolation.sqlite", protector=_Protector())
-    first = _block_envelope()
-    other = _block_envelope(scope=replace(first.manifest.scope, account_id="u2"))
+    first = _block_envelope(root_authority=root_authority)
+    other = _block_envelope(scope=replace(first.manifest.scope, account_id="u2"), root_authority=root_authority)
     cache.activate_page(first)
     cache.activate_page(other)
     cache.clear_scope(first.manifest.scope)
@@ -390,7 +460,8 @@ def test_flow_block_cache_rejects_missing_blocks_and_clears_only_own_scope(tmp_p
     assert cache.load(other.manifest) is None
 
 
-def test_flow_block_cache_reopens_with_real_windows_dpapi(tmp_path):
+@pytest.mark.parametrize("root_authority", [False, True])
+def test_flow_block_cache_reopens_with_real_windows_dpapi(tmp_path, root_authority):
     import os
 
     from costflow.services.cloud_runtime import VerifiedSnapshotStore
@@ -399,7 +470,7 @@ def test_flow_block_cache_reopens_with_real_windows_dpapi(tmp_path):
         pytest.skip("Windows DPAPI integration")
     path = tmp_path / "dpapi-blocks.sqlite"
     cache = VerifiedSnapshotStore(path)
-    envelope = _block_envelope()
+    envelope = _block_envelope(root_authority=root_authority)
     cache.activate_page(envelope)
     reopened = VerifiedSnapshotStore(path)
     assert reopened.load(envelope.manifest).payload == envelope.payload

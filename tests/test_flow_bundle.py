@@ -473,16 +473,21 @@ def test_bundle_does_not_return_before_transport_exhaustion_or_beyond_size_limit
         read_flow_bundle([encoded])
 
 
-def test_bundle_session_retry_preserves_stream_negotiation():
+@pytest.mark.parametrize("flow_root", [False, True])
+@pytest.mark.parametrize("retry", ["session", "transport"])
+def test_bundle_session_retry_preserves_stream_negotiation(flow_root, retry):
     import httpx
 
-    _, _, encoded = _fixture()
+    metadata, payload, encoded = _root_fixture() if flow_root else _fixture()
     calls = []
     registrations = []
 
     def handler(request):
         calls.append(request)
+        assert request.headers.get("X-CostFlow-Flow-Root") == ("flow_bucket_root.v1" if flow_root else None)
         if len(calls) == 1:
+            if retry == "transport":
+                raise httpx.ConnectError("fixture reconnect")
             return httpx.Response(401, json={"code": "session_unknown"})
         assert request.headers["X-CostFlow-Flow-Bundle"] == "flow_bundle.v1"
         assert request.headers["X-CostFlow-Expected-User-Id"] == "u1"
@@ -495,12 +500,12 @@ def test_bundle_session_retry_preserves_stream_negotiation():
 
     adapter = HttpxCloudRuntimeAdapter(base_url="https://test", token_provider=lambda: "token",
         session_id_provider=lambda: "s1", session_registrar=register,
-        client=httpx.Client(transport=httpx.MockTransport(handler)), flow_bundle_enabled=True)
+        client=httpx.Client(transport=httpx.MockTransport(handler)), flow_bundle_enabled=True, flow_root_enabled=flow_root)
     try:
-        result = adapter._request("GET", "/runtime/snapshots", params={"scope_key": "p1"},
-                                  expected_user_id="u1", _stream_flow_bundle=True)
-        assert len(result["payload"]["rows"]) == 2
-        assert len(calls) == 2 and len(registrations) == 1
+        result = adapter._request("GET", "/runtime/snapshots", params={"scope_key": metadata["scope_key"]},
+                                  expected_user_id="u1", _stream_flow_bundle=True, _flow_root=flow_root)
+        assert len(result["payload"]["rows"]) == len(payload["rows"])
+        assert len(calls) == 2 and len(registrations) == (1 if retry == "session" else 0)
     finally:
         adapter.close()
 

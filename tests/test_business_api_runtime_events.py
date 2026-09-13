@@ -2310,6 +2310,13 @@ def test_runtime_flow_bundle_negotiation_uses_complete_authorized_entry(monkeypa
     if flow_root:
         assert frames[0]["envelope"]["content_hash"] == frames[-1]["bucket_manifest"]["root"]
     assert frames[-1]["body_sha256"] == hashlib.sha256(b"".join(lines[:-1])).hexdigest()
+    manifest_response = client.get("/runtime/snapshots/manifest", params=params, headers=headers)
+    assert manifest_response.status_code == 200
+    manifest_body = manifest_response.json()
+    assert manifest_body["content_hash"] == frames[0]["envelope"]["content_hash"]
+    expected_schema = "flow_bucket_root.v1" if flow_root else "snapshot_canonical.v1"
+    assert manifest_body.get("content_hash_schema", "snapshot_canonical.v1") == expected_schema
+    assert manifest_body["projections"][0].get("content_hash_schema", "snapshot_canonical.v1") == expected_schema
     opposite_headers = {**headers}
     if flow_root:
         opposite_headers.pop("X-CostFlow-Flow-Root")
@@ -2328,6 +2335,8 @@ def test_runtime_flow_bundle_negotiation_uses_complete_authorized_entry(monkeypa
     assert repeated.status_code == 200 and repeated.content == response.content
     repeated_opposite = client.get("/runtime/snapshots", params=params, headers=opposite_headers)
     assert repeated_opposite.status_code == 200 and repeated_opposite.content == opposite.content
+    repeated_manifest = client.get("/runtime/snapshots/manifest", params=params, headers=headers)
+    assert repeated_manifest.status_code == 200 and repeated_manifest.json() == manifest_body
     legacy = client.get("/runtime/snapshots", params=params, headers=_headers())
     assert legacy.status_code == 200
     preferences = client.get(frames[0]["preferences_resource"], params={"scope_key": "p1"}, headers=_headers())

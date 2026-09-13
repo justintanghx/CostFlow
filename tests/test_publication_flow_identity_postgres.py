@@ -31,7 +31,7 @@ def test_complete_flow_digest_does_not_retain_legacy_row_text():
     pytest.param(40000, False, id="complete-api-40000"),
     pytest.param(40000, True, id="complete-api-40000-root"),
 ])
-def test_complete_flow_bundle_without_project_financial_publication(postgres_dsn, monkeypatch, extra_rows, flow_root, record_property):
+def test_complete_flow_bundle_without_project_financial_publication(postgres_dsn, monkeypatch, extra_rows, flow_root, record_property, tmp_path):
     import threading
     from contextlib import contextmanager
 
@@ -195,6 +195,40 @@ def test_complete_flow_bundle_without_project_financial_publication(postgres_dsn
             unknown = client.get("/runtime/snapshots", params={**params, "scope_key": "unknown-project"},
                 headers={**_headers(), "X-CostFlow-Flow-Bundle": "flow_bundle.v1", "Accept-Encoding": "gzip"})
             assert unknown.status_code == 400 and unknown.json()["code"] == "invalid_runtime_snapshot"
+            if flow_root and not extra_rows:
+                import os
+
+                from costflow.services.cloud_runtime import (
+                    CloudScope,
+                    HttpCloudRuntime,
+                    HttpxCloudRuntimeAdapter,
+                    SessionReady,
+                    VerifiedSnapshotStore,
+                )
+                from tests.test_cloud_runtime import _Protector
+
+                cache_path = tmp_path / "postgres-root-cache.sqlite"
+                protector = None if os.name == "nt" else _Protector()
+                cache = VerifiedSnapshotStore(cache_path, protector=protector)
+                adapter = HttpxCloudRuntimeAdapter(base_url="http://testserver", client=client,
+                    token_provider=lambda: "fixture", session_id_provider=lambda: "session-1",
+                    session_registrar=lambda: SessionReady("reader", "session-1", True),
+                    flow_bundle_enabled=True, flow_root_enabled=True)
+                scope = CloudScope("reader", "local", "project-1", "flow")
+                manifest = adapter.fetch_snapshot_manifest(scope)
+                runtime = HttpCloudRuntime(adapter, cache=cache, authorized_project_ids=("project-1",))
+                activated = runtime.load_authoritative_snapshot(scope)
+                assert manifest.content_hash_schema == activated.manifest.content_hash_schema == "flow_bucket_root.v1"
+                assert manifest.content_hash == activated.manifest.content_hash
+                assert len(activated.payload["rows"]) == 3
+                reopened = VerifiedSnapshotStore(cache_path, protector=protector).load(activated.manifest)
+                assert reopened is not None and reopened.payload == activated.payload
+
+                def no_network(*args, **kwargs):
+                    raise AssertionError("root memory reopen must not fetch a complete snapshot")
+
+                monkeypatch.setattr(adapter, "_request", no_network)
+                assert runtime.load_cached_complete_snapshot(scope).payload["rows"] is activated.payload["rows"]
     finally:
         provider.close()
 

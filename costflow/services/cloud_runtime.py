@@ -1264,7 +1264,9 @@ class VerifiedSnapshotStore:
 
     def _activate_verified_envelope(self, envelope: SnapshotEnvelope, *, expected_flow_base_root=None, expected_project_base=None) -> SnapshotEnvelope:
         """Persist an envelope already verified and validated by ``HttpCloudRuntime``."""
-        if envelope.manifest.content_hash_schema != "snapshot_canonical.v1" and expected_project_base is None:
+        if envelope.manifest.content_hash_schema == "flow_bucket_root.v1":
+            _verify_snapshot(envelope, expected=envelope.manifest)
+        elif envelope.manifest.content_hash_schema != "snapshot_canonical.v1" and expected_project_base is None:
             raise SnapshotVerificationError("project root cache persistence is not yet supported without its verified base")
         if (envelope.manifest.scope.view_key == "project_facts"
                 and envelope.payload.get("schema_version") == "project_facts.v3"
@@ -2982,10 +2984,14 @@ class HttpxCloudRuntimeAdapter:
         verify: bool | Any = True,
         timeout_seconds: float = 30.0,
         flow_bundle_enabled: bool = False,
+        flow_root_enabled: bool = False,
         project_facts_schema: str = "project_facts.v2",
         sse_read_timeout_seconds: float = _SSE_HEARTBEAT_SAFE_READ_TIMEOUT_SECONDS,
     ) -> None:
         self._flow_bundle_enabled = bool(flow_bundle_enabled)
+        self._flow_root_enabled = bool(flow_root_enabled)
+        if self._flow_root_enabled and not self._flow_bundle_enabled:
+            raise ValueError("FLOW root negotiation requires complete bundle transport")
         if project_facts_schema not in {"project_facts.v2", "project_facts.v3"}:
             raise ValueError("unsupported project facts client schema")
         self._project_facts_schema = project_facts_schema
@@ -3053,7 +3059,9 @@ class HttpxCloudRuntimeAdapter:
             try:
                 bundle = self._flow_bundle_enabled and scope.view_key == "flow" and path == "/runtime/snapshots"
                 result = self._request("GET", path, params=params, expected_user_id=scope.account_id,
-                    _stream_flow_bundle=bundle)
+                    _stream_flow_bundle=bundle,
+                    _flow_root=self._flow_root_enabled and scope.view_key == "flow"
+                    and path in {"/runtime/snapshots", "/runtime/snapshots/manifest"})
                 if bundle:
                     preferences = self._request("GET", "/runtime/flow/preferences", params=params,
                         expected_user_id=scope.account_id)
@@ -3391,9 +3399,12 @@ class HttpxCloudRuntimeAdapter:
         expected_user_id: str = "",
         _session_retry: bool = True,
         _stream_flow_bundle: bool = False,
+        _flow_root: bool = False,
         _transport_retry: bool = True,
     ) -> dict[str, Any]:
         headers = self._headers()
+        if _flow_root:
+            headers["X-CostFlow-Flow-Root"] = "flow_bucket_root.v1"
         if expected_user_id:
             headers["X-CostFlow-Expected-User-Id"] = expected_user_id
         if idempotency_key:
@@ -3426,6 +3437,7 @@ class HttpxCloudRuntimeAdapter:
                     method, path, params=params, json_body=json_body,
                     idempotency_key=idempotency_key, expected_user_id=expected_user_id,
                     _session_retry=_session_retry, _transport_retry=False, _stream_flow_bundle=_stream_flow_bundle,
+                    _flow_root=_flow_root,
                 )
             error = CloudRuntimeError(f"cloud runtime unavailable: {exc}")
             error.code = "transport_unavailable"
@@ -3454,6 +3466,7 @@ class HttpxCloudRuntimeAdapter:
                 expected_user_id=expected_user_id,
                 _session_retry=False,
                 _stream_flow_bundle=_stream_flow_bundle,
+                _flow_root=_flow_root,
                 _transport_retry=_transport_retry,
             )
         raise self._error_from_response(status, payload)
@@ -4062,10 +4075,12 @@ def _validate_flow_page_identity(
 
 def _validate_manifest(manifest: SnapshotManifest) -> None:
     if (not isinstance(manifest.content_hash_schema, str)
-            or manifest.content_hash_schema not in {"snapshot_canonical.v1", "project_bucket_root.v2"}):
+            or manifest.content_hash_schema not in {"snapshot_canonical.v1", "project_bucket_root.v2", "flow_bucket_root.v1"}):
         raise SnapshotVerificationError("snapshot content hash schema is unsupported")
     if manifest.content_hash_schema == "project_bucket_root.v2" and manifest.scope.view_key != "project_facts":
         raise SnapshotVerificationError("project root authority requires complete project facts")
+    if manifest.content_hash_schema == "flow_bucket_root.v1" and (manifest.scope.view_key != "flow" or manifest.next_cursor):
+        raise SnapshotVerificationError("FLOW root authority requires complete FLOW")
     if not all(
         (
             manifest.scope.account_id,
@@ -4118,7 +4133,34 @@ def _verify_snapshot(envelope: SnapshotEnvelope, *, expected: SnapshotManifest) 
             or embedded_footer != envelope.manifest.authoritative_footer
         ):
             raise SnapshotVerificationError("downloaded snapshot footer binding mismatch")
-    if expected.content_hash_schema == "project_bucket_root.v2":
+    if expected.content_hash_schema == "flow_bucket_root.v1":
+        from .flow_bucket_hash import bundle_root_context
+        from .flow_row_store import FlowRowStore
+
+        payload = envelope.payload if isinstance(envelope.payload, dict) else {}
+        store = payload.get("rows")
+        paging = payload.get("paging")
+        if not isinstance(paging, dict) or not isinstance(payload.get("missing_requirements"), (list, tuple)):
+            raise SnapshotVerificationError("FLOW root envelope identity is malformed")
+        context = bundle_root_context({"scope_key": expected.scope.project_id,
+            "view_key": expected.scope.view_key, "revision": expected.revision}, payload)
+        if (not isinstance(store, FlowRowStore) or store.bucket_index.schema != expected.content_hash_schema
+                or store.context != context or payload.get("complete") is not True
+                or payload.get("view_key") != "flow" or payload.get("projection_revision") != expected.revision
+                or type(payload.get("total_count")) is not int or payload["total_count"] != expected.total_count
+                or len(store) != expected.total_count or store.bucket_index.row_count != expected.total_count
+                or payload.get("state") != expected.state
+                or payload.get("presentation_contract_version") != expected.presentation_contract_version
+                or tuple(payload.get("missing_requirements") or ()) != expected.missing_requirements):
+            raise SnapshotVerificationError("FLOW root envelope lacks its verified content binding")
+        if (not isinstance(paging, dict) or paging.get("cursor") or paging.get("next_cursor") or paging.get("has_more")
+                or paging.get("total_count") != expected.total_count
+                or paging.get("full_content_hash") != expected.full_content_hash
+                or paging.get("logical_hash") != expected.logical_hash
+                or embedded_footer != expected.authoritative_footer):
+            raise SnapshotVerificationError("FLOW root envelope full-content identity mismatch")
+        actual_hash = store.bucket_index.root
+    elif expected.content_hash_schema == "project_bucket_root.v2":
         from .project_fact_store import ProjectFactStore
 
         store = envelope.payload

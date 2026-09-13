@@ -1662,6 +1662,9 @@ def create_app(
         project_ids: list[str] = Query(default_factory=list),
         user: UserContext = Depends(_require_user),
     ) -> RuntimeSnapshotManifest:
+        root_protocol = request.headers.get("X-CostFlow-Flow-Root", "")
+        if root_protocol and (root_protocol != "flow_bucket_root.v1" or view_key != "flow" or not complete_flow or cursor):
+            raise HTTPException(status_code=400, detail={"code": "invalid_flow_content_root_request"})
         presentation_contract_version = _requested_presentation_contract_version(request)
         scope = _require_runtime_scope_access(scope_key, user)
         provider: ReadModelProvider = app.state.read_model_provider
@@ -1702,6 +1705,8 @@ def create_app(
                 presentation_contract_version=presentation_contract_version,
                 include_preferences=False,
                 complete_flow=complete_flow,
+                flow_bundle=bool(root_protocol),
+                flow_root=bool(root_protocol),
                 project_facts_schema=request.headers.get("X-CostFlow-Project-Facts", "project_facts.v1"),
             )
         except (ReadModelUnavailable, InvalidReadModelCursor) as exc:
@@ -1721,7 +1726,7 @@ def create_app(
             if isinstance(metadata, dict)
             else {}
         )
-        return RuntimeSnapshotManifest(
+        manifest = RuntimeSnapshotManifest(
             scope_key=scope,
             preferences=dict(payload.get("preferences") or {}) if view_key == "project_facts" else {},
             revision=projection_revision,
@@ -1766,6 +1771,14 @@ def create_app(
                 )
             ],
         )
+
+        if root_protocol:
+            body = manifest.model_dump(mode="json")
+            body["content_hash_schema"] = root_protocol
+            for projection in body["projections"]:
+                projection["content_hash_schema"] = root_protocol
+            return JSONResponse(body)
+        return manifest
 
     @app.get("/runtime/flow/preferences")
     async def runtime_flow_preferences(

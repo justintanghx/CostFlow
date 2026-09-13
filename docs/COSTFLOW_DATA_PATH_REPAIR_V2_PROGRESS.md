@@ -19,6 +19,39 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### FLOW root client verification, manifest and encrypted cache (overall implementation incomplete)
+
+- The runtime now accepts the explicit FLOW root schema only for complete FLOW.
+  Verification requires an immutable, independently indexed FlowRowStore bound
+  to the requested scope/revision, current payload metadata, count, state,
+  presentation contract, paging identity and footer. Mutable replacement rows,
+  changed metadata and malformed identities fail before replacing a cache head.
+- Existing encrypted bucket persistence handles the root schema. Tests cover
+  one-bucket updates plus head (two protection calls), stale-base rejection,
+  atomic rollback, account isolation, missing-block rejection and reopening
+  through actual Windows DPAPI. Runtime/cache/warm reads are tested with legacy
+  whole-snapshot hashing forbidden; unchanged warm reads do not contact the API.
+- Manifest requests can explicitly negotiate the same root as the complete
+  bundle; the existing root cache entry supplies both. Added adapter option
+  `flow_root_enabled` (default false, requires complete bundle transport). The
+  capability is preserved through session registration and safe transport retry.
+  Legacy JSON manifests keep their original shape. No desktop default switched.
+- Real local PostgreSQL root-small path now traverses the API manifest and
+  stream using HttpxCloudRuntimeAdapter, activates through HttpCloudRuntime,
+  reopens a DPAPI-protected disk cache and reopens memory without network calls.
+  All passed with legacy whole-snapshot hashing forbidden. Evidence:
+  `.codex/flow-root-api-runtime-cache.xml`. This three-row integration is not a
+  replacement for the failed 40,003-row performance/memory qualification.
+- Focused root/cache checks: 18 passed; combined root/negotiation/retry checks:
+  33 passed. Related client/bundle regression: 234 passed, 3 large-performance
+  cases deselected (`reopen_complete_flow`, `large_row_store`) while available
+  Windows commit remained only 1,425,576 KiB initially and 1,590,152 KiB after
+  checks. No performance limit was relaxed. Ruff and diff checks passed.
+- Ordinary FLOW mutation and source-event delta/SSE consumers still need their
+  root-authority path connected before enabling the option by default. Complete
+  scale, two independent client convergence, memory targets, final Gate,
+  generated docs, migration/rehearsal and release remain open.
+
 ### Explicit FLOW root authority: server/decoder preparation (overall implementation incomplete)
 
 - Added opt-in `X-CostFlow-Flow-Root: flow_bucket_root.v1` only alongside the
