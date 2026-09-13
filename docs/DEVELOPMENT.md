@@ -3476,9 +3476,11 @@ these alongside its canonical snapshot in the same transaction. Equal digests
 and equal head bindings avoid physical UPDATEs; obsolete nodes are removed only
 within the published project. An old-format publication removes its unsupported
 hash index rather than leaving a stale baseline. Business values remain in
-their existing canonical stores. Eligible same-project amount edits now advance
-these roots in their scalar transaction. Other fields still need complete node
-coverage, and desktop atomic candidate activation remains pending.
+their existing canonical stores. Eligible same-project amount, recognized-code,
+remark and contract edits advance these roots in their scalar transaction.
+Other fields still need complete node coverage. Remark candidate roots verify,
+but complete-cache reopening still needs an independent display identity;
+the regression remains failing. Desktop atomic candidate activation is pending.
 
 Target-root preparation locks a scoped content head and loads only touched
 buckets using the project/bucket index. It verifies their hashes against the

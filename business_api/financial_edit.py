@@ -161,6 +161,12 @@ async def prepare_scalar_edit(cur, body, user, *, operation_id):
     guard = await lock_project_publication_snapshot(cur, job, snapshot)
     before = await read_financial_edit_leaf(cur, org_id=user.org_id, row_id=body.entity_id)
     inputs = await load_project_financial_inputs(cur, projects, org_id=user.org_id)
+    if not projects:
+        from .project_rollup_jobs import load_project_cost_code_rows
+
+        # Notes do not load/recompute financial projects, but their display
+        # and dictionary receipt must use the same dictionary as full views.
+        inputs = replace(inputs, cost_code_rows=await load_project_cost_code_rows(cur, org_id=user.org_id))
     await cur.execute("select project_id,manifest->>'root' as root,edit_metadata "
                       "from business_project_content_heads where org_id=%s and project_id=any(%s::text[]) "
                       "and manifest->>'schema'='project_bucket_root.v2' and edit_metadata is not null "
@@ -335,9 +341,9 @@ async def publish_scalar_edit(cur, prepared: ScalarEditPreparation, *, expected_
             before_authority=scalar_project_leaf_authority(prepared.presentation_before, cost_code_rows=prepared.inputs.cost_code_rows),
             after_authority=presentation_authority)
     content_deltas = {}
-    if prepared.field == "split_amount" and after["project_id"] in leaf_nodes:
-        # Start root publication on the complete, independently checked amount
-        # path. Other fields still need supplier/move node coverage before
+    if prepared.field in {"split_amount", "recognized_cost_code", "remark", "attributed_contract"} and after["project_id"] in leaf_nodes:
+        # These same-project edits have complete source/leaf/financial coverage.
+        # Other fields still need supplier/move node coverage before
         # they may claim a committed complete root.
         from .project_content_publication import (
             persist_project_content_patch,

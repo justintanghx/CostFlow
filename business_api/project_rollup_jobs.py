@@ -460,6 +460,20 @@ async def _load_p1_project_financial_facts(
     return compute_project_financial_facts(await load_project_financial_inputs(cur, project_ids))
 
 
+async def load_project_cost_code_rows(cur: Any, *, org_id: str = ORG_ID) -> list[dict[str, Any]]:
+    """Shared dictionary input without loading any project's financial facts."""
+    await cur.execute(
+        """
+        select code,description,desc_zh,scope_en,scope_zh,level,sort_index
+        from cloud_cost_code_dict
+        where org_id=%s and coalesce(is_deleted,0)=0
+        order by sort_index,code
+        """,
+        (org_id,),
+    )
+    return [dict(row) for row in await cur.fetchall()]
+
+
 async def load_project_financial_inputs(cur: Any, project_ids: tuple[str, ...], *, org_id: str = ORG_ID) -> ProjectFinancialInputs:
     """Capture database inputs; the calculation performs no external I/O."""
 
@@ -542,16 +556,7 @@ async def load_project_financial_inputs(cur: Any, project_ids: tuple[str, ...], 
     )
     off_process_rows = [dict(row) for row in await cur.fetchall()]
 
-    await cur.execute(
-        """
-        select code,description,desc_zh,scope_en,scope_zh,level,sort_index
-        from cloud_cost_code_dict
-        where org_id=%s and coalesce(is_deleted,0)=0
-        order by sort_index,code
-        """,
-        (org_id,),
-    )
-    cost_code_rows = [dict(row) for row in await cur.fetchall()]
+    cost_code_rows = await load_project_cost_code_rows(cur, org_id=org_id)
 
     await cur.execute(
         """

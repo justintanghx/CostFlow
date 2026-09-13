@@ -19,6 +19,38 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Current scalar cache regression (implementation incomplete)
+
+- Same-project amount, recognized cost-code, remark and contract edits now
+  produce the shared transactional content-root patch. The real PostgreSQL
+  commit test starts with an existing complete packet and compares the ACK
+  root, persisted head and independently assembled client candidate.
+- Pure remarks previously loaded an empty cost-code dictionary because they
+  correctly have no financial write projects. A shared dictionary-only read
+  now preserves descriptions and dictionary references without loading or
+  recalculating project financial inputs.
+- Latest focused result: 7 passed, 1 failed in
+  `.codex/scalar-common-field-roots-postgres.xml`; the remaining remark failure
+  is intentional regression evidence, not an accepted exception. Its candidate
+  root and unchanged financial versions pass, but reopening the project admits
+  the old cached packet as ready. No test assertion was removed or skipped.
+- Root cause: `project_facts_target_key` binds only the financial input seal
+  and financial output version. `publish_project_analysis` also returns the
+  previous packet when that version is unchanged. `bind_project_facts` couples
+  packet identity and financial presentation version. A display-only edit
+  therefore needs an independent, durable display identity through admission,
+  preparation, persistence and read validation. Merely marking a cache stale
+  would reuse a succeeded job target; rewriting a financial seal would defeat
+  the zero-financial-write contract. Reusing an immutable snapshot key is not
+  an acceptable fix.
+- Next work must preserve historical packet identities, fence display changes
+  during materialization, bind current FLOW metadata rather than the old
+  financial seal's metadata, and prove two successive remarks followed by a
+  financial edit reopen correctly without changing peer financial versions.
+- The 14 focused legacy financial-edit contracts and Ruff passed. This remains
+  an unfinished development checkpoint, with no final Gate, release or
+  performance qualification.
+
 | Package | Status | Required terminal |
 | --- | --- | --- |
 | P0 | In progress | Scope/download RED; full-size measured counters |

@@ -421,6 +421,12 @@ def test_atomic_scalar_repository_commit_and_idempotent_retry(
                 "from business_flow_projection_leaf_rows where row_id<>'published-1-0' order by row_id")
             values_before = {row["project_id"]: row["values"] for row in await _rows(repository,
                 "select project_id,values from business_project_financial_current_read")}
+            base_facts = None
+            if field in {"split_amount", "recognized_cost_code", "remark", "attributed_contract"}:
+                _admit(postgres_dsn)
+                materialized = await repository.run_queued_compute_jobs(max_jobs=1)
+                assert materialized.completed == 1 and not materialized.failed
+                base_facts, _, _, _ = _read_clients(postgres_dsn)
             body = MutationDryRunRequest(operation="update", entity_type="split_row", entity_id="published-1-0",
                 client_mutation_id=uuid.uuid4().hex, expected_revision=1,
                 payload={"project_id": "project-1", "field_key": field, "new_value": value,
@@ -441,6 +447,43 @@ def test_atomic_scalar_repository_commit_and_idempotent_retry(
             else:
                 result = await repository.commit_mutation(body, **kwargs)
                 assert result.queued_jobs == [] and result.event_sequence > 0
+                if base_facts is not None:
+                    from costflow.services.project_bucket_hash import project_bucket_index
+                    from costflow.services.scalar_edit_delta import (
+                        apply_financial_values,
+                        apply_scalar_project_leaves,
+                        assemble_scalar_project_candidate,
+                        attach_scalar_flow_identity,
+                        attach_scalar_presentation,
+                        attach_scalar_project_authority,
+                        attach_scalar_supplier_masters,
+                        retain_financial_values,
+                    )
+
+                    item = result.authoritative["committed_delta"]["projects"]["project-1"]
+                    baseline = base_facts["scope"]["project_financial_rows"][0]["values"]
+                    if "financial" in item:
+                        candidate = apply_financial_values(baseline, item["financial"], org_id="local", project_id="project-1")
+                    else:
+                        candidate = retain_financial_values(baseline, item["unchanged_financial_ref"], org_id="local", project_id="project-1")
+                    candidate = attach_scalar_presentation(candidate, item, base_facts["scope"])
+                    candidate = apply_scalar_project_leaves(candidate, item, base_facts)
+                    candidate = attach_scalar_flow_identity(candidate, item, base_facts)
+                    candidate = attach_scalar_supplier_masters(candidate, item, base_facts)
+                    candidate = attach_scalar_project_authority(candidate, item, base_facts)
+                    candidate = assemble_scalar_project_candidate(candidate, item, base_facts)
+                    assert candidate.project_facts is not None
+                    assert item["content_delta"]["base_root"] == base_facts["bucket_manifest"]["root"]
+                    assert item["content_delta"]["target_root"] == project_bucket_index(candidate.project_facts).root
+                    assert item["content_delta"]["target_delta_sequence"] == 1
+                    stored_root = (await _rows(repository, "select manifest from business_project_content_heads "
+                        "where project_id='project-1'"))[0]["manifest"]
+                    assert stored_root == project_bucket_index(candidate.project_facts).manifest()
+                    if field == "remark":
+                        assert item["dictionary_refs"] == base_facts["dictionary_refs"]
+                        original_leaf = next(row for row in base_facts["leaves"] if row["row_id"] == body.entity_id)
+                        assert item["normalized_presentation_leaf"]["recognized_cost_code_description"] == original_leaf["recognized_cost_code_description"]
+                        assert await _rows(repository, "select project_id,financial_revision from business_project_financial_heads order by project_id") == before
                 assert result.authoritative["financial_commit"]["changed_project_ids"] == changed_projects
                 assert result.authoritative["financial_commit"]["flow_revision"] == 2
                 assert len(json.dumps(result.model_dump(mode="json")).encode()) < 128 * 1024
