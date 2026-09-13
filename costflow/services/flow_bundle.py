@@ -13,6 +13,53 @@ class FlowBundleError(ValueError):
     """No candidate from this transfer may be activated."""
 
 
+class SharedStringList(list):
+    """Immutable JSON-compatible identity vector shared by verified rows."""
+
+    def _readonly(self, *args, **kwargs):
+        raise TypeError("shared FLOW identities are immutable")
+
+    __setitem__ = __delitem__ = __iadd__ = __imul__ = _readonly
+    append = clear = extend = insert = pop = remove = reverse = sort = _readonly
+
+    def __copy__(self):
+        return self
+
+    def __deepcopy__(self, memo):
+        return self
+
+
+def _shared_vectors(raw):
+    if not isinstance(raw, list):
+        raise FlowBundleError("shared vector dictionary missing")
+    vectors, seen = [], set()
+    for value in raw:
+        if not isinstance(value, list) or len(value) < 2 or any(not isinstance(item, str) for item in value):
+            raise FlowBundleError("invalid shared identity vector")
+        key = tuple(value)
+        if key in seen:
+            raise FlowBundleError("duplicate shared identity vector")
+        seen.add(key)
+        vectors.append(SharedStringList(value))
+    return vectors
+
+
+def _apply_vector_refs(target, fields, references, vectors):
+    if not isinstance(references, list):
+        raise FlowBundleError("invalid shared identity references")
+    previous = -1
+    for pair in references:
+        if (not isinstance(pair, list) or len(pair) != 2 or any(type(index) is not int for index in pair)
+                or pair[0] <= previous or pair[0] >= len(fields) or pair[1] < 0 or pair[1] >= len(vectors)):
+            raise FlowBundleError("invalid shared identity reference")
+        previous = pair[0]
+        key = fields[pair[0]]
+        if (key not in {"record_row_ids", "record_project_ids", "project_ids"}
+                or key not in target or target[key] is not None):
+            raise FlowBundleError("shared identity reference has invalid target")
+        target[key] = vectors[pair[1]]
+
+
 def _unique_object(pairs):
     result = {}
     for key, value in pairs:
@@ -95,12 +142,13 @@ def read_flow_bundle(chunks):
             kind = frame.get("type")
             if header is None:
                 if (kind != "header" or frame.get("protocol") != "flow_bundle.v1"
-                        or frame.get("row_encoding") != "normalized-row-arrays.v1"
+                        or frame.get("row_encoding") not in {"normalized-row-arrays.v1", "normalized-row-arrays.v2"}
                         or frame.get("preferences_resource") != "/runtime/flow/preferences"
                         or not isinstance(frame.get("envelope"), dict)
                         or type(frame.get("expected_rows")) is not int or frame["expected_rows"] < 0):
                     raise FlowBundleError("invalid bundle header")
                 header = frame
+                shared_encoding = frame["row_encoding"] == "normalized-row-arrays.v2"
                 row_fields = _fields(header.get("row_fields"))
                 value_fields = _fields(header.get("value_fields"))
                 if "values" in row_fields:
@@ -109,16 +157,20 @@ def read_flow_bundle(chunks):
                 if kind != "dictionary" or not isinstance(frame.get("payload_metadata"), dict):
                     raise FlowBundleError("bundle dictionary missing")
                 payload = frame["payload_metadata"]
+                vectors = _shared_vectors(frame.get("shared_vectors")) if shared_encoding else []
                 if "rows" in payload:
                     raise FlowBundleError("dictionary contains rows")
             elif kind == "rows":
                 if not isinstance(frame.get("rows"), list) or not frame["rows"]:
                     raise FlowBundleError("invalid rows frame")
                 for entry in frame["rows"]:
-                    if not isinstance(entry, list) or len(entry) != 4:
+                    if not isinstance(entry, list) or len(entry) != (6 if shared_encoding else 4):
                         raise FlowBundleError("invalid bundle row")
                     row = _restore(row_fields, entry[0], entry[2])
                     row["values"] = _restore(value_fields, entry[1], entry[3])
+                    if shared_encoding:
+                        _apply_vector_refs(row, row_fields, entry[4], vectors)
+                        _apply_vector_refs(row["values"], value_fields, entry[5], vectors)
                     identity = row.get("row_key")
                     if not isinstance(identity, str) or not identity or identity in identities:
                         raise FlowBundleError("invalid or duplicate row identity")

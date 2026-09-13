@@ -3197,3 +3197,13 @@ and runtime content hashes before returning a candidate. Preferences are then fe
 separately for the expected account/scope. Integrity failures do not re-download the
 bundle; existing session registration retry preserves negotiation and identity.
 The default remains legacy pending single-store integration and real qualification.
+
+
+The staged bundle's `normalized-row-arrays.v2` encoding adds shared identity vectors.
+Only repeated string lists under `record_row_ids`, `record_project_ids` and
+`project_ids` are referenced; other business/permission values remain unchanged.
+The client validates reference types/ranges/targets and restores JSON-compatible
+read-only shared lists before content-hash verification. Copy/deepcopy retain those
+lists; callers replace row data rather than mutating a shared identity list. The
+reader keeps row-array v1 compatibility. This does not yet provide the P5 row store
+or shared edit templates.

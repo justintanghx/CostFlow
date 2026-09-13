@@ -171,3 +171,74 @@ def test_bundle_session_retry_preserves_stream_negotiation():
         assert len(calls) == 2 and len(registrations) == 1
     finally:
         adapter.close()
+
+
+def _shared_fixture():
+    identities = [f"identity-{index:04}" for index in range(200)]
+    rows = [{"row_key": f"r{index}", "record_row_ids": identities,
+             "values": {"row_id": f"r{index}", "record_id": 1,
+                        "record_row_ids": identities, "project_ids": ["p1", "p2"]}}
+            for index in range(100)]
+    payload = {"view_key": "flow", "complete": True, "total_count": len(rows), "rows": rows, "preferences": {}}
+    metadata = {"view_key": "flow", "scope_key": "p1", "revision": "1", "total_count": len(rows),
+                "full_content_hash": canonical_flow_content_hash(rows), "content_hash": canonical_snapshot_content_hash(payload)}
+    return metadata, payload, encode_flow_bundle(metadata, payload)
+
+
+def test_sibling_vectors_are_transmitted_once_and_shared_readonly_after_validation():
+    import copy
+
+    metadata, payload, encoded = _shared_fixture()
+    body = gzip.decompress(encoded)
+    frames = [json.loads(line) for line in body.splitlines()]
+    assert frames[0]["row_encoding"] == "normalized-row-arrays.v2"
+    assert len(frames[1]["shared_vectors"]) == 2
+    assert body.count(b"identity-0001") == 1
+    assert len(body) < len(json.dumps(payload).encode()) / 10
+    result = read_flow_bundle([encoded])
+    assert result == {**metadata, "payload": payload}
+    rows = result["payload"]["rows"]
+    shared = rows[0]["record_row_ids"]
+    assert shared is rows[0]["values"]["record_row_ids"] is rows[-1]["record_row_ids"]
+    assert copy.deepcopy(shared) is shared
+    with pytest.raises(TypeError, match="immutable"):
+        shared.append("new")
+    with pytest.raises(TypeError, match="immutable"):
+        shared[0] = "changed"
+    assert rows[-1]["record_row_ids"][0] == "identity-0000"
+
+
+@pytest.mark.parametrize("fault", ["range", "target", "duplicate_ref", "catalog", "catalog_duplicate"])
+def test_shared_vector_tampering_is_rejected_even_with_new_body_digest(fault):
+    _, _, encoded = _shared_fixture()
+    frames = [json.loads(line) for line in gzip.decompress(encoded).splitlines()]
+    entry = frames[2]["rows"][0]
+    if fault == "range":
+        entry[4][0][1] = 999
+    elif fault == "target":
+        index = frames[0]["row_fields"].index("row_key")
+        entry[0][index] = None
+        entry[4] = [[index, 0]]
+    elif fault == "duplicate_ref":
+        entry[4].append(entry[4][0])
+    elif fault == "catalog":
+        frames[1]["shared_vectors"][0][0] = "forged"
+    else:
+        frames[1]["shared_vectors"].append(frames[1]["shared_vectors"][0])
+    prefix = b"".join(json.dumps(frame, ensure_ascii=False).encode() + b"\n" for frame in frames[:-1])
+    frames[-1]["body_sha256"] = hashlib.sha256(prefix).hexdigest()
+    wire = gzip.compress(prefix + json.dumps(frames[-1]).encode() + b"\n")
+    with pytest.raises(FlowBundleError):
+        read_flow_bundle([wire])
+
+
+def test_reader_keeps_legacy_row_array_encoding_compatible():
+    metadata, payload, encoded = _fixture()
+    frames = [json.loads(line) for line in gzip.decompress(encoded).splitlines()]
+    frames[0]["row_encoding"] = "normalized-row-arrays.v1"
+    del frames[1]["shared_vectors"]
+    for frame in frames[2:-1]:
+        frame["rows"] = [row[:4] for row in frame["rows"]]
+    prefix = b"".join(json.dumps(frame, ensure_ascii=False).encode() + b"\n" for frame in frames[:-1])
+    frames[-1]["body_sha256"] = hashlib.sha256(prefix).hexdigest()
+    assert read_flow_bundle([gzip.compress(prefix + json.dumps(frames[-1]).encode() + b"\n")]) == {**metadata, "payload": payload}

@@ -322,11 +322,42 @@ FLOW_BUNDLE_PROTOCOL = "flow_bundle.v1"
 FLOW_BUNDLE_MEDIA_TYPE = "application/x-costflow-flow-bundle+ndjson"
 
 
+_FLOW_SHARED_VECTOR_FIELDS = frozenset({"record_row_ids", "record_project_ids", "project_ids"})
+
+
+def _flow_shared_vectors(rows):
+    counts = {}
+    for row in rows:
+        for source in (row, row["values"]):
+            for field in _FLOW_SHARED_VECTOR_FIELDS:
+                value = source.get(field)
+                if isinstance(value, (list, tuple)) and len(value) >= 2 and all(isinstance(item, str) for item in value):
+                    key = tuple(value)
+                    counts[key] = counts.get(key, 0) + 1
+    vectors = [key for key, count in counts.items() if count > 1]
+    return vectors, {key: index for index, key in enumerate(vectors)}
+
+
+def _flow_row_array(fields, source, vector_indices):
+    values, references = [], []
+    for index, field in enumerate(fields):
+        value = source.get(field)
+        vector = (tuple(value) if field in _FLOW_SHARED_VECTOR_FIELDS and isinstance(value, (list, tuple))
+                  and all(isinstance(item, str) for item in value) else None)
+        reference = vector_indices.get(vector)
+        if reference is not None:
+            references.append([index, reference])
+            value = None
+        values.append(value)
+    return values, references
+
+
 def _flow_bundle_parts(metadata, payload):
     """Emit lossless row arrays; the end digest covers exact preceding frame bytes."""
     rows = payload["rows"]
     row_fields = sorted({key for row in rows for key in row if key != "values"})
     value_fields = sorted({key for row in rows for key in row["values"]})
+    vectors, vector_indices = _flow_shared_vectors(rows)
     digest = hashlib.sha256()
     decoded_bytes = 0
 
@@ -347,18 +378,20 @@ def _flow_bundle_parts(metadata, payload):
         yield b"\n"
 
     yield from emit({"type": "header", "protocol": FLOW_BUNDLE_PROTOCOL,
-        "row_encoding": "normalized-row-arrays.v1", "envelope": metadata,
+        "row_encoding": "normalized-row-arrays.v2", "envelope": metadata,
         "preferences_resource": "/runtime/flow/preferences",
         "expected_rows": len(rows), "row_fields": row_fields, "value_fields": value_fields})
     yield from emit({"type": "dictionary", "payload_metadata": {
-        key: value for key, value in payload.items() if key != "rows"}})
+        key: value for key, value in payload.items() if key != "rows"}, "shared_vectors": vectors})
     for row in rows:
         values = row["values"]
+        row_array, row_refs = _flow_row_array(row_fields, row, vector_indices)
+        value_array, value_refs = _flow_row_array(value_fields, values, vector_indices)
         yield from emit({"type": "rows", "rows": [[
-            [row.get(key) for key in row_fields],
-            [values.get(key) for key in value_fields],
+            row_array, value_array,
             [index for index, key in enumerate(row_fields) if key not in row],
             [index for index, key in enumerate(value_fields) if key not in values],
+            row_refs, value_refs,
         ]]})
     yield from emit({"type": "end", "actual_rows": len(rows),
         "full_content_hash": metadata["full_content_hash"],

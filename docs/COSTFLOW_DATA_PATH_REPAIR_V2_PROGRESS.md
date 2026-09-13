@@ -25,8 +25,8 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 | P1 | In progress | Exact changed-output write scope; source diff protocol; no stamp-only UPDATE |
 | P2 | Shared proofs and version publisher implemented; qualification in progress | Shared proof references; independent immutable project versions; compatible readers |
 | P3 | Staged single-edit repository and scoped response/event deltas connected; desktop/complete root protocol pending | Atomic financial edit and bounded authoritative ACK/SSE |
-| P4 | Complete reader removes internal page loop and repeated inventory query; streaming protocol pending | One consistent FLOW scan; complete gzip NDJSON; one streaming decode |
-| P5 | Pending | Single row store, 256-bucket roots, local display changes |
+| P4 | Single detail query and staged cached NDJSON/HTTPX validation connected; sharing and qualification pending | One consistent FLOW scan; complete gzip NDJSON; one streaming decode |
+| P5 | Shared identity vectors implemented; row store and bucket roots pending | Single row store, 256-bucket roots, local display changes |
 | P6 | Pending | Independent analysis_enabled; archive and restore manual content |
 | P7 | Pending | Candidate fetch, editable reconciliation, atomic accounting, formatted Excel |
 | P8 | In progress | Session, navigation, source timestamps, supplier directories, metrics |
@@ -35,6 +35,31 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 No production changes, final Gate, production migrations or performance claims have been
 made. Each status requires evidence; a passing pure helper test does not satisfy
 PostgreSQL, real UI, independent clients or the full-scale timing requirements.
+
+## Shared FLOW identity vectors checkpoint, 2026-09-13
+
+- The staged bundle emits `normalized-row-arrays.v2`: repeated string lists in
+  `record_row_ids`, `record_project_ids` and `project_ids` live once in a shared
+  vector dictionary. Row/value arrays carry explicit checked references; missing
+  and null remain distinct. Unique vectors remain inline to avoid gratuitous
+  dictionary overhead. Both row-array v1 and v2 are accepted by the client reader.
+- Decoder references resolve only to the allowlisted identity-list fields, with
+  ordered unique indices and range/type checks. Shared lists reject ordinary
+  mutations and preserve identity through copy/deepcopy, so matching leaf/row/value
+  locations reuse one list without silently mutating other rows. Full payload and
+  FLOW hashes still verify after restoration; no authority fields are omitted.
+- Controlled sample: 100 leaves reuse 200 sibling IDs plus project IDs; each sibling
+  string appears once on wire and decoded body is under 10% of the original JSON
+  sample. This is structural evidence, not full-size production memory acceptance.
+- Stream/vector suite: 24 passed in 4.49 s, `.codex/flow-shared-vectors-final.xml`.
+  Server/legacy regression: 108 passed in 13.08 s,
+  `.codex/flow-shared-vectors-regression.xml`. Ruff/whitespace passed. Tests reject
+  out-of-range/duplicate references, references aimed at nonidentity fields,
+  dictionary tampering and duplicate dictionary entries even with a rebuilt frame
+  digest; the authoritative content hashes cannot be bypassed by that digest.
+- Edit templates, column/style sharing, single row store, bucket roots, direct
+  database-cursor encoding, GUI convergence and complete-scale qualification remain
+  pending. Production/default protocol selection remains unchanged; no final Gate.
 
 ## FLOW bundle streaming client checkpoint, 2026-09-13
 
