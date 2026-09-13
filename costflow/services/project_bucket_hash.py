@@ -8,7 +8,7 @@ supplies the target root. Hashing a local candidate alone grants no authority.
 import json
 import re
 
-from .flow_bucket_hash import FlowBucketIndex, _bucket_hash, _hash, bucket_id
+from .flow_bucket_hash import FlowBucketIndex, _hash, _prepare_bucket_patch
 
 
 class ProjectBucketIndex(FlowBucketIndex):
@@ -365,66 +365,6 @@ def prepare_project_bucket_patch(manifest, *, org_id, project_id, buckets, befor
     _index_type(schema)
     context = {"schema": schema, "org_id": org_id, "project_id": project_id}
     project_node_key(org_id, project_id)
-    hashes = manifest.get("bucket_hashes") if isinstance(manifest, dict) else None
-    def valid_hash(value):
-        return isinstance(value, str) and re.fullmatch(r"[0-9a-f]{64}", value) is not None
-    if (not isinstance(manifest, dict)
-            or manifest.get("context_hash") != _hash(context) or type(manifest.get("row_count")) is not int
-            or manifest["row_count"] < 0 or not isinstance(hashes, list) or len(hashes) != 256
-            or not all(valid_hash(value) for value in hashes)
-            or manifest.get("root") != _hash({"schema": schema,
-                "context_hash": _hash(context), "row_count": manifest["row_count"], "buckets": hashes})):
-        raise ValueError("project bucket baseline manifest is invalid")
-    upserts, deletes = list(upserts), list(deletes)
-    if any(not isinstance(row, dict) for row in upserts):
-        raise ValueError("project bucket upsert is malformed")
-    keys = [row.get("row_key") for row in upserts] + deletes
-    touched = {bucket_id(key) for key in keys}
-    if len(keys) != len(set(keys)):
-        raise ValueError("project bucket patch repeats a node identity")
-    if (not isinstance(buckets, dict) or any(type(number) is not int for number in buckets)
-            or set(buckets) != touched):
-        raise ValueError("project bucket patch requires exactly its touched buckets")
-    working = {}
-    for number, rows in buckets.items():
-        if (not isinstance(rows, dict) or any(bucket_id(key) != number or not valid_hash(value) for key, value in rows.items())
-                or _bucket_hash(rows) != hashes[number]):
-            raise ValueError("project content bucket differs from its baseline manifest")
-        working[number] = dict(rows)
-    before = {}
-    for row in before_nodes:
-        if not isinstance(row, dict) or row.get("row_key") not in keys:
-            raise ValueError("project content before-image is outside the patch")
-        key = row["row_key"]
-        if key in before:
-            raise ValueError("project content before-image repeats a node identity")
-        before[key] = _hash(row)
-    for key in keys:
-        if working[bucket_id(key)].get(key) != before.get(key):
-            raise ValueError("project content before-image differs from its published baseline")
-    removed = []
-    for key in deletes:
-        if working[bucket_id(key)].pop(key, None) is None:
-            raise ValueError("project bucket deletion is absent from its baseline")
-        removed.append(key)
-    updates = []
-    for row in upserts:
-        key = row["row_key"]
-        number, digest = bucket_id(key), _hash(row)
-        if working[number].get(key) != digest:
-            updates.append({"node_key": key, "bucket_id": number, "node_hash": digest})
-            working[number][key] = digest
-    count = manifest["row_count"] + sum(len(working[number]) - len(buckets[number]) for number in touched)
-    if count < 0:
-        raise ValueError("project bucket patch has an invalid node count")
-    target_hashes = list(hashes)
-    for number, rows in working.items():
-        target_hashes[number] = _bucket_hash(rows)
-    target = {"schema": schema, "context_hash": _hash(context), "row_count": count,
-              "bucket_hashes": target_hashes}
-    target["root"] = _hash({"schema": target["schema"], "context_hash": target["context_hash"],
-                            "row_count": count, "buckets": target_hashes})
-    return {"base_root": manifest["root"], "target_manifest": target, "upserted_hashes": updates,
-            "deleted_node_keys": removed,
-            "changed_bucket_hashes": {str(number): target_hashes[number] for number in sorted(touched)
-                                      if hashes[number] != target_hashes[number]}}
+    return _prepare_bucket_patch(manifest, schema=schema, base_context=context,
+        target_context=context, buckets=buckets, before_nodes=before_nodes,
+        upserts=upserts, deletes=deletes, label="project")

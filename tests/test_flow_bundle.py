@@ -19,6 +19,105 @@ from costflow.services.flow_bundle import FlowBundleError, read_flow_bundle
 from costflow.services.flow_row_store import FlowRowStore
 
 
+@pytest.mark.parametrize("change", ["replace", "insert", "delete", "metadata"])
+def test_server_flow_patch_uses_only_touched_buckets_and_matches_complete_bundle(monkeypatch, change):
+    from costflow.services import flow_bucket_hash
+
+    metadata, payload, encoded = _root_fixture()
+    base = read_flow_bundle([encoded])["payload"]["rows"]
+    old = base[0]
+    replacement = {**old, "values": {**old["values"], "remark": "changed"}}
+    upserts = [replacement] if change == "replace" else []
+    deletes = [old["row_key"]] if change == "delete" else []
+    if change == "insert":
+        upserts = [{**old, "row_key": "new-leaf", "entity_id": "new-leaf"}]
+    before = [old] if change in {"replace", "delete"} else []
+    rows = [row for row in base if row["row_key"] not in {*deletes, *(r["row_key"] for r in upserts)}] + upserts
+    target_payload = {**payload, "rows": rows, "projection_revision": "target-2", "total_count": len(rows)}
+    target_payload["paging"] = {**payload.get("paging", {}), "total_count": len(rows), "page_count": len(rows),
+                                "full_content_hash": canonical_flow_content_hash(rows)}
+    target_payload["paging"]["result_content_hash"] = target_payload["paging"]["full_content_hash"]
+    target_metadata = {**metadata, "revision": "target-2", "total_count": len(rows),
+                       "full_content_hash": target_payload["paging"]["full_content_hash"]}
+    target_context = flow_bucket_hash.bundle_root_context(target_metadata, target_payload)
+    expected = FlowBucketIndex(target_context, rows)
+    target_metadata["content_hash"] = expected.root
+    complete = read_flow_bundle([encode_flow_bundle(target_metadata, target_payload)])["payload"]["rows"]
+    touched = {bucket_id(row["row_key"]) for row in upserts} | {bucket_id(key) for key in deletes}
+    buckets = {number: dict(base.bucket_index.row_hashes(number)) for number in touched}
+    original_buckets = deepcopy(buckets)
+
+    def no_full_index(*args, **kwargs):
+        pytest.fail("server delta reconstructed the complete FLOW index")
+
+    with monkeypatch.context() as guard:
+        guard.setattr(FlowBucketIndex, "__init__", no_full_index)
+        patch = flow_bucket_hash.prepare_flow_bucket_patch(base.bucket_index.manifest(),
+            base_context=base.context, target_context=target_context, buckets=buckets,
+            before_rows=before, upserts=upserts, deletes=deletes)
+        candidate = base.prepare_delta(base_root=patch["base_root"], target_context=target_context,
+            target_root=patch["target_manifest"]["root"],
+            changed_bucket_hashes={int(key): value for key, value in patch["changed_bucket_hashes"].items()},
+            upserts=upserts, deletes=deletes)
+    assert buckets == original_buckets
+    assert candidate.bucket_index.manifest() == complete.bucket_index.manifest()
+    assert {row["row_key"]: row for row in candidate} == {row["row_key"]: row for row in complete}
+    assert len(patch["upserted_hashes"]) == len(upserts)
+    assert patch["deleted_node_keys"] == deletes
+
+
+@pytest.mark.parametrize("fault", ["root", "schema", "base_scope", "target_scope", "target_revision",
+    "missing_bucket", "extra_bucket", "bucket_value", "missing_before", "wrong_before",
+    "duplicate_before", "duplicate_upsert", "missing_delete", "conflicting_delete"])
+def test_server_flow_patch_rejects_unverified_baselines_without_mutating_buckets(fault):
+    from costflow.services.flow_bucket_hash import prepare_flow_bucket_patch
+
+    _, _, encoded = _fixture()
+    store = read_flow_bundle([encoded])["payload"]["rows"]
+    old = store[0]
+    replacement = {**old, "values": {**old["values"], "split_amount": 15}}
+    number = bucket_id(old["row_key"])
+    manifest = store.bucket_index.manifest()
+    args = {"base_context": store.context, "target_context": {**store.context, "revision": "2"},
+            "buckets": {number: dict(store.bucket_index.row_hashes(number))},
+            "before_rows": [old], "upserts": [replacement]}
+    if fault == "root":
+        manifest["root"] = "0" * 64
+    elif fault == "schema":
+        manifest["schema"] = "project_bucket_root.v2"
+    elif fault == "base_scope":
+        args["base_context"] = {**store.context, "scope_key": "other"}
+        args["target_context"]["scope_key"] = "other"
+    elif fault == "target_scope":
+        args["target_context"]["scope_key"] = "other"
+    elif fault == "target_revision":
+        args["target_context"]["revision"] = None
+    elif fault == "missing_bucket":
+        args["buckets"] = {}
+    elif fault == "extra_bucket":
+        args["buckets"][(number + 1) % 256] = dict(store.bucket_index.row_hashes((number + 1) % 256))
+    elif fault == "bucket_value":
+        args["buckets"][number][old["row_key"]] = "f" * 64
+    elif fault == "missing_before":
+        args["before_rows"] = []
+    elif fault == "wrong_before":
+        args["before_rows"] = [{**old, "row_revision": "forged"}]
+    elif fault == "duplicate_before":
+        args["before_rows"] = [old, old]
+    elif fault == "duplicate_upsert":
+        args["upserts"] = [replacement, replacement]
+    elif fault == "missing_delete":
+        key = "absent"
+        args["buckets"][bucket_id(key)] = dict(store.bucket_index.row_hashes(bucket_id(key)))
+        args["deletes"] = [key]
+    else:
+        args["deletes"] = [old["row_key"]]
+    unchanged = deepcopy(args["buckets"])
+    with pytest.raises(ValueError):
+        prepare_flow_bucket_patch(manifest, **args)
+    assert args["buckets"] == unchanged
+
+
 def test_row_store_retains_verified_rows_and_prepares_isolated_delta(monkeypatch):
     _, payload, encoded = _fixture()
     result = read_flow_bundle([encoded])

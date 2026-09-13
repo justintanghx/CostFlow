@@ -19,6 +19,37 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Shared server bucket patch calculation for FLOW (overall implementation incomplete)
+
+- Investigation confirmed that complete FLOW root construction has no server
+  incremental patch calculation entry; its index is currently built during the
+  full transfer. Project publication already verifies touched digest buckets and
+  server before-images. Extracted that existing algorithm into the shared FLOW
+  hash module; project publication continues through the same wrapper/schema.
+- Added `prepare_flow_bucket_patch` for an explicitly scoped FLOW base/target
+  context. It consumes only the manifest, complete touched hash buckets and
+  changed rows, verifies all before-images, and returns the new root/manifest,
+  changed bucket digests and changed row digests. It supports insertion,
+  replacement, deletion and metadata-only root changes without a full index
+  rebuild. It does not grant permission or claim transaction completion.
+- Tests start with actual encoded/decoded bundles and compare incremental row
+  store targets to independently rebuilt complete bundles. Four change kinds
+  match; fourteen corrupt/conflicting baseline cases fail without mutating input
+  buckets. Existing project patch contracts use the extracted implementation.
+  Focused selection: 26 passed (`.codex/flow-server-bucket-patch.xml`).
+- Real local PostgreSQL publication tests: 2 passed, including scoped physical
+  writes, before-image rejection, stale/no-op publication fences and rollback
+  after injected persistence failure (`.codex/shared-bucket-patch-postgres.xml`).
+  Related bundle/project facts/runtime regression: 279 passed, 1 large-row-store
+  performance case deselected (`.codex/shared-bucket-patch-regression.xml`). Ruff
+  and diff checks passed. These checks do not qualify complete-scale performance.
+- Still required: durable authorized FLOW hash baselines, binding their updates
+  to source/edit transactions and outbox, and applying their deltas through the
+  real client ACK/SSE path. Existing runtime snapshot cache stores compressed
+  bundles plus metadata, not this mutable publication baseline. Metadata-only
+  root changes must also CAS their head even with zero row writes. No migration,
+  protocol default, production data or release was changed in this checkpoint.
+
 ### FLOW root metadata cursor and cache identity (overall implementation incomplete)
 
 - Reproduced three failures through the real runtime/cache path: the lightweight
