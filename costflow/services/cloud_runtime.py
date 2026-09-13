@@ -2468,11 +2468,12 @@ class HttpCloudRuntime:
         if self.ensure_session_ready().user_id != ready.user_id:
             raise CloudRuntimeAuthError("account changed while submitting the edit", code="account_changed")
         _validate_mutation_result(result)
-        result = self._prepare_committed_financial_candidates(result, command, ready.user_id)
-        self._invalidate_authoritative_dependencies(result.payload)
+        invalidation_version = self._invalidate_authoritative_dependencies(result.payload)
+        result = self._prepare_committed_financial_candidates(result, command, ready.user_id,
+                                                              invalidation_version=invalidation_version)
         return result
 
-    def _prepare_committed_financial_candidates(self, result, command, account_id):
+    def _prepare_committed_financial_candidates(self, result, command, account_id, *, invalidation_version=None):
         from .project_facts import CANONICAL_FINANCIAL_SCHEMA
         from .scalar_edit_delta import (
             ScalarDeltaBaseMismatch,
@@ -2543,6 +2544,20 @@ class HttpCloudRuntime:
                     candidate = verify_scalar_candidate_content(candidate, item, snapshot.payload, operation_id=delta["operation_id"])
                 except ScalarDeltaBaseMismatch:
                     continue  # ACK/SSE may arrive after a newer independently verified generation.
+                if candidate.project_store is not None and invalidation_version is not None:
+                    target = SnapshotEnvelope(replace(snapshot.manifest,
+                        revision=candidate.project_store["revision"], content_hash_schema="project_bucket_root.v2",
+                        content_hash=candidate.project_store.bucket_index.root, event_sequence=event.event_sequence),
+                        candidate.project_store)
+                    with self._authority_lock:
+                        key = _scope_key(snapshot.manifest.scope)
+                        if (self._closed or self._scope_epoch(snapshot.manifest.scope) != invalidation_version
+                                or self._memory_snapshots.get(key) is not snapshot):
+                            continue
+                        activated = self._cache.commit_project_candidate(target, base=snapshot)
+                        self._memory_snapshots[key] = activated
+                        self._known_hashes[key] = activated.manifest.content_hash
+                        self._mark_scope_validated(activated.manifest.scope, invalidation_version)
                 candidates.append(candidate)
             return replace(result, financial_candidates=tuple(candidates))
         except (ValueError, TypeError, KeyError) as exc:

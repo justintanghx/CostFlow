@@ -21,6 +21,17 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ### Scalar display identity checkpoint (overall implementation incomplete)
 
+- Single-edit runtime ACK processing now invalidates before deriving candidates,
+  then commits root-verified candidates against the unchanged memory object and
+  authority epoch, retaining the new memory/cache generation as validated.
+  Focused runtime tests passed (79). The PostgreSQL result-parser/runtime test
+  confirms first-edit activation without another project download. It also
+  exposed a real remaining gap: each edit publishes a subsequent `__org__`
+  edit-history refresh, so the next project's previous_scope_sequence is ahead
+  until that metadata event is consumed. The test explicitly expects deferral
+  for those later ACKs; it does not call the continuous ACK path complete.
+  Metadata-event bridging, SSE activation, GUI apply and performance are pending.
+
 - Root-backed project facts now pass their explicit hash schema through unpack,
   native view construction, normalized view construction and source-authority
   validation. Mutable dictionaries cannot claim root authority. Legacy missing
