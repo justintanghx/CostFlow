@@ -1693,6 +1693,24 @@ class PostgresReadModelProvider:
             max_limit=1_000,
         )
 
+    def flow_patch_rows(self, *, project_ids: tuple[str, ...], row_ids: tuple[str, ...]) -> list[dict[str, Any]]:
+        """Read exact FLOW before/after images on the caller's locked transaction.
+
+        This internal reader makes no completeness or publication claim. Its
+        caller owns authorization, dependency locks, revision and outbox fences.
+        Empty identities mean no rows; absent/deleted/foreign rows stay absent.
+        """
+        if self._query_runner is None:
+            raise ValueError("FLOW patch rows require a transaction-owned reader")
+        if not isinstance(row_ids, tuple) or any(not isinstance(key, str) or not key or key != key.strip() for key in row_ids):
+            raise ValueError("FLOW patch row identities are malformed")
+        if not isinstance(project_ids, tuple) or any(not isinstance(key, str) or not key or key != key.strip() for key in project_ids):
+            raise ValueError("FLOW patch project identities are malformed")
+        if not row_ids:
+            return []
+        return self._flow_projection(project_ids=project_ids, limit=1, cursor="", max_limit=1,
+                                     patch_row_ids=tuple(sorted(set(row_ids))))["details"]
+
     def flow_record(self, *, source_key: str, record_key: str) -> dict[str, Any]:
         """Return one complete source record and every current authoritative leaf."""
 
@@ -1999,7 +2017,10 @@ class PostgresReadModelProvider:
         event_sequence: int = 0,
         exact_record: tuple[str, str] | None = None,
         complete_scan: bool = False,
+        patch_row_ids: tuple[str, ...] | None = None,
     ) -> dict[str, Any]:
+        if patch_row_ids is not None and (complete_scan or cursor or exact_record is not None):
+            raise ValueError("FLOW patch cannot combine complete or paged reads")
         if complete_scan and (cursor or exact_record is not None):
             raise ValueError("complete FLOW scan cannot accept a cursor or record filter")
         clean_project_ids = tuple(
@@ -2017,26 +2038,28 @@ class PostgresReadModelProvider:
                     ) from exc
                 raise
 
-        outputs = fetch(
-            """select output_revision, source_key, source_batch_id,
-                      detail_rows, rollup_rows, created_at
-            from business_flow_projection_outputs
-            order by output_revision desc
-            limit 1""",
-            (),
-        )
-        if not outputs:
-            raise ReadModelUnavailable("flow projection output is unavailable")
-        output = outputs[0]
-        output_revision = _int(output.get("output_revision"))
-        if output_revision <= 0:
-            raise ReadModelUnavailable("flow projection output revision is unavailable")
-        generated_at = _text(output.get("created_at"))
-        if not generated_at:
-            raise ReadModelUnavailable("flow projection output timestamp is unavailable")
-        output_revision, generated_at = self._flow_scope_generation(
-            clean_project_ids, output_revision, generated_at,
-        )
+        output_revision, generated_at = 0, ""
+        if patch_row_ids is None:
+            outputs = fetch(
+                """select output_revision, source_key, source_batch_id,
+                          detail_rows, rollup_rows, created_at
+                from business_flow_projection_outputs
+                order by output_revision desc
+                limit 1""",
+                (),
+            )
+            if not outputs:
+                raise ReadModelUnavailable("flow projection output is unavailable")
+            output = outputs[0]
+            output_revision = _int(output.get("output_revision"))
+            if output_revision <= 0:
+                raise ReadModelUnavailable("flow projection output revision is unavailable")
+            generated_at = _text(output.get("created_at"))
+            if not generated_at:
+                raise ReadModelUnavailable("flow projection output timestamp is unavailable")
+            output_revision, generated_at = self._flow_scope_generation(
+                clean_project_ids, output_revision, generated_at,
+            )
         # Cursor identity is bound to the projection revision and authority
         # scope.  The durable event cursor is validated independently by the
         # runtime envelope, so including it here would invalidate every cached
@@ -2118,7 +2141,7 @@ class PostgresReadModelProvider:
                     list(clean_project_ids),
                     self._org_id,
                 )
-                if complete_scan:
+                if complete_scan or patch_row_ids is not None:
                     # Complete FLOW publishes leaves, never ancestor rows. Keep
                     # the selected facts directly instead of recursively expanding
                     # parents and joining their multi-column identities back to
@@ -2190,7 +2213,7 @@ class PostgresReadModelProvider:
                 recognized_project_sql,
                 split_amount_sql=split_amount_sql,
                 recognized_project_name_sql=recognized_project_name_sql,
-            )
+            ) if patch_row_ids is None else "''::text"
             adjustment_join_sql = (
                 "left join flow_history_logs adjustment "
                 "on adjustment.org_id=leaf.org_id and adjustment.row_id=leaf.row_id"
@@ -2530,6 +2553,10 @@ class PostgresReadModelProvider:
                 {adjustment_join_sql}
                 where leaf.org_id=%s and leaf.is_leaf=true
             """
+            if patch_row_ids is not None:
+                detail_query += " and leaf.row_id=any(%s::text[])"
+                detail_query += f" order by {cursor_project_sql},leaf.record_id,leaf.sort_order,leaf.row_id,leaf.source_key"
+                return {"details": [_flow_detail(row) for row in fetch(detail_query, (*detail_params, list(patch_row_ids)))]}
             if exact_record is not None:
                 exact_source_key, exact_record_key = exact_record
                 detail_query += """

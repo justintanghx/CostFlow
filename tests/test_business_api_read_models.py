@@ -1693,7 +1693,7 @@ def test_postgres_read_model_provider_builds_presented_views_and_revisions() -> 
         observed_queries.append(query.casefold())
         observed_calls.append((" ".join(query.casefold().split()), params))
         lowered = " ".join(query.casefold().split())
-        if "business_project_rollup_snapshot_rows" in lowered:
+        if "business_project_financial_snapshot_read" in lowered:
             return [
                 {
                     "output_revision": 17,
@@ -1801,10 +1801,11 @@ def test_postgres_read_model_provider_builds_presented_views_and_revisions() -> 
     assert cost_summary["rows"][0]["values"]["summary_budget_amount"] == 1000.0
     assert not any("from business_flow_projection_leaf_rows" in query for query in observed_queries)
     assert not any("from split_rows" in query for query in observed_queries)
-    assert any("business_project_rollup_snapshot_rows" in query for query in observed_queries)
+    assert any("business_project_financial_snapshot_read" in query for query in observed_queries)
     assert not any("from cloud_cost_snapshots" in query for query in observed_queries)
-    snapshot_queries = [query for query, params in observed_calls if params == ("local",)]
-    assert any("business_project_rollup_snapshot_rows" in query for query in snapshot_queries)
+    snapshot_queries = [query for query, params in observed_calls if params == ("local", "local")]
+    assert any("business_project_financial_snapshot_read" in query and "business_project_financial_heads" in query
+               for query in snapshot_queries)
     assert cost_summary["hidden_columns"] == ["summary_budget_overrun"]
     assert cost_summary["entity_revisions"] == {
         "project-1:override_pending_cost": 5,
@@ -1848,7 +1849,7 @@ def test_postgres_cost_summary_reads_one_complete_immutable_projection() -> None
     def runner(query: str, params: tuple) -> list[dict]:
         lowered = " ".join(query.casefold().split())
         observed.append(lowered)
-        if "business_project_rollup_snapshot_rows" in lowered:
+        if "business_project_financial_snapshot_read" in lowered:
             return [
                 {
                     "output_revision": 19,
@@ -1900,7 +1901,7 @@ def test_postgres_cost_summary_reads_one_complete_immutable_projection() -> None
     assert view["rows"][0]["values"] == values
     assert view["eligible_project_ids"] == ["project-1"]
     assert view["rows"][0]["project_revision"] == 19
-    assert any("business_project_rollup_snapshot_rows" in query for query in observed)
+    assert any("business_project_financial_snapshot_read" in query for query in observed)
 
 
 def test_postgres_read_model_provider_fails_closed_for_required_snapshot_tables() -> None:

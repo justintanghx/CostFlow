@@ -14,6 +14,86 @@ from tests.test_project_analysis_outputs_postgres import _seed
 postgres_dsn = _postgres_dsn
 
 
+@pytest.mark.parametrize("postgres_dsn", ["081"], indirect=True)
+def test_flow_patch_rows_match_complete_rows_in_owning_transaction(postgres_dsn, monkeypatch, record_property):
+    monkeypatch.setenv("BUSINESS_PROJECT_PUBLICATION_MODE", "deferred_v1")
+
+    async def exercise():
+        repository = PostgresBusinessRepository(postgres_dsn)
+        try:
+            await _seed(repository)
+            async with repository._pool.connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute("insert into business_flow_projection_leaf_rows(org_id,source_key,record_key,record_id,"
+                        "row_id,level,sort_order,is_leaf,recognized_project_id,split_amount,output_revision) values "
+                        "('local','ramp','published-1',901,'peer-project-row',0,3,true,'project-2',10,1),"
+                        "('foreign','ramp','published-1',901,'private-row',0,0,true,'private-project',10,1)")
+                    requested = ("published-1-0", "peer-project-row", "private-row", "absent-row")
+                    await cur.execute("insert into business_adjustment_history(source_key,source_name,reference_key,payload) "
+                        "select 'history-'||n,'fixture',case when n=1 then 'published-1-0' else 'unrelated-'||n end,"
+                        "'{\"old_value\":\"before\",\"new_value\":\"after\"}'::jsonb from generate_series(1,10000) n")
+                    await cur.execute("analyze business_adjustment_history")
+
+                    async def read(projects, *, patch):
+                        queries = []
+
+                        def build(fetchall):
+                            def counted(sql, params):
+                                queries.append((sql, params))
+                                return fetchall(sql, params)
+
+                            provider = PostgresReadModelProvider("", query_runner=counted, query_runner_trust_jsonb=True)
+                            if patch:
+                                return provider.flow_patch_rows(project_ids=projects, row_ids=requested)
+                            return provider.read_complete_flow_projection_at_event(project_ids=projects, event_sequence=0)["details"]
+
+                        return await _build_with_transaction_reader(cur, build), queries
+
+                    for projects in ((), ("project-1",), ("project-2",), ("empty-project",)):
+                        complete, _ = await read(projects, patch=False)
+                        patch, queries = await read(projects, patch=True)
+                        assert patch == [row for row in complete if row["row_id"] in requested]
+                        assert len(queries) == 1
+                        assert "leaf.row_id=any" in queries[0][0]
+                        assert "business_flow_projection_outputs" not in queries[0][0]
+                        assert "business_change_events" not in queries[0][0]
+                        assert all(row["row_id"] != "private-row" for row in patch)
+                        if not projects:
+                            sql, params = queries[0]
+                            await cur.execute("explain (analyze,format json) " + sql, params)
+                            explained = next(iter((await cur.fetchone()).values()))[0]
+                            nodes = [explained["Plan"]]
+                            for node in nodes:
+                                nodes.extend(node.get("Plans", []))
+                            history = [node for node in nodes if node.get("Relation Name") == "business_adjustment_history"]
+                            assert history and not any(node["Node Type"] == "Seq Scan" for node in history), history
+                            assert sum(node.get("Rows Removed by Filter", 0) for node in history) == 0
+                            record_property("patch_sql_execution_ms", explained["Execution Time"])
+                            record_property("patch_sql_planning_ms", explained["Planning Time"])
+                            record_property("patch_history_scan_types", ",".join(node["Node Type"] for node in history))
+
+                    before, _ = await read((), patch=True)
+                    # A pending typed write must be visible through this reader,
+                    # without publishing or reading a new organization snapshot.
+                    await cur.execute("update business_flow_projection_leaf_rows set split_amount=3500,"
+                                      "recognized_cost_code='01-01-0000',recognized_cost_code_state='user' "
+                                      "where org_id='local' and row_id='published-1-0'")
+                    after, _ = await read((), patch=True)
+                    complete, _ = await read((), patch=False)
+                    assert after == [row for row in complete if row["row_id"] in requested]
+                    target = next(row for row in after if row["row_id"] == "published-1-0")
+                    previous = next(row for row in before if row["row_id"] == "published-1-0")
+                    assert target["split_amount"] == 3500 and target["flow_amount"] == previous["flow_amount"]
+                    assert target["recognized_cost_code"] == "01-01-0000 Labor"
+                    assert target["recognized_cost_code_state"] == "user"
+                    assert next(row for row in before if row["row_id"] == "peer-project-row") == next(
+                        row for row in after if row["row_id"] == "peer-project-row")
+        finally:
+            await repository._pool.close()
+
+    _run_async(exercise())
+
+
 @pytest.mark.parametrize("postgres_dsn", ["080"], indirect=True)
 @pytest.mark.parametrize("scope_key", ["project-1", "__org__"])
 def test_complete_flow_api_registers_fenced_digest_baseline(postgres_dsn, monkeypatch, scope_key):

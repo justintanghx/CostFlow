@@ -19,6 +19,43 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Exact transactional FLOW rows and indexed history lookup (overall implementation incomplete)
+
+- Added `PostgresReadModelProvider.flow_patch_rows` for transaction-owned
+  readers. It reuses the complete FLOW detail SQL and `_flow_detail`, reads
+  only explicit leaf IDs in the supplied organization/project scope, and does
+  not read output heads, event cursors, full inventories, footer aggregates or
+  source-record bundles. Empty identities return no rows; malformed scopes and
+  non-transaction-owned use fail explicitly. It does not claim a complete view
+  or replace the caller's authorization and publication fences.
+- A real PostgreSQL test compares exact rows with independently complete
+  results for organization, two project scopes and an empty scope. It observes
+  an uncommitted recognized amount/code update, preserves the source amount and
+  the other project's row, and excludes foreign/missing identities. Each exact
+  read executes one SQL statement. This is a row-producer prerequisite, not
+  proof that the scalar mutation endpoint now publishes a complete FLOW delta.
+- `EXPLAIN ANALYZE` exposed an additional amplification: with 10,000 history
+  rows, two selected leaves caused two sequential history scans (about 8.1 ms
+  per loop in that failing local run). Migration `081` adds secondary indexes
+  for reference, payload row ID and payload record ID. The same check then
+  used a bitmap heap scan with no filtered history rows; the whole exact query
+  measured 3.259 ms execution and 8.271 ms planning. These small-fixture times
+  are neither a full edit P95 nor a production performance qualification.
+- New PostgreSQL contract passed. The initial broader runs failed with
+  `MemoryError` and a pytest output `OSError`; no green result was inferred.
+  Serial read-model/shadow-gate regression then identified two stale mocks of
+  the old snapshot table. Their SQL fixtures now follow the current version-head
+  plus legacy-read relation, retaining persisted totals/revisions and the ban
+  on live summary aggregation. The final regression passed **91 tests**.
+  Serial complete-reader parity retry passed **3 PostgreSQL cases** with 1,010
+  added rows, retaining all prior full-versus-page content and scan assertions.
+  The 40,000-row performance case was not rerun under the host memory anomaly.
+- Migration `081` has run only in an isolated local test schema. Ordinary
+  scalar/source ACK and SSE producer integration, commit/delivery cursor
+  binding, complete-size memory/performance, independent clients, final Gate,
+  rehearsal, default cutover and production release remain open. No production
+  or system-service change, cleanup or full Gate was performed for this slice.
+
 ### Persist compact FLOW context for transactional patches (overall implementation incomplete)
 
 - A failing minimal check confirmed that the previous context still embedded
