@@ -38,6 +38,17 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 - Retained five canonical byte/rejection regression contracts; all five passed
   again against the original implementation. Further stage profiling is needed;
   no performance acceptance, final Gate, migration or release is claimed.
+- Follow-up temporary cProfile around the real 40,003-row decoder completed:
+  358,820,900 calls and 155.657 seconds under profiling. Snapshot canonical
+  hashing accounted for 111.600 seconds and 34,043,164 JSON tokens; recursive
+  immutable-value construction 20.929 seconds, legacy business hash 9.205,
+  bucket/store construction 5.533, JSON loads 3.290, gzip decode 0.815. These
+  instrumented durations locate work, not unprofiled latency acceptance.
+  Evidence: `.codex/complete-flow-api-40000-decoder-profile.xml`. Removed the
+  temporary profiler and restored the fixture's diagnostic 180-second timeout.
+  Next target is bounded whole-fact canonical encoding without repeated subtree
+  scans, followed by immutable representation construction; preserve byte parity
+  and all existing complete-body/root checks.
 
 ### Real 40,003-row API-to-decoder path and scoped SQL repair (overall implementation incomplete)
 
