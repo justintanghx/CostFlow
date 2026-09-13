@@ -19,6 +19,23 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Last-supplier removal and restoration evidence (overall implementation incomplete)
+
+- Extended the real PostgreSQL/two-runtime chain from three to seven edits:
+  remark, amount, remark, sole supplier B's dynamic-cost exclusion/restoration,
+  then B-to-A and A-to-B recognition changes. Both ACK/metadata arrival orders
+  pass. Each step checks exact supplier bodies and authority keys, server/client
+  root parity, independent-client convergence and encrypted-cache reopening.
+- Both adapters retain one complete download each. Changed bucket writes remain
+  exact. Supplier/authority membership changes additionally update one protected
+  reference-layout row; the old scalar-only row-count assertion was corrected
+  to assert this specific structural write and unchanged unrelated blocks.
+- Two parametrized PostgreSQL chains passed (25.63 seconds for the test run,
+  not user operation latency). Ruff and diff checks passed. This closes the
+  last-supplier fixture gap; real Qt edit-to-database-to-display entry, production
+  equivalence and full-scale acceptance remain open. No production mutation.
+
+
 ### Supplier and dynamic-cost content coverage (overall implementation incomplete)
 
 - Same-project recognized-vendor and dynamic-cost edits now publish complete

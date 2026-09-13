@@ -288,14 +288,23 @@ def test_scalar_candidate_chain_keeps_transfer_anchor_without_reopening(postgres
             peer_runtime = HttpCloudRuntime(peer_adapter,
                 cache=VerifiedSnapshotStore(tmp_path / "peer-project.sqlite", protector=_Protector()),
                 authorized_project_ids=("project-1",))
-            for sequence, (field, value) in enumerate((("remark", "First note"), ("split_amount", "35.75"),
-                                                     ("remark", "Second note")), 1):
-                body = MutationDryRunRequest(operation="update", entity_type="split_row", entity_id="published-1-0",
-                    client_mutation_id=uuid.uuid4().hex, expected_revision=sequence,
+            edits = [("published-1-0", "remark", "First note"),
+                     ("published-1-0", "split_amount", "35.75"),
+                     ("published-1-0", "remark", "Second note"),
+                     ("published-2-0", "include_in_dynamic", "no"),
+                     ("published-2-0", "include_in_dynamic", "yes"),
+                     ("published-2-0", "recognized_vendor_name", "Recipient A"),
+                     ("published-2-0", "recognized_vendor_name", "Recipient B")]
+            leaf_revisions = {}
+            for sequence, (row_id, field, value) in enumerate(edits, 1):
+                leaf_revision = leaf_revisions.get(row_id, 1)
+                body = MutationDryRunRequest(operation="update", entity_type="split_row", entity_id=row_id,
+                    client_mutation_id=uuid.uuid4().hex, expected_revision=leaf_revision,
                     payload={"project_id": "project-1", "field_key": field, "new_value": value})
                 result = await repository.commit_mutation(body, user=UserContext(user_id="test", role="super_admin"),
                     impact=ImpactGraph().resolve("update", "split_row"), operation_id=uuid.uuid4().hex,
                     diagnostics_id="continuous-content")
+                leaf_revisions[row_id] = int(result.revision)
                 parsed_ack = HttpxCloudRuntimeAdapter._mutation_result(result.model_dump(mode="json"))
                 if sequence == 1:
                     ack_adapter.sequence = next(event.previous_scope_sequence for event in parsed_ack.scope_events
@@ -307,8 +316,8 @@ def test_scalar_candidate_chain_keeps_transfer_anchor_without_reopening(postgres
                     assert expected_user_id == "reader"
                     return response
                 monkeypatch.setattr(ack_adapter, "submit_mutation", delivered_ack, raising=False)
-                command = MutationCommand("update", "split_row", "published-1-0",
-                    field_key=field, expected_revision=str(sequence), idempotency_key=body.client_mutation_id,
+                command = MutationCommand("update", "split_row", row_id,
+                    field_key=field, expected_revision=str(leaf_revision), idempotency_key=body.client_mutation_id,
                     client_mutation_id=body.client_mutation_id)
                 def accept_ack(command=command):
                     return ack_runtime.submit_mutation(command, expected_user_id="reader")
@@ -401,6 +410,10 @@ def test_scalar_candidate_chain_keeps_transfer_anchor_without_reopening(postgres
                 assert isinstance(successor, ProjectFactStore)
                 assert successor.publication_revision == original.publication_revision
                 assert successor.delta_sequence == sequence
+                expected_suppliers = {"A"} if sequence in {4, 6} else {"A", "B"}
+                assert {master["vendor_id"] for master in successor["supplier_masters"]} == expected_suppliers
+                assert set(successor["authority"]["supplier"]) == {
+                    key for identity in expected_suppliers for key in (identity, f"supplier:master:{identity}")}
                 assert successor.leaf_positions is current.leaf_positions
                 assert successor.source_positions is current.source_positions
                 assert successor.bucket_index.manifest() == project_bucket_index(successor).manifest()
@@ -485,13 +498,16 @@ def test_scalar_candidate_chain_keeps_transfer_anchor_without_reopening(postgres
                     write(local_cache, "reader:local:project-1", successor, failing_encode, previous=cache_head)
                 assert persisted_blocks() == blocks_before
                 encoded_buckets.clear()
+                layout_before = local_cache.execute("SELECT payload FROM verified_project_layout").fetchone()[0]
                 writes_before = local_cache.total_changes
                 with local_cache:
                     local_cache.execute("BEGIN IMMEDIATE")
                     cache_head = write(local_cache, "reader:local:project-1", successor, encode, previous=cache_head)
                 expected_buckets = {int(number) for number in item["content_delta"]["changed_bucket_hashes"]}
                 assert set(encoded_buckets) == expected_buckets
-                assert local_cache.total_changes - writes_before == len(expected_buckets)
+                layout_after = local_cache.execute("SELECT payload FROM verified_project_layout").fetchone()[0]
+                assert (layout_after != layout_before) == (sequence >= 4)
+                assert local_cache.total_changes - writes_before == len(expected_buckets) + int(sequence >= 4)
                 assert {number: body for number, body in persisted_blocks() if number not in expected_buckets} == {
                     number: body for number, body in blocks_before if number not in expected_buckets}
                 encoded_buckets.clear()
