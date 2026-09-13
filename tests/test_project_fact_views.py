@@ -71,6 +71,59 @@ def test_canonical_dictionary_reference_binds_content_and_preserves_legacy_reads
                              expected_org_id="local", expected_project_id="project-1")
 
 
+@pytest.mark.parametrize("failure", [None, "project", "flow", "stale", "time", "incomplete"])
+def test_scalar_project_candidate_binds_versions_without_claiming_root_authority(failure):
+    from dataclasses import replace
+
+    from costflow.services.flow_row_store import freeze_flow_value
+    from costflow.services.scalar_edit_delta import (
+        FinancialCandidate,
+        assemble_scalar_project_candidate,
+    )
+
+    _, _, packet = _canonical_financial_fixture()
+    packet["bucket_manifest"] = {"root": "old-complete-root"}
+    payload = freeze_flow_value(packet)
+    revision = payload["component_revisions"]["project_rollup"] + 1
+    flow_revision = payload["component_revisions"].get("flow", 0) + 1
+    flow_identity = freeze_flow_value({"scope_key": "project-1", "authorized_project_ids": ["project-1"],
+        "flow_projection_revision": str(flow_revision), "flow_count": len(payload["source_records"])})
+    candidate = FinancialCandidate("local", "project-1", "old", "new",
+        payload["scope"]["project_financial_rows"][0]["values"], project_leaves=payload["leaves"],
+        source_records=payload["source_records"], flow_identity=flow_identity,
+        supplier_masters=payload["supplier_masters"], authority=payload["authority"])
+    binding = {"schema_version": "project_scalar_binding.v1", "project_id": "project-1",
+        "project_revision": revision, "flow_revision": flow_revision, "generated_at": "2026-09-13T12:00:00+00:00"}
+    if failure == "project":
+        binding["project_id"] = "foreign"
+    elif failure == "flow":
+        binding["flow_revision"] += 1
+    elif failure == "stale":
+        binding["project_revision"] -= 2
+    elif failure == "time":
+        binding["generated_at"] = "2026-09-13T12:00:00"
+    elif failure == "incomplete":
+        candidate = replace(candidate, authority=None)
+    if failure:
+        with pytest.raises(ValueError):
+            assemble_scalar_project_candidate(candidate, {"project_binding": binding}, payload)
+        assert candidate.project_facts is None
+        return
+    result = assemble_scalar_project_candidate(candidate, {"project_binding": binding}, payload)
+    facts = result.project_facts
+    assert facts["revision"] == str(revision)
+    assert facts["component_revisions"]["project_rollup"] == revision
+    assert facts["presentation_context"]["native"]["component_revisions"] == facts["component_revisions"]
+    assert facts["scope"]["project_financial_rows"][0]["output_revision"] == revision
+    assert facts["source_records"] is payload["source_records"]
+    assert facts["leaves"] is payload["leaves"]
+    assert facts["scope"]["cost_code_rows"] is payload["scope"]["cost_code_rows"]
+    assert facts["payment_facts"] is payload["payment_facts"]
+    assert "bucket_manifest" not in facts and payload["bucket_manifest"]["root"] == "old-complete-root"
+    with pytest.raises(TypeError):
+        facts["component_revisions"]["flow"] = 0
+
+
 def test_canonical_comparison_baseline_is_shared_complete_and_legacy_compatible():
     from costflow.services.financial_ledger import comparison_content_hash
     from costflow.services.project_facts import project_facts_v2, project_native_metadata

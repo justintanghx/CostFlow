@@ -36,6 +36,29 @@ No production changes, final Gate, production migrations or performance claims h
 made. Each status requires evidence; a passing pure helper test does not satisfy
 PostgreSQL, real UI, independent clients or the full-scale timing requirements.
 
+## Complete scalar display candidate checkpoint, 2026-09-13
+
+- Real staged scalar commits now return a small project publication/FLOW/time
+  binding obtained from the existing financial reads. No additional query or
+  project financial version is needed for the binding itself.
+- The desktop preparation path now assembles the complete candidate packet:
+  sources/leaves, suppliers, authority, comparisons, canonical financial row
+  and native/version metadata. It retains immutable unchanged subtrees, rejects
+  incomplete/stale/mismatched bindings, and removes the old root manifest.
+  No locally computed digest is used as authority or cache activation.
+- 183 client checks, eight real PostgreSQL scalar paths and one saved-ledger
+  PostgreSQL path passed. The latter exercises all five existing display
+  builders using the actual committed edit, verifies cost 130.75, exact leaf
+  amount "35.75", payment events against SQL and immutable packet state.
+  Its initial failure compared a canonical decimal string with a float; the
+  assertion was corrected without changing the financial protocol.
+- Evidence: `.codex/scalar-project-candidate.xml`,
+  `.codex/scalar-project-candidate-postgres.xml`,
+  `.codex/scalar-complete-candidate-postgres.xml`. Ruff/diff checks passed.
+  Complete server root-node assembly/publication, ACK/SSE cache activation,
+  outgoing membership handling, UI terminals and memory/timing qualification
+  remain pending. No production migration/deployment or final Gate occurred.
+
 ## Domain before-image root guard checkpoint, 2026-09-13
 
 - Root preparation now requires server-derived canonical before-images, matching

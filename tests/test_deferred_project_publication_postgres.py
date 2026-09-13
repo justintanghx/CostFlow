@@ -216,12 +216,40 @@ def test_scalar_receipt_contains_recomputed_saved_ledger_annotation(postgres_dsn
             financial_candidate = apply_scalar_project_leaves(financial_candidate, committed, base_facts)
             financial_candidate = attach_scalar_flow_identity(financial_candidate, committed, base_facts)
             from costflow.services.scalar_edit_delta import (
+                assemble_scalar_project_candidate,
                 attach_scalar_project_authority,
                 attach_scalar_supplier_masters,
             )
 
             financial_candidate = attach_scalar_supplier_masters(financial_candidate, committed, base_facts)
             financial_candidate = attach_scalar_project_authority(financial_candidate, committed, base_facts)
+            financial_candidate = assemble_scalar_project_candidate(financial_candidate, committed, base_facts)
+            candidate_facts = financial_candidate.project_facts
+            assert candidate_facts is not None and "bucket_manifest" not in candidate_facts
+            binding_revision = committed["project_binding"]["project_revision"]
+            stored_financial = (await _rows(repository, "select values,output_revision from "
+                "business_project_financial_current_read where project_id='project-1'"))[0]
+            assert binding_revision == stored_financial["output_revision"]
+            assert candidate_facts["scope"]["project_financial_rows"] == [
+                {"project_id": "project-1", **stored_financial}]
+            assert candidate_facts["revision"] == str(binding_revision)
+            assert candidate_facts["component_revisions"]["flow"] == committed["project_binding"]["flow_revision"]
+            # Exercise all real display builders on the assembled inputs. The
+            # local digest below is test-only, not a server activation receipt.
+            from costflow.services.project_fact_views import build_project_view_native
+            from costflow.services.project_facts import project_facts_content_hash
+
+            digest = project_facts_content_hash(candidate_facts)
+            candidate_views = {view: build_project_view_native(candidate_facts, view, expected_hash=digest,
+                expected_org_id="local", expected_project_id="project-1") for view in
+                ("cost_code", "fee_category", "supplier", "payment", "cost_summary_detail")}
+            assert candidate_views["cost_summary_detail"]["rows"][0]["values"]["csd_cost"] == 130.75
+            assert sorted(project_payment_facts(candidate_facts)["events"]) == await sql_payment_events()
+            assert next(row for row in _unpack_project_scope(candidate_facts, "project-1")["flows"]
+                        if row["row_id"] == edit.entity_id)["split_amount"] == "35.75"
+            assert "bucket_manifest" in base_facts
+            with pytest.raises(TypeError):
+                candidate_facts["scope"]["project_financial_rows"][0]["output_revision"] = 0
             binding = committed["presentation_authority"]
             assert financial_candidate.authority["cost_code"][binding["row_key"]] == binding["descriptor"]
             for key, header in committed["scope_header_authority"].items():

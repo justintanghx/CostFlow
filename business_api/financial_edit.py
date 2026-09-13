@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from copy import deepcopy
 from dataclasses import dataclass, replace
+from datetime import UTC
 from decimal import Decimal
 
 from .project_rollup_jobs import (
@@ -78,6 +79,8 @@ def scalar_committed_delta(prepared, publication, *, client_mutation_id):
             "target_revision": str(publication["flow_revision"]),
             "record_count_delta": publication.get("record_count_deltas", {}).get(project, 0)}
         item["scope_header_authority"] = unrecognized_scope_authority()
+        if project in publication.get("project_bindings", {}):
+            item["project_binding"] = publication["project_bindings"][project]
         if "presentation_leaf" in publication:
             item["presentation_schema"] = "project_flow_input.v1"
             item["presentation_leaf"] = publication["presentation_leaf"] if after["project_id"] == project else None
@@ -179,6 +182,7 @@ async def publish_scalar_edit(cur, prepared: ScalarEditPreparation, *, expected_
     projects = prepared.snapshot.financial_project_ids
     revision = prepared.snapshot.financial_revision
     values = {**prior, **changed}
+    publication_revisions = {}
     if projects:
         # A no-op amount/code change may advance its input version but must not
         # allocate a new immutable financial body. The shared publisher dedupes
@@ -187,9 +191,11 @@ async def publish_scalar_edit(cur, prepared: ScalarEditPreparation, *, expected_
         plan = await prepare_financial_publication_from_values(cur, prepared.snapshot, financial)
         result = await _publish_project_financial_inputs(cur, prepared.job, prepared.guard, plan)
         revision = result.output_revision
-        await cur.execute("select project_id,values from business_project_financial_current_read "
+        await cur.execute("select project_id,values,output_revision from business_project_financial_current_read "
                           "where org_id=%s and project_id=any(%s::text[])", (prepared.before["org_id"], list(projects)))
-        values = {row["project_id"]: row["values"] for row in await cur.fetchall()}
+        financial_rows = await cur.fetchall()
+        values = {row["project_id"]: row["values"] for row in financial_rows}
+        publication_revisions.update({row["project_id"]: row["output_revision"] for row in financial_rows})
     from costflow.services.project_facts import project_contract_context_ref
 
     from .analysis_projections import read_cost_scope_contract_rows, read_cost_scope_flow_rows
@@ -210,11 +216,13 @@ async def publish_scalar_edit(cur, prepared: ScalarEditPreparation, *, expected_
     unchanged_refs = {}
     unchanged_projects = sorted(set(context_projects) - values.keys())
     if unchanged_projects:
-        await cur.execute("select project_id,values from business_project_financial_current_read "
+        await cur.execute("select project_id,values,output_revision from business_project_financial_current_read "
                           "where org_id=%s and project_id=any(%s::text[])", (after["org_id"], unchanged_projects))
+        financial_rows = await cur.fetchall()
         unchanged_refs = {row["project_id"]: {"value_hash_schema": "project_values.v1",
             "value_hash": canonical_content_hash(row["values"]),
-            "revision": row["values"]["financial_output_revision"]} for row in await cur.fetchall()}
+            "revision": row["values"]["financial_output_revision"]} for row in financial_rows}
+        publication_revisions.update({row["project_id"]: row["output_revision"] for row in financial_rows})
     contract_contexts = await _build_with_transaction_reader(cur, lambda fetchall: {
         project: read_cost_scope_contract_rows(fetchall, org_id=after["org_id"], project_ids=(project,))
         for project in context_projects})
@@ -260,7 +268,15 @@ async def publish_scalar_edit(cur, prepared: ScalarEditPreparation, *, expected_
         peers = {row["recognized_project_id"] for row in await cur.fetchall()}
         record_count_deltas = {prepared.before["project_id"]: 0 if prepared.before["project_id"] in peers else -1,
                                after["project_id"]: 0 if after["project_id"] in peers else 1}
-    return {"leaf": after, "presentation_leaf": display_rows[0], **supplier_delta,
+    from datetime import datetime
+
+    generated_at = datetime.now(UTC).isoformat()
+    if set(publication_revisions) != set(context_projects):
+        raise ValueError("scalar project publication binding is incomplete")
+    bindings = {project: {"schema_version": "project_scalar_binding.v1", "project_id": project,
+        "project_revision": publication_revisions[project], "flow_revision": flow.output_revision,
+        "generated_at": generated_at} for project in context_projects}
+    return {"leaf": after, "presentation_leaf": display_rows[0], **supplier_delta, "project_bindings": bindings,
             "unchanged_financial_refs": unchanged_refs,
             "normalized_presentation_leaf": normalized,
             "contract_context_refs": contract_context_refs,

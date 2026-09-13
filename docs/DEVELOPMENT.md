@@ -3499,3 +3499,15 @@ asserts a new identity. Each image must match its persisted node hash even when
 the overall root is valid. Stale inputs, accidental insertion over an existing
 node, duplicate or unrelated before-images fail without writes. This check
 uses the already-read touched buckets and adds no SQL or whole-packet decode.
+
+Scalar receipts also bind the actual project financial publication revision,
+FLOW revision and server generation time as `project_scalar_binding.v1`.
+These use existing financial reads; financial content versions remain distinct
+from publication revisions. The desktop candidate assembler combines verified
+leaf/source, supplier, edit-authority, financial and comparison changes with
+those versions, updating native metadata and the shared financial row together.
+It rejects incomplete or older bindings and strips the old bucket manifest.
+This candidate is not an activated snapshot: the committed target-root and
+event/cache activation checks are still required. Already immutable unchanged
+subtrees are reused; complete baseline freezing/cache lifecycle qualification
+remains part of P5.

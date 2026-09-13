@@ -27,11 +27,64 @@ class FinancialCandidate:
     flow_identity: FlowValueDict | None = None
     supplier_masters: FlowValueList | None = None
     authority: FlowValueDict | None = None
+    project_facts: FlowValueDict | None = None
 
 
 def value_hash(value):
     return hashlib.sha256(json.dumps(value, ensure_ascii=False, sort_keys=True,
         separators=(",", ":"), allow_nan=False).encode("utf-8")).hexdigest()
+
+
+def assemble_scalar_project_candidate(candidate, item, payload):
+    """Assemble complete display inputs, still awaiting the committed root check.
+
+    No content hash is manufactured here and no cache is activated. The full
+    snapshot's old manifest must not be attached to these changed values.
+    """
+    binding = item.get("project_binding")
+    if binding is None:
+        return candidate
+    from datetime import datetime
+
+    if (not isinstance(binding, dict) or binding.get("schema_version") != "project_scalar_binding.v1"
+            or binding.get("project_id") != candidate.project_id
+            or any(type(binding.get(key)) is not int or binding[key] < 1 for key in ("project_revision", "flow_revision"))
+            or not isinstance(binding.get("generated_at"), str)):
+        raise ValueError("scalar project publication binding is invalid")
+    if datetime.fromisoformat(binding["generated_at"]).utcoffset() is None:
+        raise ValueError("scalar project publication time requires a timezone")
+    if any(getattr(candidate, name) is None for name in
+           ("project_leaves", "source_records", "flow_identity", "supplier_masters", "authority")):
+        raise ScalarDeltaBaseMismatch("scalar project candidate inputs are incomplete")
+    if (payload.get("org_id") != candidate.org_id or payload.get("project_id") != candidate.project_id
+            or payload.get("schema_version") != "project_facts.v3"):
+        raise ValueError("scalar project candidate scope is invalid")
+    revision, flow_revision = binding["project_revision"], binding["flow_revision"]
+    components = payload["component_revisions"]
+    if revision < components["project_rollup"] or flow_revision < components.get("flow", 0):
+        raise ScalarDeltaBaseMismatch("scalar project publication is older than its cached baseline")
+    if candidate.flow_identity["flow_projection_revision"] != str(flow_revision):
+        raise ValueError("scalar project publication FLOW identity disagrees")
+    financial_rows = payload["scope"]["project_financial_rows"]
+    if len(financial_rows) != 1 or financial_rows[0]["project_id"] != candidate.project_id:
+        raise ValueError("scalar project financial scope is invalid")
+    native = payload["presentation_context"]["native"]
+    if native.get("financial_metadata_schema") != "project_values.v1":
+        raise ScalarDeltaBaseMismatch("scalar project metadata is not canonical")
+    components = {**components, "project_rollup": revision, "flow": flow_revision}
+    scope = {**payload["scope"], "project_financial_rows": [
+        {**financial_rows[0], "output_revision": revision, "values": candidate.values}]}
+    if candidate.ledger_comparisons is not None:
+        scope.update(ledger_comparisons=candidate.ledger_comparisons,
+                     ledger_comparison_hash=candidate.ledger_comparison_delta["target_hash"])
+    facts = {**payload, "revision": str(revision), "component_revisions": components,
+        "source_records": candidate.source_records, "leaves": candidate.project_leaves,
+        "supplier_masters": candidate.supplier_masters, "authority": candidate.authority, "scope": scope,
+        "presentation_context": {**payload["presentation_context"], "native": {
+            **native, "projection_revision": str(revision), "component_revisions": components,
+            "generated_at": binding["generated_at"], "scope_status_flow_identity": candidate.flow_identity}}}
+    facts.pop("bucket_manifest", None)
+    return replace(candidate, project_facts=freeze_flow_value(facts))
 
 
 def verified_scalar_delta(authoritative, content_hash, *, client_mutation_id=None):
