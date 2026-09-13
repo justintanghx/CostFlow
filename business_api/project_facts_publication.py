@@ -144,6 +144,36 @@ def _decode_prepared_facts(encoded, *, shared_subtrees=None, wrapped=False, cano
     return decoded, shared
 
 
+def _project_flow_authority_row(flow):
+    code = str(flow["scope_cost_code"])
+    code = UNCATEGORIZED_COST_CODE_BUCKET_ID if code == "(unrecognized)" else code
+    stable = ":".join(str(flow[key]) for key in ("source_key", "record_key", "row_id"))
+    return {"row_key": f"detail:{code}:{stable}", "values": {
+        **_cost_code_source_values(flow), "row_id": flow["row_id"], "row_kind": "detail",
+        "scope_cost_code": code, "recognized_cost_code_key": flow.get("recognized_cost_code", ""),
+        "flow_amount": flow.get("flow_amount", ""), "split_amount": flow.get("split_amount", "")}}
+
+
+def scalar_project_leaf_authority(flow, *, cost_code_rows):
+    """Bind one committed leaf with the full publisher's server-only routes."""
+    from costflow.services.project_fact_views import _scope_cost_code
+
+    from .contract_candidates import bind_contract_candidates
+    from .runtime_snapshots import runtime_row_authority
+
+    entries = {str(row["code"]): row for row in cost_code_rows}
+    code = _scope_cost_code(str(flow.get("recognized_cost_code") or flow.get("cost_code") or ""), entries)
+    row = _project_flow_authority_row({**flow, "scope_cost_code": code})
+    # Binding a scope reference does not require copying its candidate catalog.
+    # The complete packet owns that independently verified shared catalog.
+    row, = bind_contract_candidates([row], {}, allocation_lines=True)
+    values = row["values"]
+    native = {"project_id": flow["project_id"], "project_ids": [flow["project_id"]]}
+    descriptor = runtime_row_authority("cost_code", row, values, native, row_key=row["row_key"])
+    descriptor["binding_values"] = {"_contract_options_source": values["_contract_options_source"]}
+    return {"schema_version": "project_leaf_authority.v1", "row_key": row["row_key"], "descriptor": descriptor}
+
+
 def _authority(scope, *, native, masters, candidates):
     """Only the server declares mutation routes and OCC revisions.
 
@@ -163,14 +193,7 @@ def _authority(scope, *, native, masters, candidates):
             "cost_code_level": entry.get("level", 0), "cost_code_override_revisions": {
                 field: scope["cost_code_override_revisions"].get((code, field), 0)
                 for field in ("incurred", "incurred_manual", "unincurred", "unincurred_remark")}}})
-    for flow in scope["flows"]:
-        code = str(flow["scope_cost_code"])
-        code = UNCATEGORIZED_COST_CODE_BUCKET_ID if code == "(unrecognized)" else code
-        stable = ":".join(str(flow[key]) for key in ("source_key", "record_key", "row_id"))
-        rows.append({"row_key": f"detail:{code}:{stable}", "values": {
-            **_cost_code_source_values(flow), "row_id": flow["row_id"], "row_kind": "detail",
-            "scope_cost_code": code, "recognized_cost_code_key": flow.get("recognized_cost_code", ""),
-            "flow_amount": flow.get("flow_amount", ""), "split_amount": flow.get("split_amount", "")}})
+    rows.extend(_project_flow_authority_row(flow) for flow in scope["flows"])
     suppliers = [{"row_key": f"supplier:master:{row['vendor_id']}", "values": {
         "vendor_id": row["vendor_id"], "row_revision": row.get("revision", 0)}} for row in masters]
     authority = {}

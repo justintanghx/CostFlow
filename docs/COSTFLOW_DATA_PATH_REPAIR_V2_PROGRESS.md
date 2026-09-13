@@ -36,6 +36,34 @@ No production changes, final Gate, production migrations or performance claims h
 made. Each status requires evidence; a passing pure helper test does not satisfy
 PostgreSQL, real UI, independent clients or the full-scale timing requirements.
 
+## Scalar leaf edit authority checkpoint, 2026-09-13
+
+- Scalar receipts now include `project_leaf_authority.v1`, generated through the
+  same detail-row builder and server-only mutation normalizer as complete project
+  facts. It binds the display group key, manual row revision, each supported leaf
+  route and the contract allocation picker reference. No candidate catalog is
+  copied, no original amount edit route is added, and an old project in a move
+  receives no destination descriptor.
+- Client verification keeps presentation identity separate from write identity:
+  the existing display descriptor is a `projection_row` keyed by the grouped
+  detail, while its write routes target the stable `split_row`. Both bindings,
+  project, operation, row OCC and permitted field set are checked. Invalid
+  destination descriptors, revisions and original-amount routes are rejected.
+  The first strengthened test exposed this existing identity distinction; the
+  producer was kept compatible rather than changing complete-view identities.
+- Eight real PostgreSQL scalar/OCC/outbox cases passed in 29.38 s
+  (`.codex/scalar-leaf-authority-postgres.xml`). The actual materialized v3 packet
+  contains exactly the ACK descriptor, including contract assignment revisions.
+  The existing amount, source, peer, scoped-event and ACK-size assertions remain.
+  Sixteen runtime-entry verification cases passed in 6.77 s
+  (`.codex/scalar-leaf-authority-client.xml`); full project view/runtime regression
+  passed 101 cases in 13.28 s (`.codex/scalar-leaf-authority-views.xml`). Ruff and
+  whitespace checks passed; existing deprecation warnings remain.
+- Shared input normalization, complete root/event binding and atomic desktop
+  activation remain open. These descriptors do not mark a partial packet ready
+  or remove revalidation. No final Gate, full-size timing, production flag or
+  deployment changed.
+
 ## Scalar project display input checkpoint, 2026-09-13
 
 - The narrow financial leaf previously omitted the raw/project display inputs

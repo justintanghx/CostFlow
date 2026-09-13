@@ -69,6 +69,8 @@ def verified_scalar_delta(authoritative, content_hash, *, client_mutation_id=Non
                   or type(display.get("row_revision")) is not int or display["row_revision"] < 1
                   or display["row_revision"] != (upserts[0].get("manual_revision") or upserts[0].get("output_revision"))):
                 raise ValueError("scalar display leaf authority mismatch")
+            if "presentation_authority" in item:
+                _verify_presentation_authority(item["presentation_authority"], display)
         if "financial" in item:
             patch = item["financial"]
             if not isinstance(patch, dict) or patch.get("value_hash_schema") != "project_values.v1":
@@ -78,6 +80,39 @@ def verified_scalar_delta(authoritative, content_hash, *, client_mutation_id=Non
                 if not isinstance(digest, str) or len(digest) != 64 or any(char not in "0123456789abcdef" for char in digest):
                     raise ValueError("scalar financial hash identity is invalid")
     return delta
+
+
+def _verify_presentation_authority(authority, display):
+    if display is None:
+        if authority is not None:
+            raise ValueError("deleted leaf carries destination edit authority")
+        return
+    if (not isinstance(authority, dict) or authority.get("schema_version") != "project_leaf_authority.v1"
+            or not isinstance(authority.get("row_key"), str) or not authority["row_key"]):
+        raise ValueError("scalar presentation edit schema is invalid")
+    descriptor = authority.get("descriptor")
+    if (not isinstance(descriptor, dict) or descriptor.get("entity_type") != "projection_row"
+            or descriptor.get("entity_id") != authority["row_key"]
+            or descriptor.get("row_revision") != display["row_revision"]):
+        raise ValueError("scalar presentation edit identity mismatch")
+    mutations, revisions = descriptor.get("field_mutations"), descriptor.get("field_revisions")
+    fields = descriptor.get("editable_fields")
+    allowed = {"recognized_project_name", "recognized_cost_code", "split_amount", "include_in_dynamic",
+               "remark", "recognized_vendor_name", "attributed_contract"}
+    if (not isinstance(mutations, dict) or not isinstance(revisions, dict) or not isinstance(fields, list)
+            or any(not isinstance(field, str) for field in fields) or len(fields) != len(set(fields))
+            or set(fields) != mutations.keys() or set(fields) != revisions.keys() or set(fields) - allowed):
+        raise ValueError("scalar presentation edit fields are invalid")
+    for field, route in mutations.items():
+        if (not isinstance(route, dict) or route.get("entity_type") != "split_row"
+                or route.get("entity_id") != display["row_id"] or route.get("field_key") != field
+                or route.get("operation") != "update" or route.get("revision_scope") != "row"
+                or route.get("expected_revision") != display["row_revision"]
+                or revisions[field] != display["row_revision"]
+                or not isinstance(route.get("payload"), dict)
+                or route["payload"].get("project_id") != display["project_id"]
+                or route["payload"].get("row_id") != display["row_id"]):
+            raise ValueError("scalar presentation edit route mismatch")
 
 
 def apply_financial_values(base, patch, *, org_id, project_id):

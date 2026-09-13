@@ -91,7 +91,8 @@ def _runtime(tmp_path, *, canonical_financial_values=False):
 
 
 @pytest.mark.parametrize("fault", [None, "body_hash", "mutation", "row", "field", "target_hash", "position", "stale_base",
-                                  "display_project", "display_revision", "display_amount"])
+                                  "display_project", "display_revision", "display_amount", "route_project",
+                                  "route_revision", "route_identity", "raw_amount_route", "deleted_authority"])
 def test_scalar_ack_verifies_financial_candidate_without_activating_partial_view(tmp_path, monkeypatch, fault):
     from costflow.services.cloud_runtime import MutationCommand, MutationResult
     from costflow.services.scalar_edit_delta import value_hash
@@ -116,6 +117,10 @@ def test_scalar_ack_verifies_financial_candidate_without_activating_partial_view
          "output_revision": 2, "split_amount": "35.75"}], "financial": patch}
     item["presentation_schema"] = "project_flow_input.v1"
     item["presentation_leaf"] = {**item["upserted_leaves"][0], "row_revision": 2}
+    from business_api.project_facts_publication import scalar_project_leaf_authority
+
+    item["presentation_authority"] = scalar_project_leaf_authority(
+        item["presentation_leaf"], cost_code_rows=adapter.bundle["scope"]["cost_code_rows"])
     delta = {"schema_version": "scalar_edit.v1", "operation_id": "operation-1",
              "client_mutation_id": "mutation-1", "projects": {"project-1": item}}
     payload = {"committed_delta": delta}
@@ -137,6 +142,23 @@ def test_scalar_ack_verifies_financial_candidate_without_activating_partial_view
         item["presentation_leaf"]["row_revision"] = 0
     elif fault == "display_amount":
         item["presentation_leaf"]["split_amount"] = "350.75"
+    elif fault in {"route_project", "route_revision", "route_identity"}:
+        route = item["presentation_authority"]["descriptor"]["field_mutations"]["split_amount"]
+        if fault == "route_project":
+            route["payload"]["project_id"] = "other-project"
+        elif fault == "route_identity":
+            route["entity_id"] = "other-leaf"
+        else:
+            route["expected_revision"] = 999
+    elif fault == "raw_amount_route":
+        descriptor = item["presentation_authority"]["descriptor"]
+        descriptor["editable_fields"].append("flow_amount")
+        descriptor["field_revisions"]["flow_amount"] = 2
+        descriptor["field_mutations"]["flow_amount"] = {}
+    elif fault == "deleted_authority":
+        item["upserted_leaves"] = []
+        item["deleted_leaf_ids"] = ["leaf-1"]
+        item["presentation_leaf"] = None
     digest = "0" * 64 if fault == "body_hash" else value_hash(payload)
     result = MutationResult("2", digest, 2, payload)
 

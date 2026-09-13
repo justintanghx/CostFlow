@@ -193,6 +193,14 @@ def test_atomic_scalar_repository_commit_and_idempotent_retry(
                         assert display["source_key"] == leaf["source_key"]
                         assert display["record_key"] == leaf["record_key"]
                         assert "raw_json" not in display
+                        authority = project_delta["presentation_authority"]
+                        descriptor = authority["descriptor"]
+                        assert authority["schema_version"] == "project_leaf_authority.v1"
+                        assert descriptor["entity_id"] == authority["row_key"]
+                        assert descriptor["field_mutations"][field]["entity_id"] == body.entity_id
+                        assert descriptor["row_revision"] == int(result.revision)
+                        assert "flow_amount" not in descriptor["field_mutations"]
+                        assert descriptor["field_mutations"]["attributed_contract"]["entity_type"] == "split_row"
                         if field == "split_amount":
                             async with repository._pool.connection() as display_conn:
                                 async with display_conn.cursor() as display_cur:
@@ -241,6 +249,8 @@ def test_atomic_scalar_repository_commit_and_idempotent_retry(
                             facts, _, _, _ = _read_clients(postgres_dsn, expected_cost=expected_cost)
                             assert facts["schema_version"] == "project_facts.v3"
                             assert "facts" not in facts["scope"]
+                            authority = project_delta["presentation_authority"]
+                            assert facts["authority"]["cost_code"][authority["row_key"]] == authority["descriptor"]
                             baseline = facts["scope"]["project_financial_rows"][0]["values"]
                             assert canonical_content_hash(baseline) == patch["target_value_hash"]
                             from fastapi.testclient import TestClient

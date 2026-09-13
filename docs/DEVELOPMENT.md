@@ -3310,3 +3310,12 @@ contains no destination display input. Client verification binds this input's
 identity, amount, output revision and manual edit revision to the committed leaf.
 This input still requires the shared display normalization and permission/root
 binding before a complete project view can be activated.
+
+`project_leaf_authority.v1` in scalar receipts reuses the complete publisher's
+detail-row and mutation-descriptor builders. Presentation remains a grouped
+`projection_row`; each write route targets the stable `split_row`, with its
+committed manual revision and project. Contract allocation choices are referenced
+by the existing shared source key. Clients verify both identities, the supported
+field set and row OCC before accepting the descriptor. Old-project deletions
+carry no destination descriptor, and original source amount remains read-only.
+Descriptors alone do not activate a new complete project generation.

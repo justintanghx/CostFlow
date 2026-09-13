@@ -73,6 +73,7 @@ def scalar_committed_delta(prepared, publication, *, client_mutation_id):
         if "presentation_leaf" in publication:
             item["presentation_schema"] = "project_flow_input.v1"
             item["presentation_leaf"] = publication["presentation_leaf"] if after["project_id"] == project else None
+            item["presentation_authority"] = publication["presentation_authority"] if after["project_id"] == project else None
         if project in current:
             old, new = previous[project], current[project]
             old_facts = {row["cost_code"]: row for row in old["financial_by_cost_code"]}
@@ -179,7 +180,10 @@ async def publish_scalar_edit(cur, prepared: ScalarEditPreparation, *, expected_
         leaf_identity=(after["source_key"], after["record_key"], after["row_id"]), include_non_dynamic=True))
     if len(display_rows) != 1 or display_rows[0]["row_id"] != after["row_id"]:
         raise ValueError("committed display leaf identity is unavailable")
+    from .project_facts_publication import scalar_project_leaf_authority
+
     return {"leaf": after, "presentation_leaf": display_rows[0],
+            "presentation_authority": scalar_project_leaf_authority(display_rows[0], cost_code_rows=prepared.inputs.cost_code_rows),
             "flow_revision": flow.output_revision, "financial_revision": revision,
             "changed_project_ids": patch.changed_project_ids, "financial_values": values}
 
