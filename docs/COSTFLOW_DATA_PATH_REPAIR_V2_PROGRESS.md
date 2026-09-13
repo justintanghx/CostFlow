@@ -36,6 +36,30 @@ No production changes, final Gate, production migrations or performance claims h
 made. Each status requires evidence; a passing pure helper test does not satisfy
 PostgreSQL, real UI, independent clients or the full-scale timing requirements.
 
+## Shared leaf display normalization checkpoint, 2026-09-13
+
+- The retained project-reader normalization now lives in shared
+  `normalize_project_flow_input`; complete project reads call it directly. It
+  preserves original source values, recognized code grouping/descriptions,
+  manual states, exact amounts, contract attribution parsing and comparison
+  annotations. The function does no database access, recognition or financial
+  computation. Callers must supply the relevant dictionary, current contract
+  entries and comparison annotations explicitly.
+- The real PostgreSQL scalar receipt is now normalized with the verified
+  project's context and compared directly with its materialized v3 leaf. This
+  proves the raw edit input can follow the same transformation as a full read;
+  it does not establish current context/root bindings for desktop activation.
+- View/read-model checks: 114 passed in 8.35 s
+  (`.codex/shared-leaf-normalization-views.xml`), including malformed contract
+  rejection, exact raw/recognized amounts and replacement of an obsolete
+  comparison annotation with explicitly supplied current state. Eight real
+  PostgreSQL edit/OCC/outbox cases passed in 29.94 s
+  (`.codex/shared-leaf-normalization-postgres.xml`). Ruff/whitespace passed.
+- Remaining P3/P5 work includes binding all display-context versions, complete
+  target roots, event order and atomic local view/cache activation. No partial
+  candidate is reported as a complete authoritative generation. No final Gate,
+  generated-doc pass, performance acceptance or production mutation occurred.
+
 ## Scalar leaf edit authority checkpoint, 2026-09-13
 
 - Scalar receipts now include `project_leaf_authority.v1`, generated through the

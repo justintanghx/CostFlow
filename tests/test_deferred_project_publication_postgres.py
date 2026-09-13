@@ -251,6 +251,22 @@ def test_atomic_scalar_repository_commit_and_idempotent_retry(
                             assert "facts" not in facts["scope"]
                             authority = project_delta["presentation_authority"]
                             assert facts["authority"]["cost_code"][authority["row_key"]] == authority["descriptor"]
+                            from costflow.services.project_fact_views import (
+                                normalize_project_flow_input,
+                            )
+                            from costflow.services.project_facts import (
+                                project_facts_content_hash,
+                                unpack_project_facts,
+                            )
+
+                            full_scope = unpack_project_facts(facts, expected_hash=project_facts_content_hash(facts),
+                                                             expected_org_id="local", expected_project_id=project)
+                            expected_leaf = next(row for row in full_scope["flows"] if row["row_id"] == body.entity_id)
+                            normalized_leaf = normalize_project_flow_input(project_delta["presentation_leaf"],
+                                entries=full_scope["entries"],
+                                contract_entries={entry["id"]: entry for entry in expected_leaf["attributed_contract_entries"]},
+                                ledger_annotations={("flow", body.entity_id): expected_leaf["ledger_comparison"]})
+                            assert normalized_leaf == expected_leaf
                             baseline = facts["scope"]["project_financial_rows"][0]["values"]
                             assert canonical_content_hash(baseline) == patch["target_value_hash"]
                             from fastapi.testclient import TestClient

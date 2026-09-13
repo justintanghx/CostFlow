@@ -54,6 +54,37 @@ def _canonical_financial_fixture():
     return scope, old, new
 
 
+def test_shared_leaf_normalization_preserves_sources_and_explicit_context():
+    from costflow.services.project_fact_views import normalize_project_flow_input
+
+    original = {"row_id": "leaf-a", "flow_cost_code": "01-01-0010", "recognized_cost_code": "02-00-0000",
+                "flow_amount": "10000.00", "split_amount": "3500.00", "contract_ids_json": '["c1","c1","missing"]',
+                "recognized_cost_code_state": "user", "is_user_modified": True, "warning_flags": ["manual"],
+                "remark": "source note", "ledger_comparison": {"status": "obsolete"}}
+    before = deepcopy(original)
+    entries = {"01-01-0010": {"description": "Original"}, "02-00-0000": {"description": "Demolition"}}
+    contract = {"id": "c1", "name": "Current contract", "resolved": True}
+    row = normalize_project_flow_input(original, entries=entries, contract_entries={"c1": contract},
+                                       ledger_annotations={("flow", "leaf-a"): {"status": "pending"}})
+    assert row["flow_cost_code"] == "01-01-0010" and row["flow_cost_code_description"] == "Original"
+    assert row["scope_cost_code"] == "02-00-0000" and row["recognized_cost_code_description"] == "Demolition"
+    assert row["contract_ids"] == ["c1", "missing"]
+    assert row["attributed_contract_entries"] == [contract, {"id": "missing", "resolved": False}]
+    assert row["ledger_comparison"] == {"status": "pending"}
+    for key in ("flow_amount", "split_amount", "recognized_cost_code_state", "is_user_modified", "warning_flags", "remark"):
+        assert row[key] == before[key]
+    assert original == before
+
+
+@pytest.mark.parametrize("value", ['{"c1":true}', '["c1"', None])
+def test_shared_leaf_normalization_rejects_invalid_contract_identity(value):
+    from costflow.services.project_fact_views import normalize_project_flow_input
+
+    with pytest.raises(ReadModelUnavailable, match="contract attribution"):
+        normalize_project_flow_input({"row_id": "leaf-a", "contract_ids_json": value},
+                                     entries={}, contract_entries={}, ledger_annotations={})
+
+
 @pytest.mark.parametrize("view", ["cost_code", "fee_category", "supplier", "cost_summary_detail"])
 def test_canonical_financial_baseline_preserves_views_without_duplicate_facts(view):
     from business_api.change_events import canonical_content_hash

@@ -3319,3 +3319,10 @@ by the existing shared source key. Clients verify both identities, the supported
 field set and row OCC before accepting the descriptor. Old-project deletions
 carry no destination descriptor, and original source amount remains read-only.
 Descriptors alone do not activate a new complete project generation.
+
+Complete project reads and incremental display consumers share
+`normalize_project_flow_input`. It receives explicit dictionary, contract and
+comparison context and preserves the original project-reader transformations.
+It never computes costs or fetches data. A scalar consumer must independently
+bind those context versions and the complete target root before activating the
+normalized row; successful normalization alone is not a freshness proof.

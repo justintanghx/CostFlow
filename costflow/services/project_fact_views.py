@@ -14,6 +14,7 @@ from typing import Any
 
 from costflow.constants import UNCATEGORIZED_COST_CODE_BUCKET_ID
 from costflow.cost_rollup import code_ancestors, code_level
+from costflow.schema import split_multi_token
 from costflow.services.cost_code_utils import dictionary_cost_code
 from costflow.services.project_facts import ReadModelUnavailable
 from costflow.services.runtime_presentation import (
@@ -26,6 +27,60 @@ from costflow.services.runtime_presentation import (
 
 _ANALYSIS_INPUT_ROW_LIMIT = 100_000
 _LEGACY_UNCATEGORIZED_COST_CODE = "(未分类)"
+
+
+def normalize_project_flow_input(raw_row: Mapping[str, Any], *, entries: Mapping,
+                                 contract_entries: Mapping, ledger_annotations: Mapping) -> dict[str, Any]:
+    """Normalize one authoritative leaf for display using explicit shared inputs.
+
+    Does not recognize source fields, compute costs or declare edit permission.
+    The caller supplies current contract and comparison data; omitted candidates
+    are not inferred from names or copied from a previous financial generation.
+    """
+    row = dict(raw_row)
+    recognized_code = _text(row.get("recognized_cost_code") or row.get("cost_code"))
+    # Visible process fields are immutable source facts.  The leaf
+    # ``cost_code`` is a split/recognition token and must never replace the
+    # source flow cost-code cell in downstream Cost Code views.
+    flow_code = "" if row.get("is_off_process") else _text(row.get("flow_cost_code") or row.get("cost_code"))
+    flow_code_tokens = split_multi_token(flow_code) or ([flow_code] if flow_code else [])
+    flow_code_descriptions = [
+        _text((entries.get(token) or {}).get("description"))
+        for token in flow_code_tokens
+    ]
+    row["scope_cost_code"] = _scope_cost_code(recognized_code, entries)
+    row["flow_cost_code"] = flow_code
+    row["flow_cost_code_description"] = " | ".join(flow_code_descriptions)
+    row["flow_cost_code_all_matched"] = bool(flow_code_tokens) and all(
+        flow_code_descriptions
+    )
+    row["recognized_cost_code_description"] = _text(
+        (entries.get(recognized_code) or {}).get("description")
+    )
+    row["contract_ids"] = _contract_ids(row.get("contract_ids_json"))
+    source_contract_entries = {str(entry.get("id")): entry
+                               for entry in row.get("attributed_contract_entries") or ()
+                               if isinstance(entry, Mapping)}
+    row["attributed_contract_entries"] = [
+        contract_entries.get(contract_id, source_contract_entries.get(contract_id, {"id": contract_id, "resolved": False}))
+        for contract_id in row["contract_ids"]
+    ]
+    if not row.get("is_off_process"):
+        row["ledger_comparison"] = ledger_annotations.get(("flow", row.get("row_id")), {})
+    return row
+
+
+def _contract_ids(value: Any) -> list[str]:
+    raw = value
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw or "[]")
+        except json.JSONDecodeError as exc:
+            raise ReadModelUnavailable("contract attribution JSON is malformed") from exc
+    if not isinstance(raw, list):
+        raise ReadModelUnavailable("contract attribution is malformed")
+    return list(dict.fromkeys(_text(item) for item in raw if _text(item)))
+
 
 
 def build_project_view_native(payload, view_key, *, expected_hash, expected_org_id, expected_project_id):
