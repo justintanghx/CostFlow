@@ -35,3 +35,32 @@ class ProjectFactStore(FlowValueDict):
 
     def leaf(self, row_id):
         return self["leaves"][self.leaf_positions[row_id]]
+
+    def prepare_content_index(self, receipt, *, operation_id, publication_revision, delta_sequence,
+                              before_nodes, upserts=(), deletes=()):
+        """Verify caller-derived changed nodes against the committed target.
+
+        This returns a separate sealed index and never modifies or activates
+        cached business values. The caller must derive nodes from its actual
+        candidate, and atomically retain that candidate with this index.
+        """
+        from .flow_bucket_hash import bucket_id
+        from .project_bucket_hash import prepare_project_bucket_patch, project_manifest_from_receipt
+
+        manifest = self.bucket_index.manifest()
+        binding = {"org_id": self["org_id"], "project_id": self["project_id"]}
+        announced = project_manifest_from_receipt(receipt, manifest, **binding, operation_id=operation_id,
+            publication_revision=publication_revision, delta_sequence=delta_sequence)
+        upserts, deletes = list(upserts), list(deletes)
+        numbers = {bucket_id(row["row_key"]) for row in upserts} | {bucket_id(key) for key in deletes}
+        patch = prepare_project_bucket_patch(manifest, **binding,
+            buckets={number: dict(self.bucket_index.row_hashes(number)) for number in numbers},
+            before_nodes=before_nodes, upserts=upserts, deletes=deletes)
+        if (patch["target_manifest"] != announced
+                or patch["changed_bucket_hashes"] != receipt["changed_bucket_hashes"]):
+            raise ValueError("candidate content nodes differ from the committed project root")
+        index = self.bucket_index.changed(context={"schema": self.bucket_index.schema, **binding},
+                                          upserts=upserts, deletes=deletes)
+        if index.manifest() != announced:
+            raise ValueError("candidate content index differs from the committed project root")
+        return index

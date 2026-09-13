@@ -2412,6 +2412,7 @@ class HttpCloudRuntime:
             require_scalar_leaf_base,
             retain_financial_values,
             verified_scalar_delta,
+            verify_scalar_candidate_content,
         )
 
         try:
@@ -2465,6 +2466,7 @@ class HttpCloudRuntime:
                     candidate = attach_scalar_supplier_masters(candidate, item, snapshot.payload)
                     candidate = attach_scalar_project_authority(candidate, item, snapshot.payload)
                     candidate = assemble_scalar_project_candidate(candidate, item, snapshot.payload)
+                    candidate = verify_scalar_candidate_content(candidate, item, snapshot.payload, operation_id=delta["operation_id"])
                 except ScalarDeltaBaseMismatch:
                     continue  # ACK/SSE may arrive after a newer independently verified generation.
                 candidates.append(candidate)

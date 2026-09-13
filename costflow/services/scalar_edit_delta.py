@@ -29,6 +29,7 @@ class FinancialCandidate:
     authority: FlowValueDict | None = None
     project_facts: FlowValueDict | None = None
     metadata_changes: FlowValueDict | None = None
+    content_index: object | None = None
 
 
 def value_hash(value):
@@ -98,6 +99,63 @@ def assemble_scalar_project_candidate(candidate, item, payload):
             "generated_at": binding["generated_at"], "scope_status_flow_identity": candidate.flow_identity}}}
     facts.pop("bucket_manifest", None)
     return replace(candidate, project_facts=freeze_flow_value(facts), metadata_changes=freeze_flow_value(metadata_changes))
+
+
+def verify_scalar_candidate_content(candidate, item, payload, *, operation_id):
+    """Bind the controlled same-project candidate to actual committed nodes."""
+    from .project_fact_store import ProjectFactStore
+
+    if not isinstance(payload, ProjectFactStore) or "content_delta" not in item:
+        return candidate
+    receipt = item["content_delta"]
+    # Stores currently represent complete transfers (delta sequence zero).
+    # A missed event must be recovered, not applied to a different base.
+    if (receipt["base_root"] != payload.bucket_index.root
+            or receipt["base_publication_revision"] != int(payload["revision"])
+            or receipt["base_delta_sequence"] != 0):
+        raise ScalarDeltaBaseMismatch("scalar content receipt follows another cached generation")
+    if (item["edited_field"] not in {"split_amount", "recognized_cost_code", "remark", "attributed_contract"}
+            or candidate.project_facts is None or candidate.metadata_changes is None
+            or len(item["upserted_leaves"]) != 1 or item["deleted_leaf_ids"]):
+        raise ValueError("scalar content verification lacks a complete supported candidate")
+    from .project_bucket_hash import (
+        _node_changes,
+        _project_leaf_node,
+        project_comparison_node_changes,
+        project_financial_node_changes,
+        project_node_key,
+    )
+
+    row_id = item["upserted_leaves"][0]["row_id"]
+    position = payload.leaf_positions[row_id]
+    facts = candidate.project_facts
+    from costflow.constants import UNCATEGORIZED_COST_CODE_BUCKET_ID
+
+    def leaf_nodes(body):
+        leaf = body["leaves"][position]
+        if leaf["row_id"] != row_id:
+            raise ValueError("same-project scalar candidate moved an unrelated leaf")
+        source = body["source_records"][leaf["source_index"]]
+        identity = (source["source_key"], source["record_key"])
+        yield {"row_key": project_node_key("source", *identity), "value": source}
+        yield _project_leaf_node(leaf, identity)
+        code = leaf["scope_cost_code"]
+        code = UNCATEGORIZED_COST_CODE_BUCKET_ID if code == "(unrecognized)" else code
+        authority_key = f"detail:{code}:{identity[0]}:{identity[1]}:{row_id}"
+        descriptor = body["authority"].get("cost_code", {}).get(authority_key)
+        if descriptor is not None:
+            yield {"row_key": project_node_key("authority", "cost_code", authority_key), "value": descriptor}
+    groups = [candidate.metadata_changes, _node_changes(leaf_nodes(payload), leaf_nodes(facts)),
+        project_financial_node_changes(payload["scope"]["project_financial_rows"][0],
+                                      facts["scope"]["project_financial_rows"][0])]
+    if candidate.ledger_comparison_delta is not None:
+        groups.append(project_comparison_node_changes(payload["scope"]["ledger_comparisons"], candidate.ledger_comparison_delta))
+    index = payload.prepare_content_index(item["content_delta"], operation_id=operation_id,
+        publication_revision=int(payload["revision"]), delta_sequence=0,
+        before_nodes=[row for group in groups for row in group["before_nodes"]],
+        upserts=[row for group in groups for row in group["upserts"]],
+        deletes=[key for group in groups for key in group.get("deletes", ())])
+    return replace(candidate, content_index=index)
 
 
 def verified_scalar_delta(authoritative, content_hash, *, client_mutation_id=None):

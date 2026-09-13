@@ -21,6 +21,22 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ### Scalar display identity checkpoint (overall implementation incomplete)
 
+- The client candidate path now derives source/leaf, old/new authority-route,
+  financial, comparison and metadata node changes for same-project amount,
+  code, remark and contract edits. `ProjectFactStore.prepare_content_index`
+  validates before-images and touched buckets against the committed receipt,
+  preserving untouched hash buckets by identity. Candidates retain the sealed
+  target index; the cache is not activated yet. Full-transfer baselines use
+  delta sequence zero; missing/newer bases take the existing recovery path.
+- Four real PostgreSQL scalar cases passed with full-content enumeration
+  forbidden during candidate verification. Their incremental indexes match
+  independently computed full candidate roots; modified candidate values are
+  rejected. Code reassignment required deriving separate old/new authority keys,
+  which the regression exposed and the implementation now handles. Four pure
+  insert/update/delete/no-op checks and 13 project runtime checks passed; Ruff
+  passed. Root-authority envelope binding and atomic ACK/SSE cache/UI activation
+  remain incomplete, as do other fields and the full V2 performance qualification.
+
 - Complete verified v3 project packets are now retained as `ProjectFactStore`
   on fresh and disk-cache activation. Nested values, identity maps and content
   indexes reject ordinary mutation; repeated activation reuses the same store.

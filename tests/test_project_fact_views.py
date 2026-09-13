@@ -902,7 +902,7 @@ def test_bounded_edit_metadata_advancement_matches_complete_binding(count_delta)
 
 
 @pytest.mark.parametrize("action", ["update", "insert", "delete", "noop"])
-def test_financial_content_node_changes_match_complete_root(action):
+def test_financial_content_node_changes_match_complete_root(action, monkeypatch):
     from costflow.services.flow_bucket_hash import bucket_id
     from costflow.services.project_bucket_hash import (
         prepare_project_bucket_patch,
@@ -945,6 +945,28 @@ def test_financial_content_node_changes_match_complete_root(action):
     saved = deepcopy(manifest)
     assert project_manifest_from_receipt(receipt, manifest, **binding) == project_bucket_index(target).manifest()
     assert manifest == saved
+    from costflow.services.project_fact_store import ProjectFactStore
+
+    store = ProjectFactStore({**packet, "bucket_manifest": manifest})
+    content_binding = {key: value for key, value in binding.items() if key not in {"org_id", "project_id"}}
+    def no_full_content_scan(*args, **kwargs):
+        raise AssertionError("incremental verification must not enumerate complete project content")
+    with monkeypatch.context() as guard:
+        guard.setattr("costflow.services.project_bucket_hash.project_content_nodes", no_full_content_scan)
+        candidate_index = store.prepare_content_index(receipt, **content_binding, **changes)
+        bad_changes = deepcopy(changes)
+        bad_changes["upserts"].append({"row_key": "unexpected-node", "value": "Not committed"})
+        with pytest.raises(ValueError):
+            store.prepare_content_index(receipt, **content_binding, **bad_changes)
+        if changes["before_nodes"]:
+            bad_changes = deepcopy(changes)
+            bad_changes["before_nodes"][0]["value"] = "Different base"
+            with pytest.raises(ValueError):
+                store.prepare_content_index(receipt, **content_binding, **bad_changes)
+    assert candidate_index.manifest() == patch["target_manifest"]
+    assert store.bucket_index.manifest() == saved
+    for number in set(range(256)) - {bucket_id(key) for key in keys}:
+        assert candidate_index.row_hashes(number) is store.bucket_index.row_hashes(number)
     for key, value in (("org_id", "foreign"), ("project_id", "foreign"), ("operation_id", "different-edit"),
                        ("publication_revision", 2), ("delta_sequence", 3), ("delta_sequence", True)):
         with pytest.raises(ValueError):

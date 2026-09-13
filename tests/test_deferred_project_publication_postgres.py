@@ -567,6 +567,9 @@ def test_atomic_scalar_repository_commit_and_idempotent_retry(
                 materialized = await repository.run_queued_compute_jobs(max_jobs=1)
                 assert materialized.completed == 1 and not materialized.failed
                 base_facts, _, _, _ = _read_clients(postgres_dsn)
+                from costflow.services.project_fact_store import ProjectFactStore
+
+                base_facts = ProjectFactStore(base_facts)
             body = MutationDryRunRequest(operation="update", entity_type="split_row", entity_id="published-1-0",
                 client_mutation_id=uuid.uuid4().hex, expected_revision=1,
                 payload={"project_id": "project-1", "field_key": field, "new_value": value,
@@ -605,6 +608,7 @@ def test_atomic_scalar_repository_commit_and_idempotent_retry(
                         attach_scalar_project_authority,
                         attach_scalar_supplier_masters,
                         retain_financial_values,
+                        verify_scalar_candidate_content,
                     )
 
                     item = result.authoritative["committed_delta"]["projects"]["project-1"]
@@ -619,6 +623,24 @@ def test_atomic_scalar_repository_commit_and_idempotent_retry(
                     candidate = attach_scalar_supplier_masters(candidate, item, base_facts)
                     candidate = attach_scalar_project_authority(candidate, item, base_facts)
                     candidate = assemble_scalar_project_candidate(candidate, item, base_facts)
+                    from dataclasses import replace
+
+                    from costflow.services.flow_row_store import freeze_flow_value
+
+                    def no_full_root_scan(*args, **kwargs):
+                        raise AssertionError("scalar verification must use the cached index")
+                    with monkeypatch.context() as index_guard:
+                        index_guard.setattr("costflow.services.project_bucket_hash.project_content_nodes", no_full_root_scan)
+                        candidate = verify_scalar_candidate_content(candidate, item, base_facts,
+                            operation_id=result.authoritative["committed_delta"]["operation_id"])
+                        bad_leaves = list(candidate.project_facts["leaves"])
+                        position = base_facts.leaf_positions[body.entity_id]
+                        bad_leaves[position] = {**bad_leaves[position], "remark": "Not the committed value"}
+                        bad = replace(candidate, project_facts=freeze_flow_value({**candidate.project_facts, "leaves": bad_leaves}))
+                        with pytest.raises(ValueError):
+                            verify_scalar_candidate_content(bad, item, base_facts,
+                                operation_id=result.authoritative["committed_delta"]["operation_id"])
+                    assert candidate.content_index is not None
                     assert candidate.project_facts is not None
                     assert item["content_delta"]["base_root"] == base_facts["bucket_manifest"]["root"]
                     assert item["content_delta"]["target_root"] == project_bucket_index(candidate.project_facts).root
@@ -628,6 +650,7 @@ def test_atomic_scalar_repository_commit_and_idempotent_retry(
                         operation_id=result.authoritative["committed_delta"]["operation_id"],
                         publication_revision=int(base_facts["revision"]), delta_sequence=0)
                     assert receipt_manifest == project_bucket_index(candidate.project_facts).manifest()
+                    assert candidate.content_index.manifest() == receipt_manifest
                     stored_root = (await _rows(repository, "select manifest from business_project_content_heads "
                         "where project_id='project-1'"))[0]["manifest"]
                     assert stored_root == project_bucket_index(candidate.project_facts).manifest()

@@ -3511,6 +3511,13 @@ can be shared by candidates. Complete-transfer authority is still verified by
 the surrounding envelope before store activation. Legacy project adapters use
 an explicit mutable copy rather than mutating a shared frozen deepcopy.
 
+For supported same-project scalar edits, the client derives changed canonical
+nodes from its assembled candidate and verifies them against the committed
+receipt using that retained index. Code reassignment removes the old scoped
+authority key and inserts the new one. The resulting sealed index is retained
+on the candidate, without activating its values or relabeling a bucket root as
+a legacy transfer digest. Missing event/base bindings require recovery.
+
 Migration 073 separates a content head's incremental sequence/operation from
 its full snapshot revision and transfer-hash anchor. Prepared patches are
 immutable. Persistence uses all three baseline identities (publication,
