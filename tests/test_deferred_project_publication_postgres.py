@@ -224,6 +224,9 @@ def test_scalar_receipt_contains_recomputed_saved_ledger_annotation(postgres_dsn
             financial_candidate = attach_scalar_project_authority(financial_candidate, committed, base_facts)
             binding = committed["presentation_authority"]
             assert financial_candidate.authority["cost_code"][binding["row_key"]] == binding["descriptor"]
+            for key, header in committed["scope_header_authority"].items():
+                assert financial_candidate.authority["cost_code"][key] == header
+                assert header["editable_fields"] == [] and header["field_mutations"] == {}
             assert financial_candidate.flow_identity["flow_count"] == base_facts["presentation_context"]["native"]["scope_status_flow_identity"]["flow_count"]
             assert financial_candidate.flow_identity["flow_projection_revision"] == committed["flow_identity_delta"]["target_revision"]
             changed = next(row for row in financial_candidate.project_leaves if row["row_id"] == edit.entity_id)

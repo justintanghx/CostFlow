@@ -295,6 +295,16 @@ def attach_scalar_project_authority(candidate, item, payload):
 
     authority = {key: dict(section) for key, section in payload.get("authority", {}).items()}
     cost_code = authority.setdefault("cost_code", {})
+    headers = item.get("scope_header_authority")
+    if headers is not None:
+        key = f"scope:{UNCATEGORIZED_COST_CODE_BUCKET_ID}"
+        if not isinstance(headers, dict) or set(headers) != {key}:
+            raise ValueError("scalar scope header identity is invalid")
+        descriptor = headers[key]
+        if (not isinstance(descriptor, dict) or descriptor != {"entity_type": "projection_row", "entity_id": key,
+                "row_revision": 0, "field_revisions": {}, "editable_fields": [], "field_mutations": {}, "row_actions": {}}):
+            raise ValueError("scalar unrecognized scope header must remain read-only")
+        cost_code[key] = descriptor
     leaf_id = (item["deleted_leaf_ids"] or [item["upserted_leaves"][0]["row_id"]])[0]
     old = [row for row in payload["leaves"] if row["row_id"] == leaf_id]
     if len(old) > 1:

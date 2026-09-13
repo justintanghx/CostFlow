@@ -61,6 +61,7 @@ def scalar_committed_delta(prepared, publication, *, client_mutation_id):
     from costflow.services.project_facts import cost_code_dictionary_ref, split_project_flow_values
 
     from .change_events import canonical_content_hash
+    from .project_facts_publication import unrecognized_scope_authority
 
     before, after = prepared.before, publication["leaf"]
     previous = {project: entry["values"] for project, entry in prepared.snapshot.financial_baseline.items()}
@@ -76,6 +77,7 @@ def scalar_committed_delta(prepared, publication, *, client_mutation_id):
         item["flow_identity_delta"] = {"schema_version": "project_flow_identity_delta.v1", "project_id": project,
             "target_revision": str(publication["flow_revision"]),
             "record_count_delta": publication.get("record_count_deltas", {}).get(project, 0)}
+        item["scope_header_authority"] = unrecognized_scope_authority()
         if "presentation_leaf" in publication:
             item["presentation_schema"] = "project_flow_input.v1"
             item["presentation_leaf"] = publication["presentation_leaf"] if after["project_id"] == project else None

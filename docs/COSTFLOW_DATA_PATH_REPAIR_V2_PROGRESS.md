@@ -36,6 +36,25 @@ No production changes, final Gate, production migrations or performance claims h
 made. Each status requires evidence; a passing pure helper test does not satisfy
 PostgreSQL, real UI, independent clients or the full-scale timing requirements.
 
+## Unrecognized scope authority checkpoint, 2026-09-13
+
+- Complete project authority now includes one stable read-only unrecognized
+  header even before the first unmatched leaf appears. Standard dictionary
+  headers retain their existing manual-override descriptors and revisions.
+- Scalar receipts carry the same server-built header, allowing older complete
+  caches without that group to admit an incoming unmatched leaf. The client
+  only admits the exact read-only identity/shape; no query or new edit route is
+  added. Amount, code, exclusion, move and supplier authority parity is retained.
+- 205 focused project view/runtime/candidate-publication checks passed,
+  including missing-old-header and forged-writable-header cases. Nine real
+  PostgreSQL scalar paths passed with the header in the verified candidate.
+  Evidence: `.codex/scalar-header-runtime.xml` and
+  `.codex/scalar-header-postgres.xml`. Ruff/diff checks passed.
+- Complete project component/version/root binding and atomic GUI/cache
+  activation remain pending. A candidate still must not be promoted based only
+  on its locally computed JSON hash. No final Gate, production write,
+  generated-doc pass or full-scale performance acceptance.
+
 ## Compact metadata directory-refresh checkpoint, 2026-09-13
 
 - Inspection found `prepare_project_candidates` still indexed legacy

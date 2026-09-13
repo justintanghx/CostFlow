@@ -3452,3 +3452,9 @@ verified metadata expander. It preserves the actual FLOW count/revision when
 refreshing candidate directories, without reading the removed legacy status
 member or rebuilding unchanged costs and edit routes. v3 clients negotiate v3
 to retain the small-head manifest path; legacy v2 conversion remains available.
+
+Complete authority contains a stable read-only unrecognized cost-code header.
+Scalar receipts reuse the same server descriptor so an older cache can gain
+that group when an unmatched leaf arrives. Admission checks the exact read-only
+shape; standard dictionary headers and their manual-override OCC are unchanged.
+This requires neither a database lookup nor a new client-generated edit route.

@@ -189,6 +189,17 @@ def project_supplier_authority(masters, *, native):
     return section
 
 
+def unrecognized_scope_authority():
+    """A stable read-only header for leaves outside the shared dictionary."""
+    from .runtime_snapshots import runtime_row_authority
+
+    key = f"scope:{UNCATEGORIZED_COST_CODE_BUCKET_ID}"
+    values = {"row_kind": "header", "scope_cost_code": UNCATEGORIZED_COST_CODE_BUCKET_ID,
+              "cost_code_description": "", "cost_code_level": 0, "cost_code_override_revisions": {}}
+    row = {"row_key": key, "values": values}
+    return {key: runtime_row_authority("cost_code", row, values, {}, row_key=key)}
+
+
 def _authority(scope, *, native, masters, candidates):
     """Only the server declares mutation routes and OCC revisions.
 
@@ -220,6 +231,7 @@ def _authority(scope, *, native, masters, candidates):
             if values.get("_contract_options_source"):
                 descriptor["binding_values"] = {"_contract_options_source": values["_contract_options_source"]}
             section[str(row["row_key"])] = descriptor
+    authority["cost_code"].update(unrecognized_scope_authority())
     return authority
 
 
