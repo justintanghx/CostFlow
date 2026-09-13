@@ -21,6 +21,48 @@ from tests.test_projection_replay_postgres import _business_hashes
 postgres_dsn = _postgres_dsn
 
 
+def test_comparison_refresh_waits_only_for_an_actual_financial_scope(postgres_dsn):
+    from business_api.ledger_projection import comparison_published_or_pending
+    from tests.test_projection_project_concurrency_postgres import _queue_job
+
+    def scope(projects=(), *, kind="records", reason=None, **extra):
+        return {"scope_version": 2, "scope_kind": kind, "write_project_ids": list(projects),
+                "comparison_project_ids": [], "global_reason": reason, **extra}
+
+    cases = [
+        ("empty-v2", [], scope(), False),
+        ("comparison-only", [], scope(comparison_project_ids=["project-1"]), False),
+        ("pending-input", [], scope(financial_scope_pending=True, comparison_project_ids=["project-1"]), False),
+        ("other-project", ["project-2"], scope(["project-2"]), False),
+        ("this-project", ["project-1"], scope(["project-1"]), True),
+        ("explicit-global", [], scope(kind="global", reason="shared_rule_change"), True),
+        ("invalid-global", [], scope(kind="global"), False),
+        ("foreign-org", ["project-1"], scope(["project-1"], org_id="other-org"), False),
+        ("mismatched-write-set", ["project-1"], scope(["project-2"]), False),
+        ("legacy-global", [], {}, True),
+        ("legacy-records", [], {"source_records": []}, False),
+        ("unsupported-version", [], scope(scope_version=3), False),
+    ]
+
+    async def scenario():
+        repository = PostgresBusinessRepository(postgres_dsn)
+        try:
+            async with repository._pool.connection() as conn:
+                for name, projects, request, expected in cases:
+                    await _queue_job(conn, name, projects, request_scope=request)
+                    # A batch ID must not turn a v2 empty write set into global work.
+                    await conn.execute("update business_compute_jobs set source_batch_id='source-batch' where job_id=%s", (name,))
+                    async with conn.cursor() as cur:
+                        actual = await comparison_published_or_pending(cur, org_id="local", project_id="project-1",
+                                                                       content_hash="not-yet-published")
+                    assert actual is expected, name
+                    await conn.rollback()
+        finally:
+            await repository._pool.close()
+
+    _run_async(scenario())
+
+
 class _Auth:
     async def user_from_bearer(self, token):
         return UserContext(user_id=token, role="super_admin", project_ids=["project-1"])

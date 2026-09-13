@@ -36,6 +36,23 @@ No production changes, final Gate, production migrations or performance claims h
 made. Each status requires evidence; a passing pure helper test does not satisfy
 PostgreSQL, real UI, independent clients or the full-scale timing requirements.
 
+## Ledger refresh scope checkpoint, 2026-09-13
+
+- Unchanged ledger reimport now treats a pending V2 rollup as covering the
+  project only when its explicit financial write set contains that project,
+  or it has a valid explicit global reason. Empty financial scopes, comparison
+  candidates, source batch IDs and another organization's jobs cannot suppress
+  a needed comparison publication. Legacy tasks retain their prior semantics.
+- Twelve PostgreSQL readiness checks passed, including a twelve-case scope
+  matrix. Four real ledger PostgreSQL paths then passed, including unchanged
+  reimport with a missing publication and an unrelated empty V2 job: exactly
+  the ledger project receives a refresh, without another financial change.
+  Refund totals, idempotency and manual deletion preservation still pass.
+- The first added reimport assertion compared QueuedJob objects with strings;
+  it was corrected to inspect job types and persisted audit-bound project IDs.
+  No product guard was disabled. Ruff passed. Full P7 UI/accounting extensions,
+  final Gate and performance qualification remain outstanding.
+
 ## Scalar contract display context checkpoint, 2026-09-13
 
 - The original project contract read/reconciliation now has one shared entry.

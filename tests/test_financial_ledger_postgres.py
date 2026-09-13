@@ -425,6 +425,25 @@ async def _accounting_roundtrip(dsn):
         # Same explicit line identity produces no duplicate costs or recalculation.
         _, second = await publish({**request, "prior_links": {line.line_id: line.line_id for line in lines}})
         assert not second.queued_jobs
+        # Recover a missing comparison publication: an unrelated empty v2 job
+        # must not suppress the real project's refresh on an unchanged reimport.
+        from tests.test_projection_project_concurrency_postgres import _queue_job
+
+        async with repository._pool.connection() as conn:
+            await conn.execute("update business_compute_jobs set status='succeeded' "
+                               "where job_type='recalculate_project_rollups'")
+            await _queue_job(conn, "unrelated-empty-v2", [], request_scope={
+                "scope_version": 2, "scope_kind": "records", "write_project_ids": [],
+                "comparison_project_ids": [], "global_reason": None,
+            })
+        _, recovered = await publish({**request, "prior_links": {line.line_id: line.line_id for line in lines}})
+        assert [job.job_type for job in recovered.queued_jobs] == ["recalculate_project_rollups"]
+        assert not recovered.authoritative["financial_changed"]
+        async with repository._pool.connection() as conn:
+            async with conn.cursor() as cur:
+                await cur.execute("select project_ids from business_compute_jobs where audit_id=%s",
+                                  (recovered.audit_id,))
+                assert [row["project_ids"] for row in await cur.fetchall()] == [["ledger-project"]]
         deletion = MutationDryRunRequest(
             operation="delete", entity_type="off_process_cost", entity_id=cost_id, base_revision=1,
             client_mutation_id=uuid.uuid4().hex, payload={"project_id": "ledger-project"},

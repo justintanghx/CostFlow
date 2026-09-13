@@ -21,6 +21,7 @@ def comparison_content_hash(rows):
 
 
 async def comparison_published_or_pending(cur, *, org_id, project_id, content_hash):
+    from .dependency_scopes import _GLOBAL_SCOPE_REASONS
     from .project_analysis_outputs import SCHEMA_VERSION, _validated_manifest
 
     await cur.execute("select schema_version,manifest from business_project_analysis_heads where org_id=%s and project_id=%s",
@@ -35,16 +36,25 @@ async def comparison_published_or_pending(cur, *, org_id, project_id, content_ha
     await cur.execute(
         """select 1 from business_compute_jobs job
         where job.job_type='recalculate_project_rollups'
+          and coalesce(job.request_scope->>'org_id','local')=%s
           and job.cancel_requested_at is null
           and ((job.status in ('queued','failed') and job.attempts<job.max_attempts)
             or (job.status in ('leased','running') and job.lease_expires_at>now()
                 and job.attempts<job.max_attempts))
-          and (job.project_ids @> %s::jsonb
-            or (job.project_ids='[]'::jsonb and not job.request_scope ? 'source_records'))
+          and (case when job.request_scope ? 'scope_version' then
+            job.request_scope->'scope_version'='2'::jsonb
+            and job.project_ids=job.request_scope->'write_project_ids'
+            and ((job.request_scope->>'scope_kind'='global'
+                  and job.request_scope->>'global_reason'=any(%s::text[]))
+              or (job.request_scope->>'scope_kind' in ('records','projects')
+                  and coalesce(job.request_scope->'global_reason','null'::jsonb)='null'::jsonb
+                  and job.project_ids @> %s::jsonb))
+            else (job.project_ids @> %s::jsonb
+              or (job.project_ids='[]'::jsonb and not job.request_scope ? 'source_records')) end)
           and not exists(select 1 from business_compute_jobs dependency
             where dependency.operation_id=job.operation_id
               and (dependency.status in ('dead','cancelled') or dependency.cancel_requested_at is not null))
-        limit 1""", (json.dumps([project_id]),),
+        limit 1""", (org_id, sorted(_GLOBAL_SCOPE_REASONS), json.dumps([project_id]), json.dumps([project_id])),
     )
     return await cur.fetchone() is not None
 
