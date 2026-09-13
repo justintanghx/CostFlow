@@ -19,6 +19,26 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Bind exact and complete FLOW contract details to the same scope (overall implementation incomplete)
+
+- A real PostgreSQL regression reproduced a project-scoped exact row exposing
+  the name, supplier and amount of a contract belonging only to another project.
+  The shared FLOW detail query now uses the existing contract-ledger visibility
+  rule: the selected scope owns the header or a live allocation line. Out-of-scope
+  references remain unresolved IDs. Organization-wide authorized reads and
+  legitimate shared allocation headers remain available.
+- Nine focused PostgreSQL cases passed, covering exact/complete normalized row
+  and canonical-hash parity, foreign-project rejection, shared allocation and
+  organization reads, plus existing supplier precedence and indexed history
+  reads. Forty-one existing read-model tests and three focused complete/legacy
+  reader parity cases passed. Ruff and diff checks passed. An overly broad
+  parity selection also included the unchanged organization-wide 40k comparison;
+  it was interrupted, not counted as passed. Its log is retained separately.
+  No active test database connections remained after focused checks finished.
+- This fixes an actual reader boundary needed before mutation delta wiring. It
+  does not claim ordinary ACK/SSE integration, independent-client convergence,
+  full-scale timing, final Gate, production rehearsal or release completion.
+
 ### Prepare FLOW data commits before notification delivery (overall implementation incomplete)
 
 - A failing PostgreSQL check demonstrated that `prepare_flow_content_patch`

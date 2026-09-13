@@ -95,7 +95,7 @@ def test_flow_patch_rows_match_complete_rows_in_owning_transaction(postgres_dsn,
 
 
 @pytest.mark.parametrize("postgres_dsn", ["082"], indirect=True)
-@pytest.mark.parametrize("vendor_mode", ["raw", "named", "direct", "manual", "stale_manual"])
+@pytest.mark.parametrize("vendor_mode", ["raw", "named", "direct", "manual", "stale_manual", "foreign", "shared_line", "org"])
 def test_flow_patch_normalization_matches_full_contract_presentation(postgres_dsn, monkeypatch, vendor_mode):
     from business_api.contract_candidates import contract_candidate_catalog
     from business_api.runtime_snapshots import normalize_runtime_snapshot
@@ -113,7 +113,12 @@ def test_flow_patch_normalization_matches_full_contract_presentation(postgres_ds
                     await cur.execute("insert into business_contract_attribution_rows(org_id,row_id,contract_ids_json,output_revision) "
                                       "values('local','published-1-0','[\"assigned\"]',1),"
                                       "('local','published-1-1','[\"missing-contract\"]',1)")
-                    if vendor_mode != "raw":
+                    if vendor_mode in {"foreign", "shared_line", "org"}:
+                        await cur.execute("update cloud_contract_ledger set project_id='project-2',revision=revision+1 where id='assigned'")
+                    if vendor_mode == "shared_line":
+                        await cur.execute("insert into cloud_contract_ledger_lines(id,org_id,contract_id,project_id) "
+                                          "values('shared-line','local','assigned','project-1')")
+                    if vendor_mode not in {"raw", "foreign", "shared_line", "org"}:
                         await cur.execute("insert into cloud_vendor_master(org_id,vendor_id,vendor_name) values "
                             "('local','named-a','HOME DEPOT'),('local','named-b','Home Depot'),"
                             "('local','direct','Direct supplier'),('local','manual','Manual supplier')")
@@ -130,8 +135,9 @@ def test_flow_patch_normalization_matches_full_contract_presentation(postgres_ds
 
                     def build(fetchall):
                         provider = PostgresReadModelProvider("", query_runner=fetchall, query_runner_trust_jsonb=True)
-                        native = provider.read_complete_flow_projection_at_event(project_ids=("project-1",), event_sequence=0)
-                        catalog = contract_candidate_catalog(provider.contract_ledger(project_ids=("project-1",)))
+                        projects = () if vendor_mode == "org" else ("project-1",)
+                        native = provider.read_complete_flow_projection_at_event(project_ids=projects, event_sequence=0)
+                        catalog = contract_candidate_catalog(provider.contract_ledger(project_ids=projects))
                         full = normalize_runtime_snapshot("flow", native, candidate_sources={"contract_ledger": catalog})
                         observed = []
 
@@ -140,8 +146,13 @@ def test_flow_patch_normalization_matches_full_contract_presentation(postgres_ds
                             return fetchall(sql, params)
 
                         provider._query_runner = capture
-                        rows = provider.flow_patch_rows(project_ids=("project-1",), row_ids=("published-1-0", "published-1-1"))
+                        rows = provider.flow_patch_rows(project_ids=projects, row_ids=("published-1-0", "published-1-1"))
                         assert len(observed) == 1
+                        assigned = next(row for row in rows if row["row_id"] == "published-1-0")["attributed_contract_entries"]
+                        if vendor_mode == "foreign":
+                            assert assigned == [{"id": "assigned", "resolved": False}]
+                        else:
+                            assert assigned[0]["resolved"] is True
                         if vendor_mode == "named":
                             sql, params = observed[0]
                             plan = next(iter(fetchall("explain (analyze,format json) " + sql, params)[0].values()))[0]

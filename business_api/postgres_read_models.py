@@ -2405,6 +2405,20 @@ class PostgresReadModelProvider:
                   on record_siblings.org_id=leaf.org_id and record_siblings.source_key=leaf.source_key
                  and record_siblings.record_key=leaf.record_key
                 """
+            # Assigned-contract display follows contract_ledger() visibility.
+            # Keep unresolved IDs without exposing out-of-scope header details.
+            contract_scope_sql = ""
+            if clean_project_ids:
+                contract_scope_sql = """ and (
+                    contract.project_id=any(%s::text[]) or exists (
+                        select 1 from cloud_contract_ledger_lines scoped_contract_line
+                        where scoped_contract_line.org_id=contract.org_id
+                          and scoped_contract_line.contract_id=contract.id
+                          and scoped_contract_line.project_id=any(%s::text[])
+                          and coalesce(scoped_contract_line.is_deleted,0)=0
+                    )
+                )"""
+                detail_params = (*detail_params[:-1], list(clean_project_ids), list(clean_project_ids), detail_params[-1])
             detail_query = f"""
                 {scope_cte_sql}
                 select {recognized_project_sql} as recognized_project_id,
@@ -2462,7 +2476,7 @@ class PostgresReadModelProvider:
                          )::jsonb) with ordinality selected(contract_id, position)
                          left join cloud_contract_ledger contract
                            on contract.org_id=leaf.org_id and contract.id=selected.contract_id
-                          and coalesce(contract.is_deleted,0)=0
+                          and coalesce(contract.is_deleted,0)=0{contract_scope_sql}
                          left join cloud_custom_cell_values contract_vendor_override
                            on contract_vendor_override.org_id=contract.org_id
                           and contract_vendor_override.view_key='contract_ledger'
