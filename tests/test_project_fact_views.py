@@ -959,7 +959,7 @@ def test_financial_content_node_changes_match_complete_root(action, monkeypatch)
     elif action == "delete":
         after["values"]["financial_by_cost_code"].pop()
         after["values"]["total"] = "10"
-    packet = {"schema_version": "project_facts.v3", "org_id": "local", "project_id": "project-1",
+    packet = {"schema_version": "project_facts.v3", "org_id": "local", "project_id": "project-1", "revision": "1",
         "source_records": [], "leaves": [], "scope": {"project_financial_rows": [before]}}
     target = {**packet, "scope": {"project_financial_rows": [after]}}
     index = project_bucket_index(packet)

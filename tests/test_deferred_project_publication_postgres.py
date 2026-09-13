@@ -191,6 +191,106 @@ def test_repeated_notes_reopen_without_financial_versions_then_amount_edit(postg
     _run_async(scenario())
 
 
+def test_scalar_candidate_chain_keeps_transfer_anchor_without_reopening(postgres_dsn, monkeypatch):
+    from dataclasses import replace
+
+    from business_api.flow_financial_changes import (
+        FinancialLeafBaseline,
+        publish_financial_leaf_baseline,
+        publish_resolved_financial_leaf_outputs,
+    )
+    from business_api.impact import ImpactGraph
+    from business_api.models import MutationDryRunRequest
+    from costflow.services.flow_row_store import freeze_flow_value
+    from costflow.services.project_bucket_hash import project_bucket_index
+    from costflow.services.project_fact_store import ProjectFactStore
+    from costflow.services.scalar_edit_delta import (
+        ScalarDeltaBaseMismatch,
+        apply_financial_values,
+        apply_scalar_project_leaves,
+        assemble_scalar_project_candidate,
+        attach_scalar_flow_identity,
+        attach_scalar_presentation,
+        attach_scalar_project_authority,
+        attach_scalar_supplier_masters,
+        retain_financial_values,
+        verify_scalar_candidate_content,
+    )
+
+    monkeypatch.setenv("BUSINESS_PROJECT_PUBLICATION_MODE", DEFERRED_PUBLICATION_MODE)
+    monkeypatch.setenv("BUSINESS_SCALAR_EDIT_MODE", "atomic_v1")
+
+    async def scenario():
+        repository = PostgresBusinessRepository(postgres_dsn)
+        try:
+            await _initial_financial(repository)
+            async with repository._pool.connection() as conn:
+                async with conn.cursor() as cur:
+                    await publish_financial_leaf_baseline(cur, org_id="local", source_key="", source_records=None,
+                        before=FinancialLeafBaseline({}, 0))
+                    await publish_resolved_financial_leaf_outputs(cur, org_id="local", source_key="", source_records=None)
+            _admit(postgres_dsn)
+            assert (await repository.run_queued_compute_jobs(max_jobs=1)).completed == 1
+            facts, _, _, _ = _read_clients(postgres_dsn)
+            current = original = ProjectFactStore(facts)
+            packet_sql = "select content_hash,payload_gzip from business_project_runtime_snapshots where project_id='project-1'"
+            original_packets = await _rows(repository, packet_sql)
+            for sequence, (field, value) in enumerate((("remark", "First note"), ("split_amount", "35.75"),
+                                                     ("remark", "Second note")), 1):
+                body = MutationDryRunRequest(operation="update", entity_type="split_row", entity_id="published-1-0",
+                    client_mutation_id=uuid.uuid4().hex, expected_revision=sequence,
+                    payload={"project_id": "project-1", "field_key": field, "new_value": value})
+                result = await repository.commit_mutation(body, user=UserContext(user_id="test", role="super_admin"),
+                    impact=ImpactGraph().resolve("update", "split_row"), operation_id=uuid.uuid4().hex,
+                    diagnostics_id="continuous-content")
+                delta = result.authoritative["committed_delta"]
+                item = delta["projects"]["project-1"]
+                values = current["scope"]["project_financial_rows"][0]["values"]
+                candidate = (apply_financial_values(values, item["financial"], org_id="local", project_id="project-1")
+                    if "financial" in item else retain_financial_values(values, item["unchanged_financial_ref"],
+                        org_id="local", project_id="project-1"))
+                candidate = attach_scalar_presentation(candidate, item, current["scope"])
+                candidate = apply_scalar_project_leaves(candidate, item, current)
+                candidate = attach_scalar_flow_identity(candidate, item, current)
+                candidate = attach_scalar_supplier_masters(candidate, item, current)
+                candidate = attach_scalar_project_authority(candidate, item, current)
+                candidate = assemble_scalar_project_candidate(candidate, item, current)
+                def no_full_scan(*args, **kwargs):
+                    raise AssertionError("continuous scalar candidates must not hash full content")
+                with monkeypatch.context() as guard:
+                    guard.setattr("costflow.services.project_bucket_hash.project_content_nodes", no_full_scan)
+                    verified = verify_scalar_candidate_content(candidate, item, current, operation_id=delta["operation_id"])
+                    peer_position = next(number for number, leaf in enumerate(candidate.project_facts["leaves"])
+                                         if leaf["row_id"] != body.entity_id)
+                    bad_leaves = list(candidate.project_facts["leaves"])
+                    bad_leaves[peer_position] = {**bad_leaves[peer_position], "remark": "Unrelated alteration"}
+                    bad = replace(candidate, project_facts=freeze_flow_value({**candidate.project_facts, "leaves": bad_leaves}))
+                    with pytest.raises(ValueError, match="unrelated rows"):
+                        verify_scalar_candidate_content(bad, item, current, operation_id=delta["operation_id"])
+                successor = verified.project_store
+                assert isinstance(successor, ProjectFactStore)
+                assert successor.publication_revision == original.publication_revision
+                assert successor.delta_sequence == sequence
+                assert successor.leaf_positions is current.leaf_positions
+                assert successor.source_positions is current.source_positions
+                assert successor.bucket_index.manifest() == project_bucket_index(successor).manifest()
+                server = (await _rows(repository, "select manifest,delta_sequence from business_project_content_heads where project_id='project-1'"))[0]
+                assert server["manifest"] == successor.bucket_index.manifest()
+                assert server["delta_sequence"] == sequence
+                with pytest.raises(ScalarDeltaBaseMismatch):
+                    verify_scalar_candidate_content(candidate, item, successor, operation_id=delta["operation_id"])
+                assert await _rows(repository, packet_sql) == original_packets
+                assert current.delta_sequence == sequence - 1
+                current = successor
+            assert current.leaf("published-1-0")["remark"] == "Second note"
+            assert str(current.leaf("published-1-0")["split_amount"]) == "35.75"
+            assert original.delta_sequence == 0
+        finally:
+            await repository._pool.close()
+
+    _run_async(scenario())
+
+
 def test_note_committed_during_packet_preparation_supersedes_old_display(postgres_dsn, monkeypatch):
     import business_api.project_facts_publication as publication
     from business_api.flow_financial_changes import (

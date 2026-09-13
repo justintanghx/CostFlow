@@ -19,8 +19,13 @@ class ProjectFactStore(FlowValueDict):
             raise TypeError("verified project facts cannot be reinitialized")
         frozen = freeze_flow_value(payload)
         index = verify_project_bucket_manifest(frozen)
+        revision = frozen.get("revision")
+        if not isinstance(revision, str) or not revision.isdigit() or int(revision) <= 0:
+            raise ValueError("complete project store requires its publication revision")
         dict.__init__(self, frozen)
         object.__setattr__(self, "bucket_index", index)
+        object.__setattr__(self, "publication_revision", int(revision))
+        object.__setattr__(self, "delta_sequence", 0)
         object.__setattr__(self, "leaf_positions", MappingProxyType({
             leaf["row_id"]: position for position, leaf in enumerate(self["leaves"])}))
         object.__setattr__(self, "source_positions", MappingProxyType({
@@ -35,6 +40,38 @@ class ProjectFactStore(FlowValueDict):
 
     def leaf(self, row_id):
         return self["leaves"][self.leaf_positions[row_id]]
+
+    def _retain_verified_successor(self, facts, index, receipt, *, changed_leaf_id):
+        """Internal final step after controlled scalar nodes were verified.
+
+        Do not use this as a loader for untrusted or deserialized bodies.
+        It retains the original transfer anchor while advancing delta order.
+        """
+        if (not isinstance(facts, FlowValueDict) or facts["org_id"] != self["org_id"]
+                or facts["project_id"] != self["project_id"] or facts["schema_version"] != self["schema_version"]
+                or receipt["base_publication_revision"] != self.publication_revision
+                or receipt["base_delta_sequence"] != self.delta_sequence
+                or receipt["base_root"] != self.bucket_index.root or receipt["target_root"] != index.root):
+            raise ValueError("verified project successor binding differs from its baseline")
+        position = self.leaf_positions[changed_leaf_id]
+        source_position = self["leaves"][position]["source_index"]
+        if (len(facts["leaves"]) != len(self["leaves"])
+                or len(facts["source_records"]) != len(self["source_records"])
+                or facts["leaves"][position]["row_id"] != changed_leaf_id
+                or facts["leaves"][position]["source_index"] != source_position
+                or any(new is not old for number, (old, new) in enumerate(zip(self["leaves"], facts["leaves"], strict=True))
+                       if number != position)
+                or any(new is not old for number, (old, new) in enumerate(zip(self["source_records"], facts["source_records"], strict=True))
+                       if number != source_position)):
+            raise ValueError("same-project scalar successor replaces unrelated rows")
+        result = dict.__new__(type(self))
+        dict.__init__(result, {**facts, "bucket_manifest": freeze_flow_value(index.manifest())})
+        object.__setattr__(result, "bucket_index", index)
+        object.__setattr__(result, "publication_revision", self.publication_revision)
+        object.__setattr__(result, "delta_sequence", receipt["target_delta_sequence"])
+        object.__setattr__(result, "leaf_positions", self.leaf_positions)
+        object.__setattr__(result, "source_positions", self.source_positions)
+        return result
 
     def prepare_content_index(self, receipt, *, operation_id, publication_revision, delta_sequence,
                               before_nodes, upserts=(), deletes=()):

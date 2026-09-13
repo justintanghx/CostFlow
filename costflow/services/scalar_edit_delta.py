@@ -30,6 +30,7 @@ class FinancialCandidate:
     project_facts: FlowValueDict | None = None
     metadata_changes: FlowValueDict | None = None
     content_index: object | None = None
+    project_store: object | None = None
 
 
 def value_hash(value):
@@ -108,11 +109,10 @@ def verify_scalar_candidate_content(candidate, item, payload, *, operation_id):
     if not isinstance(payload, ProjectFactStore) or "content_delta" not in item:
         return candidate
     receipt = item["content_delta"]
-    # Stores currently represent complete transfers (delta sequence zero).
     # A missed event must be recovered, not applied to a different base.
     if (receipt["base_root"] != payload.bucket_index.root
-            or receipt["base_publication_revision"] != int(payload["revision"])
-            or receipt["base_delta_sequence"] != 0):
+            or receipt["base_publication_revision"] != payload.publication_revision
+            or receipt["base_delta_sequence"] != payload.delta_sequence):
         raise ScalarDeltaBaseMismatch("scalar content receipt follows another cached generation")
     if (item["edited_field"] not in {"split_amount", "recognized_cost_code", "remark", "attributed_contract"}
             or candidate.project_facts is None or candidate.metadata_changes is None
@@ -151,11 +151,12 @@ def verify_scalar_candidate_content(candidate, item, payload, *, operation_id):
     if candidate.ledger_comparison_delta is not None:
         groups.append(project_comparison_node_changes(payload["scope"]["ledger_comparisons"], candidate.ledger_comparison_delta))
     index = payload.prepare_content_index(item["content_delta"], operation_id=operation_id,
-        publication_revision=int(payload["revision"]), delta_sequence=0,
+        publication_revision=payload.publication_revision, delta_sequence=payload.delta_sequence,
         before_nodes=[row for group in groups for row in group["before_nodes"]],
         upserts=[row for group in groups for row in group["upserts"]],
         deletes=[key for group in groups for key in group.get("deletes", ())])
-    return replace(candidate, content_index=index)
+    return replace(candidate, content_index=index,
+                   project_store=payload._retain_verified_successor(candidate.project_facts, index, receipt, changed_leaf_id=row_id))
 
 
 def verified_scalar_delta(authoritative, content_hash, *, client_mutation_id=None):

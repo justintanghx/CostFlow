@@ -21,6 +21,22 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ### Scalar display identity checkpoint (overall implementation incomplete)
 
+- Verified scalar candidates now retain a successor ProjectFactStore with the
+  original full-transfer publication revision and advancing content delta
+  sequence. The next candidate uses that binding instead of assuming sequence
+  zero or treating its current financial revision as the transfer anchor.
+  Same-project successors preserve identity maps and reject replacement of
+  unrelated frozen leaf/source objects. The internal constructor is called
+  only after candidate node/root verification; it is not a deserialization API.
+- A real PostgreSQL chain (remark, amount, remark) passes without materializing
+  or reopening any project packet after the initial baseline. Each successor
+  root/sequence matches the server, full packet bytes stay unchanged, stale
+  replay and unrelated-leaf alteration are rejected, and candidate verification
+  runs with complete-content enumeration disabled. Eleven focused store/scalar
+  contracts passed. This is candidate evidence, not actual GUI activation or
+  performance qualification; encrypted persistence and ACK/SSE cache/UI commit
+  still remain pending.
+
 - Snapshot manifests now name their digest algorithm: legacy
   `snapshot_canonical.v1` remains the default; `project_bucket_root.v2` verifies
   only sealed ProjectFactStore content with matching project/org/revision.

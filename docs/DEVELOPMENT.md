@@ -3525,6 +3525,13 @@ ordinary view payloads or mutable JSON dictionaries. Until the encrypted cache
 persists root identity and delta sequence, its disk activation rejects this
 new envelope type before any write; existing canonical snapshots are unchanged.
 
+Successive verified scalar candidates retain their full-transfer publication
+anchor separately from the current financial revision and content delta
+sequence. A successor store reuses identity maps after checking that only the
+named leaf/source changed, retains the verified bucket index, and leaves its
+baseline immutable. This in-memory candidate path does not yet activate the
+root envelope in the cache or UI.
+
 Migration 073 separates a content head's incremental sequence/operation from
 its full snapshot revision and transfer-hash anchor. Prepared patches are
 immutable. Persistence uses all three baseline identities (publication,
