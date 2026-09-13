@@ -93,7 +93,8 @@ def _runtime(tmp_path, *, canonical_financial_values=False):
 @pytest.mark.parametrize("fault", [None, "body_hash", "mutation", "row", "field", "target_hash", "position", "stale_base",
                                   "display_project", "display_revision", "display_amount", "route_project",
                                   "route_revision", "route_identity", "raw_amount_route", "deleted_authority",
-                                  "dictionary_changed", "dictionary_invalid", "contracts_changed", "contracts_project"])
+                                  "dictionary_changed", "dictionary_invalid", "contracts_changed", "contracts_project",
+                                  "normalized_label", "annotation_identity"])
 def test_scalar_ack_verifies_financial_candidate_without_activating_partial_view(tmp_path, monkeypatch, fault):
     from costflow.services.cloud_runtime import MutationCommand, MutationResult
     from costflow.services.scalar_edit_delta import value_hash
@@ -119,11 +120,22 @@ def test_scalar_ack_verifies_financial_candidate_without_activating_partial_view
     item["presentation_schema"] = "project_flow_input.v1"
     item["dictionary_refs"] = deepcopy(adapter.bundle["dictionary_refs"])
     item["display_context_refs"] = deepcopy(adapter.bundle["display_context_refs"])
-    item["presentation_leaf"] = {**item["upserted_leaves"][0], "row_revision": 2}
+    item["presentation_leaf"] = {**item["upserted_leaves"][0], "row_revision": 2, "contract_ids_json": "[]",
+                                 "recognized_cost_code": fact["cost_code"], "recognized_cost_code_state": "user"}
     from business_api.project_facts_publication import scalar_project_leaf_authority
 
     item["presentation_authority"] = scalar_project_leaf_authority(
         item["presentation_leaf"], cost_code_rows=adapter.bundle["scope"]["cost_code_rows"])
+    from costflow.services.project_fact_views import (
+        normalize_project_flow_input,
+        project_contract_entries,
+    )
+
+    item["normalized_presentation_leaf"] = normalize_project_flow_input(item["presentation_leaf"],
+        entries={row["code"]: row for row in adapter.bundle["scope"]["cost_code_rows"]},
+        contract_entries=project_contract_entries(adapter.bundle["scope"].get("contract_rows", ())),
+        ledger_annotations={("flow", "leaf-1"): {"row_kind": "flow", "row_id": "leaf-1", "status": "mismatch",
+                                                "ledger_amount": "30.00", "flow_amount": "35.75"}})
     delta = {"schema_version": "scalar_edit.v1", "operation_id": "operation-1",
              "client_mutation_id": "mutation-1", "projects": {"project-1": item}}
     payload = {"committed_delta": delta}
@@ -168,6 +180,10 @@ def test_scalar_ack_verifies_financial_candidate_without_activating_partial_view
         item["display_context_refs"]["contracts"]["content_hash"] = "0" * 64
     elif fault == "contracts_project":
         item["display_context_refs"]["contracts"]["project_id"] = "other-project"
+    elif fault == "normalized_label":
+        item["normalized_presentation_leaf"]["recognized_cost_code_description"] = "Wrong description"
+    elif fault == "annotation_identity":
+        item["normalized_presentation_leaf"]["ledger_comparison"]["row_id"] = "other-leaf"
     digest = "0" * 64 if fault == "body_hash" else value_hash(payload)
     result = MutationResult("2", digest, 2, payload)
 
@@ -190,6 +206,11 @@ def test_scalar_ack_verifies_financial_candidate_without_activating_partial_view
             candidate, = response.financial_candidates
             assert candidate.values == target
             assert candidate.org_id == "local" and candidate.project_id == "project-1"
+            assert candidate.presentation_leaf == item["normalized_presentation_leaf"]
+            assert candidate.presentation_authority == item["presentation_authority"]
+            assert candidate.presentation_leaf["ledger_comparison"]["flow_amount"] == "35.75"
+            with pytest.raises(TypeError):
+                candidate.presentation_leaf["ledger_comparison"]["flow_amount"] = "0"
             with pytest.raises(TypeError):
                 candidate.values["financial_output_revision"] = 3
     assert base == original

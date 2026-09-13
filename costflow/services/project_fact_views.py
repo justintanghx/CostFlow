@@ -29,6 +29,19 @@ _ANALYSIS_INPUT_ROW_LIMIT = 100_000
 _LEGACY_UNCATEGORIZED_COST_CODE = "(未分类)"
 
 
+def project_contract_entries(contract_rows):
+    """Display labels from the authorized project contract inputs."""
+    return {
+        _text(row.get("contract_id")): {
+            "id": _text(row.get("contract_id")), "resolved": True,
+            "name": _text(row.get("contract_name")), "vendor": _text(row.get("vendor_name")),
+            "total_amount": row.get("contract_amount"),
+            "contract_method": _text(row.get("contracting_method")),
+        }
+        for row in contract_rows if _text(row.get("contract_id"))
+    }
+
+
 def normalize_project_flow_input(raw_row: Mapping[str, Any], *, entries: Mapping,
                                  contract_entries: Mapping, ledger_annotations: Mapping) -> dict[str, Any]:
     """Normalize one authoritative leaf for display using explicit shared inputs.

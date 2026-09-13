@@ -36,6 +36,31 @@ No production changes, final Gate, production migrations or performance claims h
 made. Each status requires evidence; a passing pure helper test does not satisfy
 PostgreSQL, real UI, independent clients or the full-scale timing requirements.
 
+## Scalar final display row checkpoint, 2026-09-13
+
+- Scalar publication now returns the changed leaf normalized by the same
+  display function as complete project reads. Contract label construction is
+  shared too. Its ledger annotation is read after comparison publication in
+  the same transaction, indexed by organization, project and leaf identity.
+  No whole ledger or contract directory is added to the ACK.
+- The runtime verifies this row against the receipt's raw display inputs and
+  matching cached dictionary/contract context, checks annotation identity and
+  edit authority, and retains immutable display/authority alongside the exact
+  financial candidate. Malformed labels or a foreign leaf's annotation fail
+  verification. Whole-project/root and GUI activation remain pending; this
+  candidate does not advertise a partial snapshot as complete.
+- Fifty-seven runtime checks and eight scalar PostgreSQL cases passed. A
+  further real saved-ledger case passed: the initial 50 payment matches its
+  flow; editing one split raises the flow group to 60.75 and the same scalar
+  commit returns the persisted mismatch annotation with no queued job.
+  The new fixture initially omitted the financial leaf baseline; it now uses
+  the existing baseline publisher, retaining that production guard.
+- Receipt/full-project normalized row parity passed. Atomic rollback,
+  idempotency, unchanged sibling amounts, project moves and the 128 KiB ACK
+  bound still pass. These fixture results do not establish performance limits.
+- Another 116 project display/read-model checks passed after sharing contract
+  labels. Ruff and whitespace checks passed. No final Gate or production write.
+
 ## Ledger refresh scope checkpoint, 2026-09-13
 
 - Unchanged ledger reimport now treats a pending V2 rollup as covering the

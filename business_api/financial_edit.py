@@ -77,6 +77,7 @@ def scalar_committed_delta(prepared, publication, *, client_mutation_id):
             item["presentation_schema"] = "project_flow_input.v1"
             item["presentation_leaf"] = publication["presentation_leaf"] if after["project_id"] == project else None
             item["presentation_authority"] = publication["presentation_authority"] if after["project_id"] == project else None
+            item["normalized_presentation_leaf"] = publication["normalized_presentation_leaf"] if after["project_id"] == project else None
             item["display_context_refs"] = {"contracts": publication["contract_context_refs"][project]}
         if project in current:
             old, new = previous[project], current[project]
@@ -189,11 +190,31 @@ async def publish_scalar_edit(cur, prepared: ScalarEditPreparation, *, expected_
     from .project_facts_publication import scalar_project_leaf_authority
 
     context_projects = sorted({prepared.before["project_id"], after["project_id"], *values})
-    contract_context_refs = await _build_with_transaction_reader(cur, lambda fetchall: {
-        project: project_contract_context_ref(read_cost_scope_contract_rows(
-            fetchall, org_id=after["org_id"], project_ids=(project,)), project_id=project)
+    contract_contexts = await _build_with_transaction_reader(cur, lambda fetchall: {
+        project: read_cost_scope_contract_rows(fetchall, org_id=after["org_id"], project_ids=(project,))
         for project in context_projects})
+    contract_context_refs = {project: project_contract_context_ref(rows, project_id=project)
+                             for project, rows in contract_contexts.items()}
+    # Comparisons are refreshed by the same publication transaction above.
+    # Read this leaf's current annotation, never borrow it from a cached view.
+    await cur.execute("select row_kind,row_id,status,ledger_amount,flow_amount,line_refs,project_names,reason "
+                      "from business_financial_ledger_comparisons where org_id=%s and project_id=%s "
+                      "and row_kind='flow' and row_id=%s and is_deleted=0",
+                      (after["org_id"], after["project_id"], after["row_id"]))
+    comparison = await cur.fetchone()
+    annotation = {} if comparison is None else {**comparison, **{
+        key: str(comparison[key]) if comparison[key] is not None else None for key in ("ledger_amount", "flow_amount")}}
+    from costflow.services.project_fact_views import (
+        normalize_project_flow_input,
+        project_contract_entries,
+    )
+
+    normalized = normalize_project_flow_input(display_rows[0],
+        entries={row["code"]: row for row in prepared.inputs.cost_code_rows},
+        contract_entries=project_contract_entries(contract_contexts[after["project_id"]]),
+        ledger_annotations={("flow", after["row_id"]): annotation})
     return {"leaf": after, "presentation_leaf": display_rows[0],
+            "normalized_presentation_leaf": normalized,
             "contract_context_refs": contract_context_refs,
             "presentation_authority": scalar_project_leaf_authority(display_rows[0], cost_code_rows=prepared.inputs.cost_code_rows),
             "flow_revision": flow.output_revision, "financial_revision": revision,

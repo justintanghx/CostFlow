@@ -83,7 +83,10 @@ from costflow.services.project_fact_views import (
 from costflow.services.project_fact_views import (
     _to_float as _to_float,
 )
-from costflow.services.project_fact_views import normalize_project_flow_input
+from costflow.services.project_fact_views import (
+    normalize_project_flow_input,
+    project_contract_entries,
+)
 
 from .cache_memory import retained_payload_bytes
 from .canonical_cost_facts import canonical_flow_cost_facts_cte
@@ -1345,15 +1348,7 @@ def _load_cost_scope(
     for by_code in budgets_by_project.values():
         for code, details in by_code.items():
             budget_details[code].extend(details)
-    contract_entries = {
-        _text(row.get("contract_id")): {
-            "id": _text(row.get("contract_id")), "resolved": True,
-            "name": _text(row.get("contract_name")), "vendor": _text(row.get("vendor_name")),
-            "total_amount": row.get("contract_amount"),
-            "contract_method": _text(row.get("contracting_method")),
-        }
-        for row in contract_rows if _text(row.get("contract_id"))
-    }
+    contract_entries = project_contract_entries(contract_rows)
     from .ledger_projection import comparison_content_hash, load_ledger_details
 
     off_process_rows, ledger_annotations = load_ledger_details(

@@ -2387,6 +2387,7 @@ class HttpCloudRuntime:
         from .scalar_edit_delta import (
             ScalarDeltaBaseMismatch,
             apply_financial_values,
+            attach_scalar_presentation,
             verified_scalar_delta,
         )
 
@@ -2423,6 +2424,7 @@ class HttpCloudRuntime:
                 try:
                     candidate = apply_financial_values(rows[0]["values"], item["financial"],
                         org_id=snapshot.manifest.scope.org_id, project_id=project)
+                    candidate = attach_scalar_presentation(candidate, item, snapshot.payload["scope"])
                 except ScalarDeltaBaseMismatch:
                     continue  # ACK/SSE may arrive after a newer independently verified generation.
                 candidates.append(candidate)

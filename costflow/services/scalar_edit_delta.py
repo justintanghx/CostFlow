@@ -2,7 +2,7 @@
 
 import hashlib
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from .flow_row_store import FlowValueDict, freeze_flow_value
 
@@ -18,6 +18,8 @@ class FinancialCandidate:
     base_value_hash: str
     target_value_hash: str
     values: FlowValueDict
+    presentation_leaf: FlowValueDict | None = None
+    presentation_authority: FlowValueDict | None = None
 
 
 def value_hash(value):
@@ -98,6 +100,38 @@ def verified_scalar_delta(authoritative, content_hash, *, client_mutation_id=Non
                 if not isinstance(digest, str) or len(digest) != 64 or any(char not in "0123456789abcdef" for char in digest):
                     raise ValueError("scalar financial hash identity is invalid")
     return delta
+
+
+def attach_scalar_presentation(candidate, item, scope):
+    """Bind final labels and current ledger annotation to a verified candidate.
+
+    Scope dictionaries/contracts must already match the receipt's content refs.
+    This prepares one row; it does not activate an incomplete project snapshot.
+    """
+    if "normalized_presentation_leaf" not in item:
+        return candidate
+    normalized = item["normalized_presentation_leaf"]
+    if item["deleted_leaf_ids"]:
+        if normalized is not None:
+            raise ValueError("deleted leaf carries destination display values")
+        return candidate
+    if not isinstance(normalized, dict) or not isinstance(item.get("presentation_leaf"), dict):
+        raise ValueError("scalar normalized display is missing")
+    annotation = normalized.get("ledger_comparison")
+    if (not isinstance(annotation, dict) or annotation and
+            (annotation.get("row_kind") != "flow" or annotation.get("row_id") != item["presentation_leaf"]["row_id"])):
+        raise ValueError("scalar ledger annotation belongs to another leaf")
+    from .project_fact_views import normalize_project_flow_input, project_contract_entries
+
+    expected = normalize_project_flow_input(item["presentation_leaf"],
+        entries={row["code"]: row for row in scope.get("cost_code_rows", ())},
+        contract_entries=project_contract_entries(scope.get("contract_rows", ())),
+        ledger_annotations={("flow", item["presentation_leaf"]["row_id"]): annotation})
+    if expected != normalized:
+        raise ValueError("scalar normalized display disagrees with its authority inputs")
+    _verify_presentation_authority(item.get("presentation_authority"), normalized)
+    return replace(candidate, presentation_leaf=freeze_flow_value(normalized),
+                   presentation_authority=freeze_flow_value(item["presentation_authority"]))
 
 
 def _verify_presentation_authority(authority, display):

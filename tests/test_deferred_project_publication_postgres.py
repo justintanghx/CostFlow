@@ -119,6 +119,66 @@ async def _initial_financial(repository):
     assert await _rows(repository, "select project_id from business_project_runtime_snapshots") == []
 
 
+def test_scalar_receipt_contains_recomputed_saved_ledger_annotation(postgres_dsn, monkeypatch):
+    from dataclasses import asdict
+
+    from business_api.flow_financial_changes import (
+        FinancialLeafBaseline,
+        publish_financial_leaf_baseline,
+        publish_resolved_financial_leaf_outputs,
+    )
+    from business_api.impact import ImpactGraph
+    from business_api.models import MutationDryRunRequest
+    from costflow.services.financial_ledger import MATCHED, MISMATCH, RULE_VERSION, PaymentLine
+
+    monkeypatch.setenv("BUSINESS_PROJECT_PUBLICATION_MODE", DEFERRED_PUBLICATION_MODE)
+    monkeypatch.setenv("BUSINESS_SCALAR_EDIT_MODE", "atomic_v1")
+
+    async def scenario():
+        repository = PostgresBusinessRepository(postgres_dsn)
+        try:
+            await _initial_financial(repository)
+            async with repository._pool.connection() as conn:
+                async with conn.cursor() as cur:
+                    await publish_financial_leaf_baseline(cur, org_id="local", source_key="", source_records=None,
+                        before=FinancialLeafBaseline({}, 0))
+                    await publish_resolved_financial_leaf_outputs(cur, org_id="local", source_key="", source_records=None)
+            user = UserContext(user_id="test", role="super_admin", project_ids=["project-1"])
+            line = PaymentLine(uuid.uuid4().hex, "Payments", 3, "-50", flow_no="2026083101",
+                               payee="Recipient A", payment_date="2026-08-31")
+            preview = await repository.preview_financial_ledger({"project_id": "project-1", "rule_version": RULE_VERSION,
+                "currency": "USD", "currency_confirmed": True, "mode": "complete", "lines": [asdict(line)]}, user=user)
+            assert not preview["blocked"]
+            command = MutationDryRunRequest(operation="upsert", entity_type="financial_ledger", entity_id="project-1",
+                base_revision=preview["revision"], client_mutation_id=uuid.uuid4().hex,
+                payload={**preview["request"], "preview_hash": preview["preview_hash"]})
+            await repository.commit_mutation(command, user=user, impact=ImpactGraph().resolve("upsert", "financial_ledger"),
+                operation_id=command.client_mutation_id, diagnostics_id="scalar-ledger-setup")
+            run = await repository.run_queued_compute_jobs(max_jobs=5)
+            assert run.items and all(item.status == "succeeded" for item in run.items), run.model_dump()
+            before = (await _rows(repository, "select status,flow_amount from business_financial_ledger_comparisons "
+                                  "where row_id='published-1-0' and is_deleted=0"))[0]
+            assert before["status"] == MATCHED and before["flow_amount"] == 50
+            edit = MutationDryRunRequest(operation="update", entity_type="split_row", entity_id="published-1-0",
+                expected_revision=1, client_mutation_id=uuid.uuid4().hex,
+                payload={"project_id": "project-1", "field_key": "split_amount", "new_value": "35.75"})
+            result = await repository.commit_mutation(edit, user=user, impact=ImpactGraph().resolve("update", "split_row"),
+                operation_id=edit.client_mutation_id, diagnostics_id="scalar-ledger-edit")
+            assert not result.queued_jobs
+            annotation = result.authoritative["committed_delta"]["projects"]["project-1"]["normalized_presentation_leaf"]["ledger_comparison"]
+            stored = (await _rows(repository, "select row_kind,row_id,status,ledger_amount,flow_amount,line_refs,project_names,reason "
+                                  "from business_financial_ledger_comparisons where row_id='published-1-0' and is_deleted=0"))[0]
+            for key in ("ledger_amount", "flow_amount"):
+                stored[key] = str(stored[key]) if stored[key] is not None else None
+            assert annotation == stored
+            assert annotation["status"] == MISMATCH and annotation["flow_amount"] == "60.75"
+            assert annotation["ledger_amount"] == "50.00"
+        finally:
+            await repository._pool.close()
+
+    _run_async(scenario())
+
+
 @pytest.mark.parametrize(("field", "value", "expected_cost", "changed_projects", "outbox_failure"), [
     ("split_amount", "35.75", 130.75, ["project-1"], False),
     ("split_amount", "35.75", 130.75, ["project-1"], True),
@@ -309,6 +369,7 @@ def test_atomic_scalar_repository_commit_and_idempotent_retry(
                                 contract_entries={entry["id"]: entry for entry in expected_leaf["attributed_contract_entries"]},
                                 ledger_annotations={("flow", body.entity_id): expected_leaf["ledger_comparison"]})
                             assert normalized_leaf == expected_leaf
+                            assert project_delta["normalized_presentation_leaf"] == expected_leaf
                             baseline = facts["scope"]["project_financial_rows"][0]["values"]
                             assert canonical_content_hash(baseline) == patch["target_value_hash"]
                             from fastapi.testclient import TestClient
