@@ -19,6 +19,38 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Server bundle preparation measurement and bounded frames (overall implementation incomplete)
+
+- Extended the retained 40,003-row PostgreSQL/API fixture with actual wall-clock
+  stages for complete SQL/provider read, normalization, compacting, canonical
+  hashing and bundle encoding. Timers wrap real calls without replacing their
+  results or removing checks; the complete user-path timer remains independent.
+- Before this change, measured stages were 13,312.42 ms complete read,
+  7,648.73 ms normalization, 8,912.66 ms canonical hash, 17,325.56 ms bundle;
+  total request/decode 90,532.87 ms. Evidence:
+  `.codex/complete-flow-api-40000-server-stages.xml`.
+- Bundle frames now use the existing 4096-node bounded whole-fact probe, with
+  unchanged 64 KiB encoded-piece cap. Native scalars in the shared bound check
+  bypass repeated container/subclass checks; subtype handling remains intact.
+  A new real bundle contract verifies one C encoding for a nested ordinary row,
+  bounded encoding for a long Chinese remark and lossless verified decoding.
+- Temporary bundle cProfile showed 69,906,572 calls: bound checking 18.841 s,
+  560,042 edit-template parses 8.037 s, row arrays 6.944 s, bucket construction
+  5.976 s, and gzip compress calls only 0.071 s (instrumented values, not latency
+  qualification). Removed the profiler. Evidence:
+  `.codex/complete-flow-api-40000-bundle-profile.xml`. Next structural targets
+  are repeated template preparation and expanded representations used by hashes.
+- Final unprofiled complete path: 40,003 verified rows, 69,439,996 decoded bytes,
+  3,890,108 gzip bytes; 85,006.56 ms total, 57,404.40 ms server/transfer wait,
+  27,602.16 ms decode. Stages: read 12,841.14, normalization 7,177.78,
+  canonical 9,963.14, bundle 15,817.33 ms. Old/new encoders on the same complete
+  payload still produced identical hashes (15,907.92/11,471.90 ms). Evidence:
+  `.codex/complete-flow-api-40000-frame-scalar-bound.xml`.
+- All 250 focused runtime/transfer/bundle checks and the real PostgreSQL path
+  passed; Ruff/diff checks passed. Host timing variability remains, and this
+  one-project fixture does not qualify the 15-second, 438-project, network,
+  Grid or memory requirements. No final Gate, generated docs, migration or release.
+
 ### Bounded whole-fact canonical encoding (overall implementation incomplete)
 
 - Extracted the existing conservative JSON allocation bound for reuse by the

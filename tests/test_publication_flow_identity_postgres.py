@@ -39,6 +39,31 @@ def test_complete_flow_bundle_without_project_financial_publication(postgres_dsn
 
     monkeypatch.setenv("BUSINESS_PROJECT_PUBLICATION_MODE", "deferred_v1")
 
+    if extra_rows:
+        import importlib
+        import time
+
+        def timed_stage(module, name, label):
+            original = getattr(module, name)
+
+            def measured(*args, **kwargs):
+                started = time.perf_counter()
+                try:
+                    return original(*args, **kwargs)
+                finally:
+                    record_property(label, (time.perf_counter() - started) * 1000)
+
+            monkeypatch.setattr(module, name, measured)
+
+        for module_name, name, label in (
+            ("business_api.runtime_snapshot_builder", "normalize_runtime_snapshot", "server_normalize_ms"),
+            ("business_api.app", "_compact_runtime_payload", "server_compact_ms"),
+            ("business_api.app", "canonical_snapshot_content_hash", "server_canonical_ms"),
+            ("business_api.runtime_snapshot_transfer", "encode_flow_bundle", "server_bundle_ms"),
+        ):
+            timed_stage(importlib.import_module(module_name), name, label)
+        timed_stage(PostgresReadModelProvider, "read_complete_flow_projection_at_event", "server_complete_read_ms")
+
     async def seed():
         repository = PostgresBusinessRepository(postgres_dsn)
         try:

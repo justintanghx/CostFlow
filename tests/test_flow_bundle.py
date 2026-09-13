@@ -253,6 +253,32 @@ def _fixture():
     return metadata, payload, encode_flow_bundle(metadata, payload)
 
 
+def test_bundle_encodes_nested_row_whole_and_streams_oversized_text(monkeypatch):
+    from business_api import runtime_snapshot_transfer as transfer
+
+    metadata, payload, _ = _fixture()
+    payload["rows"][0]["values"]["details"] = [
+        {"name": "original value", "value": index, "allowed": True} for index in range(60)]
+    payload["rows"][1]["values"]["remark"] = "中文\n" * 100000
+    metadata["full_content_hash"] = canonical_flow_content_hash(payload["rows"])
+    metadata["content_hash"] = canonical_snapshot_content_hash(payload)
+    encode = transfer._json
+    sizes, whole_rows = [], []
+
+    def measured(value):
+        encoded = encode(value)
+        sizes.append(len(encoded))
+        if isinstance(value, dict) and value.get("type") == "rows":
+            whole_rows.append(value)
+        return encoded
+
+    monkeypatch.setattr(transfer, "_json", measured)
+    encoded = encode_flow_bundle(metadata, payload)
+    assert len(whole_rows) == 1
+    assert max(sizes) <= 65536
+    assert read_flow_bundle([encoded])["payload"]["rows"] == payload["rows"]
+
+
 def test_long_frame_search_scans_each_decoded_byte_once(monkeypatch):
     import costflow.services.flow_bundle as reader
 

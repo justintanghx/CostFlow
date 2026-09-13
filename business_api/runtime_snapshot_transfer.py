@@ -20,10 +20,10 @@ class CanonicalJsonSubtrees(dict):
     """Transaction-owned pieces produced with the project's canonical encoder."""
 
 
-def _small_json_subtree(value, shared_subtrees=None, *, canonical=False):
+def _small_json_subtree(value, shared_subtrees=None, *, canonical=False, max_nodes=256):
     from costflow.services.bounded_json import small_json_subtree
 
-    return small_json_subtree(value, shared_subtrees, canonical=canonical, chunk_bytes=CHUNK_BYTES)
+    return small_json_subtree(value, shared_subtrees, canonical=canonical, chunk_bytes=CHUNK_BYTES, max_nodes=max_nodes)
 
 
 def _json_key(key):
@@ -40,14 +40,14 @@ def _json_key(key):
     raise TypeError("JSON object keys must be str, int, float, bool or None")
 
 
-def _bounded_json_parts(value, active, shared_subtrees=None, *, canonical=False):
+def _bounded_json_parts(value, active, shared_subtrees=None, *, canonical=False, max_nodes=256):
     encode_json = _canonical_json if canonical else _json
     if shared_subtrees:
         entry = shared_subtrees.get(id(value))
         if entry is not None and entry[0] is value:
             yield from entry[1]
             return
-    if _small_json_subtree(value, shared_subtrees, canonical=canonical):
+    if _small_json_subtree(value, shared_subtrees, canonical=canonical, max_nodes=max_nodes):
         yield encode_json(value)
     elif isinstance(value, str):
         yield b'"'
@@ -75,9 +75,9 @@ def _bounded_json_parts(value, active, shared_subtrees=None, *, canonical=False)
                     yield b","
                 if mapping:
                     key, item = item
-                    yield from _bounded_json_parts(_json_key(key), active, shared_subtrees, canonical=canonical)
+                    yield from _bounded_json_parts(_json_key(key), active, shared_subtrees, canonical=canonical, max_nodes=max_nodes)
                     yield b":"
-                yield from _bounded_json_parts(item, active, shared_subtrees, canonical=canonical)
+                yield from _bounded_json_parts(item, active, shared_subtrees, canonical=canonical, max_nodes=max_nodes)
             yield b"}" if mapping else b"]"
         finally:
             active.remove(identity)
@@ -343,7 +343,9 @@ def _flow_bundle_parts(metadata, payload):
 
     def emit(frame, *, hashed=True):
         nonlocal decoded_bytes
-        for part in _bounded_json_parts(frame, set()):
+        # Admit an ordinary nested row as one bounded C encoding operation.
+        # The byte cap is unchanged; large frames/text still stream in pieces.
+        for part in _bounded_json_parts(frame, set(), max_nodes=4096):
             decoded_bytes += len(part)
             if decoded_bytes > MAX_JSON_BYTES:
                 raise ReadModelUnavailable("complete FLOW bundle exceeds its decoded byte limit")

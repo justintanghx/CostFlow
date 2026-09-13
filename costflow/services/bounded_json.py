@@ -92,7 +92,18 @@ def small_json_subtree(value, shared_subtrees=None, *, canonical=False, chunk_by
         nodes -= 1
         if nodes < 0:
             return False
-        if isinstance(item, str):
+        # Most frame nodes are native scalars. Do not route each of them through
+        # every container/subclass branch before accounting for its byte bound.
+        kind = type(item)
+        if kind is str:
+            size += 2 + 6 * len(item)
+        elif item is None or kind is bool:
+            size += 7
+        elif kind is int:
+            size += int.bit_length(item) + 5
+        elif kind is float:
+            size += 32
+        elif isinstance(item, str):
             size += 2 + 6 * len(item)  # Worst-case JSON escaping exceeds UTF-8 width.
         elif type(item) is dict:
             if shared_subtrees and id(item) in shared_subtrees:
