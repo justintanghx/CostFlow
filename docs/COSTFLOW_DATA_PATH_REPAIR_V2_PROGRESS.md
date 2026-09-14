@@ -19,6 +19,34 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Independent server/client full-FLOW measurement (2026-09-14)
+
+- Extended the retained PostgreSQL test module with spawned Uvicorn and HTTP
+  collector processes. Both use the shipping API/decoder and existing fixture
+  authority. The parent seeds PostgreSQL and receives summaries only; no full
+  body crosses the process-control pipe. Shared seeding replaces the original
+  duplicated fixture setup. Loopback sockets/processes are task-owned and closed.
+- `.codex/flow-isolated-small.xml`: small complete transfer passed with normal
+  server/client exits. `.codex/flow-isolated-full.xml`: 40,003-row transfer passed
+  full end/EOF verification and unique row-count checks; all three PIDs differ.
+- Fresh server sampled growth: RSS 477,011,968 bytes (454.91 MiB), private
+  484,646,912 (462.20 MiB). Fresh client collector sampled growth: RSS
+  494,030,848 (471.14 MiB), private 497,348,608 (474.31 MiB). Both exceed the
+  respective 256/384 MiB requirements. This is an explicit performance failure,
+  despite the functional transport test passing.
+- Real loopback HTTP request-to-verified-result: 60,586.77 ms, transfer/wait
+  48,426.99 ms and decoder wall portion 12,159.78 ms as collected. Decoded
+  body 53,840,764 bytes, gzip 3,634,231. The 15-second target is still unmet.
+  These independent-process timings must not be conflated with earlier
+  TestClient in-process observations or a shaped-network P95 qualification.
+- Server/client memory samplers completed; both processes exited with code 0.
+  `.codex/flow-isolated-shared-seed.xml`: the retained in-process small case
+  passed after fixture consolidation. Ruff and diff checks passed.
+  Next optimization must reduce native/normalized authority representation and
+  decoder retained objects on both sides, not merely improve the SQL estimate.
+- No Qt/Grid acceptance, final Gate, production change or release. Test-only
+  structure and diagnostic docs do not require product symbol regeneration.
+
 ### Full-transfer process-memory evidence (2026-09-14)
 
 - Extended the existing staging complete-FLOW collector with bounded process

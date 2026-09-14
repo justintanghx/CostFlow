@@ -14,6 +14,177 @@ from tests.test_project_analysis_outputs_postgres import _seed
 postgres_dsn = _postgres_dsn
 
 
+async def _seed_complete_flow_rows(dsn, extra_rows):
+    from business_api.authority_jobs import fingerprint_source_rows
+    from business_api.vendor_supplier_jobs import rebuild_vendor_resolution
+
+    repository = PostgresBusinessRepository(dsn)
+    try:
+        await _seed(repository)
+        if extra_rows:
+            async with repository._pool.connection() as conn:
+                await conn.execute("insert into source_transactions(source_key,record_key,amount,flow_type,status) "
+                    "select 'ramp','api-complete-'||n,'1','Ramp','Approved' from generate_series(1,%s) n", (extra_rows,))
+                await conn.execute("insert into business_flow_projection_leaf_rows(org_id,source_key,record_key,record_id,"
+                    "row_id,level,sort_order,is_leaf,recognized_project_id,split_amount,output_revision) "
+                    "select 'local','ramp','api-complete-'||n,10000+n,'api-complete-'||n,0,0,true,'project-1',1,1 "
+                    "from generate_series(1,%s) n", (extra_rows,))
+                for table in ("source_transactions", "business_flow_projection_leaf_rows"):
+                    await conn.execute("analyze " + table)
+                async with conn.cursor() as cur:
+                    await fingerprint_source_rows(cur, {"job_id": "complete-api-fingerprints", "source_key": "ramp"})
+                    await rebuild_vendor_resolution(cur, {"job_id": "complete-api-vendors", "project_ids": []})
+    finally:
+        await repository._pool.close()
+
+
+def _isolated_flow_server(dsn, pipe, stop):
+    import asyncio
+    import selectors
+    import socket
+
+    import uvicorn
+
+    from business_api.app import create_app
+    from business_api.change_events import PostgresChangeEventStore
+    from business_api.config import Settings
+    from business_api.models import UserContext
+    from scripts.phase9_staging_client_performance import _FlowProcessMemory
+
+    class Auth:
+        async def user_from_bearer(self, token):
+            assert token == "valid"
+            return UserContext(user_id="reader", role="editor", project_ids=["project-1"])
+
+    async def serve():
+        repository = PostgresBusinessRepository(dsn)
+        provider = PostgresReadModelProvider(dsn)
+        app = create_app(Settings(api_version="0.1.0", min_client_version="2.2.0",
+            supabase_url="http://kong:8000", supabase_anon_key="anon"),
+            auth_backend=Auth(), repository=repository, read_model_provider=provider,
+            change_event_store=PostgresChangeEventStore(dsn, connection_pool=repository._pool))
+        server = uvicorn.Server(uvicorn.Config(app, log_level="error", access_log=False))
+        memory = None
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            port = sock.getsockname()[1]
+            task = asyncio.create_task(server.serve(sockets=[sock]))
+            try:
+                while not server.started:
+                    if task.done():
+                        await task
+                        raise RuntimeError("isolated server stopped before readiness")
+                    await asyncio.sleep(0.01)
+                memory = _FlowProcessMemory()
+                memory.start()
+                pipe.send({"url": f"http://127.0.0.1:{port}"})
+                while not stop.is_set() and not task.done():
+                    await asyncio.sleep(0.02)
+            finally:
+                server.should_exit = True
+                await task
+                if memory is not None:
+                    pipe.send({"server_memory": {**memory.finish(), "scope": "server_process"}})
+                provider.close()
+                await repository._pool.close()
+
+    try:
+        with asyncio.Runner(loop_factory=lambda: asyncio.SelectorEventLoop(selectors.SelectSelector())) as runner:
+            runner.run(serve())
+    except Exception as exc:
+        pipe.send({"error": type(exc).__name__})
+        raise
+    finally:
+        pipe.close()
+
+
+def _isolated_flow_client(url, expected_rows, pipe):
+    import threading
+
+    import httpx
+
+    from costflow.services.runtime_presentation import PRESENTATION_CONTRACT_VERSION
+    from scripts.phase9_staging_client_performance import _LiveHttp
+    from tests.test_business_api_runtime_events import _headers
+
+    try:
+        collector = object.__new__(_LiveHttp)
+        collector.business_url = url
+        collector.timeout_seconds = 180
+        collector._deadline_expired = threading.Event()
+        collector._headers = lambda: {**_headers(), "X-CostFlow-Operation-Id": "isolated-complete-flow",
+            "X-CostFlow-Flow-Row-Encoding": "normalized-row-arrays.v4",
+            "X-CostFlow-Presentation-Contract": PRESENTATION_CONTRACT_VERSION,
+            "X-CostFlow-Flow-Root": "flow_bucket_root.v1", "X-CostFlow-Flow-Row-Hash": "flow_row_buckets.v1"}
+        with httpx.Client(trust_env=False) as collector.client:
+            payload, elapsed, measurements = collector.request({"path": "/runtime/snapshots",
+                "params": {"scope_key": "project-1", "view_key": "flow", "complete_flow": "true"},
+                "response_protocol": "flow_bundle.v1"}, {})
+        rows = payload["payload"]["rows"]
+        assert len(rows) == expected_rows
+        assert len({row["row_key"] for row in rows}) == expected_rows
+        assert measurements["verified_end"] is True
+        pipe.send({"client_measurements": measurements, "elapsed_ms": elapsed, "rows": len(rows)})
+    except Exception as exc:
+        pipe.send({"error": type(exc).__name__})
+        raise
+    finally:
+        pipe.close()
+
+
+@pytest.mark.parametrize("postgres_dsn,extra_rows", [("083", 0), pytest.param("083", 40000, id="isolated-40000")], indirect=["postgres_dsn"])
+def test_complete_flow_separate_process_memory(postgres_dsn, extra_rows, monkeypatch, record_property):
+    import multiprocessing
+    import os
+
+    monkeypatch.setenv("BUSINESS_PROJECT_PUBLICATION_MODE", "deferred_v1")
+    _run_async(_seed_complete_flow_rows(postgres_dsn, extra_rows))
+    context = multiprocessing.get_context("spawn")
+    parent, child = context.Pipe()
+    stop = context.Event()
+    server = context.Process(target=_isolated_flow_server, args=(postgres_dsn, child, stop))
+    client = None
+    reader = writer = None
+    server.start()
+    child.close()
+    try:
+        assert parent.poll(45), "isolated server did not become ready"
+        ready = parent.recv()
+        assert "url" in ready, ready
+        reader, writer = context.Pipe()
+        client = context.Process(target=_isolated_flow_client, args=(ready["url"], extra_rows + 3, writer))
+        client.start()
+        writer.close()
+        assert reader.poll(210), "isolated client did not finish"
+        result = reader.recv()
+        assert "client_measurements" in result, result
+        record_property("isolated_client", result)
+        client.join(10)
+        assert client.exitcode == 0
+        stop.set()
+        assert parent.poll(30), "isolated server did not report memory"
+        report = parent.recv()
+        assert "server_memory" in report, report
+        record_property("isolated_server", report)
+        server.join(10)
+        assert server.exitcode == 0
+        client_memory = result["client_measurements"]["process_memory"]
+        server_memory = report["server_memory"]
+        assert len({client_memory["pid"], server_memory["pid"], os.getpid()}) == 3
+        assert client_memory["sampling_complete"] and server_memory["sampling_complete"]
+    finally:
+        stop.set()
+        for process in (client, server):
+            if process is not None:
+                process.join(5)
+                if process.is_alive():
+                    process.terminate()
+                    process.join(5)
+        for connection in (parent, reader, writer):
+            if connection is not None:
+                connection.close()
+
+
 @pytest.mark.parametrize("postgres_dsn", ["081"], indirect=True)
 def test_flow_patch_rows_match_complete_rows_in_owning_transaction(postgres_dsn, monkeypatch, record_property):
     monkeypatch.setenv("BUSINESS_PROJECT_PUBLICATION_MODE", "deferred_v1")
@@ -1538,26 +1709,7 @@ def test_complete_flow_bundle_without_project_financial_publication(postgres_dsn
             timed_async_stage(publication, name, label)
 
     async def seed():
-        repository = PostgresBusinessRepository(postgres_dsn)
-        try:
-            await _seed(repository)
-            if extra_rows:
-                from business_api.authority_jobs import fingerprint_source_rows
-                from business_api.vendor_supplier_jobs import rebuild_vendor_resolution
-                async with repository._pool.connection() as conn:
-                    await conn.execute("insert into source_transactions(source_key,record_key,amount,flow_type,status) "
-                        "select 'ramp','api-complete-'||n,'1','Ramp','Approved' from generate_series(1,%s) n", (extra_rows,))
-                    await conn.execute("insert into business_flow_projection_leaf_rows(org_id,source_key,record_key,record_id,"
-                        "row_id,level,sort_order,is_leaf,recognized_project_id,split_amount,output_revision) "
-                        "select 'local','ramp','api-complete-'||n,10000+n,'api-complete-'||n,0,0,true,'project-1',1,1 "
-                        "from generate_series(1,%s) n", (extra_rows,))
-                    for table in ("source_transactions", "business_flow_projection_leaf_rows"):
-                        await conn.execute("analyze " + table)
-                    async with conn.cursor() as cur:
-                        await fingerprint_source_rows(cur, {"job_id": "complete-api-fingerprints", "source_key": "ramp"})
-                        await rebuild_vendor_resolution(cur, {"job_id": "complete-api-vendors", "project_ids": []})
-        finally:
-            await repository._pool.close()
+        await _seed_complete_flow_rows(postgres_dsn, extra_rows)
 
     class Auth:
         async def user_from_bearer(self, token):

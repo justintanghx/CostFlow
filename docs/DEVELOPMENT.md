@@ -173,6 +173,11 @@ memory sample (baseline, sampled peak, end and growth). Its scope is explicitly
 cannot certify either independent process budget. RSS is always recorded;
 private bytes are included when the platform exposes them. Sampling failure is
 reported as incomplete, and the sampler is stopped on transfer failure too.
+The retained PostgreSQL FLOW test module also runs a fresh Uvicorn server and
+a fresh HTTP collector in separate spawned processes. Fixture preparation
+stays in the parent, which receives only result summaries. This separates
+server construction memory from HTTP decoding memory and exercises real
+streaming; it still excludes Qt/Grid activation and shaped-network acceptance.
 For clients negotiating bucket roots, same-project FLOW notes, recognized codes,
 split amounts, recognized suppliers, contract attribution and dynamic-cost inclusion can publish an
 atomic row/root successor. Financial edits bind the
