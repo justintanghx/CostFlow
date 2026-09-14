@@ -4865,7 +4865,7 @@ class CloudAuthorityMixin:
                                 complete=True,
                                 flat_layout=True,
                             )
-                            self._v2_apply_current_cloud_flow_presentation(footer=footer)
+                            self._v2_apply_current_cloud_flow_presentation(footer=footer, incremental=True)
                         else:
                             self._v2_dyn_grid.set_footer_row(footer)
                         self._v2_cloud_financial_display = display
@@ -6202,7 +6202,7 @@ class CloudAuthorityMixin:
             self._v2_cloud_derived_row_ids.update(derived_row_ids)
         return grouped_rows, False
 
-    def _v2_apply_current_cloud_flow_presentation(self, *, footer=None) -> bool:
+    def _v2_apply_current_cloud_flow_presentation(self, *, footer=None, incremental=False) -> bool:
         """Repaint current verified FLOW rows locally; never request authority."""
 
         if not self._v2_cloud_authority_active():
@@ -6264,21 +6264,29 @@ class CloudAuthorityMixin:
         )
         captured = _capture_cloud_grid_repaint_state(grid)
         self._v2_bind_download_scope(grid, snapshot, complete=working_complete)
-        grid.apply_authoritative_rows(
-            rows=display_rows,
-            mode=ViewMode.FLOW,
-            hidden_keys=getattr(self, "_v2_hidden_keys", set()),
-            flat_layout=flat_layout,
-            footer=footer,
-            frozen_count=int(
-                (getattr(self, "_v2_frozen_count_by_mode", {}) or {}).get(
-                    ViewMode.FLOW.value,
-                    0,
-                )
-                or 0
-            ),
-            collapsed_groups=self._v2_collapsed_groups_for_mode(ViewMode.FLOW),
-        )
+        model = grid.grid_model()
+        target_keys = [column.key for column in visible_columns(ViewMode.FLOW, getattr(self, "_v2_hidden_keys", set()))]
+        preserve_model = (incremental and not model.matrix_mode() and model._mode == ViewMode.FLOW
+                          and [column.key for column in model.columns()] == target_keys
+                          and bool(getattr(grid, "_authoritative_flat_layout", False)) == bool(flat_layout))
+        if preserve_model:
+            grid.reconcile_authoritative_rows(rows=display_rows, footer=footer)
+        else:
+            grid.apply_authoritative_rows(
+                rows=display_rows,
+                mode=ViewMode.FLOW,
+                hidden_keys=getattr(self, "_v2_hidden_keys", set()),
+                flat_layout=flat_layout,
+                footer=footer,
+                frozen_count=int(
+                    (getattr(self, "_v2_frozen_count_by_mode", {}) or {}).get(
+                        ViewMode.FLOW.value,
+                        0,
+                    )
+                    or 0
+                ),
+                collapsed_groups=self._v2_collapsed_groups_for_mode(ViewMode.FLOW),
+            )
         _restore_cloud_grid_repaint_state(grid, captured)
         self._v2_clear_local_presentation_error(
             snapshot,

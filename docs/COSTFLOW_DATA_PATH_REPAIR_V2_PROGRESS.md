@@ -19,6 +19,29 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Preserve grouped FLOW models on verified incremental repaint (overall implementation incomplete)
+
+- Reproduced a final UI amplification: the grouped FLOW repaint rebuilt its
+  display rows then used apply_authoritative_rows, causing modelReset even
+  after a verified one-row increment. Legacy grouped events and new root ACK/SSE
+  grouped cases all failed the no-reset test; flat cases already passed.
+- The verified incremental caller now requests same-schema model preservation.
+  When view columns, matrix state and flat/group layout agree, the controller
+  uses the existing stable-identity reconciliation interface. The existing
+  fallback remains for actual schema/layout changes and ordinary control
+  initialization. No new financial or grouping algorithm was added.
+- Five real Qt controller cases passed: legacy grouped event plus new root
+  flat/grouped ACK and SSE. They assert correct leaf/group/footer values, no
+  modelReset, a valid persistent leaf index and retained collapsed groups.
+  Twenty structural/span/outline tests and two local grouping/filter-control
+  regressions also passed (27 distinct focused cases). Ruff/diff checks passed.
+- This removes the full Qt reset at the end of grouped incremental delivery;
+  computing grouped display rows still scans the working set. Active filtering
+  has a separate repaint path and remains to be optimized. No claim of bounded
+  grouping time, four-million-cell memory performance or full user-visible
+  selection/scroll coverage is made. Other V2 work, full-scale acceptance and
+  final Gate/release remain incomplete. No migration or production change.
+
 ### Retain immutable FLOW rows during initial UI validation (overall implementation incomplete)
 
 - Removed two temporary row-copy layers from negotiated complete FLOW UI

@@ -6695,7 +6695,7 @@ def test_admin_flow_amount_ack_recomputes_group_and_footer_without_blank_reload(
     assert loaded_window._v2_cloud_snapshot is probe.initial_snapshot
 
 
-@pytest.mark.parametrize("root_delta", [False, "sse", "ack"])
+@pytest.mark.parametrize("root_delta", [False, "sse", "ack", "sse_grouped", "ack_grouped"])
 def test_cross_client_flow_amount_delta_repaints_group_and_footer_without_blank_reload(
     loaded_window, qapp, monkeypatch, root_delta
 ) -> None:
@@ -6806,7 +6806,7 @@ def test_cross_client_flow_amount_delta_repaints_group_and_footer_without_blank_
         scope_factory=_Scope,
     )
     window._v2_view_mode = ViewMode.FLOW
-    window._v2_flow_group_by_cost_code = not root_delta
+    window._v2_flow_group_by_cost_code = not root_delta or str(root_delta).endswith("grouped")
     assert window._v2_request_authoritative_view()
     assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None), (
         window.__dict__.get("_v2_cloud_publication_error"),
@@ -6886,22 +6886,28 @@ def test_cross_client_flow_amount_delta_repaints_group_and_footer_without_blank_
     window._v2_dyn_grid.grid_model().modelReset.connect(lambda: resets.append(True))
     from PyQt6.QtCore import QPersistentModelIndex
 
-    selected = QPersistentModelIndex(window._v2_dyn_grid.grid_model().index(0, 0))
-    if root_delta == "ack":
+    model = window._v2_dyn_grid.grid_model()
+    leaf_position = next(i for i, row in enumerate(model.rows()) if not row.is_group)
+    selected = QPersistentModelIndex(model.index(leaf_position, 0))
+    if window._v2_flow_group_by_cost_code:
+        assert model.toggle_group(0)
+    collapsed = set(model._collapsed)
+    if str(root_delta).startswith("ack"):
         assert window._v2_apply_committed_flow_display(SimpleNamespace(
             flow_display_deltas=(event.flow_display_delta,),
             payload={"committed_delta": {"client_mutation_id": "display-ack", "operation_id": "display-operation"}}))
     else:
         window._v2_on_cloud_scope_changed(17, scope, event)
+    assert resets == [] and selected.isValid()
+    assert set(model._collapsed) == collapsed
     if root_delta:
-        assert resets == [] and selected.isValid()
         assert window._v2_cloud_snapshot.rows is target.payload["rows"]
 
     rows = window._v2_dyn_grid.grid_model().rows()
     header = next((candidate for candidate in rows if candidate.is_group), None)
     leaf = next(candidate for candidate in rows if not candidate.is_group)
     footer = window._v2_dyn_grid._footer_model.rows()[0]
-    if not root_delta:
+    if window._v2_flow_group_by_cost_code:
         assert header.cells["flow_amount"] == "125.00"
     assert leaf.cells["flow_amount"] == "125.00"
     assert footer.cells["flow_amount"] == "125.00"
