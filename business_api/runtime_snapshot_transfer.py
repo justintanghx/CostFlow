@@ -446,7 +446,7 @@ def bind_flow_bucket_row_hash(metadata, payload, bucket_manifest):
     return {key: value if key == "rows" else freeze_flow_value(value) for key, value in prepared.items()}
 
 
-def _flow_bundle_parts(metadata, payload, *, bucket_index=None):
+def _flow_bundle_parts(metadata, payload, *, bucket_index=None, row_encoding="normalized-row-arrays.v3"):
     """Emit lossless row arrays; the end digest covers exact preceding frame bytes."""
     rows = payload["rows"]
     row_fields = sorted({key for row in rows for key in row if key != "values"})
@@ -455,6 +455,11 @@ def _flow_bundle_parts(metadata, payload, *, bucket_index=None):
     value_vector_positions = tuple(index for index, key in enumerate(value_fields) if key in _FLOW_SHARED_VECTOR_FIELDS)
     vectors, vector_indices = _flow_shared_vectors(rows)
     edit_templates, edit_indices = _flow_edit_catalog(rows)
+    profiles, profile_indices = [], {}
+    if row_encoding == "normalized-row-arrays.v4":
+        from costflow.services.flow_row_profiles import build_profiles, profile_key, row_profile
+
+        profiles, profile_indices = build_profiles(rows)
     digest = hashlib.sha256()
     decoded_bytes = 0
 
@@ -478,11 +483,12 @@ def _flow_bundle_parts(metadata, payload, *, bucket_index=None):
 
     yield from emit({"type": "header", "protocol": FLOW_BUNDLE_PROTOCOL,
         "bucket_root_schema": "flow_bucket_root.v1",
-        "row_encoding": "normalized-row-arrays.v3", "envelope": metadata,
+        "row_encoding": row_encoding, "envelope": metadata,
         "preferences_resource": "/runtime/flow/preferences",
         "expected_rows": len(rows), "row_fields": row_fields, "value_fields": value_fields})
     yield from emit({"type": "dictionary", "payload_metadata": {
-        key: value for key, value in payload.items() if key != "rows"}, "shared_vectors": vectors, "edit_templates": edit_templates})
+        key: value for key, value in payload.items() if key != "rows"}, "shared_vectors": vectors, "edit_templates": edit_templates,
+        **({"row_profiles": profiles} if row_encoding == "normalized-row-arrays.v4" else {})})
     for row in rows:
         values = row["values"]
         row_array, row_refs = _flow_row_array(row_fields, row, vector_indices, row_vector_positions)
@@ -490,12 +496,21 @@ def _flow_bundle_parts(metadata, payload, *, bucket_index=None):
         edit_bindings = _flow_edit_bindings(row.get("field_mutations"), edit_indices)
         if edit_bindings is not None:
             row_array[row_fields.index("field_mutations")] = None
-        yield from emit({"type": "rows", "rows": [[
+        profile_ref = None
+        if row_encoding == "normalized-row-arrays.v4":
+            profile_ref = profile_indices.get(profile_key(row_profile(row)))
+            if profile_ref is not None:
+                for key in profiles[profile_ref]:
+                    row_array[row_fields.index(key)] = None
+        entry = [
             row_array, value_array,
             [index for index, key in enumerate(row_fields) if key not in row],
             [index for index, key in enumerate(value_fields) if key not in values],
             row_refs, value_refs, edit_bindings,
-        ]]})
+        ]
+        if row_encoding == "normalized-row-arrays.v4":
+            entry.append(profile_ref)
+        yield from emit({"type": "rows", "rows": [entry]})
     from costflow.services.flow_bucket_hash import FlowBucketIndex, _hash, bundle_root_context
 
     context = bundle_root_context(metadata, payload)
@@ -522,8 +537,10 @@ def _flow_bundle_parts(metadata, payload, *, bucket_index=None):
         "body_sha256": digest.hexdigest(), "complete": True}, hashed=False)
 
 
-def encode_flow_bundle(metadata, payload, *, bucket_index=None):
+def encode_flow_bundle(metadata, payload, *, bucket_index=None, row_encoding="normalized-row-arrays.v3"):
     """Publish the protocol body once; request preferences are separate metadata."""
+    if row_encoding not in {"normalized-row-arrays.v3", "normalized-row-arrays.v4"}:
+        raise ReadModelUnavailable("unsupported FLOW row encoding")
     rows = payload.get("rows")
     paging = payload.get("paging") or {}
     if (payload.get("view_key") != "flow" or payload.get("complete") is not True
@@ -532,7 +549,7 @@ def encode_flow_bundle(metadata, payload, *, bucket_index=None):
             or any(not isinstance(row, dict) or not isinstance(row.get("values"), dict) for row in rows)):
         raise ReadModelUnavailable("FLOW bundle requires a verified complete row payload")
     output = io.BytesIO()
-    for chunk in _compressed(_flow_bundle_parts(metadata, {**payload, "preferences": {}}, bucket_index=bucket_index)):
+    for chunk in _compressed(_flow_bundle_parts(metadata, {**payload, "preferences": {}}, bucket_index=bucket_index, row_encoding=row_encoding)):
         output.write(chunk)
         if output.tell() > MAX_ENCODED_BYTES:
             raise ReadModelUnavailable("complete FLOW bundle exceeds its encoded byte limit")

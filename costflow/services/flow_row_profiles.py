@@ -1,0 +1,75 @@
+"""Bounded, data-only shared descriptions for optional FLOW row encoding v4."""
+
+import json
+
+from .bounded_json import small_json_subtree
+
+FIELDS = frozenset({"editable_fields", "field_revisions", "readonly_override", "editable_override",
+                    "cell_backgrounds", "cell_fg", "cell_bold", "tooltips", "shared_columns",
+                    "span_overrides", "background", "cost_code_level", "level", "is_group",
+                    "default_collapsed", "entity_type"})
+MAX_PROFILES = 256
+MAX_PROFILE_BYTES = 8192
+MAX_CATALOG_BYTES = 256 * 1024
+
+
+def profile_key(value):
+    if not value or not small_json_subtree(value, canonical=True, chunk_bytes=MAX_PROFILE_BYTES, max_nodes=4096):
+        return None
+    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
+
+
+def row_profile(row):
+    return {key: value for key, value in row.items() if key in FIELDS}
+
+
+def build_profiles(rows):
+    candidates = {}
+    size = 0
+    for row in rows:
+        profile = row_profile(row)
+        key = profile_key(profile)
+        if key is None:
+            continue
+        if key in candidates:
+            candidates[key][1] += 1
+        elif len(candidates) < MAX_PROFILES and size + len(key) <= MAX_CATALOG_BYTES:
+            candidates[key] = [profile, 1]
+            size += len(key)
+    profiles, indices = [], {}
+    for key, (profile, count) in candidates.items():
+        if count > 1:
+            indices[key] = len(profiles)
+            profiles.append(profile)
+    return profiles, indices
+
+
+def read_profiles(raw):
+    from .flow_row_store import freeze_flow_value
+
+    if not isinstance(raw, list) or len(raw) > MAX_PROFILES:
+        raise ValueError("invalid FLOW row profile catalog")
+    profiles, seen, size = [], set(), 0
+    for profile in raw:
+        if not isinstance(profile, dict) or not set(profile) <= FIELDS:
+            raise ValueError("invalid FLOW row profile fields")
+        key = profile_key(profile)
+        if key is None or key in seen:
+            raise ValueError("invalid or duplicate FLOW row profile")
+        size += len(key)
+        if size > MAX_CATALOG_BYTES:
+            raise ValueError("FLOW row profile catalog exceeds capacity")
+        seen.add(key)
+        profiles.append(freeze_flow_value(profile))
+    return profiles
+
+
+def restore_profile(row, reference, profiles):
+    if reference is None:
+        return
+    if type(reference) is not int or not 0 <= reference < len(profiles):
+        raise ValueError("invalid FLOW row profile reference")
+    profile = profiles[reference]
+    if any(key not in row or row[key] is not None for key in profile):
+        raise ValueError("invalid FLOW row profile target")
+    row.update(profile)

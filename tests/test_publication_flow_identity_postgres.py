@@ -1431,6 +1431,22 @@ def test_complete_flow_bundle_without_project_financial_publication(postgres_dsn
 
                 from costflow.services.cloud_runtime import canonical_content_hash
 
+                if os.environ.get("COSTFLOW_FLOW_PROFILE_CODEC") == "1":
+                    from business_api.runtime_snapshot_transfer import encode_flow_bundle
+                    from costflow.services.flow_bundle import read_flow_bundle
+
+                    codec_metadata = {key: value for key, value in result.items() if key != "payload"}
+                    started = time.perf_counter()
+                    encoded_profiles = encode_flow_bundle(codec_metadata, payload, row_encoding="normalized-row-arrays.v4")
+                    record_property("profile_codec_encode_ms", (time.perf_counter() - started) * 1000)
+                    codec_measurements = {}
+                    started = time.perf_counter()
+                    restored_profiles = read_flow_bundle([encoded_profiles], measurements=codec_measurements)
+                    record_property("profile_codec_decode_ms", (time.perf_counter() - started) * 1000)
+                    assert restored_profiles == result
+                    record_property("profile_codec_encoded_bytes", len(encoded_profiles))
+                    record_property("profile_codec_decoded_bytes", codec_measurements["response_decoded_bytes"])
+
                 if os.environ.get("COSTFLOW_FLOW_REPRESENTATION_STATS") == "1":
                     # Full-population representation counts, outside user-path
                     # timing. Emit sizes/counts only, never row contents or IDs.

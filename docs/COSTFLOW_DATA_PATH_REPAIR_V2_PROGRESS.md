@@ -19,6 +19,35 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Add optional bounded v4 shared row-description codec (overall implementation incomplete)
+
+- Implemented normalized-row-arrays.v4 as an explicit encode option; default
+  remains v3. A shared data-only row profile may contain a fixed allowlist of
+  display/permission-description fields. Row/entity IDs, mutation descriptors
+  and per-row targets/payloads remain outside the profiles. Profiles reconstruct
+  the exact prior normalized row before its existing content/root verification.
+- Catalog construction is bounded to 256 profiles, 8 KiB conservative size per
+  profile and 256 KiB aggregate profile JSON. Unique, oversized and over-capacity
+  profiles stay inline. Decoder validates allowed fields, catalog bounds,
+  duplicates, integer references and null placeholder targets, then shares
+  immutable profile values. This changes representation, not server authority.
+- 110 focused bundle tests passed, covering v3 default behavior, canonical/root
+  parity, immutable reuse, identity injection, duplicate/missing catalogs,
+  malformed references, target collisions, altered revisions, oversized content
+  and capacity fallback. Current-v4 real PostgreSQL 40,003-row results were also
+  re-encoded/decoded with the optional codec and compared in full (111 cases).
+- That codec comparison reduced decoded body from 69,560,311 to 53,640,718 bytes
+  and gzip from 3,990,787 to 3,646,598 bytes. Decode measured 12,188.64 ms versus
+  12,056.67 ms for the ordinary response, so no decode speedup is claimed. The
+  optional encode took 15,048.58 ms on the already frozen client payload; this
+  is not comparable to server encoding of native inputs. Ordinary API request
+  remained 53,080.24 ms. JUnit: .codex/flow-profile-codec-40000.xml.
+- HTTP feature negotiation, encoding-specific cache selection and runtime
+  advertisement are NOT wired yet; server requests still emit v3. This is an
+  intermediate codec implementation, not an enabled P4 terminal or performance
+  acceptance. Same-input and negotiated end-to-end measurements remain required.
+  Ruff/diff passed; final Gate, production/migration and release were not run.
+
 ### Measure full-population FLOW representation components (overall implementation incomplete)
 
 - Added opt-in COSTFLOW_FLOW_REPRESENTATION_STATS=1 diagnostics to the existing

@@ -855,6 +855,83 @@ def _edit_fixture():
     return metadata, payload, encode_flow_bundle(metadata, payload)
 
 
+def _profile_fixture():
+    metadata, payload, _ = _shared_fixture()
+    for row in payload["rows"]:
+        row.update(editable_fields=["remark"], field_revisions={"remark": 7},
+                   cell_backgrounds={"recognized_cost_code": "#ffff00"},
+                   tooltips={"recognized_cost_code": {"message_key": "unmatched", "params": {}}})
+    metadata["full_content_hash"] = canonical_flow_content_hash(payload["rows"])
+    metadata["content_hash"] = canonical_snapshot_content_hash(payload)
+    return metadata, payload
+
+
+@pytest.mark.parametrize("root", [False, True])
+def test_optional_v4_row_profiles_are_lossless_shared_and_smaller(root):
+    from costflow.services.flow_bucket_hash import bundle_root_context
+
+    metadata, payload = _profile_fixture()
+    if root:
+        metadata["content_hash_schema"] = "flow_bucket_root.v1"
+        metadata["content_hash"] = FlowBucketIndex(bundle_root_context(metadata, payload), payload["rows"]).root
+    legacy = encode_flow_bundle(metadata, payload)
+    encoded = encode_flow_bundle(metadata, payload, row_encoding="normalized-row-arrays.v4")
+    assert len(gzip.decompress(encoded)) < len(gzip.decompress(legacy))
+    frames = [json.loads(line) for line in gzip.decompress(encoded).splitlines()]
+    assert frames[0]["row_encoding"] == "normalized-row-arrays.v4"
+    assert len(frames[1]["row_profiles"]) == 1
+    assert all("row_key" not in profile and "entity_id" not in profile for profile in frames[1]["row_profiles"])
+    result = read_flow_bundle([encoded])
+    assert result == {**metadata, "payload": payload}
+    rows = result["payload"]["rows"]
+    assert rows[0]["field_revisions"] is rows[-1]["field_revisions"]
+    with pytest.raises(TypeError, match="immutable"):
+        rows[0]["field_revisions"]["remark"] = 8
+    assert json.loads(gzip.decompress(legacy).splitlines()[0])["row_encoding"] == "normalized-row-arrays.v3"
+
+
+@pytest.mark.parametrize("fault", ["identity", "duplicate", "missing", "reference", "bool", "target", "content"])
+def test_v4_row_profile_tampering_is_rejected_even_with_new_frame_digest(fault):
+    metadata, payload = _profile_fixture()
+    encoded = encode_flow_bundle(metadata, payload, row_encoding="normalized-row-arrays.v4")
+    frames = [json.loads(line) for line in gzip.decompress(encoded).splitlines()]
+    if fault == "identity":
+        frames[1]["row_profiles"][0]["row_key"] = "injected"
+    elif fault == "duplicate":
+        frames[1]["row_profiles"].append(frames[1]["row_profiles"][0])
+    elif fault == "missing":
+        del frames[1]["row_profiles"]
+    elif fault in {"reference", "bool"}:
+        frames[2]["rows"][0][7] = 999 if fault == "reference" else True
+    elif fault == "target":
+        index = frames[0]["row_fields"].index("editable_fields")
+        frames[2]["rows"][0][0][index] = ["remark"]
+    else:
+        frames[1]["row_profiles"][0]["field_revisions"]["remark"] = 8
+    prefix = b"".join(json.dumps(frame).encode() + b"\n" for frame in frames[:-1])
+    frames[-1]["body_sha256"] = hashlib.sha256(prefix).hexdigest()
+    with pytest.raises(FlowBundleError):
+        read_flow_bundle([gzip.compress(prefix + json.dumps(frames[-1]).encode() + b"\n")])
+
+
+def test_v4_profile_capacity_and_large_values_fall_back_losslessly(monkeypatch):
+    from costflow.services import flow_row_profiles
+
+    metadata, payload = _profile_fixture()
+    payload["rows"][0]["tooltips"] = {"remark": "large" * 20_000}
+    payload["rows"][1]["cell_backgrounds"] = {"recognized_cost_code": "#111111"}
+    payload["rows"][2]["cell_backgrounds"] = {"recognized_cost_code": "#111111"}
+    monkeypatch.setattr(flow_row_profiles, "MAX_PROFILES", 1)
+    metadata["full_content_hash"] = canonical_flow_content_hash(payload["rows"])
+    metadata["content_hash"] = canonical_snapshot_content_hash(payload)
+    encoded = encode_flow_bundle(metadata, payload, row_encoding="normalized-row-arrays.v4")
+    frames = [json.loads(line) for line in gzip.decompress(encoded).splitlines()]
+    assert len(frames[1]["row_profiles"]) == 1
+    assert frames[2]["rows"][0][7] is None
+    assert frames[5]["rows"][0][7] is None
+    assert read_flow_bundle([encoded]) == {**metadata, "payload": payload}
+
+
 def test_real_flow_edit_routes_share_templates_and_keep_each_row_binding():
     metadata, payload, encoded = _edit_fixture()
     body = gzip.decompress(encoded)

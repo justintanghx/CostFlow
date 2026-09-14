@@ -176,7 +176,7 @@ def read_flow_bundle(chunks, *, measurements=None):
             kind = frame.get("type")
             if header is None:
                 if (kind != "header" or frame.get("protocol") != "flow_bundle.v1"
-                        or frame.get("row_encoding") not in {"normalized-row-arrays.v1", "normalized-row-arrays.v2", "normalized-row-arrays.v3"}
+                        or frame.get("row_encoding") not in {"normalized-row-arrays.v1", "normalized-row-arrays.v2", "normalized-row-arrays.v3", "normalized-row-arrays.v4"}
                         or frame.get("preferences_resource") != "/runtime/flow/preferences"
                         or frame.get("bucket_root_schema") not in (None, "flow_bucket_root.v1")
                         or not isinstance(frame.get("envelope"), dict)
@@ -188,7 +188,8 @@ def read_flow_bundle(chunks, *, measurements=None):
                         or (hash_schema == "flow_bucket_root.v1" and header.get("bucket_root_schema") != hash_schema)):
                     raise FlowBundleError("unsupported bundle content hash schema")
                 shared_encoding = frame["row_encoding"] != "normalized-row-arrays.v1"
-                template_encoding = frame["row_encoding"] == "normalized-row-arrays.v3"
+                profile_encoding = frame["row_encoding"] == "normalized-row-arrays.v4"
+                template_encoding = frame["row_encoding"] in {"normalized-row-arrays.v3", "normalized-row-arrays.v4"}
                 row_fields = _fields(header.get("row_fields"))
                 value_fields = _fields(header.get("value_fields"))
                 if "values" in row_fields:
@@ -199,13 +200,20 @@ def read_flow_bundle(chunks, *, measurements=None):
                 payload = {key: freeze_flow_value(value) for key, value in frame["payload_metadata"].items()}
                 vectors = _shared_vectors(frame.get("shared_vectors")) if shared_encoding else []
                 templates = _edit_templates(frame.get("edit_templates")) if template_encoding else []
+                if profile_encoding:
+                    from .flow_row_profiles import read_profiles, restore_profile
+
+                    try:
+                        profiles = read_profiles(frame.get("row_profiles"))
+                    except ValueError as exc:
+                        raise FlowBundleError(str(exc)) from exc
                 if "rows" in payload:
                     raise FlowBundleError("dictionary contains rows")
             elif kind == "rows":
                 if not isinstance(frame.get("rows"), list) or not frame["rows"]:
                     raise FlowBundleError("invalid rows frame")
                 for entry in frame["rows"]:
-                    if not isinstance(entry, list) or len(entry) != (7 if template_encoding else 6 if shared_encoding else 4):
+                    if not isinstance(entry, list) or len(entry) != (8 if profile_encoding else 7 if template_encoding else 6 if shared_encoding else 4):
                         raise FlowBundleError("invalid bundle row")
                     row = _restore(row_fields, entry[0], entry[2])
                     row["values"] = _restore(value_fields, entry[1], entry[3])
@@ -214,6 +222,11 @@ def read_flow_bundle(chunks, *, measurements=None):
                         _apply_vector_refs(row["values"], value_fields, entry[5], vectors)
                     if template_encoding:
                         _restore_edits(row, entry[6], templates)
+                    if profile_encoding:
+                        try:
+                            restore_profile(row, entry[7], profiles)
+                        except ValueError as exc:
+                            raise FlowBundleError(str(exc)) from exc
                     identity = row.get("row_key")
                     if not isinstance(identity, str) or not identity or identity in identities:
                         raise FlowBundleError("invalid or duplicate row identity")
