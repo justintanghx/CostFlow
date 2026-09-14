@@ -259,14 +259,15 @@ async def _read_head(cur, scope):
     return head
 
 
-async def _write_hashes(cur, scope, rows):
+async def _write_hashes(cur, scope, rows, *, new_scope=False):
     if not rows:
         return 0
+    conflict = "" if new_scope else (
+        "on conflict(org_id,scope_hash,row_id) do update set row_hash=excluded.row_hash "
+        "where business_flow_content_nodes.row_hash is distinct from excluded.row_hash")
     await cur.execute("insert into business_flow_content_nodes(org_id,scope_hash,row_id,bucket_id,row_hash) "
         "select %s,%s,node_key,bucket_id,node_hash from jsonb_to_recordset(%s::jsonb) "
-        "as input(node_key text,bucket_id smallint,node_hash text) "
-        "on conflict(org_id,scope_hash,row_id) do update set row_hash=excluded.row_hash "
-        "where business_flow_content_nodes.row_hash is distinct from excluded.row_hash",
+        "as input(node_key text,bucket_id smallint,node_hash text) " + conflict,
         (scope.org_id, scope.scope_hash, Jsonb(rows)))
     return cur.rowcount
 
@@ -354,7 +355,9 @@ async def persist_flow_content_index(cur, *, scope, context, index, event_sequen
          Jsonb(edit_context) if edit_context is not None else None))
     rows = [{"node_key": key, "bucket_id": number, "node_hash": digest}
             for number in range(256) for key, digest in index.row_hashes(number).items()]
-    written = 1 + await _write_hashes(cur, scope, rows)
+    # The scope lock and absent parent head prove there are no prior nodes:
+    # their immediate FK prevents orphan rows. Existing baselines still upsert.
+    written = 1 + await _write_hashes(cur, scope, rows, new_scope=head is None)
     await cur.execute("delete from business_flow_content_nodes where org_id=%s and scope_hash=%s "
                       "and not(row_id=any(%s::text[]))",
                       (scope.org_id, scope.scope_hash, [row["node_key"] for row in rows]))

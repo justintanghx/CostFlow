@@ -19,6 +19,28 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Skip conflict-update arbitration for proven first FLOW registration
+
+- Under the existing scope advisory lock, an absent head proves that its nodes
+  cannot already exist because of the immediate FK. That first-registration
+  branch now uses ordinary INSERT. Existing baselines and patches retain the
+  original ON CONFLICT UPDATE with content-distinct predicate. FK/RLS, uniqueness,
+  scope/version checks, transactions and unchanged-row no-op behavior remain.
+- Full-node focused test: two 40,100-node scope registrations measured
+  3,980.88/4,067.68 ms versus preceding 5,504.00/5,365.73 ms. Both small/full-node
+  cases passed scoped updates, physical-version no-op and rollback checks.
+- Real full HTTP 40,003-row case passed: node write 3,931.49 ms, registration
+  4,246.97 ms, complete request 53,029.70 ms. Data advancement before notification
+  delivery also passed. Four distinct focused/real-PG cases; Ruff/diff checks
+  passed. JUnit: .codex/flow-node-insert-only.xml and .codex/flow-insert-only-api.xml.
+- The optional EXPLAIN cursor accepts the internal first-registration flag and
+  supports ordinary INSERT plans that omit the ON CONFLICT inserted counter;
+  full persisted-state assertions remain in the integration path. No constraints
+  or financial semantics were relaxed. Separate timing runs are not P95 evidence.
+- First full-load performance still fails 15 seconds. Desktop activation and
+  remaining P0-P9 terminals, final docs generation/Gate, migration/release remain
+  pending. No production mutation or deployment in this slice.
+
 ### Attribute bulk hash writes with PostgreSQL EXPLAIN and shorten the feedback loop
 
 - Existing full API test now optionally uses COSTFLOW_EXPLAIN_CONTENT_WRITE=1

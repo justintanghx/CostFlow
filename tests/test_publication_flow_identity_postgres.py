@@ -1340,7 +1340,7 @@ def test_complete_flow_bundle_without_project_financial_publication(postgres_dsn
         if os.environ.get("COSTFLOW_EXPLAIN_CONTENT_WRITE") == "1":
             original_write = publication._write_hashes
 
-            async def explained_write(cur, scope, rows):
+            async def explained_write(cur, scope, rows, **kwargs):
                 class ExplainCursor:
                     rowcount = 0
 
@@ -1351,7 +1351,7 @@ def test_complete_flow_bundle_without_project_financial_publication(postgres_dsn
                         # This diagnostic is for the fixture's first full
                         # registration. EXPLAIN executes the real write once.
                         assert root.get("Conflicting Tuples", 0) == 0
-                        self.rowcount = root["Tuples Inserted"]
+                        self.rowcount = root.get("Tuples Inserted", len(rows))
                         record_property("content_write_postgres_execution_ms", plan["Execution Time"])
                         record_property("content_write_postgres_planning_ms", plan["Planning Time"])
                         record_property("content_write_inserted_nodes", self.rowcount)
@@ -1360,7 +1360,7 @@ def test_complete_flow_bundle_without_project_financial_publication(postgres_dsn
                             record_property("content_write_trigger_ms", trigger["Time"])
                             record_property("content_write_trigger_calls", trigger["Calls"])
 
-                return await original_write(ExplainCursor(), scope, rows)
+                return await original_write(ExplainCursor(), scope, rows, **kwargs)
 
             monkeypatch.setattr(publication, "_write_hashes", explained_write)
         for name, label in (("_write_hashes", "content_node_write_ms"),
