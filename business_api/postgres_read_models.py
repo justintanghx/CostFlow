@@ -2449,7 +2449,7 @@ class PostgresReadModelProvider:
                        {split_amount_sql} as split_amount,
                         coalesce(nullif(manual.split_basis, ''), leaf.split_basis,
                                  source.split_basis, '') as split_basis,
-                       coalesce(manual.warning_flags, '') as warning_flags,
+                       coalesce(manual.warning_flags, leaf.warning_flags::text, '[]') as warning_flags,
                        leaf.is_user_modified, leaf.source_batch_id, leaf.output_revision,
                        coalesce(manual.revision, leaf.output_revision, 0) as row_revision,
                        {_flow_effective_in_dynamic_value_sql()} as include_in_dynamic,

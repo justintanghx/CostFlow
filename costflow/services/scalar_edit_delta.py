@@ -265,11 +265,15 @@ def verified_scalar_delta(authoritative, content_hash, *, client_mutation_id=Non
 
 def _verify_flow_leaf_change(item, project):
     """Validate an authoritative row image without certifying a complete cache."""
+    from .runtime_presentation import PRESENTATION_CONTRACT_VERSION
+
     change = item["flow_leaf_change"]
     upserts, deletes = item["upserted_leaves"], item["deleted_leaf_ids"]
     row_id = upserts[0]["row_id"] if upserts else deletes[0] if deletes else None
     if (not isinstance(change, dict) or change.get("schema_version") != "flow_leaf_change.v1"
-            or change.get("project_id") != project or change.get("row_id") != row_id):
+            or change.get("project_id") != project or change.get("row_id") != row_id
+            or change.get("normalization_scope") != {"scope_key": project, "project_ids": [project],
+                "presentation_contract_version": PRESENTATION_CONTRACT_VERSION}):
         raise ValueError("scalar FLOW image identity is invalid")
     for key in ("base_row_hash", "target_row_hash"):
         digest = change.get(key)

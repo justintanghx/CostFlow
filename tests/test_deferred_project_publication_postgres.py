@@ -1247,6 +1247,10 @@ def test_atomic_scalar_repository_commit_and_idempotent_retry(
                     tampered["committed_delta"]["projects"][project]["flow_leaf_change"]["row_id"] = "other-leaf"
                     with pytest.raises(ValueError, match="FLOW image identity"):
                         verified_scalar_delta(tampered, canonical_content_hash(tampered))
+                    wrong_scope = json.loads(json.dumps(event.authoritative))
+                    wrong_scope["committed_delta"]["projects"][project]["flow_leaf_change"]["normalization_scope"]["scope_key"] = "__org__"
+                    with pytest.raises(ValueError, match="FLOW image identity"):
+                        verified_scalar_delta(wrong_scope, canonical_content_hash(wrong_scope))
                     if field == "recognized_project_name" and project == "project-1":
                         assert project_delta["upserted_leaves"] == []
                         assert project_delta["deleted_leaf_ids"] == [body.entity_id]

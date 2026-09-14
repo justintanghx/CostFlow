@@ -390,6 +390,117 @@ def test_flow_notification_keeps_data_root_and_digest_rows(postgres_dsn, monkeyp
         provider.close()
 
 
+@pytest.mark.parametrize("postgres_dsn", ["082"], indirect=True)
+@pytest.mark.parametrize("scope_key", ["project-1", "__org__"])
+def test_scalar_edit_full_flow_context_binding(postgres_dsn, monkeypatch, scope_key, record_property):
+    import asyncio
+    import json
+    import selectors
+    import uuid
+
+    from business_api.change_events import PostgresChangeEventStore
+    from business_api.flow_financial_changes import (
+        FinancialLeafBaseline,
+        publish_financial_leaf_baseline,
+        publish_resolved_financial_leaf_outputs,
+    )
+    from business_api.impact import ImpactGraph
+    from business_api.models import MutationDryRunRequest, UserContext
+    from costflow.services.flow_bundle import read_flow_bundle
+    from costflow.services.runtime_presentation import PRESENTATION_CONTRACT_VERSION
+    from tests.test_business_api_runtime_events import _client, _headers
+    from tests.test_deferred_project_publication_postgres import _initial_financial
+
+    monkeypatch.setenv("BUSINESS_PROJECT_PUBLICATION_MODE", "deferred_v1")
+    monkeypatch.setenv("BUSINESS_SCALAR_EDIT_MODE", "atomic_v1")
+    user = UserContext(user_id="editor", role="super_admin")
+
+    async def seed():
+        repository = PostgresBusinessRepository(postgres_dsn)
+        try:
+            await _initial_financial(repository)
+            async with repository._pool.connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute("update business_flow_projection_leaf_rows set warning_flags='[\"unrecognized_cost_code\"]'::jsonb "
+                                      "where org_id='local' and row_id='published-1-1'")
+                    await publish_financial_leaf_baseline(cur, org_id="local", source_key="", source_records=None,
+                        before=FinancialLeafBaseline({}, 0))
+                    await publish_resolved_financial_leaf_outputs(cur, org_id="local", source_key="", source_records=None)
+        finally:
+            await repository._pool.close()
+
+    class Auth:
+        async def user_from_bearer(self, token):
+            return user
+
+    _run_async(seed())
+    repository = PostgresBusinessRepository(postgres_dsn)
+    provider = PostgresReadModelProvider(postgres_dsn)
+    events = PostgresChangeEventStore(postgres_dsn, connection_pool=repository._pool)
+    headers = {**_headers(), "X-CostFlow-Flow-Bundle": "flow_bundle.v1", "X-CostFlow-Flow-Root": "flow_bucket_root.v1",
+               "X-CostFlow-Flow-Row-Hash": "flow_row_buckets.v1",
+               "X-CostFlow-Presentation-Contract": PRESENTATION_CONTRACT_VERSION}
+    try:
+        with _client(events, repository=repository, provider=provider, auth_backend=Auth(),
+                     backend_options={"loop_factory": lambda: asyncio.SelectorEventLoop(selectors.SelectSelector())}) as client:
+            def complete():
+                with client.stream("GET", "/runtime/snapshots", params={"scope_key": scope_key, "view_key": "flow",
+                                   "complete_flow": "true"}, headers=headers) as response:
+                    assert response.status_code == 200, response.read()
+                    return read_flow_bundle(response.iter_raw())
+
+            def differences(before, after, path=""):
+                if isinstance(before, dict) and isinstance(after, dict):
+                    return [part for key in sorted(before.keys() | after.keys())
+                            for part in differences(before.get(key), after.get(key), path + "/" + key)]
+                return [path] if before != after else []
+
+            baseline = complete()
+            assert next(row for row in baseline["payload"]["rows"] if row["row_key"] == "published-1-1")["values"]["warning_flags"] == ["unrecognized_cost_code"]
+            for revision, (field, value) in enumerate((("remark", "Note delta"), ("split_amount", "35.75")), 1):
+                async def commit(field=field, value=value, revision=revision):
+                    body = MutationDryRunRequest(operation="update", entity_type="split_row", entity_id="published-1-0",
+                        expected_revision=revision, client_mutation_id=uuid.uuid4().hex,
+                        payload={"project_id": "project-1", "field_key": field, "new_value": value})
+                    return await repository.commit_mutation(body, user=user, impact=ImpactGraph().resolve("update", "split_row"),
+                        operation_id=uuid.uuid4().hex, diagnostics_id="flow-context-binding")
+
+                result = client.portal.call(commit)
+                current = complete()
+                old_store, new_store = baseline["payload"]["rows"], current["payload"]["rows"]
+                assert int(current["revision"]) > int(baseline["revision"])
+                assert current["content_hash"] != baseline["content_hash"]
+                before_rows = {row["row_key"]: row for row in old_store}
+                after_rows = {row["row_key"]: row for row in new_store}
+                changed = [key for key in before_rows if before_rows[key] != after_rows[key]]
+                record_property(field + "_row_changes", json.dumps({key: differences(before_rows[key], after_rows[key]) for key in changed}))
+                record_property(field + "_context_paths", json.dumps(differences(old_store.context, new_store.context)))
+                assert changed == ["published-1-0"]
+                item = result.authoritative["committed_delta"]["projects"]["project-1"]["flow_leaf_change"]
+                assert item["normalization_scope"] == {"scope_key": "project-1", "project_ids": ["project-1"],
+                                                       "presentation_contract_version": PRESENTATION_CONTRACT_VERSION}
+                if scope_key == "project-1":
+                    assert item["upsert"] == after_rows["published-1-0"]
+                else:
+                    # Project and organization images have different native
+                    # cursor bindings. Never apply a project image as an org root.
+                    assert differences(item["upsert"], after_rows["published-1-0"]) == ["/values/_cursor_project_id"]
+                    async def exact_org_image():
+                        from business_api.runtime_snapshots import normalize_runtime_snapshot
+
+                        async with repository._pool.connection() as conn:
+                            async with conn.cursor() as cur:
+                                def read(fetchall):
+                                    reader = PostgresReadModelProvider("", query_runner=fetchall, query_runner_trust_jsonb=True)
+                                    return normalize_runtime_snapshot("flow", {"details": reader.flow_patch_rows(
+                                        project_ids=(), row_ids=("published-1-0",))})["rows"][0]
+                                return await _build_with_transaction_reader(cur, read)
+                    assert client.portal.call(exact_org_image) == after_rows["published-1-0"]
+                baseline = current
+    finally:
+        provider.close()
+
+
 @pytest.mark.parametrize("postgres_dsn", ["080"], indirect=True)
 @pytest.mark.parametrize("envelope_delivery", [False, True])
 def test_flow_compact_context_patch_uses_persisted_baseline_and_rolls_back(postgres_dsn, envelope_delivery):

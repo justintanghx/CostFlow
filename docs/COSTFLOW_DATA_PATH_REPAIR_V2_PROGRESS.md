@@ -19,6 +19,36 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Stabilize automatic warnings and declare scalar FLOW normalization scope (overall implementation incomplete)
+
+- A real edit followed by complete bundle reads exposed an unrelated sibling
+  row changing on the first note edit. The FLOW reader used an empty warning
+  value until a manual split record existed, ignoring the published automatic
+  warning flags. First-edit materialization then made the same flags suddenly
+  appear. The shared detail SQL now falls back to the published leaf flags;
+  explicit manual flags retain precedence. This preserves warnings rather than
+  suppressing them or treating representation drift as financial changes.
+- Scalar `flow_leaf_change.v1` now declares its project normalization scope and
+  presentation contract. The client verifies this declaration with row identity.
+  A project image must not be used directly for an organization root: the native
+  cursor binding differs, and contract visibility can differ too. An independent
+  exact organization read is verified against the organization bundle instead.
+- New real bundle/API checks explicitly negotiate current presentation v4.
+  Earlier diagnostic requests omitted that header and therefore used legacy
+  formatting; those failures were not treated as current-protocol row parity.
+  Current project/organization checks each perform real note and amount commits,
+  retain a sibling's nonempty automatic warning, verify only the intended leaf
+  changes and record changed metadata paths without business payloads.
+- Eleven publication/read cases passed; three atomic cases then passed covering
+  note success, injected outbox rollback, project movement and rehashed wrong-scope
+  image rejection. Ruff and diff checks passed. The context evidence identifies
+  time, FLOW/logical revisions, rollups, footer hashes/amounts, financial bindings
+  and status bindings as required update inputs. It is not root publication from
+  the edit itself: these checks deliberately fetch complete results as references.
+- Actual scope-root mutation producers, cache activation without full GET,
+  source-update integration, scale/independent-client acceptance and final release
+  remain incomplete. No full Gate, generation pass or production change.
+
 ### Keep available financial summaries in negotiated complete FLOW (overall implementation incomplete)
 
 - Real PostgreSQL/API cases exposed HTTP 400 for both project and organization

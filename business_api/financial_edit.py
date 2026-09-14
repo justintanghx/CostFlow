@@ -64,6 +64,7 @@ def scalar_committed_delta(prepared, publication, *, client_mutation_id):
     roots, whose protocol/cache integration is a separate publication contract.
     """
     from costflow.services.project_facts import cost_code_dictionary_ref, split_project_flow_values
+    from costflow.services.runtime_presentation import PRESENTATION_CONTRACT_VERSION
 
     from .change_events import canonical_content_hash
     from .project_facts_publication import unrecognized_scope_authority
@@ -85,6 +86,8 @@ def scalar_committed_delta(prepared, publication, *, client_mutation_id):
         flow_before, flow_after = prepared.flow_image_before, publication["flow_image_after"]
         item["flow_leaf_change"] = {
             "schema_version": "flow_leaf_change.v1", "project_id": project, "row_id": after["row_id"],
+            "normalization_scope": {"scope_key": project, "project_ids": [project],
+                                    "presentation_contract_version": PRESENTATION_CONTRACT_VERSION},
             "base_row_hash": canonical_content_hash(flow_before) if before["project_id"] == project else None,
             "target_row_hash": canonical_content_hash(flow_after) if after["project_id"] == project else None,
             "upsert": flow_after if after["project_id"] == project else None,
