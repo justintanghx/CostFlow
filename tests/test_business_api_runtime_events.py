@@ -42,6 +42,22 @@ class _MultiProjectAuth(_Auth):
         return UserContext(user_id="u1", role="editor", project_ids=["p1", "p2"])
 
 
+@pytest.mark.parametrize("bundle,encoding,view,complete,cursor,code", [
+    ("unknown", "normalized-row-arrays.v4", "flow", "true", "", "invalid_flow_bundle_request"),
+    ("flow_bundle.v1", "normalized-row-arrays.v4", "metrics", "true", "", "invalid_flow_bundle_request"),
+    ("flow_bundle.v1", "normalized-row-arrays.v4", "flow", "false", "", "invalid_flow_bundle_request"),
+    ("flow_bundle.v1", "normalized-row-arrays.v4", "flow", "true", "next", "invalid_flow_bundle_request"),
+    ("", "normalized-row-arrays.v4", "flow", "true", "", "invalid_flow_row_encoding_request"),
+    ("flow_bundle.v1", "unknown", "flow", "true", "", "invalid_flow_row_encoding_request"),
+])
+def test_complete_bundle_manifest_rejects_invalid_negotiation(bundle, encoding, view, complete, cursor, code):
+    with _client(InMemoryChangeEventStore()) as client:
+        response = client.get("/runtime/snapshots/manifest",
+            params={"scope_key": "p1", "view_key": view, "complete_flow": complete, "cursor": cursor},
+            headers={**_headers(), "X-CostFlow-Flow-Bundle": bundle, "X-CostFlow-Flow-Row-Encoding": encoding})
+        assert response.status_code == 400 and response.json()["code"] == code
+
+
 @pytest.mark.parametrize("path", ["/runtime/snapshots", "/runtime/snapshots/manifest"])
 @pytest.mark.parametrize("row_schema,root", [("flow_row_buckets.v1", ""), ("unknown", "flow_bucket_root.v1")])
 def test_bucket_row_negotiation_requires_known_schema_and_root(path, row_schema, root):

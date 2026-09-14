@@ -3230,6 +3230,8 @@ class HttpxCloudRuntimeAdapter:
                 bundle = self._flow_bundle_enabled and scope.view_key == "flow" and path == "/runtime/snapshots"
                 result = self._request("GET", path, params=params, expected_user_id=scope.account_id,
                     _stream_flow_bundle=bundle,
+                    _flow_bundle_manifest=self._flow_bundle_enabled and scope.view_key == "flow"
+                    and path == "/runtime/snapshots/manifest",
                     _flow_root=self._flow_root_enabled and scope.view_key == "flow",
                     _flow_bucket_rows=self._flow_bucket_rows_enabled and scope.view_key == "flow"
                     and path in {"/runtime/snapshots", "/runtime/snapshots/manifest"})
@@ -3574,11 +3576,16 @@ class HttpxCloudRuntimeAdapter:
         expected_user_id: str = "",
         _session_retry: bool = True,
         _stream_flow_bundle: bool = False,
+        _flow_bundle_manifest: bool = False,
         _flow_root: bool = False,
         _flow_bucket_rows: bool = False,
         _transport_retry: bool = True,
     ) -> dict[str, Any]:
         headers = self._headers()
+        if _flow_bundle_manifest:
+            headers["X-CostFlow-Flow-Bundle"] = "flow_bundle.v1"
+            if self._flow_row_profiles_enabled:
+                headers["X-CostFlow-Flow-Row-Encoding"] = "normalized-row-arrays.v4"
         if _flow_root:
             headers["X-CostFlow-Flow-Root"] = "flow_bucket_root.v1"
         if _flow_bucket_rows:
@@ -3615,6 +3622,7 @@ class HttpxCloudRuntimeAdapter:
                     method, path, params=params, json_body=json_body,
                     idempotency_key=idempotency_key, expected_user_id=expected_user_id,
                     _session_retry=_session_retry, _transport_retry=False, _stream_flow_bundle=_stream_flow_bundle,
+                    _flow_bundle_manifest=_flow_bundle_manifest,
                     _flow_root=_flow_root, _flow_bucket_rows=_flow_bucket_rows,
                 )
             error = CloudRuntimeError(f"cloud runtime unavailable: {exc}")
@@ -3650,6 +3658,7 @@ class HttpxCloudRuntimeAdapter:
                 expected_user_id=expected_user_id,
                 _session_retry=False,
                 _stream_flow_bundle=_stream_flow_bundle,
+                _flow_bundle_manifest=_flow_bundle_manifest,
                 _flow_root=_flow_root, _flow_bucket_rows=_flow_bucket_rows,
                 _transport_retry=_transport_retry,
             )
@@ -3925,6 +3934,10 @@ def build_cloud_runtime(
         session_registrar=reregister,
         session_ready_provider=current_ready,
         verify=_httpx_verify_value() if verify is None else verify,
+        # The matching server must be deployed before this client. Keep the
+        # complete-response integrity contract; never fall back to paging.
+        flow_bundle_enabled=True,
+        flow_row_profiles_enabled=True,
     )
     return HttpCloudRuntime(
         adapter,

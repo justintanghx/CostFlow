@@ -1545,6 +1545,7 @@ def test_complete_flow_bundle_without_project_financial_publication(postgres_dsn
                     raise AssertionError("complete root bundles must not re-encode the legacy snapshot")
 
                 original_init = FlowBucketIndex.__init__
+                original_snapshot_hash = cloud_runtime.canonical_snapshot_content_hash
 
                 def counted_init(self, *args, **kwargs):
                     bucket_builds.append(1)
@@ -1603,6 +1604,41 @@ def test_complete_flow_bundle_without_project_financial_publication(postgres_dsn
                     response = client.get("/runtime/snapshots", params=params, headers=invalid_headers)
                     assert response.status_code == 400
                     assert response.json()["code"] == "invalid_flow_row_encoding_request"
+                # Exercise the shipped factory, not hand-set adapter flags,
+                # against the real API and PostgreSQL projection. Only replace
+                # the socket transport with the in-process ASGI client.
+                from types import SimpleNamespace
+
+                # The factory currently activates transport only, retaining
+                # legacy hash compatibility until financial deltas are ready.
+                # Root-only no-reencoding assertions above remain in force.
+                monkeypatch.setattr(cloud_runtime, "canonical_snapshot_content_hash", original_snapshot_hash)
+                monkeypatch.setattr("business_api.app.canonical_snapshot_content_hash", original_snapshot_hash)
+
+                from costflow.services.cloud_runtime import (
+                    CloudScope,
+                    VerifiedSnapshotStore,
+                    build_cloud_runtime,
+                    canonical_flow_content_hash,
+                )
+
+                cloud = SimpleNamespace(is_session_ready=True, current_user_id=lambda: "reader",
+                    session_id=lambda: "session-1", _access_token=lambda: "valid")
+                transport = SimpleNamespace(stream=client.stream, request=client.request, close=lambda: None)
+                with monkeypatch.context() as factory_patch:
+                    factory_patch.setattr("httpx.Client", lambda **kwargs: transport)
+                    runtime = build_cloud_runtime(None, cloud, base_url="http://testserver", verify=False,
+                        cache=VerifiedSnapshotStore(tmp_path / "factory-cache.sqlite"))
+                try:
+                    scope = CloudScope("reader", "local", "project-1", "flow")
+                    factory_result = runtime.load_authoritative_snapshot(scope)
+                    assert factory_result.payload["complete"] is True
+                    assert len(factory_result.payload["rows"]) == len(payload["rows"])
+                    assert canonical_flow_content_hash(factory_result.payload["rows"]) == canonical_flow_content_hash(payload["rows"])
+                    assert factory_result.payload["presentation_contract_version"] == PRESENTATION_CONTRACT_VERSION
+                    assert runtime.load_authoritative_snapshot(scope) is factory_result
+                finally:
+                    runtime._adapter.close()
             if extra_rows:
                 # Compare the retained token encoding with the current encoder
                 # on the same complete, immutable payload. Keep this diagnostic

@@ -642,8 +642,8 @@ def test_corrupt_bundle_never_returns_candidate(fault):
         read_flow_bundle([encoded])
 
 
-@pytest.mark.parametrize("profiles", [False, True])
-def test_httpx_adapter_streams_bundle_without_read_or_json_and_fetches_preferences(profiles):
+@pytest.mark.parametrize("profiles,factory", [(False, False), (True, False), (True, True)])
+def test_httpx_adapter_streams_bundle_without_read_or_json_and_fetches_preferences(profiles, factory, monkeypatch, tmp_path):
     import httpx
 
     metadata, payload, encoded = _fixture()
@@ -674,10 +674,28 @@ def test_httpx_adapter_streams_bundle_without_read_or_json_and_fetches_preferenc
         assert request.url.path == "/runtime/flow/preferences"
         return httpx.Response(200, json={"scope_key": "p1", "view_key": "flow", "preferences": {"hidden": ["remark"]}})
 
-    client = httpx.Client(transport=httpx.MockTransport(handler))
-    adapter = HttpxCloudRuntimeAdapter(base_url="https://test", token_provider=lambda: "token",
-        session_id_provider=lambda: "s1", session_registrar=lambda: SessionReady("u1", "s1", True),
-        client=client, flow_bundle_enabled=True, flow_row_profiles_enabled=profiles)
+    if factory:
+        from types import SimpleNamespace
+
+        from costflow.services.cloud_runtime import VerifiedSnapshotStore, build_cloud_runtime
+
+        client_type = httpx.Client
+
+        def client_factory(**kwargs):
+            assert kwargs["trust_env"] is False
+            return client_type(transport=httpx.MockTransport(handler), **kwargs)
+
+        monkeypatch.setattr(httpx, "Client", client_factory)
+        cloud = SimpleNamespace(is_session_ready=True, current_user_id=lambda: "u1",
+            session_id=lambda: "s1", _access_token=lambda: "token")
+        runtime = build_cloud_runtime(None, cloud, base_url="https://test", verify=False,
+            cache=VerifiedSnapshotStore(tmp_path / "cache.sqlite"))
+        adapter = runtime._adapter
+    else:
+        client = httpx.Client(transport=httpx.MockTransport(handler))
+        adapter = HttpxCloudRuntimeAdapter(base_url="https://test", token_provider=lambda: "token",
+            session_id_provider=lambda: "s1", session_registrar=lambda: SessionReady("u1", "s1", True),
+            client=client, flow_bundle_enabled=True, flow_row_profiles_enabled=profiles)
     try:
         result = adapter.fetch_authoritative_snapshot(CloudScope("u1", "local", "p1", "flow"))
         assert result.payload == {**payload, "preferences": {"hidden": ["remark"]}}
@@ -689,6 +707,37 @@ def test_httpx_adapter_streams_bundle_without_read_or_json_and_fetches_preferenc
             adapter._request_published_snapshot(CloudScope("u1", "local", "p1", "flow"),
                 "/runtime/snapshots", params={"scope_key": "p1", "view_key": "flow", "complete_flow": "true"})
         assert len(calls) == 3  # No full download retry and no preference read after corrupt transport.
+    finally:
+        adapter.close()
+
+
+@pytest.mark.parametrize("retry", ["session", "transport"])
+def test_bundle_manifest_retry_preserves_representation_negotiation(retry):
+    import httpx
+
+    metadata, _, _ = _fixture()
+    calls = []
+
+    def handler(request):
+        calls.append(request)
+        assert request.url.path == "/runtime/snapshots/manifest"
+        assert request.headers["X-CostFlow-Flow-Bundle"] == "flow_bundle.v1"
+        assert request.headers["X-CostFlow-Flow-Row-Encoding"] == "normalized-row-arrays.v4"
+        assert request.url.params["complete_flow"] == "true"
+        if len(calls) == 1:
+            if retry == "transport":
+                raise httpx.ConnectError("fixture reconnect")
+            return httpx.Response(401, json={"code": "session_unknown"})
+        return httpx.Response(200, json=metadata)
+
+    adapter = HttpxCloudRuntimeAdapter(base_url="https://test", token_provider=lambda: "token",
+        session_id_provider=lambda: "s1", session_registrar=lambda: SessionReady("u1", "s1", True),
+        client=httpx.Client(transport=httpx.MockTransport(handler)), flow_bundle_enabled=True,
+        flow_row_profiles_enabled=True)
+    try:
+        manifest = adapter.fetch_snapshot_manifest(CloudScope("u1", "local", "p1", "flow"))
+        assert manifest.content_hash == metadata["content_hash"]
+        assert len(calls) == 2
     finally:
         adapter.close()
 

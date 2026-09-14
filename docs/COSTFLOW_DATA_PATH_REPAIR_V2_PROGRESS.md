@@ -19,6 +19,39 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Activate complete bundle transport in the desktop factory and its manifest path
+
+- `build_cloud_runtime` now enables complete FLOW bundle transport and v4 shared
+  row descriptors. Root/bucket financial delta flags remain off pending their
+  remaining cross-layer terminals; this is transport activation, not completion
+  of P3/P5 or performance acceptance. Matching server must precede this client.
+- The real factory/API/PostgreSQL test first failed: its manifest did not
+  negotiate the bundle, so it still required a successful project financial
+  publication before downloading FLOW. Manifest negotiation now carries the
+  same bundle/encoding as the body and shares its representation cache key.
+  Legacy callers retain their existing path. Invalid combinations return 400.
+- Session and transport retries preserve manifest negotiation. Tests exercise
+  actual factory construction, streamed HTTP bodies, separate preferences,
+  corrupt-final-frame failure without redownload, real API/PostgreSQL reads,
+  runtime integrity/cache activation and immediate memory reuse. No domain
+  reads, snapshot validation or runtime loading are stubbed in the PostgreSQL
+  case; only sockets use the existing ASGI test transport.
+- Focused evidence: `.codex/flow-factory-terminal.xml` 174 passed, including
+  real PostgreSQL and the full codec/transfer test modules;
+  `.codex/flow-factory-negotiation.xml` 10 passed for invalid negotiation,
+  legacy contract isolation and factory configuration. Ruff passed.
+- Resource audit before this slice: available memory 1,761 MiB, committed
+  65,444,454,400 / 68,597,944,320 bytes, AppXSvc PID 25728 private bytes
+  37,313,728,512. Earlier 52.38s vs latest 122.07s complete tests slowed across
+  SQL read, normalization, bucket hashing, encoding and decoding, not solely
+  SQL. This observation does not prove causation or justify relaxing thresholds.
+  No service restart, machine configuration or production mutation performed.
+- No new full-scale performance claim: formal 15s/200ms/5s and memory limits
+  remain unfulfilled, and cold non-root manifests may still construct their
+  complete cache entry. Small real-entry correctness evidence is not full-scale
+  acceptance. Overall P0-P9, final Gate/docs generation, migration/recovery,
+  independent-client financial convergence and release remain incomplete.
+
 ### Disable JIT locally for the native complete FLOW read transaction
 
 - Extended the existing same-snapshot diagnostic with

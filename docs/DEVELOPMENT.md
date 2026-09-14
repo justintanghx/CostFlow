@@ -140,6 +140,18 @@ date events expand into four granularities locally; actual zero/refund-net-zero
 entries, complete axes and exports are preserved. No period matrices or five
 separate presentation tables are published for new project generations.
 
+The desktop runtime factory requests complete FLOW through `flow_bundle.v1`
+with `normalized-row-arrays.v4` shared row descriptors. Its JSON manifest
+negotiates the same representation as the gzip NDJSON body; session and
+transport retries preserve that negotiation. A missing project financial
+publication does not block this FLOW read: source completeness is still
+verified and unavailable financial totals remain explicit. The decoder must
+verify the final frame and EOF before activation; corrupt or unsupported
+responses do not silently downgrade or restart a paged download. Deploy the
+matching server before this client. The factory currently retains legacy
+content-hash compatibility; bucket-root financial delta activation and the
+full-scale latency/memory acceptance remain pending in the V2 progress record.
+
 Cost-code financial facts v12 classify each own contribution against complete
 dictionary identities before ancestor aggregation. Unknown or empty codes enter
 one unclassified bucket; neither descriptions, prefixes nor historical fact keys

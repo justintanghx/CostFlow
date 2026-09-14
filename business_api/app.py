@@ -1704,6 +1704,13 @@ def create_app(
         project_ids: list[str] = Query(default_factory=list),
         user: UserContext = Depends(_require_user),
     ) -> RuntimeSnapshotManifest:
+        bundle_protocol = request.headers.get("X-CostFlow-Flow-Bundle", "")
+        row_encoding = request.headers.get("X-CostFlow-Flow-Row-Encoding", "normalized-row-arrays.v3")
+        if bundle_protocol and (bundle_protocol != "flow_bundle.v1" or view_key != "flow" or not complete_flow or cursor):
+            raise HTTPException(status_code=400, detail={"code": "invalid_flow_bundle_request"})
+        if row_encoding not in {"normalized-row-arrays.v3", "normalized-row-arrays.v4"} or (
+                "X-CostFlow-Flow-Row-Encoding" in request.headers and not bundle_protocol):
+            raise HTTPException(status_code=400, detail={"code": "invalid_flow_row_encoding_request"})
         root_protocol = request.headers.get("X-CostFlow-Flow-Root", "")
         row_protocol = request.headers.get("X-CostFlow-Flow-Row-Hash", "")
         if row_protocol and (row_protocol != "flow_row_buckets.v1" or not root_protocol):
@@ -1752,7 +1759,8 @@ def create_app(
                 presentation_contract_version=presentation_contract_version,
                 include_preferences=False,
                 complete_flow=complete_flow,
-                flow_bundle=bool(root_protocol),
+                flow_bundle=bool(root_protocol or bundle_protocol),
+                flow_row_encoding=row_encoding,
                 flow_root=bool(root_protocol),
                 flow_bucket_rows=bool(row_protocol),
                 flow_content_repository=app.state.repository,
