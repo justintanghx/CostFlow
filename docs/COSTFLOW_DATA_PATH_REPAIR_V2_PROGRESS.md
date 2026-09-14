@@ -19,6 +19,31 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Attribute bulk hash writes with PostgreSQL EXPLAIN and shorten the feedback loop
+
+- Existing full API test now optionally uses COSTFLOW_EXPLAIN_CONTENT_WRITE=1
+  to execute the actual first node write once through EXPLAIN ANALYZE. It records
+  scalar planning/execution/buffer/trigger counts, not SQL parameters or business
+  bodies. The diagnostic asserts no conflicting tuples and returns actual
+  inserted count, preserving the production call's first-registration result.
+- Full 40,003-row test passed: node-write wall 5,336.23 ms; PostgreSQL execution
+  5,035.51 ms, planning 6.41 ms, 40,003 inserted nodes, four shared read blocks.
+  FK trigger work was 1,587.45 ms across 40,003 calls. Thus database execution is
+  the dominant portion here; FK checks explain part, not all, of that execution.
+  No constraint was disabled. Full request remained 54,930.60 ms and fails 15s.
+- Extended the existing scoped index/patch/rollback test with 40,000 additional
+  nodes, retaining real PostgreSQL, two independent scopes, unchanged-row
+  physical-version checks, identical-registration no-op, and rollback checks.
+  Small and full-node cases pass in 33.06 seconds together, reducing the next
+  write-strategy feedback cycle relative to the ~101-second full FLOW test.
+  A fixture-only list/context error in the first expanded run was corrected by
+  constructing a real FlowRowStore; both cases passed afterward.
+- Evidence: .codex/flow-content-write-explain.xml and
+  .codex/flow-content-node-only-final.xml. Ruff/diff checks passed. This is
+  diagnosis/test work, not a product speed fix; next compare insertion strategies
+  while retaining FK/RLS, scope locking, OCC and no-op semantics. No production,
+  migration, release or final Gate. Overall P0-P9 remains incomplete.
+
 ### Account for complete FLOW root and registration latency (overall incomplete)
 
 - Extended the existing full PostgreSQL/API test with payload construction,

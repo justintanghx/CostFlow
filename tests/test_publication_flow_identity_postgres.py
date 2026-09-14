@@ -1075,8 +1075,10 @@ def test_complete_flow_registration_advances_before_notification_delivery(postgr
 
 
 @pytest.mark.parametrize("postgres_dsn", ["080"], indirect=True)
-def test_flow_content_index_scoped_updates_and_rollback(postgres_dsn):
+@pytest.mark.parametrize("extra_nodes", [0, 40000], ids=["small", "complete-nodes-40000"])
+def test_flow_content_index_scoped_updates_and_rollback(postgres_dsn, extra_nodes, record_property):
     from dataclasses import replace
+    from time import perf_counter
 
     from psycopg.errors import InsufficientPrivilege
 
@@ -1092,6 +1094,12 @@ def test_flow_content_index_scoped_updates_and_rollback(postgres_dsn):
 
     _, _, encoded = _root_fixture()
     store = read_flow_bundle([encoded])["payload"]["rows"]
+    if extra_nodes:
+        from costflow.services.flow_row_store import FlowRowStore
+
+        store = FlowRowStore(store.context,
+            [*store, *({"row_key": f"complete-node-{number}", "values": {"amount": number}}
+                       for number in range(extra_nodes))])
     scope = FlowContentScope("local", "__org__", "editor", ("p1", "p2"), (), (), "fixture.v1")
     peer_scope = replace(scope, source_keys=("ramp",))
     context = {**store.context, "payload_metadata": {**store.context["payload_metadata"],
@@ -1107,8 +1115,11 @@ def test_flow_content_index_scoped_updates_and_rollback(postgres_dsn):
             async with repository._pool.connection() as conn:
                 async with conn.cursor() as cur:
                     for selected in (scope, peer_scope):
+                        started = perf_counter()
                         first = await persist_flow_content_index(cur, scope=selected, context=context,
                             index=index, event_sequence=1)
+                        record_property("initial_node_registration_ms", (perf_counter() - started) * 1000)
+                        record_property("initial_node_count", len(store))
                         assert first["rows_written"] == 1 + len(store)
                     await conn.commit()
 
@@ -1326,6 +1337,32 @@ def test_complete_flow_bundle_without_project_financial_publication(postgres_dsn
         timed_async_stage(PostgresBusinessRepository,
             "register_flow_content_read", "server_content_registration_ms")
         publication = importlib.import_module("business_api.flow_content_publication")
+        if os.environ.get("COSTFLOW_EXPLAIN_CONTENT_WRITE") == "1":
+            original_write = publication._write_hashes
+
+            async def explained_write(cur, scope, rows):
+                class ExplainCursor:
+                    rowcount = 0
+
+                    async def execute(self, sql, params):
+                        await cur.execute("explain (analyze,buffers,format json) " + sql, params)
+                        plan = next(iter((await cur.fetchone()).values()))[0]
+                        root = plan["Plan"]
+                        # This diagnostic is for the fixture's first full
+                        # registration. EXPLAIN executes the real write once.
+                        assert root.get("Conflicting Tuples", 0) == 0
+                        self.rowcount = root["Tuples Inserted"]
+                        record_property("content_write_postgres_execution_ms", plan["Execution Time"])
+                        record_property("content_write_postgres_planning_ms", plan["Planning Time"])
+                        record_property("content_write_inserted_nodes", self.rowcount)
+                        record_property("content_write_shared_read_blocks", root.get("Shared Read Blocks", 0))
+                        for trigger in plan.get("Triggers", []):
+                            record_property("content_write_trigger_ms", trigger["Time"])
+                            record_property("content_write_trigger_calls", trigger["Calls"])
+
+                return await original_write(ExplainCursor(), scope, rows)
+
+            monkeypatch.setattr(publication, "_write_hashes", explained_write)
         for name, label in (("_write_hashes", "content_node_write_ms"),
                             ("_read_inputs", "content_input_fence_ms"),
                             ("_read_head", "content_head_lock_ms"),
