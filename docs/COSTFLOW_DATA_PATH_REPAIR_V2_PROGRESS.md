@@ -19,6 +19,32 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Active-source cardinality and controlled SQL comparison (2026-09-14)
+
+- Replaced COALESCE on the active-source column in the complete code-input
+  scan and FLOW detail join with the equivalent zero-or-NULL predicate. This
+  retains legacy NULL semantics and permits ordinary column statistics.
+- `.codex/flow-source-active-comparison.xml`: 40,003 rows passed the real
+  PostgreSQL/API/complete decoder path. Same-snapshot current/prior/prior/current
+  EXPLAIN ANALYZE observations, all under the unchanged 15-second SQL limit:
+  current 9,620.788 / 11,190.082 ms; prior 9,503.033 / 10,699.376 ms.
+  There is NO demonstrated latency improvement from this change alone.
+- Estimated final rows changed from 200 to 40,003 (second current 40,002).
+  Temporary blocks read/written decreased from 4,440/5,041 to 3,212/3,812.
+  Both variants returned all 40,003 rows. This establishes improved cardinality
+  and less spill, not a proven explanation of the earlier timeout.
+- Diagnostic request-to-result was 154,107.86 ms, including the four added
+  EXPLAIN executions. Decoded bytes 53,840,764, gzip 3,634,238. This is not a
+  production latency/P95 observation and is far from full acceptance.
+- Added a deleted-source/residual-leaf fixture to the existing complete versus
+  paged parity oracle. Initial two failures were the expected sibling-CTE count
+  after adding that fixture; final result exclusion already passed. The count
+  now explicitly includes the residual leaf while final rows must exclude it.
+- `.codex/flow-source-active-parity-final.xml`: all 3 cases passed (organization,
+  project and empty scope), preserving canonical parity, tombstone exclusion,
+  foreign-scope exclusion and the existing shared-work assertions. Ruff passed.
+- No timeout relaxation, pagination change, production mutation or final Gate.
+
 ### Owned normalization validation and full-scale SQL timeout (2026-09-14)
 
 - The server normalizer now validates its freshly created row/value collection

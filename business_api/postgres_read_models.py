@@ -2372,13 +2372,15 @@ class PostgresReadModelProvider:
                 ) flow_code_dictionary on true
             """
             if complete_scan:
+                # Keep the active-source predicate on the column itself so its
+                # statistics remain usable; NULL retains the legacy active meaning.
                 scope_cte_sql += f""",
                 flow_code_inputs as materialized (
                   select distinct leaf.org_id, {source_code_input} as code_text
                   {detail_from_sql}
                   join source_transactions source
                     on source.source_key=leaf.source_key and source.record_key=leaf.record_key
-                   and coalesce(source.is_deleted,0)=0
+                   and (source.is_deleted=0 or source.is_deleted is null)
                   where leaf.org_id=%s and leaf.is_leaf=true
                 ), flow_code_displays as materialized (
                   select source.org_id, source.code_text, flow_code_dictionary.*
@@ -2569,7 +2571,7 @@ class PostgresReadModelProvider:
                 {record_sibling_join}
                 join source_transactions source
                   on source.source_key=leaf.source_key and source.record_key=leaf.record_key
-                 and coalesce(source.is_deleted,0)=0
+                 and (source.is_deleted=0 or source.is_deleted is null)
                 left join business_vendor_resolution_rows vendor
                   on vendor.org_id=leaf.org_id and vendor.source_key=leaf.source_key
                  and vendor.record_key=leaf.record_key

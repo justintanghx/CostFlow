@@ -1572,7 +1572,8 @@ def test_complete_flow_bundle_without_project_financial_publication(postgres_dsn
                 conn.execute("set local statement_timeout='15s'")
                 record_property("complete_scope_plan", json.dumps(conn.execute("explain (format json) " + sql, params).fetchone()))
                 compare_jit = os.environ.get("COSTFLOW_COMPARE_FLOW_JIT") == "1"
-                if compare_jit or os.environ.get("COSTFLOW_COMPARE_HISTORY_FILTER") == "1":
+                compare_source = os.environ.get("COSTFLOW_COMPARE_SOURCE_ACTIVE") == "1"
+                if compare_jit or compare_source or os.environ.get("COSTFLOW_COMPARE_HISTORY_FILTER") == "1":
                     from psycopg.errors import QueryCanceled
 
                     history_filter = """                    and exists(select 1 from flow_history_keys matching_history
@@ -1581,8 +1582,14 @@ def test_complete_flow_bundle_without_project_financial_publication(postgres_dsn
 """
                     assert sql.count(history_filter) == 1
                     prior = sql.replace(history_filter, "", 1)
+                    if compare_source:
+                        active_filter = "(source.is_deleted=0 or source.is_deleted is null)"
+                        assert sql.count(active_filter) == 2
+                        prior = sql.replace(active_filter, "coalesce(source.is_deleted,0)=0")
                     original_jit = conn.execute("show jit").fetchone()["jit"]
                     comparison_label = "flow_jit_comparison" if compare_jit else "history_filter_comparison"
+                    if compare_source:
+                        comparison_label = "source_active_comparison"
                     modes = ("on", "off", "off", "on") if compare_jit else ("current", "prior", "prior", "current")
                     completed = set()
                     # Counterbalance cache/order effects without changing the
@@ -1599,16 +1606,24 @@ def test_complete_flow_bundle_without_project_financial_publication(postgres_dsn
                         except QueryCanceled:
                             record_property(comparison_label, json.dumps({"attempt": attempt,
                                 "mode": mode, "timed_out": True}))
+                            if compare_source and mode == "current":
+                                raise
                             continue
                         completed.add(mode)
                         root = plan["Plan"]
                         assert root["Actual Rows"] == extra_rows + 3
                         record_property(comparison_label, json.dumps({"attempt": attempt,
                             "mode": mode, "execution_ms": plan["Execution Time"],
-                            "rows": root["Actual Rows"], "temp_read_blocks": root.get("Temp Read Blocks", 0),
+                            "rows": root["Actual Rows"], "estimated_rows": root["Plan Rows"],
+                            "temp_read_blocks": root.get("Temp Read Blocks", 0),
                             "temp_written_blocks": root.get("Temp Written Blocks", 0),
                             "jit_timing": plan.get("JIT", {}).get("Timing", {})}))
-                    assert completed == set(modes)
+                    if compare_source:
+                        # The known slow predecessor may time out; the current
+                        # query must still finish under the unchanged limit.
+                        assert "current" in completed
+                    else:
+                        assert completed == set(modes)
                     assert conn.execute("show jit").fetchone()["jit"] == original_jit
                 if os.environ.get("COSTFLOW_EXPLAIN_FLOW_READ") == "1":
                     explained = next(iter(conn.execute("explain (analyze,buffers,format json) " + sql, params).fetchone().values()))[0]
@@ -2070,6 +2085,11 @@ def test_complete_flow_one_detail_query_matches_legacy_pages(postgres_dsn, proje
                     "row_id,level,sort_order,is_leaf,recognized_project_id,split_amount,output_revision) values "
                     "('local','ramp','published-1',901,'shared-other-project',0,3,true,'project-2',10,1),"
                     "('foreign','ramp','published-1',901,'foreign-private-row',0,0,true,'private-project',10,1)")
+                await conn.execute("insert into source_transactions(source_key,record_key,amount,is_deleted) "
+                    "values('ramp','deleted-complete-source','1',1)")
+                await conn.execute("insert into business_flow_projection_leaf_rows(org_id,source_key,record_key,record_id,"
+                    "row_id,level,sort_order,is_leaf,recognized_project_id,split_amount,output_revision) values "
+                    "('local','ramp','deleted-complete-source',999999,'deleted-complete-leaf',0,0,true,'project-1',1,1)")
                 await conn.execute("insert into business_contract_attribution_rows(org_id,row_id,contract_ids_json,output_revision) "
                     "values('local','published-1-0','[\"auto\"]',9),"
                     "('local','published-1-1','[\"automatic-replaced\"]',9),"
@@ -2123,6 +2143,7 @@ def test_complete_flow_one_detail_query_matches_legacy_pages(postgres_dsn, proje
                     assert rows[row_id]["contract_override_revision"] == revision
                 assert "private-contract" not in str(complete)
                 assert "foreign-private-row" not in str(complete)
+                assert "deleted-complete-leaf" not in str(complete)
                 for row_id in ("published-1-0", "published-1-1"):
                     assert rows[row_id]["record_row_ids"] == ["published-1-0", "published-1-1", "shared-other-project"]
                     assert rows[row_id]["project_ids"] == ["project-1", "project-2"]
@@ -2162,7 +2183,9 @@ def test_complete_flow_one_detail_query_matches_legacy_pages(postgres_dsn, proje
                 assert len(token_scans) == 1 and token_scans[0]["Actual Loops"] == 3, token_scans
                 sibling_groups = [node for node in nodes if node.get("Subplan Name") == "CTE flow_record_siblings"]
                 assert len(sibling_groups) == 1 and sibling_groups[0]["Actual Loops"] == 1, sibling_groups
-                assert sibling_groups[0]["Actual Rows"] == row_count + 2
+                # The sibling CTE includes the deliberately retained tombstone
+                # leaf; the source join must exclude it from the final result.
+                assert sibling_groups[0]["Actual Rows"] == row_count + 3
             assert not any("attribution_lookup" in sql or "attribution_map" in sql for sql in provider.queries)
             assert sum("as canonical_content_row" in sql for sql in provider.queries) == 1
             assert not any(") canonical_rows order by" in sql for sql in provider.queries)
