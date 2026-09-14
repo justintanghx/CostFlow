@@ -1315,7 +1315,8 @@ def test_complete_flow_bundle_without_project_financial_publication(postgres_dsn
             def measured(*args, **kwargs):
                 started = time.perf_counter()
                 profile = None
-                if os.environ.get("COSTFLOW_PROFILE_FLOW_STAGES") == "1":
+                profile_stages = os.environ.get("COSTFLOW_PROFILE_FLOW_STAGES", "")
+                if profile_stages == "1" or label in profile_stages.split(","):
                     import cProfile
 
                     profile = cProfile.Profile()
@@ -1441,6 +1442,18 @@ def test_complete_flow_bundle_without_project_financial_publication(postgres_dsn
                 conn = self._read_context.connection
                 conn.execute("set local statement_timeout='15s'")
                 record_property("complete_scope_plan", json.dumps(conn.execute("explain (format json) " + sql, params).fetchone()))
+                if os.environ.get("COSTFLOW_EXPLAIN_FLOW_READ") == "1":
+                    explained = next(iter(conn.execute("explain (analyze,buffers,format json) " + sql, params).fetchone().values()))[0]
+                    fields = ("Node Type", "Relation Name", "Index Name", "Subplan Name", "Actual Startup Time",
+                              "Actual Total Time", "Actual Rows", "Actual Loops", "Rows Removed by Filter",
+                              "Rows Removed by Join Filter", "Shared Read Blocks", "Temp Read Blocks", "Temp Written Blocks")
+
+                    def summarize(node):
+                        return {**{key: node[key] for key in fields if key in node},
+                                "Plans": [summarize(child) for child in node.get("Plans", [])]}
+
+                    record_property("complete_read_execution_ms", explained["Execution Time"])
+                    record_property("complete_read_execution_plan", json.dumps(summarize(explained["Plan"])))
             return super()._fetchall(sql, params)
 
     _run_async(seed())

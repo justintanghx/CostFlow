@@ -19,6 +19,35 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Profile current complete reader and explain the history candidate expansion
+
+- Existing COSTFLOW_PROFILE_FLOW_STAGES now accepts selected comma-separated
+  stage labels; value 1 retains all-stage profiling. The current-v4 full reader
+  profile recorded 27.26 million calls: DB wait 6.79s, _row_dict 6.71s inclusive,
+  _json_value 6.68s inclusive, _flow_detail 6.38s inclusive. These profiler times
+  include profiling overhead and are not additive or unprofiled acceptance.
+- Added opt-in COSTFLOW_EXPLAIN_FLOW_READ=1 to the existing full SQL test. This
+  performs one extra read-only EXPLAIN ANALYZE in the same repeatable-read scope;
+  the resulting whole-request time is diagnostic only, not a normal load time.
+  Its additional compact execution plan contains node kinds, relation/index
+  names, times, rows, loops and buffer counts, without expressions/parameters.
+- The 40,003-row case passed. SQL execution in this run was 13,549.56 ms with
+  profiling/buffer instrumentation and host variability; zero shared disk read
+  blocks, 4,932 temp blocks read and 7,811 written at the root. Root/parent buffer
+  counts and timings are inclusive and must not be summed over descendants.
+- Concrete avoidable expansion: flow_history_targets materializes 200,015
+  identity candidates (five per leaf), although flow_history_keys is empty.
+  flow_history_logs returns zero rows after ~1,577 ms and temp sorting. Next
+  allow history matching to constrain candidate work rather than materializing
+  every candidate first; validate both populated history and empty history,
+  source/row/record identity matches and duplicate-history semantics. Do not
+  bypass history or add an empty-fixture-only shortcut.
+- Evidence: .codex/flow-read-current-profile.xml and
+  .codex/flow-read-execution-plan.xml; each real full test passed. Ruff passed.
+  Diagnosis/test changes only: this does not fix the SQL yet or satisfy 15s.
+  Overall P0-P9, final Gate/docs generation, runtime activation, migration and
+  release remain incomplete. No production changes.
+
 ### Release native complete SQL rows while deriving FLOW details
 
 - Complete reads previously retained both the fetched native dictionaries and
