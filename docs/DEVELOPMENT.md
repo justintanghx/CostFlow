@@ -152,7 +152,8 @@ matching server before this client. The factory currently retains legacy
 content-hash compatibility; bucket-root financial delta activation and the
 full-scale latency/memory acceptance remain pending in the V2 progress record.
 For clients negotiating bucket roots, same-project FLOW notes, recognized codes,
-split amounts and dynamic-cost inclusion can publish an atomic row/root successor. Financial edits bind the
+split amounts, recognized suppliers and dynamic-cost inclusion can publish an
+atomic row/root successor. Financial edits bind the
 new authoritative financial contract, status, rollups and footer in the same
 transaction; consecutive edits advance the data fence without a complete GET.
 This does not yet cover organization FLOW roots or all scalar edit fields.

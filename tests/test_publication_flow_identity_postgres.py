@@ -744,8 +744,19 @@ def test_scalar_edit_full_flow_context_binding(postgres_dsn, monkeypatch, scope_
                     ("remark", "Note delta", "Second note delta", "rolled back note"),
                     ("split_amount", "35.75", "40.25", "999"),
                     ("recognized_cost_code", "01-01-0000", "01-00-0000", "01-01-0010"),
-                    ("include_in_dynamic", "no", "yes", "yes")), 1):
+                    ("include_in_dynamic", "no", "yes", "yes"),
+                    ("recognized_vendor_name", "Recipient B", "Recipient A", "Recipient A"),
+                    ("recognized_vendor_name", "Unlisted recipient", "Recipient A", "Recipient B")), 1):
                 revision = position * 2 - 1 if scope_key == "project-1" else position
+                if field == "recognized_vendor_name":
+                    from tests.test_deferred_project_publication_postgres import _rows
+
+                    async def peer_supplier_rows():
+                        return await _rows(repository, "select *,xmin::text as physical_version from business_vendor_resolution_rows "
+                            "where org_id='local' and record_key<>'published-1' order by source_key,record_key")
+
+                    supplier_peers = client.portal.call(peer_supplier_rows)
+                    assert supplier_peers
                 async def commit(field=field, value=value, revision=revision):
                     body = MutationDryRunRequest(operation="update", entity_type="split_row", entity_id="published-1-0",
                         expected_revision=revision, client_mutation_id=uuid.uuid4().hex,
@@ -753,7 +764,31 @@ def test_scalar_edit_full_flow_context_binding(postgres_dsn, monkeypatch, scope_
                     return await repository.commit_mutation(body, user=user, impact=ImpactGraph().resolve("update", "split_row"),
                         operation_id=uuid.uuid4().hex, diagnostics_id="flow-context-binding")
 
+                if value == "Unlisted recipient":
+                    from business_api.repository import MutationRejected
+
+                    async def rejected_state():
+                        return [await _rows(repository, sql) for sql in (
+                            "select * from split_rows order by row_id",
+                            "select * from business_revisions order by entity_key",
+                            "select * from business_flow_projection_leaf_rows order by row_id",
+                            "select * from business_flow_content_heads order by scope_hash",
+                            "select * from business_project_financial_heads order by org_id,project_id")]
+
+                    before_rejection = client.portal.call(rejected_state)
+                    with pytest.raises(MutationRejected, match="supplier name is not authoritative"):
+                        client.portal.call(commit)
+                    assert client.portal.call(rejected_state) == before_rejection
+                    assert client.portal.call(peer_supplier_rows) == supplier_peers
+                    continue
                 result = client.portal.call(commit)
+                if field == "recognized_vendor_name":
+                    assert client.portal.call(peer_supplier_rows) == supplier_peers
+                    edited = result.authoritative["committed_delta"]["projects"]["project-1"]["flow_leaf_change"]["upsert"]
+                    previous = next(row for row in baseline["payload"]["rows"] if row["row_key"] == "published-1-0")
+                    assert edited["values"]["recognized_vendor_name"] == value
+                    assert edited["values"]["vendor_id"] == "B"
+                    assert edited["values"]["_source_payee"] == previous["values"]["_source_payee"]
                 footer_deltas = [result.authoritative["committed_delta"]["projects"]["project-1"]["flow_footer_delta"]]
                 if scope_key == "project-1":
                     patches = result.authoritative["committed_delta"]["projects"]["project-1"].get("flow_scope_patches", [])

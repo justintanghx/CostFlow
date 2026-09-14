@@ -19,6 +19,26 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Publish recognized supplier changes through project FLOW roots
+
+- Added `recognized_vendor_name` to the existing same-project scope capture,
+  guarded publication and client receipt path. It uses the existing supplier,
+  financial and candidate rules; no second matching or costing algorithm.
+- Real PostgreSQL test now includes A-to-B-to-A, injected outbox failure,
+  independent cached runtimes consuming ACK/SSE without full downloads, and
+  final independent complete-root/context equality. It checks the recognized
+  name and authoritative supplier ID, unchanged original payee, and unchanged
+  other-source supplier rows including xmin physical versions.
+- Unknown supplier input is explicitly rejected by the existing authority
+  rule. The test preserves that rule and verifies split rows, revisions,
+  projected leaves, FLOW heads, financial heads and other-source suppliers are
+  unchanged. It does not fabricate an identity or auto-create a supplier.
+- `.codex/flow-vendor-verified.xml`: 2 real PostgreSQL scenarios passed,
+  retaining note/amount/code/inclusion sequences and organization read parity.
+  Ruff passed. Organization-root publication, project moves/contracts/source
+  increments, performance acceptance, default root activation, final Gate/docs
+  generation and release remain incomplete. No production changes this slice.
+
 ### Publish dynamic-cost inclusion and fix FLOW normalization overriding leaf decisions
 
 - Added `include_in_dynamic` to same-project FLOW root delta publication and
