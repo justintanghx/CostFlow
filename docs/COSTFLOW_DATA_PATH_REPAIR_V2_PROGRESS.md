@@ -19,6 +19,24 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Remove duplicate leaf copies in combined FLOW display controls (overall implementation incomplete)
+
+- Traced mutable display operations before removing copies: import flash and
+  edit overlays mutate GridRows, so the filtered base-copy boundary cannot
+  simply be removed without replacement isolation. Combined hide-parent and
+  cost-code-group controls, however, deep-copied each retained leaf twice.
+- Hiding parents now retains leaf references when grouping immediately follows;
+  grouping still creates one private display child per leaf. Ungrouped hiding
+  retains its existing copy isolation. No financial, identity or filter rule
+  changes were introduced.
+- The existing Qt presentation test first failed its new one-copy-per-leaf
+  assertion, then passed with original-data isolation, raw code preservation,
+  stable derived identities and exact group totals intact. Twelve focused Qt
+  presentation, local-control and ACK/SSE incremental cases passed, plus Ruff
+  and diff checks. This removes one allocation layer only; full filtered-copy,
+  grouping scans and all-scale performance qualification remain outstanding.
+  No final Gate, migration, deployment or production mutation was performed.
+
 ### Preserve filtered grouped FLOW models during increments (overall implementation incomplete)
 
 - Reproduced modelReset through the active-filter coordinator for both verified

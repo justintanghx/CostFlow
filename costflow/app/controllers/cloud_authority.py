@@ -6032,15 +6032,18 @@ class CloudAuthorityMixin:
         self._v2_cloud_derived_row_ids = set()
 
         display_rows = canonical_rows
+        group_by_cost_code = bool(getattr(self, "_v2_flow_group_by_cost_code", False))
         if bool(getattr(self, "_v2_hide_split_rows", False)):
             display_rows = [
-                copy.deepcopy(row)
+                # Grouping below creates the private display child once. Keep
+                # references here instead of allocating a discarded first copy.
+                row if group_by_cost_code else copy.deepcopy(row)
                 for row in canonical_rows
                 if not row.is_group
                 and str(row.raw_cells.get("row_kind") or "") != "group"
             ]
 
-        if not bool(getattr(self, "_v2_flow_group_by_cost_code", False)):
+        if not group_by_cost_code:
             return display_rows, True if bool(getattr(self, "_v2_hide_split_rows", False)) else bool(flat_layout)
 
         from costflow.constants import UNCATEGORIZED_COST_CODE_BUCKET_ID

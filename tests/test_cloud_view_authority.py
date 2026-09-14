@@ -5979,6 +5979,7 @@ def test_flow_project_source_and_status_filters_use_contract_fields_locally(
 
 def test_cloud_flow_local_presentation_hides_parents_then_groups_leaves(
     loaded_window,
+    monkeypatch,
 ) -> None:
     window = loaded_window
     parent = GridRow(
@@ -6032,12 +6033,27 @@ def test_cloud_flow_local_presentation_hides_parents_then_groups_leaves(
     }
     window._v2_cloud_derived_row_ids = set()
 
+    # Hiding parents must not clone every leaf before grouping clones it again.
+    import copy
+
+    original_deepcopy = copy.deepcopy
+    copied_rows = []
+
+    def count_row_copies(value, memo=None):
+        if isinstance(value, GridRow):
+            copied_rows.append(value.row_id)
+        return original_deepcopy(value, memo)
+
+    monkeypatch.setattr(copy, "deepcopy", count_row_copies)
+
     display, flat_layout = window._v2_cloud_local_display_rows(
         canonical,
         ViewMode.FLOW,
         False,
         complete=True,
     )
+
+    assert copied_rows == ["leaf-1", "leaf-2"]
 
     assert [row.row_id for row in canonical] == ["parent", "leaf-1", "leaf-2"]
     assert all("::local-cost-code::" in row.row_id for row in display[1:])
