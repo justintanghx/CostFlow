@@ -6695,7 +6695,7 @@ def test_admin_flow_amount_ack_recomputes_group_and_footer_without_blank_reload(
     assert loaded_window._v2_cloud_snapshot is probe.initial_snapshot
 
 
-@pytest.mark.parametrize("root_delta", [False, "sse", "ack", "sse_grouped", "ack_grouped"])
+@pytest.mark.parametrize("root_delta", [False, "sse", "ack", "sse_grouped", "ack_grouped", "sse_filtered", "ack_filtered", "sse_filtered_out", "ack_filtered_out"])
 def test_cross_client_flow_amount_delta_repaints_group_and_footer_without_blank_reload(
     loaded_window, qapp, monkeypatch, root_delta
 ) -> None:
@@ -6806,7 +6806,12 @@ def test_cross_client_flow_amount_delta_repaints_group_and_footer_without_blank_
         scope_factory=_Scope,
     )
     window._v2_view_mode = ViewMode.FLOW
-    window._v2_flow_group_by_cost_code = not root_delta or str(root_delta).endswith("grouped")
+    window._v2_flow_group_by_cost_code = not root_delta or str(root_delta).endswith(("grouped", "filtered", "filtered_out"))
+    filtered_out = str(root_delta).endswith("filtered_out")
+    if "filtered" in str(root_delta):
+        window._v2_grid_header_filters = {"flow_amount": HeaderFilterSpec(
+            column_key="flow_amount", selected_values={"100.00"} if filtered_out else {"100.00", "125.00"})}
+        window._v2_grid_header_sorts = {"flow_amount": "desc"}
     assert window._v2_request_authoritative_view()
     assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None), (
         window.__dict__.get("_v2_cloud_publication_error"),
@@ -6898,19 +6903,24 @@ def test_cross_client_flow_amount_delta_repaints_group_and_footer_without_blank_
             payload={"committed_delta": {"client_mutation_id": "display-ack", "operation_id": "display-operation"}}))
     else:
         window._v2_on_cloud_scope_changed(17, scope, event)
-    assert resets == [] and selected.isValid()
-    assert set(model._collapsed) == collapsed
+    assert resets == []
+    assert selected.isValid() is (not filtered_out)
+    assert set(model._collapsed) == (set() if filtered_out else collapsed)
     if root_delta:
         assert window._v2_cloud_snapshot.rows is target.payload["rows"]
 
     rows = window._v2_dyn_grid.grid_model().rows()
     header = next((candidate for candidate in rows if candidate.is_group), None)
-    leaf = next(candidate for candidate in rows if not candidate.is_group)
+    leaf = next((candidate for candidate in rows if not candidate.is_group), None)
     footer = window._v2_dyn_grid._footer_model.rows()[0]
-    if window._v2_flow_group_by_cost_code:
-        assert header.cells["flow_amount"] == "125.00"
-    assert leaf.cells["flow_amount"] == "125.00"
-    assert footer.cells["flow_amount"] == "125.00"
+    if filtered_out:
+        assert rows == [] and leaf is None and header is None
+        assert footer.cells["flow_amount"] == "0.00"
+    else:
+        if window._v2_flow_group_by_cost_code:
+            assert header.cells["flow_amount"] == "125.00"
+        assert leaf.cells["flow_amount"] == "125.00"
+        assert footer.cells["flow_amount"] == "125.00"
     assert window._v2_cloud_snapshot.event_sequence == 8
     assert published_empty == []
     assert reloaded == []

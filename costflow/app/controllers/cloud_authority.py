@@ -4842,7 +4842,7 @@ class CloudAuthorityMixin:
                 )
                 local_filters_reapplied = bool(
                     callable(reapply_local_filters)
-                    and reapply_local_filters(only_if_active=True)
+                    and reapply_local_filters(only_if_active=True, incremental=True)
                 )
                 if local_filters_reapplied:
                     # Rebuild the current working set from the newly patched
@@ -6300,6 +6300,7 @@ class CloudAuthorityMixin:
         *,
         record_ids=None,
         row_ids=None,
+        incremental=False,
     ) -> bool:
         """Repaint local display state without issuing a business request.
 
@@ -6432,21 +6433,29 @@ class CloudAuthorityMixin:
             "source": self._v2_collect_source_filter_payload(),
         })
         self._v2_bind_download_scope(grid, snapshot, complete=complete)
-        grid.apply_authoritative_rows(
-            rows=display_rows,
-            mode=mode,
-            hidden_keys=getattr(self, "_v2_hidden_keys", set()),
-            flat_layout=flat_layout,
-            footer=footer,
-            frozen_count=int(
-                (getattr(self, "_v2_frozen_count_by_mode", {}) or {}).get(
-                    mode.value,
-                    0,
-                )
-                or 0
-            ),
-            collapsed_groups=self._v2_collapsed_groups_for_mode(mode),
-        )
+        model = grid.grid_model()
+        target_keys = [column.key for column in visible_columns(mode, getattr(self, "_v2_hidden_keys", set()))]
+        preserve_model = (incremental and mode == ViewMode.FLOW and not model.matrix_mode() and model._mode == mode
+                          and [column.key for column in model.columns()] == target_keys
+                          and bool(getattr(grid, "_authoritative_flat_layout", False)) == bool(flat_layout))
+        if preserve_model:
+            grid.reconcile_authoritative_rows(rows=display_rows, footer=footer)
+        else:
+            grid.apply_authoritative_rows(
+                rows=display_rows,
+                mode=mode,
+                hidden_keys=getattr(self, "_v2_hidden_keys", set()),
+                flat_layout=flat_layout,
+                footer=footer,
+                frozen_count=int(
+                    (getattr(self, "_v2_frozen_count_by_mode", {}) or {}).get(
+                        mode.value,
+                        0,
+                    )
+                    or 0
+                ),
+                collapsed_groups=self._v2_collapsed_groups_for_mode(mode),
+            )
         grid.grid_model()._costflow_filter_scope = footer_scope
         _restore_cloud_grid_repaint_state(grid, captured)
         self._v2_clear_local_presentation_error(snapshot, mode, rows)

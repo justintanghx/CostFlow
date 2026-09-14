@@ -19,6 +19,27 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Preserve filtered grouped FLOW models during increments (overall implementation incomplete)
+
+- Reproduced modelReset through the active-filter coordinator for both verified
+  ACK and SSE updates. The separate grouped presentation fix did not cover this
+  caller. Forwarded the incremental flag through the existing filtering entry
+  into local row application; compatible FLOW models now use stable-identity
+  reconciliation, with the existing reset path retained for layout/schema changes.
+- Nine Qt incremental cases cover legacy events, flat/grouped root ACK/SSE,
+  active header filtering/sorting and changes that leave the selected filter.
+  They check no modelReset or business reload, correct row/group/footer values,
+  persistent selection when retained and removal of empty groups when excluded.
+  Excluded rows remain in the complete verified RowStore at the target revision.
+  Three existing local filter/presentation controls also passed: 12 focused
+  tests total, with Ruff and diff checks passing.
+- The local filtered path still deep-copies mutable GridRows and scans its
+  working set for filtering/grouping. This checkpoint does not remove those
+  costs or establish full-scale timing/memory acceptance. Controlled amount
+  delta fixtures do not expand the production root producer beyond its current
+  supported fields. Remaining V2 implementation, final Gate and release are
+  incomplete; no migration or production change was performed.
+
 ### Preserve grouped FLOW models on verified incremental repaint (overall implementation incomplete)
 
 - Reproduced a final UI amplification: the grouped FLOW repaint rebuilt its

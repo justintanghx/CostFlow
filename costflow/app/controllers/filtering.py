@@ -196,7 +196,7 @@ class FilteringMixin:
         self.update_data_stats()
         self._v2_update_filter_status_label()
 
-    def _v2_apply_cloud_filters_locally(self, *, only_if_active: bool = False) -> bool:
+    def _v2_apply_cloud_filters_locally(self, *, only_if_active: bool = False, incremental: bool = False) -> bool:
         """Apply the legacy filter panel to verified rows without cloud I/O.
 
         Cloud mode does not populate ``_costflow_records``. Treating that
@@ -207,6 +207,7 @@ class FilteringMixin:
         """
 
         apply_rows = getattr(self, "_v2_apply_current_cloud_rows_locally", None)
+        incremental_args = {"incremental": True} if incremental else {}
         view_key = str(getattr(getattr(self, "_v2_view_mode", None), "value", "") or "")
         flow_base_complete = getattr(self, "_v2_flow_base_is_complete", None)
         flow_query_active = bool(
@@ -272,7 +273,7 @@ class FilteringMixin:
             if only_if_active:
                 self._v2_update_filter_status_label()
                 return False
-            apply_rows(row_ids=None)
+            apply_rows(row_ids=None, **incremental_args)
             self._v2_update_filter_status_label()
             return True
 
@@ -322,7 +323,7 @@ class FilteringMixin:
         if project_matcher is not None or conditions or selected_sources or selected_statuses:
             matching_row_ids = self._v2_cloud_panel_matching_row_ids(base_rows, view_key, state)
 
-        apply_rows(row_ids=matching_row_ids)
+        apply_rows(row_ids=matching_row_ids, **incremental_args)
         self._v2_update_filter_status_label()
         return True
 
