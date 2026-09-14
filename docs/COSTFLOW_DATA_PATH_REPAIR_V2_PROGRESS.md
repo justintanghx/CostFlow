@@ -19,6 +19,27 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Keep available financial summaries in negotiated complete FLOW (overall implementation incomplete)
+
+- Real PostgreSQL/API cases exposed HTTP 400 for both project and organization
+  complete bucket-row requests after financial publication: the data-revision
+  binder accepted only `scope_status_flow_only.v1`, rejecting the normal ready
+  financial summary. Earlier complete-FLOW checks used unavailable finances and
+  did not cover this state.
+- The binder now verifies each supported summary with its existing validator.
+  Ready summaries must also match the exact financial contract scope, revision
+  and hash before rebinding the FLOW data revision. Financial values, their
+  revision and the shared contract object are retained. No financial query or
+  recomputation is introduced; unavailable finances remain explicitly unavailable.
+- Four real complete-bundle API cases passed across both financial states and
+  both scopes. They also reject a rehashed wrong financial revision, a missing
+  ready contract and an unavailable summary carrying a contract. Notification-only
+  changes retain the data root and physical digest nodes. Initial two ready-state
+  failures and successful receipts are retained in task-local logs.
+- Root publication for actual scalar/source changes, full-cache activation,
+  scale performance, independent-client acceptance and final Gate/release remain
+  incomplete. This reader fix is not evidence of their completion.
+
 ### Publish exact FLOW row images through real scalar ACK and events (overall implementation incomplete)
 
 - The existing atomic scalar mutation now reads its exact project-scoped FLOW

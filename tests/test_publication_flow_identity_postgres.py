@@ -298,7 +298,8 @@ def test_complete_flow_api_registers_fenced_digest_baseline(postgres_dsn, monkey
 
 @pytest.mark.parametrize("postgres_dsn", ["080"], indirect=True)
 @pytest.mark.parametrize("scope_key", ["project-1", "__org__"])
-def test_flow_notification_keeps_data_root_and_digest_rows(postgres_dsn, monkeypatch, scope_key):
+@pytest.mark.parametrize("financial_ready", [False, True])
+def test_flow_notification_keeps_data_root_and_digest_rows(postgres_dsn, monkeypatch, scope_key, financial_ready):
     import asyncio
     import selectors
 
@@ -312,7 +313,12 @@ def test_flow_notification_keeps_data_root_and_digest_rows(postgres_dsn, monkeyp
     async def seed():
         repository = PostgresBusinessRepository(postgres_dsn)
         try:
-            await _seed(repository)
+            if financial_ready:
+                from tests.test_deferred_project_publication_postgres import _initial_financial
+
+                await _initial_financial(repository)
+            else:
+                await _seed(repository)
         finally:
             await repository._pool.close()
 
@@ -348,6 +354,29 @@ def test_flow_notification_keeps_data_root_and_digest_rows(postgres_dsn, monkeyp
                         ("a" * 64,))
 
             before = complete()
+            details = before["payload"]["presentation"]["metadata"]
+            assert details["scope_status_summary"]["schema_version"] == (
+                "scope_status_summary.v1" if financial_ready else "scope_status_flow_only.v1")
+            if financial_ready:
+                assert details["financial_contract"]["content_hash"] == details["scope_status_summary"]["financial_contract_content_hash"]
+            from business_api.runtime_snapshot_transfer import bind_flow_data_revision
+            from costflow.services.flow_bucket_hash import _hash
+            from costflow.services.scope_status_summary import ScopeStatusSummaryError
+
+            binding = {"projection_revision": before["revision"], "presentation": {"metadata": details}}
+            if financial_ready:
+                rebound = bind_flow_data_revision(binding)
+                assert rebound["presentation"]["metadata"]["financial_contract"] is details["financial_contract"]
+                wrong = {**details["scope_status_summary"], "financial_contract_revision": "wrong-financial-generation"}
+                wrong["content_hash"] = _hash({key: value for key, value in wrong.items() if key != "content_hash"})
+                with pytest.raises(ScopeStatusSummaryError, match="financial binding"):
+                    bind_flow_data_revision({**binding, "presentation": {"metadata": {**details, "scope_status_summary": wrong}}})
+                with pytest.raises(ScopeStatusSummaryError, match="financial contract is missing"):
+                    bind_flow_data_revision({**binding, "presentation": {"metadata": {
+                        key: value for key, value in details.items() if key != "financial_contract"}}})
+            else:
+                with pytest.raises(ScopeStatusSummaryError, match="unexpectedly carries"):
+                    bind_flow_data_revision({**binding, "presentation": {"metadata": {**details, "financial_contract": {}}}})
             old_nodes = client.portal.call(nodes)
             client.portal.call(notify)
             after = complete()

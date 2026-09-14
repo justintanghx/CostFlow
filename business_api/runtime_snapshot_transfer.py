@@ -33,8 +33,11 @@ def flow_projection_data_revision(revision):
 def bind_flow_data_revision(payload):
     """Rebind validated small FLOW status metadata to its data generation."""
     from costflow.services.scope_status_summary import (
+        ScopeStatusSummaryError,
         build_flow_only_status_summary,
+        build_scope_status_summary,
         validate_flow_only_status_summary,
+        validate_scope_status_summary,
     )
 
     old_revision = str(payload.get("projection_revision"))
@@ -43,10 +46,30 @@ def bind_flow_data_revision(payload):
     details = dict(presentation["metadata"])
     summary = details["scope_status_summary"]
     scope = summary["scope"]
-    validate_flow_only_status_summary(summary, scope_key=scope["scope_key"], flow_revision=old_revision)
-    details["scope_status_summary"] = build_flow_only_status_summary(
-        scope_key=scope["scope_key"], authorized_project_ids=scope["authorized_project_ids"],
-        flow_identity={**scope, "flow_count": summary["flow_count"], "flow_projection_revision": revision})
+    identity = {**scope, "flow_count": summary["flow_count"], "flow_projection_revision": old_revision}
+    if summary.get("schema_version") == "scope_status_flow_only.v1":
+        validate_flow_only_status_summary(summary, scope_key=scope["scope_key"], flow_revision=old_revision)
+        if details.get("financial_contract") is not None:
+            raise ScopeStatusSummaryError("flow-only summary unexpectedly carries a financial contract")
+        rebound = build_flow_only_status_summary(
+            scope_key=scope["scope_key"], authorized_project_ids=scope["authorized_project_ids"],
+            flow_identity={**identity, "flow_projection_revision": revision})
+    else:
+        # Available finances remain available. Validate their exact binding
+        # before changing only the FLOW data revision, never a financial value.
+        validate_scope_status_summary(summary)
+        financial = details.get("financial_contract")
+        if not isinstance(financial, dict):
+            raise ScopeStatusSummaryError("FLOW summary financial contract is missing")
+        bound = build_scope_status_summary(scope_key=scope["scope_key"],
+            authorized_project_ids=scope["authorized_project_ids"], flow_identity=identity,
+            financial_contract=financial)
+        if bound != summary:
+            raise ScopeStatusSummaryError("FLOW summary financial binding is inconsistent")
+        rebound = build_scope_status_summary(scope_key=scope["scope_key"],
+            authorized_project_ids=scope["authorized_project_ids"],
+            flow_identity={**identity, "flow_projection_revision": revision}, financial_contract=financial)
+    details["scope_status_summary"] = rebound
     presentation["metadata"] = details
     return {**payload, "projection_revision": revision, "presentation": presentation,
             "content_revision_schema": "flow_projection_revision.v1"}
