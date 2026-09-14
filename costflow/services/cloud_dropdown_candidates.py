@@ -335,6 +335,10 @@ def applicable_contract(entry, project_id, cost_code):
 
 
 def bind_contract_candidates(rows, sources, *, allocation_lines=False):
+    return list(iter_bound_contract_candidates(rows, sources, allocation_lines=allocation_lines))
+
+
+def iter_bound_contract_candidates(rows, sources, *, allocation_lines=False):
     """Store one typed list per project/code scope, reused by every split row."""
     catalog = sources.get("contract_ledger") or unavailable_source_payload("contract_ledger")
     entries = {entry["id"]: entry for entry in catalog.get("entries") or ()}
@@ -345,7 +349,6 @@ def bind_contract_candidates(rows, sources, *, allocation_lines=False):
         }
         for project_id in projects:
             entries_by_project.setdefault(project_id, []).append(entry)
-    result = []
     for raw in rows:
         row = dict(raw)
         values = dict(row.get("values") or row)
@@ -409,5 +412,4 @@ def bind_contract_candidates(rows, sources, *, allocation_lines=False):
                 for cid in ids
             ]
         row["values"] = values
-        result.append(row)
-    return result
+        yield row

@@ -11,6 +11,9 @@ from costflow.services.cloud_dropdown_candidates import (
     bind_contract_candidates as bind_contract_candidates,
 )
 from costflow.services.cloud_dropdown_candidates import (
+    iter_bound_contract_candidates as iter_bound_contract_candidates,
+)
+from costflow.services.cloud_dropdown_candidates import (
     unavailable_source_payload,
 )
 from costflow.services.contract_display import contract_scope_text

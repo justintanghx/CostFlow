@@ -408,3 +408,31 @@ def test_cloud_authoritative_dropdown_never_falls_back_to_device_candidates(qapp
         editor.deleteLater()
         grid.deleteLater()
         qapp.processEvents()
+def test_contract_candidate_stream_is_lazy_and_preserves_input():
+    from copy import deepcopy
+
+    from costflow.services.cloud_dropdown_candidates import (
+        bind_contract_candidates,
+        iter_bound_contract_candidates,
+    )
+
+    raw = [{"project_id": "p", "recognized_cost_code": "01"},
+           {"values": {"project_id": "p", "recognized_cost_code": "02"}}]
+    original = deepcopy(raw)
+    consumed = []
+
+    def source():
+        for index, row in enumerate(raw):
+            consumed.append(index)
+            yield row
+
+    sources = {"contract_ledger": {"state": "ready_empty", "entries": []}}
+    expected_sources = deepcopy(sources)
+    expected = bind_contract_candidates(raw, expected_sources, allocation_lines=True)
+    stream = iter_bound_contract_candidates(source(), sources, allocation_lines=True)
+    assert consumed == []
+    first = next(stream)
+    assert consumed == [0]
+    assert [first, *stream] == expected
+    assert sources == expected_sources
+    assert raw == original

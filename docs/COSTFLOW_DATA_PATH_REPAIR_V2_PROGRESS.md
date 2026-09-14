@@ -19,6 +19,28 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### FLOW normalization: bounded candidate binding (2026-09-14)
+
+- FLOW source selection now retains references rather than copying every raw
+  dictionary. Contract candidate binding is consumed one row at a time by
+  normalization; its existing public list-returning API remains compatible.
+  Each row is copied before enrichment, and the shared candidate catalog is
+  built once. Empty-source authority is captured before iterator conversion.
+- This removes the complete candidate-bound intermediate row collection; it
+  does not yet remove native fetchall or the final normalized collection.
+  Full-result validation, version binding and source values remain unchanged.
+- `.codex/flow-normalize-stream.xml`: 88 passed, 3 failed. The failures are
+  analysis SQL-text assertions. Loading HEAD's runtime normalization module
+  in memory reproduces all three (`flow-normalize-baseline-debt.xml`); they
+  remain verification debt and were not weakened or removed.
+- `.codex/flow-normalize-stream-pg.xml`: real PostgreSQL complete-bundle
+  profiles-small path passed. New lazy candidate test checks one-pass input,
+  unchanged source values and parity with the list API.
+- `.codex/flow-normalize-contract.xml`: all 16 contract attribution runtime
+  tests passed. Focused Ruff and diff whitespace checks passed.
+- No new full-scale timing or memory claim, final Gate, generated docs,
+  production mutation or release is attached to this slice.
+
 ### Stream cold-body gzip encoding through the existing shared construction
 
 - The actual complete snapshot GET now supplies an optional chunk sink to the

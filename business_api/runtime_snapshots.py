@@ -365,11 +365,12 @@ def normalize_runtime_snapshot(
     elif clean_view == "cost_report" and "widget_payload" not in native:
         native["widget_payload"] = cost_report_widget_payload(native)
     source_rows = _source_rows(clean_view, native)
+    source_empty = not source_rows
     candidate_sources = {str(key): dict(value) for key, value in (candidate_sources or {}).items()}
     if clean_view in {"flow", "cost_code", "off_process_cost"}:
-        from .contract_candidates import bind_contract_candidates
+        from .contract_candidates import iter_bound_contract_candidates
 
-        source_rows = bind_contract_candidates(source_rows, candidate_sources,
+        source_rows = iter_bound_contract_candidates(source_rows, candidate_sources,
             allocation_lines=clean_view in {"flow", "cost_code"})
     native.setdefault(
         "source_complete",
@@ -379,7 +380,7 @@ def normalize_runtime_snapshot(
         "empty_authority_verified",
         bool(
             native["source_complete"]
-            and not source_rows
+            and source_empty
             and not bool(native.get("has_more"))
         ),
     )
@@ -583,6 +584,10 @@ def _source_rows(view_key: str, native: Mapping[str, Any]) -> list[dict[str, Any
         "flow_projection": "details",
         "project_budget": "versions",
     }.get(view_key, "rows")
+    if view_key == "flow":
+        # Binding and normalization each copy the current row before changing it;
+        # retaining references avoids another complete set of raw dictionaries.
+        return [row for row in native.get(key) or [] if isinstance(row, Mapping)]
     return [dict(row) for row in native.get(key) or [] if isinstance(row, Mapping)]
 
 
