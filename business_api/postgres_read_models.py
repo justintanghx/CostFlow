@@ -2801,6 +2801,14 @@ class PostgresReadModelProvider:
                     limit %s
                 """
             fetched = fetch(detail_query, params)
+            complete_inventory = None
+            if complete_scan:
+                # Capture the SQL-derived checksum/footer before releasing
+                # raw fields. Reuse this owned list instead of retaining a
+                # second complete collection beside all normalized details.
+                complete_inventory = self._flow_inventory_from_rows(fetched, retain_inventory=False)
+                for position, row in enumerate(fetched):
+                    fetched[position] = _flow_detail(row)
             if flow_query is not None:
                 total_count = _int(fetched[0].get("query_total_count")) if fetched else 0
                 details = [_flow_detail(row) for row in fetched]
@@ -2814,7 +2822,7 @@ class PostgresReadModelProvider:
                     )
             else:
                 has_more = not complete_scan and len(fetched) > clean_limit
-                details = [_flow_detail(row) for row in (fetched if complete_scan else fetched[:clean_limit])]
+                details = fetched if complete_scan else [_flow_detail(row) for row in fetched[:clean_limit]]
             if flow_query is None and has_more and details:
                 last = details[-1]
                 next_cursor = _encode_flow_cursor(
@@ -2923,7 +2931,7 @@ class PostgresReadModelProvider:
                     base_footer_totals,
                     encoded_inventory,
                 ) = (
-                    self._flow_inventory_from_rows(fetched, retain_inventory=False)
+                    complete_inventory
                     if complete_scan else self._flow_content_inventory(
                         unpaged_detail_query, detail_params,
                     )

@@ -19,6 +19,27 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Release native complete SQL rows while deriving FLOW details
+
+- Complete reads previously retained both the fetched native dictionaries and
+  a separately built full details list until return. They now compute the same
+  SQL-derived inventory checksum/footer first, then replace each owned fetched
+  row with its derived detail. Later count/rollup checks use the captured small
+  inventory result. Paged/filtered compatibility paths retain their behavior.
+- The full-scale real API test asserts the returned details collection has the
+  same identity as the collection inspected for SQL checksum/footer derivation.
+  This verifies reuse rather than merely deleting a local name after duplication.
+  The existing source-to-normalized checksum and final bucket-root checks remain.
+- 12 read-model regressions plus real PostgreSQL cross-project patch/full-read
+  parity and the complete 40,003-row HTTP test passed (14 tests). Full run read
+  10,419.11 ms, normalization 6,764.65 ms, complete request 52,382.03 ms. Decoded
+  body remains 53,640,718 bytes. This proves collection reuse and semantic parity,
+  not a measured separate-process peak-memory or P95 improvement; 15s still fails.
+- JUnit .codex/flow-reuse-native-unit.xml and .codex/flow-reuse-native-rows.xml;
+  Ruff/diff checks passed. Remaining SQL conversion, normalization, client decode
+  and final runtime activation need work. Final docs generation/Gate, migration
+  rehearsal and release are pending. No production changes or deployment.
+
 ### Skip obsolete-node scanning on first FLOW registration
 
 - The scope-locked absent-head branch now returns immediately after its first

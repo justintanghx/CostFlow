@@ -1341,6 +1341,23 @@ def test_complete_flow_bundle_without_project_financial_publication(postgres_dsn
         ):
             timed_stage(importlib.import_module(module_name), name, label)
         timed_stage(PostgresReadModelProvider, "read_complete_flow_projection_at_event", "server_complete_read_ms")
+        inventory_lists = []
+        original_inventory = PostgresReadModelProvider._flow_inventory_from_rows
+        original_complete_read = PostgresReadModelProvider.read_complete_flow_projection_at_event
+
+        def capture_inventory(rows, *, retain_inventory=True):
+            if not retain_inventory:
+                inventory_lists.append(id(rows))
+            return original_inventory(rows, retain_inventory=retain_inventory)
+
+        def read_reusing_rows(self, **kwargs):
+            inventory_lists.clear()
+            result = original_complete_read(self, **kwargs)
+            assert inventory_lists == [id(result["details"])]
+            return result
+
+        monkeypatch.setattr(PostgresReadModelProvider, "_flow_inventory_from_rows", staticmethod(capture_inventory))
+        monkeypatch.setattr(PostgresReadModelProvider, "read_complete_flow_projection_at_event", read_reusing_rows)
 
         def timed_async_stage(module, name, label):
             original = getattr(module, name)
