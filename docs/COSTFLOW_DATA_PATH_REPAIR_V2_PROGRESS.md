@@ -19,6 +19,35 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Wire explicit v4 row-profile HTTP negotiation (overall implementation incomplete)
+
+- Snapshot requests may explicitly select normalized-row-arrays.v4 through
+  X-CostFlow-Flow-Row-Encoding. Unsupported encodings and requests without the
+  complete bundle protocol fail visibly. Unspecified requests retain v3. The
+  materialization cache key includes encoding; response Vary includes its header.
+- HttpxCloudRuntimeAdapter has an opt-in profile flag requiring complete bundle
+  support. Every streamed attempt, including session/transport retries, carries
+  negotiation. The decoder checks the actual header frame and rejects silent
+  downgrade before accepting a candidate. Existing end/EOF/root checks remain.
+- 118 bundle tests and 51 existing transfer tests passed. Real PostgreSQL tests
+  passed for a small current-presentation scope and the full 40,003-row scope
+  (171 total). Small-scope requests alternate v3/v4 against the same service to
+  verify cache separation, and reject invalid/non-bundle negotiation. The first
+  small test failed because it expected FastAPI's nested error shape; it was
+  corrected to assert the application's existing top-level code response.
+- Negotiated native server v4 measured read 10,531.40 ms, normalization 7,256.56
+  ms, encoding 9,948.97 ms, decoding 12,667.69 ms, and complete in-process request
+  58,803.74 ms. Body 53,640,718 bytes; gzip 3,646,618 bytes. This remains far above
+  15 seconds and does not establish a speed improvement over v3. Host/resource
+  and in-process measurement limitations remain; no P95 or separate memory pass.
+  JUnit: .codex/flow-profiles-negotiation-pg-final.xml,
+  .codex/flow-profiles-negotiation.xml, .codex/flow-profiles-transfer-regression.xml.
+- Ruff and diff checks passed. The desktop build_cloud_runtime factory still
+  uses existing defaults; capability rollout/default activation is pending.
+  No production write, migration, signing, deployment, final Gate or final docs
+  generation occurred. Continue removing per-row encode/decode work and wire
+  the verified runtime activation before claiming a P4/P5 user terminal.
+
 ### Add optional bounded v4 shared row-description codec (overall implementation incomplete)
 
 - Implemented normalized-row-arrays.v4 as an explicit encode option; default

@@ -1249,13 +1249,15 @@ def test_complete_flow_digest_does_not_retain_legacy_row_text():
     assert streamed[2] == streamed[4] == ()
 
 
-@pytest.mark.parametrize(("postgres_dsn", "extra_rows", "flow_root", "current_presentation"), [
-    pytest.param("077", 0, False, False, id="legacy-small"), pytest.param("080", 0, True, False, id="root-small"),
-    pytest.param("077", 40000, False, False, id="complete-api-40000"),
-    pytest.param("080", 40000, True, False, id="complete-api-40000-root"),
-    pytest.param("083", 40000, True, True, id="complete-api-40000-current"),
+@pytest.mark.parametrize(("postgres_dsn", "extra_rows", "flow_root", "current_presentation", "profiles"), [
+    pytest.param("077", 0, False, False, False, id="legacy-small"), pytest.param("080", 0, True, False, False, id="root-small"),
+    pytest.param("083", 0, True, True, True, id="profiles-small"),
+    pytest.param("077", 40000, False, False, False, id="complete-api-40000"),
+    pytest.param("080", 40000, True, False, False, id="complete-api-40000-root"),
+    pytest.param("083", 40000, True, True, False, id="complete-api-40000-current"),
+    pytest.param("083", 40000, True, True, True, id="complete-api-40000-profiles"),
 ], indirect=["postgres_dsn"])
-def test_complete_flow_bundle_without_project_financial_publication(postgres_dsn, monkeypatch, extra_rows, flow_root, current_presentation, record_property, tmp_path):
+def test_complete_flow_bundle_without_project_financial_publication(postgres_dsn, monkeypatch, extra_rows, flow_root, current_presentation, profiles, record_property, tmp_path):
     import threading
     from contextlib import contextmanager
 
@@ -1375,6 +1377,7 @@ def test_complete_flow_bundle_without_project_financial_publication(postgres_dsn
             collector.client = RecordingClient()
             collector.business_url = "http://testserver"
             collector._headers = lambda: {**_headers(), "X-CostFlow-Operation-Id": "complete-api-fixture",
+                **({"X-CostFlow-Flow-Row-Encoding": "normalized-row-arrays.v4"} if profiles else {}),
                 **({"X-CostFlow-Presentation-Contract": PRESENTATION_CONTRACT_VERSION} if current_presentation else {}),
                 **({"X-CostFlow-Flow-Root": "flow_bucket_root.v1",
                     "X-CostFlow-Flow-Row-Hash": "flow_row_buckets.v1"} if flow_root else {})}
@@ -1421,6 +1424,22 @@ def test_complete_flow_bundle_without_project_financial_publication(postgres_dsn
             if current_presentation:
                 assert payload["presentation_contract_version"] == PRESENTATION_CONTRACT_VERSION
             assert payload["complete"] and len(payload["rows"]) == extra_rows + 3
+            if profiles and not extra_rows:
+                import json
+
+                headers = {**collector._headers(), "X-CostFlow-Flow-Bundle": "flow_bundle.v1", "Accept-Encoding": "gzip"}
+                for encoding in ("normalized-row-arrays.v3", "normalized-row-arrays.v4"):
+                    response = client.get("/runtime/snapshots", params=params,
+                        headers={**headers, "X-CostFlow-Flow-Row-Encoding": encoding})
+                    assert response.status_code == 200
+                    assert json.loads(response.content.splitlines()[0])["row_encoding"] == encoding
+                for encoding, bundle in (("invalid", True), ("normalized-row-arrays.v4", False)):
+                    invalid_headers = {**headers, "X-CostFlow-Flow-Row-Encoding": encoding}
+                    if not bundle:
+                        invalid_headers.pop("X-CostFlow-Flow-Bundle")
+                    response = client.get("/runtime/snapshots", params=params, headers=invalid_headers)
+                    assert response.status_code == 400
+                    assert response.json()["code"] == "invalid_flow_row_encoding_request"
             if extra_rows:
                 # Compare the retained token encoding with the current encoder
                 # on the same complete, immutable payload. Keep this diagnostic

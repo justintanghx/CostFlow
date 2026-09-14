@@ -564,6 +564,6 @@ def flow_bundle_response(payload):
         media_type=FLOW_BUNDLE_MEDIA_TYPE, headers={
             "Content-Encoding": "gzip", "Content-Length": str(len(encoded)),
             "X-CostFlow-Flow-Bundle": FLOW_BUNDLE_PROTOCOL,
-            "Vary": "Accept-Encoding, X-CostFlow-Flow-Bundle", "Cache-Control": "private, no-store",
+            "Vary": "Accept-Encoding, X-CostFlow-Flow-Bundle, X-CostFlow-Flow-Row-Encoding", "Cache-Control": "private, no-store",
         },
     )

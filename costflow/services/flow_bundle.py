@@ -145,7 +145,7 @@ def _restore(fields, values, missing):
     return {key: values[index] for index, key in enumerate(fields) if index not in absent}
 
 
-def read_flow_bundle(chunks, *, measurements=None):
+def read_flow_bundle(chunks, *, measurements=None, expected_row_encoding=None):
     """Return only after end, gzip checksum/EOF and both content hashes verify."""
     from .cloud_runtime import canonical_flow_content_hash, canonical_snapshot_content_hash
 
@@ -183,6 +183,8 @@ def read_flow_bundle(chunks, *, measurements=None):
                         or type(frame.get("expected_rows")) is not int or frame["expected_rows"] < 0):
                     raise FlowBundleError("invalid bundle header")
                 header = frame
+                if expected_row_encoding is not None and header["row_encoding"] != expected_row_encoding:
+                    raise FlowBundleError("server did not honor the negotiated FLOW row encoding")
                 hash_schema = header["envelope"].get("content_hash_schema", "snapshot_canonical.v1")
                 if (not isinstance(hash_schema, str) or hash_schema not in {"snapshot_canonical.v1", "flow_bucket_root.v1"}
                         or (hash_schema == "flow_bucket_root.v1" and header.get("bucket_root_schema") != hash_schema)):

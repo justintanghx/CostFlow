@@ -778,6 +778,7 @@ async def _runtime_materialized_snapshot(
     flow_bundle: bool = False,
     flow_root: bool = False,
     flow_bucket_rows: bool = False,
+    flow_row_encoding: str = "normalized-row-arrays.v3",
     flow_content_repository: Any = None,
     project_facts_schema: str = "project_facts.v2",
 ) -> tuple[dict[str, Any], str, str, str]:
@@ -930,6 +931,7 @@ async def _runtime_materialized_snapshot(
         flow_bundle,
         flow_root,
         flow_bucket_rows,
+        flow_row_encoding,
         flow_read.input_hash if flow_read is not None else None,
     )
     async def materialize():
@@ -1001,7 +1003,8 @@ async def _runtime_materialized_snapshot(
             ).model_dump(mode="json", exclude={"payload"})
             if flow_root:
                 binding["content_hash_schema"] = "flow_bucket_root.v1"
-            encoded = await run_in_threadpool(lambda: encode_flow_bundle(binding, payload, bucket_index=buckets))
+            encoded = await run_in_threadpool(lambda: encode_flow_bundle(
+                binding, payload, bucket_index=buckets, row_encoding=flow_row_encoding))
             if flow_read is not None:
                 from costflow.services.flow_bucket_hash import bundle_root_context
 
@@ -1854,6 +1857,10 @@ def create_app(
         user: UserContext = Depends(_require_user),
     ) -> RuntimeSnapshotEnvelope:
         bundle_protocol = request.headers.get("X-CostFlow-Flow-Bundle", "")
+        row_encoding = request.headers.get("X-CostFlow-Flow-Row-Encoding", "normalized-row-arrays.v3")
+        if (row_encoding not in {"normalized-row-arrays.v3", "normalized-row-arrays.v4"}
+                or ("X-CostFlow-Flow-Row-Encoding" in request.headers and not bundle_protocol)):
+            raise HTTPException(status_code=400, detail={"code": "invalid_flow_row_encoding_request"})
         root_protocol = request.headers.get("X-CostFlow-Flow-Root", "")
         row_protocol = request.headers.get("X-CostFlow-Flow-Row-Hash", "")
         if row_protocol and (row_protocol != "flow_row_buckets.v1" or not root_protocol):
@@ -1900,6 +1907,7 @@ def create_app(
                 presentation_contract_version=presentation_contract_version,
                 complete_flow=complete_flow,
                 flow_bundle=bool(bundle_protocol),
+                flow_row_encoding=row_encoding,
                 flow_root=bool(root_protocol),
                 flow_bucket_rows=bool(row_protocol),
                 flow_content_repository=app.state.repository,

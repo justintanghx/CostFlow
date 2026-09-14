@@ -3148,12 +3148,16 @@ class HttpxCloudRuntimeAdapter:
         flow_bundle_enabled: bool = False,
         flow_root_enabled: bool = False,
         flow_bucket_rows_enabled: bool = False,
+        flow_row_profiles_enabled: bool = False,
         project_facts_schema: str = "project_facts.v2",
         sse_read_timeout_seconds: float = _SSE_HEARTBEAT_SAFE_READ_TIMEOUT_SECONDS,
     ) -> None:
         self._flow_bundle_enabled = bool(flow_bundle_enabled)
         self._flow_root_enabled = bool(flow_root_enabled)
         self._flow_bucket_rows_enabled = bool(flow_bucket_rows_enabled)
+        self._flow_row_profiles_enabled = bool(flow_row_profiles_enabled)
+        if self._flow_row_profiles_enabled and not self._flow_bundle_enabled:
+            raise ValueError("FLOW row profiles require complete bundle transport")
         if self._flow_bucket_rows_enabled and not self._flow_root_enabled:
             raise ValueError("bucket row checksums require FLOW root support")
         if self._flow_root_enabled and not self._flow_bundle_enabled:
@@ -3526,6 +3530,10 @@ class HttpxCloudRuntimeAdapter:
         from .flow_bundle import FlowBundleError, read_flow_bundle
 
         headers = {**headers, "Accept-Encoding": "gzip", "X-CostFlow-Flow-Bundle": "flow_bundle.v1"}
+        expected_encoding = None
+        if self._flow_row_profiles_enabled:
+            expected_encoding = "normalized-row-arrays.v4"
+            headers["X-CostFlow-Flow-Row-Encoding"] = expected_encoding
         with self._client.stream("GET", self._base_url + path, headers=headers, params=params) as response:
             status = int(response.status_code)
             if status < 400:
@@ -3541,7 +3549,7 @@ class HttpxCloudRuntimeAdapter:
                         yield chunk
 
                 try:
-                    return status, read_flow_bundle(chunks())
+                    return status, read_flow_bundle(chunks(), expected_row_encoding=expected_encoding)
                 except FlowBundleError as exc:
                     raise SnapshotVerificationError(str(exc)) from exc
             import httpx

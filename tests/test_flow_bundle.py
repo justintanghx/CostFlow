@@ -642,10 +642,13 @@ def test_corrupt_bundle_never_returns_candidate(fault):
         read_flow_bundle([encoded])
 
 
-def test_httpx_adapter_streams_bundle_without_read_or_json_and_fetches_preferences():
+@pytest.mark.parametrize("profiles", [False, True])
+def test_httpx_adapter_streams_bundle_without_read_or_json_and_fetches_preferences(profiles):
     import httpx
 
     metadata, payload, encoded = _fixture()
+    if profiles:
+        encoded = encode_flow_bundle(metadata, payload, row_encoding="normalized-row-arrays.v4")
     calls = []
 
     class Stream(httpx.SyncByteStream):
@@ -664,6 +667,7 @@ def test_httpx_adapter_streams_bundle_without_read_or_json_and_fetches_preferenc
         calls.append(request)
         if request.url.path == "/runtime/snapshots":
             assert request.headers["X-CostFlow-Flow-Bundle"] == "flow_bundle.v1"
+            assert request.headers.get("X-CostFlow-Flow-Row-Encoding") == ("normalized-row-arrays.v4" if profiles else None)
             assert request.headers["X-CostFlow-Expected-User-Id"] == "u1"
             return Response(200, headers={"Content-Encoding": "gzip", "X-CostFlow-Flow-Bundle": "flow_bundle.v1",
                 "Content-Type": "application/x-costflow-flow-bundle+ndjson"}, stream=Stream())
@@ -673,7 +677,7 @@ def test_httpx_adapter_streams_bundle_without_read_or_json_and_fetches_preferenc
     client = httpx.Client(transport=httpx.MockTransport(handler))
     adapter = HttpxCloudRuntimeAdapter(base_url="https://test", token_provider=lambda: "token",
         session_id_provider=lambda: "s1", session_registrar=lambda: SessionReady("u1", "s1", True),
-        client=client, flow_bundle_enabled=True)
+        client=client, flow_bundle_enabled=True, flow_row_profiles_enabled=profiles)
     try:
         result = adapter.fetch_authoritative_snapshot(CloudScope("u1", "local", "p1", "flow"))
         assert result.payload == {**payload, "preferences": {"hidden": ["remark"]}}
@@ -707,16 +711,20 @@ def test_bundle_does_not_return_before_transport_exhaustion_or_beyond_size_limit
 
 @pytest.mark.parametrize("flow_root,bucket_rows", [(False, False), (True, False), (True, True)])
 @pytest.mark.parametrize("retry", ["session", "transport"])
-def test_bundle_session_retry_preserves_stream_negotiation(flow_root, bucket_rows, retry):
+@pytest.mark.parametrize("profiles", [False, True])
+def test_bundle_session_retry_preserves_stream_negotiation(flow_root, bucket_rows, retry, profiles):
     import httpx
 
     metadata, payload, encoded = _bucket_row_fixture() if bucket_rows else _root_fixture() if flow_root else _fixture()
+    if profiles:
+        encoded = encode_flow_bundle(metadata, payload, row_encoding="normalized-row-arrays.v4")
     calls = []
     registrations = []
 
     def handler(request):
         calls.append(request)
         assert request.headers.get("X-CostFlow-Flow-Root") == ("flow_bucket_root.v1" if flow_root else None)
+        assert request.headers.get("X-CostFlow-Flow-Row-Encoding") == ("normalized-row-arrays.v4" if profiles else None)
         assert request.headers.get("X-CostFlow-Flow-Row-Hash") == ("flow_row_buckets.v1" if bucket_rows else None)
         if len(calls) == 1:
             if retry == "transport":
@@ -734,7 +742,7 @@ def test_bundle_session_retry_preserves_stream_negotiation(flow_root, bucket_row
     adapter = HttpxCloudRuntimeAdapter(base_url="https://test", token_provider=lambda: "token",
         session_id_provider=lambda: "s1", session_registrar=register,
         client=httpx.Client(transport=httpx.MockTransport(handler)), flow_bundle_enabled=True, flow_root_enabled=flow_root,
-        flow_bucket_rows_enabled=bucket_rows)
+        flow_bucket_rows_enabled=bucket_rows, flow_row_profiles_enabled=profiles)
     try:
         result = adapter._request("GET", "/runtime/snapshots", params={"scope_key": metadata["scope_key"]},
                                   expected_user_id="u1", _stream_flow_bundle=True, _flow_root=flow_root, _flow_bucket_rows=bucket_rows)
@@ -744,7 +752,8 @@ def test_bundle_session_retry_preserves_stream_negotiation(flow_root, bucket_row
         adapter.close()
 
 
-def test_adapter_rejects_silent_bucket_row_protocol_downgrade():
+@pytest.mark.parametrize("profiles", [False, True])
+def test_adapter_rejects_silent_bucket_row_protocol_downgrade(profiles):
     import httpx
 
     _, _, encoded = _root_fixture()
@@ -756,10 +765,10 @@ def test_adapter_rejects_silent_bucket_row_protocol_downgrade():
     adapter = HttpxCloudRuntimeAdapter(base_url="https://test", token_provider=lambda: "token",
         session_id_provider=lambda: "s1", session_registrar=lambda: SessionReady("u1", "s1", True),
         client=httpx.Client(transport=httpx.MockTransport(handler)), flow_bundle_enabled=True, flow_root_enabled=True,
-        flow_bucket_rows_enabled=True)
+        flow_bucket_rows_enabled=not profiles, flow_row_profiles_enabled=profiles)
     try:
         with pytest.raises(SnapshotVerificationError, match="did not honor"):
-            adapter._request("GET", "/runtime/snapshots", _stream_flow_bundle=True, _flow_root=True, _flow_bucket_rows=True)
+            adapter._request("GET", "/runtime/snapshots", _stream_flow_bundle=True, _flow_root=True, _flow_bucket_rows=not profiles)
     finally:
         adapter.close()
 
