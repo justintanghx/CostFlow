@@ -93,6 +93,10 @@ def scalar_committed_delta(prepared, publication, *, client_mutation_id):
             "upsert": flow_after if after["project_id"] == project else None,
         }
         item["flow_rollup_after"] = publication["flow_rollups_after"].get(project)
+        item["flow_footer_delta"] = scalar_flow_footer_delta(
+            before, after, project_id=project,
+            flow_amount=flow_after["values"]["flow_amount"],
+            record_count_delta=publication.get("record_count_deltas", {}).get(project, 0))
         item["scope_header_authority"] = unrecognized_scope_authority()
         if project in publication.get("project_bindings", {}):
             item["project_binding"] = publication["project_bindings"][project]
@@ -133,6 +137,27 @@ def scalar_committed_delta(prepared, publication, *, client_mutation_id):
             "client_mutation_id": client_mutation_id, "projects": projects,
             "flow_publication": {"schema_version": "flow_publication_binding.v1",
                 "output_revision": publication["flow_revision"], "generated_at": publication["flow_created_at"]}}
+
+
+def scalar_flow_footer_delta(before, after, *, project_id, flow_amount, record_count_delta):
+    """Project-local visible totals; source membership is resolved by the server.
+
+    A project delta must not be summed into an organization flow-amount total:
+    one source may still have leaves in several selected projects.
+    """
+    from .postgres_read_models import _flow_amount_cent_value, _flow_split_cent_value
+
+    if (project_id not in {before["project_id"], after["project_id"]}
+            or type(record_count_delta) is not int or record_count_delta not in {-1, 0, 1}):
+        raise ValueError("scalar FLOW footer scope is invalid")
+    old = _flow_split_cent_value(before["split_amount"]) if before["project_id"] == project_id else Decimal(0)
+    new = _flow_split_cent_value(after["split_amount"]) if after["project_id"] == project_id else Decimal(0)
+    split_delta = new - old
+    flow_delta = _flow_amount_cent_value(flow_amount) * record_count_delta
+    return {"schema_version": "project_flow_footer_delta.v1", "project_id": project_id,
+        "flow_amount": format(flow_delta if flow_delta else Decimal(0), ".2f"),
+        "split_amount": format(split_delta if split_delta else Decimal(0), ".2f"),
+        "leaf_count_delta": int(after["project_id"] == project_id) - int(before["project_id"] == project_id)}
 
 
 async def prepare_scalar_edit(cur, body, user, *, operation_id):

@@ -4741,10 +4741,7 @@ def _flow_footer_totals(rows: Sequence[Mapping[str, Any]]) -> dict[str, float]:
             # Sum that same visible authority so the all-results footer cannot
             # differ by a cent from adding the detail rows when legacy numeric
             # values retain sub-cent floating-point residue.
-            split_total += Decimal(str(row.get("split_amount") or "0")).quantize(
-                Decimal("0.01"),
-                rounding=ROUND_HALF_EVEN,
-            )
+            split_total += _flow_split_cent_value(row.get("split_amount"))
         flow_identity = (_text(row.get("source_key")), _text(row.get("record_key")))
         if not all(flow_identity) or flow_identity in seen_flows:
             continue
@@ -5380,6 +5377,11 @@ def _flow_amount_numeric_sql() -> str:
     )
 
 
+def _flow_split_cent_value(value: Any) -> Decimal:
+    """Use the same visible split precision for full and incremental footers."""
+    return Decimal(str(value or "0")).quantize(Decimal("0.01"), rounding=ROUND_HALF_EVEN)
+
+
 def _flow_amount_cent_value(value: Any) -> Decimal:
     """Return the cent value published for one canonical flow amount."""
 
@@ -5485,10 +5487,7 @@ def _flow_query_inventory_result(
         if is_leaf is None:
             is_leaf = _text(row.get("is_group")).lower() not in {"1", "true", "yes"}
         if bool(is_leaf):
-            split_total += Decimal(str(row.get("split_amount") or "0")).quantize(
-                Decimal("0.01"),
-                rounding=ROUND_HALF_EVEN,
-            )
+            split_total += _flow_split_cent_value(row.get("split_amount"))
         flow_identity = (_text(row.get("source_key")), _text(row.get("record_key")))
         if all(flow_identity) and flow_identity not in seen_flows:
             seen_flows.add(flow_identity)

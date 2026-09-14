@@ -1095,6 +1095,17 @@ def test_atomic_scalar_repository_commit_and_idempotent_retry(
                 async with repository._pool.connection() as conn:
                     async with conn.cursor() as cur:
                         database_roundtrip = await measure_database_roundtrip(cur)
+                async with repository._pool.connection() as footer_conn:
+                    async with footer_conn.cursor() as footer_cur:
+                        from business_api.project_analysis_outputs import (
+                            _build_with_transaction_reader,
+                        )
+
+                        footer_projects = ("project-1", "deferred-peer") if field == "recognized_project_name" else ("project-1",)
+                        footer_before = await _build_with_transaction_reader(footer_cur, lambda fetchall:
+                            {project: PostgresReadModelProvider("", query_runner=fetchall, query_runner_trust_jsonb=True)
+                                .read_complete_flow_projection_at_event(project_ids=(project,), event_sequence=0)["authoritative_footer"]["values"]
+                             for project in footer_projects})
                 transaction_metrics = {}
                 original_transaction = repository._commit_mutation_in_transaction
                 async def observe_transaction(cur, *args, **options):
@@ -1239,10 +1250,21 @@ def test_atomic_scalar_repository_commit_and_idempotent_retry(
                                 _build_with_transaction_reader,
                             )
 
-                            reference_rollups = await _build_with_transaction_reader(rollup_cur, lambda fetchall, project=project:
+                            reference_flow = await _build_with_transaction_reader(rollup_cur, lambda fetchall, project=project:
                                 PostgresReadModelProvider("", query_runner=fetchall, query_runner_trust_jsonb=True)
-                                    .read_complete_flow_projection_at_event(project_ids=(project,), event_sequence=0)["rollups"])
-                    assert rollup == next((row for row in reference_rollups if row["recognized_project_id"] == project), None)
+                                    .read_complete_flow_projection_at_event(project_ids=(project,), event_sequence=0))
+                    assert rollup == next((row for row in reference_flow["rollups"] if row["recognized_project_id"] == project), None)
+                    from decimal import Decimal
+
+                    footer_delta = project_delta["flow_footer_delta"]
+                    for key in ("flow_amount", "split_amount"):
+                        assert Decimal(str(footer_before[project][key])) + Decimal(footer_delta[key]) == Decimal(
+                            str(reference_flow["authoritative_footer"]["values"][key]))
+                    for key, invalid in (("project_id", "another-project"), ("leaf_count_delta", 3), ("split_amount", "1.001")):
+                        wrong_footer = json.loads(json.dumps(event.authoritative))
+                        wrong_footer["committed_delta"]["projects"][project]["flow_footer_delta"][key] = invalid
+                        with pytest.raises(ValueError, match="scalar FLOW footer"):
+                            verified_scalar_delta(wrong_footer, canonical_content_hash(wrong_footer))
                     for key, invalid in (("output_revision", delta["flow_publication"]["output_revision"] + 1),
                                          ("generated_at", "2026-09-14T00:00:00")):
                         wrong_publication = json.loads(json.dumps(event.authoritative))

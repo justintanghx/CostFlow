@@ -3,6 +3,7 @@
 import hashlib
 import json
 import math
+import re
 from dataclasses import dataclass, replace
 
 from .flow_row_store import FlowValueDict, FlowValueList, freeze_flow_value
@@ -230,6 +231,18 @@ def verified_scalar_delta(authoritative, content_hash, *, client_mutation_id=Non
                 or len(deletes) > 1 or upserts and deletes
                 or any(not isinstance(identity, str) or not identity for identity in deletes)):
             raise ValueError("scalar commit leaf scope is invalid")
+        if "flow_footer_delta" in item:
+            footer_delta = item["flow_footer_delta"]
+            expected_count = int(bool(upserts) and item.get("base_leaf_revision") is None) - len(deletes)
+            if (not isinstance(footer_delta, dict)
+                    or set(footer_delta) != {"schema_version", "project_id", "flow_amount", "split_amount", "leaf_count_delta"}
+                    or footer_delta["schema_version"] != "project_flow_footer_delta.v1"
+                    or footer_delta["project_id"] != project
+                    or type(footer_delta["leaf_count_delta"]) is not int or footer_delta["leaf_count_delta"] != expected_count
+                    or any(not isinstance(footer_delta[key], str)
+                           or re.fullmatch(r"-?(?:0|[1-9][0-9]*)\.[0-9]{2}", footer_delta[key]) is None
+                           for key in ("flow_amount", "split_amount"))):
+                raise ValueError("scalar FLOW footer delta binding is invalid")
         if "flow_rollup_after" in item:
             rollup = item["flow_rollup_after"]
             if rollup is None:

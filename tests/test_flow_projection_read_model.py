@@ -4,6 +4,7 @@ import base64
 import json
 from typing import Any
 
+import pytest
 from fastapi.testclient import TestClient
 
 from business_api import create_app
@@ -751,3 +752,20 @@ def test_flow_projection_fails_closed_without_migration_or_output() -> None:
     assert missing.json()["code"] == "read_model_unavailable"
     assert unavailable.status_code == 503
     assert unavailable.json()["code"] == "read_model_unavailable"
+
+
+@pytest.mark.parametrize("old_amount,new_amount,target,project,record_delta,flow_amount,expected", [
+    ("1.005", "1.015", "A", "A", 0, "2.005", ("0.00", "0.02", 0)),
+    ("1.005", "1.005", "B", "A", 0, "2.005", ("0.00", "-1.00", -1)),
+    ("1.005", "1.005", "B", "B", 1, "2.005", ("2.01", "1.00", 1)),
+    ("1.005", "1.005", "B", "A", -1, "-2.005", ("2.01", "-1.00", -1)),
+    ("4000", "3500", "A", "A", 0, "10000", ("0.00", "-500.00", 0)),
+])
+def test_scalar_footer_delta_preserves_visible_precision_and_source_membership(
+        old_amount, new_amount, target, project, record_delta, flow_amount, expected):
+    from business_api.financial_edit import scalar_flow_footer_delta
+
+    delta = scalar_flow_footer_delta({"project_id": "A", "split_amount": old_amount},
+        {"project_id": target, "split_amount": new_amount}, project_id=project,
+        flow_amount=flow_amount, record_count_delta=record_delta)
+    assert (delta["flow_amount"], delta["split_amount"], delta["leaf_count_delta"]) == expected

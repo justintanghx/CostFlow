@@ -514,6 +514,14 @@ def test_scalar_edit_full_flow_context_binding(postgres_dsn, monkeypatch, scope_
                 current = complete()
                 old_store, new_store = baseline["payload"]["rows"], current["payload"]["rows"]
                 publication = result.authoritative["committed_delta"]["flow_publication"]
+                from decimal import Decimal
+
+                footer_delta = result.authoritative["committed_delta"]["projects"]["project-1"]["flow_footer_delta"]
+                for key in ("flow_amount", "split_amount"):
+                    old_total = old_store.context["payload_metadata"]["presentation"]["metadata"]["authoritative_footer"]["values"][key]
+                    new_total = new_store.context["payload_metadata"]["presentation"]["metadata"]["authoritative_footer"]["values"][key]
+                    assert Decimal(str(old_total)) + Decimal(footer_delta[key]) == Decimal(str(new_total))
+                assert footer_delta["leaf_count_delta"] == len(new_store) - len(old_store)
                 delta_project = result.authoritative["committed_delta"]["projects"]["project-1"]
                 complete_rollups = current["payload"]["rows"].context["payload_metadata"]["presentation"]["metadata"]["rollups"]
                 assert delta_project["flow_rollup_after"] == next(

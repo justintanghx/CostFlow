@@ -19,6 +19,35 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Emit precise project FLOW footer changes from scalar commits (overall implementation incomplete)
+
+- Real scalar ACK/project events now carry `project_flow_footer_delta.v1`:
+  decimal-string changes to displayed split and original FLOW amounts, plus
+  leaf membership count. It consumes the already-captured before/after leaf
+  and the server's existing same-source membership result; no extra SQL or
+  complete-row scan is added.
+- Full/unfiltered and filtered footers share the extracted split-cent helper
+  with the delta producer. Existing semantics remain: each split uses half-even
+  cent precision; each source amount uses the existing half-up cent rule and
+  is counted once per scope. Sub-cent values are not rounded after subtraction.
+- Moving one leaf subtracts/adds its split locally. Original amount changes only
+  when that source leaves/enters the particular project. A project's delta is
+  explicitly not an organization aggregate: sources shared across selected
+  projects require scope-specific membership when constructing the org patch.
+- Client verification checks the project binding, decimal representation and
+  membership delta against the same ACK's upsert/delete identity. Existing
+  envelope hashing and project event filtering cover the new fields.
+- Nineteen focused cases passed: two real API note/amount project and org bundle
+  comparisons; five atomic note/amount/move, idempotency and rollback cases with
+  before/after project footer equality and malformed-delta rejection; twelve
+  native read/money cases including sub-cent ties, negative original amounts,
+  shared-source movement and 4000-to-3500 independent split adjustment. Ruff and
+  diff checks passed. No timing threshold is claimed from these fixtures.
+- Complete FLOW scope-root publication and direct cache activation are still
+  incomplete. These project-local inputs must not be treated as a complete org
+  patch or activated without verified scope/root/version metadata. No final
+  Gate, generated-doc pass, migration, production write or release.
+
 ### Publish affected FLOW rollups in real scalar ACK and scoped events (overall implementation incomplete)
 
 - Scalar publication now reads authoritative FLOW totals for the old/new leaf
