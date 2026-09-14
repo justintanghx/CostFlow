@@ -90,6 +90,11 @@ class FlowContentRead:
     inputs: FlowValueDict = field(repr=False)
     generation_hash: str
 
+    @property
+    def input_hash(self):
+        """Bind cache reuse to the same small inputs fenced at registration."""
+        return _input_hash(self.inputs, self.event_scope_keys, self.generation_hash)
+
 
 async def _read_inputs(cur, scope, event_scope_keys):
     """Read small monotonic identities in one SQL snapshot, never FLOW bodies."""
@@ -215,7 +220,7 @@ async def register_flow_content_read(pool, read, *, context, index, snapshot_met
                     result = await persist_flow_content_index(cur, scope=read.scope, context=context, index=index,
                         event_sequence=read.event_sequence, expected_root=head["manifest"]["root"] if head else None,
                         snapshot_metadata=snapshot_metadata,
-                        input_hash=_input_hash(read.inputs, read.event_scope_keys, read.generation_hash))
+                        input_hash=read.input_hash)
                 except ValueError as exc:
                     raise ReadModelUnavailable("FLOW full registration baseline changed") from exc
                 # Delivery assignment uses its own ordering lock. Check it again
@@ -296,7 +301,26 @@ async def persist_flow_content_index(cur, *, scope, context, index, event_sequen
                      metadata_hash, input_hash, scope.org_id, scope.scope_hash))
                 return {"root": manifest["root"], "rows_written": cur.rowcount}
             return {"root": manifest["root"], "rows_written": 0}
-        if (expected_root != head["manifest"].get("root") or event_sequence <= head["event_sequence"]):
+        # Data commits and notification delivery advance independently. A fresh
+        # complete read may observe the next data generation before delivery has
+        # assigned a new cursor. Keep both dimensions monotonic; knowing the
+        # current root does not authorize replacing it with older data.
+        data_advance, data_regression = False, False
+        previous_context = head["edit_context"]
+        if (scope.row_content_hash_schema and previous_context is not None
+                and previous_context["payload_metadata"].get("content_revision_schema") == "flow_projection_revision.v1"):
+            from .runtime_snapshot_transfer import flow_projection_data_revision
+
+            for item in (previous_context, context):
+                if (item["payload_metadata"].get("content_revision_schema") != "flow_projection_revision.v1"
+                        or item["payload_metadata"].get("projection_revision") != item["revision"]
+                        or flow_projection_data_revision(item["revision"]) != item["revision"]):
+                    raise ValueError("FLOW full publication lost its baseline")
+            data_advance = int(context["revision"]) > int(head["revision"])
+            data_regression = int(context["revision"]) < int(head["revision"])
+        if (expected_root != head["manifest"].get("root") or data_regression
+                or event_sequence < head["event_sequence"]
+                or event_sequence == head["event_sequence"] and not data_advance):
             raise ValueError("FLOW full publication lost its baseline")
     elif expected_root is not None:
         raise ValueError("FLOW full publication baseline is missing")

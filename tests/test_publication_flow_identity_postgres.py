@@ -386,6 +386,30 @@ def test_flow_notification_keeps_data_root_and_digest_rows(postgres_dsn, monkeyp
             assert after["content_hash"] == before["content_hash"]
             assert client.portal.call(nodes) == old_nodes
             assert after["payload"]["rows"] == before["payload"]["rows"]
+
+            async def publish_before_delivery():
+                from business_api.flow_projection_jobs import (
+                    _next_flow_revision,
+                    _publish_flow_output,
+                )
+
+                async with repository._pool.connection() as conn:
+                    async with conn.cursor() as cur:
+                        await cur.execute("select source_key,source_batch_id,detail_rows,rollup_rows,leaf_rows "
+                            "from business_flow_projection_outputs order by output_revision desc limit 1")
+                        previous = await cur.fetchone()
+                        next_revision = await _next_flow_revision(cur)
+                        await _publish_flow_output(cur, output_revision=next_revision, **previous)
+
+            # A committed background publication can precede its notification.
+            # Exercise actual API registration, not just the digest helper.
+            client.portal.call(publish_before_delivery)
+            newer = complete()
+            assert int(newer["revision"]) > int(after["revision"])
+            assert newer["event_sequence"] == after["event_sequence"]
+            assert newer["content_hash"] != after["content_hash"]
+            assert newer["payload"]["rows"] == after["payload"]["rows"]
+            assert client.portal.call(nodes) == old_nodes
     finally:
         provider.close()
 
@@ -619,6 +643,74 @@ def test_flow_compact_context_patch_uses_persisted_baseline_and_rolls_back(postg
                         assert await cur.fetchone() == {"event_sequence": 5, "delta_sequence": 2}
                         await cur.execute("select row_id,xmin::text as physical from business_flow_content_nodes where scope_hash=%s order by row_id", (scope.scope_hash,))
                         assert await cur.fetchall() == old_nodes
+        finally:
+            await repository._pool.close()
+
+    _run_async(exercise())
+
+
+@pytest.mark.parametrize("postgres_dsn", ["080"], indirect=True)
+def test_complete_flow_registration_advances_before_notification_delivery(postgres_dsn):
+    from business_api.flow_content_publication import FlowContentScope, persist_flow_content_index
+    from costflow.services.flow_bucket_hash import ROW_SCHEMA, bundle_root_context
+    from costflow.services.flow_row_store import FlowRowStore
+    from tests.test_flow_bundle import _bucket_row_fixture
+
+    metadata, payload, _ = _bucket_row_fixture()
+    payload = {**payload, "presentation_contract_version": "fixture", "projection_revision": "1",
+        "content_revision_schema": "flow_projection_revision.v1"}
+    context = bundle_root_context({**metadata, "revision": "1"}, payload)
+    store = FlowRowStore(context, payload["rows"])
+    scope = FlowContentScope("local", "__org__", "editor", ("p1",), (), (), "fixture", ROW_SCHEMA)
+    target = {**context, "revision": "2",
+        "payload_metadata": {**context["payload_metadata"], "projection_revision": "2"}}
+    target_index = store.bucket_index.changed(context=target)
+
+    async def exercise():
+        repository = PostgresBusinessRepository(postgres_dsn)
+        try:
+            async with repository._pool.connection() as conn:
+                async with conn.cursor() as cur:
+                    await persist_flow_content_index(cur, scope=scope, context=context,
+                        index=store.bucket_index, event_sequence=7)
+                    await conn.commit()
+
+                    async def nodes():
+                        await cur.execute("select row_id,row_hash,xmin::text as physical from business_flow_content_nodes "
+                            "where scope_hash=%s order by row_id", (scope.scope_hash,))
+                        return await cur.fetchall()
+
+                    baseline_nodes = await nodes()
+                    result = await persist_flow_content_index(cur, scope=scope, context=target,
+                        index=target_index, event_sequence=7, expected_root=store.bucket_index.root)
+                    assert result == {"root": target_index.root, "rows_written": 1}
+                    await conn.commit()
+                    assert await nodes() == baseline_nodes
+                    # A caller knowing today's root still cannot install yesterday's
+                    # data by supplying a newer notification cursor.
+                    for cursor in (6, 7, 8):
+                        with pytest.raises(ValueError, match="lost its baseline"):
+                            await persist_flow_content_index(cur, scope=scope, context=context,
+                                index=store.bucket_index, event_sequence=cursor, expected_root=target_index.root)
+                    with pytest.raises(ValueError, match="lost its baseline"):
+                        await persist_flow_content_index(cur, scope=scope, context=target,
+                            index=target_index, event_sequence=6, expected_root=target_index.root)
+                    assert await nodes() == baseline_nodes
+                    await cur.execute("select revision,event_sequence,manifest->>'root' as root "
+                        "from business_flow_content_heads where scope_hash=%s", (scope.scope_hash,))
+                    assert await cur.fetchone() == {"revision": "2", "event_sequence": 7, "root": target_index.root}
+                    wrong_schema = {**context, "payload_metadata": {
+                        **context["payload_metadata"], "content_revision_schema": "legacy"}}
+                    with pytest.raises(ValueError, match="lost its baseline"):
+                        await persist_flow_content_index(cur, scope=scope, context=wrong_schema,
+                            index=store.bucket_index.changed(context=wrong_schema),
+                            event_sequence=8, expected_root=target_index.root)
+                    # Later delivery rebinds the head without rewriting row digests.
+                    delivered = await persist_flow_content_index(cur, scope=scope, context=target,
+                        index=target_index, event_sequence=8, expected_root=target_index.root)
+                    assert delivered["rows_written"] == 1
+                    await conn.commit()
+                    assert await nodes() == baseline_nodes
         finally:
             await repository._pool.close()
 

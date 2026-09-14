@@ -904,6 +904,15 @@ async def _runtime_materialized_snapshot(
             raise HTTPException(status_code=404, detail={"code": "runtime_flow_manifest_missing",
                 "message": "A fresh complete FLOW transfer is required"})
         return stored
+    # A FLOW publication can commit before its notification is delivered.
+    # Fence cache hits with the same small authoritative inputs as full-read
+    # registration; an unchanged event cursor alone is not data freshness.
+    flow_read = None
+    if flow_root and callable(getattr(flow_content_repository, "capture_flow_content_read", None)):
+        flow_read = await flow_content_repository.capture_flow_content_read(user=user, scope_key=scope_key,
+            project_ids=project_ids, source_keys=source_keys, event_scope_keys=event_scope_keys,
+            event_sequence=event_sequence, presentation_contract_version=presentation_contract_version,
+            generation=generation, row_content_hash_schema="flow_row_buckets.v1" if flow_bucket_rows else "")
     cache_key = (
         user.org_id,
         permission_identity,
@@ -921,13 +930,9 @@ async def _runtime_materialized_snapshot(
         flow_bundle,
         flow_root,
         flow_bucket_rows,
+        flow_read.input_hash if flow_read is not None else None,
     )
     async def materialize():
-        flow_read = None
-        if flow_root and callable(getattr(flow_content_repository, "capture_flow_content_read", None)):
-            flow_read = await flow_content_repository.capture_flow_content_read(user=user, scope_key=scope_key,
-                project_ids=project_ids, source_keys=source_keys, event_scope_keys=event_scope_keys,
-                event_sequence=event_sequence, presentation_contract_version=presentation_contract_version, generation=generation, row_content_hash_schema="flow_row_buckets.v1" if flow_bucket_rows else "")
         payload = await _runtime_complete_snapshot_payload(
             provider,
             view_key=view_key,

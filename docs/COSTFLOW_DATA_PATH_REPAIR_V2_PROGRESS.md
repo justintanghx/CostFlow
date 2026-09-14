@@ -19,6 +19,33 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Decouple complete FLOW cache freshness from notification delivery (overall implementation incomplete)
+
+- A real PostgreSQL registration reproduction rejected a newer independent FLOW
+  revision when the notification cursor had not advanced. Complete registration
+  now permits a strictly newer numeric data revision at the same cursor, while
+  retaining expected-root CAS and rejecting data/cursor regression or revision
+  schema downgrade. Legacy event-bound roots keep their prior ordering rules.
+- Extending the real complete-bundle API test exposed another stale path: its
+  memory-cache key used delivered events and financial generation but omitted
+  the already-available source/projection input fence. A newly committed FLOW
+  publication could therefore return the prior complete bundle until delivery.
+- Negotiated root requests now capture the existing small input fingerprint
+  before cache lookup and include it in the key. The same capture is reused for
+  full-read registration, whose before/after source and event checks remain.
+  This adds a small identity read on cache hits, not a full data scan; cold
+  manifest requests still use their independent persisted-head verification.
+- Twelve distinct focused cases passed (13 executions across the two final
+  runs): project/organization API reads with finances ready/unavailable, a new
+  data publication before delivery, monotonicity/schema rejection, existing
+  scoped digest rollback, real note/amount bundle parity, and registration race
+  rejection. Metadata-only generations and later delivery preserve row xmin.
+  Ruff and diff checks passed. Initial red/API failures were retained locally.
+- These changes remove stale full-cache reuse and the registration ordering
+  failure. They do not yet produce scalar/source FLOW root deltas or prove
+  no-full-GET editing, real-scale latency, independent-client convergence, final
+  Gate or release. No production data or deployed protocol defaults changed.
+
 ### Bind scalar ACK and events to the actual FLOW publication time (overall implementation incomplete)
 
 - The scalar writer now obtains `created_at` with `INSERT RETURNING` in its
