@@ -4881,12 +4881,12 @@ class CloudAuthorityMixin:
                     except CloudFinancialDisplayError:
                         pass
                     else:
+                        self._v2_set_cloud_flow_presentation_source(
+                            self._v2_cloud_flow_base_rows,
+                            complete=True,
+                            flat_layout=True,
+                        )
                         if local_presentation:
-                            self._v2_set_cloud_flow_presentation_source(
-                                self._v2_cloud_flow_base_rows,
-                                complete=True,
-                                flat_layout=True,
-                            )
                             self._v2_apply_current_cloud_flow_presentation(footer=footer, incremental=True)
                         else:
                             self._v2_dyn_grid.set_footer_row(footer)
@@ -6020,7 +6020,10 @@ class CloudAuthorityMixin:
         the full base or turn their derived rows into authority data.
         """
 
-        self._v2_cloud_flow_presentation_source_rows = list(rows or ())
+        # The caller owns this canonical working set; display projection copies
+        # before structural edits. Retain the list instead of duplicating all
+        # references every time one verified leaf changes.
+        self._v2_cloud_flow_presentation_source_rows = rows if isinstance(rows, list) else list(rows or ())
         self._v2_cloud_flow_presentation_source_complete = bool(complete)
         self._v2_cloud_flow_presentation_source_flat_layout = bool(flat_layout)
 
@@ -6238,11 +6241,10 @@ class CloudAuthorityMixin:
         if grid is None:
             return True
         snapshot = self.__dict__.get("_v2_cloud_snapshot")
-        canonical_rows = list(
-            self.__dict__.get("_v2_cloud_flow_presentation_source_rows")
-            or self.__dict__.get("_v2_base_grid_rows")
-            or ()
-        )
+        source_rows = self.__dict__.get("_v2_cloud_flow_presentation_source_rows")
+        if source_rows is None:
+            source_rows = self.__dict__.get("_v2_base_grid_rows")
+        canonical_rows = list(source_rows or ())
         working_complete = bool(
             self.__dict__.get("_v2_cloud_flow_presentation_source_complete", False)
         )

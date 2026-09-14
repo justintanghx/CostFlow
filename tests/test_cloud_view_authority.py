@@ -6931,6 +6931,7 @@ def test_cross_client_flow_amount_delta_repaints_group_and_footer_without_blank_
     )
     window._v2_view_mode = ViewMode.FLOW
     window._v2_flow_group_by_cost_code = not root_delta or str(root_delta).endswith(("grouped", "filtered", "filtered_out"))
+    window._v2_hide_split_rows = False
     filtered_out = str(root_delta).endswith("filtered_out")
     if "filtered" in str(root_delta):
         window._v2_grid_header_filters = {"flow_amount": HeaderFilterSpec(
@@ -7052,6 +7053,21 @@ def test_cross_client_flow_amount_delta_repaints_group_and_footer_without_blank_
     assert window._v2_cloud_snapshot.event_sequence == 8
     assert published_empty == []
     assert reloaded == []
+    assert _business_scopes(runtime) == [scope]
+
+    window._v2_on_flow_group_cost_toggled(True)
+    regrouped = window._v2_dyn_grid.grid_model().rows()
+    if filtered_out:
+        assert regrouped == []
+    else:
+        assert next(row for row in regrouped if not row.is_group).cells["flow_amount"] == "125.00"
+        assert next(row for row in regrouped if row.is_group).cells["flow_amount"] == "125.00"
+    assert window._v2_dyn_grid._footer_model.rows()[0].cells["flow_amount"] == (
+        "0.00" if filtered_out else "125.00"
+    )
+    window._v2_on_flow_group_cost_toggled(False)
+    flattened = window._v2_dyn_grid.grid_model().rows()
+    assert [row.cells["flow_amount"] for row in flattened] == ([] if filtered_out else ["125.00"])
     assert _business_scopes(runtime) == [scope]
 
 

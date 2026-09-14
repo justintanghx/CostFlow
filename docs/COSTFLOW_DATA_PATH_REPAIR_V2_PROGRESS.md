@@ -19,6 +19,24 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Keep post-increment FLOW presentation current, including empty filters (overall implementation incomplete)
+
+- Extended actual Qt grouping-toggle coverage after ACK/SSE. Four cases exposed
+  user-visible errors: flat delivery left a stale grouping source, and an empty
+  filtered source was treated as absent so regrouping restored the whole base.
+  Test setup now explicitly disables hide-parent mode so the flat delivery path
+  is truly exercised instead of inheriting a persisted display preference.
+- Unfiltered successful delivery now refreshes the presentation source for both
+  flat and grouped layouts. The source retains the existing canonical working
+  list without duplicating every reference. Regrouping falls back to the base
+  only when the source is absent, never for a valid empty list.
+- Fourteen distinct focused Qt cases passed, with the nine increment cases
+  additionally rerun after strengthening their flat/group/flat round trip and
+  footer assertions. They retain latest leaf/group/footer amounts, empty results,
+  persistent indexes before explicit control changes and no extra business GET.
+  Ruff/diff passed. Other V2 implementation and full-scale qualification remain
+  incomplete; no final Gate, migration or production mutation was performed.
+
 ### Patch complete FLOW display bases by verified row positions (overall implementation incomplete)
 
 - Reproduced replacement of both controller base lists in eight root ACK/SSE
