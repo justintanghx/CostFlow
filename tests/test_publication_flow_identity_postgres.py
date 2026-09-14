@@ -1442,6 +1442,36 @@ def test_complete_flow_bundle_without_project_financial_publication(postgres_dsn
                 conn = self._read_context.connection
                 conn.execute("set local statement_timeout='15s'")
                 record_property("complete_scope_plan", json.dumps(conn.execute("explain (format json) " + sql, params).fetchone()))
+                if os.environ.get("COSTFLOW_COMPARE_HISTORY_FILTER") == "1":
+                    from psycopg.errors import QueryCanceled
+
+                    history_filter = """                    and exists(select 1 from flow_history_keys matching_history
+                      where matching_history.kind=leaf_key.kind
+                        and matching_history.identity=leaf_key.identity)
+"""
+                    assert sql.count(history_filter) == 1
+                    prior = sql.replace(history_filter, "", 1)
+                    completed = set()
+                    # Counterbalance cache/order effects without changing the
+                    # snapshot or relaxing the existing statement timeout.
+                    for attempt, mode in enumerate(("current", "prior", "prior", "current")):
+                        try:
+                            with conn.transaction():
+                                plan = next(iter(conn.execute("explain (analyze,buffers,format json) "
+                                    + (sql if mode == "current" else prior), params).fetchone().values()))[0]
+                        except QueryCanceled:
+                            record_property("history_filter_comparison", json.dumps({"attempt": attempt,
+                                "mode": mode, "timed_out": True}))
+                            continue
+                        completed.add(mode)
+                        root = plan["Plan"]
+                        assert root["Actual Rows"] == extra_rows + 3
+                        record_property("history_filter_comparison", json.dumps({"attempt": attempt,
+                            "mode": mode, "execution_ms": plan["Execution Time"],
+                            "rows": root["Actual Rows"], "temp_read_blocks": root.get("Temp Read Blocks", 0),
+                            "temp_written_blocks": root.get("Temp Written Blocks", 0),
+                            "jit_timing": plan.get("JIT", {}).get("Timing", {})}))
+                    assert completed == {"current", "prior"}
                 if os.environ.get("COSTFLOW_EXPLAIN_FLOW_READ") == "1":
                     explained = next(iter(conn.execute("explain (analyze,buffers,format json) " + sql, params).fetchone().values()))[0]
                     fields = ("Node Type", "Relation Name", "Index Name", "Subplan Name", "Actual Startup Time",

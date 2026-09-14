@@ -19,6 +19,29 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Verify history prefilter against its prior SQL in the same snapshot
+
+- Added opt-in COSTFLOW_COMPARE_HISTORY_FILTER=1 to the existing full API test.
+  It derives the prior SQL by removing exactly the introduced EXISTS predicate,
+  then runs current/prior/prior/current EXPLAIN ANALYZE in the same read-only
+  repeatable-read transaction. Savepoints preserve the snapshot if a statement
+  times out; both variants must have completed samples. The existing 15s timeout
+  is unchanged. This diagnostic adds four reads, so its full-run duration is not
+  a normal user-path performance measurement.
+- Full 40,003-row test passed. Current SQL execution 12,652.64/12,497.65 ms;
+  prior 13,555.55/13,465.58 ms. Current temp read/write blocks 4,440/5,041 versus
+  prior 4,932/7,811. All four runs returned 40,003 rows without timeout. Thus the
+  previous cross-run slowdown is not evidence of this predicate regressing SQL:
+  the controlled comparison shows a modest ~0.9s benefit and fewer temp writes.
+- JIT compilation totaled 895.86-1,241.51 ms across these samples; it explains
+  some overhead, not most of the remaining SQL time. No claim about its removal
+  improving performance has been made or implemented. End-to-end 15s remains
+  unmet, and unrelated stage/host variation still needs independent evidence.
+- Evidence .codex/flow-history-same-snapshot-ab.xml (1 real complete test).
+  Ruff/diff checks passed. Tests/diagnostics only, no product change this slice.
+  Overall P0-P9, final Gate/docs generation, runtime activation and release remain
+  incomplete. No production mutation or infrastructure changes.
+
 ### Filter history candidates by matching typed keys before materialization
 
 - Complete history target construction retains its materialized boundary but
