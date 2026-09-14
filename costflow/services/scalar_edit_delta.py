@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import math
 from dataclasses import dataclass, replace
 
 from .flow_row_store import FlowValueDict, FlowValueList, freeze_flow_value
@@ -229,6 +230,20 @@ def verified_scalar_delta(authoritative, content_hash, *, client_mutation_id=Non
                 or len(deletes) > 1 or upserts and deletes
                 or any(not isinstance(identity, str) or not identity for identity in deletes)):
             raise ValueError("scalar commit leaf scope is invalid")
+        if "flow_rollup_after" in item:
+            rollup = item["flow_rollup_after"]
+            if rollup is None:
+                if upserts:
+                    raise ValueError("scalar FLOW rollup omits its edited leaf")
+            elif (not isinstance(rollup, dict)
+                    or set(rollup) != {"recognized_project_id", "split_amount", "row_count", "output_revision"}
+                    or rollup["recognized_project_id"] != project
+                    or type(rollup["row_count"]) is not int or rollup["row_count"] < 1
+                    or type(rollup["output_revision"]) is not int or rollup["output_revision"] < 1
+                    or type(rollup["split_amount"]) not in {int, float} or not math.isfinite(rollup["split_amount"])
+                    or publication is None or rollup["output_revision"] > publication["output_revision"]
+                    or upserts and rollup["output_revision"] != publication["output_revision"]):
+                raise ValueError("scalar FLOW rollup binding is invalid")
         if any(not isinstance(leaf, dict) or leaf.get("project_id") != project
                or not isinstance(leaf.get("row_id"), str) or not leaf["row_id"] for leaf in upserts):
             raise ValueError("scalar commit leaf ownership mismatch")

@@ -19,6 +19,33 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Publish affected FLOW rollups in real scalar ACK and scoped events (overall implementation incomplete)
+
+- Scalar publication now reads authoritative FLOW totals for the old/new leaf
+  projects in its existing transaction and includes each project's own
+  `flow_rollup_after` in the hashed delta. The fields are the existing complete
+  reader's project ID, raw split sum, visible leaf count and maximum leaf output
+  revision. No finance is approximated from previously rounded totals.
+- The transaction-owned reader accepts explicit project identities; empty means
+  no query, not all projects. A nonempty call makes one parameterized aggregate
+  query over only those projects, using the existing partial project index.
+  Organization complete reads share the same SQL/formatting, retaining their
+  existing projection-error translation. Source joins also bind organization.
+- The client validates owner, nonempty count, finite amount and publication
+  revision, rejecting a missing total when an edited leaf remains. Project
+  event filtering naturally retains only its own rollup; the top-level ACK
+  does not gain an organization-wide total or another scope's row payload.
+- Fifteen focused cases passed: two real API project/organization bundle
+  comparisons for note/amount edits; five atomic note/amount/move, event,
+  idempotency and rollback cases with malformed rollup rejection; one real
+  exact-read query/count/scope check; seven existing native read-model cases.
+  The mutation envelope remains under the existing 128 KiB fixture assertion.
+  Ruff and diff checks passed; this is not a 200 ms or full-scale measurement.
+- Rollup authority is now emitted by the real mutation path. Complete FLOW
+  scope-baseline admission, complete context/root production and direct client
+  activation still remain. No final Gate, generated-doc pass, migration or
+  production change; overall V2 remains incomplete.
+
 ### Rebind complete FLOW logical identity when constructing bucket deltas (overall implementation incomplete)
 
 - Real scalar-edit bundle comparisons exposed a missing delta-context update:

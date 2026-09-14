@@ -1711,6 +1711,30 @@ class PostgresReadModelProvider:
         return self._flow_projection(project_ids=project_ids, limit=1, cursor="", max_limit=1,
                                      patch_row_ids=tuple(sorted(set(row_ids))))["details"]
 
+    def flow_patch_rollups(self, *, project_ids: tuple[str, ...]) -> list[dict[str, Any]]:
+        """Read only affected FLOW totals in the owning edit transaction."""
+        if self._query_runner is None:
+            raise ValueError("FLOW patch rollups require a transaction-owned reader")
+        if not isinstance(project_ids, tuple) or any(not isinstance(key, str) or not key or key != key.strip() for key in project_ids):
+            raise ValueError("FLOW patch project identities are malformed")
+        if not project_ids:
+            return []
+        return [_flow_rollup(row) for row in self._flow_rollup_rows(tuple(sorted(set(project_ids))))]
+
+    def _flow_rollup_rows(self, project_ids, *, fetch=None):
+        selected = " and leaf.recognized_project_id=any(%s::text[])" if project_ids is not None else ""
+        fetch_rows = fetch or self._fetchall
+        return fetch_rows("""select leaf.recognized_project_id,
+            sum(leaf.split_amount) as split_amount,count(*) as row_count,
+            max(leaf.output_revision) as output_revision
+            from business_flow_projection_leaf_rows leaf
+            join source_transactions source on source.org_id=leaf.org_id
+              and source.source_key=leaf.source_key and source.record_key=leaf.record_key
+              and coalesce(source.is_deleted,0)=0
+            where leaf.org_id=%s and leaf.is_leaf=true""" + selected + """
+            group by leaf.recognized_project_id order by leaf.recognized_project_id""",
+            (self._org_id, list(project_ids)) if project_ids is not None else (self._org_id,))
+
     def flow_record(self, *, source_key: str, record_key: str) -> dict[str, Any]:
         """Return one complete source record and every current authoritative leaf."""
 
@@ -2885,21 +2909,7 @@ class PostgresReadModelProvider:
                         ),
                     )
                 else:
-                    raw_rollups = fetch(
-                        """select leaf.recognized_project_id,
-                               sum(leaf.split_amount) as split_amount,
-                               count(*) as row_count,
-                               max(leaf.output_revision) as output_revision
-                        from business_flow_projection_leaf_rows leaf
-                        join source_transactions source
-                          on source.source_key=leaf.source_key
-                         and source.record_key=leaf.record_key
-                         and coalesce(source.is_deleted,0)=0
-                        where leaf.org_id=%s and leaf.is_leaf=true
-                        group by leaf.recognized_project_id
-                        order by leaf.recognized_project_id""",
-                        (self._org_id,),
-                    )
+                    raw_rollups = self._flow_rollup_rows(None, fetch=fetch)
                 rollups = [_flow_rollup(row) for row in raw_rollups]
                 base_total_count = (
                     _int(raw_rollups[0].get("total_count"))

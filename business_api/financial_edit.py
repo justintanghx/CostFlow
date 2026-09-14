@@ -92,6 +92,7 @@ def scalar_committed_delta(prepared, publication, *, client_mutation_id):
             "target_row_hash": canonical_content_hash(flow_after) if after["project_id"] == project else None,
             "upsert": flow_after if after["project_id"] == project else None,
         }
+        item["flow_rollup_after"] = publication["flow_rollups_after"].get(project)
         item["scope_header_authority"] = unrecognized_scope_authority()
         if project in publication.get("project_bindings", {}):
             item["project_binding"] = publication["project_bindings"][project]
@@ -385,7 +386,14 @@ async def publish_scalar_edit(cur, prepared: ScalarEditPreparation, *, expected_
         content_deltas[project] = {"schema_version": "project_content_delta.v1", "root_schema": "project_bucket_root.v2",
             **await persist_project_content_patch(cur, content_patch, operation_id=prepared.job["operation_id"])}
     flow_image_after = await _read_scalar_flow_image(cur, org_id=after["org_id"], leaf=after)
-    return {"leaf": after, "flow_image_after": flow_image_after, "presentation_leaf": display_rows[0], **supplier_delta, "project_bindings": bindings,
+    from .postgres_read_models import PostgresReadModelProvider
+
+    rollup_projects = tuple(sorted({prepared.before["project_id"], after["project_id"]}))
+    rollups = await _build_with_transaction_reader(cur, lambda fetchall:
+        PostgresReadModelProvider("", org_id=after["org_id"], query_runner=fetchall,
+            query_runner_trust_jsonb=True).flow_patch_rollups(project_ids=rollup_projects))
+    flow_rollups_after = {row["recognized_project_id"]: row for row in rollups}
+    return {"leaf": after, "flow_rollups_after": flow_rollups_after, "flow_image_after": flow_image_after, "presentation_leaf": display_rows[0], **supplier_delta, "project_bindings": bindings,
             "metadata_changes": metadata_changes, "financial_node_changes": financial_nodes,
             "comparison_node_changes": prepared.job.get("_ledger_comparison_node_changes", {}),
             "leaf_node_changes": leaf_nodes,

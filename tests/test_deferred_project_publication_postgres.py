@@ -1224,6 +1224,25 @@ def test_atomic_scalar_repository_commit_and_idempotent_retry(
                     from costflow.services.scalar_edit_delta import verified_scalar_delta
 
                     verified_scalar_delta(event.authoritative, event.content_hash, client_mutation_id=body.client_mutation_id)
+                    rollup = project_delta["flow_rollup_after"]
+                    if rollup is not None:
+                        assert rollup["recognized_project_id"] == project
+                        for key, invalid in (("recognized_project_id", "another-project"), ("row_count", 0),
+                                             ("output_revision", delta["flow_publication"]["output_revision"] + 1)):
+                            wrong_rollup = json.loads(json.dumps(event.authoritative))
+                            wrong_rollup["committed_delta"]["projects"][project]["flow_rollup_after"][key] = invalid
+                            with pytest.raises(ValueError, match="scalar FLOW rollup"):
+                                verified_scalar_delta(wrong_rollup, canonical_content_hash(wrong_rollup))
+                    async with repository._pool.connection() as rollup_conn:
+                        async with rollup_conn.cursor() as rollup_cur:
+                            from business_api.project_analysis_outputs import (
+                                _build_with_transaction_reader,
+                            )
+
+                            reference_rollups = await _build_with_transaction_reader(rollup_cur, lambda fetchall, project=project:
+                                PostgresReadModelProvider("", query_runner=fetchall, query_runner_trust_jsonb=True)
+                                    .read_complete_flow_projection_at_event(project_ids=(project,), event_sequence=0)["rollups"])
+                    assert rollup == next((row for row in reference_rollups if row["recognized_project_id"] == project), None)
                     for key, invalid in (("output_revision", delta["flow_publication"]["output_revision"] + 1),
                                          ("generated_at", "2026-09-14T00:00:00")):
                         wrong_publication = json.loads(json.dumps(event.authoritative))

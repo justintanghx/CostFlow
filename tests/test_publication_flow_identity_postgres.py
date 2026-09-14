@@ -72,6 +72,27 @@ def test_flow_patch_rows_match_complete_rows_in_owning_transaction(postgres_dsn,
                             record_property("patch_sql_planning_ms", explained["Planning Time"])
                             record_property("patch_history_scan_types", ",".join(node["Node Type"] for node in history))
 
+                    rollup_queries = []
+
+                    def rollup_read(fetchall):
+                        def counted(sql, params):
+                            rollup_queries.append((sql, params))
+                            return fetchall(sql, params)
+
+                        reader = PostgresReadModelProvider("", query_runner=counted, query_runner_trust_jsonb=True)
+                        assert reader.flow_patch_rollups(project_ids=()) == []
+                        assert not rollup_queries
+                        return reader.flow_patch_rollups(project_ids=("project-1", "project-2", "project-1"))
+
+                    rollups = await _build_with_transaction_reader(cur, rollup_read)
+                    assert len(rollup_queries) == 1
+                    assert rollup_queries[0][1] == ("local", ["project-1", "project-2"])
+                    assert "leaf.recognized_project_id=any" in rollup_queries[0][0]
+                    assert rollups == [
+                        {"recognized_project_id": "project-1", "split_amount": 70.0, "row_count": 3, "output_revision": 1},
+                        {"recognized_project_id": "project-2", "split_amount": 10.0, "row_count": 1, "output_revision": 1}]
+                    assert all(row["recognized_project_id"] != "private-project" for row in rollups)
+
                     before, _ = await read((), patch=True)
                     # A pending typed write must be visible through this reader,
                     # without publishing or reading a new organization snapshot.
@@ -493,6 +514,10 @@ def test_scalar_edit_full_flow_context_binding(postgres_dsn, monkeypatch, scope_
                 current = complete()
                 old_store, new_store = baseline["payload"]["rows"], current["payload"]["rows"]
                 publication = result.authoritative["committed_delta"]["flow_publication"]
+                delta_project = result.authoritative["committed_delta"]["projects"]["project-1"]
+                complete_rollups = current["payload"]["rows"].context["payload_metadata"]["presentation"]["metadata"]["rollups"]
+                assert delta_project["flow_rollup_after"] == next(
+                    row for row in complete_rollups if row["recognized_project_id"] == "project-1")
                 assert publication == {"schema_version": "flow_publication_binding.v1",
                     "output_revision": int(current["revision"]), "generated_at": current["payload"]["generated_at"]}
                 assert int(current["revision"]) > int(baseline["revision"])
