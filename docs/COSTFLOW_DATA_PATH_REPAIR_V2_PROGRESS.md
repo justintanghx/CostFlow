@@ -19,6 +19,35 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Account for complete FLOW root and registration latency (overall incomplete)
+
+- Extended the existing full PostgreSQL/API test with payload construction,
+  normalized source-parity hashing, server/client bucket-index construction,
+  registration, input fences, head reads, index persistence and node-write
+  timing. No parallel runner or business behavior change. Async wrappers await
+  the original calls; payload construction and persistence are inclusive parent
+  stages, so their child durations must not be added a second time.
+- Two full 40,003-row negotiated-v4 runs passed. Latest result: complete payload
+  23,316.81 ms (read 10,985.03, normalize 6,055.38, normalized parity hash 1,891.07
+  are contained stages), server bucket index 4,905.21 ms, encoding 8,512.78 ms,
+  registration 5,584.52 ms, client decode 11,978.28 ms (including client bucket
+  index 4,253.42). Complete request 54,608.67 ms, still fails the 15-second target.
+- Registration now has measured attribution: node-write call 5,309.55 ms within
+  persistence 5,557.00 ms. In-registration input fences measured 3.54/2.90 ms,
+  head-lock reads 3.86/2.52 ms. Thus this fixture's unexplained registration time
+  is concentrated in the bulk node insert/upsert path, not long head lock waits
+  or input-fence queries. This does not yet distinguish PostgreSQL execution,
+  JSON adaptation, index/constraint work or transport inside that call.
+- Next investigate that exact bulk write with PostgreSQL execution evidence,
+  preserving scope/foreign-key/RLS/OCC protections and unchanged-row no-op
+  semantics; do not replace it with a speculative lock or network workaround.
+  Remaining complete-payload time also needs attribution. Full-run host and
+  in-process limitations remain; no production/P95/memory qualification.
+- JUnit: .codex/flow-full-stage-accounting.xml and
+  .codex/flow-registration-stage-accounting.xml. Ruff/diff checks passed.
+  Tests/diagnostic documentation only; final source-shape generation and full
+  Gate remain deferred to the final candidate. No production changes or release.
+
 ### Avoid recomputing every v4 row profile during emission (overall incomplete)
 
 - Profile catalog construction now retains a signed-short reference per row;

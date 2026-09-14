@@ -1309,6 +1309,29 @@ def test_complete_flow_bundle_without_project_financial_publication(postgres_dsn
             timed_stage(importlib.import_module(module_name), name, label)
         timed_stage(PostgresReadModelProvider, "read_complete_flow_projection_at_event", "server_complete_read_ms")
 
+        def timed_async_stage(module, name, label):
+            original = getattr(module, name)
+
+            async def measured(*args, **kwargs):
+                started = time.perf_counter()
+                try:
+                    return await original(*args, **kwargs)
+                finally:
+                    record_property(label, (time.perf_counter() - started) * 1000)
+
+            monkeypatch.setattr(module, name, measured)
+
+        timed_async_stage(importlib.import_module("business_api.app"),
+            "_runtime_complete_snapshot_payload", "server_complete_payload_ms")
+        timed_async_stage(PostgresBusinessRepository,
+            "register_flow_content_read", "server_content_registration_ms")
+        publication = importlib.import_module("business_api.flow_content_publication")
+        for name, label in (("_write_hashes", "content_node_write_ms"),
+                            ("_read_inputs", "content_input_fence_ms"),
+                            ("_read_head", "content_head_lock_ms"),
+                            ("persist_flow_content_index", "content_index_persist_ms")):
+            timed_async_stage(publication, name, label)
+
     async def seed():
         repository = PostgresBusinessRepository(postgres_dsn)
         try:
@@ -1396,7 +1419,12 @@ def test_complete_flow_bundle_without_project_financial_publication(postgres_dsn
 
                 def counted_init(self, *args, **kwargs):
                     bucket_builds.append(1)
+                    if extra_rows:
+                        started = time.perf_counter()
                     original_init(self, *args, **kwargs)
+                    if extra_rows:
+                        record_property("server_bucket_index_ms" if len(bucket_builds) == 1 else "client_bucket_index_ms",
+                            (time.perf_counter() - started) * 1000)
 
                 monkeypatch.setattr(cloud_runtime, "canonical_snapshot_content_hash", forbidden_snapshot_encoding)
                 monkeypatch.setattr("business_api.app.canonical_snapshot_content_hash", forbidden_snapshot_encoding)
@@ -1405,7 +1433,13 @@ def test_complete_flow_bundle_without_project_financial_publication(postgres_dsn
 
                 def counted_flat_hash(rows):
                     flat_row_hash_calls.append(1)
-                    return original_flat_hash(rows)
+                    if not extra_rows:
+                        return original_flat_hash(rows)
+                    started = time.perf_counter()
+                    try:
+                        return original_flat_hash(rows)
+                    finally:
+                        record_property("server_normalized_parity_hash_ms", (time.perf_counter() - started) * 1000)
 
                 monkeypatch.setattr(cloud_runtime, "canonical_flow_content_hash", counted_flat_hash)
             result, elapsed, measurements = collector.request({"path": "/runtime/snapshots",
