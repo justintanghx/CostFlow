@@ -19,6 +19,33 @@ from costflow.services.flow_bundle import FlowBundleError, read_flow_bundle
 from costflow.services.flow_row_store import FlowRowStore
 
 
+def test_empty_flow_containers_share_immutable_storage_without_sharing_nonempty_values():
+    from costflow.services.flow_row_store import freeze_flow_value
+
+    source = {"styles": {}, "values": {"styles": {}, "options": []}, "options": [], "tuple": ()}
+    frozen = freeze_flow_value(source)
+    assert frozen["styles"] is frozen["values"]["styles"] is freeze_flow_value({})
+    assert frozen["options"] is frozen["values"]["options"] is frozen["tuple"]
+    with pytest.raises(TypeError, match="immutable"):
+        frozen["styles"]["changed"] = True
+    with pytest.raises(TypeError, match="immutable"):
+        frozen["options"].append("changed")
+    source["styles"]["source_edit"] = True
+    assert frozen["styles"] == {}
+    assert frozen["values"] == {"styles": {}, "options": []}
+
+    class MappingWithCustomLength(dict):
+        def __len__(self):
+            return 0
+
+    class ListWithCustomLength(list):
+        def __len__(self):
+            return 0
+
+    assert freeze_flow_value(MappingWithCustomLength(kept="value")) == {"kept": "value"}
+    assert freeze_flow_value(ListWithCustomLength(["kept"])) == ["kept"]
+
+
 @pytest.mark.parametrize("change", ["replace", "insert", "delete", "metadata"])
 def test_server_flow_patch_uses_only_touched_buckets_and_matches_complete_bundle(monkeypatch, change):
     from costflow.services import flow_bucket_hash

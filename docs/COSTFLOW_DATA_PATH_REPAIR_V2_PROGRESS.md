@@ -19,6 +19,27 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Share immutable empty FLOW metadata containers (overall implementation incomplete)
+
+- Native empty dictionaries/lists/tuples were repeatedly frozen into separate
+  objects, including duplicate empty style/option containers in each row and its
+  values. Freeze now reuses one immutable empty dictionary and one immutable
+  empty list. These objects contain no account/business data; nonempty values
+  and custom container subclasses retain existing recursive isolation semantics.
+- The new contract test first failed identity sharing, then passed immutable
+  mutation rejection, source-edit isolation and custom-length subclass content
+  preservation. One hundred bundle tests and the current-v4 real PostgreSQL
+  40,003-row complete case passed (101 distinct cases); Ruff/diff passed.
+- Full decoded bytes stayed 69,560,311 with complete hash/end validation. This
+  run measured decode 12,398.65 ms and request 53,485.65 ms, compared with the
+  preceding 13,273.32/56,556.00 ms sample. These single samples on the anomalous
+  host do not establish P95 or causal whole-path improvement. The eliminated
+  empty allocations are proven, but separate client/server peak memory has not
+  been qualified. JUnit: .codex/flow-current-v4-empty.xml.
+- Complete loading still exceeds 15 seconds substantially. Encoding probes,
+  nonempty representations and other V2 work remain; no final Gate, migration,
+  deployment or production mutation was performed.
+
 ### Reduce per-descriptor edit-template key allocation (overall implementation incomplete)
 
 - The measured encoding hotspot built (field-name, value) tuples for every
