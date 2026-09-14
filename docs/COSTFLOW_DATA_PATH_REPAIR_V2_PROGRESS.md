@@ -19,6 +19,27 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Consume native FLOW rows during normalization (2026-09-14)
+
+- Complete FLOW construction now transfers ownership of its details list into
+  normalization. Each processed native dictionary is replaced by its normalized
+  row; the final result reuses the list rather than retaining both collections.
+  Ordinary callers remain non-mutating. A failed consumed candidate must be
+  discarded; identity/count/hash checks still precede publication.
+- `.codex/flow-consumed-normalization.xml`: all 30 contract runtime tests
+  passed. A weak-reference check proves processed native rows are released
+  before the last row is normalized; output equals the ordinary reference.
+  Invalid input containers, malformed rows and duplicate identities still fail.
+- `.codex/flow-consumed-normalization-full.xml`: 40,003-row real PostgreSQL
+  API/complete decoder test passed. Decoded bytes 53,840,764; gzip 3,634,232.
+  Read 20,352.03 ms, normalization 15,107.49 ms, encoding 20,110.92 ms,
+  client decoding 26,416.95 ms; in-process request 115,840.69 ms.
+- This establishes collection reuse and full-result correctness, not measured
+  peak-memory compliance or latency acceptance. Full server/client memory
+  limits and the 15-second complete-load target remain unresolved.
+- Ruff and diff checks passed. DEVELOPMENT documents ownership/failure rules;
+  no final generated-symbol refresh, Gate, production change or release.
+
 ### Actual SQL plan and canonical field evaluation (2026-09-14)
 
 - `.codex/flow-actual-plan.xml`: 40,003-row API/decoder test passed; actual SQL

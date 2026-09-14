@@ -157,7 +157,11 @@ Warm responses retain their published bytes and Content-Length. This overlaps
 encoding and transfer only: native reading, normalization and root preparation
 still precede the first chunk. Normalization binds contract candidates one row
 at a time and validates its newly owned rows without duplicating the complete
-row/value collection. Other validation callers retain copying by default;
+row/value collection. The complete FLOW builder transfers ownership of its
+native row list and replaces processed entries with normalized rows, releasing
+the original dictionaries progressively. A failed candidate is discarded;
+ordinary normalizer callers still retain their input unchanged.
+Other validation callers retain copying by default;
 identity, hierarchy and structure checks run in both modes. Corrupt or unsupported
 responses do not silently downgrade or restart a paged download. Deploy the
 matching server before this client. The factory currently retains legacy

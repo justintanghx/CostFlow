@@ -58,6 +58,40 @@ class ContractProvider:
         }
 
 
+def test_consumed_flow_normalization_releases_processed_rows_and_matches_reference(monkeypatch):
+    import weakref
+    from copy import deepcopy
+
+    import business_api.runtime_snapshots as runtime
+
+    class RawRow(dict):
+        pass
+
+    native = {"source_complete": True, "total_count": 3, "details": [
+        RawRow(row_id=f"leaf-{index}", record_id=index + 1, level=0,
+               recognized_project_id="project-a", remark="原文") for index in range(3)]}
+    expected = normalize_runtime_snapshot("flow", deepcopy(native))
+    first = weakref.ref(native["details"][0])
+    storage = native["details"]
+    normalize_row = runtime._normalize_row
+
+    def checked(view, row, metadata, **kwargs):
+        if row["row_id"] == "leaf-2":
+            assert first() is None, "already processed raw rows remain retained"
+        return normalize_row(view, row, metadata, **kwargs)
+
+    monkeypatch.setattr(runtime, "_normalize_row", checked)
+    result = normalize_runtime_snapshot("flow", native, consume_flow_rows=True)
+    assert result == expected
+    assert result["rows"] is storage
+
+
+@pytest.mark.parametrize("details", [(), [None], [{"row_id": "same"}, {"row_id": "same"}]])
+def test_consumed_flow_normalization_does_not_accept_invalid_candidates(details):
+    with pytest.raises(ValueError):
+        normalize_runtime_snapshot("flow", {"details": details}, consume_flow_rows=True)
+
+
 @pytest.mark.parametrize("copy_rows", [True, False])
 @pytest.mark.parametrize("corruption", [None, "duplicate", "parent", "structure", "schema"])
 def test_owned_presentation_validation_keeps_all_checks(copy_rows, corruption):

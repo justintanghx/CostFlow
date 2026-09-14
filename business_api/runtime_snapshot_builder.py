@@ -799,7 +799,8 @@ async def _runtime_complete_snapshot_payload(
         )
     normalized = await run_in_threadpool(lambda: normalize_runtime_snapshot(
         view_key, merged, preferences=preferences, candidate_sources=candidate_sources,
-        presentation_contract_version=presentation_contract_version))
+        presentation_contract_version=presentation_contract_version,
+        consume_flow_rows=complete_flow))
     if complete_flow:
         from costflow.services.cloud_runtime import canonical_flow_content_hash
 

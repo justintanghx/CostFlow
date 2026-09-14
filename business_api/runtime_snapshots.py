@@ -352,8 +352,14 @@ def normalize_runtime_snapshot(
     preferences: Mapping[str, Any] | None = None,
     candidate_sources: Mapping[str, Any] | None = None,
     presentation_contract_version: str = PRESENTATION_CONTRACT_VERSION,
+    consume_flow_rows: bool = False,
 ) -> dict[str, Any]:
-    """Return one stable, complete UI projection with server-declared mutation routes."""
+    """Return a complete UI projection with server-declared mutation routes.
+
+    consume_flow_rows transfers ownership of details to this function. Its
+    entries are replaced progressively; discard the candidate on any failure.
+    Ordinary callers retain their original input without mutation.
+    """
     clean_view = canonical_view_key(view_key)
     native = dict(payload) if isinstance(payload, dict) else {"rows": list(payload or [])}
     native.setdefault("view_key", clean_view)
@@ -364,7 +370,13 @@ def normalize_runtime_snapshot(
         native["widget_payload"] = project_budget_widget_payload(native)
     elif clean_view == "cost_report" and "widget_payload" not in native:
         native["widget_payload"] = cost_report_widget_payload(native)
-    source_rows = _source_rows(clean_view, native)
+    owned_rows = None
+    if consume_flow_rows:
+        owned_rows = native.get("details")
+        if (clean_view != "flow" or type(owned_rows) is not list
+                or any(not isinstance(row, Mapping) for row in owned_rows)):
+            raise ValueError("consumed FLOW input must be an owned list of rows")
+    source_rows = owned_rows if owned_rows is not None else _source_rows(clean_view, native)
     source_empty = not source_rows
     candidate_sources = {str(key): dict(value) for key, value in (candidate_sources or {}).items()}
     if clean_view in {"flow", "cost_code", "off_process_cost"}:
@@ -384,16 +396,19 @@ def normalize_runtime_snapshot(
             and not bool(native.get("has_more"))
         ),
     )
-    rows = [
-        _normalize_row(
+    rows = owned_rows if owned_rows is not None else []
+    for position, row in enumerate(source_rows):
+        normalized_row = _normalize_row(
             clean_view,
             row,
             native,
             candidate_sources=candidate_sources,
             presentation_contract_version=presentation_contract_version,
         )
-        for row in source_rows
-    ]
+        if owned_rows is not None:
+            rows[position] = normalized_row
+        else:
+            rows.append(normalized_row)
     # These dictionaries were just created above and are owned by this builder.
     # Validate in place without duplicating the complete row/value collection.
     validate_runtime_presentation_rows(
