@@ -1,0 +1,128 @@
+"""Verify and assemble scalar FLOW successors over a complete local baseline."""
+
+import re
+from dataclasses import replace
+
+from .flow_bucket_hash import (
+    _CONTEXT_BRANCHES,
+    _CONTEXT_VALUES,
+    CONTEXT_SCHEMA,
+    bundle_root_context,
+)
+from .flow_row_store import FlowRowStore
+
+
+def prepare_scalar_flow_candidate(snapshot, item, *, operation_id, publication, event):
+    """Return a scope-matched candidate, or None when its baseline is unavailable.
+
+    Integrity/identity failures raise. Exact server-admitted base roots can
+    bridge notification-only gaps; unrelated event consumers retain their cursor.
+    A different complete root always requires reconciliation.
+    """
+    from .cloud_runtime import SnapshotEnvelope, _verify_snapshot
+
+    store = snapshot.payload.get("rows")
+    manifest = snapshot.manifest
+    if (not isinstance(store, FlowRowStore) or manifest.content_hash_schema != "flow_bucket_root.v1"
+            or snapshot.payload.get("content_context_schema") != CONTEXT_SCHEMA):
+        return None
+    patches = item.get("flow_scope_patches", [])
+    matches = [patch for patch in patches if patch["receipt"]["base_root"] == store.bucket_index.root
+               and tuple(patch["project_ids"]) == manifest.scope.project_ids]
+    if not matches:
+        return None
+    if len(matches) != 1:
+        raise ValueError("ambiguous scalar FLOW baseline")
+    patch = matches[0]
+    receipt, target = patch["receipt"], patch["target_context"]
+    if (event.scope_key != manifest.scope.project_id or event.previous_scope_sequence is None
+            or event.previous_scope_sequence < manifest.event_sequence
+            or event.event_sequence <= manifest.event_sequence):
+        return None
+    if (receipt["base_revision"] != manifest.revision or receipt["operation_id"] != operation_id
+            or receipt["base_event_sequence"] > manifest.event_sequence
+            or target["scope_key"] != manifest.scope.project_id
+            or target["payload_metadata"]["shared_refs"] != store.context["payload_metadata"]["shared_refs"]):
+        raise ValueError("scalar FLOW baseline binding mismatch")
+    candidate = store.prepare_delta(base_root=receipt["base_root"], target_context=target,
+        target_root=receipt["target_root"], changed_bucket_hashes={int(k): v for k, v in receipt["changed_bucket_hashes"].items()},
+        upserts=patch["upserts"], deletes=patch["deletes"])
+
+    def merge(base, changes, path=()):
+        result = dict(base)
+        for key, value in changes.items():
+            if not path and key == "shared_refs":
+                continue
+            child = (*path, key)
+            if child in _CONTEXT_VALUES:
+                result[key] = value
+            elif child in _CONTEXT_BRANCHES and isinstance(value, dict):
+                result[key] = merge(base.get(key, {}), value, child)
+            else:
+                raise ValueError("scalar FLOW context contains an unsupported mutable field")
+        return result
+
+    payload = merge(snapshot.payload, target["payload_metadata"])
+    payload.pop("query_hash", None)  # This binding belongs to paging in the envelope.
+    payload["rows"] = candidate
+    details = payload["presentation"]["metadata"]
+    footer = details["authoritative_footer"]
+    payload["paging"] = {**snapshot.payload["paging"], "total_count": len(candidate), "page_count": len(candidate),
+        "logical_hash": details["base_logical_hash"], "full_content_hash": candidate.bucket_index.row_content_hash,
+        "result_content_hash": candidate.bucket_index.row_content_hash}
+    if bundle_root_context(target, payload) != target:
+        raise ValueError("scalar FLOW shared context reconstruction mismatch")
+    envelope = SnapshotEnvelope(replace(manifest, revision=receipt["target_revision"],
+        content_hash=receipt["target_root"], event_sequence=event.event_sequence, total_count=len(candidate),
+        full_content_hash=candidate.bucket_index.row_content_hash, logical_hash=details["base_logical_hash"],
+        authoritative_footer=footer), payload)
+    _verify_snapshot(envelope, expected=envelope.manifest)
+    return envelope
+
+
+def verify_scalar_flow_patches(item, *, operation_id, publication, project):
+    """Validate the additive receipt even when this client has no FLOW cache."""
+    patches = item["flow_scope_patches"]
+    if not isinstance(patches, list) or not 1 <= len(patches) <= 2 or item["edited_field"] != "remark":
+        raise ValueError("scalar FLOW patches have invalid scope")
+    seen = set()
+    for patch in patches:
+        if (not isinstance(patch, dict) or set(patch) != {"schema_version", "project_ids", "receipt", "target_context", "upserts", "deletes"}
+                or patch["schema_version"] != "project_flow_scope_patch.v1" or patch["project_ids"] not in ([], [project])):
+            raise ValueError("scalar FLOW patch schema is invalid")
+        r, context = patch["receipt"], patch["target_context"]
+        if not isinstance(r, dict) or not isinstance(context, dict) or publication is None:
+            raise ValueError("scalar FLOW patch binding is missing")
+        if (r.get("schema_version") != "flow_content_delta.v2" or r.get("root_schema") != "flow_bucket_root.v1"
+                or r.get("event_binding") != "envelope" or "event_sequence" in r
+                or r.get("operation_id") != operation_id or context.get("scope_key") != project
+                or context.get("view_key") != "flow" or context.get("schema") != "flow_bucket_root.v1"
+                or r.get("target_revision") != str(publication["output_revision"])
+                or context.get("revision") != r["target_revision"]):
+            raise ValueError("scalar FLOW patch authority mismatch")
+        for key in ("base_root", "target_root", "scope_hash"):
+            if not isinstance(r.get(key), str) or re.fullmatch(r"[0-9a-f]{64}", r[key]) is None:
+                raise ValueError("scalar FLOW receipt hash is invalid")
+        if r["scope_hash"] in seen:
+            raise ValueError("duplicate scalar FLOW scope")
+        seen.add(r["scope_hash"])
+        if (not isinstance(r.get("base_revision"), str) or re.fullmatch(r"[1-9][0-9]*", r["base_revision"]) is None
+                or int(r["base_revision"]) >= publication["output_revision"]):
+            raise ValueError("scalar FLOW revision does not advance")
+        for key in ("base_event_sequence", "base_delta_sequence", "target_delta_sequence", "total_count", "rows_written"):
+            if type(r.get(key)) is not int or r[key] < 0:
+                raise ValueError("scalar FLOW sequence/count is invalid")
+        if r["target_delta_sequence"] != r["base_delta_sequence"] + 1:
+            raise ValueError("scalar FLOW delta sequence is not consecutive")
+        buckets = r.get("changed_bucket_hashes")
+        if not isinstance(buckets, dict) or any(
+                not isinstance(k, str) or not k.isascii() or not k.isdecimal() or str(int(k)) != k or not 0 <= int(k) <= 255
+                or not isinstance(v, str) or re.fullmatch(r"[0-9a-f]{64}", v) is None for k, v in buckets.items()):
+            raise ValueError("scalar FLOW changed buckets are invalid")
+        metadata = context.get("payload_metadata", {})
+        if (not isinstance(metadata, dict) or metadata.get("generated_at") != publication["generated_at"]
+                or metadata.get("projection_revision") != r["target_revision"]
+                or metadata.get("content_context_schema") != CONTEXT_SCHEMA
+                or metadata.get("total_count") != r["total_count"]
+                or patch["deletes"] != [] or patch["upserts"] != [item["flow_leaf_change"]["upsert"]]):
+            raise ValueError("scalar FLOW patch leaf or publication mismatch")

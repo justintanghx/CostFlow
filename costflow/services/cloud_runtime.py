@@ -1261,6 +1261,16 @@ class VerifiedSnapshotStore:
         _verify_snapshot(envelope, expected=envelope.manifest)
         return self._activate_verified_envelope(envelope, expected_project_base=base)
 
+    def commit_flow_candidate(self, envelope: SnapshotEnvelope, *, base: SnapshotEnvelope) -> SnapshotEnvelope:
+        """Persist a verified FLOW successor using only changed encrypted buckets."""
+        if (envelope.manifest.scope != base.manifest.scope
+                or envelope.manifest.content_hash_schema != "flow_bucket_root.v1"
+                or base.manifest.content_hash_schema != "flow_bucket_root.v1"
+                or envelope.manifest.event_sequence <= base.manifest.event_sequence):
+            raise SnapshotVerificationError("FLOW candidate lacks a consecutive verified base")
+        return self._activate_verified_envelope(envelope, expected_flow_base_root=base.manifest.content_hash,
+                                               expected_flow_base=base)
+
     def advance_metadata_cursor(self, envelope: SnapshotEnvelope, *, sequence: int) -> SnapshotEnvelope:
         """Retain verified content when the caller consumed a metadata-only event."""
         if type(sequence) is not int or sequence <= envelope.manifest.event_sequence:
@@ -1275,7 +1285,7 @@ class VerifiedSnapshotStore:
                 raise SnapshotVerificationError("metadata cache base changed before commit")
         return replace(envelope, manifest=replace(envelope.manifest, event_sequence=sequence))
 
-    def _activate_verified_envelope(self, envelope: SnapshotEnvelope, *, expected_flow_base_root=None, expected_project_base=None) -> SnapshotEnvelope:
+    def _activate_verified_envelope(self, envelope: SnapshotEnvelope, *, expected_flow_base_root=None, expected_project_base=None, expected_flow_base=None) -> SnapshotEnvelope:
         """Persist an envelope already verified and validated by ``HttpCloudRuntime``."""
         if envelope.manifest.content_hash_schema == "flow_bucket_root.v1":
             _verify_snapshot(envelope, expected=envelope.manifest)
@@ -1332,10 +1342,14 @@ class VerifiedSnapshotStore:
             if block_store:
                 previous = None
                 if expected_flow_base_root is not None:
-                    current = conn.execute("SELECT payload FROM verified_snapshots WHERE scope_key=?", (scope_key,)).fetchone()
+                    current = conn.execute("SELECT payload,cache_key,event_sequence FROM verified_snapshots WHERE scope_key=?", (scope_key,)).fetchone()
                     previous = self._decode_payload(bytes(current["payload"])).get(REFERENCE) if current else None
                     if not previous or previous.get("manifest", {}).get("root") != expected_flow_base_root:
                         raise SnapshotVerificationError("FLOW cache base root changed before commit")
+                    if expected_flow_base is not None and (
+                            current["cache_key"] != _cache_key(expected_flow_base.manifest)
+                            or current["event_sequence"] != expected_flow_base.manifest.event_sequence):
+                        raise SnapshotVerificationError("FLOW cache event base changed before commit")
                 stub = write(conn, scope_key, envelope.payload,
                     lambda value: self._protector.protect(_compressed_snapshot_payload(value)), previous=previous)
                 protected = self._protector.protect(_compressed_snapshot_payload(stub))
@@ -2516,10 +2530,72 @@ class HttpCloudRuntime:
         if self.ensure_session_ready().user_id != ready.user_id:
             raise CloudRuntimeAuthError("account changed while submitting the edit", code="account_changed")
         _validate_mutation_result(result)
-        invalidation_version = self._invalidate_authoritative_dependencies(result.payload)
+        with self._authority_lock:
+            previously_valid = tuple(snapshot for key, snapshot in self._memory_snapshots.items()
+                if self._scope_epoch(snapshot.manifest.scope) == self._scope_validation_versions.get(key, 0))
+            invalidation_version = self._invalidate_authoritative_dependencies(result.payload)
         result = self._prepare_committed_financial_candidates(result, command, ready.user_id,
                                                               invalidation_version=invalidation_version)
+        self._prepare_committed_flow_candidates(result, command, ready.user_id,
+            invalidation_version=invalidation_version, previously_valid=previously_valid)
         return result
+
+    def _prepare_committed_flow_candidates(self, result, command, account_id, *, invalidation_version, previously_valid=()):
+        from .scalar_edit_delta import verified_scalar_delta
+        from .scalar_flow_delta import prepare_scalar_flow_candidate
+
+        try:
+            delta = verified_scalar_delta(result.payload, result.content_hash, client_mutation_id=command.client_mutation_id)
+            if delta is None:
+                return ()
+            with self._authority_lock:
+                snapshots = tuple(self._memory_snapshots.values())
+            activated = []
+            for project, item in delta["projects"].items():
+                if not item.get("flow_scope_patches"):
+                    continue
+                identities = [leaf["row_id"] for leaf in item["upserted_leaves"]] + item["deleted_leaf_ids"]
+                if (command.entity_type != "split_row" or identities != [command.entity_id]
+                        or item["edited_field"] != (command.field_key or command.payload.get("field_key"))):
+                    raise ValueError("scalar FLOW commit differs from submitted edit")
+                events = [event for event in result.scope_events if event.scope_key == project]
+                if len(events) != 1:
+                    continue
+                for snapshot in snapshots:
+                    scope = snapshot.manifest.scope
+                    if scope.account_id != account_id or scope.project_id != project or scope.view_key != "flow":
+                        continue
+                    # An SSE may have installed this exact target before its
+                    # ACK arrived. Only a still-current, previously valid scope
+                    # may retain authority; a stale matching root is insufficient.
+                    if (any(snapshot is value for value in previously_valid)
+                            and snapshot.manifest.event_sequence >= events[0].event_sequence
+                            and any(patch["receipt"]["target_root"] == snapshot.manifest.content_hash
+                                    and patch["receipt"]["target_revision"] == snapshot.manifest.revision
+                                    and tuple(patch["project_ids"]) == scope.project_ids for patch in item["flow_scope_patches"])):
+                        with self._authority_lock:
+                            if (not self._closed and self._scope_epoch(scope) == invalidation_version
+                                    and self._memory_snapshots.get(_scope_key(scope)) is snapshot):
+                                self._mark_scope_validated(scope, invalidation_version)
+                                activated.append(snapshot)
+                        continue
+                    target = prepare_scalar_flow_candidate(snapshot, item, operation_id=delta["operation_id"],
+                        publication=delta["flow_publication"], event=events[0])
+                    if target is None:
+                        continue
+                    with self._authority_lock:
+                        key = _scope_key(scope)
+                        if (self._closed or self._scope_epoch(scope) != invalidation_version
+                                or self._memory_snapshots.get(key) is not snapshot):
+                            continue
+                        target = self._cache.commit_flow_candidate(target, base=snapshot)
+                        self._memory_snapshots[key] = target
+                        self._known_hashes[key] = target.manifest.content_hash
+                        self._mark_scope_validated(scope, invalidation_version)
+                        activated.append(target)
+            return tuple(activated)
+        except (ValueError, TypeError, KeyError) as exc:
+            raise SnapshotVerificationError("committed scalar FLOW verification failed") from exc
 
     def _prepare_committed_financial_candidates(self, result, command, account_id, *, invalidation_version=None):
         from .project_facts import CANONICAL_FINANCIAL_SCHEMA
@@ -2668,6 +2744,39 @@ class HttpCloudRuntime:
         for item in items:
             _validate_recoverable_mutation(item)
         return tuple(items)
+
+    def _try_apply_scalar_flow_event(self, scope, event):
+        """Consume the same complete-root receipt over ACK or scoped SSE."""
+        from .scalar_edit_delta import verified_scalar_delta
+
+        if (scope.view_key != "flow" or scope.project_id == "__org__" or event.entity_type != "split_row"
+                or not event.client_mutation_id or not isinstance(event.payload, dict)
+                or "committed_delta" not in event.payload):
+            return None
+        try:
+            delta = verified_scalar_delta(event.payload, event.content_hash, client_mutation_id=event.client_mutation_id)
+            if delta is None or not any(item.get("flow_scope_patches") for item in delta["projects"].values()):
+                return None
+            if set(delta["projects"]) != {scope.project_id} or delta["operation_id"] != event.operation_id:
+                raise ValueError("scalar FLOW event authority mismatch")
+        except (ValueError, TypeError, KeyError) as exc:
+            raise SnapshotVerificationError("scalar FLOW event verification failed") from exc
+        key = _scope_key(scope)
+        with self._authority_lock:
+            current = self._memory_snapshots.get(key)
+            if self._closed or current is None:
+                return None
+            if (self._scope_epoch(scope) == self._scope_validation_versions.get(key, 0)
+                    and current.manifest.event_sequence >= event.sequence):
+                return ()
+        result = MutationResult(event.revision, event.content_hash, event.sequence, event.payload,
+            scope_events=(MutationScopeEvent(scope.project_id, event.sequence, event.previous_scope_sequence),))
+        command = MutationCommand(event.operation, event.entity_type, event.entity_id, field_key=event.field_key,
+            expected_revision=event.revision, client_mutation_id=event.client_mutation_id)
+        _validate_mutation_result(result)
+        epoch = self._invalidate_authoritative_dependencies(event.payload)
+        return self._prepare_committed_flow_candidates(result, command, scope.account_id,
+                                                       invalidation_version=epoch) or None
 
     def _try_apply_project_event(self, scope, event):
         """Use the scalar ACK verifier for a scope-bound server notification."""
@@ -2853,6 +2962,15 @@ class HttpCloudRuntime:
                             if not publication_observation_pending:
                                 last_sequence = observed_sequence
                         yield event
+                        continue
+                    flow_candidates = self._try_apply_scalar_flow_event(scope, event)
+                    if flow_candidates is not None:
+                        last_sequence = observed_sequence = event.sequence
+                        publication_observation_pending = False
+                        if flow_candidates:
+                            snapshot = next(item for item in flow_candidates if item.manifest.scope == scope)
+                            yield replace(event, revision=snapshot.manifest.revision, content_hash=snapshot.manifest.content_hash,
+                                event_type="snapshot_reloaded", payload=snapshot.payload, previous_content_hash=known_hash)
                         continue
                     project_candidates = self._try_apply_project_event(scope, event)
                     if project_candidates is not None:

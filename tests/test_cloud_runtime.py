@@ -364,6 +364,23 @@ def test_flow_block_cache_roundtrip_and_one_bucket_delta_write(tmp_path, monkeyp
     assert cache.load(second.manifest).payload == second.payload
 
 
+def test_flow_candidate_rejects_a_concurrently_advanced_disk_event_cursor(tmp_path):
+    from costflow.services.cloud_runtime import SnapshotVerificationError, VerifiedSnapshotStore
+
+    cache = VerifiedSnapshotStore(tmp_path / "flow-candidate-event.sqlite", protector=_Protector())
+    base = _block_envelope(root_authority=True)
+    cache.activate_page(base)
+    target = _block_envelope(revision="r2", changed=True, root_authority=True)
+    newer = cache.advance_metadata_cursor(base, sequence=2)
+    with cache._connect() as conn:
+        blocks = conn.execute("SELECT bucket_id,payload FROM verified_flow_blocks ORDER BY bucket_id").fetchall()
+    with pytest.raises(SnapshotVerificationError, match="event base changed"):
+        cache.commit_flow_candidate(target, base=base)
+    assert cache.load_current(base.manifest.scope).manifest == newer.manifest
+    with cache._connect() as conn:
+        assert conn.execute("SELECT bucket_id,payload FROM verified_flow_blocks ORDER BY bucket_id").fetchall() == blocks
+
+
 @pytest.mark.parametrize("status,code,root_authority,accepted", [
     (404, "runtime_flow_manifest_missing", True, True),
     (404, "runtime_flow_manifest_missing", False, False),

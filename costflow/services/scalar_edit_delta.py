@@ -268,6 +268,10 @@ def verified_scalar_delta(authoritative, content_hash, *, client_mutation_id=Non
                 raise ValueError("scalar leaf revision transition is invalid")
         if "flow_leaf_change" in item:
             _verify_flow_leaf_change(item, project)
+        if "flow_scope_patches" in item:
+            from .scalar_flow_delta import verify_scalar_flow_patches
+
+            verify_scalar_flow_patches(item, operation_id=delta["operation_id"], publication=publication, project=project)
         if "presentation_schema" in item or "presentation_leaf" in item:
             display = item.get("presentation_leaf")
             if item.get("presentation_schema") != "project_flow_input.v1":

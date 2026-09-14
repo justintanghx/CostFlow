@@ -19,6 +19,43 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Activate note FLOW roots through client ACK and scoped events (overall implementation incomplete)
+
+- The real runtime submit and scoped subscription paths now consume the note
+  FLOW scope patches, validate their operation/leaf/project/revision/publication
+  bindings, and assemble candidates over the exact complete base root. Shared
+  context subtrees are retained only when their references match. Native footer,
+  row checksum and full envelope bindings are checked before activation.
+- Added explicit requested `project_ids` to the new scope patch: default and
+  explicit project selections can have identical business roots but distinct
+  server heads. The client selects the matching requested scope. No organization
+  row image is manufactured from a project image.
+- Activation reuses the encrypted bucket cache and checks both its base root
+  and event cursor inside SQLite's write transaction. In-memory installation
+  also checks scope invalidation epoch and baseline object identity. An SSE
+  installed before a late ACK remains valid only if that exact target was
+  already verified and no intervening invalidation occurred.
+- Exact server-admitted base roots can bridge notification-only cursor gaps in
+  FLOW, as already done for verified project roots. Other event consumers retain
+  their own cursor. Different roots, missing/invalid scope bindings and corrupted
+  target hashes cannot certify the candidate. No full manifest/body request is
+  needed for these accepted note patches.
+- Two real PostgreSQL/API cases passed, including two consecutive note edits,
+  actual persisted event payloads, separate runtime/cache instances for ACK and
+  subscription, late ACK and duplicate event behavior, both project-selection
+  variants, malformed receipt rejection, target-root corruption, and the existing
+  transactional rollback/full-read oracle. Both runtime adapters remain at one
+  initial manifest and body fetch. Their transport fixtures feed actual database
+  receipts; this is not two desktop processes or production SSE/network evidence.
+- Twenty-three cache regressions passed plus a new real SQLite cursor-race test:
+  a concurrently advanced disk cursor rejects the candidate and retains old
+  encrypted blocks/head. Total 26 distinct focused cases passed. Ruff/diff pass.
+- UI still receives a complete verified snapshot notification on the new SSE
+  path; Qt local repaint and selection/scroll preservation need end-to-end work.
+  Other scalar fields, organization FLOW roots, source updates, missing-event
+  recovery, production-scale time/memory qualification, final docs/Gate and
+  release remain incomplete. No migration, production write or deployment here.
+
 ### Publish project FLOW roots inside real note transactions (overall implementation incomplete)
 
 - The scalar remark path captures existing current-user project FLOW heads

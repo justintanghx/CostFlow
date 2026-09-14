@@ -96,6 +96,6 @@ async def publish_note_flow_scopes(cur, *, admitted, before_image, after_image, 
         if cur.rowcount != 1:
             raise ReadModelUnavailable("scalar FLOW data fence lost its committed root")
         receipt["rows_written"] += cur.rowcount
-        patches.append({"schema_version": "project_flow_scope_patch.v1", "receipt": receipt,
+        patches.append({"schema_version": "project_flow_scope_patch.v1", "project_ids": list(read.scope.project_ids), "receipt": receipt,
             "target_context": prepared.target_context, "upserts": [after_image], "deletes": []})
     return patches

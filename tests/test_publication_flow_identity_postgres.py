@@ -539,7 +539,7 @@ def test_flow_notification_keeps_data_root_and_digest_rows(postgres_dsn, monkeyp
 
 @pytest.mark.parametrize("postgres_dsn", ["083"], indirect=True)
 @pytest.mark.parametrize("scope_key", ["project-1", "__org__"])
-def test_scalar_edit_full_flow_context_binding(postgres_dsn, monkeypatch, scope_key, record_property):
+def test_scalar_edit_full_flow_context_binding(postgres_dsn, monkeypatch, scope_key, record_property, tmp_path):
     import asyncio
     import json
     import selectors
@@ -594,7 +594,11 @@ def test_scalar_edit_full_flow_context_binding(postgres_dsn, monkeypatch, scope_
                 with client.stream("GET", "/runtime/snapshots", params={"scope_key": scope_key, "view_key": "flow",
                                    "complete_flow": "true"}, headers=headers) as response:
                     assert response.status_code == 200, response.read()
-                    return read_flow_bundle(response.iter_raw())
+                    bundle = read_flow_bundle(response.iter_raw())
+                preferences = client.get("/runtime/flow/preferences", params={"scope_key": scope_key}, headers=headers)
+                assert preferences.status_code == 200
+                bundle["payload"]["preferences"] = preferences.json()["preferences"]
+                return bundle
 
             def differences(before, after, path=""):
                 if isinstance(before, dict) and isinstance(after, dict):
@@ -603,6 +607,107 @@ def test_scalar_edit_full_flow_context_binding(postgres_dsn, monkeypatch, scope_
                 return [path] if before != after else []
 
             baseline = complete()
+            if scope_key == "project-1":
+                from costflow.services.cloud_runtime import (
+                    CloudScope,
+                    HttpCloudRuntime,
+                    HttpxCloudRuntimeAdapter,
+                    MutationCommand,
+                    SessionReady,
+                    SnapshotEnvelope,
+                    VerifiedSnapshotStore,
+                    _manifest_from_payload,
+                )
+                from tests.test_cloud_runtime import _Adapter, _Protector
+
+                class RuntimeAdapter(_Adapter):
+                    def ensure_session_ready(self):
+                        return SessionReady("editor", "session", True)
+
+                # Both supported request scopes may have identical content roots.
+                # Route by the explicit project selection as well as the base root.
+                with client.stream("GET", "/runtime/snapshots", params={"scope_key": scope_key, "view_key": "flow",
+                        "complete_flow": "true", "project_ids": [scope_key]}, headers=headers) as alternate_response:
+                    assert alternate_response.status_code == 200
+                    alternate = read_flow_bundle(alternate_response.iter_raw())
+                assert alternate["payload"]["rows"].bucket_index.root == baseline["payload"]["rows"].bucket_index.root
+                flow_scope = CloudScope("editor", "local", scope_key, "flow")
+                first = SnapshotEnvelope(_manifest_from_payload(flow_scope, baseline), baseline["payload"])
+                adapter = RuntimeAdapter([first.manifest], [first])
+                cache = VerifiedSnapshotStore(tmp_path / "note-flow.sqlite", protector=_Protector())
+                runtime = HttpCloudRuntime(adapter, cache=cache)
+                runtime.load_authoritative_snapshot(flow_scope)
+                peer_adapter = RuntimeAdapter([first.manifest], [first])
+                peer_cache = VerifiedSnapshotStore(tmp_path / "peer-flow.sqlite", protector=_Protector())
+                peer_runtime = HttpCloudRuntime(peer_adapter, cache=peer_cache)
+                peer_runtime.load_authoritative_snapshot(flow_scope)
+
+                def apply_runtime_ack(response):
+                    ack = HttpxCloudRuntimeAdapter._mutation_result(response.model_dump(mode="json"))
+                    adapter.submit_mutation = lambda command, expected_user_id: ack
+                    mutation_id = ack.payload["committed_delta"]["client_mutation_id"]
+                    command = MutationCommand("update", "split_row", "published-1-0", field_key="remark",
+                        expected_revision=str(int(response.revision) - 1), client_mutation_id=mutation_id,
+                        idempotency_key=mutation_id)
+                    from copy import deepcopy
+
+                    from costflow.services.scalar_edit_delta import (
+                        value_hash,
+                        verified_scalar_delta,
+                    )
+                    from costflow.services.scalar_flow_delta import prepare_scalar_flow_candidate
+
+                    base_snapshot = cache.load_current(flow_scope)
+                    delta = ack.payload["committed_delta"]
+                    item = delta["projects"]["project-1"]
+                    for key, value in (("operation_id", "wrong-operation"), ("target_revision", "999999"),
+                                       ("changed_bucket_hashes", {"256": "0" * 64})):
+                        invalid = deepcopy(ack.payload)
+                        invalid["committed_delta"]["projects"]["project-1"]["flow_scope_patches"][0]["receipt"][key] = value
+                        with pytest.raises(ValueError):
+                            verified_scalar_delta(invalid, value_hash(invalid))
+                    invalid_item = deepcopy(item)
+                    next(patch for patch in invalid_item["flow_scope_patches"] if patch["project_ids"] == [])["receipt"]["target_root"] = "0" * 64
+                    with pytest.raises(ValueError, match="target root"):
+                        prepare_scalar_flow_candidate(base_snapshot, invalid_item, operation_id=delta["operation_id"],
+                            publication=delta["flow_publication"], event=next(e for e in ack.scope_events if e.scope_key == "project-1"))
+                    assert cache.load_current(flow_scope).manifest == base_snapshot.manifest
+                    runtime.submit_mutation(command, expected_user_id="editor")
+                    loaded = runtime.load_cached_complete_snapshot(flow_scope)
+                    assert loaded is not None
+                    assert (adapter.manifest_calls, adapter.snapshot_calls) == (1, 1)
+                    assert cache.load(loaded.manifest).payload["rows"].bucket_index.root == loaded.manifest.content_hash
+                    from costflow.services.cloud_runtime import ChangeEvent
+                    from tests.test_deferred_project_publication_postgres import _rows
+
+                    async def read_event():
+                        return (await _rows(repository,
+                            "select delivery_sequence,previous_scope_sequence,operation_id,revision,content_hash,authoritative_result,"
+                            "operation,entity_type,entity_id,field_key from business_change_events "
+                            "where audit_id=%s and scope_key='project-1'", (response.audit_id,)))[0]
+                    row = client.portal.call(read_event)
+                    event = ChangeEvent(sequence=row["delivery_sequence"], scope=flow_scope, revision=str(row["revision"]),
+                        content_hash=row["content_hash"], payload=row["authoritative_result"], event_type="mutation",
+                        client_mutation_id=mutation_id, previous_scope_sequence=row["previous_scope_sequence"],
+                        **{key: row[key] for key in ("operation_id", "operation", "entity_type", "entity_id", "field_key")})
+                    peer_adapter.event_streams.append([event])
+                    stream = peer_runtime.subscribe_scope_changes(flow_scope,
+                        last_event_id=peer_cache.load_current(flow_scope).manifest.event_sequence)
+                    received = next(stream)
+                    stream.close()
+                    assert received.event_type == "snapshot_reloaded" and received.content_hash == loaded.manifest.content_hash
+                    assert peer_cache.load_current(flow_scope).payload["rows"].bucket_index.root == loaded.manifest.content_hash
+                    assert (peer_adapter.manifest_calls, peer_adapter.snapshot_calls) == (1, 1)
+                    assert runtime._try_apply_scalar_flow_event(flow_scope, event) == ()
+                    # A late ACK after SSE must retain verified freshness without
+                    # rewriting buckets or reloading a complete generation.
+                    peer_adapter.submit_mutation = lambda command, expected_user_id: ack
+                    peer_runtime.submit_mutation(command, expected_user_id="editor")
+                    assert peer_runtime._scope_versions(flow_scope)[0] == peer_runtime._scope_versions(flow_scope)[1]
+                    assert peer_cache.load_current(flow_scope).manifest.content_hash == loaded.manifest.content_hash
+                    assert (peer_adapter.manifest_calls, peer_adapter.snapshot_calls) == (1, 1)
+                    return loaded
+
             assert next(row for row in baseline["payload"]["rows"] if row["row_key"] == "published-1-1")["values"]["warning_flags"] == ["unrecognized_cost_code"]
             for revision, (field, value) in enumerate((("remark", "Note delta"), ("split_amount", "35.75")), 1):
                 if field == "split_amount" and scope_key == "project-1":
@@ -617,9 +722,11 @@ def test_scalar_edit_full_flow_context_binding(postgres_dsn, monkeypatch, scope_
                 result = client.portal.call(commit)
                 if field == "remark" and scope_key == "project-1":
                     patches = result.authoritative["committed_delta"]["projects"]["project-1"].get("flow_scope_patches", [])
-                    assert len(patches) == 1
-                    patch = patches[0]
+                    assert {tuple(patch["project_ids"]) for patch in patches} == {(), ("project-1",)}
+                    patch = next(patch for patch in patches if patch["project_ids"] == [])
                     receipt = patch["receipt"]
+                    runtime_first = apply_runtime_ack(result)
+                    assert runtime_first.manifest.content_hash == receipt["target_root"]
                     candidate = baseline["payload"]["rows"].prepare_delta(
                         base_root=receipt["base_root"], target_context=patch["target_context"],
                         target_root=receipt["target_root"],
@@ -648,8 +755,11 @@ def test_scalar_edit_full_flow_context_binding(postgres_dsn, monkeypatch, scope_
                             client.portal.call(lambda: commit(value="rolled back note", revision=2))
                     assert client.portal.call(saved_state) == saved
                     result = client.portal.call(lambda: commit(value="Second note delta", revision=2))
-                    patch, = result.authoritative["committed_delta"]["projects"]["project-1"]["flow_scope_patches"]
+                    patch = next(patch for patch in result.authoritative["committed_delta"]["projects"]["project-1"]["flow_scope_patches"]
+                                 if patch["project_ids"] == [])
                     receipt = patch["receipt"]
+                    runtime_second = apply_runtime_ack(result)
+                    assert runtime_second.manifest.content_hash == receipt["target_root"]
                     candidate = candidate.prepare_delta(base_root=receipt["base_root"],
                         target_context=patch["target_context"], target_root=receipt["target_root"],
                         changed_bucket_hashes={int(k): v for k, v in receipt["changed_bucket_hashes"].items()},
