@@ -502,6 +502,23 @@ def test_scalar_edit_full_flow_context_binding(postgres_dsn, monkeypatch, scope_
                 changed = [key for key in before_rows if before_rows[key] != after_rows[key]]
                 record_property(field + "_row_changes", json.dumps({key: differences(before_rows[key], after_rows[key]) for key in changed}))
                 record_property(field + "_context_paths", json.dumps(differences(old_store.context, new_store.context)))
+                from costflow.services.flow_bucket_hash import bind_compact_flow_patch_context
+
+                # A target prepared from the old complete baseline must rebind
+                # logical identity as well as row checksums. Use all other
+                # independently read target metadata here, without pretending
+                # that this fixture constructs the full mutation context.
+                current_metadata = new_store.context["payload_metadata"]
+                previous_details = old_store.context["payload_metadata"]["presentation"]["metadata"]
+                target_details = {**current_metadata["presentation"]["metadata"],
+                    "base_logical_hash": previous_details["base_logical_hash"],
+                    "output_revision": previous_details["output_revision"]}
+                stale_context = {**new_store.context, "payload_metadata": {**current_metadata,
+                    "presentation": {**current_metadata["presentation"], "metadata": target_details}}}
+                rebound_context, rebound_manifest = bind_compact_flow_patch_context(
+                    stale_context, new_store.bucket_index.manifest())
+                assert rebound_context == new_store.context
+                assert rebound_manifest == new_store.bucket_index.manifest()
                 assert changed == ["published-1-0"]
                 item = result.authoritative["committed_delta"]["projects"]["project-1"]["flow_leaf_change"]
                 assert item["normalization_scope"] == {"scope_key": "project-1", "project_ids": ["project-1"],

@@ -19,6 +19,30 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Rebind complete FLOW logical identity when constructing bucket deltas (overall implementation incomplete)
+
+- Real scalar-edit bundle comparisons exposed a missing delta-context update:
+  `bind_compact_flow_patch_context` rebound row checksums but retained the old
+  `base_logical_hash` and native `output_revision`. Advancing data revision with
+  those stale fields cannot yield the same root as a complete authoritative read.
+- Complete native reads and compact delta binding now share the existing
+  `flow_projection.logical.v1` calculation. Its canonical schema and encoding
+  are unchanged. Negotiated independent-revision patches update the native
+  revision, complete base count and logical identity alongside row checksums;
+  server-filtered query contexts are rejected by this complete-only path.
+- Four PostgreSQL checks passed: real project/organization note and amount
+  commits compared against complete bundles, plus persisted compact delta and
+  outbox rollback cases. Seven native read-model checks and three bucket/context
+  bundle checks passed (14 total). Ruff and diff checks passed.
+- The parity test deliberately takes the other target metadata from a separate
+  full read, then proves stale logical bindings are repaired. It does not pretend
+  to construct all financial/rollup metadata from the mutation. Scope baseline
+  admission, complete mutation-context production, actual FLOW ACK/SSE root
+  publication and cache activation remain required. First-edit whole-record
+  materialization also remains: it protects legacy topology retirement and
+  cannot be narrowed without preserving that source/identity behavior.
+- No full-scale benchmark, final Gate, generated-doc pass or production change.
+
 ### Decouple complete FLOW cache freshness from notification delivery (overall implementation incomplete)
 
 - A real PostgreSQL registration reproduction rejected a newer independent FLOW

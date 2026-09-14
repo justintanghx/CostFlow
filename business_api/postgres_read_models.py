@@ -2964,14 +2964,10 @@ class PostgresReadModelProvider:
                     raise ReadModelUnavailable(
                         "flow query canonical inventory order differs from PostgreSQL"
                     )
-        base_logical_hash = _a8_canonical_hash(
-            {
-                "schema_version": "flow_projection.logical.v1",
-                "output_revision": output_revision,
-                "scope_hash": scope_hash,
-                "total_count": base_total_count,
-            }
-        )
+        from costflow.services.flow_bucket_hash import flow_projection_logical_hash
+
+        base_logical_hash = flow_projection_logical_hash(
+            output_revision=output_revision, scope_hash=scope_hash, total_count=base_total_count)
         query_hash = _flow_query_hash(flow_query) if flow_query is not None else ""
         logical_hash = (
             _a8_canonical_hash(

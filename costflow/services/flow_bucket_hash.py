@@ -80,6 +80,16 @@ def row_content_hash(manifest):
     return _hash({"schema": ROW_SCHEMA, "row_count": count, "buckets": hashes})
 
 
+def flow_projection_logical_hash(*, output_revision, scope_hash, total_count):
+    """Share the existing logical-v1 identity between complete and delta reads."""
+    if (type(output_revision) is not int or output_revision <= 0
+            or not isinstance(scope_hash, str) or re.fullmatch(r"[0-9a-f]{16}", scope_hash) is None
+            or type(total_count) is not int or total_count < 0):
+        raise ValueError("FLOW logical identity is malformed")
+    return _hash({"schema_version": "flow_projection.logical.v1",
+        "output_revision": output_revision, "scope_hash": scope_hash, "total_count": total_count})
+
+
 def bind_compact_flow_patch_context(context, manifest):
     """Bind changed row hashes into small context metadata without shared bodies."""
     metadata = dict(context["payload_metadata"])
@@ -96,6 +106,19 @@ def bind_compact_flow_patch_context(context, manifest):
     footer.update(result_content_hash=digest, projection_revision=context["revision"], total_count=manifest["row_count"])
     footer["content_hash"] = _hash(footer)
     details["authoritative_footer"] = footer
+    if metadata.get("content_revision_schema") == "flow_projection_revision.v1":
+        revision = context["revision"]
+        if not isinstance(revision, str) or re.fullmatch(r"[1-9][0-9]*", revision) is None:
+            raise ValueError("FLOW patch requires an independent data revision")
+        if "output_revision" in details:
+            details["output_revision"] = int(revision)
+        if "base_logical_hash" in details:
+            if metadata.get("query_hash") or footer.get("query_hash"):
+                raise ValueError("complete FLOW patch cannot contain a server query")
+            details["base_logical_hash"] = flow_projection_logical_hash(
+                output_revision=int(revision), scope_hash=footer["scope_hash"], total_count=manifest["row_count"])
+            if "base_total_count" in details:
+                details["base_total_count"] = manifest["row_count"]
     for key in ("full_content_hash", "result_content_hash"):
         if key in details:
             details[key] = digest
