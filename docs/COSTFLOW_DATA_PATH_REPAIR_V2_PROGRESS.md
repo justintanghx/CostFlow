@@ -19,6 +19,26 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Isolate FLOW display values after header selection (overall implementation incomplete)
+
+- Header-only local filtering still deep-copied excluded payloads after the
+  preceding identity-filter optimization. Reproduced this through the Qt local
+  repaint entry. Header filtering/sorting and hierarchy projection read input
+  rows without mutating them; import flash was the mutating pre-filter step.
+- Added opt-in result isolation to the existing header coordinator: select
+  first, deep-copy its result, then apply import flash. Local FLOW uses this
+  path. Other callers retain their prior isolation/order. Color filters still
+  read cell backgrounds, while import flash modifies row background only.
+- Fourteen Qt checks passed, including value/color header selection, excluded
+  payload copy rejection, retained nested-value isolation, import highlight
+  isolation, ACK/SSE/filter/group behavior and visible failure preservation.
+  Twelve existing hierarchy/cascade/financial-filter tests also passed (26
+  focused cases total), with Ruff/diff green. The color fixture was corrected
+  to use the existing normalized uppercase filter-color representation.
+- Unfiltered display isolation, hierarchy projection copies, repeated ancestor
+  scans and complete-scale performance acceptance remain outstanding. This is
+  not full P5 or V2 completion. No final Gate, migration or production mutation.
+
 ### Copy selected FLOW payloads after identity filtering (overall implementation incomplete)
 
 - Reproduced unnecessary copying through the actual project/source/status

@@ -6365,10 +6365,11 @@ class CloudAuthorityMixin:
                         changed = True
             rows = [row for row in rows if str(row.row_id) in keep_row_ids]
 
-        # Identity selection above only reads canonical rows. Clone the selected
-        # working set now, before import flash, hierarchy totals and draft
-        # overlays can mutate display rows. Excluded payloads stay untouched.
-        rows = copy.deepcopy(rows)
+        # Identity selection only reads canonical rows. FLOW also performs its
+        # non-mutating header selection before isolating the result below. Other
+        # views retain their established pre-filter display isolation boundary.
+        if mode != ViewMode.FLOW:
+            rows = copy.deepcopy(rows)
 
         if mode == ViewMode.COST_SUMMARY:
             summary_filter = getattr(self, "_v2_cost_summary_filter_for_presenter", None)
@@ -6379,11 +6380,16 @@ class CloudAuthorityMixin:
             if callable(filter_rows):
                 rows = list(filter_rows(rows))
 
-        rows, footer_scope = self._v2_cloud_filtered_rows_and_footer_scope(
-            rows,
-            mode,
-            external_filter_active=(record_ids is not None or row_ids is not None),
-        )
+        if mode == ViewMode.FLOW:
+            self._v2_cloud_filter_state_error = ""
+            rows = self._v2_apply_header_filters_to_rows(rows, isolate_result=True)
+            footer_scope = None
+        else:
+            rows, footer_scope = self._v2_cloud_filtered_rows_and_footer_scope(
+                rows,
+                mode,
+                external_filter_active=(record_ids is not None or row_ids is not None),
+            )
         complete = self._v2_snapshot_is_locally_complete(snapshot)
         if mode == ViewMode.FLOW:
             complete = complete and self._v2_flow_base_is_complete()

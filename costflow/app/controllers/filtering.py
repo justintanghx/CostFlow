@@ -1799,17 +1799,26 @@ class FilteringMixin:
         except Exception as e:
             print(f"_v2_clear_all_view_filters warning: {e}")
 
-    def _v2_apply_header_filters_to_rows(self, rows):
+    def _v2_apply_header_filters_to_rows(self, rows, *, isolate_result=False):
         """Apply persisted v2 header filters/sorts to freshly built GridRows."""
         # R13: 本次导入/更新新增的流程行短暂标色(就地改 background, 须在下方提前 return 之前)。
-        if hasattr(self, "_v2_apply_import_flash"):
+        if not isolate_result and hasattr(self, "_v2_apply_import_flash"):
             self._v2_apply_import_flash(rows)
         from costflow.services.grid_filter_sort import apply_header_state_to_hierarchy
+
+        def finish(selected):
+            if isolate_result:
+                from copy import deepcopy
+
+                selected = deepcopy(selected)
+                if hasattr(self, "_v2_apply_import_flash"):
+                    self._v2_apply_import_flash(selected)
+            return selected
 
         filters = getattr(self, "_v2_grid_header_filters", {}) or {}
         sorts = getattr(self, "_v2_grid_header_sorts", {}) or {}
         if not filters and not sorts:
-            return rows
+            return finish(rows)
         try:
             current_keys = {
                 c.key
@@ -1831,7 +1840,7 @@ class FilteringMixin:
             },
         )
         # 条 26: 合同台账筛选态下, 刚新增的合同行即使不匹配当前筛选也要保留显示(供在简约界面编辑)。
-        return self._v2_keep_just_added_ledger_rows(rows, result)
+        return finish(self._v2_keep_just_added_ledger_rows(rows, result))
 
     def _v2_keep_just_added_ledger_rows(self, all_rows, filtered_rows):
         """条 26: 把刚新增、被当前列筛选挡掉的合同台账行补回筛选结果末尾, 使其在简约界面里可编辑。"""

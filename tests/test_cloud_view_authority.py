@@ -5848,8 +5848,9 @@ def test_flow_group_and_split_visibility_are_local_and_zero_download(
     assert window._v2_dyn_grid.isRowHidden(1)
 
 
+@pytest.mark.parametrize("header_by_color", [False, True])
 def test_flow_project_source_and_status_filters_use_contract_fields_locally(
-    loaded_window, qapp, monkeypatch
+    loaded_window, qapp, monkeypatch, header_by_color
 ) -> None:
     window = loaded_window
     scope = _Scope("acct", "org", "project", "flow")
@@ -5942,6 +5943,28 @@ def test_flow_project_source_and_status_filters_use_contract_fields_locally(
     displayed.raw_cells["nested_display_test"]["value"] = "draft"
     assert rows[0].raw_cells["nested_display_test"] == {"value": "original"}
     assert window._v2_base_grid_rows is rows
+
+    # Header-only selection must also reject the excluded payload before copy.
+    rows[0].cell_backgrounds["flow_detail"] = "#ff0000"
+    window._v2_grid_header_filters = {
+        "flow_detail": HeaderFilterSpec(
+            column_key="flow_detail",
+            selected_colors={"#FF0000"} if header_by_color else None,
+            selected_values=None if header_by_color else {"Alpha"},
+        )
+    }
+    window._v2_flash_record_ids = {-1}
+    assert window._v2_apply_current_cloud_rows_locally()
+    displayed = window._v2_dyn_grid.grid_model().rows()[0]
+    from costflow.ui_colors import IMPORTED_NEW
+
+    assert displayed.background == IMPORTED_NEW
+    assert all(row.background is None for row in rows)
+    displayed.raw_cells["nested_display_test"]["value"] = "header draft"
+    assert rows[0].raw_cells["nested_display_test"] == {"value": "original"}
+    assert load_calls == 1
+    window._v2_grid_header_filters = {}
+    window._v2_flash_record_ids = set()
 
     refreshed_payload = _payload(
         scope,
