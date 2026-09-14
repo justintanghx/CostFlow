@@ -19,6 +19,28 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Owned normalization validation and full-scale SQL timeout (2026-09-14)
+
+- The server normalizer now validates its freshly created row/value collection
+  without copying it again. The validator's default still returns detached
+  row/value dictionaries; immutable FlowRowStore retention remains separately
+  guarded. Both modes run identical identity, structure and hierarchy checks.
+- `.codex/flow-owned-validation.xml`: 26 contract runtime tests passed,
+  including copied/owned parity and duplicate identity, missing parent,
+  conflicting structure and unsupported schema rejection. Input preservation
+  is checked on success and failure. Focused Ruff and diff checks passed.
+- `.codex/flow-owned-validation-small.xml`: the real PostgreSQL complete FLOW
+  API/decoder path passed (profiles-small).
+- `.codex/flow-owned-validation-full.xml`: the 40,003-row run FAILED before
+  normalization. PostgreSQL cancelled the detail SQL at its existing 15-second
+  statement timeout (complete-read stage 15,212.91 ms). The limit was not raised.
+  This is not a successful full-scale or performance acceptance result.
+- The captured estimated plan predicts 200 final rows for this 40,003-row
+  fixture and includes a correlated contract-entry aggregate with supplier
+  lookups. Investigate actual execution/cardinality and repeated work next;
+  estimated costs alone do not establish which node caused the timeout.
+- No final Gate, generated-symbol refresh, production change or release.
+
 ### FLOW normalization: bounded candidate binding (2026-09-14)
 
 - FLOW source selection now retains references rather than copying every raw

@@ -58,6 +58,45 @@ class ContractProvider:
         }
 
 
+@pytest.mark.parametrize("copy_rows", [True, False])
+@pytest.mark.parametrize("corruption", [None, "duplicate", "parent", "structure", "schema"])
+def test_owned_presentation_validation_keeps_all_checks(copy_rows, corruption):
+    from copy import deepcopy
+
+    from costflow.services.runtime_presentation import (
+        RuntimePresentationError,
+        validate_runtime_presentation_rows,
+    )
+
+    native = {"source_complete": True, "details": [
+        {"row_id": "leaf", "record_id": 1, "level": 0,
+         "recognized_project_id": "project-a", "remark": "original"}]}
+    original = deepcopy(native)
+    rows = normalize_runtime_snapshot("flow", native)["rows"]
+    assert native == original
+    if corruption == "duplicate":
+        rows.append(deepcopy(rows[0]))
+    elif corruption == "parent":
+        rows[0]["parent_row_key"] = rows[0]["values"]["parent_row_key"] = "absent"
+    elif corruption == "structure":
+        rows[0]["values"]["row_id"] = "other"
+    elif corruption == "schema":
+        rows[0]["presentation_schema_version"] = "unsupported"
+    before = deepcopy(rows)
+    if corruption:
+        with pytest.raises(RuntimePresentationError):
+            validate_runtime_presentation_rows("flow", rows, copy_rows=copy_rows)
+    else:
+        validated = validate_runtime_presentation_rows("flow", rows, copy_rows=copy_rows)
+        assert list(validated) == rows
+        if copy_rows:
+            assert validated[0] is not rows[0]
+            assert validated[0]["values"] is not rows[0]["values"]
+        else:
+            assert validated is rows
+    assert rows == before
+
+
 def test_contract_ledger_is_cloud_dropdown_authority():
     source = asyncio.run(_runtime_dropdown_candidate_source(ContractProvider(), "contract_ledger"))
     assert source["state"] == "ready"

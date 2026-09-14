@@ -1562,8 +1562,14 @@ def validate_runtime_presentation_rows(
     *,
     allow_external_parents: bool = False,
     preserve_verified: bool = False,
+    copy_rows: bool = True,
 ) -> Sequence[Mapping[str, Any]]:
-    """Validate identities and hierarchy for one ordered snapshot page."""
+    """Validate identities and hierarchy for one ordered snapshot page.
+
+    A producer owning freshly normalized rows may disable copying. Every
+    validation still runs; the input sequence is returned without mutation.
+    This does not confer the immutable-store guarantee of preserve_verified.
+    """
 
     from .flow_row_store import FlowRowStore, FlowValueDict
 
@@ -1579,7 +1585,7 @@ def validate_runtime_presentation_rows(
     by_row_key: dict[str, dict[str, Any]] = {}
 
     for raw_row in rows:
-        row = raw_row if preserve_verified else dict(raw_row)
+        row = raw_row
         row_key = _text(row.get("row_key"))
         if not row_key or row_key in seen_row_keys:
             raise RuntimePresentationError("runtime presentation row_key is missing or duplicated")
@@ -1650,7 +1656,7 @@ def validate_runtime_presentation_rows(
             ):
                 raise RuntimePresentationError("runtime presentation parent must precede its child")
 
-        if preserve_verified:
+        if preserve_verified or not copy_rows:
             normalized_row = row
         else:
             normalized_row = dict(row)
@@ -1663,7 +1669,7 @@ def validate_runtime_presentation_rows(
         elif clean_view == "fee_category":
             _validate_fee_category_row(normalized_row, by_row_key)
 
-    return rows if preserve_verified else tuple(normalized)
+    return rows if preserve_verified or not copy_rows else tuple(normalized)
 
 
 def _contract_attribution_alias(values: Mapping[str, Any]) -> str:

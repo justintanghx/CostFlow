@@ -155,7 +155,10 @@ disconnect detaches the consumer without cancelling that construction. Root/data
 registration precedes encoding, and response EOF follows successful construction.
 Warm responses retain their published bytes and Content-Length. This overlaps
 encoding and transfer only: native reading, normalization and root preparation
-still precede the first chunk. Corrupt or unsupported
+still precede the first chunk. Normalization binds contract candidates one row
+at a time and validates its newly owned rows without duplicating the complete
+row/value collection. Other validation callers retain copying by default;
+identity, hierarchy and structure checks run in both modes. Corrupt or unsupported
 responses do not silently downgrade or restart a paged download. Deploy the
 matching server before this client. The factory currently retains legacy
 content-hash compatibility; bucket-root financial delta activation and the

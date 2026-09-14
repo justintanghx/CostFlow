@@ -394,12 +394,13 @@ def normalize_runtime_snapshot(
         )
         for row in source_rows
     ]
-    rows = list(
-        validate_runtime_presentation_rows(
-            clean_view,
-            rows,
-            allow_external_parents=(clean_view == "flow" and bool(native.get("page_cursor"))),
-        )
+    # These dictionaries were just created above and are owned by this builder.
+    # Validate in place without duplicating the complete row/value collection.
+    validate_runtime_presentation_rows(
+        clean_view,
+        rows,
+        allow_external_parents=(clean_view == "flow" and bool(native.get("page_cursor"))),
+        copy_rows=False,
     )
     presentation = _presentation(
         clean_view,
