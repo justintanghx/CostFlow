@@ -19,6 +19,33 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Re-measure complete 40,003-row FLOW after display-path repairs (overall implementation incomplete)
+
+- Ran the existing real PostgreSQL complete-api-40000-root case at source
+  44f2606c. The isolated fixture and complete response passed: 40,003 rows,
+  verified end/EOF, exactly one server and one independent client bucket build,
+  and retained canonical hash parity. Test wall clock was 105.56 seconds;
+  fixture setup and the separate reference-hash comparison are outside the
+  recorded request-to-result duration. JUnit: .codex/flow-current-40000.xml.
+- Recorded request-to-result 57,456.39 ms, complete read 11,360.20 ms,
+  normalization 6,562.45 ms, compact wrapper 0.03 ms, bundle encoding 7,907.49 ms,
+  and client decode/verification 13,675.78 ms. The collector's transfer field
+  was 43,780.61 ms and includes waiting for server response preparation in this
+  in-process HTTP fixture; it is not evidence of a 43-second network transfer.
+  Compressed body: 3,891,118 bytes; decoded body: 69,440,258 bytes.
+- This contradicts complete-load performance acceptance: the path remains well
+  above 15 seconds even though it is complete and functionally consistent.
+  Service normalization/encoding and client decoding need deeper CPU profiling;
+  recorded server substages are not an exhaustive partition of server time.
+  The result does not support blaming bandwidth or claiming UI-only repairs
+  solved full-load latency. The test does not measure actual Qt grid application.
+- Host svchost PID 25728 still had 37,128,183,808 private bytes when sampled.
+  This run is diagnostic, not a clean-host P95 benchmark. Server and client run
+  in one Python process, so its sampled memory cannot qualify either separate
+  memory cap. No host service, production data, migration or release was changed.
+  Other V2 implementation, clean-environment performance and final Gate remain
+  incomplete; retain all original thresholds.
+
 ### Keep post-increment FLOW presentation current, including empty filters (overall implementation incomplete)
 
 - Extended actual Qt grouping-toggle coverage after ACK/SSE. Four cases exposed
