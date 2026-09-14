@@ -2246,6 +2246,7 @@ class PostgresReadModelProvider:
                 recognized_project_sql,
                 split_amount_sql=split_amount_sql,
                 recognized_project_name_sql=recognized_project_name_sql,
+                materialize_values=complete_scan,
             ) if patch_row_ids is None else "''::text"
             adjustment_join_sql = (
                 "left join flow_history_logs adjustment "
@@ -5318,6 +5319,7 @@ def _flow_canonical_row_sql(
     *,
     split_amount_sql: str = "coalesce(leaf.split_amount, 0)",
     recognized_project_name_sql: str = "leaf.recognized_project_name",
+    materialize_values: bool = False,
 ) -> str:
     identity = {
         "row_key": "leaf.row_id",
@@ -5334,6 +5336,7 @@ def _flow_canonical_row_sql(
         "recognized_project_id": recognized_project_sql,
     }
     expressions = []
+    values = []
     for field in FLOW_CANONICAL_CONTENT_FIELDS:
         expression = identity.get(field)
         if expression is None:
@@ -5343,7 +5346,14 @@ def _flow_canonical_row_sql(
                 recognized_project_name_sql=recognized_project_name_sql,
             )
         value = f"coalesce(({expression})::text, '')"
+        values.append(value)
         expressions.append(f"octet_length(convert_to({value}, 'UTF8'))::text || ':' || {value}")
+    if materialize_values:
+        # Evaluate expensive display/money expressions once per field. The
+        # ordinality keeps the existing length-prefixed canonical byte order.
+        expressions = ["(select string_agg(octet_length(convert_to(canonical.value,'UTF8'))::text "
+            "|| ':' || canonical.value, '' order by canonical.position) "
+            "from unnest(array[" + ",".join(values) + "]) with ordinality canonical(value,position))"]
     allocation = "coalesce(manual.leaf_overrides_json::jsonb->>'attributed_contract','')"
     expressions.append(f"case when {allocation}='' then '' else 'allocation_line_id:' || "
                        f"octet_length(convert_to({allocation},'UTF8'))::text || ':' || {allocation} end")

@@ -19,6 +19,30 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Actual SQL plan and canonical field evaluation (2026-09-14)
+
+- `.codex/flow-actual-plan.xml`: 40,003-row API/decoder test passed; actual SQL
+  execution 9,200.339 ms. Contract subplan's rounded per-loop time totals about
+  480 ms, sibling aggregate about 756 ms. Most additional elapsed time appears
+  at the final output-expression node; this rejects contract lookup as the
+  primary bottleneck in this fixture. The process handle disappeared after
+  completion; the completed JUnit was read back (zero failures/errors).
+- Complete scans now form canonical field values once in an ordered array and
+  length-prefix those values through ordinality. The previous implementation
+  repeats each field expression for byte length and content. The canonical
+  field order, UTF-8 byte lengths and optional allocation suffix are unchanged;
+  paged and other readers retain the reference expression.
+- `.codex/flow-canonical-once-parity.xml`: all 3 real PostgreSQL full/reference
+  parity cases passed, covering organization, project and empty scope.
+- `.codex/flow-canonical-once-comparison.xml`: full 40,003-row path passed.
+  Same-snapshot current/prior/prior/current SQL times: 9,932.638 / 11,536.027 /
+  9,449.250 / 9,196.140 ms. The improvement is modest, not a major latency fix.
+  All four scans returned 40,003 rows under the unchanged 15-second SQL limit.
+- Diagnostic request-to-result 157,051.85 ms includes four extra EXPLAIN
+  executions. Normalization 14,607.50 ms, encoding 20,953.17 ms and client decode
+  25,679.81 ms remain substantial. This is not production/P95 acceptance.
+- Focused Ruff/diff checks passed. No production change, final Gate or release.
+
 ### Active-source cardinality and controlled SQL comparison (2026-09-14)
 
 - Replaced COALESCE on the active-source column in the complete code-input

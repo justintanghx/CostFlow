@@ -1573,7 +1573,8 @@ def test_complete_flow_bundle_without_project_financial_publication(postgres_dsn
                 record_property("complete_scope_plan", json.dumps(conn.execute("explain (format json) " + sql, params).fetchone()))
                 compare_jit = os.environ.get("COSTFLOW_COMPARE_FLOW_JIT") == "1"
                 compare_source = os.environ.get("COSTFLOW_COMPARE_SOURCE_ACTIVE") == "1"
-                if compare_jit or compare_source or os.environ.get("COSTFLOW_COMPARE_HISTORY_FILTER") == "1":
+                compare_canonical = os.environ.get("COSTFLOW_COMPARE_CANONICAL_VALUES") == "1"
+                if compare_jit or compare_source or compare_canonical or os.environ.get("COSTFLOW_COMPARE_HISTORY_FILTER") == "1":
                     from psycopg.errors import QueryCanceled
 
                     history_filter = """                    and exists(select 1 from flow_history_keys matching_history
@@ -1586,10 +1587,18 @@ def test_complete_flow_bundle_without_project_financial_publication(postgres_dsn
                         active_filter = "(source.is_deleted=0 or source.is_deleted is null)"
                         assert sql.count(active_filter) == 2
                         prior = sql.replace(active_filter, "coalesce(source.is_deleted,0)=0")
+                    if compare_canonical:
+                        from business_api.postgres_read_models import _flow_canonical_row_sql
+
+                        current_canonical = _flow_canonical_row_sql("leaf.recognized_project_id", materialize_values=True)
+                        assert sql.count(current_canonical) == 1
+                        prior = sql.replace(current_canonical, _flow_canonical_row_sql("leaf.recognized_project_id"), 1)
                     original_jit = conn.execute("show jit").fetchone()["jit"]
                     comparison_label = "flow_jit_comparison" if compare_jit else "history_filter_comparison"
                     if compare_source:
                         comparison_label = "source_active_comparison"
+                    if compare_canonical:
+                        comparison_label = "canonical_values_comparison"
                     modes = ("on", "off", "off", "on") if compare_jit else ("current", "prior", "prior", "current")
                     completed = set()
                     # Counterbalance cache/order effects without changing the
@@ -1606,7 +1615,7 @@ def test_complete_flow_bundle_without_project_financial_publication(postgres_dsn
                         except QueryCanceled:
                             record_property(comparison_label, json.dumps({"attempt": attempt,
                                 "mode": mode, "timed_out": True}))
-                            if compare_source and mode == "current":
+                            if (compare_source or compare_canonical) and mode == "current":
                                 raise
                             continue
                         completed.add(mode)
@@ -1618,7 +1627,7 @@ def test_complete_flow_bundle_without_project_financial_publication(postgres_dsn
                             "temp_read_blocks": root.get("Temp Read Blocks", 0),
                             "temp_written_blocks": root.get("Temp Written Blocks", 0),
                             "jit_timing": plan.get("JIT", {}).get("Timing", {})}))
-                    if compare_source:
+                    if compare_source or compare_canonical:
                         # The known slow predecessor may time out; the current
                         # query must still finish under the unchanged limit.
                         assert "current" in completed
