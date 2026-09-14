@@ -19,6 +19,37 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Profile complete FLOW and distinguish current presentation from compatibility (overall implementation incomplete)
+
+- Corrected the preceding measurement scope: complete-api-40000-root negotiated
+  root/bucket transport but omitted X-CostFlow-Presentation-Contract, so its
+  57,456 ms result measures legacy presentation compatibility. Added a separate
+  complete-api-40000-current case on schema 083 that sends the same current
+  presentation header as the runtime and asserts the returned v4 contract.
+  Existing compatibility cases remain intact.
+- Extended the existing stage wrappers with opt-in cProfile files using
+  COSTFLOW_PROFILE_FLOW_STAGES=1; JUnit records their paths. Normal tests do not
+  enable profiling. Added the client bundle-reader stage to existing timing.
+  The profiled legacy full case passed (154.78 s test wall time). Profiles show
+  28.4 million normalization calls, including 40,003 legacy display-alias calls;
+  encoding spends heavily in bounded subtree probing and edit-template keys;
+  decoding made 8.84 million freeze_flow_value calls. Profile timings include
+  instrumentation overhead and are not acceptance measurements.
+- The unprofiled current v4 complete case passed with 40,003 rows and verified
+  end: request 54,533.59 ms, read 11,264.01 ms, normalization 6,249.39 ms,
+  encoding 8,018.07 ms, decode 12,821.88 ms. Body sizes were 3,990,787 compressed
+  and 69,560,311 decoded bytes. JUnit: .codex/flow-current-v4-40000.xml.
+- Tried native-scalar-container batch freezing; 101 focused bundle tests passed,
+  but the same unprofiled complete v4 case measured request 55,495.08 ms and
+  decode 13,111.87 ms (.codex/flow-current-v4-freeze.xml). This did not demonstrate
+  improvement, so the product change and its implementation-specific tests were
+  removed. Only the useful profiling and current-protocol coverage are retained.
+- Ruff/diff passed. No product performance improvement is claimed from this
+  checkpoint. Further hotspot isolation is required; host-memory and in-process
+  measurement limitations remain as recorded below. Whole V2, 15-second full
+  loading, other thresholds, final Gate and release remain incomplete. No
+  production change or migration was performed.
+
 ### Re-measure complete 40,003-row FLOW after display-path repairs (overall implementation incomplete)
 
 - Ran the existing real PostgreSQL complete-api-40000-root case at source

@@ -1249,12 +1249,13 @@ def test_complete_flow_digest_does_not_retain_legacy_row_text():
     assert streamed[2] == streamed[4] == ()
 
 
-@pytest.mark.parametrize(("postgres_dsn", "extra_rows", "flow_root"), [
-    pytest.param("077", 0, False, id="legacy-small"), pytest.param("080", 0, True, id="root-small"),
-    pytest.param("077", 40000, False, id="complete-api-40000"),
-    pytest.param("080", 40000, True, id="complete-api-40000-root"),
+@pytest.mark.parametrize(("postgres_dsn", "extra_rows", "flow_root", "current_presentation"), [
+    pytest.param("077", 0, False, False, id="legacy-small"), pytest.param("080", 0, True, False, id="root-small"),
+    pytest.param("077", 40000, False, False, id="complete-api-40000"),
+    pytest.param("080", 40000, True, False, id="complete-api-40000-root"),
+    pytest.param("083", 40000, True, True, id="complete-api-40000-current"),
 ], indirect=["postgres_dsn"])
-def test_complete_flow_bundle_without_project_financial_publication(postgres_dsn, monkeypatch, extra_rows, flow_root, record_property, tmp_path):
+def test_complete_flow_bundle_without_project_financial_publication(postgres_dsn, monkeypatch, extra_rows, flow_root, current_presentation, record_property, tmp_path):
     import threading
     from contextlib import contextmanager
 
@@ -1262,6 +1263,7 @@ def test_complete_flow_bundle_without_project_financial_publication(postgres_dsn
     from business_api.models import UserContext
     from business_api.runtime_snapshot_cache import RuntimeSnapshotCache
     from costflow.services.cloud_financial_display import build_cloud_financial_display
+    from costflow.services.runtime_presentation import PRESENTATION_CONTRACT_VERSION
     from scripts.phase9_staging_client_performance import _LiveHttp
     from tests.test_business_api_runtime_events import _client, _headers
 
@@ -1269,6 +1271,7 @@ def test_complete_flow_bundle_without_project_financial_publication(postgres_dsn
 
     if extra_rows:
         import importlib
+        import os
         import time
 
         def timed_stage(module, name, label):
@@ -1276,10 +1279,21 @@ def test_complete_flow_bundle_without_project_financial_publication(postgres_dsn
 
             def measured(*args, **kwargs):
                 started = time.perf_counter()
+                profile = None
+                if os.environ.get("COSTFLOW_PROFILE_FLOW_STAGES") == "1":
+                    import cProfile
+
+                    profile = cProfile.Profile()
                 try:
+                    if profile is not None:
+                        return profile.runcall(original, *args, **kwargs)
                     return original(*args, **kwargs)
                 finally:
                     record_property(label, (time.perf_counter() - started) * 1000)
+                    if profile is not None:
+                        path = tmp_path / f"{label}.prof"
+                        profile.dump_stats(str(path))
+                        record_property(f"{label}_profile", str(path))
 
             monkeypatch.setattr(module, name, measured)
 
@@ -1288,6 +1302,7 @@ def test_complete_flow_bundle_without_project_financial_publication(postgres_dsn
             ("business_api.app", "_compact_runtime_payload", "server_compact_ms"),
             ("business_api.app", "canonical_snapshot_content_hash", "server_canonical_ms"),
             ("business_api.runtime_snapshot_transfer", "encode_flow_bundle", "server_bundle_ms"),
+            ("costflow.services.flow_bundle", "read_flow_bundle", "client_bundle_read_ms"),
         ):
             timed_stage(importlib.import_module(module_name), name, label)
         timed_stage(PostgresReadModelProvider, "read_complete_flow_projection_at_event", "server_complete_read_ms")
@@ -1360,6 +1375,7 @@ def test_complete_flow_bundle_without_project_financial_publication(postgres_dsn
             collector.client = RecordingClient()
             collector.business_url = "http://testserver"
             collector._headers = lambda: {**_headers(), "X-CostFlow-Operation-Id": "complete-api-fixture",
+                **({"X-CostFlow-Presentation-Contract": PRESENTATION_CONTRACT_VERSION} if current_presentation else {}),
                 **({"X-CostFlow-Flow-Root": "flow_bucket_root.v1",
                     "X-CostFlow-Flow-Row-Hash": "flow_row_buckets.v1"} if flow_root else {})}
             collector.timeout_seconds = 180
@@ -1401,6 +1417,9 @@ def test_complete_flow_bundle_without_project_financial_publication(postgres_dsn
                 record_property(key, value)
             record_property("in_process_request_ms", elapsed)
             payload = result["payload"]
+            record_property("presentation_contract_version", payload["presentation_contract_version"])
+            if current_presentation:
+                assert payload["presentation_contract_version"] == PRESENTATION_CONTRACT_VERSION
             assert payload["complete"] and len(payload["rows"]) == extra_rows + 3
             if extra_rows:
                 # Compare the retained token encoding with the current encoder
