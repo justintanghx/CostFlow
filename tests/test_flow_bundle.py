@@ -990,6 +990,18 @@ def test_v4_profile_capacity_and_large_values_fall_back_losslessly(monkeypatch):
     assert read_flow_bundle([encoded]) == {**metadata, "payload": payload}
 
 
+@pytest.mark.parametrize("before,after", [(False, 0), (1, 1.0), (0.0, -0.0), ([True], [1])])
+def test_v4_repeated_profiles_preserve_json_distinct_equal_python_values(before, after):
+    metadata, payload = _profile_fixture()
+    for index, row in enumerate(payload["rows"]):
+        row["tooltips"] = {"remark": {"params": {"value": before if index < 2 else after}}}
+    metadata["full_content_hash"] = canonical_flow_content_hash(payload["rows"])
+    metadata["content_hash"] = canonical_snapshot_content_hash(payload)
+    encoded = encode_flow_bundle(metadata, payload, row_encoding="normalized-row-arrays.v4")
+    result = read_flow_bundle([encoded])
+    assert json.dumps(result["payload"], sort_keys=True) == json.dumps(payload, sort_keys=True)
+
+
 def test_v4_singleton_profiles_before_shared_profiles_keep_correct_row_binding():
     metadata, payload = _profile_fixture()
     payload["rows"][0]["field_revisions"] = {"remark": 999}

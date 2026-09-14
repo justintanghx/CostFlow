@@ -19,6 +19,48 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Reuse consecutive bounded FLOW row display profiles
+
+- The retained current full-scale profile (`.codex/flow-next-profile-summary.json`)
+  identifies row-profile construction as a separate encoder cost: 40,003 canonical
+  profile-key constructions, 8.537 s cumulative profiled build time. The encoder
+  already emits a bounded shared dictionary; its construction still reprobed and
+  serialized identical neighboring configurations.
+- Reuse only the previous admitted candidate's key after structural equivalence
+  and exact JSON scalar-type comparison. The pointer references an existing
+  bounded candidate, not a second growing cache. Catalog size/byte/node limits,
+  singleton remapping, arbitrary inline fallback and content/root checks remain.
+- Python equality alone is insufficient: false/zero, integer/float and signed
+  floating zero must remain distinct. Added complete v4 wire roundtrips for those
+  cases, including nested lists. The initial strict-compare-first implementation
+  regressed alternating profiles and was replaced with a native inequality fast
+  exit before the strict comparison.
+- `.codex/flow-profile-reuse.xml`: 127 codec tests passed before the inequality
+  fast exit. Final focused profile checks in `.codex/flow-profile-reuse-final.xml`:
+  15 passed. Same-process 40,000-row old/new/new/old fixture comparison retained
+  byte-equivalent catalogs/references: repeated old 1533.79/1565.98 ms, new
+  767.56/777.94 ms; alternating old 1377.66/1396.85 ms, new 1454.79/1347.86 ms.
+  Raw final observations: `.codex/flow-profile-reuse-ab-final.json`; the rejected
+  preliminary comparison remains `.codex/flow-profile-reuse-ab.json`.
+- Extended the existing complete FLOW diagnostic with `server_profiles_ms` and
+  opt-in `profile_input_rows/profile_key_calls` from that stage's profiler. This
+  records actual full-fixture reuse without adding a production counter or a
+  parallel benchmark framework. Full diagnostic result:
+  `.codex/flow-profile-reuse-full.xml`: one real 40,003-row API case passed;
+  only 2 calls to `profile_key` (previous full profile: 40,003). Profiled profile
+  construction was 7,679.48 ms; total request 118,867.98 ms, native read
+  21,973.57 ms, encoding 23,208.07 ms and decode 24,655.86 ms. Payload bytes were
+  53,840,764 decoded / 3,634,243 compressed. Only profile construction was under
+  cProfile; the whole-path result remains far over 15 s and is not a calibrated
+  before/after comparison. Ruff/diff checks passed.
+- Still structurally incomplete: `materialize()` normalizes and hashes all rows,
+  then `encode_flow_bundle()` builds the complete compressed bytes before
+  `flow_bundle_response()` starts chunking them. This does not overlap database
+  consumption, encoding and client decoding. Reuse is a local improvement, not
+  completion of the planned one-scan/encoding and memory pipeline. Full P0-P9,
+  15-second acceptance, default root activation, final Gate and release remain
+  incomplete. No production/resource configuration, migration or cleanup.
+
 ### Avoid recursively freezing reconstructed edit templates per FLOW row
 
 - A fresh 40,003-row profiled run on `1ccf9edd` exposed 8,120,908 calls

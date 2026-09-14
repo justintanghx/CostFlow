@@ -24,13 +24,30 @@ def row_profile(row):
     return {key: value for key, value in row.items() if key in FIELDS}
 
 
+def _same_json_profile(left, right):
+    """Reuse a bounded prior profile without merging JSON-distinct scalars."""
+    if type(left) is not type(right):
+        return False
+    if left is right:
+        return True
+    if isinstance(left, dict):
+        return left.keys() == right.keys() and all(_same_json_profile(value, right[key]) for key, value in left.items())
+    if isinstance(left, (list, tuple)):
+        return len(left) == len(right) and all(_same_json_profile(a, b) for a, b in zip(left, right, strict=True))
+    if isinstance(left, float):
+        return repr(left) == repr(right)  # In particular, 0.0 and -0.0 differ on the wire.
+    return left == right
+
+
 def build_profiles(rows):
     candidates = {}
     references = array("h")
     size = 0
+    previous_profile, previous_key = None, None
     for row in rows:
         profile = row_profile(row)
-        key = profile_key(profile)
+        key = previous_key if (previous_key is not None and profile == previous_profile
+            and _same_json_profile(profile, previous_profile)) else profile_key(profile)
         if key is None:
             references.append(-1)
             continue
@@ -42,6 +59,7 @@ def build_profiles(rows):
         else:
             references.append(-1)
             continue
+        previous_profile, previous_key = candidates[key][0], key
         references.append(candidates[key][2])
     profiles, remap = [], []
     for profile, count, _ in candidates.values():

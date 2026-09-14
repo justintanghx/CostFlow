@@ -1453,6 +1453,10 @@ def test_complete_flow_bundle_without_project_financial_publication(postgres_dsn
                         path = tmp_path / f"{label}.prof"
                         profile.dump_stats(str(path))
                         record_property(f"{label}_profile", str(path))
+                        if label == "server_profiles_ms":
+                            record_property("profile_input_rows", len(args[0]))
+                            record_property("profile_key_calls", sum(entry.callcount for entry in profile.getstats()
+                                if getattr(entry.code, "co_name", None) == "profile_key"))
 
             monkeypatch.setattr(module, name, measured)
 
@@ -1461,6 +1465,7 @@ def test_complete_flow_bundle_without_project_financial_publication(postgres_dsn
             ("business_api.app", "_compact_runtime_payload", "server_compact_ms"),
             ("business_api.app", "canonical_snapshot_content_hash", "server_canonical_ms"),
             ("business_api.runtime_snapshot_transfer", "encode_flow_bundle", "server_bundle_ms"),
+            ("costflow.services.flow_row_profiles", "build_profiles", "server_profiles_ms"),
             ("costflow.services.flow_bundle", "read_flow_bundle", "client_bundle_read_ms"),
         ):
             timed_stage(importlib.import_module(module_name), name, label)
