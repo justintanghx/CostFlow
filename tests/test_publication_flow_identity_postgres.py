@@ -1115,8 +1115,16 @@ def test_flow_content_index_scoped_updates_and_rollback(postgres_dsn, extra_node
             async with repository._pool.connection() as conn:
                 async with conn.cursor() as cur:
                     for selected in (scope, peer_scope):
+                        class InitialCursor:
+                            def __getattr__(self, name):
+                                return getattr(cur, name)
+
+                            async def execute(self, query, params=()):
+                                assert not query.startswith("delete from business_flow_content_nodes")
+                                return await cur.execute(query, params)
+
                         started = perf_counter()
-                        first = await persist_flow_content_index(cur, scope=selected, context=context,
+                        first = await persist_flow_content_index(InitialCursor(), scope=selected, context=context,
                             index=index, event_sequence=1)
                         record_property("initial_node_registration_ms", (perf_counter() - started) * 1000)
                         record_property("initial_node_count", len(store))
@@ -1242,6 +1250,20 @@ def test_flow_content_index_scoped_updates_and_rollback(postgres_dsn, extra_node
                     with pytest.raises(ValueError, match="lost its baseline"):
                         await persist_flow_content_patch(cur, membership, operation_id="pre-rebase-edit")
                     assert await state() == rebased
+                    # A later full baseline must still remove obsolete nodes
+                    # from this scope while retaining the peer scope verbatim.
+                    reduced_context = {**rebase_context, "revision": "6"}
+                    removed_id = store[2]["row_key"]
+                    reduced_index = rebase_index.changed(context=reduced_context, deletes=[removed_id])
+                    reduced = await persist_flow_content_index(cur, scope=scope, context=reduced_context,
+                        index=reduced_index, event_sequence=6, expected_root=rebase_index.root)
+                    assert reduced["rows_written"] == 2
+                    await conn.commit()
+                    reduced_state = await state()
+                    assert [r for r in reduced_state[0] if r["scope_hash"] == peer_scope.scope_hash] == [
+                        r for r in rebased[0] if r["scope_hash"] == peer_scope.scope_hash]
+                    assert [r for r in reduced_state[0] if r["scope_hash"] == scope.scope_hash] == [
+                        r for r in rebased[0] if r["scope_hash"] == scope.scope_hash and r["row_id"] != removed_id]
         finally:
             await repository._pool.close()
 

@@ -358,6 +358,8 @@ async def persist_flow_content_index(cur, *, scope, context, index, event_sequen
     # The scope lock and absent parent head prove there are no prior nodes:
     # their immediate FK prevents orphan rows. Existing baselines still upsert.
     written = 1 + await _write_hashes(cur, scope, rows, new_scope=head is None)
+    if head is None:
+        return {"root": manifest["root"], "rows_written": written}
     await cur.execute("delete from business_flow_content_nodes where org_id=%s and scope_hash=%s "
                       "and not(row_id=any(%s::text[]))",
                       (scope.org_id, scope.scope_hash, [row["node_key"] for row in rows]))

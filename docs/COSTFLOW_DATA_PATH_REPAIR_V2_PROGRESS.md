@@ -19,6 +19,26 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Skip obsolete-node scanning on first FLOW registration
+
+- The scope-locked absent-head branch now returns immediately after its first
+  insert. It no longer builds the full identity parameter list and scans newly
+  inserted nodes to delete supposedly old rows. The immediate FK proves no old
+  nodes existed. Existing-head replacement retains the deletion query.
+- Extended real PostgreSQL assertions reject that DELETE on first registration;
+  a later complete baseline explicitly removes one node, preserves every other
+  node's physical version and leaves the peer scope unchanged. Small and 40,100
+  node cases pass along with actual HTTP profile negotiation (3 tests, 41.52s).
+- Full-node initial registrations measured 3,908.21/3,989.36 ms versus preceding
+  3,980.88/4,067.68 ms. This is a modest scan reduction, not a demonstrated full
+  load/P95 improvement. No new complete 40k business-payload timing was needed
+  for this branch: the full-node database path and small real HTTP path cover
+  this change. The prior full-load result remains far above 15 seconds.
+- JUnit .codex/flow-initial-no-prune.xml; Ruff/diff checks passed. Continue with
+  the larger read/normalization/decode costs. Overall goal, desktop activation,
+  final Gate/docs generation, migration rehearsal and release remain incomplete.
+  No production writes, cleanup or deployment.
+
 ### Skip conflict-update arbitration for proven first FLOW registration
 
 - Under the existing scope advisory lock, an absent head proves that its nodes
