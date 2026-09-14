@@ -156,7 +156,14 @@ split amounts, recognized suppliers, contract attribution and dynamic-cost inclu
 atomic row/root successor. Financial edits bind the
 new authoritative financial contract, status, rollups and footer in the same
 transaction; consecutive edits advance the data fence without a complete GET.
-This does not yet cover organization FLOW roots or all scalar edit fields.
+An existing implicit organization FLOW root can advance in the same transaction,
+using a separately read organization row image and organization financial metadata.
+The organization subscriber consumes the existing project event; no global financial
+write or global event is introduced. SSE filters organization totals out of project
+subscriptions and differently selected organization scopes, then rebinds the message
+hash. Scalar receipts bypass complete FLOW enrichment in the real events endpoint.
+Explicit organization selections, source-filtered roots, project moves and source
+import root deltas are not yet covered by this same-project receipt path.
 Native FLOW marks its inclusion flag as already resolved from leaf overrides
 and source rules. Display normalization preserves that authority and keeps the
 separate source flag unchanged; it must not recompute a leaf decision from the

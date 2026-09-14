@@ -589,6 +589,17 @@ def test_scalar_edit_full_flow_context_binding(postgres_dsn, monkeypatch, scope_
         async def user_from_bearer(self, token):
             return user
 
+    import business_api.app as api
+
+    actual_stream = api.sse_event_stream
+    async def one_frame(*args, **kwargs):
+        stream = actual_stream(*args, **kwargs)
+        try:
+            yield await anext(stream)
+        finally:
+            await stream.aclose()
+    monkeypatch.setattr(api, "sse_event_stream", one_frame)
+
     _run_async(seed())
     repository = PostgresBusinessRepository(postgres_dsn)
     provider = PostgresReadModelProvider(postgres_dsn)
@@ -616,7 +627,7 @@ def test_scalar_edit_full_flow_context_binding(postgres_dsn, monkeypatch, scope_
                 return [path] if before != after else []
 
             baseline = complete()
-            if scope_key == "project-1":
+            if scope_key in {"project-1", "__org__"}:
                 from costflow.services.cloud_runtime import (
                     CloudScope,
                     HttpCloudRuntime,
@@ -635,11 +646,16 @@ def test_scalar_edit_full_flow_context_binding(postgres_dsn, monkeypatch, scope_
 
                 # Both supported request scopes may have identical content roots.
                 # Route by the explicit project selection as well as the base root.
-                with client.stream("GET", "/runtime/snapshots", params={"scope_key": scope_key, "view_key": "flow",
-                        "complete_flow": "true", "project_ids": [scope_key]}, headers=headers) as alternate_response:
-                    assert alternate_response.status_code == 200
-                    alternate = read_flow_bundle(alternate_response.iter_raw())
-                assert alternate["payload"]["rows"].bucket_index.root == baseline["payload"]["rows"].bucket_index.root
+                if scope_key == "project-1":
+                    with client.stream("GET", "/runtime/snapshots", params={"scope_key": scope_key, "view_key": "flow",
+                            "complete_flow": "true", "project_ids": [scope_key]}, headers=headers) as alternate_response:
+                        assert alternate_response.status_code == 200
+                        alternate = read_flow_bundle(alternate_response.iter_raw())
+                    assert alternate["payload"]["rows"].bucket_index.root == baseline["payload"]["rows"].bucket_index.root
+                    with client.stream("GET", "/runtime/snapshots", params={"scope_key": "__org__", "view_key": "flow",
+                            "complete_flow": "true"}, headers=headers) as org_response:
+                        assert org_response.status_code == 200
+                        read_flow_bundle(org_response.iter_raw())
                 flow_scope = CloudScope("editor", "local", scope_key, "flow")
                 first = SnapshotEnvelope(_manifest_from_payload(flow_scope, baseline), baseline["payload"])
                 adapter = RuntimeAdapter([first.manifest], [first])
@@ -689,7 +705,7 @@ def test_scalar_edit_full_flow_context_binding(postgres_dsn, monkeypatch, scope_
                         with pytest.raises(ValueError):
                             verified_scalar_delta(invalid, value_hash(invalid))
                     invalid_item = deepcopy(item)
-                    next(patch for patch in invalid_item["flow_scope_patches"] if patch["project_ids"] == [])["receipt"]["target_root"] = "0" * 64
+                    next(patch for patch in invalid_item["flow_scope_patches"] if patch["project_ids"] == [] and patch.get("scope_key", "project-1") == scope_key)["receipt"]["target_root"] = "0" * 64
                     with pytest.raises(ValueError, match="target root"):
                         prepare_scalar_flow_candidate(base_snapshot, invalid_item, operation_id=delta["operation_id"],
                             publication=delta["flow_publication"], event=next(e for e in ack.scope_events if e.scope_key == "project-1"))
@@ -726,10 +742,23 @@ def test_scalar_edit_full_flow_context_binding(postgres_dsn, monkeypatch, scope_
                             "operation,entity_type,entity_id,field_key from business_change_events "
                             "where audit_id=%s and scope_key='project-1'", (response.audit_id,)))[0]
                     row = client.portal.call(read_event)
-                    event = ChangeEvent(sequence=row["delivery_sequence"], scope=flow_scope, revision=str(row["revision"]),
+                    event = ChangeEvent(sequence=row["delivery_sequence"], scope=flow_scope, scope_key="project-1", revision=str(row["revision"]),
                         content_hash=row["content_hash"], payload=row["authoritative_result"], event_type="mutation",
                         client_mutation_id=mutation_id, previous_scope_sequence=row["previous_scope_sequence"],
                         **{key: row[key] for key in ("operation_id", "operation", "entity_type", "entity_id", "field_key")})
+                    from costflow.services.cloud_runtime import _iter_sse_events
+
+                    def no_complete_read(*args, **kwargs):
+                        raise AssertionError("scalar event attempted a complete FLOW read")
+                    with monkeypatch.context() as wire_check:
+                        wire_check.setattr(provider, "complete_flow_projection_at_event", no_complete_read)
+                        wire = client.get("/events", params={"scope_key": scope_key, "view_key": "flow",
+                            "last_event_id": row["delivery_sequence"] - 1}, headers=headers)
+                    assert wire.status_code == 200
+                    wire_event, = list(_iter_sse_events(wire.iter_lines(), scope=flow_scope, stop_event=None))
+                    assert wire_event.operation_id == event.operation_id
+                    assert wire_event.scope_key == "project-1"
+                    event = wire_event
                     peer_adapter.event_streams.append([event])
                     stream = peer_runtime.subscribe_scope_changes(flow_scope,
                         last_event_id=peer_cache.load_current(flow_scope).manifest.event_sequence)
@@ -757,7 +786,7 @@ def test_scalar_edit_full_flow_context_binding(postgres_dsn, monkeypatch, scope_
                     ("recognized_vendor_name", "Recipient B", "Recipient A", "Recipient A"),
                     ("recognized_vendor_name", "Unlisted recipient", "Recipient A", "Recipient B"))
             for position, (field, value, next_value, failed_value) in enumerate(edit_cases, 1):
-                revision = position * 2 - 1 if scope_key == "project-1" else position
+                revision = position * 2 - 1
                 if field == "recognized_vendor_name":
                     from tests.test_deferred_project_publication_postgres import _rows
 
@@ -814,10 +843,11 @@ def test_scalar_edit_full_flow_context_binding(postgres_dsn, monkeypatch, scope_
                     for key in ("flow_amount", "split_amount", "_source_sw_cost_code"):
                         assert edited["values"][key] == previous["values"][key]
                 footer_deltas = [result.authoritative["committed_delta"]["projects"]["project-1"]["flow_footer_delta"]]
-                if scope_key == "project-1":
+                if scope_key in {"project-1", "__org__"}:
                     patches = result.authoritative["committed_delta"]["projects"]["project-1"].get("flow_scope_patches", [])
-                    assert {tuple(patch["project_ids"]) for patch in patches} == {(), ("project-1",)}
-                    patch = next(patch for patch in patches if patch["project_ids"] == [])
+                    assert {tuple(patch["project_ids"]) for patch in patches} == ({(), ("project-1",)} if scope_key == "project-1" else {()})
+                    assert len(patches) == (3 if scope_key == "project-1" else 1)
+                    patch = next(patch for patch in patches if patch["project_ids"] == [] and patch.get("scope_key", "project-1") == scope_key)
                     receipt = patch["receipt"]
                     runtime_first = apply_runtime_ack(result, field=field)
                     assert runtime_first.manifest.content_hash == receipt["target_root"]
@@ -839,7 +869,7 @@ def test_scalar_edit_full_flow_context_binding(postgres_dsn, monkeypatch, scope_
                         after_finance = candidate.context["payload_metadata"]["presentation"]["metadata"]["financial_contract"]["metrics"]
                         assert Decimal(str(after_finance["dynamic_cost"])) == (
                             Decimal(str(before_finance["dynamic_cost"])) - Decimal(str(prior_row["values"]["split_amount"])))
-                if scope_key == "project-1":
+                if scope_key in {"project-1", "__org__"}:
                     # No complete GET between these writes. The second edit
                     # must consume the data fence published by the first.
                     import business_api.postgres_repository as repository_module
@@ -870,7 +900,7 @@ def test_scalar_edit_full_flow_context_binding(postgres_dsn, monkeypatch, scope_
                         revision=revision + 1))
                     footer_deltas.append(result.authoritative["committed_delta"]["projects"]["project-1"]["flow_footer_delta"])
                     patch = next(patch for patch in result.authoritative["committed_delta"]["projects"]["project-1"]["flow_scope_patches"]
-                                 if patch["project_ids"] == [])
+                                 if patch["project_ids"] == [] and patch.get("scope_key", "project-1") == scope_key)
                     receipt = patch["receipt"]
                     runtime_second = apply_runtime_ack(result, field=field)
                     assert runtime_second.manifest.content_hash == receipt["target_root"]
@@ -883,7 +913,7 @@ def test_scalar_edit_full_flow_context_binding(postgres_dsn, monkeypatch, scope_
                 verified_scalar_delta(result.authoritative, result.content_hash)
                 assert len(result.model_dump_json().encode("utf-8")) <= 128 * 1024
                 current = complete()
-                if scope_key == "project-1":
+                if scope_key in {"project-1", "__org__"}:
                     assert candidate.context == current["payload"]["rows"].context
                     assert candidate.bucket_index.root == current["payload"]["rows"].bucket_index.root
                 old_store, new_store = baseline["payload"]["rows"], current["payload"]["rows"]
@@ -910,7 +940,7 @@ def test_scalar_edit_full_flow_context_binding(postgres_dsn, monkeypatch, scope_
                     from costflow import ui_colors
 
                     changed_row = after_rows["published-1-0"]
-                    expected_code = next_value if scope_key == "project-1" else value
+                    expected_code = next_value
                     description = "General" if expected_code == "01-00-0000" else "Labor"
                     assert changed_row["values"]["recognized_cost_code"] == f"{expected_code} {description}"
                     assert changed_row["values"]["recognized_cost_code_key"] == expected_code

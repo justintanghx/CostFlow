@@ -2564,12 +2564,13 @@ class HttpCloudRuntime:
                 if (command.entity_type != "split_row" or identities != [command.entity_id]
                         or item["edited_field"] != (command.field_key or command.payload.get("field_key"))):
                     raise ValueError("scalar FLOW commit differs from submitted edit")
-                events = [event for event in result.scope_events if event.scope_key == project]
-                if len(events) != 1:
-                    continue
                 for snapshot in snapshots:
                     scope = snapshot.manifest.scope
-                    if scope.account_id != account_id or scope.project_id != project or scope.view_key != "flow":
+                    if (scope.account_id != account_id or scope.project_id not in {project, "__org__"} or scope.view_key != "flow"
+                            or not any(patch.get("scope_key", project) == scope.project_id for patch in item["flow_scope_patches"])):
+                        continue
+                    events = [event for event in result.scope_events if event.scope_key == project]
+                    if len(events) != 1:
                         continue
                     # An SSE may have installed this exact target before its
                     # ACK arrived. Only a still-current, previously valid scope
@@ -2755,7 +2756,7 @@ class HttpCloudRuntime:
         """Consume the same complete-root receipt over ACK or scoped SSE."""
         from .scalar_edit_delta import verified_scalar_delta
 
-        if (scope.view_key != "flow" or scope.project_id == "__org__" or event.entity_type != "split_row"
+        if (scope.view_key != "flow" or event.entity_type != "split_row"
                 or not event.client_mutation_id or not isinstance(event.payload, dict)
                 or "committed_delta" not in event.payload):
             return None
@@ -2763,7 +2764,11 @@ class HttpCloudRuntime:
             delta = verified_scalar_delta(event.payload, event.content_hash, client_mutation_id=event.client_mutation_id)
             if delta is None or not any(item.get("flow_scope_patches") for item in delta["projects"].values()):
                 return None
-            if set(delta["projects"]) != {scope.project_id} or delta["operation_id"] != event.operation_id:
+            if scope.project_id == "__org__" and not any(
+                    patch.get("scope_key") == "__org__" for item in delta["projects"].values() for patch in item.get("flow_scope_patches", [])):
+                return None  # No admitted complete organization baseline: reconcile normally.
+            if ((scope.project_id != "__org__" and set(delta["projects"]) != {scope.project_id})
+                    or delta["operation_id"] != event.operation_id):
                 raise ValueError("scalar FLOW event authority mismatch")
         except (ValueError, TypeError, KeyError) as exc:
             raise SnapshotVerificationError("scalar FLOW event verification failed") from exc
@@ -2776,7 +2781,7 @@ class HttpCloudRuntime:
                     and current.manifest.event_sequence >= event.sequence):
                 return ()
         result = MutationResult(event.revision, event.content_hash, event.sequence, event.payload,
-            scope_events=(MutationScopeEvent(scope.project_id, event.sequence, event.previous_scope_sequence),))
+            scope_events=(MutationScopeEvent(event.scope_key or scope.project_id, event.sequence, event.previous_scope_sequence),))
         command = MutationCommand(event.operation, event.entity_type, event.entity_id, field_key=event.field_key,
             expected_revision=event.revision, client_mutation_id=event.client_mutation_id)
         _validate_mutation_result(result)

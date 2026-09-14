@@ -2013,6 +2013,11 @@ def create_app(
             ) from exc
 
         async def enrich_flow_event(item) -> dict[str, Any]:
+            # The committed receipt already carries its exact FLOW successor.
+            # Reading another complete generation here both amplifies an edit
+            # and attaches metadata outside the receipt's content hash.
+            if isinstance(item.authoritative.get("committed_delta"), dict):
+                return {}
             if str(item.entity_type or "") in {"source_metadata", "financial_ledger", "edit_history"}:
                 return {}
             if canonical_view_key(view_key) != "flow":

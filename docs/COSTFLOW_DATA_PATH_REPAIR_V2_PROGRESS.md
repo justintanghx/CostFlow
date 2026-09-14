@@ -19,6 +19,45 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Advance implicit organization FLOW roots over existing project events
+
+- Capture the actor-compatible implicit organization head alongside the two
+  existing project selections. Admission still checks the head identity,
+  complete baseline root, data inputs and financial generation under the existing
+  write guards. Reading organization metadata does not expand financial writes.
+- Publish an exact organization row image, aggregate metadata and bucket/root
+  successor for supported same-project notes, amounts, codes, inclusion, supplier
+  and contract edits. The organization cursor is bound to the authoritative leaf
+  organization; all other row fields must agree with the project image. A client
+  checks organization/cache identity before activation. New organization receipts
+  use `flow_scope_patch.v2`; existing project receipts retain v1.
+- ACK and SSE select the changed project's existing notification. Organization
+  subscribers use the exact admitted complete base root to bridge project-specific
+  predecessor sequences; unrelated or missing baselines still reconcile. No new
+  global notification or finance fan-out was added.
+- The actual `/events` entry now avoids full FLOW enrichment for scalar commits.
+  Before serialization, project subscriptions and differently selected organization
+  subscriptions lose organization receipts/totals; the transmitted content hash is
+  recomputed over the scoped payload. Durable events remain unchanged.
+- Expanded the existing real PostgreSQL test to two independent cached runtimes
+  for organization FLOW as well as project FLOW. It reads the real bounded events
+  endpoint and decodes SSE through the real adapter parser, forbids a complete
+  event read, checks repeat edits without complete GET, malformed receipts,
+  rollback of leaves/financial versions/roots, duplicate SSE/late ACK, local display
+  authority and equality with an independently reread full root/context. Simultaneous
+  project and organization heads produce three correctly routed receipts within
+  128 KiB. Scope filtering tests verify no organization-total leakage or mutation
+  of stored authority.
+- Evidence: `.codex/flow-org-all-heads.xml` (3 PostgreSQL cases),
+  `.codex/flow-org-events-all.xml` (86 event tests), with final scalar identity
+  validation in `.codex/flow-org-final.xml`. Ruff and diff checks are recorded
+  during this slice. These are correctness checks, not performance acceptance.
+- Still pending: explicit organization/project-filter and source-filter variants,
+  project moves/source root deltas, default bucket-root activation, actual Qt org
+  entry acceptance, full-size timing/memory, remaining P0-P9 terminals, final
+  generated docs/Gate and production-equivalent migration/release. No production
+  writes, migrations, builds, signing or cleanup in this slice.
+
 ### Publish real contract association and clearing through FLOW roots
 
 - Added `attributed_contract` to the same-project FLOW root publication and

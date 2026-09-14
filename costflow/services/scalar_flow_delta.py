@@ -28,6 +28,7 @@ def prepare_scalar_flow_candidate(snapshot, item, *, operation_id, publication, 
         return None
     patches = item.get("flow_scope_patches", [])
     matches = [patch for patch in patches if patch["receipt"]["base_root"] == store.bucket_index.root
+               and patch.get("scope_key", item["flow_leaf_change"]["project_id"]) == manifest.scope.project_id
                and tuple(patch["project_ids"]) == manifest.scope.project_ids]
     if not matches:
         return None
@@ -35,8 +36,11 @@ def prepare_scalar_flow_candidate(snapshot, item, *, operation_id, publication, 
         raise ValueError("ambiguous scalar FLOW baseline")
     patch = matches[0]
     receipt, target = patch["receipt"], patch["target_context"]
-    if (event.scope_key != manifest.scope.project_id or event.previous_scope_sequence is None
-            or event.previous_scope_sequence < manifest.event_sequence
+    if manifest.scope.project_id == "__org__" and item["upserted_leaves"][0]["org_id"] != manifest.scope.org_id:
+        raise ValueError("scalar FLOW organization differs from its cache")
+    event_project = item["flow_leaf_change"]["project_id"]
+    if (event.scope_key != event_project or event.previous_scope_sequence is None
+            or manifest.scope.project_id != "__org__" and event.previous_scope_sequence < manifest.event_sequence
             or event.event_sequence <= manifest.event_sequence):
         return None
     if (receipt["base_revision"] != manifest.revision or receipt["operation_id"] != operation_id
@@ -83,20 +87,26 @@ def prepare_scalar_flow_candidate(snapshot, item, *, operation_id, publication, 
 def verify_scalar_flow_patches(item, *, operation_id, publication, project):
     """Validate the additive receipt even when this client has no FLOW cache."""
     patches = item["flow_scope_patches"]
-    if (not isinstance(patches, list) or not 1 <= len(patches) <= 2
+    if (not isinstance(patches, list) or not 1 <= len(patches) <= 3
             or item["edited_field"] not in {"remark", "split_amount", "recognized_cost_code", "include_in_dynamic", "recognized_vendor_name", "attributed_contract"}):
         raise ValueError("scalar FLOW patches have invalid scope")
     seen = set()
     for patch in patches:
-        if (not isinstance(patch, dict) or set(patch) != {"schema_version", "project_ids", "receipt", "target_context", "upserts", "deletes"}
-                or patch["schema_version"] != "project_flow_scope_patch.v1" or patch["project_ids"] not in ([], [project])):
+        if not isinstance(patch, dict):
+            raise ValueError("scalar FLOW patch schema is invalid")
+        organization = patch.get("schema_version") == "flow_scope_patch.v2"
+        scope_key = "__org__" if organization else project
+        fields = {"schema_version", "project_ids", "receipt", "target_context", "upserts", "deletes"}
+        if (set(patch) != fields | ({"scope_key"} if organization else set())
+                or organization and (patch.get("scope_key") != "__org__" or patch["project_ids"] != [])
+                or not organization and (patch["schema_version"] != "project_flow_scope_patch.v1" or patch["project_ids"] not in ([], [project]))):
             raise ValueError("scalar FLOW patch schema is invalid")
         r, context = patch["receipt"], patch["target_context"]
         if not isinstance(r, dict) or not isinstance(context, dict) or publication is None:
             raise ValueError("scalar FLOW patch binding is missing")
         if (r.get("schema_version") != "flow_content_delta.v2" or r.get("root_schema") != "flow_bucket_root.v1"
                 or r.get("event_binding") != "envelope" or "event_sequence" in r
-                or r.get("operation_id") != operation_id or context.get("scope_key") != project
+                or r.get("operation_id") != operation_id or context.get("scope_key") != scope_key
                 or context.get("view_key") != "flow" or context.get("schema") != "flow_bucket_root.v1"
                 or r.get("target_revision") != str(publication["output_revision"])
                 or context.get("revision") != r["target_revision"]):
@@ -121,11 +131,19 @@ def verify_scalar_flow_patches(item, *, operation_id, publication, project):
                 or not isinstance(v, str) or re.fullmatch(r"[0-9a-f]{64}", v) is None for k, v in buckets.items()):
             raise ValueError("scalar FLOW changed buckets are invalid")
         metadata = context.get("payload_metadata", {})
+        expected_row = item["flow_leaf_change"]["upsert"]
+        if organization:
+            # These are two representations of the same leaf, with the
+            # organization cursor binding. All other authority must agree.
+            org_id = item["upserted_leaves"][0].get("org_id")
+            if not isinstance(org_id, str) or not org_id:
+                raise ValueError("scalar FLOW organization identity is missing")
+            expected_row = {**expected_row, "values": {**expected_row["values"], "_cursor_project_id": org_id}}
         if (not isinstance(metadata, dict) or metadata.get("generated_at") != publication["generated_at"]
                 or metadata.get("projection_revision") != r["target_revision"]
                 or metadata.get("content_context_schema") != CONTEXT_SCHEMA
                 or metadata.get("total_count") != r["total_count"]
-                or patch["deletes"] != [] or patch["upserts"] != [item["flow_leaf_change"]["upsert"]]):
+                or patch["deletes"] != [] or patch["upserts"] != [expected_row]):
             raise ValueError("scalar FLOW patch leaf or publication mismatch")
 
 
@@ -139,9 +157,9 @@ class FlowDisplayDelta:
 
 
 def scalar_flow_display_delta(envelope, delta):
-    item = delta["projects"][envelope.manifest.scope.project_id]
-    matches = [patch for patch in item["flow_scope_patches"]
-        if tuple(patch["project_ids"]) == envelope.manifest.scope.project_ids
+    matches = [patch for project, item in delta["projects"].items() for patch in item.get("flow_scope_patches", [])
+        if patch.get("scope_key", project) == envelope.manifest.scope.project_id
+        and tuple(patch["project_ids"]) == envelope.manifest.scope.project_ids
         and patch["receipt"]["target_root"] == envelope.manifest.content_hash]
     if len(matches) != 1:
         raise ValueError("FLOW display lacks its committed scope patch")

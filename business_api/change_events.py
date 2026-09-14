@@ -389,6 +389,31 @@ class PostgresChangeEventStore:
             raise
 
 
+def _scope_flow_receipts(authoritative, scope, authorized_project_ids):
+    """Organization receipts contain totals outside a project subscriber's scope."""
+    delta = authoritative.get("committed_delta")
+    if not isinstance(delta, dict):
+        return authoritative
+    projects = {}
+    for project, item in delta.get("projects", {}).items():
+        patches = item.get("flow_scope_patches")
+        if not patches:
+            projects[project] = item
+            continue
+        kept = []
+        for patch in patches:
+            if patch.get("scope_key") == ORG_SCOPE_KEY:
+                selected = patch["target_context"]["payload_metadata"]["presentation"]["metadata"]["scope_status_summary"]["scope"]["authorized_project_ids"]
+                if scope != ORG_SCOPE_KEY or set(selected) != set(authorized_project_ids):
+                    continue
+            kept.append(patch)
+        updated = {key: value for key, value in item.items() if key != "flow_scope_patches"}
+        if kept:
+            updated["flow_scope_patches"] = kept
+        projects[project] = updated
+    return {**authoritative, "committed_delta": {**delta, "projects": projects}}
+
+
 async def sse_event_stream(
     store: ChangeEventStore,
     *,
@@ -423,7 +448,11 @@ async def sse_event_stream(
                 payload["previous_visible_sequence"] = previous
             payload["sequence"] = payload.pop("event_sequence")
             payload["event_type"] = "business-change"
-            payload["payload"] = payload.pop("authoritative")
+            payload["payload"] = _scope_flow_receipts(payload.pop("authoritative"), scope, authorized_project_ids)
+            if payload["payload"] != item.authoritative:
+                from .postgres_repository import _authoritative_content_hash
+
+                payload["content_hash"] = _authoritative_content_hash(payload["payload"])
             if event_enricher is not None:
                 enriched = dict(await event_enricher(item))
                 if enriched:

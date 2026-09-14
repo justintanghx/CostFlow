@@ -45,6 +45,7 @@ class ScalarEditPreparation:
     contract_contexts: dict | None = None
     flow_image_before: dict | None = None
     flow_reads: tuple = ()
+    org_flow_image_before: dict | None = None
 
 
 def scalar_edit_enabled(body):
@@ -237,8 +238,10 @@ async def prepare_scalar_edit(cur, body, user, *, operation_id):
             raise ReadModelUnavailable("scalar content baseline leaf is unavailable")
         presentation_before = previous_rows[0]
     flow_image_before = await _read_scalar_flow_image(cur, org_id=user.org_id, leaf=before)
+    org_flow_image_before = await _read_scalar_flow_image(cur, org_id=user.org_id, leaf=before, organization=True) if any(
+        read.scope.scope_key == "__org__" for read, _ in flow_reads) else None
     return ScalarEditPreparation(field, before, inputs, snapshot, guard, job, content_baselines,
-                                 presentation_before, contract_contexts, flow_image_before, flow_reads)
+                                 presentation_before, contract_contexts, flow_image_before, flow_reads, org_flow_image_before)
 
 
 async def publish_scalar_edit(cur, prepared: ScalarEditPreparation, *, expected_manual_revision):
@@ -448,12 +451,15 @@ async def publish_scalar_edit(cur, prepared: ScalarEditPreparation, *, expected_
             admitted=flow.content_baselines, before_image=prepared.flow_image_before, after_image=flow_image_after,
             publication=publication, operation_id=prepared.job["operation_id"],
             financial_changed=prepared.field != "remark",
+            org_before_image=prepared.org_flow_image_before,
+            org_after_image=await _read_scalar_flow_image(cur, org_id=after["org_id"], leaf=after, organization=True) if any(
+                read.scope.scope_key == "__org__" for read, _, _ in flow.content_baselines) else None,
             footer_delta=scalar_flow_footer_delta(prepared.before, after, project_id=after["project_id"],
                 flow_amount=0, record_count_delta=0))}
     return publication
 
 
-async def _read_scalar_flow_image(cur, *, org_id, leaf):
+async def _read_scalar_flow_image(cur, *, org_id, leaf, organization=False):
     """Read one normalized FLOW image on the owning financial transaction.
 
     This is a row image, not a complete scope delta or a cache activation proof.
@@ -466,7 +472,7 @@ async def _read_scalar_flow_image(cur, *, org_id, leaf):
 
     def read(fetchall):
         provider = PostgresReadModelProvider("", org_id=org_id, query_runner=fetchall, query_runner_trust_jsonb=True)
-        rows = provider.flow_patch_rows(project_ids=(leaf["project_id"],), row_ids=(leaf["row_id"],))
+        rows = provider.flow_patch_rows(project_ids=() if organization else (leaf["project_id"],), row_ids=(leaf["row_id"],))
         if len(rows) != 1 or rows[0]["row_id"] != leaf["row_id"]:
             raise ReadModelUnavailable("scalar FLOW image is absent from its project")
         return normalize_runtime_snapshot("flow", {"details": rows})["rows"][0]
