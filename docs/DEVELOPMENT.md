@@ -148,7 +148,14 @@ publication does not block this FLOW read: source completeness is still
 verified and unavailable financial totals remain explicit. The decoder must
 verify the final frame and EOF before activation. Validated scalar edit templates
 are wrapped directly as immutable descriptors; only variable payloads require
-recursive freezing. Corrupt or unsupported
+recursive freezing. For a cold complete-body request, gzip chunks can be sent
+while encoding continues through a two-chunk bounded buffer. The existing shared
+construction retains the complete compressed body for subsequent readers; socket
+disconnect detaches the consumer without cancelling that construction. Root/data
+registration precedes encoding, and response EOF follows successful construction.
+Warm responses retain their published bytes and Content-Length. This overlaps
+encoding and transfer only: native reading, normalization and root preparation
+still precede the first chunk. Corrupt or unsupported
 responses do not silently downgrade or restart a paged download. Deploy the
 matching server before this client. The factory currently retains legacy
 content-hash compatibility; bucket-root financial delta activation and the

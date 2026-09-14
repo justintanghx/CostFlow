@@ -19,6 +19,44 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Stream cold-body gzip encoding through the existing shared construction
+
+- The actual complete snapshot GET now supplies an optional chunk sink to the
+  existing encoder. A bounded two-chunk bridge sends its first compressed bytes
+  before encoding finishes while the encoder retains the same canonical gzip
+  body for RuntimeSnapshotCache. Concurrent joiners and cache hits reuse that
+  existing construction/body, rather than starting another encoder.
+- Root/data registration is performed against the existing input fence before
+  bytes are emitted. There is no database transaction held across socket writes.
+  EOF is withheld until the loader/cache construction completes. The NDJSON
+  protocol, content roots, end-frame checks and decoded/encoded caps are unchanged;
+  cold streamed responses omit Content-Length, warm compressed responses retain it.
+- Request cancellation or disconnect, including failure to send response headers,
+  detaches and drains the bounded consumer buffer. It does not cancel the shared
+  cache build. Mid-encoding failure leaves no completed cache entry or successful
+  stream termination; a subsequent attempt can build successfully.
+- Real threaded encoder tests hold construction after its first chunk, proving
+  delivery before completion and rejection of an incomplete prefix. They cover
+  normal completion, body/header disconnect with a concurrent joined reader,
+  injected encoder failure/no cache and successful retry, plus early input-fence
+  rejection. `.codex/flow-live-transfer-suite.xml`: 269 related transfer, codec
+  and event tests passed. `.codex/flow-live-small.xml`: real PostgreSQL complete
+  API/factory small case passed. Full 40,003-row result is recorded separately in
+  `.codex/flow-live-full.xml`: 40,003 rows passed; 53,840,764 decoded bytes /
+  3,634,232 compressed bytes. In-process request-to-result was 115,479.05 ms,
+  read 23,711.26 ms, normalization 12,919.21 ms, registration 10,533.80 ms,
+  encoding 18,472.38 ms and client decode 25,702.09 ms. Final focused disconnect
+  checks, including ASGI 2.3 task-group cancellation, passed 6 cases in
+  `.codex/flow-live-cancellation-final.xml`. Ruff/diff checks passed.
+- Boundary: only a cold body construction overlaps encoding and delivery. Root
+  bootstrap can use this path; a legacy cold manifest which constructs a body
+  still warms it before GET. Native fetchall, full normalization/root preparation
+  and legacy manifest construction remain further work. The in-process full API
+  collector buffers ASGI responses, so it is not evidence of real-network latency
+  improvement or the 15-second target. Default root activation, remaining P0-P9,
+  final Gate/generated docs, migration and release remain incomplete. No production
+  writes, resource configuration, migration or cleanup in this slice.
+
 ### Reuse consecutive bounded FLOW row display profiles
 
 - The retained current full-scale profile (`.codex/flow-next-profile-summary.json`)

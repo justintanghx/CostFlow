@@ -474,6 +474,113 @@ def test_flow_bundle_stream_roundtrip_preserves_missing_null_and_nested_values()
     assert [frame["type"] for frame in frames] == ["header", "dictionary", "rows", "rows", "end"]
 
 
+@pytest.mark.parametrize("mode", ["complete", "disconnect", "headers_disconnect", "asgi_disconnect", "failure"])
+def test_live_flow_encoding_starts_before_completion_and_retains_shared_cache(monkeypatch, mode):
+    import asyncio
+    import threading
+
+    from starlette.concurrency import run_in_threadpool
+
+    import business_api.runtime_snapshot_transfer as transfer
+    from business_api.runtime_snapshot_cache import RuntimeSnapshotCache
+    from costflow.services.flow_bundle import FlowBundleError, read_flow_bundle
+    from tests.test_flow_bundle import _profile_fixture
+
+    metadata, payload = _profile_fixture()
+    release = threading.Event()
+    completed = threading.Event()
+    original_parts = transfer._flow_bundle_parts
+    builds = []
+    monkeypatch.setattr(transfer, "CHUNK_BYTES", 128)
+
+    def held_parts(*args, **kwargs):
+        count = 0
+        held = False
+        for part in original_parts(*args, **kwargs):
+            yield part
+            count += len(part)
+            if count >= 256 and not held:
+                held = True
+                if not release.wait(5):
+                    raise AssertionError("stream did not deliver before encoder completion")
+                if mode == "failure":
+                    raise ReadModelUnavailable("injected encoder failure")
+
+    monkeypatch.setattr(transfer, "_flow_bundle_parts", held_parts)
+
+    async def scenario():
+        cache = RuntimeSnapshotCache()
+
+        async def load(on_chunk):
+            async def construct():
+                builds.append(1)
+                encoded = await run_in_threadpool(lambda: transfer.encode_flow_bundle(metadata, payload,
+                    row_encoding="normalized-row-arrays.v4", on_chunk=on_chunk))
+                completed.set()
+                return ({transfer.FLOW_BUNDLE_GZIP_KEY: encoded}, metadata["content_hash"], "1", "")
+            return await cache.get_or_load(("test",), construct)
+
+        try:
+            response = await asyncio.wait_for(transfer.streaming_flow_bundle_response(load), 3)
+            assert not completed.is_set()
+            peer = asyncio.create_task(transfer.streaming_flow_bundle_response(load)) if "disconnect" in mode else None
+            if mode in {"headers_disconnect", "asgi_disconnect"}:
+                from starlette.requests import ClientDisconnect
+
+                async def receive():
+                    return {"type": "http.disconnect"}
+
+                async def send(_message):
+                    if mode == "headers_disconnect":
+                        raise OSError("socket closed before headers")
+
+                if mode == "headers_disconnect":
+                    with pytest.raises(ClientDisconnect):
+                        await response({"type": "http", "asgi": {"spec_version": "2.4"}}, receive, send)
+                else:
+                    await response({"type": "http", "asgi": {"spec_version": "2.3"}}, receive, send)
+            else:
+                prefix = await anext(response.body_iterator)
+                with pytest.raises(FlowBundleError):
+                    read_flow_bundle([prefix])
+                if mode == "disconnect":
+                    await response.body_iterator.aclose()
+            release.set()
+            if mode == "failure":
+                with pytest.raises(ReadModelUnavailable, match="injected encoder failure"):
+                    _ = [chunk async for chunk in response.body_iterator]
+                assert not cache._entries and not completed.is_set()
+                monkeypatch.setattr(transfer, "_flow_bundle_parts", original_parts)
+            elif mode == "complete":
+                encoded = prefix + b"".join([chunk async for chunk in response.body_iterator])
+                assert read_flow_bundle([encoded]) == {**metadata, "payload": payload}
+            cached = await asyncio.wait_for(load(None), 3)
+            assert completed.is_set() and len(builds) == (2 if mode == "failure" else 1)
+            assert read_flow_bundle([cached[0][transfer.FLOW_BUNDLE_GZIP_KEY]]) == {**metadata, "payload": payload}
+            if peer is not None:
+                peer_response = await asyncio.wait_for(peer, 3)
+                peer_bytes = b"".join([chunk async for chunk in peer_response.body_iterator])
+                assert peer_bytes == cached[0][transfer.FLOW_BUNDLE_GZIP_KEY]
+            replay = await transfer.streaming_flow_bundle_response(load)
+            assert int(replay.headers["Content-Length"]) == len(cached[0][transfer.FLOW_BUNDLE_GZIP_KEY])
+        finally:
+            release.set()
+
+    asyncio.run(scenario())
+
+
+def test_live_flow_failure_before_headers_preserves_loader_error():
+    import asyncio
+
+    from business_api.runtime_snapshot_transfer import streaming_flow_bundle_response
+
+    async def load(_send):
+        raise ReadModelUnavailable("input fence rejected")
+
+    with pytest.raises(ReadModelUnavailable, match="input fence rejected"):
+        asyncio.run(streaming_flow_bundle_response(load))
+
+
 def test_flow_bundle_size_failure_has_no_success_end(monkeypatch):
     import business_api.runtime_snapshot_transfer as transfer
 

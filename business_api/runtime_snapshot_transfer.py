@@ -540,7 +540,7 @@ def _flow_bundle_parts(metadata, payload, *, bucket_index=None, row_encoding="no
         "body_sha256": digest.hexdigest(), "complete": True}, hashed=False)
 
 
-def encode_flow_bundle(metadata, payload, *, bucket_index=None, row_encoding="normalized-row-arrays.v3"):
+def encode_flow_bundle(metadata, payload, *, bucket_index=None, row_encoding="normalized-row-arrays.v3", on_chunk=None):
     """Publish the protocol body once; request preferences are separate metadata."""
     if row_encoding not in {"normalized-row-arrays.v3", "normalized-row-arrays.v4"}:
         raise ReadModelUnavailable("unsupported FLOW row encoding")
@@ -556,7 +556,99 @@ def encode_flow_bundle(metadata, payload, *, bucket_index=None, row_encoding="no
         output.write(chunk)
         if output.tell() > MAX_ENCODED_BYTES:
             raise ReadModelUnavailable("complete FLOW bundle exceeds its encoded byte limit")
+        if on_chunk is not None:
+            on_chunk(chunk)
     return output.getvalue()
+
+
+async def streaming_flow_bundle_response(load):
+    """Tee one shared cache construction through a bounded first-reader buffer.
+
+    Disconnect detaches the reader; the existing cache build continues and can
+    serve other readers. A cache hit follows the ordinary published-byte path.
+    """
+    import asyncio
+    from collections import deque
+
+    from anyio import CancelScope, from_thread
+
+    changed = asyncio.Condition()
+    chunks = deque()
+    done = detached = emitted = False
+    result = error = None
+
+    async def send(chunk):
+        nonlocal emitted
+        async with changed:
+            await changed.wait_for(lambda: detached or len(chunks) < 2)
+            if not detached:
+                chunks.append(chunk)
+                emitted = True
+                changed.notify_all()
+
+    async def detach():
+        nonlocal detached
+        with CancelScope(shield=True):
+            async with changed:
+                detached = True
+                chunks.clear()
+                changed.notify_all()
+
+    async def produce():
+        nonlocal done, result, error
+        try:
+            result = await load(lambda chunk: from_thread.run(send, chunk))
+        except Exception as exc:
+            error = exc
+        finally:
+            async with changed:
+                done = True
+                changed.notify_all()
+
+    producer = asyncio.create_task(produce())
+    # Keep the task referenced throughout response iteration; construction is
+    # additionally owned/shielded by RuntimeSnapshotCache, not the socket.
+    try:
+        async with changed:
+            await changed.wait_for(lambda: emitted or done)
+        if not emitted:
+            await producer
+            if error is not None:
+                raise error
+            return flow_bundle_response(result[0])
+    except BaseException:
+        await detach()
+        raise
+
+    async def body():
+        try:
+            while True:
+                async with changed:
+                    await changed.wait_for(lambda: chunks or done)
+                    if chunks:
+                        chunk = chunks.popleft()
+                        changed.notify_all()
+                    elif error is not None:
+                        raise error
+                    else:
+                        break
+                yield chunk
+            await producer
+        finally:
+            await detach()
+
+    class LiveBundleResponse(StreamingResponse):
+        async def __call__(self, scope, receive, send):
+            try:
+                await super().__call__(scope, receive, send)
+            finally:
+                await detach()
+
+    return LiveBundleResponse(body(), media_type=FLOW_BUNDLE_MEDIA_TYPE, headers={
+        "Content-Encoding": "gzip", "X-CostFlow-Flow-Bundle": FLOW_BUNDLE_PROTOCOL,
+        "Vary": "Accept-Encoding, X-CostFlow-Flow-Bundle, X-CostFlow-Flow-Row-Encoding",
+        "Cache-Control": "private, no-store",
+    })
 
 
 def flow_bundle_response(payload):

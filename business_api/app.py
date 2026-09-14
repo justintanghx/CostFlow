@@ -779,6 +779,7 @@ async def _runtime_materialized_snapshot(
     flow_root: bool = False,
     flow_bucket_rows: bool = False,
     flow_row_encoding: str = "normalized-row-arrays.v3",
+    flow_chunk_sink: Any = None,
     flow_content_repository: Any = None,
     project_facts_schema: str = "project_facts.v2",
 ) -> tuple[dict[str, Any], str, str, str]:
@@ -1003,13 +1004,14 @@ async def _runtime_materialized_snapshot(
             ).model_dump(mode="json", exclude={"payload"})
             if flow_root:
                 binding["content_hash_schema"] = "flow_bucket_root.v1"
-            encoded = await run_in_threadpool(lambda: encode_flow_bundle(
-                binding, payload, bucket_index=buckets, row_encoding=flow_row_encoding))
             if flow_read is not None:
                 from costflow.services.flow_bucket_hash import bundle_root_context
 
                 await flow_content_repository.register_flow_content_read(flow_read,
                     context=bundle_root_context(binding, payload), index=buckets, snapshot_metadata=metadata)
+            encoded = await run_in_threadpool(lambda: encode_flow_bundle(
+                binding, payload, bucket_index=buckets, row_encoding=flow_row_encoding,
+                **({"on_chunk": flow_chunk_sink} if flow_chunk_sink is not None else {})))
             return {**metadata, FLOW_BUNDLE_GZIP_KEY: encoded}, content_hash, revision, generated_at
         if complete_flow:
             from .runtime_snapshot_transfer import PAYLOAD_GZIP_KEY, encode_published_payload
@@ -1900,27 +1902,35 @@ def create_app(
                 scope_key=scope,
                 scope_keys=event_scope_keys,
             )
-            payload, content_hash, revision, generated_at = await _runtime_materialized_snapshot(
-                app.state.runtime_snapshot_cache,
-                provider,
-                view_key=view_key,
-                scope_key=scope,
-                user=user,
-                event_sequence=event_sequence,
-                event_scope_keys=tuple(event_scope_keys),
-                cursor=cursor,
-                limit=limit,
-                source_keys=tuple(source_keys),
-                project_ids=tuple(project_ids),
-                presentation_contract_version=presentation_contract_version,
-                complete_flow=complete_flow,
-                flow_bundle=bool(bundle_protocol),
-                flow_row_encoding=row_encoding,
-                flow_root=bool(root_protocol),
-                flow_bucket_rows=bool(row_protocol),
-                flow_content_repository=app.state.repository,
-                project_facts_schema=request.headers.get("X-CostFlow-Project-Facts", "project_facts.v1"),
-            )
+            async def load_snapshot(on_chunk=None):
+                return await _runtime_materialized_snapshot(
+                    app.state.runtime_snapshot_cache,
+                    provider,
+                    view_key=view_key,
+                    scope_key=scope,
+                    user=user,
+                    event_sequence=event_sequence,
+                    event_scope_keys=tuple(event_scope_keys),
+                    cursor=cursor,
+                    limit=limit,
+                    source_keys=tuple(source_keys),
+                    project_ids=tuple(project_ids),
+                    presentation_contract_version=presentation_contract_version,
+                    complete_flow=complete_flow,
+                    flow_bundle=bool(bundle_protocol),
+                    flow_chunk_sink=on_chunk,
+                    flow_row_encoding=row_encoding,
+                    flow_root=bool(root_protocol),
+                    flow_bucket_rows=bool(row_protocol),
+                    flow_content_repository=app.state.repository,
+                    project_facts_schema=request.headers.get("X-CostFlow-Project-Facts", "project_facts.v1"),
+                )
+
+            if bundle_protocol:
+                from .runtime_snapshot_transfer import streaming_flow_bundle_response
+
+                return await streaming_flow_bundle_response(load_snapshot)
+            payload, content_hash, revision, generated_at = await load_snapshot()
         except (ReadModelUnavailable, InvalidReadModelCursor) as exc:
             raise HTTPException(
                 status_code=503,
@@ -1962,13 +1972,6 @@ def create_app(
             authoritative_footer=authoritative_footer,
             payload=None if encoded else payload,
         )
-        if bundle_protocol:
-            from .runtime_snapshot_transfer import flow_bundle_response
-
-            try:
-                return flow_bundle_response(payload)
-            except ReadModelUnavailable as exc:
-                raise HTTPException(status_code=503, detail={"code": "flow_bundle_unavailable", "message": str(exc)}) from exc
         if encoded:
             return published_snapshot_response(envelope, payload, accept_encoding=request.headers.get("accept-encoding", ""))
         return envelope
