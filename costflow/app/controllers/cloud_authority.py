@@ -6333,18 +6333,6 @@ class CloudAuthorityMixin:
         rows = list(base_rows)
         if row_ids is not None:
             keep_row_ids = {str(value) for value in row_ids if str(value)}
-            changed = True
-            while changed:
-                changed = False
-                for row in rows:
-                    if (
-                        str(row.row_id) in keep_row_ids
-                        and str(row.parent_row_key or "")
-                        and str(row.parent_row_key) not in keep_row_ids
-                    ):
-                        keep_row_ids.add(str(row.parent_row_key))
-                        changed = True
-            rows = [row for row in rows if str(row.row_id) in keep_row_ids]
         elif record_ids is not None:
             allowed_ids = {int(value) for value in record_ids}
             keep_row_ids = {
@@ -6352,18 +6340,10 @@ class CloudAuthorityMixin:
                 for row in rows
                 if not row.is_group and int(row.record_id) in allowed_ids
             }
-            changed = True
-            while changed:
-                changed = False
-                for row in rows:
-                    if (
-                        str(row.row_id) in keep_row_ids
-                        and str(row.parent_row_key or "")
-                        and str(row.parent_row_key) not in keep_row_ids
-                    ):
-                        keep_row_ids.add(str(row.parent_row_key))
-                        changed = True
-            rows = [row for row in rows if str(row.row_id) in keep_row_ids]
+        if row_ids is not None or record_ids is not None:
+            from costflow.services.grid_filter_sort import retain_row_ancestors
+
+            rows = retain_row_ancestors(rows, keep_row_ids)
 
         # Identity selection only reads canonical rows. FLOW also performs its
         # non-mutating header selection before isolating the result below. Other

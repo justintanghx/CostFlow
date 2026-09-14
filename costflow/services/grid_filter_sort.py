@@ -19,6 +19,23 @@ from costflow.services.header_filter_spec import SORT_DESC, HeaderFilterSpec
 _COST_CODE_IDENTITY_FILTER_KEYS = frozenset({"cc_code", "cc_desc_zh"})
 
 
+def retain_row_ancestors(rows: Sequence[Any], row_ids: Iterable[str]) -> list[Any]:
+    """Select stable row identities and their ancestors without copying values.
+
+    Preserve input order. Missing parents add no synthetic rows; already visited
+    identities stop cyclic chains. Each selected ancestor is traversed once.
+    """
+    parents = {str(row.row_id): str(row.parent_row_key or "") for row in rows}
+    keep = {str(value) for value in row_ids if str(value)}
+    pending = list(keep)
+    while pending:
+        parent = parents.get(pending.pop(), "")
+        if parent and parent not in keep:
+            keep.add(parent)
+            pending.append(parent)
+    return [row for row in rows if str(row.row_id) in keep]
+
+
 @dataclass(frozen=True)
 class CostCodeFilterScope:
     """Explicit footer/display scope for a Cost Code header filter.

@@ -5884,7 +5884,7 @@ def test_flow_project_source_and_status_filters_use_contract_fields_locally(
     rows = [
         GridRow(
             row_id="flow-alpha",
-            record_id=-1,
+            record_id=7,
             level=0,
             cells={"flow_detail": "Alpha"},
             raw_cells={
@@ -5897,7 +5897,7 @@ def test_flow_project_source_and_status_filters_use_contract_fields_locally(
         ),
         GridRow(
             row_id="flow-beta",
-            record_id=-1,
+            record_id=8,
             level=0,
             cells={"flow_detail": "Beta"},
             raw_cells={
@@ -5953,7 +5953,7 @@ def test_flow_project_source_and_status_filters_use_contract_fields_locally(
             selected_values=None if header_by_color else {"Alpha"},
         )
     }
-    window._v2_flash_record_ids = {-1}
+    window._v2_flash_record_ids = {7}
     assert window._v2_apply_current_cloud_rows_locally()
     displayed = window._v2_dyn_grid.grid_model().rows()[0]
     from costflow.ui_colors import IMPORTED_NEW
@@ -5965,6 +5965,19 @@ def test_flow_project_source_and_status_filters_use_contract_fields_locally(
     assert load_calls == 1
     window._v2_grid_header_filters = {}
     window._v2_flash_record_ids = set()
+
+    parent = GridRow(row_id="filter-parent", record_id=-1, level=0, is_group=True)
+    rows[0].parent_row_key = parent.row_id
+    window._v2_base_grid_rows = [parent, *rows]
+    window._v2_hide_split_rows = False
+    assert window._v2_apply_current_cloud_rows_locally(record_ids={7})
+    assert [row.row_id for row in window._v2_dyn_grid.grid_model().rows()] == [
+        "filter-parent", "flow-alpha"
+    ]
+    assert window._v2_dyn_grid.grid_model().rows()[0] is not parent
+    assert load_calls == 1
+    rows[0].parent_row_key = ""
+    window._v2_base_grid_rows = rows
 
     refreshed_payload = _payload(
         scope,

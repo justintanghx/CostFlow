@@ -19,6 +19,26 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Index local selection ancestor traversal (overall implementation incomplete)
+
+- Replaced both repeated whole-working-set ancestor loops (row identity and
+  record identity selection) with the shared pure retain_row_ancestors helper.
+  It builds a parent index once, visits each newly retained identity once, and
+  returns original row references in original order. Display isolation still
+  happens after selection. Missing/cyclic parent chains terminate without
+  creating synthetic rows; authoritative identity validation remains upstream.
+- A 40,000-row, 32-level fixture bounds identity reads independently of timing
+  and verifies complete ancestor retention and reference preservation. Boundary
+  coverage includes missing parents, cycles and empty selection. Fourteen
+  hierarchy/cascade tests and thirteen Qt filter/control/increment tests passed
+  (27 focused cases); the Qt path now also exercises record selection with a
+  retained parent and no extra download. Its visibility preference is explicitly
+  configured so hiding parents does not mask the retention assertion.
+- Ruff/diff passed. This removes depth-times-full-table selection scans, not
+  all filtering scans or mutable display representations. Whole V2, full-scale
+  timing/memory, final Gate and release qualification remain incomplete. No
+  production or migration change was performed.
+
 ### Isolate FLOW display values after header selection (overall implementation incomplete)
 
 - Header-only local filtering still deep-copied excluded payloads after the

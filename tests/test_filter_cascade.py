@@ -13,6 +13,7 @@ from costflow.services.grid_filter_sort import (
     apply_header_state_to_rows,
     cascading_rows,
     derive_cost_code_filter_scope,
+    retain_row_ancestors,
 )
 from costflow.views.excel_header_menu import HeaderFilterSpec
 from costflow.views.grid import GridRow
@@ -46,6 +47,40 @@ def _rows():
 
 
 _COLS = {"recognized_project_name", "project_name"}
+
+
+def test_identity_selection_retains_ancestors_without_depth_times_full_scan():
+    class CountedRow(GridRow):
+        identity_reads = 0
+
+        def __getattribute__(self, name):
+            if name == "row_id":
+                CountedRow.identity_reads += 1
+            return super().__getattribute__(name)
+
+    rows = [
+        CountedRow(row_id=str(index), record_id=index, level=0,
+                   parent_row_key=str(index - 1) if 0 < index < 32 else "")
+        for index in range(40_000)
+    ]
+    rows[-1].parent_row_key = "31"
+    CountedRow.identity_reads = 0
+    selected = retain_row_ancestors(rows, ["39999"])
+    assert CountedRow.identity_reads <= 3 * len(rows)
+    assert [row.row_id for row in selected] == [*(str(i) for i in range(32)), "39999"]
+    assert all(selected[i] is rows[i] for i in range(32))
+    assert selected[-1] is rows[-1]
+
+
+def test_identity_selection_handles_missing_and_cyclic_parents_without_reordering():
+    rows = [
+        GridRow(row_id="a", record_id=1, level=0, parent_row_key="b"),
+        GridRow(row_id="b", record_id=2, level=0, parent_row_key="a"),
+        GridRow(row_id="c", record_id=3, level=0, parent_row_key="missing"),
+    ]
+    assert retain_row_ancestors(rows, ["b", "unknown"]) == rows[:2]
+    assert retain_row_ancestors(rows, ["c"]) == rows[2:]
+    assert retain_row_ancestors(rows, []) == []
 
 
 def test_cascading_rows_excludes_own_column_filter():
