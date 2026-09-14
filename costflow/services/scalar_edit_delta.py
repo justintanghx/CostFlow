@@ -175,6 +175,20 @@ def verified_scalar_delta(authoritative, content_hash, *, client_mutation_id=Non
             or not isinstance(delta.get("client_mutation_id"), str) or not delta["client_mutation_id"]
             or client_mutation_id is not None and delta["client_mutation_id"] != client_mutation_id):
         raise ValueError("scalar commit operation identity mismatch")
+    publication = delta.get("flow_publication")
+    if publication is not None:
+        from datetime import datetime
+
+        if (not isinstance(publication, dict) or publication.get("schema_version") != "flow_publication_binding.v1"
+                or type(publication.get("output_revision")) is not int or publication["output_revision"] < 1
+                or not isinstance(publication.get("generated_at"), str)):
+            raise ValueError("scalar FLOW publication binding is invalid")
+        try:
+            published_at = datetime.fromisoformat(publication["generated_at"])
+        except ValueError as exc:
+            raise ValueError("scalar FLOW publication timestamp is invalid") from exc
+        if published_at.utcoffset() is None:
+            raise ValueError("scalar FLOW publication timestamp requires a timezone")
     projects = delta.get("projects")
     if not isinstance(projects, dict) or not 1 <= len(projects) <= 2:
         raise ValueError("scalar commit project scope is invalid")
@@ -187,6 +201,8 @@ def verified_scalar_delta(authoritative, content_hash, *, client_mutation_id=Non
             validate_project_content_receipt(item["content_delta"], operation_id=delta["operation_id"])
         if "flow_identity_delta" in item:
             _verify_flow_identity_delta(item["flow_identity_delta"], project)
+        if publication is not None and (item.get("flow_identity_delta") or {}).get("target_revision") != str(publication["output_revision"]):
+            raise ValueError("scalar FLOW publication revision disagrees with its project")
         if "dictionary_refs" in item:
             refs = item["dictionary_refs"]
             ref = refs.get("cost_code_dict") if isinstance(refs, dict) else None

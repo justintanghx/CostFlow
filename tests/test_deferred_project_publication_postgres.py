@@ -1212,6 +1212,7 @@ def test_atomic_scalar_repository_commit_and_idempotent_retry(
                     page = await events.list_events(scope_key=project)
                     event = next(item for item in page.items if item.audit_id == result.audit_id)
                     event_delta = event.authoritative["committed_delta"]
+                    assert event_delta["flow_publication"] == delta["flow_publication"]
                     expected_event_project = dict(project_delta)
                     assert project_delta["flow_identity_delta"]["record_count_delta"] == (
                         1 if field == "recognized_project_name" and project == "deferred-peer" else 0)
@@ -1223,6 +1224,12 @@ def test_atomic_scalar_repository_commit_and_idempotent_retry(
                     from costflow.services.scalar_edit_delta import verified_scalar_delta
 
                     verified_scalar_delta(event.authoritative, event.content_hash, client_mutation_id=body.client_mutation_id)
+                    for key, invalid in (("output_revision", delta["flow_publication"]["output_revision"] + 1),
+                                         ("generated_at", "2026-09-14T00:00:00")):
+                        wrong_publication = json.loads(json.dumps(event.authoritative))
+                        wrong_publication["committed_delta"]["flow_publication"][key] = invalid
+                        with pytest.raises(ValueError, match="scalar FLOW publication"):
+                            verified_scalar_delta(wrong_publication, canonical_content_hash(wrong_publication))
                     flow_change = event_delta["projects"][project]["flow_leaf_change"]
                     assert flow_change["row_id"] == body.entity_id
                     if project_delta["deleted_leaf_ids"]:

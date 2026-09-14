@@ -19,6 +19,26 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Bind scalar ACK and events to the actual FLOW publication time (overall implementation incomplete)
+
+- The scalar writer now obtains `created_at` with `INSERT RETURNING` in its
+  existing FLOW publication statement. It adds no read query and does not use
+  the independently generated project presentation timestamp as FLOW identity.
+- ACK and project-filtered events carry `flow_publication_binding.v1` with the
+  committed FLOW output revision and ISO timestamp. The client verifies the
+  timezone and agreement with every included project FLOW identity revision.
+  Older responses without this optional binding retain compatibility.
+- Real complete-bundle comparisons first exposed a space-versus-T datetime
+  serialization mismatch. The writer now uses the same ISO representation as
+  the full read model, preserving byte-for-byte hash inputs.
+- Two PostgreSQL/API project and organization cases passed; five atomic edit,
+  event, idempotency and rollback cases passed, including rejection of rehashed
+  conflicting revisions and timezone-free timestamps. Eighteen existing FLOW
+  worker checks passed. Ruff and diff checks passed (25 focused checks total).
+- This supplies a required metadata input; it does not yet publish complete
+  FLOW scope-root patches or activate full-cache deltas. No full-scale timing,
+  final Gate, generated-doc pass, production migration or release is claimed.
+
 ### Stabilize automatic warnings and declare scalar FLOW normalization scope (overall implementation incomplete)
 
 - A real edit followed by complete bundle reads exposed an unrelated sibling

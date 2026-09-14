@@ -468,6 +468,9 @@ def test_scalar_edit_full_flow_context_binding(postgres_dsn, monkeypatch, scope_
                 result = client.portal.call(commit)
                 current = complete()
                 old_store, new_store = baseline["payload"]["rows"], current["payload"]["rows"]
+                publication = result.authoritative["committed_delta"]["flow_publication"]
+                assert publication == {"schema_version": "flow_publication_binding.v1",
+                    "output_revision": int(current["revision"]), "generated_at": current["payload"]["generated_at"]}
                 assert int(current["revision"]) > int(baseline["revision"])
                 assert current["content_hash"] != baseline["content_hash"]
                 before_rows = {row["row_key"]: row for row in old_store}

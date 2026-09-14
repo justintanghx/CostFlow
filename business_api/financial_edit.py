@@ -129,7 +129,9 @@ def scalar_committed_delta(prepared, publication, *, client_mutation_id):
             item["ledger_comparison_delta"] = prepared.job["_ledger_comparison_deltas"][project]
         projects[project] = item
     return {"schema_version": "scalar_edit.v1", "operation_id": prepared.job["operation_id"],
-            "client_mutation_id": client_mutation_id, "projects": projects}
+            "client_mutation_id": client_mutation_id, "projects": projects,
+            "flow_publication": {"schema_version": "flow_publication_binding.v1",
+                "output_revision": publication["flow_revision"], "generated_at": publication["flow_created_at"]}}
 
 
 async def prepare_scalar_edit(cur, body, user, *, operation_id):
@@ -392,7 +394,7 @@ async def publish_scalar_edit(cur, prepared: ScalarEditPreparation, *, expected_
             "normalized_presentation_leaf": normalized,
             "contract_context_refs": contract_context_refs,
             "presentation_authority": presentation_authority,
-            "flow_revision": flow.output_revision, "financial_revision": revision,
+            "flow_revision": flow.output_revision, "flow_created_at": flow.created_at, "financial_revision": revision,
             "record_count_deltas": record_count_deltas,
             "changed_project_ids": patch.changed_project_ids, "financial_values": values}
 

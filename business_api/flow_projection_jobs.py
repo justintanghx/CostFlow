@@ -28,6 +28,7 @@ class FlowProjectionResult:
     rollup_rows: int
     leaf_rows: int = 0
     empty_source_records: tuple[dict[str, Any], ...] = ()
+    created_at: str = ""
 
 
 async def claim_flow_job(
@@ -231,7 +232,7 @@ async def rebuild_flow_projection(cur: Any, job: dict[str, Any]) -> FlowProjecti
 
 
 async def _publish_flow_output(cur, *, output_revision, source_key, source_batch_id,
-                               detail_rows, rollup_rows, leaf_rows):
+                               detail_rows, rollup_rows, leaf_rows, return_created_at=False):
     """Publish the generation reserved by _next_flow_revision in this transaction."""
     await cur.execute(
         """insert into business_projection_revisions(projection_key,revision,updated_at)
@@ -242,7 +243,7 @@ async def _publish_flow_output(cur, *, output_revision, source_key, source_batch
     await cur.execute(
         """insert into business_flow_projection_outputs(
         output_revision,source_key,source_batch_id,detail_rows,rollup_rows,leaf_rows,created_at)
-        values(%s,%s,%s,%s,%s,%s,now())""",
+        values(%s,%s,%s,%s,%s,%s,now())""" + (" returning created_at" if return_created_at else ""),
         (
             output_revision,
             source_key,
@@ -252,6 +253,15 @@ async def _publish_flow_output(cur, *, output_revision, source_key, source_batch
             leaf_rows,
         ),
     )
+
+    if return_created_at:
+        published = await cur.fetchone()
+        if published is None or published.get("created_at") is None:
+            raise ValueError("FLOW publication timestamp is missing")
+        # Match the normal read-model datetime representation byte-for-byte.
+        # A different separator represents the same instant but a different root.
+        return published["created_at"].isoformat()
+    return None
 
 
 async def publish_scalar_flow_edit(cur, *, before, field, expected_manual_revision, guard):
@@ -294,10 +304,10 @@ async def publish_scalar_flow_edit(cur, *, before, field, expected_manual_revisi
     if source is None:
         raise ValueError("scalar FLOW publication source is unavailable")
     # These counts describe the rows in this generation, as in the full writer.
-    await _publish_flow_output(cur, output_revision=output_revision, source_key=records[0][0],
-        source_batch_id=str(source["source_batch_id"] or ""), detail_rows=1, rollup_rows=1, leaf_rows=1)
+    created_at = await _publish_flow_output(cur, output_revision=output_revision, source_key=records[0][0],
+        source_batch_id=str(source["source_batch_id"] or ""), detail_rows=1, rollup_rows=1, leaf_rows=1, return_created_at=True)
     await validate_projection_scope(cur, guard)
-    return after, FlowProjectionResult(output_revision, 1, 1, 1)
+    return after, FlowProjectionResult(output_revision, 1, 1, 1, created_at=created_at)
 
 
 async def _next_flow_revision(cur: Any) -> int:
