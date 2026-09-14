@@ -4,7 +4,7 @@ import hashlib
 import json
 import zlib
 
-from .flow_row_store import FlowRowStore, FlowValueList, freeze_flow_value
+from .flow_row_store import FlowRowStore, FlowValueDict, FlowValueList, freeze_flow_value
 
 MAX_ENCODED_BYTES = 64 * 1024 * 1024
 MAX_DECODED_BYTES = 512 * 1024 * 1024
@@ -83,9 +83,13 @@ def _restore_edits(row, bindings, templates):
         field = template["field"]
         if field in mutations or "field_key" in binding[3]:
             raise FlowBundleError("duplicate or overriding edit template binding")
-        mutations[field] = {**template["descriptor"], "entity_id": binding[1], "expected_revision": binding[2],
-                            "payload": {**template["payload"], **binding[3]}}
-    row["field_mutations"] = mutations
+        # Template values and identity/revision are already validated scalars.
+        # Freeze only the variable payload, then construct immutable containers
+        # directly instead of traversing every shared descriptor again per row.
+        payload = FlowValueDict({**template["payload"], **freeze_flow_value(binding[3])})
+        mutations[field] = FlowValueDict({**template["descriptor"], "entity_id": binding[1],
+            "expected_revision": binding[2], "payload": payload})
+    row["field_mutations"] = FlowValueDict(mutations)
 
 
 def _unique_object(pairs):

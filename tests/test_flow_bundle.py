@@ -1021,6 +1021,27 @@ def test_real_flow_edit_routes_share_templates_and_keep_each_row_binding():
         assert row["field_mutations"]["attributed_contract"]["payload"]["expected_assignment_revision"] == index + 3
 
 
+def test_restored_edit_templates_keep_nested_payloads_immutable_and_detached():
+    metadata, payload, _ = _edit_fixture()
+    nested = {"notes": [{"text": "original"}]}
+    payload["rows"][0]["field_mutations"]["remark"]["payload"]["context"] = nested
+    metadata["content_hash"] = canonical_snapshot_content_hash(payload)
+    metadata["full_content_hash"] = canonical_flow_content_hash(payload["rows"])
+    restored = read_flow_bundle([encode_flow_bundle(metadata, payload)])
+    assert restored == {**metadata, "payload": payload}
+    mutations = restored["payload"]["rows"][0]["field_mutations"]
+    descriptor = mutations["remark"]
+    for target, key, value in ((mutations, "remark", {}), (descriptor, "entity_id", "other"),
+            (descriptor["payload"], "project_id", "other"),
+            (descriptor["payload"]["context"]["notes"][0], "text", "changed")):
+        with pytest.raises(TypeError, match="immutable"):
+            target[key] = value
+    with pytest.raises(TypeError, match="immutable"):
+        descriptor["payload"]["context"]["notes"].append({})
+    nested["notes"][0]["text"] = "changed original"
+    assert descriptor["payload"]["context"]["notes"][0]["text"] == "original"
+
+
 def test_edit_templates_keep_absent_empty_and_invalid_optional_values_distinct():
     metadata, payload, _ = _edit_fixture()
     payload["rows"][0]["field_mutations"]["recognized_vendor_name"].pop("options_source", None)

@@ -19,6 +19,40 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Avoid recursively freezing reconstructed edit templates per FLOW row
+
+- A fresh 40,003-row profiled run on `1ccf9edd` exposed 8,120,908 calls
+  (including recursive calls) to `freeze_flow_value` during client decode;
+  its cumulative profiled time was 21.824 s. Templates were validated/shared
+  on the wire, then expanded into mutable descriptors and recursively frozen
+  again for every leaf. Server bounded-JSON probing and normalization remain
+  separate significant hotspots.
+- The profiled collection exceeded the existing collector deadline and failed
+  (`.codex/flow-next-profile.xml`); it is diagnostic evidence, never a complete
+  transfer success or performance pass. The deadline was not increased. Compact
+  function statistics are retained in `.codex/flow-next-profile-summary.json`.
+- Decoder reconstruction now directly wraps known validated scalar template,
+  entity and revision fields in immutable descriptors. Only variable payload
+  content traverses recursive freezing. Nested payloads, collection mutation
+  protection, exact body/root verification and EOF activation rules remain.
+- `.codex/flow-edit-freeze.xml`: 123 codec tests passed, including added complete
+  encode/decode nested-payload immutability and detachment checks. A same-process
+  old/new/new/old probe over 40,000 seven-field fixture bindings measured old
+  4474.03/4284.23 ms, new 2480.68/2102.05 ms with equal values; raw observations
+  are `.codex/flow-edit-freeze-ab.json`. This isolates reconstruction plus freeze,
+  not full loading or GUI latency.
+- Host observation: available physical memory 2,201,592 KiB; committed
+  65,775,742,976 of 68,597,944,320 bytes. No service or resource configuration
+  changed. These conditions do not qualify as a formal performance baseline.
+- Full unprofiled correctness/timing evidence is recorded separately in
+  `.codex/flow-edit-freeze-full.xml`: 40,003 rows passed, decoded 53,840,764 bytes,
+  compressed 3,634,246 bytes. Request-to-complete-result was 121,454.10 ms,
+  client decode 29,887.70 ms, native read 24,984.42 ms, normalization 15,422.04 ms,
+  server encoding 17,931.68 ms, bucket indexing 9,717.34 ms and registration
+  8,132.53 ms. No complete-path speed improvement is established. Ruff/diff
+  checks passed. Full 15-second/384-MiB acceptance, default
+  root activation, remaining P0-P9 work and final Gate/release remain pending.
+
 ### Advance implicit organization FLOW roots over existing project events
 
 - Capture the actor-compatible implicit organization head alongside the two
