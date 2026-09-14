@@ -19,6 +19,24 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Copy selected FLOW payloads after identity filtering (overall implementation incomplete)
+
+- Reproduced unnecessary copying through the actual project/source/status
+  filtering controller: an excluded row's payload still entered deepcopy before
+  its identity was removed. Moved private display cloning after the read-only
+  row/record selection and ancestor retention boundary. Header filtering,
+  import flash, financial display binding and edit overlays still receive
+  isolated mutable display rows; the verified base remains unchanged.
+- The existing Qt filter test now rejects any deepcopy of its excluded payload
+  and mutates a retained nested display value to verify deep isolation. It also
+  retains its source/status/project filter and zero-extra-download assertions.
+  Thirteen presentation/filter/increment tests passed, plus two existing visible
+  failure and snapshot-preservation checks (15 focused cases). Ruff/diff passed.
+- This reduces copies to the identity-selected working set. Header-only filters
+  and unfiltered views still copy that whole set; selection scans, grouping and
+  complete GridRow representation remain unresolved. No full-scale memory or
+  timing claim, final Gate, migration or production change is included.
+
 ### Remove duplicate leaf copies in combined FLOW display controls (overall implementation incomplete)
 
 - Traced mutable display operations before removing copies: import flash and

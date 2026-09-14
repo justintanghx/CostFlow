@@ -5876,6 +5876,10 @@ def test_flow_project_source_and_status_filters_use_contract_fields_locally(
     assert window._v2_request_authoritative_view()
     assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None)
 
+    class ExcludedPayload:
+        def __deepcopy__(self, memo):
+            raise AssertionError("excluded FLOW payload must not be copied")
+
     rows = [
         GridRow(
             row_id="flow-alpha",
@@ -5887,6 +5891,7 @@ def test_flow_project_source_and_status_filters_use_contract_fields_locally(
                 "recognized_project_name": "Project Alpha",
                 "flow_type": "Speed Lark",
                 "flow_status": "Approved",
+                "nested_display_test": {"value": "original"},
             },
         ),
         GridRow(
@@ -5899,6 +5904,7 @@ def test_flow_project_source_and_status_filters_use_contract_fields_locally(
                 "recognized_project_name": "Project Beta",
                 "flow_type": "Ramp",
                 "flow_status": "Pending",
+                "excluded_payload": ExcludedPayload(),
             },
         ),
     ]
@@ -5931,6 +5937,11 @@ def test_flow_project_source_and_status_filters_use_contract_fields_locally(
         row.row_id for row in window._v2_dyn_grid.grid_model().rows()
     ] == ["flow-alpha"]
     assert load_calls == 1
+
+    displayed = window._v2_dyn_grid.grid_model().rows()[0]
+    displayed.raw_cells["nested_display_test"]["value"] = "draft"
+    assert rows[0].raw_cells["nested_display_test"] == {"value": "original"}
+    assert window._v2_base_grid_rows is rows
 
     refreshed_payload = _payload(
         scope,

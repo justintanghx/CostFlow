@@ -6329,7 +6329,7 @@ class CloudAuthorityMixin:
         ):
             return False
 
-        base_rows = copy.deepcopy(list(self.__dict__.get("_v2_base_grid_rows") or ()))
+        base_rows = list(self.__dict__.get("_v2_base_grid_rows") or ())
         rows = list(base_rows)
         if row_ids is not None:
             keep_row_ids = {str(value) for value in row_ids if str(value)}
@@ -6364,6 +6364,11 @@ class CloudAuthorityMixin:
                         keep_row_ids.add(str(row.parent_row_key))
                         changed = True
             rows = [row for row in rows if str(row.row_id) in keep_row_ids]
+
+        # Identity selection above only reads canonical rows. Clone the selected
+        # working set now, before import flash, hierarchy totals and draft
+        # overlays can mutate display rows. Excluded payloads stay untouched.
+        rows = copy.deepcopy(rows)
 
         if mode == ViewMode.COST_SUMMARY:
             summary_filter = getattr(self, "_v2_cost_summary_filter_for_presenter", None)
