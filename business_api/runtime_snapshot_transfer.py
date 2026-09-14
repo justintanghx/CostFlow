@@ -455,11 +455,13 @@ def _flow_bundle_parts(metadata, payload, *, bucket_index=None, row_encoding="no
     value_vector_positions = tuple(index for index, key in enumerate(value_fields) if key in _FLOW_SHARED_VECTOR_FIELDS)
     vectors, vector_indices = _flow_shared_vectors(rows)
     edit_templates, edit_indices = _flow_edit_catalog(rows)
-    profiles, profile_indices = [], {}
+    profiles, profile_references, profile_positions = [], (), ()
     if row_encoding == "normalized-row-arrays.v4":
-        from costflow.services.flow_row_profiles import build_profiles, profile_key, row_profile
+        from costflow.services.flow_row_profiles import build_profiles
 
-        profiles, profile_indices = build_profiles(rows)
+        profiles, profile_references = build_profiles(rows)
+        positions = {key: position for position, key in enumerate(row_fields)}
+        profile_positions = [tuple(positions[key] for key in profile) for profile in profiles]
     digest = hashlib.sha256()
     decoded_bytes = 0
 
@@ -489,7 +491,7 @@ def _flow_bundle_parts(metadata, payload, *, bucket_index=None, row_encoding="no
     yield from emit({"type": "dictionary", "payload_metadata": {
         key: value for key, value in payload.items() if key != "rows"}, "shared_vectors": vectors, "edit_templates": edit_templates,
         **({"row_profiles": profiles} if row_encoding == "normalized-row-arrays.v4" else {})})
-    for row in rows:
+    for row_position, row in enumerate(rows):
         values = row["values"]
         row_array, row_refs = _flow_row_array(row_fields, row, vector_indices, row_vector_positions)
         value_array, value_refs = _flow_row_array(value_fields, values, vector_indices, value_vector_positions)
@@ -498,10 +500,11 @@ def _flow_bundle_parts(metadata, payload, *, bucket_index=None, row_encoding="no
             row_array[row_fields.index("field_mutations")] = None
         profile_ref = None
         if row_encoding == "normalized-row-arrays.v4":
-            profile_ref = profile_indices.get(profile_key(row_profile(row)))
-            if profile_ref is not None:
-                for key in profiles[profile_ref]:
-                    row_array[row_fields.index(key)] = None
+            reference = profile_references[row_position]
+            if reference >= 0:
+                profile_ref = reference
+                for position in profile_positions[reference]:
+                    row_array[position] = None
         entry = [
             row_array, value_array,
             [index for index, key in enumerate(row_fields) if key not in row],

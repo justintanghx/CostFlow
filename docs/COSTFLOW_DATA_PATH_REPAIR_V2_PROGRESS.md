@@ -19,6 +19,30 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Avoid recomputing every v4 row profile during emission (overall incomplete)
+
+- Profile catalog construction now retains a signed-short reference per row;
+  singleton/unadmitted profiles use -1 and remain inline. A final index remap
+  preserves catalog ordering when earlier candidates are singletons. Emission
+  reuses those references and precomputed field positions instead of rebuilding,
+  bounding and serializing each row's profile a second time. At 40,000 rows the
+  reference vector occupies 80,000 bytes; no business values are duplicated.
+- Same 40,000-row description fixture, five samples: catalog plus reference
+  generation median 951.69 ms before and 546.79 ms after. This is an isolated
+  diagnostic, not a complete load or P95 acceptance measurement.
+- 119 distinct bundle tests passed, including singleton-before-shared binding;
+  real PostgreSQL negotiated v4 complete 40,003-row test passed (120 total).
+  Encoding measured 8,024.41 ms versus prior 9,948.97 ms; full in-process request
+  54,286.36 ms versus 58,803.74 ms. Other stages varied: read 10,879.46 ms,
+  normalize 6,247.17 ms, decode 12,106.56 ms. These separate full runs do not
+  isolate every source of timing variation or establish P95. Decoded body remains
+  exactly 53,640,718 bytes; gzip 3,646,602 bytes. JUnit:
+  .codex/flow-profile-singlepass.xml and .codex/flow-profile-singlepass-40000.xml;
+  the additional singleton test passed separately.
+- Ruff/diff checks passed. Full-load 15-second target remains unmet. Desktop
+  activation, other package terminals, final Gate, migration rehearsal and
+  production delivery remain incomplete; no deployment or production writes.
+
 ### Wire explicit v4 row-profile HTTP negotiation (overall implementation incomplete)
 
 - Snapshot requests may explicitly select normalized-row-arrays.v4 through

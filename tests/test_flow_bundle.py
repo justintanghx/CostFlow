@@ -941,6 +941,19 @@ def test_v4_profile_capacity_and_large_values_fall_back_losslessly(monkeypatch):
     assert read_flow_bundle([encoded]) == {**metadata, "payload": payload}
 
 
+def test_v4_singleton_profiles_before_shared_profiles_keep_correct_row_binding():
+    metadata, payload = _profile_fixture()
+    payload["rows"][0]["field_revisions"] = {"remark": 999}
+    metadata["content_hash"] = canonical_snapshot_content_hash(payload)
+    metadata["full_content_hash"] = canonical_flow_content_hash(payload["rows"])
+    encoded = encode_flow_bundle(metadata, payload, row_encoding="normalized-row-arrays.v4")
+    frames = [json.loads(line) for line in gzip.decompress(encoded).splitlines()]
+    assert len(frames[1]["row_profiles"]) == 1
+    assert frames[2]["rows"][0][7] is None
+    assert frames[3]["rows"][0][7] == 0
+    assert read_flow_bundle([encoded]) == {**metadata, "payload": payload}
+
+
 def test_real_flow_edit_routes_share_templates_and_keep_each_row_binding():
     metadata, payload, encoded = _edit_fixture()
     body = gzip.decompress(encoded)

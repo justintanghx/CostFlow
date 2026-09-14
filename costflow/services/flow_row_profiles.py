@@ -1,6 +1,7 @@
 """Bounded, data-only shared descriptions for optional FLOW row encoding v4."""
 
 import json
+from array import array
 
 from .bounded_json import small_json_subtree
 
@@ -25,23 +26,32 @@ def row_profile(row):
 
 def build_profiles(rows):
     candidates = {}
+    references = array("h")
     size = 0
     for row in rows:
         profile = row_profile(row)
         key = profile_key(profile)
         if key is None:
+            references.append(-1)
             continue
         if key in candidates:
             candidates[key][1] += 1
         elif len(candidates) < MAX_PROFILES and size + len(key) <= MAX_CATALOG_BYTES:
-            candidates[key] = [profile, 1]
+            candidates[key] = [profile, 1, len(candidates)]
             size += len(key)
-    profiles, indices = [], {}
-    for key, (profile, count) in candidates.items():
+        else:
+            references.append(-1)
+            continue
+        references.append(candidates[key][2])
+    profiles, remap = [], []
+    for profile, count, _ in candidates.values():
+        remap.append(len(profiles) if count > 1 else -1)
         if count > 1:
-            indices[key] = len(profiles)
             profiles.append(profile)
-    return profiles, indices
+    for position, reference in enumerate(references):
+        if reference >= 0:
+            references[position] = remap[reference]
+    return profiles, references
 
 
 def read_profiles(raw):
