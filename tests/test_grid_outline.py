@@ -20,6 +20,70 @@ def _row(rid: str, level: int) -> GridRow:
 
 
 class GridOutlineModelTest(unittest.TestCase):
+    def test_flat_delta_rejects_entire_invalid_batch_before_any_row_write(self):
+        from dataclasses import replace
+
+        model = GridModel()
+        first, second = _row("first", 0), _row("second", 0)
+        model.set_rows([first, second])
+        changed = replace(first, cells={"remark": "new"})
+        signals = QSignalSpy(model.dataChanged)
+        for invalid in (_row("missing", 0), changed):
+            with self.assertRaises(ValueError):
+                model.replace_flat_rows_by_id([changed, invalid])
+            self.assertIs(model.rows()[0], first)
+            self.assertIs(model.rows()[1], second)
+            self.assertEqual(len(signals), 0)
+
+    def test_flat_delta_does_not_iterate_unchanged_rows(self):
+        from dataclasses import replace
+
+        model = GridModel()
+        source = [_row(str(i), 0) for i in range(40000)]
+        model.set_rows(source)
+        class NoIteration(list):
+            def __iter__(self):
+                raise AssertionError("single-row delta scanned the complete model")
+        model._rows = NoIteration(model._rows)
+        changed = replace(source[20000], cells={"remark": "changed"})
+        model.replace_flat_rows_by_id([changed])
+        self.assertEqual(model.row_for_id("20000"), 20000)
+        self.assertIsNone(model.row_for_id("missing"))
+        self.assertIs(model._rows[20000], changed)
+        self.assertIs(model._rows[39999], source[39999])
+
+    def test_flat_delta_index_tracks_all_structural_publication_entries(self):
+        from dataclasses import replace
+
+        from costflow.views.grid_columns import ViewMode
+
+        model = GridModel()
+        a, b, c, d = [_row(identity, 0) for identity in "abcd"]
+        model.set_state(rows=[a, b], mode=ViewMode.FLOW)
+        model.append_flat_rows([c])
+        changed_c = replace(c, cells={"remark": "appended"})
+        model.replace_flat_rows_by_id([changed_c])
+        self.assertIs(model.rows()[2], changed_c)
+        model.reconcile_authoritative_rows([changed_c, a])
+        changed_a = replace(a, cells={"remark": "moved"})
+        model.replace_flat_rows_by_id([changed_a])
+        self.assertIs(model.rows()[1], changed_a)
+        with self.assertRaises(ValueError):
+            model.replace_flat_rows_by_id([b])
+        model.replace_flat_rows([b, d])
+        changed_d = replace(d, cells={"remark": "replaced"})
+        model.replace_flat_rows_by_id([changed_d])
+        self.assertIs(model.rows()[1], changed_d)
+        model.set_rows([a, a])
+        with self.assertRaises(ValueError):
+            model.replace_flat_rows_by_id([changed_a])
+        model.set_state(rows=[d], mode=ViewMode.FLOW)
+        model.replace_flat_rows_by_id([changed_d])
+        self.assertIs(model.rows()[0], changed_d)
+        model.append_flat_rows([d])
+        with self.assertRaises(ValueError):
+            model.replace_flat_rows_by_id([changed_d])
+
     def test_grid_reconciliation_retains_selected_identity_without_reset(self):
         from costflow.views.grid import Grid
         from costflow.views.grid_columns import ViewMode

@@ -19,6 +19,36 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Remove full-model identity scans from flat row edits (overall implementation incomplete)
+
+- Fixed two reproduced GridModel defects: every same-shape row replacement
+  rebuilt an identity map by scanning all rows, and a batch with a valid first
+  row followed by an invalid/missing/duplicate identity left the first row
+  changed without a dataChanged signal. Both focused repros failed before repair.
+- Identity lookup is now maintained at structural publication: set_state,
+  set_rows, equal-shape replacement, append and authoritative reconciliation.
+  Ordinary row replacement and row_for_id reuse it. Legacy duplicated synthetic
+  identities keep their loading/first-match lookup behavior, but cannot accept
+  ambiguous authority patches. Structural reconciliation disables the lookup
+  while changing order, then installs its final map.
+- The complete incoming patch is validated before any model row assignment or
+  signal. Valid batches retain existing indexes and emit only affected-row role
+  notifications. An indexed row whose identity drifted outside publication is
+  rejected instead of writing into the wrong position.
+- Twenty structural/outline/span/widget tests and four real Qt cloud-entry
+  regressions passed (24 distinct cases). The new 40,000-row fixture forbids
+  iteration over the existing model during an edit and edit lookup; updates
+  succeed while unchanged objects remain shared. Additional cases cover invalid
+  batch no-drift and index freshness across append/move/delete/reset/replacement.
+  This proves the bounded lookup behavior, not V2 end-to-end performance.
+- The repository's staged-source Ruff lane passed with zero added diagnostics;
+  the standalone entire-file check still reports pre-existing Grid lint debt.
+  No adjacent mass-formatting was performed. Diff check passed.
+- Controller base-grid reference scans, grouped/filter presentation rebuilds,
+  initial presentation normalization, other scalar/organization/source paths
+  and real-scale performance qualification remain incomplete. No migration,
+  production change, generated-doc pass or final Gate in this checkpoint.
+
 ### Publish verified FLOW increments into the desktop view (overall implementation incomplete)
 
 - Fixed an actual initial-display incompatibility: the public UI authority

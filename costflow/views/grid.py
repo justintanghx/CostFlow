@@ -638,6 +638,7 @@ class GridModel(QAbstractTableModel):
     def __init__(self, parent=None):
         super().__init__(parent)
         self._rows: List[GridRow] = []
+        self._flat_row_positions: dict[str, int] | None = {}
         self._cols: List[GridColumn] = list(COLUMNS)
         self._mode: ViewMode = ViewMode.COST_SUMMARY  # placeholder; set_view_mode 启动即覆盖
         self._hidden_keys: Set[str] = set()
@@ -786,6 +787,7 @@ class GridModel(QAbstractTableModel):
             self._cols = visible_columns(mode, self._hidden_keys)
             self._matrix_mode = False
         self._rows = list(rows)
+        self._reindex_flat_rows()
         self._recompute_outline(
             preserve_collapsed_row_ids=preserve_collapsed,
             preserve_expanded_row_ids=preserve_expanded,
@@ -800,6 +802,7 @@ class GridModel(QAbstractTableModel):
         preserve_expanded = self._saved_expanded_row_ids()
         self.beginResetModel()
         self._rows = list(rows)
+        self._reindex_flat_rows()
         self._recompute_outline(
             preserve_collapsed_row_ids=preserve_collapsed,
             preserve_expanded_row_ids=preserve_expanded,
@@ -818,10 +821,18 @@ class GridModel(QAbstractTableModel):
         layout/repaint storm.
         """
         self._rows = list(rows)
+        self._reindex_flat_rows()
         self._levels = [0] * len(self._rows)
         self._groups = {}
         self._collapsed = set()
         self._summary_row = -1
+
+    def _reindex_flat_rows(self) -> None:
+        """Build identity lookup during structural publication, not each edit."""
+        positions = {row.row_id: index for index, row in enumerate(self._rows)}
+        # Legacy views may carry repeated synthetic identities. Retain their
+        # loading behavior, but never admit an ambiguous identity delta.
+        self._flat_row_positions = positions if len(positions) == len(self._rows) else None
 
     def append_flat_rows(self, rows: Sequence[GridRow]) -> None:
         """Append verified flat rows without resetting already published indexes."""
@@ -831,6 +842,12 @@ class GridModel(QAbstractTableModel):
         first = len(self._rows)
         self.beginInsertRows(QModelIndex(), first, first + len(incoming) - 1)
         self._rows.extend(incoming)
+        if self._flat_row_positions is not None:
+            for offset, row in enumerate(incoming, first):
+                if row.row_id in self._flat_row_positions:
+                    self._flat_row_positions = None
+                    break
+                self._flat_row_positions[row.row_id] = offset
         self._levels.extend([0] * len(incoming))
         self.endInsertRows()
 
@@ -840,18 +857,23 @@ class GridModel(QAbstractTableModel):
         incoming = list(rows)
         if not incoming:
             return
-        positions = {row.row_id: index for index, row in enumerate(self._rows)}
-        if len(positions) != len(self._rows):
+        positions = self._flat_row_positions
+        if positions is None or len(positions) != len(self._rows):
             raise ValueError("authoritative grid row identity is duplicated")
         changed_indexes: list[int] = []
         seen: set[str] = set()
         for row in incoming:
-            if not row.row_id or row.row_id in seen or row.row_id not in positions:
+            if (not isinstance(row, GridRow) or not row.row_id or row.row_id in seen
+                    or row.row_id not in positions):
                 raise ValueError("authoritative grid delta row identity is invalid")
             seen.add(row.row_id)
             index = positions[row.row_id]
-            self._rows[index] = row
+            if self._rows[index].row_id != row.row_id:
+                raise ValueError("authoritative grid delta identity changed outside publication")
             changed_indexes.append(index)
+        # No model state or Qt signal changes until every input is admitted.
+        for index, row in zip(changed_indexes, incoming, strict=True):
+            self._rows[index] = row
         if not self._cols:
             return
         last_column = len(self._cols) - 1
@@ -885,6 +907,7 @@ class GridModel(QAbstractTableModel):
         def outline():
             self._recompute_outline(preserve_collapsed_row_ids=collapsed, preserve_expanded_row_ids=expanded)
 
+        self._flat_row_positions = None
         wanted = set(new_ids)
         for index in range(len(self._rows) - 1, -1, -1):
             if self._rows[index].row_id not in wanted:
@@ -930,6 +953,7 @@ class GridModel(QAbstractTableModel):
                     outline()
                 if self._cols:
                     self.dataChanged.emit(self.index(index, 0), self.index(index, len(self._cols) - 1), [])
+        self._flat_row_positions = target_positions
         self._remember_collapsed_row_ids()
 
     def _collapsed_row_ids(self) -> set[str]:
@@ -1277,6 +1301,8 @@ class GridModel(QAbstractTableModel):
 
     # ---- helpers used by Grid ---------------------------------------------
     def row_for_id(self, row_id: str) -> Optional[int]:
+        if self._flat_row_positions is not None:
+            return self._flat_row_positions.get(row_id)
         for i, r in enumerate(self._rows):
             if r.row_id == row_id:
                 return i
