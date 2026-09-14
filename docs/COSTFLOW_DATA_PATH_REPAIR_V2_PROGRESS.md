@@ -19,6 +19,34 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Measure full-population FLOW representation components (overall implementation incomplete)
+
+- Added opt-in COSTFLOW_FLOW_REPRESENTATION_STATS=1 diagnostics to the existing
+  current-v4 full-scale test, outside user-path timing. Counts inspect all
+  40,003 rows and emit only aggregate byte/count measurements, not business
+  values or identities. Component reconstruction reuses the production vector,
+  row-array and edit-binding functions rather than estimating from sample rows.
+- Two real PostgreSQL full-population runs passed. The first found 28 row fields,
+  88 value fields, 4,640,348 dense slots, zero absent slots and zero present null
+  values. Exactly repeated top-level/value fields contributed 3,257,992 JSON
+  value bytes (600,045 occurrences), only about 4.7% of the decoded body. This
+  rules out missing/null padding and simple structural duplication as sufficient
+  explanations for the remaining approximately 70 MB representation.
+- The component run measured row descriptor arrays 24,837,028 bytes, business
+  value arrays 18,288,537 bytes, edit bindings 24,726,172 bytes, absent-index
+  containers 280,021 bytes and vector-reference containers 280,033 bytes. These
+  are individual JSON component sizes, not additive exact wire accounting for
+  all separators/header/dictionary framing. Entire decoded body was 69,560,311
+  bytes; request-to-result 53,597.94 ms. JUnit: .codex/flow-components-40000.xml.
+- The next protocol work should target row descriptions and edit bindings,
+  preserving row-specific target/OCC/permission differences. Their measured size
+  does not imply all of them are redundant. Do not silently extend existing v3
+  encoding or truncate business values; any incompatible compact representation
+  needs explicit client/server negotiation and old-client coverage.
+- Ruff/diff passed. This checkpoint changes diagnostics only and demonstrates
+  no product speedup. V2 implementation, clean-host thresholds, final Gate and
+  release remain incomplete; no production mutation or migration was performed.
+
 ### Share immutable empty FLOW metadata containers (overall implementation incomplete)
 
 - Native empty dictionaries/lists/tuples were repeatedly frozen into separate

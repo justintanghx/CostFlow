@@ -1431,6 +1431,67 @@ def test_complete_flow_bundle_without_project_financial_publication(postgres_dsn
 
                 from costflow.services.cloud_runtime import canonical_content_hash
 
+                if os.environ.get("COSTFLOW_FLOW_REPRESENTATION_STATS") == "1":
+                    # Full-population representation counts, outside user-path
+                    # timing. Emit sizes/counts only, never row contents or IDs.
+                    rows = payload["rows"]
+                    row_fields = {key for row in rows for key in row if key != "values"}
+                    value_fields = {key for row in rows for key in row["values"]}
+                    absent = nulls = duplicates = duplicate_bytes = 0
+                    for row in rows:
+                        values = row["values"]
+                        absent += len(row_fields) - (len(row) - 1) + len(value_fields) - len(values)
+                        nulls += sum(value is None for key, value in row.items() if key != "values")
+                        nulls += sum(value is None for value in values.values())
+                        for key in row.keys() & values.keys():
+                            top = json.dumps(row[key], ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+                            nested = json.dumps(values[key], ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+                            if top == nested:
+                                duplicates += 1
+                                duplicate_bytes += len(top)
+                    for key, value in {
+                        "representation_row_fields": len(row_fields),
+                        "representation_value_fields": len(value_fields),
+                        "representation_dense_slots": len(rows) * (len(row_fields) + len(value_fields)),
+                        "representation_absent_slots": absent,
+                        "representation_present_nulls": nulls,
+                        "representation_duplicate_fields": duplicates,
+                        "representation_duplicate_value_bytes": duplicate_bytes,
+                    }.items():
+                        record_property(key, value)
+                    from business_api.runtime_snapshot_transfer import (
+                        _FLOW_SHARED_VECTOR_FIELDS,
+                        _flow_edit_bindings,
+                        _flow_edit_catalog,
+                        _flow_row_array,
+                        _flow_shared_vectors,
+                    )
+
+                    row_fields, value_fields = sorted(row_fields), sorted(value_fields)
+                    _, vector_indices = _flow_shared_vectors(rows)
+                    _, edit_indices = _flow_edit_catalog(rows)
+                    row_positions = tuple(i for i, key in enumerate(row_fields) if key in _FLOW_SHARED_VECTOR_FIELDS)
+                    value_positions = tuple(i for i, key in enumerate(value_fields) if key in _FLOW_SHARED_VECTOR_FIELDS)
+                    component_bytes = dict.fromkeys(("row_values", "business_values", "absent_indices",
+                                                    "vector_references", "edit_bindings"), 0)
+                    for row in rows:
+                        values = row["values"]
+                        row_array, row_refs = _flow_row_array(row_fields, row, vector_indices, row_positions)
+                        value_array, value_refs = _flow_row_array(value_fields, values, vector_indices, value_positions)
+                        bindings = _flow_edit_bindings(row.get("field_mutations"), edit_indices)
+                        if bindings is not None:
+                            row_array[row_fields.index("field_mutations")] = None
+                        components = {
+                            "row_values": row_array, "business_values": value_array,
+                            "absent_indices": [[i for i, key in enumerate(row_fields) if key not in row],
+                                               [i for i, key in enumerate(value_fields) if key not in values]],
+                            "vector_references": [row_refs, value_refs], "edit_bindings": bindings,
+                        }
+                        for key, value in components.items():
+                            component_bytes[key] += len(json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
+                    for key, value in component_bytes.items():
+                        record_property(f"representation_{key}_bytes", value)
+
                 started = time.perf_counter()
                 reference = hashlib.sha256()
                 parts, size = [], 0
