@@ -19,6 +19,33 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Filter history candidates by matching typed keys before materialization
+
+- Complete history target construction retains its materialized boundary but
+  uses EXISTS against the shared history-key set before retaining candidates.
+  Matching still uses the same kind/identity equality; history identity DISTINCT
+  and ordering are unchanged. Unrelated candidate identities no longer occupy
+  the full intermediate table. This applies to populated/sparse/empty history,
+  not a special empty-fixture bypass.
+- Rejected an initial NOT MATERIALIZED-only experiment: semantic tests passed
+  but the 40k EXPLAIN run hit the existing 15s statement timeout. That experiment
+  is not in the final source. No timeout or acceptance threshold was relaxed.
+- Current source passed complete 40,003-row HTTP plus three populated/empty-scope
+  legacy parity cases. Added EXPLAIN cardinality assertions: organization history
+  targets contain exactly 10 matching keys, project scope 8, instead of five
+  candidates per unrelated leaf. The first test bound omitted the shared project-2
+  leaf; its two valid bindings were accounted for, with the exact org count now
+  asserted. History text/duplicate/source-row-record matching tests remain intact.
+- Four distinct current-source integration cases passed. The final three parity
+  cases reran with the candidate bound and passed. Full run read 21,259.11 ms and
+  complete request 114,643.98 ms: this does NOT establish end-to-end improvement
+  and still severely fails 15s. Candidate reduction is verified separately from
+  latency; do not attribute the slower whole-run timing to an unverified cause.
+- JUnit .codex/flow-history-prefilter.xml and
+  .codex/flow-history-candidate-bound-final.xml. Ruff/diff checks passed. Overall
+  goal and P4 performance, runtime activation, final Gate/docs generation,
+  migration rehearsal and release remain incomplete. No production writes.
+
 ### Profile current complete reader and explain the history candidate expansion
 
 - Existing COSTFLOW_PROFILE_FLOW_STAGES now accepts selected comma-separated

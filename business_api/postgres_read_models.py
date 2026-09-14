@@ -2198,6 +2198,8 @@ class PostgresReadModelProvider:
                 # Expand each history once, then hash-join its typed identities to
                 # the authorized leaves. DISTINCT is by history identity, not log
                 # text: one history may match several keys on the same leaf.
+                # Materialize only keys that can match history, rather than
+                # retaining five candidates for every unrelated leaf.
                 history_ctes = f"""
                 flow_history_keys as materialized (
                   select history.source_key, history.migrated_at,
@@ -2219,6 +2221,9 @@ class PostgresReadModelProvider:
                     ('record', leaf.record_id::text)
                   ) leaf_key(kind, identity)
                   where leaf.org_id=%s and leaf.is_leaf=true
+                    and exists(select 1 from flow_history_keys matching_history
+                      where matching_history.kind=leaf_key.kind
+                        and matching_history.identity=leaf_key.identity)
                 ), flow_history_matches as (
                   select distinct target.org_id, target.row_id, history.source_key,
                          history.migrated_at, history.entry

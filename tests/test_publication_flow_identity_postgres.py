@@ -1940,6 +1940,14 @@ def test_complete_flow_one_detail_query_matches_legacy_pages(postgres_dsn, proje
                     if node.get("Relation Name") == "business_adjustment_history" or node.get("CTE Name") == "flow_history_keys":
                         scans.append(node)
                 assert scans and all(node["Actual Loops"] <= 1 for node in scans), scans
+                history_targets = [node for node in nodes if node.get("Subplan Name") == "CTE flow_history_targets"]
+                assert len(history_targets) == 1
+                # Four local leaves can match: the shared project-2 leaf
+                # contributes two of the ten distinct identity bindings.
+                assert 0 < history_targets[0]["Actual Rows"] <= 10
+                if not projects:
+                    assert history_targets[0]["Actual Rows"] == 10
+                record_property("matched_history_candidate_rows", history_targets[0]["Actual Rows"])
                 token_scans = [node for node in nodes if node.get("Node Type") == "Function Scan"
                                and node.get("Alias") == "source_code"]
                 assert len(token_scans) == 1 and token_scans[0]["Actual Loops"] == 3, token_scans
