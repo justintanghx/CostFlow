@@ -4460,6 +4460,43 @@ def test_cloud_grid_fails_closed_when_financial_contract_is_missing(
     assert runtime.discarded == [scope]
 
 
+def test_indexed_flow_base_update_preflight_only_reads_changed_positions():
+    from costflow.services.flow_row_store import FlowRowStore
+
+    class IndexedOnly(list):
+        reads = 0
+
+        def __iter__(self):
+            raise AssertionError("incremental base patch must not scan all rows")
+
+        def __getitem__(self, position):
+            self.reads += 1
+            return super().__getitem__(position)
+
+    store = FlowRowStore({}, [{"row_key": str(i)} for i in range(40_000)])
+    rows = [GridRow(row_id=str(i), record_id=i, level=0) for i in range(40_000)]
+    base, flow_base = IndexedOnly(rows), IndexedOnly(rows)
+    owner = SimpleNamespace(_v2_base_grid_rows=base, _v2_cloud_flow_base_rows=flow_base)
+    snapshot = SimpleNamespace(rows=store)
+    changed = GridRow(row_id="123", record_id=123, level=0, cells={"remark": "changed"})
+    updates = CloudAuthorityMixin._v2_prepare_indexed_flow_grid_updates(owner, snapshot, [changed])
+    assert len(updates) == 2
+    assert base.reads == flow_base.reads == 1
+    assert base[123] is flow_base[123] is rows[123]
+    for target, position, row in updates:
+        target[position] = row
+    assert base[123] is flow_base[123] is changed
+    assert base[124] is flow_base[124] is rows[124]
+
+    flow_base[123] = rows[124]
+    with pytest.raises(ValueError, match="position changed"):
+        CloudAuthorityMixin._v2_prepare_indexed_flow_grid_updates(owner, snapshot, [rows[123]])
+    assert base[123] is changed
+    assert flow_base[123] is rows[124]
+    with pytest.raises(ValueError, match="duplicated"):
+        CloudAuthorityMixin._v2_prepare_indexed_flow_grid_updates(owner, snapshot, [changed, changed])
+
+
 def test_complete_flow_size_and_download_binding_do_not_iterate_rows(loaded_window):
     class SizedRows(list):
         def __iter__(self):
@@ -6984,6 +7021,8 @@ def test_cross_client_flow_amount_delta_repaints_group_and_footer_without_blank_
     if window._v2_flow_group_by_cost_code:
         assert model.toggle_group(0)
     collapsed = set(model._collapsed)
+    base_before = window._v2_base_grid_rows
+    flow_base_before = window._v2_cloud_flow_base_rows
     if str(root_delta).startswith("ack"):
         assert window._v2_apply_committed_flow_display(SimpleNamespace(
             flow_display_deltas=(event.flow_display_delta,),
@@ -6995,6 +7034,8 @@ def test_cross_client_flow_amount_delta_repaints_group_and_footer_without_blank_
     assert set(model._collapsed) == (set() if filtered_out else collapsed)
     if root_delta:
         assert window._v2_cloud_snapshot.rows is target.payload["rows"]
+        assert window._v2_base_grid_rows is base_before
+        assert window._v2_cloud_flow_base_rows is flow_base_before
 
     rows = window._v2_dyn_grid.grid_model().rows()
     header = next((candidate for candidate in rows if candidate.is_group), None)

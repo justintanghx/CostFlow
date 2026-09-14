@@ -4570,6 +4570,28 @@ class CloudAuthorityMixin:
         self._v2_cloud_change_scope = None
         return generation
 
+    def _v2_prepare_indexed_flow_grid_updates(self, snapshot, changed_rows):
+        """Preflight changed positions in both complete mutable display bases."""
+        from costflow.services.flow_row_store import FlowRowStore
+
+        store = snapshot.rows
+        if not isinstance(store, FlowRowStore):
+            return None
+        updates = []
+        identities = [row.row_id for row in changed_rows]
+        if len(set(identities)) != len(identities):
+            raise ValueError("incremental FLOW display identities are duplicated")
+        for name in ("_v2_base_grid_rows", "_v2_cloud_flow_base_rows"):
+            rows = self.__dict__.get(name)
+            if not isinstance(rows, list) or len(rows) != len(store):
+                raise ValueError("incremental FLOW display base is incomplete")
+            for row in changed_rows:
+                position = store.row_id_to_position.get(row.row_id)
+                if position is None or rows[position].row_id != row.row_id:
+                    raise ValueError("incremental FLOW display position changed")
+                updates.append((rows, position, row))
+        return updates
+
     def _v2_on_cloud_scope_changed(self, generation, scope, event) -> None:
         if int(generation) != int(self.__dict__.get("_v2_cloud_change_generation") or 0):
             return
@@ -4805,6 +4827,7 @@ class CloudAuthorityMixin:
                 )
                 if not flat_layout:
                     raise ValueError("incremental FLOW rows are not flat")
+                base_updates = self._v2_prepare_indexed_flow_grid_updates(snapshot, changed_grid_rows)
                 local_presentation = self._v2_cloud_flow_local_presentation_active()
                 if not local_presentation:
                     self._v2_dyn_grid.patch_authoritative_rows(rows=changed_grid_rows)
@@ -4813,17 +4836,16 @@ class CloudAuthorityMixin:
                 # authority fallback for any malformed or stale delta.
                 pass
             else:
-                changed_by_id = {row.row_id: row for row in changed_grid_rows}
-                base_rows = list(self.__dict__.get("_v2_base_grid_rows") or ())
-                self._v2_base_grid_rows = [
-                    changed_by_id.get(row.row_id, row) for row in base_rows
-                ]
-                flow_base_rows = list(
-                    self.__dict__.get("_v2_cloud_flow_base_rows") or ()
-                )
-                self._v2_cloud_flow_base_rows = [
-                    changed_by_id.get(row.row_id, row) for row in flow_base_rows
-                ]
+                if base_updates is not None:
+                    for rows, position, row in base_updates:
+                        rows[position] = row
+                else:
+                    changed_by_id = {row.row_id: row for row in changed_grid_rows}
+                    for name in ("_v2_base_grid_rows", "_v2_cloud_flow_base_rows"):
+                        self.__dict__[name] = [
+                            changed_by_id.get(row.row_id, row)
+                            for row in self.__dict__.get(name) or ()
+                        ]
                 self.__dict__.setdefault("_v2_cloud_row_metadata", {}).update(metadata)
                 self._v2_cloud_snapshot = snapshot
                 self._v2_cloud_flow_base_snapshot = snapshot

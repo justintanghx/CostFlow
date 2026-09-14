@@ -19,6 +19,26 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Patch complete FLOW display bases by verified row positions (overall implementation incomplete)
+
+- Reproduced replacement of both controller base lists in eight root ACK/SSE
+  cases, including grouped, filtered and filter-exclusion display. Negotiated
+  complete FlowRowStore snapshots now supply their existing identity-position
+  index to preflight both mutable display bases before grid/base writes.
+- The preflight checks complete counts, unique changed identities and each
+  target position's current identity. Only after both bases pass are changed
+  positions replaced. Unchanged row objects and both list objects survive.
+  Legacy snapshots retain their existing identity-scan compatibility path;
+  malformed bases fall through the established authority invalidation route.
+- A real 40,000-entry FlowRowStore fixture with display lists that reject
+  iteration proves one position read per base for one changed row. Wrong second
+  base identity and duplicate-change tests reject before base mutation. Thirteen
+  focused Qt/preflight/control tests passed, with Ruff/diff green. The fixture
+  measures this operation's shape, not whole-editor latency or full-data memory.
+- RowStore candidate creation, formatting, grouped/filter display and other
+  remaining V2 paths still require further work and full-scale qualification.
+  No final Gate, migration, deployment or production mutation was performed.
+
 ### Count complete FLOW without materializing temporary tuples (overall implementation incomplete)
 
 - Found two count-only consumers traversing and temporarily copying the whole
