@@ -19,6 +19,39 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Publish project FLOW roots inside real note transactions (overall implementation incomplete)
+
+- The scalar remark path captures existing current-user project FLOW heads
+  before acquiring its own write guard, admits their exact registered data
+  fences after the FLOW publication counter lock, and publishes exact row,
+  timestamp, rollup and summary changes within the authoritative transaction.
+  Only existing unfiltered project scope variants are supported here; organization
+  scopes and financial edits do not reuse project row images or note semantics.
+- The head's data fence is re-sealed after the note's actual publication. A
+  subsequent note can build on that committed root without an intervening
+  complete FLOW GET. Notification allocation remains outside the data fence;
+  receipts use the existing enclosing-event binding. Stale optional heads
+  produce no scope patch; they never certify an incremental success.
+- Added project-scoped `flow_scope_patches` to the existing hashed ACK/outbox
+  payload. Shared dictionaries stay referenced, and the same native summary
+  builders and exact normalized leaf images are used. No new financial version
+  or separate cost algorithm is introduced for notes.
+- Two real PostgreSQL/API cases passed on schema 083. The project case applies
+  two successive actual note receipts with no complete GET between them, then
+  compares the resulting context and root against an independent complete read.
+  Injected outbox failure after root writes restores FLOW heads, digest nodes,
+  typed rows and projected leaves. Existing ACK integrity validation and the
+  128 KiB fixture response bound pass; this is not real-scale latency evidence.
+  The organization case preserves exact native-image and financial-edit parity.
+- Five existing schema-077 atomic tests passed for notes, amount changes and
+  project moves, including failure and idempotency coverage. Ruff/diff checks
+  passed. Tests remain focused; final generated docs and Gate have not run.
+- Client validation/automatic activation of the new scope patch is still to
+  be connected. Cold manifest metadata is still invalidated by a root patch;
+  organization scopes, other scalar fields, source deltas, independent clients,
+  memory/performance qualification and the remaining V2 work are unfinished.
+  This checkpoint changes no production data or deployment and adds no migration.
+
 ### Reconcile a mutation's own dependency increment during FLOW admission (overall implementation incomplete)
 
 - FLOW data-baseline admission can now receive the caller's newly acquired

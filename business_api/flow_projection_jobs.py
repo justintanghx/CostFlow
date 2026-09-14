@@ -29,6 +29,7 @@ class FlowProjectionResult:
     leaf_rows: int = 0
     empty_source_records: tuple[dict[str, Any], ...] = ()
     created_at: str = ""
+    content_baselines: tuple = ()
 
 
 async def claim_flow_job(
@@ -264,7 +265,7 @@ async def _publish_flow_output(cur, *, output_revision, source_key, source_batch
     return None
 
 
-async def publish_scalar_flow_edit(cur, *, before, field, expected_manual_revision, guard):
+async def publish_scalar_flow_edit(cur, *, before, field, expected_manual_revision, guard, flow_reads=()):
     """Publish one typed leaf edit and its exact source-difference baselines.
 
     Financial versions and the outbox must be committed in this same caller
@@ -289,6 +290,21 @@ async def publish_scalar_flow_edit(cur, *, before, field, expected_manual_revisi
     if baseline.missing_leaf_count:
         raise ValueError("scalar FLOW publication requires complete financial leaf baselines")
     output_revision = await _next_flow_revision(cur)
+    admitted = []
+    if flow_reads:
+        from .flow_content_publication import lock_flow_content_edit_baseline
+        from .read_models import ReadModelUnavailable
+
+        if field != "remark":
+            raise ValueError("FLOW scope publication currently requires a note edit")
+        for read, root in sorted(flow_reads, key=lambda item: item[0].scope.scope_hash):
+            try:
+                head = await lock_flow_content_edit_baseline(cur, read, expected_root=root, dependency_guard=guard)
+            except ReadModelUnavailable:
+                # A stale optional cache baseline never changes the authoritative
+                # edit. It cannot produce an incrementally verified scope patch.
+                continue
+            admitted.append((read, root, head))
     after = await write_projected_leaf_edit(cur, before=before, field=field,
         expected_manual_revision=expected_manual_revision, output_revision=output_revision, guard=guard)
     inputs = await publish_financial_leaf_baseline(cur, org_id=org_id, source_key="",
@@ -307,7 +323,7 @@ async def publish_scalar_flow_edit(cur, *, before, field, expected_manual_revisi
     created_at = await _publish_flow_output(cur, output_revision=output_revision, source_key=records[0][0],
         source_batch_id=str(source["source_batch_id"] or ""), detail_rows=1, rollup_rows=1, leaf_rows=1, return_created_at=True)
     await validate_projection_scope(cur, guard)
-    return after, FlowProjectionResult(output_revision, 1, 1, 1, created_at=created_at)
+    return after, FlowProjectionResult(output_revision, 1, 1, 1, created_at=created_at, content_baselines=tuple(admitted))
 
 
 async def _next_flow_revision(cur: Any) -> int:

@@ -44,6 +44,7 @@ class ScalarEditPreparation:
     presentation_before: dict | None = None
     contract_contexts: dict | None = None
     flow_image_before: dict | None = None
+    flow_reads: tuple = ()
 
 
 def scalar_edit_enabled(body):
@@ -97,6 +98,8 @@ def scalar_committed_delta(prepared, publication, *, client_mutation_id):
             before, after, project_id=project,
             flow_amount=flow_after["values"]["flow_amount"],
             record_count_delta=publication.get("record_count_deltas", {}).get(project, 0))
+        if project in publication.get("flow_scope_patches", {}):
+            item["flow_scope_patches"] = publication["flow_scope_patches"][project]
         item["scope_header_authority"] = unrecognized_scope_authority()
         if project in publication.get("project_bindings", {}):
             item["project_binding"] = publication["project_bindings"][project]
@@ -197,8 +200,16 @@ async def prepare_scalar_edit(cur, body, user, *, operation_id):
     for project in projects:
         if statuses[project]["state"] != "ready" or project not in snapshot.financial_baseline:
             raise ReadModelUnavailable("scalar edit requires a current sealed financial baseline")
+    flow_reads = ()
+    before = None
+    if field == "remark":
+        from .scalar_flow_content import capture_note_flow_baselines
+
+        before = await read_financial_edit_leaf(cur, org_id=user.org_id, row_id=body.entity_id)
+        flow_reads = await capture_note_flow_baselines(cur, user=user, leaf=before)
     guard = await lock_project_publication_snapshot(cur, job, snapshot)
-    before = await read_financial_edit_leaf(cur, org_id=user.org_id, row_id=body.entity_id)
+    if before is None:
+        before = await read_financial_edit_leaf(cur, org_id=user.org_id, row_id=body.entity_id)
     inputs = await load_project_financial_inputs(cur, projects, org_id=user.org_id)
     if not projects:
         from .project_rollup_jobs import load_project_cost_code_rows
@@ -227,7 +238,7 @@ async def prepare_scalar_edit(cur, body, user, *, operation_id):
         presentation_before = previous_rows[0]
     flow_image_before = await _read_scalar_flow_image(cur, org_id=user.org_id, leaf=before)
     return ScalarEditPreparation(field, before, inputs, snapshot, guard, job, content_baselines,
-                                 presentation_before, contract_contexts, flow_image_before)
+                                 presentation_before, contract_contexts, flow_image_before, flow_reads)
 
 
 async def publish_scalar_edit(cur, prepared: ScalarEditPreparation, *, expected_manual_revision):
@@ -244,7 +255,7 @@ async def publish_scalar_edit(cur, prepared: ScalarEditPreparation, *, expected_
     from .project_rollup_jobs import PreparedProjectRollup, _load_summary_source_project_tokens
 
     after, flow = await publish_scalar_flow_edit(cur, before=prepared.before, field=prepared.field,
-        expected_manual_revision=expected_manual_revision, guard=prepared.guard)
+        expected_manual_revision=expected_manual_revision, guard=prepared.guard, flow_reads=prepared.flow_reads)
     if prepared.field == "remark":
         # The existing record/publication fences protect this display input.
         # Its FLOW generation is monotonic and is not a financial dependency.
@@ -418,7 +429,7 @@ async def publish_scalar_edit(cur, prepared: ScalarEditPreparation, *, expected_
         PostgresReadModelProvider("", org_id=after["org_id"], query_runner=fetchall,
             query_runner_trust_jsonb=True).flow_patch_rollups(project_ids=rollup_projects))
     flow_rollups_after = {row["recognized_project_id"]: row for row in rollups}
-    return {"leaf": after, "flow_rollups_after": flow_rollups_after, "flow_image_after": flow_image_after, "presentation_leaf": display_rows[0], **supplier_delta, "project_bindings": bindings,
+    publication = {"leaf": after, "flow_rollups_after": flow_rollups_after, "flow_image_after": flow_image_after, "presentation_leaf": display_rows[0], **supplier_delta, "project_bindings": bindings,
             "metadata_changes": metadata_changes, "financial_node_changes": financial_nodes,
             "comparison_node_changes": prepared.job.get("_ledger_comparison_node_changes", {}),
             "leaf_node_changes": leaf_nodes,
@@ -430,6 +441,13 @@ async def publish_scalar_edit(cur, prepared: ScalarEditPreparation, *, expected_
             "flow_revision": flow.output_revision, "flow_created_at": flow.created_at, "financial_revision": revision,
             "record_count_deltas": record_count_deltas,
             "changed_project_ids": patch.changed_project_ids, "financial_values": values}
+    if prepared.field == "remark" and flow.content_baselines:
+        from .scalar_flow_content import publish_note_flow_scopes
+
+        publication["flow_scope_patches"] = {after["project_id"]: await publish_note_flow_scopes(cur,
+            admitted=flow.content_baselines, before_image=prepared.flow_image_before, after_image=flow_image_after,
+            publication=publication, operation_id=prepared.job["operation_id"])}
+    return publication
 
 
 async def _read_scalar_flow_image(cur, *, org_id, leaf):

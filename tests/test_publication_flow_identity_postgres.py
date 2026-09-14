@@ -537,7 +537,7 @@ def test_flow_notification_keeps_data_root_and_digest_rows(postgres_dsn, monkeyp
         provider.close()
 
 
-@pytest.mark.parametrize("postgres_dsn", ["082"], indirect=True)
+@pytest.mark.parametrize("postgres_dsn", ["083"], indirect=True)
 @pytest.mark.parametrize("scope_key", ["project-1", "__org__"])
 def test_scalar_edit_full_flow_context_binding(postgres_dsn, monkeypatch, scope_key, record_property):
     import asyncio
@@ -605,6 +605,8 @@ def test_scalar_edit_full_flow_context_binding(postgres_dsn, monkeypatch, scope_
             baseline = complete()
             assert next(row for row in baseline["payload"]["rows"] if row["row_key"] == "published-1-1")["values"]["warning_flags"] == ["unrecognized_cost_code"]
             for revision, (field, value) in enumerate((("remark", "Note delta"), ("split_amount", "35.75")), 1):
+                if field == "split_amount" and scope_key == "project-1":
+                    revision = 3
                 async def commit(field=field, value=value, revision=revision):
                     body = MutationDryRunRequest(operation="update", entity_type="split_row", entity_id="published-1-0",
                         expected_revision=revision, client_mutation_id=uuid.uuid4().hex,
@@ -613,7 +615,53 @@ def test_scalar_edit_full_flow_context_binding(postgres_dsn, monkeypatch, scope_
                         operation_id=uuid.uuid4().hex, diagnostics_id="flow-context-binding")
 
                 result = client.portal.call(commit)
+                if field == "remark" and scope_key == "project-1":
+                    patches = result.authoritative["committed_delta"]["projects"]["project-1"].get("flow_scope_patches", [])
+                    assert len(patches) == 1
+                    patch = patches[0]
+                    receipt = patch["receipt"]
+                    candidate = baseline["payload"]["rows"].prepare_delta(
+                        base_root=receipt["base_root"], target_context=patch["target_context"],
+                        target_root=receipt["target_root"],
+                        changed_bucket_hashes={int(k): v for k, v in receipt["changed_bucket_hashes"].items()},
+                        upserts=patch["upserts"], deletes=patch["deletes"])
+                if field == "remark" and scope_key == "project-1":
+                    # No complete GET between these writes. The second edit
+                    # must consume the data fence published by the first.
+                    import business_api.postgres_repository as repository_module
+                    from tests.test_deferred_project_publication_postgres import _rows
+
+                    async def saved_state():
+                        return [await _rows(repository, sql) for sql in (
+                            "select * from business_flow_content_heads order by scope_hash",
+                            "select * from business_flow_content_nodes order by scope_hash,row_id",
+                            "select * from split_rows order by row_id",
+                            "select * from business_flow_projection_leaf_rows order by row_id")]
+
+                    saved = client.portal.call(saved_state)
+                    async def reject_event(*args, **kwargs):
+                        raise RuntimeError("injected note root outbox failure")
+
+                    with monkeypatch.context() as failure:
+                        failure.setattr(repository_module, "_append_change_event", reject_event)
+                        with pytest.raises(RuntimeError, match="injected note root outbox failure"):
+                            client.portal.call(lambda: commit(value="rolled back note", revision=2))
+                    assert client.portal.call(saved_state) == saved
+                    result = client.portal.call(lambda: commit(value="Second note delta", revision=2))
+                    patch, = result.authoritative["committed_delta"]["projects"]["project-1"]["flow_scope_patches"]
+                    receipt = patch["receipt"]
+                    candidate = candidate.prepare_delta(base_root=receipt["base_root"],
+                        target_context=patch["target_context"], target_root=receipt["target_root"],
+                        changed_bucket_hashes={int(k): v for k, v in receipt["changed_bucket_hashes"].items()},
+                        upserts=patch["upserts"], deletes=patch["deletes"])
+                from costflow.services.scalar_edit_delta import verified_scalar_delta
+
+                verified_scalar_delta(result.authoritative, result.content_hash)
+                assert len(result.model_dump_json().encode("utf-8")) <= 128 * 1024
                 current = complete()
+                if field == "remark" and scope_key == "project-1":
+                    assert candidate.context == current["payload"]["rows"].context
+                    assert candidate.bucket_index.root == current["payload"]["rows"].bucket_index.root
                 old_store, new_store = baseline["payload"]["rows"], current["payload"]["rows"]
                 publication = result.authoritative["committed_delta"]["flow_publication"]
                 from decimal import Decimal
