@@ -4373,7 +4373,7 @@ class CloudAuthorityMixin:
             authority = (_cloud_scope_identity(getattr(snapshot, "scope", None)),
                          str(getattr(snapshot, "revision", "")))
             bind((*authority, str(getattr(snapshot, "query_hash", "")),
-                  len(tuple(getattr(snapshot, "rows", ()) or ()))),
+                  len(getattr(snapshot, "rows", ()) or ())),
                  complete=complete, authority_token=authority,
                  query_token=(_flow_download_filter_key(snapshot), canonical_content_hash(local_filters),
                               self.__dict__.get("_v2_download_external_filter_key", "")))
@@ -4393,7 +4393,7 @@ class CloudAuthorityMixin:
             getattr(snapshot, "next_cursor", "") or ""
         ):
             return False
-        source_rows = tuple(getattr(snapshot, "rows", ()) or ())
+        source_rows = getattr(snapshot, "rows", ()) or ()
         total_count = int(getattr(snapshot, "total_count", len(source_rows)) or 0)
         return len(source_rows) == total_count
 

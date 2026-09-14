@@ -19,6 +19,21 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Count complete FLOW without materializing temporary tuples (overall implementation incomplete)
+
+- Found two count-only consumers traversing and temporarily copying the whole
+  snapshot into tuples: local completeness checks and download scope binding.
+  Both now use the validated row sequence's length directly. Existing state,
+  cursor and total-count checks remain in place.
+- A 40,000-entry sized fixture that rejects iteration first reproduced the
+  unwanted traversal. It now passes both consumers, wrong-total rejection and
+  verified-empty handling. Thirteen focused Qt count/filter/control/ACK/SSE
+  checks passed, with Ruff/diff green. This is a count-path contract check, not
+  a full-business-data performance benchmark.
+- Single-row increments still reconstruct both controller base-row lists, and
+  complete display copies and full-scale qualification remain outstanding. No
+  full V2 completion, final Gate, migration or production change is claimed.
+
 ### Index local selection ancestor traversal (overall implementation incomplete)
 
 - Replaced both repeated whole-working-set ancestor loops (row identity and

@@ -4460,6 +4460,30 @@ def test_cloud_grid_fails_closed_when_financial_contract_is_missing(
     assert runtime.discarded == [scope]
 
 
+def test_complete_flow_size_and_download_binding_do_not_iterate_rows(loaded_window):
+    class SizedRows(list):
+        def __iter__(self):
+            raise AssertionError("counting complete FLOW must not traverse its rows")
+
+    rows = SizedRows([None] * 40_000)
+    snapshot = SimpleNamespace(
+        rows=rows, total_count=40_000, state="ready", revision="flow:count",
+        scope=_Scope("acct", "org", "project", "flow"), query_hash="",
+    )
+    assert loaded_window._v2_snapshot_is_locally_complete(snapshot)
+    grid = loaded_window._v2_dyn_grid
+    loaded_window._v2_bind_download_scope(grid, snapshot, complete=True)
+    assert grid._download_scope_token[-1] == 40_000
+    assert grid._download_scope_complete is True
+    assert grid._download_snapshot is snapshot
+    snapshot.total_count = 40_001
+    assert not loaded_window._v2_snapshot_is_locally_complete(snapshot)
+    snapshot.rows = SizedRows()
+    snapshot.total_count = 0
+    snapshot.state = "verified_empty"
+    assert loaded_window._v2_snapshot_is_locally_complete(snapshot)
+
+
 def test_local_presentation_failure_keeps_verified_rows_and_snapshot(
     loaded_window,
     qapp,
