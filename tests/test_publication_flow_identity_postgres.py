@@ -1440,9 +1440,11 @@ def test_complete_flow_bundle_without_project_financial_publication(postgres_dsn
             if extra_rows and "flow_history_keys as materialized" in sql:
                 import json
                 conn = self._read_context.connection
+                assert conn.execute("show jit").fetchone()["jit"] == "off"
                 conn.execute("set local statement_timeout='15s'")
                 record_property("complete_scope_plan", json.dumps(conn.execute("explain (format json) " + sql, params).fetchone()))
-                if os.environ.get("COSTFLOW_COMPARE_HISTORY_FILTER") == "1":
+                compare_jit = os.environ.get("COSTFLOW_COMPARE_FLOW_JIT") == "1"
+                if compare_jit or os.environ.get("COSTFLOW_COMPARE_HISTORY_FILTER") == "1":
                     from psycopg.errors import QueryCanceled
 
                     history_filter = """                    and exists(select 1 from flow_history_keys matching_history
@@ -1451,27 +1453,35 @@ def test_complete_flow_bundle_without_project_financial_publication(postgres_dsn
 """
                     assert sql.count(history_filter) == 1
                     prior = sql.replace(history_filter, "", 1)
+                    original_jit = conn.execute("show jit").fetchone()["jit"]
+                    comparison_label = "flow_jit_comparison" if compare_jit else "history_filter_comparison"
+                    modes = ("on", "off", "off", "on") if compare_jit else ("current", "prior", "prior", "current")
                     completed = set()
                     # Counterbalance cache/order effects without changing the
                     # snapshot or relaxing the existing statement timeout.
-                    for attempt, mode in enumerate(("current", "prior", "prior", "current")):
+                    for attempt, mode in enumerate(modes):
                         try:
                             with conn.transaction():
+                                if compare_jit:
+                                    conn.execute("select set_config('jit',%s,true)", (mode,))
                                 plan = next(iter(conn.execute("explain (analyze,buffers,format json) "
-                                    + (sql if mode == "current" else prior), params).fetchone().values()))[0]
+                                    + (sql if compare_jit or mode == "current" else prior), params).fetchone().values()))[0]
+                                if compare_jit:
+                                    conn.execute("select set_config('jit',%s,true)", (original_jit,))
                         except QueryCanceled:
-                            record_property("history_filter_comparison", json.dumps({"attempt": attempt,
+                            record_property(comparison_label, json.dumps({"attempt": attempt,
                                 "mode": mode, "timed_out": True}))
                             continue
                         completed.add(mode)
                         root = plan["Plan"]
                         assert root["Actual Rows"] == extra_rows + 3
-                        record_property("history_filter_comparison", json.dumps({"attempt": attempt,
+                        record_property(comparison_label, json.dumps({"attempt": attempt,
                             "mode": mode, "execution_ms": plan["Execution Time"],
                             "rows": root["Actual Rows"], "temp_read_blocks": root.get("Temp Read Blocks", 0),
                             "temp_written_blocks": root.get("Temp Written Blocks", 0),
                             "jit_timing": plan.get("JIT", {}).get("Timing", {})}))
-                    assert completed == {"current", "prior"}
+                    assert completed == set(modes)
+                    assert conn.execute("show jit").fetchone()["jit"] == original_jit
                 if os.environ.get("COSTFLOW_EXPLAIN_FLOW_READ") == "1":
                     explained = next(iter(conn.execute("explain (analyze,buffers,format json) " + sql, params).fetchone().values()))[0]
                     fields = ("Node Type", "Relation Name", "Index Name", "Subplan Name", "Actual Startup Time",
@@ -1870,6 +1880,8 @@ def test_complete_flow_one_detail_query_matches_legacy_pages(postgres_dsn, proje
             self.queries.append(sql)
             if "flow_history_keys as materialized" in sql:
                 self.complete_query = (sql, params)
+                self.complete_connection_pid = self._read_context.connection.info.backend_pid
+                assert self._read_context.connection.execute("show jit").fetchone()["jit"] == "off"
                 if row_count == 40000:
                     import json
                     plan = self._read_context.connection.execute("explain (format json) " + sql, params).fetchone()
@@ -1928,6 +1940,9 @@ def test_complete_flow_one_detail_query_matches_legacy_pages(postgres_dsn, proje
                 complete_path.setattr("business_api.postgres_read_models._flow_canonical_hash", forbidden_native_encoding)
                 complete = await asyncio.to_thread(provider.read_complete_flow_projection_at_event,
                     project_ids=projects, event_sequence=7)
+            with provider._connection_pool().connection() as reused:
+                assert reused.info.backend_pid == provider.complete_connection_pid
+                assert reused.execute("show jit").fetchone()["jit"] == "on"
             record_property("complete_reader_ms", (perf_counter() - started) * 1000)
             record_property("complete_reader_sql_count", len(provider.queries))
             assert provider._flow_base_cache_payload is None, "complete reads must not retain legacy full-text inventories"

@@ -19,6 +19,31 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Disable JIT locally for the native complete FLOW read transaction
+
+- Extended the existing same-snapshot diagnostic with
+  COSTFLOW_COMPARE_FLOW_JIT=1: on/off/off/on, preserving 15s timeout and restoring
+  the original setting inside each savepoint. Both modes must have completed
+  samples, and the setting is checked afterward. Actual 40,003-row results:
+  on 11,605.63 ms plus one timed-out trial; off 10,100.93/10,646.09 ms. Completed
+  on compilation cost 1,033.99 ms. No broad P95 claim follows from these samples.
+- Native _flow_projection_transaction now uses SET LOCAL jit=off only for
+  complete_scan inside its existing repeatable-read read-only transaction.
+  Query-runner/financial write paths and ordinary paged reads are unchanged;
+  no database-wide or connection-wide default was altered.
+- Current source passed full 40,003-row HTTP plus populated/empty project-scope
+  parity cases. Assertions check JIT off during actual complete SQL. The three
+  parity cases reran with backend PID equality and JIT on afterward, proving
+  restoration on the same pooled physical connection. Four distinct product
+  integration cases; the initial JIT diagnostic is separate evidence.
+- Full request measured 122,068.51 ms with reader 21,064.54 ms. The local SQL
+  comparison supports the narrow adjustment, but the whole path remains severely
+  above 15 seconds; no end-to-end speed improvement or host-cause claim is made.
+- JUnit .codex/flow-jit-snapshot-ab.xml, .codex/flow-local-jit-off.xml and
+  .codex/flow-jit-connection-restore.xml. Ruff/diff checks passed. Final Gate/docs
+  generation, runtime activation, remaining P0-P9 terminals and release remain
+  incomplete. No production writes, schema migration or infrastructure change.
+
 ### Verify history prefilter against its prior SQL in the same snapshot
 
 - Added opt-in COSTFLOW_COMPARE_HISTORY_FILTER=1 to the existing full API test.

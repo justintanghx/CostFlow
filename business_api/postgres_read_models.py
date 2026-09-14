@@ -2018,6 +2018,10 @@ class PostgresReadModelProvider:
                 self._read_context.connection = conn
                 self._read_context.pool_wait_seconds = pool_wait_seconds
                 try:
+                    if complete_scan:
+                        # Avoid compile overhead for this interactive full read;
+                        # SET LOCAL is restored on transaction exit.
+                        conn.execute("set local jit=off")
                     return self._flow_projection(
                         project_ids=project_ids,
                         limit=limit,
