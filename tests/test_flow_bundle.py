@@ -846,6 +846,20 @@ def test_real_flow_edit_routes_share_templates_and_keep_each_row_binding():
         assert row["field_mutations"]["attributed_contract"]["payload"]["expected_assignment_revision"] == index + 3
 
 
+def test_edit_templates_keep_absent_empty_and_invalid_optional_values_distinct():
+    metadata, payload, _ = _edit_fixture()
+    payload["rows"][0]["field_mutations"]["recognized_vendor_name"].pop("options_source", None)
+    payload["rows"][1]["field_mutations"]["recognized_vendor_name"]["options_source"] = None
+    payload["rows"][2]["field_mutations"]["recognized_vendor_name"]["options_source"] = ""
+    metadata["content_hash"] = canonical_snapshot_content_hash(payload)
+    encoded = encode_flow_bundle(metadata, payload)
+    frames = [json.loads(line) for line in gzip.decompress(encoded).splitlines()]
+    assert frames[2]["rows"][0][6] is not None
+    assert frames[3]["rows"][0][6] is None
+    assert frames[4]["rows"][0][6] is not None
+    assert read_flow_bundle([encoded]) == {**metadata, "payload": payload}
+
+
 def test_edit_catalog_keeps_late_template_variants_and_unknown_legacy_descriptors():
     metadata, payload, _ = _edit_fixture()
     payload["rows"][-1]["field_mutations"]["recognized_vendor_name"]["options_source"] = "vendor_override.v2"

@@ -19,6 +19,29 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Reduce per-descriptor edit-template key allocation (overall implementation incomplete)
+
+- The measured encoding hotspot built (field-name, value) tuples for every
+  fixed descriptor field in both catalog and binding passes. Replaced these
+  internal dictionary keys with fixed-position values, validating present fields
+  as strings in the same pass. Absence has an internal None marker; explicit
+  non-string values still take the lossless inline compatibility path. Serialized
+  template descriptors and per-row entity/revision/payload bindings are unchanged.
+- Five diagnostic 10,000-row catalog samples had median 205.82 ms before and
+  119.78 ms after. These repeated fixture rows isolate catalog cost only and
+  are not the full-scale acceptance result. Ninety-eight existing bundle tests
+  plus a new absent/empty/invalid optional-value distinction test passed.
+- Real PostgreSQL current-v4 40,003-row complete case also passed (100 distinct
+  focused/integration cases total). Encoding measured 7,232.50 ms versus the
+  preceding 8,018.07 ms baseline; decoded bytes remained exactly 69,560,311.
+  However normalization measured 8,394.91 ms and overall request 56,556.00 ms,
+  so no overall speedup or performance acceptance is claimed. Host/in-process
+  measurement limitations remain. JUnit: .codex/flow-current-v4-template.xml.
+- Ruff/diff passed. The retained change removes demonstrated local allocation
+  cost while preserving wire behavior; complete loading is still far above
+  15 seconds. Other V2 paths, clean-environment thresholds and final Gate/release
+  remain incomplete. No production mutation or migration was performed.
+
 ### Profile complete FLOW and distinguish current presentation from compatibility (overall implementation incomplete)
 
 - Corrected the preceding measurement scope: complete-api-40000-root negotiated

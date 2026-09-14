@@ -355,12 +355,23 @@ def _flow_edit_template_key(field, descriptor):
             or not isinstance(descriptor.get("entity_id"), str)
             or type(descriptor.get("expected_revision")) is not int):
         return None
-    fixed = tuple((key, descriptor[key]) for key in _FLOW_EDIT_FIXED_ORDER if key in descriptor)
+    # A fixed-position internal key avoids allocating a (name, value) tuple for
+    # every field of every descriptor, twice per row (catalog and bindings).
+    # None represents absence only; an explicitly non-string field stays inline.
+    fixed = []
+    for key in _FLOW_EDIT_FIXED_ORDER:
+        if key in descriptor:
+            value = descriptor[key]
+            if not isinstance(value, str):
+                return None
+        else:
+            value = None
+        fixed.append(value)
     payload_field = descriptor["payload"].get("field_key")
-    if any(not isinstance(value, str) for _, value in fixed) or (payload_field is not None and not isinstance(payload_field, str)):
+    if payload_field is not None and not isinstance(payload_field, str):
         return None
     fixed_payload = (("field_key", payload_field),) if "field_key" in descriptor["payload"] else ()
-    return field, fixed, fixed_payload
+    return field, tuple(fixed), fixed_payload
 
 
 def _flow_edit_catalog(rows):
