@@ -655,11 +655,11 @@ def test_scalar_edit_full_flow_context_binding(postgres_dsn, monkeypatch, scope_
                 peer_runtime = HttpCloudRuntime(peer_adapter, cache=peer_cache)
                 peer_runtime.load_authoritative_snapshot(flow_scope)
 
-                def apply_runtime_ack(response):
+                def apply_runtime_ack(response, *, field="remark"):
                     ack = HttpxCloudRuntimeAdapter._mutation_result(response.model_dump(mode="json"))
                     adapter.submit_mutation = lambda command, expected_user_id: ack
                     mutation_id = ack.payload["committed_delta"]["client_mutation_id"]
-                    command = MutationCommand("update", "split_row", "published-1-0", field_key="remark",
+                    command = MutationCommand("update", "split_row", "published-1-0", field_key=field,
                         expected_revision=str(int(response.revision) - 1), client_mutation_id=mutation_id,
                         idempotency_key=mutation_id)
                     from copy import deepcopy
@@ -751,19 +751,20 @@ def test_scalar_edit_full_flow_context_binding(postgres_dsn, monkeypatch, scope_
                         operation_id=uuid.uuid4().hex, diagnostics_id="flow-context-binding")
 
                 result = client.portal.call(commit)
-                if field == "remark" and scope_key == "project-1":
+                footer_deltas = [result.authoritative["committed_delta"]["projects"]["project-1"]["flow_footer_delta"]]
+                if scope_key == "project-1":
                     patches = result.authoritative["committed_delta"]["projects"]["project-1"].get("flow_scope_patches", [])
                     assert {tuple(patch["project_ids"]) for patch in patches} == {(), ("project-1",)}
                     patch = next(patch for patch in patches if patch["project_ids"] == [])
                     receipt = patch["receipt"]
-                    runtime_first = apply_runtime_ack(result)
+                    runtime_first = apply_runtime_ack(result, field=field)
                     assert runtime_first.manifest.content_hash == receipt["target_root"]
                     candidate = baseline["payload"]["rows"].prepare_delta(
                         base_root=receipt["base_root"], target_context=patch["target_context"],
                         target_root=receipt["target_root"],
                         changed_bucket_hashes={int(k): v for k, v in receipt["changed_bucket_hashes"].items()},
                         upserts=patch["upserts"], deletes=patch["deletes"])
-                if field == "remark" and scope_key == "project-1":
+                if scope_key == "project-1":
                     # No complete GET between these writes. The second edit
                     # must consume the data fence published by the first.
                     import business_api.postgres_repository as repository_module
@@ -773,23 +774,29 @@ def test_scalar_edit_full_flow_context_binding(postgres_dsn, monkeypatch, scope_
                         return [await _rows(repository, sql) for sql in (
                             "select * from business_flow_content_heads order by scope_hash",
                             "select * from business_flow_content_nodes order by scope_hash,row_id",
+                            "select * from business_project_financial_versions order by org_id,project_id,financial_revision",
+                            "select * from business_project_financial_heads order by org_id,project_id",
+                            "select * from business_project_financial_seals order by org_id,input_hash",
                             "select * from split_rows order by row_id",
                             "select * from business_flow_projection_leaf_rows order by row_id")]
 
                     saved = client.portal.call(saved_state)
                     async def reject_event(*args, **kwargs):
-                        raise RuntimeError("injected note root outbox failure")
+                        raise RuntimeError("injected scalar root outbox failure")
 
                     with monkeypatch.context() as failure:
                         failure.setattr(repository_module, "_append_change_event", reject_event)
-                        with pytest.raises(RuntimeError, match="injected note root outbox failure"):
-                            client.portal.call(lambda: commit(value="rolled back note", revision=2))
+                        with pytest.raises(RuntimeError, match="injected scalar root outbox failure"):
+                            client.portal.call(lambda field=field, revision=revision, commit=commit: commit(value="rolled back note" if field == "remark" else "999",
+                                revision=revision + 1))
                     assert client.portal.call(saved_state) == saved
-                    result = client.portal.call(lambda: commit(value="Second note delta", revision=2))
+                    result = client.portal.call(lambda field=field, revision=revision, commit=commit: commit(value="Second note delta" if field == "remark" else "40.25",
+                        revision=revision + 1))
+                    footer_deltas.append(result.authoritative["committed_delta"]["projects"]["project-1"]["flow_footer_delta"])
                     patch = next(patch for patch in result.authoritative["committed_delta"]["projects"]["project-1"]["flow_scope_patches"]
                                  if patch["project_ids"] == [])
                     receipt = patch["receipt"]
-                    runtime_second = apply_runtime_ack(result)
+                    runtime_second = apply_runtime_ack(result, field=field)
                     assert runtime_second.manifest.content_hash == receipt["target_root"]
                     candidate = candidate.prepare_delta(base_root=receipt["base_root"],
                         target_context=patch["target_context"], target_root=receipt["target_root"],
@@ -800,7 +807,7 @@ def test_scalar_edit_full_flow_context_binding(postgres_dsn, monkeypatch, scope_
                 verified_scalar_delta(result.authoritative, result.content_hash)
                 assert len(result.model_dump_json().encode("utf-8")) <= 128 * 1024
                 current = complete()
-                if field == "remark" and scope_key == "project-1":
+                if scope_key == "project-1":
                     assert candidate.context == current["payload"]["rows"].context
                     assert candidate.bucket_index.root == current["payload"]["rows"].bucket_index.root
                 old_store, new_store = baseline["payload"]["rows"], current["payload"]["rows"]
@@ -811,7 +818,7 @@ def test_scalar_edit_full_flow_context_binding(postgres_dsn, monkeypatch, scope_
                 for key in ("flow_amount", "split_amount"):
                     old_total = old_store.context["payload_metadata"]["presentation"]["metadata"]["authoritative_footer"]["values"][key]
                     new_total = new_store.context["payload_metadata"]["presentation"]["metadata"]["authoritative_footer"]["values"][key]
-                    assert Decimal(str(old_total)) + Decimal(footer_delta[key]) == Decimal(str(new_total))
+                    assert Decimal(str(old_total)) + sum(Decimal(delta[key]) for delta in footer_deltas) == Decimal(str(new_total))
                 assert footer_delta["leaf_count_delta"] == len(new_store) - len(old_store)
                 delta_project = result.authoritative["committed_delta"]["projects"]["project-1"]
                 complete_rollups = current["payload"]["rows"].context["payload_metadata"]["presentation"]["metadata"]["rollups"]

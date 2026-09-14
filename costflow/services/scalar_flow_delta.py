@@ -83,7 +83,8 @@ def prepare_scalar_flow_candidate(snapshot, item, *, operation_id, publication, 
 def verify_scalar_flow_patches(item, *, operation_id, publication, project):
     """Validate the additive receipt even when this client has no FLOW cache."""
     patches = item["flow_scope_patches"]
-    if not isinstance(patches, list) or not 1 <= len(patches) <= 2 or item["edited_field"] != "remark":
+    if (not isinstance(patches, list) or not 1 <= len(patches) <= 2
+            or item["edited_field"] not in {"remark", "split_amount"}):
         raise ValueError("scalar FLOW patches have invalid scope")
     seen = set()
     for patch in patches:

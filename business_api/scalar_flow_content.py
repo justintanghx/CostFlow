@@ -8,7 +8,7 @@ from .project_analysis_outputs import _build_with_transaction_reader
 from .read_models import ReadModelUnavailable
 
 
-async def capture_note_flow_baselines(cur, *, user, leaf):
+async def capture_scalar_flow_baselines(cur, *, user, leaf):
     """Capture existing project scopes before this operation increments inputs."""
     await cur.execute("select exists(select 1 from pg_attribute where "
         "attrelid=to_regclass('business_flow_content_heads') and attname='data_input_hash' "
@@ -46,19 +46,34 @@ async def capture_note_flow_baselines(cur, *, user, leaf):
     return tuple(found)
 
 
-async def publish_note_flow_scopes(cur, *, admitted, before_image, after_image, publication, operation_id):
+async def publish_scalar_flow_scopes(cur, *, admitted, before_image, after_image, publication, operation_id,
+                                    financial_changed, footer_delta):
     """Publish metadata and one exact row over already-admitted, locked roots.
 
-    Notes preserve financial values, row membership and source amounts. Other
-    fields require their complete financial/membership context and never enter
-    this note-only path.
+    Same-project notes and amounts preserve membership and source amounts.
+    Financial metadata is read after the authoritative publication in this
+    transaction, using the same summary reader as a complete FLOW read.
     """
+    from decimal import Decimal
+
     from costflow.services.scope_status_summary import (
         build_flow_only_status_summary,
         build_scope_status_summary,
     )
 
     from .flow_content_publication import persist_flow_content_patch, prepare_flow_content_patch
+    from .postgres_read_models import PostgresReadModelProvider
+
+    financial_by_project = {}
+    if financial_changed:
+        for project in sorted({read.scope.scope_key for read, _, _ in admitted}):
+            def read_financial(fetchall, project=project):
+                provider = PostgresReadModelProvider("", org_id=admitted[0][0].scope.org_id,
+                    query_runner=fetchall, query_runner_trust_jsonb=True)
+                return (provider.financial_summary(project_ids=(project,), scope_key=project),
+                    provider.require_runtime_project_inputs({"scope_key": project, "project_ids": ()}))
+
+            financial_by_project[project] = await _build_with_transaction_reader(cur, read_financial)
 
     patches = []
     for read, root, head in admitted:
@@ -69,27 +84,35 @@ async def publish_note_flow_scopes(cur, *, admitted, before_image, after_image, 
         revision = str(publication["flow_revision"])
         project = read.scope.scope_key
         summary = details["scope_status_summary"]
+        financial = financial_by_project[project][0] if financial_changed else details.get("financial_contract")
         identity = {**summary["scope"], "flow_count": summary["flow_count"], "flow_projection_revision": revision}
-        if summary["schema_version"] == "scope_status_flow_only.v1":
+        if financial is None:
             updated_summary = build_flow_only_status_summary(scope_key=project,
                 authorized_project_ids=summary["scope"]["authorized_project_ids"], flow_identity=identity)
         else:
             updated_summary = build_scope_status_summary(scope_key=project,
                 authorized_project_ids=summary["scope"]["authorized_project_ids"], flow_identity=identity,
-                financial_contract=details["financial_contract"])
+                financial_contract=financial)
         rollups = [{**row, **publication["flow_rollups_after"][project]}
                    if row["recognized_project_id"] == project else row for row in details["rollups"]]
+        footer = details["authoritative_footer"]
+        footer_values = {**footer["values"], **{key: float(Decimal(str(footer["values"][key])) + Decimal(footer_delta[key]))
+            for key in ("flow_amount", "split_amount")}}
+        target_details = {**details, "rollups": rollups, "scope_status_summary": updated_summary,
+            "authoritative_footer": {**footer, "values": footer_values}}
+        if financial is not None:
+            target_details["financial_contract"] = financial
         target = {**context, "revision": revision, "payload_metadata": {
             **metadata, "generated_at": publication["flow_created_at"], "projection_revision": revision,
-            "presentation": {**presentation, "metadata": {**details, "rollups": rollups,
-                "scope_status_summary": updated_summary}}}}
+            "presentation": {**presentation, "metadata": target_details}}}
         prepared = await prepare_flow_content_patch(cur, scope=read.scope, expected_root=root,
             target_context=target, event_sequence=None, before_rows=[before_image], upserts=[after_image])
         receipt = await persist_flow_content_patch(cur, prepared, operation_id=operation_id)
-        # The note's source/financial guards and FLOW counter are still held.
+        # The edit's source/financial guards and FLOW counter are still held.
         # Notification assignment happens after commit and is excluded here.
         current = FlowContentRead(read.scope, read.event_scope_keys, read.event_sequence,
-            await _read_inputs(cur, read.scope, read.event_scope_keys), read.generation_hash)
+            await _read_inputs(cur, read.scope, read.event_scope_keys),
+            _hash(financial_by_project[project][1]) if financial_changed else read.generation_hash)
         await cur.execute("update business_flow_content_heads set data_input_hash=%s "
             "where org_id=%s and scope_hash=%s and manifest->>'root'=%s",
             (current.data_input_hash, read.scope.org_id, read.scope.scope_hash, receipt["target_root"]))

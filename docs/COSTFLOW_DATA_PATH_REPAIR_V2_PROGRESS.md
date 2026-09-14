@@ -19,6 +19,35 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Publish same-project recognized amounts through the FLOW root delta path
+
+- Extended the previously note-only scope baseline/locking/publication path to
+  `split_amount`. Capture before write guards; accept only exact admitted
+  project roots; source/project ownership, OCC and full financial computation
+  remain in the existing mutation transaction. No queued approximation added.
+- Amount publication reads the newly published financial summary in its transaction
+  through the same scoped provider as complete FLOW, updates financial contract,
+  scope status, rollups and accurately rounded footer, and binds the new
+  financial generation into the data fence. Notes retain their zero-financial
+  path. Membership and raw source amounts are preserved for both fields.
+- Client receipt verification accepts the added amount case, retaining all
+  scope, row, operation, version, hash, event and shared-context checks.
+  Runtime ACK and an independent cached runtime's SSE converge without a full
+  GET; late ACK and duplicate event handling remain covered.
+- Real PostgreSQL test now verifies two consecutive notes and two consecutive
+  amount edits. Each pair has an injected outbox failure between successes;
+  exact leaf, root head/node, financial version/head/seal state is unchanged
+  after rollback. The final incremental context and root equal independently
+  rebuilt complete FLOW; financial footer deltas sum exactly and responses
+  remain below 128 KiB. Organization read parity remains separately tested;
+  organization roots are not newly patched by this change.
+- Evidence: `.codex/flow-amount-root-consecutive-project.xml` passed; final
+  project/org cases recorded in `.codex/flow-amount-root-final.xml`. Small
+  contract evidence does not establish 200ms/5s/15s or full-scale memory limits.
+  Root activation, remaining fields/org/source changes, full P0-P9 acceptance,
+  final Gate/docs generation and release remain incomplete. No production
+  mutation, migration, signing or infrastructure changes in this slice.
+
 ### Activate complete bundle transport in the desktop factory and its manifest path
 
 - `build_cloud_runtime` now enables complete FLOW bundle transport and v4 shared

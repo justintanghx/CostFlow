@@ -202,11 +202,11 @@ async def prepare_scalar_edit(cur, body, user, *, operation_id):
             raise ReadModelUnavailable("scalar edit requires a current sealed financial baseline")
     flow_reads = ()
     before = None
-    if field == "remark":
-        from .scalar_flow_content import capture_note_flow_baselines
+    if field in {"remark", "split_amount"}:
+        from .scalar_flow_content import capture_scalar_flow_baselines
 
         before = await read_financial_edit_leaf(cur, org_id=user.org_id, row_id=body.entity_id)
-        flow_reads = await capture_note_flow_baselines(cur, user=user, leaf=before)
+        flow_reads = await capture_scalar_flow_baselines(cur, user=user, leaf=before)
     guard = await lock_project_publication_snapshot(cur, job, snapshot)
     if before is None:
         before = await read_financial_edit_leaf(cur, org_id=user.org_id, row_id=body.entity_id)
@@ -441,12 +441,15 @@ async def publish_scalar_edit(cur, prepared: ScalarEditPreparation, *, expected_
             "flow_revision": flow.output_revision, "flow_created_at": flow.created_at, "financial_revision": revision,
             "record_count_deltas": record_count_deltas,
             "changed_project_ids": patch.changed_project_ids, "financial_values": values}
-    if prepared.field == "remark" and flow.content_baselines:
-        from .scalar_flow_content import publish_note_flow_scopes
+    if prepared.field in {"remark", "split_amount"} and flow.content_baselines:
+        from .scalar_flow_content import publish_scalar_flow_scopes
 
-        publication["flow_scope_patches"] = {after["project_id"]: await publish_note_flow_scopes(cur,
+        publication["flow_scope_patches"] = {after["project_id"]: await publish_scalar_flow_scopes(cur,
             admitted=flow.content_baselines, before_image=prepared.flow_image_before, after_image=flow_image_after,
-            publication=publication, operation_id=prepared.job["operation_id"])}
+            publication=publication, operation_id=prepared.job["operation_id"],
+            financial_changed=prepared.field != "remark",
+            footer_delta=scalar_flow_footer_delta(prepared.before, after, project_id=after["project_id"],
+                flow_amount=0, record_count_delta=0))}
     return publication
 
 
