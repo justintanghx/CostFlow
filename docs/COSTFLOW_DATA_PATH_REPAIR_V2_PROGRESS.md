@@ -19,6 +19,46 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Publish verified FLOW increments into the desktop view (overall implementation incomplete)
+
+- Fixed an actual initial-display incompatibility: the public UI authority
+  validator previously compared every envelope with the legacy canonical JSON
+  hash, rejecting negotiated FLOW roots. It now verifies the complete root
+  envelope for that protocol while retaining row/presentation, scope, count,
+  footer and independent-preference validation. After validation it retains the
+  exact immutable RowStore, not legacy copies that stringify row revisions.
+  Preference-only updates also preserve this business root.
+- Added a local typed FlowDisplayDelta carrying the verified target envelope,
+  exact base root and changed rows. HTTP decoders do not accept this marker.
+  Runtime ACK and scoped event delivery supply it after cache activation. The
+  desktop state checks active scope, baseline, event identity, unchanged shared
+  preferences and each changed row against the target store, then publishes
+  that same store without scanning/normalizing all unchanged rows again.
+- The existing controller incremental entry now accepts this local type. It
+  builds GridRows only for the changed rows and uses the existing flat-grid
+  replacement/role update path. The mutation completion branch accepts the
+  already committed FLOW display instead of scheduling another complete view
+  load. Existing legacy event behavior remains available.
+- Two real PostgreSQL/API cases passed with initial root UI validation,
+  preference-root preservation, consecutive actual note receipts, separate
+  ACK/event caches and UI state publication. An observer confirms one row
+  validation per note and identity sharing with the target RowStore. These
+  cases retain their rollback, full-read oracle and no-extra-download checks.
+- Three Qt cases passed through the existing event/display methods: legacy
+  grouped update plus root-protocol flat SSE and ACK display entry. Flat root
+  updates show the correct leaf/footer values, emit no modelReset, retain a
+  persistent model index and reuse the target RowStore. The Qt fixture uses
+  controlled verified envelopes; it is not production or a real-scale GUI run.
+  Another 34 public UI contract regressions passed, for 39 distinct focused
+  cases. Ruff/diff checks passed.
+- Remaining amplification is explicit: legacy validation still makes temporary
+  row copies at initial load; controller base-grid collections and flat-model
+  identity lookup still scan references; grouped/filtered refresh still uses
+  broader presentation rebuilding. Selection/scroll/color requirements across
+  all edit fields and all views need full entry testing. Organization/scalar
+  field expansion, source delta cutover and scale/performance acceptance remain
+  incomplete. No migration, generated-doc pass, final Gate or production change.
+
 ### Activate note FLOW roots through client ACK and scoped events (overall implementation incomplete)
 
 - The real runtime submit and scoped subscription paths now consume the note

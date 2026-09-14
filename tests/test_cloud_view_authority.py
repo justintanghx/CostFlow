@@ -6695,8 +6695,9 @@ def test_admin_flow_amount_ack_recomputes_group_and_footer_without_blank_reload(
     assert loaded_window._v2_cloud_snapshot is probe.initial_snapshot
 
 
+@pytest.mark.parametrize("root_delta", [False, "sse", "ack"])
 def test_cross_client_flow_amount_delta_repaints_group_and_footer_without_blank_reload(
-    loaded_window, qapp, monkeypatch
+    loaded_window, qapp, monkeypatch, root_delta
 ) -> None:
     from costflow.services.cloud_runtime import (
         canonical_content_hash,
@@ -6776,6 +6777,22 @@ def test_cross_client_flow_amount_delta_repaints_group_and_footer_without_blank_
         "content_hash": canonical_content_hash(footer_identity),
     }
     envelope = _Envelope(_Manifest(scope, "flow:r1", _hash(payload), 7), payload)
+    if root_delta:
+        from costflow.services.cloud_runtime import SnapshotEnvelope
+        from costflow.services.flow_bucket_hash import bundle_root_context
+        from costflow.services.flow_row_store import FlowRowStore
+        from tests.test_cloud_runtime import _manifest
+
+        def root_envelope(value, revision, sequence):
+            value = {**value, "projection_revision": revision, "complete": True}
+            store = FlowRowStore(bundle_root_context({"scope_key": scope.project_id, "view_key": "flow", "revision": revision}, value), value["rows"])
+            value["rows"] = store
+            manifest = replace(_manifest(revision, value, sequence, scope=scope), content_hash_schema="flow_bucket_root.v1",
+                               content_hash=store.bucket_index.root)
+            return SnapshotEnvelope(manifest, value)
+
+        envelope = root_envelope(payload, "flow:r1", 7)
+        payload = envelope.payload
     from costflow.services.cloud_view_authority import validate_view_snapshot
 
     validate_view_snapshot(envelope, expected_scope=scope)
@@ -6789,7 +6806,7 @@ def test_cross_client_flow_amount_delta_repaints_group_and_footer_without_blank_
         scope_factory=_Scope,
     )
     window._v2_view_mode = ViewMode.FLOW
-    window._v2_flow_group_by_cost_code = True
+    window._v2_flow_group_by_cost_code = not root_delta
     assert window._v2_request_authoritative_view()
     assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None), (
         window.__dict__.get("_v2_cloud_publication_error"),
@@ -6797,7 +6814,9 @@ def test_cross_client_flow_amount_delta_repaints_group_and_footer_without_blank_
     )
     assert window._v2_apply_current_cloud_rows_locally()
 
-    changed_row = copy.deepcopy(payload["rows"][0])
+    from costflow.services.flow_row_store import thaw_flow_value
+
+    changed_row = thaw_flow_value(payload["rows"][0])
     changed_row["values"]["flow_amount"] = "125.00"
     changed_row["values"]["flow_amount_override_revision"] = 5
     changed_row["field_revisions"]["flow_amount"] = 5
@@ -6855,13 +6874,35 @@ def test_cross_client_flow_amount_delta_repaints_group_and_footer_without_blank_
         payload=event_payload,
     )
 
-    window._v2_on_cloud_scope_changed(17, scope, event)
+    if root_delta:
+        from costflow.services.scalar_flow_delta import FlowDisplayDelta
+
+        target = root_envelope({**payload, "rows": [changed_row], "presentation": updated_presentation,
+                                "paging": event_payload["paging"]}, "flow:r2", 8)
+        event.payload = target.payload
+        event.content_hash = target.manifest.content_hash
+        event.flow_display_delta = FlowDisplayDelta(envelope.manifest.content_hash, target, (changed_row,))
+    resets = []
+    window._v2_dyn_grid.grid_model().modelReset.connect(lambda: resets.append(True))
+    from PyQt6.QtCore import QPersistentModelIndex
+
+    selected = QPersistentModelIndex(window._v2_dyn_grid.grid_model().index(0, 0))
+    if root_delta == "ack":
+        assert window._v2_apply_committed_flow_display(SimpleNamespace(
+            flow_display_deltas=(event.flow_display_delta,),
+            payload={"committed_delta": {"client_mutation_id": "display-ack", "operation_id": "display-operation"}}))
+    else:
+        window._v2_on_cloud_scope_changed(17, scope, event)
+    if root_delta:
+        assert resets == [] and selected.isValid()
+        assert window._v2_cloud_snapshot.rows is target.payload["rows"]
 
     rows = window._v2_dyn_grid.grid_model().rows()
-    header = next(candidate for candidate in rows if candidate.is_group)
+    header = next((candidate for candidate in rows if candidate.is_group), None)
     leaf = next(candidate for candidate in rows if not candidate.is_group)
     footer = window._v2_dyn_grid._footer_model.rows()[0]
-    assert header.cells["flow_amount"] == "125.00"
+    if not root_delta:
+        assert header.cells["flow_amount"] == "125.00"
     assert leaf.cells["flow_amount"] == "125.00"
     assert footer.cells["flow_amount"] == "125.00"
     assert window._v2_cloud_snapshot.event_sequence == 8

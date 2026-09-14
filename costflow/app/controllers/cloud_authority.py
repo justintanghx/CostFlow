@@ -4788,13 +4788,14 @@ class CloudAuthorityMixin:
         if (
             str(getattr(event, "event_type", "") or "") == "snapshot_reloaded"
             and isinstance(payload, dict)
-            and payload.get("incremental_verified") is True
+            and (payload.get("incremental_verified") is True or getattr(event, "flow_display_delta", None) is not None)
         ):
             try:
                 snapshot = state.apply_flow_incremental(scope, event)
                 changed_snapshot = replace(
                     snapshot,
-                    rows=tuple(payload.get("incremental_rows") or ()),
+                    rows=(event.flow_display_delta.upserts if getattr(event, "flow_display_delta", None) is not None
+                          else tuple(payload.get("incremental_rows") or ())),
                 )
                 changed_grid_rows, flat_layout, metadata = (
                     self._v2_cloud_grid_rows_with_metadata(
@@ -8021,6 +8022,32 @@ class CloudAuthorityMixin:
             )
             hint.setStyleSheet("color: #b3261e; font-weight: bold;")
 
+    def _v2_apply_committed_flow_display(self, result) -> bool:
+        from costflow.services.cloud_runtime import ChangeEvent
+
+        if getattr(self, "_v2_view_mode", None) != ViewMode.FLOW:
+            return False
+        scope = self._v2_cloud_scope_for_mode(ViewMode.FLOW)
+        current = self.__dict__.get("_v2_cloud_snapshot")
+        if current is None or _cloud_scope_identity(current.scope) != _cloud_scope_identity(scope):
+            return False
+        matches = [delta for delta in getattr(result, "flow_display_deltas", ())
+                   if _cloud_scope_identity(delta.envelope.manifest.scope) == _cloud_scope_identity(scope)]
+        if len(matches) != 1:
+            return False
+        delta = matches[0]
+        target = delta.envelope.manifest
+        if current.content_hash == target.content_hash and current.event_sequence >= target.event_sequence:
+            return True
+        if _cloud_scope_identity(self.__dict__.get("_v2_cloud_change_scope")) != _cloud_scope_identity(scope):
+            return False
+        receipt = result.payload["committed_delta"]
+        event = ChangeEvent(target.event_sequence, scope, target.revision, target.content_hash, "snapshot_reloaded",
+            payload=delta.envelope.payload, client_mutation_id=receipt["client_mutation_id"],
+            operation_id=receipt["operation_id"], entity_type="split_row", field_key="remark", flow_display_delta=delta)
+        self._v2_on_cloud_scope_changed(int(self.__dict__.get("_v2_cloud_change_generation") or 0), scope, event)
+        return getattr(self.__dict__.get("_v2_cloud_snapshot"), "content_hash", None) == target.content_hash
+
     def _v2_request_committed_project_display(self, result) -> bool:
         if not getattr(result, "financial_candidates", ()) and not getattr(result, "project_delta_applied", False):
             return False
@@ -8063,7 +8090,7 @@ class CloudAuthorityMixin:
             ).strip()
         )
         preference_mode = self._v2_apply_completed_cloud_preference(entry, result)
-        if self._v2_request_committed_project_display(result):
+        if self._v2_apply_committed_flow_display(result) or self._v2_request_committed_project_display(result):
             self._v2_rebase_queued_entity_mutations(entry, result)
             self._v2_refresh_scoped_dialog_after_mutation(entry)
             self._v2_continue_authoritative_mutations(refresh=False)

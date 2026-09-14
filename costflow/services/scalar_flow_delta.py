@@ -1,7 +1,7 @@
 """Verify and assemble scalar FLOW successors over a complete local baseline."""
 
 import re
-from dataclasses import replace
+from dataclasses import dataclass, replace
 
 from .flow_bucket_hash import (
     _CONTEXT_BRANCHES,
@@ -126,3 +126,23 @@ def verify_scalar_flow_patches(item, *, operation_id, publication, project):
                 or metadata.get("total_count") != r["total_count"]
                 or patch["deletes"] != [] or patch["upserts"] != [item["flow_leaf_change"]["upsert"]]):
             raise ValueError("scalar FLOW patch leaf or publication mismatch")
+
+
+@dataclass(frozen=True)
+class FlowDisplayDelta:
+    """Local verified publication, never decoded from an external event marker."""
+
+    base_root: str
+    envelope: object
+    upserts: tuple
+
+
+def scalar_flow_display_delta(envelope, delta):
+    item = delta["projects"][envelope.manifest.scope.project_id]
+    matches = [patch for patch in item["flow_scope_patches"]
+        if tuple(patch["project_ids"]) == envelope.manifest.scope.project_ids
+        and patch["receipt"]["target_root"] == envelope.manifest.content_hash]
+    if len(matches) != 1:
+        raise ValueError("FLOW display lacks its committed scope patch")
+    patch = matches[0]
+    return FlowDisplayDelta(patch["receipt"]["base_root"], envelope, tuple(patch["upserts"]))

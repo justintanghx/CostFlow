@@ -10,6 +10,7 @@ currently displayed one.  A newer generation always wins.
 from __future__ import annotations
 
 import threading
+from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from typing import Any
 
@@ -63,7 +64,7 @@ class ValidatedViewSnapshot:
     presentation_contract_version: str
     missing_requirements: tuple[str, ...]
     payload: dict[str, Any]
-    rows: tuple[dict[str, Any], ...]
+    rows: Sequence[dict[str, Any]]
     presentation: dict[str, Any]
     preferences: dict[str, Any]
     preferences_revision: str
@@ -170,7 +171,9 @@ class CloudAuthorityState:
                 payload=payload,
                 preferences=clean_preferences,
                 preferences_revision=clean_revision,
-                content_hash=canonical_snapshot_content_hash(payload),
+                content_hash=(current.content_hash if current.content_hash ==
+                    getattr(getattr(current.payload.get("rows"), "bucket_index", None), "root", None)
+                    else canonical_snapshot_content_hash(payload)),
                 event_sequence=max(current.event_sequence, int(event_sequence or 0)),
             )
             self._snapshots[signature] = updated
@@ -206,6 +209,11 @@ class CloudAuthorityState:
     def apply_flow_incremental(self, scope: Any, event: Any) -> ValidatedViewSnapshot:
         """Publish a runtime-verified FLOW row delta without revalidating 43k rows."""
 
+        from .scalar_flow_delta import FlowDisplayDelta
+
+        display_delta = getattr(event, "flow_display_delta", None)
+        if isinstance(display_delta, FlowDisplayDelta):
+            return self._apply_flow_display_delta(scope, event, display_delta)
         signature = _scope_signature(scope)
         payload = getattr(event, "payload", None)
         if not isinstance(payload, dict) or payload.get("incremental_verified") is not True:
@@ -293,6 +301,44 @@ class CloudAuthorityState:
                 full_content_hash=full_hash,
                 result_content_hash=full_hash,
             )
+            self._snapshots[signature] = updated
+            return updated
+
+    def _apply_flow_display_delta(self, scope, event, delta):
+        from .cloud_runtime import _verify_snapshot
+        from .flow_row_store import FlowRowStore
+
+        envelope = delta.envelope
+        manifest, payload = envelope.manifest, envelope.payload
+        signature = _scope_signature(scope)
+        with self._lock:
+            current = self._snapshots.get(signature)
+            if (current is None or signature != self._active_scope_signature
+                    or _scope_signature(manifest.scope) != signature or current.query_hash
+                    or len(current.rows) != current.total_count or current.content_hash != delta.base_root
+                    or manifest.event_sequence <= current.event_sequence
+                    or (event.revision, event.content_hash, event.sequence) !=
+                       (manifest.revision, manifest.content_hash, manifest.event_sequence)):
+                raise SnapshotValidationError("FLOW display delta differs from active authority")
+            store = payload.get("rows")
+            if (not isinstance(store, FlowRowStore) or len(store) != current.total_count
+                    or payload.get("state") != "ready" or payload.get("missing_requirements") != []
+                    or payload.get("presentation_contract_version") != current.presentation_contract_version
+                    or payload.get("preferences") != current.payload.get("preferences")):
+                raise SnapshotValidationError("FLOW display delta presentation differs from its baseline")
+            _verify_snapshot(envelope, expected=manifest)
+            for row in delta.upserts:
+                _validate_row(row)
+                if store.row(row["row_key"]) != row:
+                    raise SnapshotValidationError("FLOW display row differs from verified store")
+            if not delta.upserts or len({row["row_key"] for row in delta.upserts}) != len(delta.upserts):
+                raise SnapshotValidationError("FLOW display rows are empty or duplicated")
+            updated = replace(current, revision=manifest.revision, content_hash=manifest.content_hash,
+                event_sequence=manifest.event_sequence, projection_revision=manifest.revision, payload=payload,
+                rows=store, presentation=payload["presentation"], page_cursor="", next_cursor="", has_more=False,
+                total_count=len(store), logical_hash=manifest.logical_hash, base_total_count=len(store),
+                base_logical_hash=manifest.logical_hash, query_hash="", full_content_hash=manifest.full_content_hash,
+                result_content_hash=manifest.full_content_hash)
             self._snapshots[signature] = updated
             return updated
 
@@ -485,9 +531,18 @@ def validate_view_snapshot(
         "cloud snapshot revision is missing",
     )
     content_hash = str(getattr(manifest, "content_hash", "") or "")
-    actual_hash = canonical_snapshot_content_hash(payload)
-    if not content_hash or content_hash != actual_hash:
-        raise SnapshotValidationError("cloud snapshot content hash mismatch")
+    root_flow = getattr(manifest, "content_hash_schema", "") == "flow_bucket_root.v1"
+    if root_flow:
+        from .cloud_runtime import _verify_snapshot
+
+        try:
+            _verify_snapshot(envelope, expected=manifest)
+        except (SnapshotVerificationError, ValueError, KeyError, TypeError) as exc:
+            raise SnapshotValidationError("cloud FLOW root identity mismatch") from exc
+    else:
+        actual_hash = canonical_snapshot_content_hash(payload)
+        if not content_hash or content_hash != actual_hash:
+            raise SnapshotValidationError("cloud snapshot content hash mismatch")
     try:
         _validate_project_view_source(envelope)
     except SnapshotVerificationError as exc:
@@ -695,7 +750,7 @@ def validate_view_snapshot(
         if not page_cursor and not has_more:
             if len(validated_rows) != total_count:
                 raise SnapshotValidationError("complete cloud flow row count is invalid")
-            if canonical_flow_content_hash(validated_rows) != result_content_hash:
+            if (not root_flow and canonical_flow_content_hash(validated_rows) != result_content_hash):
                 raise SnapshotValidationError("complete cloud flow content hash is invalid")
         elif (
             not page_cursor
@@ -716,6 +771,11 @@ def validate_view_snapshot(
         raise SnapshotValidationError("cloud snapshot row count is invalid")
     elif total_count != int(getattr(manifest, "total_count", total_count) or 0):
         raise SnapshotValidationError("cloud snapshot manifest row count is invalid")
+    if root_flow:
+        # Validators above also build legacy copies (for example stringifying
+        # revision integers). Their checks still apply, but the root protocol
+        # retains the exact immutable server values rather than those copies.
+        validated_rows = rows
     return ValidatedViewSnapshot(
         scope=scope,
         revision=revision,

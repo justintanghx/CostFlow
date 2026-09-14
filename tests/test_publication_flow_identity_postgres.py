@@ -637,6 +637,19 @@ def test_scalar_edit_full_flow_context_binding(postgres_dsn, monkeypatch, scope_
                 cache = VerifiedSnapshotStore(tmp_path / "note-flow.sqlite", protector=_Protector())
                 runtime = HttpCloudRuntime(adapter, cache=cache)
                 runtime.load_authoritative_snapshot(flow_scope)
+                from costflow.services.cloud_view_authority import (
+                    CloudAuthorityState,
+                    validate_view_snapshot,
+                )
+
+                display_state = CloudAuthorityState()
+                display_state.restore(flow_scope, validate_view_snapshot(first, expected_scope=flow_scope),
+                                      generation=display_state.begin(flow_scope))
+                preference_state = CloudAuthorityState()
+                preference_state.restore(flow_scope, display_state.current(flow_scope), generation=preference_state.begin(flow_scope))
+                preferred = preference_state.apply_preference_update(flow_scope, preferences={"hidden": ["remark"]}, revision="2")
+                assert preferred.content_hash == first.manifest.content_hash
+                assert preferred.rows is first.payload["rows"]
                 peer_adapter = RuntimeAdapter([first.manifest], [first])
                 peer_cache = VerifiedSnapshotStore(tmp_path / "peer-flow.sqlite", protector=_Protector())
                 peer_runtime = HttpCloudRuntime(peer_adapter, cache=peer_cache)
@@ -672,7 +685,25 @@ def test_scalar_edit_full_flow_context_binding(postgres_dsn, monkeypatch, scope_
                         prepare_scalar_flow_candidate(base_snapshot, invalid_item, operation_id=delta["operation_id"],
                             publication=delta["flow_publication"], event=next(e for e in ack.scope_events if e.scope_key == "project-1"))
                     assert cache.load_current(flow_scope).manifest == base_snapshot.manifest
-                    runtime.submit_mutation(command, expected_user_id="editor")
+                    applied_ack = runtime.submit_mutation(command, expected_user_id="editor")
+                    import costflow.services.cloud_view_authority as view_authority
+                    from costflow.services.cloud_runtime import ChangeEvent
+
+                    display_delta, = applied_ack.flow_display_deltas
+                    display_event = ChangeEvent(display_delta.envelope.manifest.event_sequence, flow_scope,
+                        display_delta.envelope.manifest.revision, display_delta.envelope.manifest.content_hash,
+                        "snapshot_reloaded", payload=display_delta.envelope.payload, flow_display_delta=display_delta)
+                    validated_ids = []
+                    validate_row = view_authority._validate_row
+                    def observe_changed_row(row):
+                        validated_ids.append(row["row_key"])
+                        return validate_row(row)
+                    with monkeypatch.context() as changed_only:
+                        changed_only.setattr(view_authority, "_validate_row", observe_changed_row)
+                        displayed = display_state.apply_flow_incremental(flow_scope, display_event)
+                    assert validated_ids == ["published-1-0"]
+                    assert displayed.rows is display_delta.envelope.payload["rows"]
+                    assert displayed.content_hash == display_delta.envelope.manifest.content_hash
                     loaded = runtime.load_cached_complete_snapshot(flow_scope)
                     assert loaded is not None
                     assert (adapter.manifest_calls, adapter.snapshot_calls) == (1, 1)

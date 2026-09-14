@@ -28,6 +28,7 @@ from typing import Any, Protocol
 from costflow.dynamic_cost import effective_in_dynamic
 from costflow.paths import state_dir
 from costflow.services.scalar_edit_delta import FinancialCandidate
+from costflow.services.scalar_flow_delta import FlowDisplayDelta
 
 from .business_api_read_cache import DpapiPayloadProtector, PayloadProtector
 from .off_process_cost import normalised_in_dynamic
@@ -226,6 +227,7 @@ class MutationResult:
     payload: dict[str, Any] = field(default_factory=dict)
     financial_candidates: tuple[FinancialCandidate, ...] = field(default=(), compare=False, repr=False)
     scope_events: tuple[MutationScopeEvent, ...] = ()
+    flow_display_deltas: tuple[FlowDisplayDelta, ...] = field(default=(), compare=False, repr=False)
 
 
 @dataclass(frozen=True)
@@ -295,6 +297,7 @@ class ChangeEvent:
     publication_pending_code: str = ""
     financial_candidates: tuple[FinancialCandidate, ...] = field(default=(), compare=False, repr=False)
     project_delta_applied: bool = False
+    flow_display_delta: FlowDisplayDelta | None = field(default=None, compare=False, repr=False)
 
 
 class CloudRuntime(Protocol):
@@ -2536,9 +2539,12 @@ class HttpCloudRuntime:
             invalidation_version = self._invalidate_authoritative_dependencies(result.payload)
         result = self._prepare_committed_financial_candidates(result, command, ready.user_id,
                                                               invalidation_version=invalidation_version)
-        self._prepare_committed_flow_candidates(result, command, ready.user_id,
+        flow_candidates = self._prepare_committed_flow_candidates(result, command, ready.user_id,
             invalidation_version=invalidation_version, previously_valid=previously_valid)
-        return result
+        from .scalar_flow_delta import scalar_flow_display_delta
+
+        return replace(result, flow_display_deltas=tuple(scalar_flow_display_delta(envelope,
+            result.payload["committed_delta"]) for envelope in flow_candidates))
 
     def _prepare_committed_flow_candidates(self, result, command, account_id, *, invalidation_version, previously_valid=()):
         from .scalar_edit_delta import verified_scalar_delta
@@ -2969,8 +2975,11 @@ class HttpCloudRuntime:
                         publication_observation_pending = False
                         if flow_candidates:
                             snapshot = next(item for item in flow_candidates if item.manifest.scope == scope)
+                            from .scalar_flow_delta import scalar_flow_display_delta
+
                             yield replace(event, revision=snapshot.manifest.revision, content_hash=snapshot.manifest.content_hash,
-                                event_type="snapshot_reloaded", payload=snapshot.payload, previous_content_hash=known_hash)
+                                event_type="snapshot_reloaded", payload=snapshot.payload, previous_content_hash=known_hash,
+                                flow_display_delta=scalar_flow_display_delta(snapshot, event.payload["committed_delta"]))
                         continue
                     project_candidates = self._try_apply_project_event(scope, event)
                     if project_candidates is not None:
