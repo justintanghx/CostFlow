@@ -378,8 +378,30 @@ class PreparedFlowContentPatch:
     data_fence_supported: bool = False
 
 
+async def lock_flow_content_edit_baseline(cur, read, *, expected_root):
+    """Check data identity under the caller's already-held mutation guards.
+
+    This does not authorize a scope or acquire source/project guards. Capture
+    the read from server inputs before changing them; event continuity remains
+    a separate ACK/SSE concern. A matching root alone cannot certify freshness.
+    """
+    from .read_models import ReadModelUnavailable
+
+    if not isinstance(read, FlowContentRead) or read.data_input_hash is None:
+        raise ReadModelUnavailable("FLOW edit requires a registered data input fence")
+    head = await _read_head(cur, read.scope)
+    if (head is None or head["manifest"].get("root") != expected_root
+            or head["data_input_hash"] != read.data_input_hash):
+        raise ReadModelUnavailable("FLOW edit data baseline changed or is unavailable")
+    current = FlowContentRead(read.scope, read.event_scope_keys, read.event_sequence,
+        await _read_inputs(cur, read.scope, read.event_scope_keys), read.generation_hash)
+    if current.data_input_hash != read.data_input_hash:
+        raise ReadModelUnavailable("FLOW data inputs changed before edit preparation")
+    return head
+
+
 async def prepare_flow_content_patch(cur, *, scope, expected_root, base_context=None, target_context,
-                                     event_sequence, before_rows, upserts=(), deletes=()):
+                                     event_sequence, before_rows, upserts=(), deletes=(), baseline_read=None):
     """Verify exact before-images against only the necessary persisted buckets.
 
     event_sequence=None prepares a transaction-owned data publication whose
@@ -393,7 +415,10 @@ async def prepare_flow_content_patch(cur, *, scope, expected_root, base_context=
         _check_sequence(event_sequence)
     upserts, deletes, before_rows = list(upserts), list(deletes), list(before_rows)
     touched = sorted({bucket_id(row["row_key"]) for row in upserts} | {bucket_id(key) for key in deletes})
-    head = await _read_head(cur, scope)
+    if baseline_read is not None and (not isinstance(baseline_read, FlowContentRead) or baseline_read.scope != scope):
+        raise ValueError("FLOW edit read fence belongs to another scope")
+    head = (await lock_flow_content_edit_baseline(cur, baseline_read, expected_root=expected_root)
+            if baseline_read is not None else await _read_head(cur, scope))
     if base_context is None:
         base_context = head["edit_context"] if head else None
     _check_context(scope, base_context)
@@ -432,7 +457,8 @@ async def prepare_flow_content_patch(cur, *, scope, expected_root, base_context=
         changes["target_manifest"] = target_manifest
     count = sum(map(len, buckets.values()))
     return PreparedFlowContentPatch(scope, head["revision"], head["event_sequence"], head["delta_sequence"],
-        target_context["revision"], event_sequence, freeze_flow_value(changes), count, count + 1, 2 if touched else 1,
+        target_context["revision"], event_sequence, freeze_flow_value(changes), count,
+        count + 1 + int(baseline_read is not None), (2 if touched else 1) + int(baseline_read is not None),
         freeze_flow_value(target_context) if scope.row_content_hash_schema else None,
         "envelope" if envelope_delivery else "receipt", head["data_fence_supported"])
 

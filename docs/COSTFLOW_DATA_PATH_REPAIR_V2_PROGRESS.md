@@ -19,6 +19,33 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Admit FLOW patch baselines by registered and current data inputs (overall implementation incomplete)
+
+- The patch preparer accepts a server-captured `FlowContentRead` and checks its
+  exact scope, registered root/data fence and current projection/source/
+  dependency inputs before using the persisted context. A matching digest root
+  cannot bless data published since that root was registered. Missing pre-083
+  data fences are rejected by this entry; legacy calls retain their old contract.
+- Pure notification movement leaves this data check valid. Authorization,
+  financial readiness, dependency guards and ACK/SSE event continuity remain
+  separate caller obligations; this helper is not an alternative permission or
+  freshness mechanism. Its extra small input query is counted in the patch's
+  SQL and read-row metrics, without loading digest buckets for metadata-only work.
+- Twelve distinct focused cases passed, followed by eight API cases with the
+  added real-preparer/count/scope assertions. Registered real project/org bundles
+  in ready/unavailable financial states survive notification-only movement but
+  reject a new committed projection while their old root is still in the table.
+  A metadata-only prepared candidate uses the baseline root and rejects another
+  role's scope; no fictional financial mutation is published by that test.
+  Existing compact receipt/envelope and rollback cases remain passing. Ruff
+  and diff checks passed; old and new PostgreSQL schemas were exercised.
+- The actual scalar/source producer still needs to place this admission around
+  its own dependency-version increments and assemble the entire target context
+  and root in the owning transaction. Do not wire it after those increments and
+  mistake the operation's own version change for a stale external writer.
+  No direct full-cache activation, performance acceptance, final Gate,
+  generated-doc pass, production migration or release is claimed.
+
 ### Separate registered FLOW data-input identity from delivery state (overall implementation incomplete)
 
 - New additive migration 083 stores one nullable 64-character `data_input_hash`

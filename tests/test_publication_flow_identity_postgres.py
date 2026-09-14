@@ -352,6 +352,15 @@ def test_flow_notification_keeps_data_root_and_digest_rows(postgres_dsn, monkeyp
     repository = PostgresBusinessRepository(postgres_dsn)
     provider = PostgresReadModelProvider(postgres_dsn)
     events = PostgresChangeEventStore(postgres_dsn, connection_pool=repository._pool)
+    registered_reads = []
+    original_registration = repository.register_flow_content_read
+
+    async def observe_registration(read, **kwargs):
+        result = await original_registration(read, **kwargs)
+        registered_reads.append(read)
+        return result
+
+    monkeypatch.setattr(repository, "register_flow_content_read", observe_registration)
     params = {"scope_key": scope_key, "view_key": "flow", "complete_flow": "true"}
     headers = {**_headers(), "X-CostFlow-Flow-Bundle": "flow_bundle.v1", "X-CostFlow-Flow-Root": "flow_bucket_root.v1",
                "X-CostFlow-Flow-Row-Hash": "flow_row_buckets.v1"}
@@ -424,6 +433,40 @@ def test_flow_notification_keeps_data_root_and_digest_rows(postgres_dsn, monkeyp
             assert notified_fence["data_input_hash"] == old_fence["data_input_hash"]
             assert notified_fence["input_hash"] != old_fence["input_hash"]
 
+            async def check_edit_baseline(read, root):
+                from dataclasses import replace
+
+                from business_api.flow_content_publication import (
+                    lock_flow_content_edit_baseline,
+                    prepare_flow_content_patch,
+                )
+
+                async with repository._pool.connection() as conn:
+                    async with conn.cursor() as cur:
+                        head = await lock_flow_content_edit_baseline(cur, read, expected_root=root)
+                        # Prepare, but do not publish, a metadata-only receipt.
+                        # This exercises the data-fence entry to the real patch
+                        # preparer without inventing a financial mutation.
+                        prepared = await prepare_flow_content_patch(cur, scope=read.scope, expected_root=root,
+                            target_context=head["edit_context"], event_sequence=head["event_sequence"] + 1,
+                            before_rows=[], baseline_read=read)
+                        assert prepared.sql_statement_count == prepared.rows_read == 2
+                        assert prepared.hash_rows_read == 0
+                        assert prepared.changes["target_manifest"]["root"] == root
+                        with pytest.raises(ValueError, match="another scope"):
+                            await prepare_flow_content_patch(cur, scope=read.scope, expected_root=root,
+                                target_context=head["edit_context"], event_sequence=head["event_sequence"] + 1,
+                                before_rows=[], baseline_read=replace(read, scope=replace(read.scope, role="another-role")))
+                        return head["manifest"]["root"]
+
+            if old_fence["supported"]:
+                # The original pre-notification data fence remains admissible;
+                # this does not bypass the separately tested delivery cursor.
+                assert client.portal.call(check_edit_baseline, registered_reads[0], after["content_hash"]) == after["content_hash"]
+            else:
+                with pytest.raises(ReadModelUnavailable, match="registered data input fence"):
+                    client.portal.call(check_edit_baseline, registered_reads[0], after["content_hash"])
+
             async def publish_before_delivery():
                 from business_api.flow_projection_jobs import (
                     _next_flow_revision,
@@ -441,6 +484,11 @@ def test_flow_notification_keeps_data_root_and_digest_rows(postgres_dsn, monkeyp
             # A committed background publication can precede its notification.
             # Exercise actual API registration, not just the digest helper.
             client.portal.call(publish_before_delivery)
+            if old_fence["supported"]:
+                # The root is still current in the digest table, but its input
+                # generation is stale. Root equality must not bless the edit.
+                with pytest.raises(ReadModelUnavailable, match="data inputs changed"):
+                    client.portal.call(check_edit_baseline, registered_reads[-1], after["content_hash"])
             newer = complete()
             assert int(newer["revision"]) > int(after["revision"])
             assert newer["event_sequence"] == after["event_sequence"]
