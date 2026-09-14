@@ -6214,10 +6214,10 @@ class CloudAuthorityMixin:
                 child = copy.deepcopy(row)
                 child.cost_code_level = 2
                 canonical_row_id = str(row.row_id)
-                child.row_id = (
-                    f"{canonical_row_id}::local-cost-code::"
-                    f"{hashlib.sha256(code.encode('utf-8')).hexdigest()[:12]}"
-                )
+                # Each canonical leaf belongs to exactly one display bucket.
+                # Code edits move that same leaf; its identity must not change
+                # with its parent or Qt will discard persistent selections.
+                child.row_id = f"{canonical_row_id}::local-cost-code::leaf"
                 child.parent_row_key = group_id
                 child.raw_cells["_canonical_row_id"] = canonical_row_id
                 canonical_meta = canonical_metadata.get(canonical_row_id)

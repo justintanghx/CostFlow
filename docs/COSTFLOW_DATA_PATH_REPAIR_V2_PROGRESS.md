@@ -19,6 +19,33 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Publish recognized code deltas and retain selection across FLOW groups
+
+- Added `recognized_cost_code` to the same-project FLOW scope delta path and
+  client receipt validation. It reuses the existing authoritative financial
+  calculation and current summary/context publication, rather than computing
+  only a cell label. Other fields and organization roots remain pending.
+- The real PostgreSQL test performs consecutive code edits, injected outbox
+  failure and rollback, ACK/SSE convergence with two independent caches, and
+  independent full-read root/context equality. It asserts actual server output
+  contains code plus English description, `state=user` and USER_EDITED color.
+  Existing note/amount sequences and organization read parity still pass.
+- Qt code-edit scenarios exposed a real identity defect: a grouped child's ID
+  included its cost-code hash, so changing code removed/reinserted the same
+  leaf and invalidated its persistent selection. Grouped child IDs now depend
+  only on canonical leaf identity; parent headers still depend on the code.
+  The existing one-leaf/one-bucket contract prevents duplicate display IDs.
+- Qt ACK/SSE cases verify the new group and English label, edit color, preserved
+  persistent selection, no model reset, no blank publication and no complete
+  download; grouping off/on retains the updated data. Source and split amounts
+  remain unchanged in these code-only cases. Backend and Qt are separate
+  integration layers here, not a claimed production GUI/network acceptance.
+- `.codex/flow-code-root-final.xml`: 2 real PostgreSQL scenarios;
+  `.codex/flow-code-qt-fixed.xml`: 12 Qt scenarios, including retained amount,
+  filtering and grouping cases. Ruff/diff checks passed. Full-scale performance,
+  default root activation, remaining P0-P9 terminals, final Gate/docs generation
+  and release remain incomplete. No production writes or migration this slice.
+
 ### Publish same-project recognized amounts through the FLOW root delta path
 
 - Extended the previously note-only scope baseline/locking/publication path to

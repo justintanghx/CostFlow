@@ -151,11 +151,15 @@ responses do not silently downgrade or restart a paged download. Deploy the
 matching server before this client. The factory currently retains legacy
 content-hash compatibility; bucket-root financial delta activation and the
 full-scale latency/memory acceptance remain pending in the V2 progress record.
-For clients negotiating bucket roots, same-project FLOW notes and recognized
-split amounts can publish an atomic row/root successor. Amount edits bind the
+For clients negotiating bucket roots, same-project FLOW notes, recognized codes
+and split amounts can publish an atomic row/root successor. Financial edits bind the
 new authoritative financial contract, status, rollups and footer in the same
 transaction; consecutive edits advance the data fence without a complete GET.
 This does not yet cover organization FLOW roots or all scalar edit fields.
+Local FLOW grouping keeps one stable display identity per canonical leaf,
+independent of its code. Changing a code moves the leaf between synthetic
+headers without invalidating its persistent selection index. Grouped display
+still assigns each leaf to exactly one bucket and does not duplicate amounts.
 
 Cost-code financial facts v12 classify each own contribution against complete
 dictionary identities before ancestor aggregation. Unknown or empty codes enter

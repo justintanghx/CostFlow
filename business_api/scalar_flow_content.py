@@ -50,7 +50,7 @@ async def publish_scalar_flow_scopes(cur, *, admitted, before_image, after_image
                                     financial_changed, footer_delta):
     """Publish metadata and one exact row over already-admitted, locked roots.
 
-    Same-project notes and amounts preserve membership and source amounts.
+    Same-project notes, amounts and codes preserve membership and source amounts.
     Financial metadata is read after the authoritative publication in this
     transaction, using the same summary reader as a complete FLOW read.
     """

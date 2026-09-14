@@ -6819,7 +6819,7 @@ def test_admin_flow_amount_ack_recomputes_group_and_footer_without_blank_reload(
     assert loaded_window._v2_cloud_snapshot is probe.initial_snapshot
 
 
-@pytest.mark.parametrize("root_delta", [False, "sse", "ack", "sse_grouped", "ack_grouped", "sse_filtered", "ack_filtered", "sse_filtered_out", "ack_filtered_out"])
+@pytest.mark.parametrize("root_delta", [False, "sse", "ack", "sse_grouped", "ack_grouped", "sse_filtered", "ack_filtered", "sse_filtered_out", "ack_filtered_out", "sse_code_grouped", "ack_code_grouped"])
 def test_cross_client_flow_amount_delta_repaints_group_and_footer_without_blank_reload(
     loaded_window, qapp, monkeypatch, root_delta
 ) -> None:
@@ -6828,6 +6828,8 @@ def test_cross_client_flow_amount_delta_repaints_group_and_footer_without_blank_
         canonical_flow_content_hash,
     )
 
+    code_edit = "_code_" in str(root_delta)
+    expected_amount = "100.00" if code_edit else "125.00"
     window = loaded_window
     scope = _Scope("acct", "org", "project", "flow")
     seed = _envelope(scope)
@@ -6935,7 +6937,7 @@ def test_cross_client_flow_amount_delta_repaints_group_and_footer_without_blank_
     filtered_out = str(root_delta).endswith("filtered_out")
     if "filtered" in str(root_delta):
         window._v2_grid_header_filters = {"flow_amount": HeaderFilterSpec(
-            column_key="flow_amount", selected_values={"100.00"} if filtered_out else {"100.00", "125.00"})}
+            column_key="flow_amount", selected_values={"100.00"} if filtered_out else {"100.00", expected_amount})}
         window._v2_grid_header_sorts = {"flow_amount": "desc"}
     assert window._v2_request_authoritative_view()
     assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None), (
@@ -6947,16 +6949,25 @@ def test_cross_client_flow_amount_delta_repaints_group_and_footer_without_blank_
     from costflow.services.flow_row_store import thaw_flow_value
 
     changed_row = thaw_flow_value(payload["rows"][0])
-    changed_row["values"]["flow_amount"] = "125.00"
-    changed_row["values"]["flow_amount_override_revision"] = 5
-    changed_row["field_revisions"]["flow_amount"] = 5
-    changed_row["field_mutations"]["flow_amount"]["expected_revision"] = 5
+    if code_edit:
+        from costflow import ui_colors
+
+        changed_row["values"].update(recognized_cost_code="02-00-0000 Structure",
+            recognized_cost_code_key="02-00-0000", recognized_cost_code_description="Structure",
+            recognized_cost_code_state="user")
+        changed_row["cell_backgrounds"] = {**changed_row.get("cell_backgrounds", {}),
+            "recognized_cost_code": ui_colors.USER_EDITED}
+    else:
+        changed_row["values"]["flow_amount"] = expected_amount
+        changed_row["values"]["flow_amount_override_revision"] = 5
+        changed_row["field_revisions"]["flow_amount"] = 5
+        changed_row["field_mutations"]["flow_amount"]["expected_revision"] = 5
     updated_hash = canonical_flow_content_hash([changed_row])
     updated_footer_identity = {
         **footer_identity,
         "projection_revision": "flow:r2",
         "result_content_hash": updated_hash,
-        "values": {"flow_amount": 125.0, "split_amount": 100.0},
+        "values": {"flow_amount": float(expected_amount), "split_amount": 100.0},
     }
     updated_presentation = copy.deepcopy(payload["presentation"])
     updated_presentation["metadata"]["authoritative_footer"] = {
@@ -7032,7 +7043,8 @@ def test_cross_client_flow_amount_delta_repaints_group_and_footer_without_blank_
         window._v2_on_cloud_scope_changed(17, scope, event)
     assert resets == []
     assert selected.isValid() is (not filtered_out)
-    assert set(model._collapsed) == (set() if filtered_out else collapsed)
+    if not code_edit:
+        assert set(model._collapsed) == (set() if filtered_out else collapsed)
     if root_delta:
         assert window._v2_cloud_snapshot.rows is target.payload["rows"]
         assert window._v2_base_grid_rows is base_before
@@ -7047,9 +7059,14 @@ def test_cross_client_flow_amount_delta_repaints_group_and_footer_without_blank_
         assert footer.cells["flow_amount"] == "0.00"
     else:
         if window._v2_flow_group_by_cost_code:
-            assert header.cells["flow_amount"] == "125.00"
-        assert leaf.cells["flow_amount"] == "125.00"
-        assert footer.cells["flow_amount"] == "125.00"
+            assert header.cells["flow_amount"] == expected_amount
+        assert leaf.cells["flow_amount"] == expected_amount
+        assert footer.cells["flow_amount"] == expected_amount
+    if code_edit:
+        assert leaf.cells["recognized_cost_code"] == "02-00-0000 Structure"
+        assert leaf.cell_backgrounds["recognized_cost_code"] == ui_colors.USER_EDITED
+        assert "02-00-0000" in str(header.cells)
+        assert "01-00-0000" not in str(header.cells)
     assert window._v2_cloud_snapshot.event_sequence == 8
     assert published_empty == []
     assert reloaded == []
@@ -7060,14 +7077,14 @@ def test_cross_client_flow_amount_delta_repaints_group_and_footer_without_blank_
     if filtered_out:
         assert regrouped == []
     else:
-        assert next(row for row in regrouped if not row.is_group).cells["flow_amount"] == "125.00"
-        assert next(row for row in regrouped if row.is_group).cells["flow_amount"] == "125.00"
+        assert next(row for row in regrouped if not row.is_group).cells["flow_amount"] == expected_amount
+        assert next(row for row in regrouped if row.is_group).cells["flow_amount"] == expected_amount
     assert window._v2_dyn_grid._footer_model.rows()[0].cells["flow_amount"] == (
-        "0.00" if filtered_out else "125.00"
+        "0.00" if filtered_out else expected_amount
     )
     window._v2_on_flow_group_cost_toggled(False)
     flattened = window._v2_dyn_grid.grid_model().rows()
-    assert [row.cells["flow_amount"] for row in flattened] == ([] if filtered_out else ["125.00"])
+    assert [row.cells["flow_amount"] for row in flattened] == ([] if filtered_out else [expected_amount])
     assert _business_scopes(runtime) == [scope]
 
 

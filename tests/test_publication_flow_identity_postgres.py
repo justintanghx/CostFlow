@@ -740,9 +740,11 @@ def test_scalar_edit_full_flow_context_binding(postgres_dsn, monkeypatch, scope_
                     return loaded
 
             assert next(row for row in baseline["payload"]["rows"] if row["row_key"] == "published-1-1")["values"]["warning_flags"] == ["unrecognized_cost_code"]
-            for revision, (field, value) in enumerate((("remark", "Note delta"), ("split_amount", "35.75")), 1):
-                if field == "split_amount" and scope_key == "project-1":
-                    revision = 3
+            for position, (field, value, next_value, failed_value) in enumerate((
+                    ("remark", "Note delta", "Second note delta", "rolled back note"),
+                    ("split_amount", "35.75", "40.25", "999"),
+                    ("recognized_cost_code", "01-01-0000", "01-00-0000", "01-01-0010")), 1):
+                revision = position * 2 - 1 if scope_key == "project-1" else position
                 async def commit(field=field, value=value, revision=revision):
                     body = MutationDryRunRequest(operation="update", entity_type="split_row", entity_id="published-1-0",
                         expected_revision=revision, client_mutation_id=uuid.uuid4().hex,
@@ -787,10 +789,10 @@ def test_scalar_edit_full_flow_context_binding(postgres_dsn, monkeypatch, scope_
                     with monkeypatch.context() as failure:
                         failure.setattr(repository_module, "_append_change_event", reject_event)
                         with pytest.raises(RuntimeError, match="injected scalar root outbox failure"):
-                            client.portal.call(lambda field=field, revision=revision, commit=commit: commit(value="rolled back note" if field == "remark" else "999",
+                            client.portal.call(lambda value=failed_value, revision=revision, commit=commit: commit(value=value,
                                 revision=revision + 1))
                     assert client.portal.call(saved_state) == saved
-                    result = client.portal.call(lambda field=field, revision=revision, commit=commit: commit(value="Second note delta" if field == "remark" else "40.25",
+                    result = client.portal.call(lambda value=next_value, revision=revision, commit=commit: commit(value=value,
                         revision=revision + 1))
                     footer_deltas.append(result.authoritative["committed_delta"]["projects"]["project-1"]["flow_footer_delta"])
                     patch = next(patch for patch in result.authoritative["committed_delta"]["projects"]["project-1"]["flow_scope_patches"]
@@ -830,6 +832,16 @@ def test_scalar_edit_full_flow_context_binding(postgres_dsn, monkeypatch, scope_
                 assert current["content_hash"] != baseline["content_hash"]
                 before_rows = {row["row_key"]: row for row in old_store}
                 after_rows = {row["row_key"]: row for row in new_store}
+                if field == "recognized_cost_code":
+                    from costflow import ui_colors
+
+                    changed_row = after_rows["published-1-0"]
+                    expected_code = next_value if scope_key == "project-1" else value
+                    description = "General" if expected_code == "01-00-0000" else "Labor"
+                    assert changed_row["values"]["recognized_cost_code"] == f"{expected_code} {description}"
+                    assert changed_row["values"]["recognized_cost_code_key"] == expected_code
+                    assert changed_row["values"]["recognized_cost_code_state"] == "user"
+                    assert changed_row["cell_backgrounds"]["recognized_cost_code"] == ui_colors.USER_EDITED
                 changed = [key for key in before_rows if before_rows[key] != after_rows[key]]
                 record_property(field + "_row_changes", json.dumps({key: differences(before_rows[key], after_rows[key]) for key in changed}))
                 record_property(field + "_context_paths", json.dumps(differences(old_store.context, new_store.context)))
