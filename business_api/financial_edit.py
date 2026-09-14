@@ -202,7 +202,7 @@ async def prepare_scalar_edit(cur, body, user, *, operation_id):
             raise ReadModelUnavailable("scalar edit requires a current sealed financial baseline")
     flow_reads = ()
     before = None
-    if field in {"remark", "split_amount", "recognized_cost_code", "include_in_dynamic", "recognized_vendor_name"}:
+    if field in {"remark", "split_amount", "recognized_cost_code", "include_in_dynamic", "recognized_vendor_name", "attributed_contract"}:
         from .scalar_flow_content import capture_scalar_flow_baselines
 
         before = await read_financial_edit_leaf(cur, org_id=user.org_id, row_id=body.entity_id)
@@ -441,7 +441,7 @@ async def publish_scalar_edit(cur, prepared: ScalarEditPreparation, *, expected_
             "flow_revision": flow.output_revision, "flow_created_at": flow.created_at, "financial_revision": revision,
             "record_count_deltas": record_count_deltas,
             "changed_project_ids": patch.changed_project_ids, "financial_values": values}
-    if prepared.field in {"remark", "split_amount", "recognized_cost_code", "include_in_dynamic", "recognized_vendor_name"} and flow.content_baselines:
+    if prepared.field in {"remark", "split_amount", "recognized_cost_code", "include_in_dynamic", "recognized_vendor_name", "attributed_contract"} and flow.content_baselines:
         from .scalar_flow_content import publish_scalar_flow_scopes
 
         publication["flow_scope_patches"] = {after["project_id"]: await publish_scalar_flow_scopes(cur,

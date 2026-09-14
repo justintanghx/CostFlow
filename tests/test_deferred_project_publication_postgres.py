@@ -107,11 +107,13 @@ def test_contract_display_context_ignores_other_project_allocations(postgres_dsn
     _run_async(scenario())
 
 
-async def _initial_financial(repository):
+async def _initial_financial(repository, *, seed_extension=None):
     await _seed(repository)
     async with repository._pool.connection() as conn:
         await conn.execute("insert into cloud_project_master(org_id,project_id,project_name) "
                            "values('local','deferred-peer','Independent project')")
+        if seed_extension is not None:
+            await seed_extension(conn)
         await _queue_job(conn, uuid.uuid4().hex, [], request_scope={"publication_mode": DEFERRED_PUBLICATION_MODE})
     run = await repository.run_queued_compute_jobs(max_jobs=1)
     assert len(run.items) == 1 and run.items[0].status == "succeeded", run.model_dump()

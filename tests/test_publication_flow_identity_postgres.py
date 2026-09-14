@@ -538,7 +538,7 @@ def test_flow_notification_keeps_data_root_and_digest_rows(postgres_dsn, monkeyp
 
 
 @pytest.mark.parametrize("postgres_dsn", ["083"], indirect=True)
-@pytest.mark.parametrize("scope_key", ["project-1", "__org__"])
+@pytest.mark.parametrize("scope_key", ["project-1", "__org__", "project-1-contract"])
 def test_scalar_edit_full_flow_context_binding(postgres_dsn, monkeypatch, scope_key, record_property, tmp_path):
     import asyncio
     import json
@@ -561,11 +561,20 @@ def test_scalar_edit_full_flow_context_binding(postgres_dsn, monkeypatch, scope_
     monkeypatch.setenv("BUSINESS_PROJECT_PUBLICATION_MODE", "deferred_v1")
     monkeypatch.setenv("BUSINESS_SCALAR_EDIT_MODE", "atomic_v1")
     user = UserContext(user_id="editor", role="super_admin")
+    contract_case = scope_key == "project-1-contract"
+    if contract_case:
+        scope_key = "project-1"
+
+    async def seed_contract(conn):
+        await conn.execute("insert into cloud_contract_ledger(org_id,id,project_id,contract_name,contract_amount) "
+                           "values('local','flow-contract','project-1','Flow contract',100)")
+        await conn.execute("insert into cloud_contract_ledger_lines(org_id,id,contract_id,project_id,scope_cost_code,split_amount) "
+                           "values('local','flow-allocation','flow-contract','project-1','01-01-0010',100)")
 
     async def seed():
         repository = PostgresBusinessRepository(postgres_dsn)
         try:
-            await _initial_financial(repository)
+            await _initial_financial(repository, seed_extension=seed_contract if contract_case else None)
             async with repository._pool.connection() as conn:
                 async with conn.cursor() as cur:
                     await cur.execute("update business_flow_projection_leaf_rows set warning_flags='[\"unrecognized_cost_code\"]'::jsonb "
@@ -740,13 +749,14 @@ def test_scalar_edit_full_flow_context_binding(postgres_dsn, monkeypatch, scope_
                     return loaded
 
             assert next(row for row in baseline["payload"]["rows"] if row["row_key"] == "published-1-1")["values"]["warning_flags"] == ["unrecognized_cost_code"]
-            for position, (field, value, next_value, failed_value) in enumerate((
+            edit_cases = (("attributed_contract", "flow-allocation", "", ""),) if contract_case else (
                     ("remark", "Note delta", "Second note delta", "rolled back note"),
                     ("split_amount", "35.75", "40.25", "999"),
                     ("recognized_cost_code", "01-01-0000", "01-00-0000", "01-01-0010"),
                     ("include_in_dynamic", "no", "yes", "yes"),
                     ("recognized_vendor_name", "Recipient B", "Recipient A", "Recipient A"),
-                    ("recognized_vendor_name", "Unlisted recipient", "Recipient A", "Recipient B")), 1):
+                    ("recognized_vendor_name", "Unlisted recipient", "Recipient A", "Recipient B"))
+            for position, (field, value, next_value, failed_value) in enumerate(edit_cases, 1):
                 revision = position * 2 - 1 if scope_key == "project-1" else position
                 if field == "recognized_vendor_name":
                     from tests.test_deferred_project_publication_postgres import _rows
@@ -758,9 +768,16 @@ def test_scalar_edit_full_flow_context_binding(postgres_dsn, monkeypatch, scope_
                     supplier_peers = client.portal.call(peer_supplier_rows)
                     assert supplier_peers
                 async def commit(field=field, value=value, revision=revision):
+                    assignment = {}
+                    if field == "attributed_contract":
+                        from tests.test_deferred_project_publication_postgres import _rows
+
+                        rows = await _rows(repository, "select revision from cloud_contract_row_overrides where org_id='local' and row_id='published-1-0'")
+                        assignment = {"expected_assignment_revision": rows[0]["revision"] if rows else 0,
+                            **({"expected_allocation_revision": 1} if value else {})}
                     body = MutationDryRunRequest(operation="update", entity_type="split_row", entity_id="published-1-0",
                         expected_revision=revision, client_mutation_id=uuid.uuid4().hex,
-                        payload={"project_id": "project-1", "field_key": field, "new_value": value})
+                        payload={"project_id": "project-1", "field_key": field, "new_value": value, **assignment})
                     return await repository.commit_mutation(body, user=user, impact=ImpactGraph().resolve("update", "split_row"),
                         operation_id=uuid.uuid4().hex, diagnostics_id="flow-context-binding")
 
@@ -789,6 +806,13 @@ def test_scalar_edit_full_flow_context_binding(postgres_dsn, monkeypatch, scope_
                     assert edited["values"]["recognized_vendor_name"] == value
                     assert edited["values"]["vendor_id"] == "B"
                     assert edited["values"]["_source_payee"] == previous["values"]["_source_payee"]
+                if field == "attributed_contract":
+                    edited = result.authoritative["committed_delta"]["projects"]["project-1"]["flow_leaf_change"]["upsert"]
+                    previous = next(row for row in baseline["payload"]["rows"] if row["row_key"] == "published-1-0")
+                    assert edited["values"]["contract_ids"] == ["flow-contract"]
+                    assert "Flow contract" in edited["values"]["attributed_contract"]
+                    for key in ("flow_amount", "split_amount", "_source_sw_cost_code"):
+                        assert edited["values"][key] == previous["values"][key]
                 footer_deltas = [result.authoritative["committed_delta"]["projects"]["project-1"]["flow_footer_delta"]]
                 if scope_key == "project-1":
                     patches = result.authoritative["committed_delta"]["projects"]["project-1"].get("flow_scope_patches", [])
@@ -829,6 +853,7 @@ def test_scalar_edit_full_flow_context_binding(postgres_dsn, monkeypatch, scope_
                             "select * from business_project_financial_heads order by org_id,project_id",
                             "select * from business_project_financial_seals order by org_id,input_hash",
                             "select * from split_rows order by row_id",
+                            "select * from cloud_contract_row_overrides order by row_id",
                             "select * from business_flow_projection_leaf_rows order by row_id")]
 
                     saved = client.portal.call(saved_state)

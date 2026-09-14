@@ -19,6 +19,28 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Publish real contract association and clearing through FLOW roots
+
+- Added `attributed_contract` to the same-project FLOW root publication and
+  receipt path, retaining allocation/assignment OCC and the existing financial
+  algorithm. Project movement remains outside this same-project path.
+- Extended the existing PostgreSQL fixture with an optional pre-publication
+  seed hook, so the dedicated contract case starts from a genuinely calculated
+  baseline containing a 100-unit contract and allocation, rather than editing
+  an empty association. Other callers retain the original fixture behavior.
+- The contract case associates the leaf, injects outbox failure on clearing,
+  then successfully clears using current assignment revisions. It verifies
+  actual contract ID/display, unchanged original amount/code and split amount,
+  rollback including contract override records, financial/root/leaf state,
+  independent runtime ACK/SSE convergence without full reads, and final full
+  FLOW root/context equality. Existing cases continue to test their fields.
+- `.codex/flow-contract-root.xml` passed the initial contract path; final
+  combined evidence is `.codex/flow-contract-root-final.xml`. Ruff passed.
+  No full-scale performance or release claim: organization roots, project
+  moves/source deltas, default root activation, remaining P0-P9 terminals,
+  final Gate/docs generation and deployment remain incomplete. No production
+  changes, migrations or resource cleanup in this slice.
+
 ### Publish recognized supplier changes through project FLOW roots
 
 - Added `recognized_vendor_name` to the existing same-project scope capture,
