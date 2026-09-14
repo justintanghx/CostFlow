@@ -433,7 +433,7 @@ def test_flow_notification_keeps_data_root_and_digest_rows(postgres_dsn, monkeyp
             assert notified_fence["data_input_hash"] == old_fence["data_input_hash"]
             assert notified_fence["input_hash"] != old_fence["input_hash"]
 
-            async def check_edit_baseline(read, root):
+            async def check_edit_baseline(read, root, guarded=False):
                 from dataclasses import replace
 
                 from business_api.flow_content_publication import (
@@ -443,26 +443,61 @@ def test_flow_notification_keeps_data_root_and_digest_rows(postgres_dsn, monkeyp
 
                 async with repository._pool.connection() as conn:
                     async with conn.cursor() as cur:
-                        head = await lock_flow_content_edit_baseline(cur, read, expected_root=root)
+                        guard = (await acquire_scope(cur, DependencyScope(project_ids=("project-1",),
+                            write_project_ids=("project-1",), comparison_project_ids=()), write=True)) if guarded else None
+                        head = await lock_flow_content_edit_baseline(cur, read, expected_root=root, dependency_guard=guard)
                         # Prepare, but do not publish, a metadata-only receipt.
                         # This exercises the data-fence entry to the real patch
                         # preparer without inventing a financial mutation.
-                        prepared = await prepare_flow_content_patch(cur, scope=read.scope, expected_root=root,
+                        from scripts.phase9_projection_performance_collect import _RunSqlObserver
+
+                        observed = _RunSqlObserver(cur)
+                        prepared = await prepare_flow_content_patch(observed, scope=read.scope, expected_root=root,
                             target_context=head["edit_context"], event_sequence=head["event_sequence"] + 1,
-                            before_rows=[], baseline_read=read)
-                        assert prepared.sql_statement_count == prepared.rows_read == 2
+                            before_rows=[], baseline_read=read, dependency_guard=guard)
+                        assert observed.statement_count == prepared.sql_statement_count == prepared.rows_read == 2 + int(guarded)
                         assert prepared.hash_rows_read == 0
                         assert prepared.changes["target_manifest"]["root"] == root
                         with pytest.raises(ValueError, match="another scope"):
                             await prepare_flow_content_patch(cur, scope=read.scope, expected_root=root,
                                 target_context=head["edit_context"], event_sequence=head["event_sequence"] + 1,
                                 before_rows=[], baseline_read=replace(read, scope=replace(read.scope, role="another-role")))
+                        if guarded:
+                            preheld = await acquire_scope(cur, guard.scope, write=True)
+                            with pytest.raises(ReadModelUnavailable, match="newly acquired write guard"):
+                                await lock_flow_content_edit_baseline(cur, read, expected_root=root, dependency_guard=preheld)
+                            # Source/projection changes are never whitelisted as
+                            # bookkeeping, even under a valid project guard.
+                            await cur.execute("update business_projection_revisions set revision=revision+1 where projection_key='flow'")
+                            with pytest.raises(ReadModelUnavailable, match="data inputs changed"):
+                                await lock_flow_content_edit_baseline(cur, read, expected_root=root, dependency_guard=guard)
+                            await conn.rollback()
                         return head["manifest"]["root"]
+
+            async def reject_intervening_dependency(read, root):
+                from business_api.flow_content_publication import lock_flow_content_edit_baseline
+
+                async with repository._pool.connection() as conn:
+                    async with conn.cursor() as cur:
+                        # Emulate an already-advanced dependency before this
+                        # operation acquires its own real write guard. Roll it
+                        # back so the fixture's subsequent API checks are clean.
+                        await cur.execute("insert into business_dependency_revisions(org_id,scope_key,revision) "
+                            "values('local','project:project-1',1) on conflict(org_id,scope_key) do update "
+                            "set revision=business_dependency_revisions.revision+1")
+                        guard = await acquire_scope(cur, DependencyScope(project_ids=("project-1",),
+                            write_project_ids=("project-1",), comparison_project_ids=()), write=True)
+                        with pytest.raises(ReadModelUnavailable, match="dependency baseline advanced"):
+                            await lock_flow_content_edit_baseline(cur, read, expected_root=root, dependency_guard=guard)
+                        await conn.rollback()
 
             if old_fence["supported"]:
                 # The original pre-notification data fence remains admissible;
                 # this does not bypass the separately tested delivery cursor.
                 assert client.portal.call(check_edit_baseline, registered_reads[0], after["content_hash"]) == after["content_hash"]
+                assert client.portal.call(check_edit_baseline, registered_reads[0], after["content_hash"], True) == after["content_hash"]
+                client.portal.call(reject_intervening_dependency, registered_reads[0], after["content_hash"])
+                assert client.portal.call(data_fence) == notified_fence
             else:
                 with pytest.raises(ReadModelUnavailable, match="registered data input fence"):
                     client.portal.call(check_edit_baseline, registered_reads[0], after["content_hash"])

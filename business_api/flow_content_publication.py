@@ -378,7 +378,7 @@ class PreparedFlowContentPatch:
     data_fence_supported: bool = False
 
 
-async def lock_flow_content_edit_baseline(cur, read, *, expected_root):
+async def lock_flow_content_edit_baseline(cur, read, *, expected_root, dependency_guard=None):
     """Check data identity under the caller's already-held mutation guards.
 
     This does not authorize a scope or acquire source/project guards. Capture
@@ -389,19 +389,47 @@ async def lock_flow_content_edit_baseline(cur, read, *, expected_root):
 
     if not isinstance(read, FlowContentRead) or read.data_input_hash is None:
         raise ReadModelUnavailable("FLOW edit requires a registered data input fence")
+    expected = read
+    if dependency_guard is not None:
+        from .dependency_scopes import ScopeGuard, validate_projection_scope
+
+        guard = dependency_guard
+        held = getattr(cur.connection, "_costflow_dependency_scope", None)
+        if (not isinstance(guard, ScopeGuard) or guard.scope.org_id != read.scope.org_id
+                or guard.scope.global_write or guard.locks_preheld
+                or held != (guard.transaction_id, guard.scope, True)):
+            raise ReadModelUnavailable("FLOW edit requires its newly acquired write guard")
+        await validate_projection_scope(cur, guard)
+        # Reconcile only the bookkeeping increment performed by this guard.
+        # Preserve absent-versus-zero input representation for untouched keys.
+        # Any earlier competing increment will disagree with baseline + 1.
+        selected = read.scope.project_ids or ((read.scope.scope_key,) if read.scope.scope_key != "__org__" else ())
+        dependencies = {row["scope_key"]: row["revision"] for row in read.inputs["dependencies"]}
+        versions = dict(guard.versions)
+        for key in guard.scope.write_keys:
+            kind, _, project = key.partition(":")
+            if kind not in {"project", "comparison"} or selected and project not in selected:
+                continue
+            target = dependencies.get(key, 0) + 1
+            if versions.get(key) != target:
+                raise ReadModelUnavailable("FLOW edit dependency baseline advanced before its write guard")
+            dependencies[key] = target
+        expected = FlowContentRead(read.scope, read.event_scope_keys, read.event_sequence,
+            freeze_flow_value({**read.inputs, "dependencies": [
+                {"scope_key": key, "revision": dependencies[key]} for key in sorted(dependencies)]}), read.generation_hash)
     head = await _read_head(cur, read.scope)
     if (head is None or head["manifest"].get("root") != expected_root
             or head["data_input_hash"] != read.data_input_hash):
         raise ReadModelUnavailable("FLOW edit data baseline changed or is unavailable")
     current = FlowContentRead(read.scope, read.event_scope_keys, read.event_sequence,
         await _read_inputs(cur, read.scope, read.event_scope_keys), read.generation_hash)
-    if current.data_input_hash != read.data_input_hash:
+    if current.data_input_hash != expected.data_input_hash:
         raise ReadModelUnavailable("FLOW data inputs changed before edit preparation")
     return head
 
 
 async def prepare_flow_content_patch(cur, *, scope, expected_root, base_context=None, target_context,
-                                     event_sequence, before_rows, upserts=(), deletes=(), baseline_read=None):
+                                     event_sequence, before_rows, upserts=(), deletes=(), baseline_read=None, dependency_guard=None):
     """Verify exact before-images against only the necessary persisted buckets.
 
     event_sequence=None prepares a transaction-owned data publication whose
@@ -417,7 +445,9 @@ async def prepare_flow_content_patch(cur, *, scope, expected_root, base_context=
     touched = sorted({bucket_id(row["row_key"]) for row in upserts} | {bucket_id(key) for key in deletes})
     if baseline_read is not None and (not isinstance(baseline_read, FlowContentRead) or baseline_read.scope != scope):
         raise ValueError("FLOW edit read fence belongs to another scope")
-    head = (await lock_flow_content_edit_baseline(cur, baseline_read, expected_root=expected_root)
+    if dependency_guard is not None and baseline_read is None:
+        raise ValueError("FLOW edit write guard requires its captured read fence")
+    head = (await lock_flow_content_edit_baseline(cur, baseline_read, expected_root=expected_root, dependency_guard=dependency_guard)
             if baseline_read is not None else await _read_head(cur, scope))
     if base_context is None:
         base_context = head["edit_context"] if head else None
@@ -458,7 +488,8 @@ async def prepare_flow_content_patch(cur, *, scope, expected_root, base_context=
     count = sum(map(len, buckets.values()))
     return PreparedFlowContentPatch(scope, head["revision"], head["event_sequence"], head["delta_sequence"],
         target_context["revision"], event_sequence, freeze_flow_value(changes), count,
-        count + 1 + int(baseline_read is not None), (2 if touched else 1) + int(baseline_read is not None),
+        count + 1 + int(baseline_read is not None) + int(dependency_guard is not None),
+        (2 if touched else 1) + int(baseline_read is not None) + int(dependency_guard is not None),
         freeze_flow_value(target_context) if scope.row_content_hash_schema else None,
         "envelope" if envelope_delivery else "receipt", head["data_fence_supported"])
 

@@ -19,6 +19,34 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Reconcile a mutation's own dependency increment during FLOW admission (overall implementation incomplete)
+
+- FLOW data-baseline admission can now receive the caller's newly acquired
+  non-global write guard. It verifies the guard's connection, transaction,
+  exact versions and held-write identity, then reconciles only its selected
+  project/comparison bookkeeping increments against the registered input vector.
+  A baseline value must advance by exactly one; earlier competing increments
+  remain stale. Untouched absent/zero representations are retained unchanged.
+- The original registered root/fence must still match. Source manifests,
+  projection versions, read-only dependencies and financial-generation binding
+  are not rewritten or ignored. A preheld guard is rejected by this new entry;
+  callers cannot use an ambiguous earlier lock acquisition as proof of their
+  own increment. The existing unguarded read-only validation remains available.
+- The real patch preparer forwards this guard and counts its validation query.
+  The existing SQL observer verifies actual statement counts, including the
+  small input read; no new body scan, dependency write or commit is introduced.
+- Twelve focused PostgreSQL/API cases passed across old/new schemas, project/org
+  scopes and ready/unavailable finance. Real guards permit their own increment,
+  reject a previously advanced dependency and an extra projection publication,
+  and restore fixture state on rollback. Legacy compact patch/rollback tests
+  remain passing. Ruff and diff checks passed. The simulated intervening
+  dependency is not claimed as independent-client concurrency acceptance.
+- Actual scalar/source integration still must capture its baseline before
+  input mutation and follow source/project/publication-before-content lock
+  ordering. Complete context/root publication and client activation remain
+  incomplete, as do scale/performance acceptance and final Gate/release.
+  No migration, generated-doc pass or production change in this checkpoint.
+
 ### Admit FLOW patch baselines by registered and current data inputs (overall implementation incomplete)
 
 - The patch preparer accepts a server-captured `FlowContentRead` and checks its
