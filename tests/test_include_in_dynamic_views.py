@@ -104,6 +104,22 @@ class IncludeInDynamicViewsTest(unittest.TestCase):
         self.assertEqual(rejected["include_in_dynamic"], "no")
         self.assertEqual(approved["include_in_dynamic"], "yes")
 
+    def test_cloud_flow_resolved_leaf_flag_precedes_source_without_changing_it(self):
+        for resolved, source, status in (("no", "yes", "Approved"), ("yes", "no", "Rejected")):
+            with self.subTest(resolved=resolved):
+                values = {"row_kind": "detail", "flow_type": "Speed Lark", "status": status,
+                    "include_in_dynamic": resolved, "_source_include_in_dynamic": source,
+                    "_include_in_dynamic_resolved": True}
+                before = dict(values)
+                self.assertEqual(flow_display_aliases(values)["include_in_dynamic"], resolved)
+                self.assertEqual(values, before)
+
+    def test_cloud_flow_invalid_resolved_flag_does_not_fall_back_to_source(self):
+        for invalid in (None, "", "YES", False, []):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                flow_display_aliases({"row_kind": "detail", "flow_type": "Speed Lark", "status": "Approved",
+                    "include_in_dynamic": invalid, "_include_in_dynamic_resolved": True})
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -295,7 +295,7 @@ async def publish_scalar_flow_edit(cur, *, before, field, expected_manual_revisi
         from .flow_content_publication import lock_flow_content_edit_baseline
         from .read_models import ReadModelUnavailable
 
-        if field not in {"remark", "split_amount", "recognized_cost_code"}:
+        if field not in {"remark", "split_amount", "recognized_cost_code", "include_in_dynamic"}:
             raise ValueError("FLOW scope publication requires a supported same-project scalar edit")
         for read, root in sorted(flow_reads, key=lambda item: item[0].scope.scope_hash):
             try:

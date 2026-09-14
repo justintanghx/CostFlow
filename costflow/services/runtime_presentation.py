@@ -1495,6 +1495,13 @@ def flow_display_aliases(
 
 
 def _effective_in_dynamic_token(values: Mapping[str, Any]) -> str:
+    if values.get("_include_in_dynamic_resolved") is True:
+        # Native FLOW already resolves the leaf override before the source
+        # override/status rule. Keep the source field for provenance only.
+        resolved = values.get("include_in_dynamic")
+        if not isinstance(resolved, str) or resolved not in {"yes", "no"}:
+            raise ValueError("resolved dynamic-cost flag is invalid")
+        return resolved
     override = values.get(
         "_source_include_in_dynamic",
         values.get("include_in_dynamic"),

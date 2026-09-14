@@ -4685,6 +4685,7 @@ def _flow_detail(row: Mapping[str, Any]) -> dict[str, Any]:
         "output_revision": _int(row.get("output_revision")),
         "row_revision": _int(row.get("row_revision")),
         "include_in_dynamic": _text(row.get("include_in_dynamic")),
+        "_include_in_dynamic_resolved": True,
         "_source_include_in_dynamic": _text(row.get("_source_include_in_dynamic")),
         "cell_state_revision": _int(row.get("cell_state_revision")),
         "remark_state_revision": _int(row.get("remark_state_revision")),

@@ -19,6 +19,38 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Publish dynamic-cost inclusion and fix FLOW normalization overriding leaf decisions
+
+- Added `include_in_dynamic` to same-project FLOW root delta publication and
+  client receipt verification, using existing synchronous financial computation.
+  FLOW keeps all leaves, including those excluded from cost; this change does
+  not grant an organization root patch or alter source facts.
+- A new real PostgreSQL case initially failed: after setting a leaf to `no`,
+  organization complete FLOW returned 503 because normalized content differed
+  from the SQL content hash. SQL had correctly applied the leaf override, but
+  display `_effective_in_dynamic_token` recalculated from the source override
+  and status and changed it back to `yes`. Re-enabling hid that defect.
+- Native rows now explicitly mark their resolved inclusion field. Display uses
+  its strict yes/no value and preserves `_source_include_in_dynamic`; unresolved
+  legacy/domain inputs still use the existing source/status rule. Invalid
+  resolved values fail instead of silently falling back. Integrity validation
+  remains unchanged. Updated the query-runner fixture to include the resolved
+  column which real SQL always returns.
+- Real PostgreSQL verifies cost decreases at the first `no` ACK by the edited
+  leaf contribution, before changing it back; raw flow amount/source flag and
+  complete row count remain unchanged. Consecutive no/yes, outbox rollback,
+  independent runtime ACK/SSE convergence and full-read parity pass, along with
+  preceding note/amount/code cases. Organization complete reads remain valid
+  while the leaf is excluded, rather than checking only after re-enabling it.
+- `.codex/flow-dynamic-final.xml`: 2 real PostgreSQL scenarios;
+  `.codex/flow-dynamic-display-final.xml`: 18 tests plus 7 subtests for display,
+  invalid values and read-model behavior. Ruff passed. New private row metadata
+  changes candidate row bodies; root-mode rollout still requires fresh verified
+  baselines in its deployment rehearsal, and remains disabled by default.
+- Overall P0-P9, other fields/org/source deltas, performance limits, final Gate,
+  docs generation and release remain incomplete. No production write, schema
+  migration, service restart or deployment in this slice.
+
 ### Publish recognized code deltas and retain selection across FLOW groups
 
 - Added `recognized_cost_code` to the same-project FLOW scope delta path and

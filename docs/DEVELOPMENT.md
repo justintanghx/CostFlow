@@ -151,11 +151,15 @@ responses do not silently downgrade or restart a paged download. Deploy the
 matching server before this client. The factory currently retains legacy
 content-hash compatibility; bucket-root financial delta activation and the
 full-scale latency/memory acceptance remain pending in the V2 progress record.
-For clients negotiating bucket roots, same-project FLOW notes, recognized codes
-and split amounts can publish an atomic row/root successor. Financial edits bind the
+For clients negotiating bucket roots, same-project FLOW notes, recognized codes,
+split amounts and dynamic-cost inclusion can publish an atomic row/root successor. Financial edits bind the
 new authoritative financial contract, status, rollups and footer in the same
 transaction; consecutive edits advance the data fence without a complete GET.
 This does not yet cover organization FLOW roots or all scalar edit fields.
+Native FLOW marks its inclusion flag as already resolved from leaf overrides
+and source rules. Display normalization preserves that authority and keeps the
+separate source flag unchanged; it must not recompute a leaf decision from the
+source status. Invalid resolved values fail explicitly.
 Local FLOW grouping keeps one stable display identity per canonical leaf,
 independent of its code. Changing a code moves the leaf between synthetic
 headers without invalidating its persistent selection index. Grouped display

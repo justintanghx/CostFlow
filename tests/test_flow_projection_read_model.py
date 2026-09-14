@@ -104,6 +104,9 @@ class _ProjectionRunner:
             row["record_id"] = record_id
             row["sort_order"] = 0
             row.setdefault("is_leaf", True)
+            # The native SQL always resolves this column, including rows with
+            # no source override. Keep the query-runner fixture faithful.
+            row.setdefault("include_in_dynamic", "yes")
         self.calls: list[tuple[str, tuple[Any, ...]]] = []
 
     def __call__(self, query: str, params: tuple[Any, ...]):

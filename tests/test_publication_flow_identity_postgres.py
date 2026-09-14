@@ -743,7 +743,8 @@ def test_scalar_edit_full_flow_context_binding(postgres_dsn, monkeypatch, scope_
             for position, (field, value, next_value, failed_value) in enumerate((
                     ("remark", "Note delta", "Second note delta", "rolled back note"),
                     ("split_amount", "35.75", "40.25", "999"),
-                    ("recognized_cost_code", "01-01-0000", "01-00-0000", "01-01-0010")), 1):
+                    ("recognized_cost_code", "01-01-0000", "01-00-0000", "01-01-0010"),
+                    ("include_in_dynamic", "no", "yes", "yes")), 1):
                 revision = position * 2 - 1 if scope_key == "project-1" else position
                 async def commit(field=field, value=value, revision=revision):
                     body = MutationDryRunRequest(operation="update", entity_type="split_row", entity_id="published-1-0",
@@ -766,6 +767,19 @@ def test_scalar_edit_full_flow_context_binding(postgres_dsn, monkeypatch, scope_
                         target_root=receipt["target_root"],
                         changed_bucket_hashes={int(k): v for k, v in receipt["changed_bucket_hashes"].items()},
                         upserts=patch["upserts"], deletes=patch["deletes"])
+                    if field == "include_in_dynamic":
+                        from decimal import Decimal
+
+                        prior_row = next(row for row in baseline["payload"]["rows"] if row["row_key"] == "published-1-0")
+                        edited_row = next(row for row in candidate if row["row_key"] == "published-1-0")
+                        assert edited_row["values"]["include_in_dynamic"] == "no"
+                        assert edited_row["values"]["_source_include_in_dynamic"] == prior_row["values"]["_source_include_in_dynamic"]
+                        assert edited_row["values"]["flow_amount"] == prior_row["values"]["flow_amount"]
+                        assert len(candidate) == len(baseline["payload"]["rows"])
+                        before_finance = baseline["payload"]["presentation"]["metadata"]["financial_contract"]["metrics"]
+                        after_finance = candidate.context["payload_metadata"]["presentation"]["metadata"]["financial_contract"]["metrics"]
+                        assert Decimal(str(after_finance["dynamic_cost"])) == (
+                            Decimal(str(before_finance["dynamic_cost"])) - Decimal(str(prior_row["values"]["split_amount"])))
                 if scope_key == "project-1":
                     # No complete GET between these writes. The second edit
                     # must consume the data fence published by the first.
