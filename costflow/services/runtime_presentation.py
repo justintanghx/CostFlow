@@ -1554,12 +1554,15 @@ def validate_runtime_presentation_rows(
     rows: Sequence[Mapping[str, Any]],
     *,
     allow_external_parents: bool = False,
-) -> tuple[dict[str, Any], ...]:
+    preserve_verified: bool = False,
+) -> Sequence[Mapping[str, Any]]:
     """Validate identities and hierarchy for one ordered snapshot page."""
 
-    from .flow_row_store import FlowValueDict
+    from .flow_row_store import FlowRowStore, FlowValueDict
 
     clean_view = str(view_key or "").strip()
+    if preserve_verified and (clean_view != "flow" or not isinstance(rows, FlowRowStore)):
+        raise RuntimePresentationError("retained validation requires a complete immutable FLOW store")
     normalized: list[dict[str, Any]] = []
     seen_row_keys: set[str] = set()
     seen_source_row_ids: set[tuple[str, str]] = set()
@@ -1569,7 +1572,7 @@ def validate_runtime_presentation_rows(
     by_row_key: dict[str, dict[str, Any]] = {}
 
     for raw_row in rows:
-        row = dict(raw_row)
+        row = raw_row if preserve_verified else dict(raw_row)
         row_key = _text(row.get("row_key"))
         if not row_key or row_key in seen_row_keys:
             raise RuntimePresentationError("runtime presentation row_key is missing or duplicated")
@@ -1640,9 +1643,12 @@ def validate_runtime_presentation_rows(
             ):
                 raise RuntimePresentationError("runtime presentation parent must precede its child")
 
-        normalized_row = dict(row)
-        normalized_row["values"] = values if isinstance(values, FlowValueDict) else dict(values)
-        normalized.append(normalized_row)
+        if preserve_verified:
+            normalized_row = row
+        else:
+            normalized_row = dict(row)
+            normalized_row["values"] = values if isinstance(values, FlowValueDict) else dict(values)
+            normalized.append(normalized_row)
         by_row_key[row_key] = normalized_row
 
         if clean_view == "cost_code":
@@ -1650,7 +1656,7 @@ def validate_runtime_presentation_rows(
         elif clean_view == "fee_category":
             _validate_fee_category_row(normalized_row, by_row_key)
 
-    return tuple(normalized)
+    return rows if preserve_verified else tuple(normalized)
 
 
 def _contract_attribution_alias(values: Mapping[str, Any]) -> str:

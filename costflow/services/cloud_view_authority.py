@@ -621,7 +621,12 @@ def validate_view_snapshot(
             row["values"] = values
             expanded_rows.append(row)
         rows = expanded_rows
-    validated_rows = tuple(_validate_row(row) for row in rows)
+    if root_flow:
+        for row in rows:
+            _validate_row(row, preserve_verified=True)
+        validated_rows = rows
+    else:
+        validated_rows = tuple(_validate_row(row) for row in rows)
     if wire_shape == "payment_identity_widget.v1":
         row_keys = {row["row_key"] for row in validated_rows}
         entities = {(row["entity_type"], row["entity_id"]) for row in validated_rows}
@@ -632,6 +637,7 @@ def validate_view_snapshot(
             validated_rows = validate_runtime_presentation_rows(
                 expected_view_key,
                 validated_rows,
+                preserve_verified=root_flow,
                 allow_external_parents=(
                     expected_view_key == ViewMode.FLOW.value
                     and bool((payload.get("paging") or {}).get("cursor"))
@@ -772,9 +778,7 @@ def validate_view_snapshot(
     elif total_count != int(getattr(manifest, "total_count", total_count) or 0):
         raise SnapshotValidationError("cloud snapshot manifest row count is invalid")
     if root_flow:
-        # Validators above also build legacy copies (for example stringifying
-        # revision integers). Their checks still apply, but the root protocol
-        # retains the exact immutable server values rather than those copies.
+        # Both validators retain the exact immutable verified store.
         validated_rows = rows
     return ValidatedViewSnapshot(
         scope=scope,
@@ -804,7 +808,9 @@ def validate_view_snapshot(
     )
 
 
-def _validate_row(row: dict[str, Any]) -> dict[str, Any]:
+def _validate_row(row: dict[str, Any], *, preserve_verified: bool = False) -> dict[str, Any]:
+    if preserve_verified and not isinstance(row, FlowValueDict):
+        raise SnapshotValidationError("retained FLOW validation requires immutable rows")
     row_key = str(row.get("row_key") or "")
     entity_type = str(row.get("entity_type") or "")
     entity_id = str(row.get("entity_id") or "")
@@ -860,6 +866,10 @@ def _validate_row(row: dict[str, Any]) -> dict[str, Any]:
             raise SnapshotValidationError("editable field mutation key mismatch")
         if not isinstance(descriptor.get("payload"), dict):
             raise SnapshotValidationError("editable field mutation payload is malformed")
+    if preserve_verified:
+        for action, descriptor in row_actions.items():
+            _validate_row_action(str(action), descriptor, preserve_verified=True)
+        return row
     normalized = dict(row)
     normalized["row_key"] = row_key
     normalized["entity_type"] = entity_type
@@ -880,7 +890,7 @@ def _validate_row(row: dict[str, Any]) -> dict[str, Any]:
     return normalized
 
 
-def _validate_row_action(action: str, descriptor: Any) -> dict[str, Any]:
+def _validate_row_action(action: str, descriptor: Any, *, preserve_verified: bool = False) -> dict[str, Any]:
     if not action or not isinstance(descriptor, dict):
         raise SnapshotValidationError("cloud snapshot row action is malformed")
     entity_type = str(descriptor.get("entity_type") or "")
@@ -901,6 +911,10 @@ def _validate_row_action(action: str, descriptor: Any) -> dict[str, Any]:
         raise SnapshotValidationError("cloud snapshot row action operations are malformed")
     if not isinstance(payload, dict):
         raise SnapshotValidationError("cloud snapshot row action payload is malformed")
+    if preserve_verified:
+        if not isinstance(descriptor, FlowValueDict):
+            raise SnapshotValidationError("retained FLOW action validation requires immutable descriptors")
+        return descriptor
     normalized = dict(descriptor)
     normalized["entity_type"] = entity_type
     normalized["entity_id"] = entity_id

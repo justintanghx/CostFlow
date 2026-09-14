@@ -19,6 +19,34 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Retain immutable FLOW rows during initial UI validation (overall implementation incomplete)
+
+- Removed two temporary row-copy layers from negotiated complete FLOW UI
+  validation. The row validator can retain an immutable row after checking all
+  editable fields, revisions, mutation descriptors and row actions. The
+  presentation validator can retain the complete FlowRowStore while checking
+  identities, structural fields, source/record bijection and parent ordering.
+- These retained paths require immutable FLOW inputs. They are not a wire trust
+  flag and do not bypass any existing checks. Mutable/legacy inputs keep their
+  existing normalized-copy behavior; other view validators still use the same
+  domain-specific hierarchy rules. The runtime's complete root verification
+  still precedes UI validation.
+- New tests initially failed on the missing retained interface. They now prove
+  row/store identity preservation and rejection of mutable input, self-parent
+  hierarchy and unsupported edit operations. Initial root loading and subsequent
+  ACK/SSE display continue sharing the original verified values, including exact
+  native revision representations, instead of allocating legacy display copies.
+- Thirty-eight focused UI/Qt/contract checks plus two real PostgreSQL/API cases
+  passed (40 distinct cases). The database cases retain their complete-read
+  oracle, consecutive note edits, cache/event convergence, rollback and changed
+  row-only UI publication checks. Ruff/diff passed.
+- This removes repeated business-row objects during validation, not its needed
+  full-data validation pass or its small identity indexes. No full-scale memory
+  reduction or P95 claim is made without measurement. Grid conversion, controller
+  base scans, grouped/filter presentation, other scalar/organization/source
+  paths and final V2 qualification remain incomplete. No migration, production
+  change, generated-doc pass or final Gate in this checkpoint.
+
 ### Remove full-model identity scans from flat row edits (overall implementation incomplete)
 
 - Fixed two reproduced GridModel defects: every same-shape row replacement

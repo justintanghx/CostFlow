@@ -12547,3 +12547,51 @@ def test_late_listener_failure_cannot_blank_a_different_current_view(
     assert published == []
     assert reloaded == []
     assert window._v2_cloud_change_scope == old_scope
+
+
+def test_root_flow_validation_retains_immutable_rows_without_legacy_copies():
+    from costflow.services.cloud_view_authority import _validate_row
+    from costflow.services.flow_bucket_hash import bundle_root_context
+    from costflow.services.flow_row_store import FlowRowStore
+    from costflow.services.runtime_presentation import (
+        RuntimePresentationError,
+        validate_runtime_presentation_rows,
+    )
+
+    scope = _Scope("acct", "org", "project", "flow")
+    seed = _envelope(scope)
+    store = FlowRowStore(bundle_root_context({"scope_key": "project", "view_key": "flow", "revision": "r1"},
+                                            seed.payload), seed.payload["rows"])
+    for row in store:
+        assert _validate_row(row, preserve_verified=True) is row
+    assert validate_runtime_presentation_rows("flow", store, preserve_verified=True) is store
+    with pytest.raises(SnapshotValidationError):
+        _validate_row({**store[0], "field_revisions": {}}, preserve_verified=True)
+    with pytest.raises(RuntimePresentationError):
+        validate_runtime_presentation_rows("flow", list(store), preserve_verified=True)
+
+
+def test_retained_flow_validation_still_rejects_invalid_hierarchy_and_edit_routes():
+    from costflow.services.cloud_view_authority import _validate_row
+    from costflow.services.flow_bucket_hash import bundle_root_context
+    from costflow.services.flow_row_store import FlowRowStore, freeze_flow_value, thaw_flow_value
+    from costflow.services.runtime_presentation import (
+        RuntimePresentationError,
+        validate_runtime_presentation_rows,
+    )
+
+    scope = _Scope("acct", "org", "project", "flow")
+    seed = _envelope(scope)
+    context = bundle_root_context({"scope_key": "project", "view_key": "flow", "revision": "r1"}, seed.payload)
+    row = thaw_flow_value(seed.payload["rows"][0])
+    row["parent_row_key"] = row["values"]["parent_row_key"] = row["row_key"]
+    with pytest.raises(RuntimePresentationError, match="parent"):
+        validate_runtime_presentation_rows("flow", FlowRowStore(context, [row]), preserve_verified=True)
+    row = thaw_flow_value(seed.payload["rows"][0])
+    row["values"]["remark"] = "note"
+    row["editable_fields"] = ["remark"]
+    row["field_revisions"]["remark"] = 1
+    row["field_mutations"]["remark"] = {"operation": "field.update", "entity_type": "split_row",
+        "entity_id": row["entity_id"], "field_key": "remark", "payload": {}}
+    with pytest.raises(SnapshotValidationError, match="operation"):
+        _validate_row(freeze_flow_value(row), preserve_verified=True)
