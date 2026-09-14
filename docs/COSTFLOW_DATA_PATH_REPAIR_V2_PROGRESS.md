@@ -19,6 +19,33 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Separate registered FLOW data-input identity from delivery state (overall implementation incomplete)
+
+- New additive migration 083 stores one nullable 64-character `data_input_hash`
+  per complete FLOW scope head. It stores no source payload, record inventory,
+  task list or project proof copy. Existing heads start without this fence.
+- A successfully fenced full registration computes `flow_data_inputs.v1` from
+  scope identity, the existing projection/source/dependency identities and
+  financial generation. Pending/delivered notifications remain in the original
+  input hash and before/after checks; they are not interpreted as data changes.
+  The new digest is an input identity, not standalone readiness or authorization.
+- The same registration transaction writes the new field only when different.
+  Compatibility detection uses the existing small input query. Pre-083 schemas
+  continue the original read path and cannot advertise a missing data fence.
+  New root writes without a revalidated data fence clear it in the same head
+  update. Failed registration and injected outbox failure preserve the prior
+  head/fence through rollback; old protocols and old migration files are intact.
+- Sixteen real PostgreSQL/API cases passed across 080/083: project/org reads,
+  ready/unavailable finance, notification-only stability, a new publication
+  changing the data digest, fenced-registration races and compact patch rollback
+  with receipt/envelope delivery. Fifty existing shadow-gate checks also passed
+  (66 focused cases total). Ruff and diff checks passed.
+- Migration 083 ran only in test-owned local schemas. No production migration,
+  physical disk reclamation, full Gate, generated-doc pass or release is claimed.
+  The scalar/source producers still need to validate and advance this data
+  fence while assembling the complete context/root; clients must still verify
+  their scope and event/version continuity before activating an incremental cache.
+
 ### Emit precise project FLOW footer changes from scalar commits (overall implementation incomplete)
 
 - Real scalar ACK/project events now carry `project_flow_footer_delta.v1`:

@@ -91,6 +91,15 @@ class FlowContentRead:
     generation_hash: str
 
     @property
+    def data_input_hash(self):
+        """Data inputs only; readiness and event ordering remain separate checks."""
+        if not self.inputs.get("data_fence_supported"):
+            return None
+        return _hash({"schema": "flow_data_inputs.v1", "scope_hash": self.scope.scope_hash,
+            "inputs": {key: self.inputs[key] for key in ("projections", "sources", "dependencies")},
+            "generation_hash": self.generation_hash})
+
+    @property
     def input_hash(self):
         """Bind cache reuse to the same small inputs fenced at registration."""
         return _input_hash(self.inputs, self.event_scope_keys, self.generation_hash)
@@ -110,6 +119,8 @@ async def _read_inputs(cur, scope, event_scope_keys):
     # Every component shares this statement's snapshot, and no per-record input
     # proofs or recognized/source payloads are read or retained here.
     await cur.execute(f"""select
+        exists(select 1 from pg_attribute where attrelid='business_flow_content_heads'::regclass
+          and attname='data_input_hash' and not attisdropped) as data_fence_supported,
         (select coalesce(jsonb_agg(jsonb_build_object('projection_key',projection_key,'revision',revision)
           order by projection_key),'[]'::jsonb) from business_projection_revisions) as projections,
         (select coalesce(jsonb_agg(jsonb_build_object('source_key',source_key,'revision',revision,
@@ -223,6 +234,11 @@ async def register_flow_content_read(pool, read, *, context, index, snapshot_met
                         input_hash=read.input_hash)
                 except ValueError as exc:
                     raise ReadModelUnavailable("FLOW full registration baseline changed") from exc
+                if read.data_input_hash is not None:
+                    await cur.execute("update business_flow_content_heads set data_input_hash=%s "
+                        "where org_id=%s and scope_hash=%s and data_input_hash is distinct from %s",
+                        (read.data_input_hash, read.scope.org_id, read.scope.scope_hash, read.data_input_hash))
+                    result["rows_written"] += cur.rowcount
                 # Delivery assignment uses its own ordering lock. Check it again
                 # before commit; a newer delivered cursor needs its own manifest.
                 if await _read_inputs(cur, read.scope, read.event_scope_keys) != read.inputs:
@@ -232,8 +248,10 @@ async def register_flow_content_read(pool, read, *, context, index, snapshot_met
 
 async def _read_head(cur, scope):
     await cur.execute("select scope_identity,revision,event_sequence,delta_sequence,manifest,"
-                      "snapshot_metadata,snapshot_metadata_hash,input_hash,edit_context "
-                      "from business_flow_content_heads where org_id=%s and scope_hash=%s for update",
+                      "snapshot_metadata,snapshot_metadata_hash,input_hash,edit_context,"
+                      "to_jsonb(head)->>'data_input_hash' as data_input_hash,"
+                      "to_jsonb(head) ? 'data_input_hash' as data_fence_supported "
+                      "from business_flow_content_heads head where org_id=%s and scope_hash=%s for update",
                       (scope.org_id, scope.scope_hash))
     head = await cur.fetchone()
     if head is not None and head["scope_identity"] != scope.identity:
@@ -329,7 +347,8 @@ async def persist_flow_content_index(cur, *, scope, context, index, event_sequen
         "values(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) "
         "on conflict(org_id,scope_hash) do update set revision=excluded.revision,event_sequence=excluded.event_sequence,"
         "manifest=excluded.manifest,delta_sequence=0,last_operation_id=null,snapshot_metadata=excluded.snapshot_metadata,"
-        "snapshot_metadata_hash=excluded.snapshot_metadata_hash,input_hash=excluded.input_hash,edit_context=excluded.edit_context",
+        "snapshot_metadata_hash=excluded.snapshot_metadata_hash,input_hash=excluded.input_hash,edit_context=excluded.edit_context"
+        + (",data_input_hash=null" if head and head["data_fence_supported"] else ""),
         (scope.org_id, scope.scope_hash, Jsonb(scope.identity), context["revision"], event_sequence, Jsonb(manifest),
          Jsonb(snapshot_metadata) if snapshot_metadata is not None else None, metadata_hash, input_hash,
          Jsonb(edit_context) if edit_context is not None else None))
@@ -356,6 +375,7 @@ class PreparedFlowContentPatch:
     sql_statement_count: int
     target_context: FlowValueDict | None = field(repr=False)
     event_binding: str = "receipt"
+    data_fence_supported: bool = False
 
 
 async def prepare_flow_content_patch(cur, *, scope, expected_root, base_context=None, target_context,
@@ -414,7 +434,7 @@ async def prepare_flow_content_patch(cur, *, scope, expected_root, base_context=
     return PreparedFlowContentPatch(scope, head["revision"], head["event_sequence"], head["delta_sequence"],
         target_context["revision"], event_sequence, freeze_flow_value(changes), count, count + 1, 2 if touched else 1,
         freeze_flow_value(target_context) if scope.row_content_hash_schema else None,
-        "envelope" if envelope_delivery else "receipt")
+        "envelope" if envelope_delivery else "receipt", head["data_fence_supported"])
 
 
 async def persist_flow_content_patch(cur, prepared, *, operation_id):
@@ -430,7 +450,8 @@ async def persist_flow_content_patch(cur, prepared, *, operation_id):
     # must not leave a newly committed context/root unrecorded.
     await cur.execute("update business_flow_content_heads set revision=%s,event_sequence=%s,manifest=%s,"
         "delta_sequence=delta_sequence+1,last_operation_id=%s,edit_context=%s,snapshot_metadata=null,snapshot_metadata_hash=null,input_hash=null "
-        "where org_id=%s and scope_hash=%s "
+        + (",data_input_hash=null " if prepared.data_fence_supported else "")
+        + "where org_id=%s and scope_hash=%s "
         "and revision=%s and event_sequence=%s and delta_sequence=%s and manifest->>'root'=%s returning delta_sequence",
         (prepared.target_revision, prepared.target_event_sequence, Jsonb(target), operation_id,
          Jsonb(prepared.target_context) if prepared.target_context is not None else None,

@@ -201,7 +201,7 @@ def test_flow_patch_normalization_matches_full_contract_presentation(postgres_ds
     _run_async(exercise())
 
 
-@pytest.mark.parametrize("postgres_dsn", ["080"], indirect=True)
+@pytest.mark.parametrize("postgres_dsn", ["080", "083"], indirect=True)
 @pytest.mark.parametrize("scope_key", ["project-1", "__org__"])
 def test_complete_flow_api_registers_fenced_digest_baseline(postgres_dsn, monkeypatch, scope_key):
     import asyncio
@@ -238,8 +238,9 @@ def test_complete_flow_api_registers_fenced_digest_baseline(postgres_dsn, monkey
             async def state():
                 async with repository._pool.connection() as conn:
                     async with conn.cursor() as cur:
-                        await cur.execute("select scope_hash,revision,event_sequence,manifest,xmin::text as physical "
-                                          "from business_flow_content_heads order by scope_hash")
+                        await cur.execute("select scope_hash,revision,event_sequence,manifest,xmin::text as physical,"
+                                          "to_jsonb(head)->>'data_input_hash' as data_input_hash "
+                                          "from business_flow_content_heads head order by scope_hash")
                         heads = await cur.fetchall()
                         await cur.execute("select scope_hash,row_id,row_hash,xmin::text as physical "
                                           "from business_flow_content_nodes order by scope_hash,row_id")
@@ -317,7 +318,7 @@ def test_complete_flow_api_registers_fenced_digest_baseline(postgres_dsn, monkey
         provider.close()
 
 
-@pytest.mark.parametrize("postgres_dsn", ["080"], indirect=True)
+@pytest.mark.parametrize("postgres_dsn", ["080", "083"], indirect=True)
 @pytest.mark.parametrize("scope_key", ["project-1", "__org__"])
 @pytest.mark.parametrize("financial_ready", [False, True])
 def test_flow_notification_keeps_data_root_and_digest_rows(postgres_dsn, monkeypatch, scope_key, financial_ready):
@@ -367,6 +368,13 @@ def test_flow_notification_keeps_data_root_and_digest_rows(postgres_dsn, monkeyp
                     return await (await conn.execute("select scope_hash,row_id,row_hash,xmin::text as physical "
                         "from business_flow_content_nodes order by scope_hash,row_id")).fetchall()
 
+            async def data_fence():
+                async with repository._pool.connection() as conn:
+                    rows = await (await conn.execute("select to_jsonb(head)->>'data_input_hash' as data_input_hash,"
+                        "input_hash,to_jsonb(head) ? 'data_input_hash' as supported from business_flow_content_heads head")).fetchall()
+                    assert len(rows) == 1
+                    return rows[0]
+
             async def notify():
                 async with repository._pool.connection() as conn:
                     await conn.execute("insert into business_change_events(event_id,scope_key,audit_id,operation_id,diagnostics_id,"
@@ -399,6 +407,11 @@ def test_flow_notification_keeps_data_root_and_digest_rows(postgres_dsn, monkeyp
                 with pytest.raises(ScopeStatusSummaryError, match="unexpectedly carries"):
                     bind_flow_data_revision({**binding, "presentation": {"metadata": {**details, "financial_contract": {}}}})
             old_nodes = client.portal.call(nodes)
+            old_fence = client.portal.call(data_fence)
+            if old_fence["supported"]:
+                assert len(old_fence["data_input_hash"]) == 64
+            else:
+                assert old_fence["data_input_hash"] is None
             client.portal.call(notify)
             after = complete()
             assert after["event_sequence"] > before["event_sequence"]
@@ -407,6 +420,9 @@ def test_flow_notification_keeps_data_root_and_digest_rows(postgres_dsn, monkeyp
             assert after["content_hash"] == before["content_hash"]
             assert client.portal.call(nodes) == old_nodes
             assert after["payload"]["rows"] == before["payload"]["rows"]
+            notified_fence = client.portal.call(data_fence)
+            assert notified_fence["data_input_hash"] == old_fence["data_input_hash"]
+            assert notified_fence["input_hash"] != old_fence["input_hash"]
 
             async def publish_before_delivery():
                 from business_api.flow_projection_jobs import (
@@ -431,6 +447,9 @@ def test_flow_notification_keeps_data_root_and_digest_rows(postgres_dsn, monkeyp
             assert newer["content_hash"] != after["content_hash"]
             assert newer["payload"]["rows"] == after["payload"]["rows"]
             assert client.portal.call(nodes) == old_nodes
+            next_fence = client.portal.call(data_fence)
+            if old_fence["supported"]:
+                assert next_fence["data_input_hash"] != old_fence["data_input_hash"]
     finally:
         provider.close()
 
@@ -578,7 +597,7 @@ def test_scalar_edit_full_flow_context_binding(postgres_dsn, monkeypatch, scope_
         provider.close()
 
 
-@pytest.mark.parametrize("postgres_dsn", ["080"], indirect=True)
+@pytest.mark.parametrize("postgres_dsn", ["080", "083"], indirect=True)
 @pytest.mark.parametrize("envelope_delivery", [False, True])
 def test_flow_compact_context_patch_uses_persisted_baseline_and_rolls_back(postgres_dsn, envelope_delivery):
     import json
@@ -622,6 +641,20 @@ def test_flow_compact_context_patch_uses_persisted_baseline_and_rolls_back(postg
                     saved = (await cur.fetchone())["edit_context"]
                     assert saved == context and "private catalog body" not in json.dumps(saved)
                     assert len(json.dumps(saved)) < len(json.dumps(payload["candidate_sources"])) / 10
+                    await cur.execute("select to_jsonb(head) ? 'data_input_hash' as supported "
+                        "from business_flow_content_heads head where scope_hash=%s", (scope.scope_hash,))
+                    data_fence_supported = (await cur.fetchone())["supported"]
+                    if data_fence_supported:
+                        # Synthetic fence for this isolated digest/rollback fixture;
+                        # real fenced registration is exercised by the API test.
+                        await cur.execute("update business_flow_content_heads set data_input_hash=%s where scope_hash=%s",
+                            ("a" * 64, scope.scope_hash))
+
+                    async def saved_fence():
+                        await cur.execute("select to_jsonb(head)->>'data_input_hash' as data_input_hash "
+                            "from business_flow_content_heads head where scope_hash=%s", (scope.scope_hash,))
+                        return (await cur.fetchone())["data_input_hash"]
+
                     target = deepcopy(saved)
                     target["revision"] = "2"
                     target["payload_metadata"]["projection_revision"] = "2"
@@ -662,8 +695,10 @@ def test_flow_compact_context_patch_uses_persisted_baseline_and_rolls_back(postg
                     await cur.execute("select edit_context,manifest from business_flow_content_heads where scope_hash=%s", (scope.scope_hash,))
                     rolled_back = await cur.fetchone()
                     assert rolled_back["edit_context"] == saved and rolled_back["manifest"] == base.bucket_index.manifest()
+                    assert await saved_fence() == ("a" * 64 if data_fence_supported else None)
                     receipt = await persist_flow_content_patch(cur, prepared, operation_id="commit-context")
                     assert receipt["rows_written"] == 2
+                    assert await saved_fence() is None
                     candidate = base.prepare_delta(base_root=receipt["base_root"], target_context=prepared.target_context,
                         target_root=receipt["target_root"], changed_bucket_hashes={int(k): v for k, v in receipt["changed_bucket_hashes"].items()},
                         upserts=[changed])
