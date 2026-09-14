@@ -19,6 +19,31 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Full-transfer process-memory evidence (2026-09-14)
+
+- Extended the existing staging complete-FLOW collector with bounded process
+  sampling. It retains baseline, sampled peak, end and growth only, targets a
+  20 ms interval, and reports incomplete sampling explicitly. RSS is recorded
+  on every platform; private bytes are included when available. Metadata is
+  preserved in the existing sample report, not a separate runner.
+- `.codex/flow-memory-collector-final.xml`: 6 tests passed, covering success,
+  truncated transfer, scope mismatch, deadline, deterministic peak accounting
+  and sampling failure. All tested paths stop the sampler thread. Initial
+  test-edit indentation error was corrected before the successful run.
+- `.codex/flow-memory-complete.xml`: 40,003-row real PostgreSQL complete API/
+  decoder test passed, with 3,235 memory samples. Baseline RSS/private bytes:
+  249,098,240 / 483,999,744; sampled peaks: 703,864,832 / 945,926,144;
+  end: 701,734,912 / 943,763,456; growth: 454,766,592 / 461,926,400.
+- This is explicitly collector_process scope. TestClient serves the API in
+  that same process, so these observations combine API/decoder allocations
+  and allocator retention. They do not certify the independent 256 MiB server
+  or 384 MiB client budgets. Process separation is the next measurement step.
+- Request-to-result 115,001.86 ms is still far above the complete-load target.
+  Available system physical memory during the run was about 2.35 GiB; this
+  run is diagnostic evidence, not a formal P95 calibration.
+- Ruff and diff checks passed. Only collector/tests/docs changed; no product
+  symbol regeneration was required. No final Gate, production change or release.
+
 ### Consume native FLOW rows during normalization (2026-09-14)
 
 - Complete FLOW construction now transfers ownership of its details list into

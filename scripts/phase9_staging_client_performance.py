@@ -2374,6 +2374,63 @@ def _explicit_ssl_context() -> ssl.SSLContext:
     return context
 
 
+class _FlowProcessMemory:
+    """Bounded process sampling for the complete-transfer diagnostic only."""
+
+    def __init__(self):
+        import psutil
+
+        self.process = psutil.Process()
+        self.stop = threading.Event()
+        self.failed = False
+        self.samples = 0
+        self.baseline = self._read()
+        self.latest = dict(self.baseline)
+        self.peak = dict(self.baseline)
+        self.thread = threading.Thread(target=self._run, name="flow-memory-sampler", daemon=True)
+
+    def _read(self):
+        info = self.process.memory_info()
+        result = {"rss": int(info.rss)}
+        if hasattr(info, "private"):
+            result["private"] = int(info.private)
+        return result
+
+    def _sample(self):
+        self.latest = self._read()
+        self.samples += 1
+        for key, value in self.latest.items():
+            self.peak[key] = max(self.peak[key], value)
+
+    def _run(self):
+        while not self.stop.wait(0.02):
+            try:
+                self._sample()
+            except Exception:
+                self.failed = True
+                return
+
+    def start(self):
+        self.thread.start()
+
+    def finish(self):
+        self.stop.set()
+        self.thread.join(timeout=1)
+        if self.thread.is_alive():
+            self.failed = True
+        else:
+            try:
+                self._sample()
+            except Exception:
+                self.failed = True
+        return {"scope": "collector_process", "pid": self.process.pid,
+            "interval_ms": 20, "samples": self.samples,
+            "sampling_complete": not self.failed,
+            "baseline_bytes": self.baseline, "sampled_peak_bytes": dict(self.peak),
+            "end_bytes": dict(self.latest),
+            "sampled_growth_bytes": {key: max(0, value - self.baseline[key]) for key, value in self.peak.items()}}
+
+
 class _LiveHttp:
     def __init__(
         self,
@@ -2594,6 +2651,8 @@ class _LiveHttp:
         deadline = time.monotonic() + self.timeout_seconds
         wire_bytes = 0
         measurements = {}
+        memory = _FlowProcessMemory()
+        memory.start()
         def check_deadline():
             if time.monotonic() >= deadline:
                 self._deadline_expired.set()
@@ -2630,6 +2689,8 @@ class _LiveHttp:
             raise SamplingError("complete FLOW verification failed") from exc
         except Exception as exc:
             raise SamplingError("complete FLOW transport failed") from exc
+        finally:
+            measurements["process_memory"] = memory.finish()
         elapsed_ms = (time.perf_counter() - started) * 1000.0
         return payload, elapsed_ms, {**measurements, "operation_id": headers["X-CostFlow-Operation-Id"],
             "response_protocol": "flow_bundle.v1", "wire_bytes": wire_bytes,
@@ -5334,7 +5395,7 @@ def _live_measure(args: argparse.Namespace) -> dict[str, Any]:
                         "budget_ms": transfer_budget_ms,
                         **{key: transfer_meta[key] for key in
                            ("operation_id", "transfer_ms", "decode_ms", "request_to_result_ms",
-                            "response_protocol", "response_compressed_bytes", "response_decoded_bytes", "complete_rows", "verified_end")
+                            "response_protocol", "response_compressed_bytes", "response_decoded_bytes", "complete_rows", "verified_end", "process_memory")
                            if key in transfer_meta},
                     }
                 )

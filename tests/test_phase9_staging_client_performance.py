@@ -2039,6 +2039,15 @@ def test_live_flow_bundle_collection_verifies_full_stream_and_counts_raw_bytes(f
     from tests.test_flow_bundle import _fixture
 
     mod = _module()
+    samplers = []
+    original_memory = mod._FlowProcessMemory
+
+    def memory_sampler():
+        sampler = original_memory()
+        samplers.append(sampler)
+        return sampler
+
+    monkeypatch.setattr(mod, "_FlowProcessMemory", memory_sampler)
     metadata, payload, encoded = _fixture()
     wire = encoded[:-4] if fault == "truncated" else encoded
     exhausted = []
@@ -2077,9 +2086,42 @@ def test_live_flow_bundle_collection_verifies_full_stream_and_counts_raw_bytes(f
             assert result["payload"] == payload and exhausted
             assert measured["wire_bytes"] == measured["response_compressed_bytes"] == len(encoded)
             assert measured["response_decoded_bytes"] == len(gzip.decompress(encoded))
+            assert measured["process_memory"]["scope"] == "collector_process"
+            assert measured["process_memory"]["sampling_complete"] is True
+            assert measured["process_memory"]["sampled_peak_bytes"]["rss"] >= measured["process_memory"]["baseline_bytes"]["rss"]
             assert measured["complete_rows"] == 2 and measured["verified_end"] is True
             assert measured["operation_id"] == "bundle-operation"
             assert measured["transfer_ms"] + measured["decode_ms"] == pytest.approx(elapsed)
+    assert len(samplers) == 1 and not samplers[0].thread.is_alive()
+
+
+@pytest.mark.parametrize("fault", [False, True])
+def test_flow_memory_samples_peak_without_retaining_history(monkeypatch, fault):
+    from types import SimpleNamespace
+
+    import psutil
+
+    mod = _module()
+    values = iter((100, 300))
+    fail = False
+
+    def read():
+        if fail:
+            raise OSError("unavailable")
+        value = next(values, 200)
+        return SimpleNamespace(rss=value, private=value * 2)
+
+    monkeypatch.setattr(psutil, "Process", lambda: SimpleNamespace(pid=123, memory_info=read))
+    sampler = mod._FlowProcessMemory()
+    sampler._sample()
+    fail = fault
+    sampler.start()
+    result = sampler.finish()
+    assert result["baseline_bytes"] == {"rss": 100, "private": 200}
+    assert result["sampled_peak_bytes"] == {"rss": 300, "private": 600}
+    assert result["sampled_growth_bytes"] == {"rss": 200, "private": 400}
+    assert result["sampling_complete"] is (not fault)
+    assert not sampler.thread.is_alive()
 
 
 def test_complete_flow_acceptance_rejects_small_samples_and_wrong_network():

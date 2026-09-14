@@ -167,6 +167,12 @@ responses do not silently downgrade or restart a paged download. Deploy the
 matching server before this client. The factory currently retains legacy
 content-hash compatibility; bucket-root financial delta activation and the
 full-scale latency/memory acceptance remain pending in the V2 progress record.
+The existing staging complete-FLOW collector records a bounded 20 ms process
+memory sample (baseline, sampled peak, end and growth). Its scope is explicitly
+`collector_process`: in-process API tests combine server/client allocations and
+cannot certify either independent process budget. RSS is always recorded;
+private bytes are included when the platform exposes them. Sampling failure is
+reported as incomplete, and the sampler is stopped on transfer failure too.
 For clients negotiating bucket roots, same-project FLOW notes, recognized codes,
 split amounts, recognized suppliers, contract attribution and dynamic-cost inclusion can publish an
 atomic row/root successor. Financial edits bind the
