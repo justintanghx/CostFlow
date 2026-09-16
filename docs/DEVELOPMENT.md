@@ -189,7 +189,10 @@ Consumed server FLOW rows store values in immutable arrays with a shared
 field-position mapping, bounded to 256 layouts per construction. JSON/hash
 adapters expand only the current bounded value object; canonical field presence,
 ordering rules and values remain unchanged. Ordinary non-consumed callers and
-the wire protocol retain their previous representation.
+the wire protocol retain their previous representation. Complete-bundle encoding
+projects these immutable cells directly with one shared position/missing-field
+plan per layout (at most 256). It avoids per-cell Mapping lookups, retaining
+explicit-null versus absent-field distinctions and ordinary dictionary fallback.
 Decoded edit routes retain immutable shared templates and per-row bindings;
 the complete descriptor is assembled only when a consumer accesses it. Existing
 mapping, JSON, validation and edit consumers still see the same descriptor and

@@ -17,6 +17,38 @@ from business_api.runtime_snapshot_transfer import (
 from costflow.services.cloud_runtime import canonical_snapshot_content_hash
 
 
+@pytest.mark.parametrize("fields", [(), ("null",), ("absent",), ("z", "null", "absent", "a")])
+def test_column_projection_preserves_null_missing_and_reuses_layout_without_cell_lookups(monkeypatch, fields):
+    from business_api.runtime_snapshot_transfer import _flow_column_array
+    from costflow.services.flow_column_values import FlowColumnValues, pack_flow_values
+
+    layouts, projections = {}, {}
+    source = {"a": "中文", "null": None, "z": False}
+    packed = pack_flow_values(source, layouts)
+    expected = _flow_column_array(fields, source, {})
+
+    def forbidden(*args):
+        raise AssertionError("column projection repeated a per-cell mapping lookup")
+
+    monkeypatch.setattr(FlowColumnValues, "__getitem__", forbidden)
+    for _ in range(2):
+        assert _flow_column_array(fields, packed, projections) == expected
+    assert len(projections) == 1
+
+
+def test_column_projection_layout_cache_is_bounded_and_does_not_mix_field_positions():
+    from business_api.runtime_snapshot_transfer import _flow_column_array
+    from costflow.services.flow_column_values import pack_flow_values
+
+    projections = {}
+    fields = ("a", "b", "missing")
+    for index in range(300):
+        source = {("a" if index % 2 else "b"): index, f"extra-{index}": True}
+        packed = pack_flow_values(source, {})
+        assert _flow_column_array(fields, packed, projections) == _flow_column_array(fields, source, {})
+    assert len(projections) == 256
+
+
 @pytest.mark.parametrize("variant", ["ordinary", "unknown", "null-option", "nested"])
 def test_server_compact_routes_preserve_descriptors_and_unknown_extensions(variant):
     from copy import deepcopy

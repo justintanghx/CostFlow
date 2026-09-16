@@ -1029,6 +1029,8 @@ def test_shared_column_values_preserve_complete_bundle_and_all_hashes(large):
     for row in payload["rows"]:
         row["values"] = pack_flow_values(row["values"], layouts)
     assert isinstance(payload["rows"][0]["values"], FlowColumnValues)
+    assert gzip.decompress(encode_flow_bundle(metadata, payload, row_encoding="normalized-row-arrays.v4")) == gzip.decompress(
+        encode_flow_bundle(metadata, expected, row_encoding="normalized-row-arrays.v4"))
     assert payload == expected
     assert _hash(payload) == _hash(expected)
     assert canonical_content_hash(payload) == canonical_content_hash(expected)

@@ -19,6 +19,32 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Encode stored FLOW columns through shared position plans (2026-09-16)
+
+- Complete encoding still called Mapping.get and membership per cell despite
+  stored immutable arrays. It now uses a construction-local itemgetter plan per
+  shared layout, including a stable missing-field vector. The cache retains at
+  most 256 layouts; overflow and ordinary dictionaries remain lossless. Shared
+  vectors, edits, frame bounds and end/EOF/hash checks are unchanged.
+- 203 focused transfer/bundle checks passed (`flow-indexed-columns.xml`), with
+  exact decompressed wire equality to dictionary encoding, absent versus null,
+  zero/one columns, reordered layouts and cache overflow. A guarded packed value
+  rejects per-cell lookup during the new projection. Ruff passed.
+- Controlled 40,000 iterations / 150 fields, old/new/new/old projection CPU:
+  6,140.625/234.375/250.0/6,156.25 ms (`flow-indexed-columns-timing.json`). This
+  isolates projection work and is not an end-to-end qualification.
+- Independent real PostgreSQL/HTTP complete 40,003-row verification passed
+  (`flow-indexed-columns-full.xml`). Encoding wall/CPU 21,678.1/19,546.9 ms;
+  complete result 127,992.42 ms. Server/client private growth 281,706,496 /
+  358,330,368 bytes. Still no 15-second or 256-MiB server acceptance.
+- During this run Windows reported 1,410,716 KiB free virtual memory and
+  2,097,016 KiB free physical memory. Live service lookup identified running
+  AppXSvc PID 25728 with 37,802,770,432 private bytes. This resource-anomalous
+  run is functional/diagnostic evidence only, not performance calibration;
+  the service was not stopped or changed. Software overhead remains unresolved.
+- No production writes, migration, full Gate or release; P0–P9 remain active.
+
+
 ### Preserve validation while removing repeated structure canonicalization (2026-09-16)
 
 - Investigated edit-template JSON fragment reuse in bucket hashing with unchanged

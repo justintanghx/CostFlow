@@ -6,6 +6,7 @@ import io
 import json
 import re
 import zlib
+from operator import itemgetter
 
 from fastapi.responses import StreamingResponse
 
@@ -328,8 +329,29 @@ def _flow_shared_vectors(rows):
     return vectors, {key: index for index, key in enumerate(vectors)}
 
 
-def _flow_row_array(fields, source, vector_indices, vector_positions):
-    values, references = list(map(source.get, fields)), []
+def _flow_column_array(fields, source, layouts):
+    """Project immutable stored cells with a bounded, shared position plan."""
+    if not isinstance(source, FlowColumnValues):
+        return list(map(source.get, fields)), [index for index, key in enumerate(fields) if key not in source]
+    entry = layouts.get(id(source.layout))
+    if entry is None:
+        missing_slot = len(source.cells)
+        positions = tuple(source.layout.get(key, missing_slot) for key in fields)
+        missing = [index for index, position in enumerate(positions) if position == missing_slot]
+        entry = (source.layout, itemgetter(*positions) if positions else None, missing)
+        if len(layouts) < 256:
+            layouts[id(source.layout)] = entry
+    _, getter, missing = entry
+    if getter is None:
+        return [], missing
+    cells = source.cells + (None,) if missing else source.cells
+    projected = getter(cells)
+    return ([projected] if len(fields) == 1 else list(projected)), missing
+
+
+def _flow_row_array(fields, source, vector_indices, vector_positions, *, prepared_values=None):
+    values = list(map(source.get, fields)) if prepared_values is None else prepared_values
+    references = []
     # The field layout is shared by the whole bundle. Ordinary scalar columns
     # never need a vector lookup or a fresh field-type decision on each row.
     for index in vector_positions:
@@ -557,10 +579,13 @@ def _flow_bundle_parts(metadata, payload, *, bucket_index=None, row_encoding="no
     yield from emit({"type": "dictionary", "payload_metadata": {
         key: value for key, value in payload.items() if key != "rows"}, "shared_vectors": vectors, "edit_templates": edit_templates,
         **({"row_profiles": profiles} if row_encoding == "normalized-row-arrays.v4" else {})})
+    column_layouts = {}
     for row_position, row in enumerate(rows):
         values = row["values"]
         row_array, row_refs = _flow_row_array(row_fields, row, vector_indices, row_vector_positions)
-        value_array, value_refs = _flow_row_array(value_fields, values, vector_indices, value_vector_positions)
+        value_array, value_missing = _flow_column_array(value_fields, values, column_layouts)
+        value_array, value_refs = _flow_row_array(value_fields, values, vector_indices, value_vector_positions,
+                                                 prepared_values=value_array)
         edit_bindings = _flow_edit_bindings(row.get("field_mutations"), edit_indices)
         if edit_bindings is not None:
             row_array[row_fields.index("field_mutations")] = None
@@ -574,7 +599,7 @@ def _flow_bundle_parts(metadata, payload, *, bucket_index=None, row_encoding="no
         entry = [
             row_array, value_array,
             [index for index, key in enumerate(row_fields) if key not in row],
-            [index for index, key in enumerate(value_fields) if key not in values],
+            value_missing,
             row_refs, value_refs, edit_bindings,
         ]
         if row_encoding == "normalized-row-arrays.v4":
