@@ -173,6 +173,8 @@ permissions, canonical values or the wire protocol.
 It also shares immutable presentation profiles while producing rows, bounded
 by the existing 256-profile/256 KiB catalog limits. Unknown/oversized profiles
 stay unchanged; JSON-distinct numeric and boolean values are not conflated.
+When values mirrors the exact same structure object, both references are
+replaced together; divergent mirrors remain unchanged for validation.
 Decoded edit routes retain immutable shared templates and per-row bindings;
 the complete descriptor is assembled only when a consumer accesses it. Existing
 mapping, JSON, validation and edit consumers still see the same descriptor and

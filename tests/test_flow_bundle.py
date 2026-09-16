@@ -1039,6 +1039,32 @@ def test_server_profile_interning_is_bounded_immutable_and_lossless(monkeypatch)
     assert len(interner.profiles) == 1
 
 
+def test_server_profile_interning_releases_both_structure_aliases_without_hiding_mismatch():
+    import weakref
+
+    from costflow.services.flow_row_profiles import FlowProfileInterner
+
+    class Profile(dict):
+        pass
+
+    interner = FlowProfileInterner()
+    def row():
+        style = Profile(remark="#aabbcc")
+        return {"cell_backgrounds": style, "values": {"cell_backgrounds": style}}, weakref.ref(style)
+
+    first, _ = row()
+    interner.apply(first)
+    second, released = row()
+    interner.apply(second)
+    assert second["values"]["cell_backgrounds"] is first["cell_backgrounds"]
+    assert second["cell_backgrounds"] is first["cell_backgrounds"]
+    assert released() is None
+    divergent = {"cell_backgrounds": {"remark": "#aabbcc"},
+                 "values": {"cell_backgrounds": {"remark": "#different"}}}
+    interner.apply(divergent)
+    assert divergent["values"]["cell_backgrounds"] == {"remark": "#different"}
+
+
 def test_v4_singleton_profiles_before_shared_profiles_keep_correct_row_binding():
     metadata, payload = _profile_fixture()
     payload["rows"][0]["field_revisions"] = {"remark": 999}

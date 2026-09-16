@@ -54,7 +54,7 @@ class FlowProfileInterner:
         profile = row_profile(row)
         if (self.previous is not None and profile == self.previous
                 and _same_json_profile(profile, self.previous)):
-            row.update(self.shared)
+            self._replace(row, profile, self.shared)
             return
         key = profile_key(profile)
         if key is None:
@@ -67,6 +67,17 @@ class FlowProfileInterner:
             self.profiles[key] = shared
             self.size += len(key)
         self.previous, self.shared = profile, shared
+        self._replace(row, profile, shared)
+
+    @staticmethod
+    def _replace(row, profile, shared):
+        # Normalization mirrors structure inside values. Replace only aliases
+        # to the exact same object, preserving divergent values for validation.
+        values = row.get("values")
+        if isinstance(values, dict):
+            for key, value in profile.items():
+                if key in values and values[key] is value:
+                    values[key] = shared[key]
         row.update(shared)
 
 

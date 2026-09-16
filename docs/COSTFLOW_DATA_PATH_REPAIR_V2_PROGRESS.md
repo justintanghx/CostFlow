@@ -19,6 +19,28 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Release mirrored presentation profile references (2026-09-16)
+
+- Normalization mirrors structural fields inside `values`. Sharing only the
+  top-level profile left some original per-row objects retained by that mirror.
+  The interner now replaces both references only when they point to the exact
+  same original object. Divergent values remain untouched for validation.
+- `.codex/flow-profile-aliases.xml`: 10 profile/JSON-distinction checks pass,
+  including weak-reference proof that a repeated original object is released
+  and a divergent mirror is preserved. `.codex/flow-profile-alias-normalization.xml`:
+  30 normalization/contract checks pass with canonical parity retained.
+- `.codex/flow-profile-alias-full.xml`: real independent-process 40,003-row
+  HTTP/PostgreSQL transfer passed. Normalization growth 183,738,368 bytes,
+  versus 191,873,024 previously; whole-server private growth 447,225,856 bytes
+  (426.51 MiB), versus 444,198,912 previously. No overall peak improvement
+  is claimed. Read 8,429 ms, normalization 9,410 ms, bucket index 5,690 ms,
+  registration 3,987 ms, encoding 10,389 ms. Client total 49,570 ms, decode
+  12,629 ms; private growth 357,105,664 bytes. Samplers completed.
+- Stage deltas alone do not explain retained allocation or allocator reuse.
+  Next diagnosis needs bounded object/field allocation inventory; further
+  repeated small sharing changes without such attribution are insufficient.
+  Full memory/latency acceptance, final Gate and release remain incomplete.
+
 ### Release driver dictionaries during row conversion (2026-09-16)
 
 - `_fetchall` held `cur.fetchall()` (all driver dictionaries) while constructing
