@@ -3917,3 +3917,12 @@ transaction. Project implicit/explicit selections also share financial-summary
 reads, but the summary scope key remains part of that cache identity so project
 and organization contexts cannot be interchanged. Separate heads, roots and
 receipts retain their own scope bindings.
+
+Scalar FLOW publication captures existing current-protocol heads for every stored
+permission profile in the affected organization/read selection, not just the
+mutating user's profile. Each head retains its own data fence, identity hash and
+transactional publication. Wire receipts coalesce only identical content
+transitions; profile-specific storage counters do not duplicate an otherwise
+identical transition. Notification-only differences use the oldest admitted event
+floor, with exact base root/revision and target root validation retained. This
+read publication does not confer mutation permission.

@@ -19,6 +19,32 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Advance existing FLOW heads across permission profiles (2026-09-16)
+
+- Reproduced stale server authority hidden by matching client roots: an editor's
+  mutation advanced its own organization head but left the already-loaded admin
+  head unchanged (`flow-peer-profile-head-red.xml`). Shared read content let SSE
+  appear correct without proving persisted convergence.
+- Capture now selects affected current-protocol heads across stored permission
+  profiles in the same organization, retaining exact scope identity/hash and
+  data-input fences. Source-filtered and unrelated read selections are excluded.
+  Existing per-head locks/publication and financial authority remain unchanged.
+- Persist every admitted head, then coalesce only identical content transitions
+  for transport. Storage delta counters, row-write counts and profile scope hash
+  do not multiply the same payload. Notification-only refresh differences choose
+  the oldest admitted event floor; exact base/target roots and revisions remain
+  mandatory. No mutation authorization is granted by matching read content.
+- Added an editor-to-admin case with independent account caches and baseline API
+  reads. It asserts both database heads advance after consecutive edits, actual
+  SSE converges without complete FLOW reads, and failed outbox writes roll back.
+  The new case passed in `flow-peer-profile-final.xml`; that run's mixed-scope
+  case hit an intermediate syntax error, corrected before the new case ran.
+  Its separate rerun passed (`flow-peer-profile-mixed.xml`), retaining all five
+  scope receipts and existing rollback checks. Ruff and diff checks passed.
+- Broader performance/fan-out limits, real two-desktop verification, remaining V2
+  work, default activation and release are still pending. No production changes.
+
+
 ### Verify scalar organization FLOW across separate editor accounts (2026-09-16)
 
 - Added a non-admin editor case to the existing real PostgreSQL/API/FLOW scalar

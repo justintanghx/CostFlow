@@ -803,7 +803,7 @@ def test_flow_notification_keeps_data_root_and_digest_rows(postgres_dsn, monkeyp
 
 
 @pytest.mark.parametrize("postgres_dsn", ["083"], indirect=True)
-@pytest.mark.parametrize("scope_key", ["project-1", "__org__", "project-1-contract", "__org__-selected", "__org__-selected-multiple", "project-1-mixed", "__org__-restricted"])
+@pytest.mark.parametrize("scope_key", ["project-1", "__org__", "project-1-contract", "__org__-selected", "__org__-selected-multiple", "project-1-mixed", "__org__-restricted", "__org__-peer-profile"])
 def test_scalar_edit_full_flow_context_binding(postgres_dsn, monkeypatch, scope_key, record_property, tmp_path):
     import asyncio
     import json
@@ -825,7 +825,8 @@ def test_scalar_edit_full_flow_context_binding(postgres_dsn, monkeypatch, scope_
 
     monkeypatch.setenv("BUSINESS_PROJECT_PUBLICATION_MODE", "deferred_v1")
     monkeypatch.setenv("BUSINESS_SCALAR_EDIT_MODE", "atomic_v1")
-    restricted = scope_key == "__org__-restricted"
+    different_profile = scope_key == "__org__-peer-profile"
+    restricted = scope_key in {"__org__-restricted", "__org__-peer-profile"}
     user = UserContext(user_id="editor", role="editor" if restricted else "super_admin",
                        project_ids=["project-1"] if restricted else [])
     if restricted:
@@ -861,7 +862,8 @@ def test_scalar_edit_full_flow_context_binding(postgres_dsn, monkeypatch, scope_
         finally:
             await repository._pool.close()
 
-    peer_user = UserContext(user_id="peer", role=user.role, project_ids=user.project_ids) if restricted else user
+    peer_user = UserContext(user_id="peer", role="super_admin" if different_profile else user.role,
+                            project_ids=[] if different_profile else user.project_ids) if restricted else user
 
     authenticated_users = []
 
@@ -1055,6 +1057,15 @@ def test_scalar_edit_full_flow_context_binding(postgres_dsn, monkeypatch, scope_
                             "select delivery_sequence,previous_scope_sequence,operation_id,revision,content_hash,authoritative_result,"
                             "operation,entity_type,entity_id,field_key from business_change_events "
                             "where audit_id=%s and scope_key='project-1'", (response.audit_id,)))[0]
+                    if different_profile:
+                        async def read_profile_heads():
+                            return await _rows(repository,
+                                "select scope_identity->>'role' as role,manifest->>'root' as root "
+                                "from business_flow_content_heads where org_id='local' "
+                                "and scope_identity->>'scope_key'='__org__'")
+                        profile_heads = client.portal.call(read_profile_heads)
+                        assert {head["role"] for head in profile_heads} == {"editor", "super_admin"}
+                        assert {head["root"] for head in profile_heads} == {loaded.manifest.content_hash}
                     row = client.portal.call(read_event)
                     event = ChangeEvent(sequence=row["delivery_sequence"], scope=flow_scope, scope_key="project-1", revision=str(row["revision"]),
                         content_hash=row["content_hash"], payload=row["authoritative_result"], event_type="mutation",

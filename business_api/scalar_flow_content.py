@@ -18,27 +18,24 @@ async def capture_scalar_flow_baselines(cur, *, user, leaf):
     if not (await cur.fetchone())["supported"]:
         return ()
     project = leaf["project_id"]
-    scopes = [FlowContentScope(user.org_id, project, user.role, tuple(sorted(set(user.project_ids))),
-        selected, (), PRESENTATION_CONTRACT_VERSION, ROW_SCHEMA) for selected in ((), (project,))]
-    scopes.append(FlowContentScope(user.org_id, "__org__", user.role, tuple(sorted(set(user.project_ids))),
-        (), (), PRESENTATION_CONTRACT_VERSION, ROW_SCHEMA))
-    selected_identity = FlowContentScope(user.org_id, "__org__", user.role,
-        tuple(sorted(set(user.project_ids))), (project,), (), PRESENTATION_CONTRACT_VERSION, ROW_SCHEMA).identity
+    protocol = FlowContentScope(user.org_id, project, user.role, (), (), (),
+        PRESENTATION_CONTRACT_VERSION, ROW_SCHEMA).identity
+    protocol = {key: value for key, value in protocol.items()
+                if key not in {"scope_key", "role", "authorized_project_ids", "project_ids"}}
     await cur.execute("select scope_hash,scope_identity,manifest->>'root' as root,data_input_hash,edit_context "
-        "from business_flow_content_heads where org_id=%s and "
-        "(scope_hash=any(%s::text[]) or (scope_identity @> %s::jsonb "
-        "and scope_identity->'authorized_project_ids'=%s::jsonb and scope_identity->'source_keys'='[]'::jsonb)) "
-        "and data_input_hash is not null", (user.org_id, [scope.scope_hash for scope in scopes],
-        Jsonb(selected_identity), Jsonb(sorted(set(user.project_ids)))))
+        "from business_flow_content_heads where org_id=%s and scope_identity @> %s::jsonb "
+        "and (scope_identity->>'scope_key'=%s or (scope_identity->>'scope_key'='__org__' "
+        "and (scope_identity->'project_ids'='[]'::jsonb or scope_identity->'project_ids' @> %s::jsonb))) "
+        "and data_input_hash is not null", (user.org_id, Jsonb(protocol), project, Jsonb([project])))
     heads = {row["scope_hash"]: row for row in await cur.fetchall()}
-    known = {scope.scope_hash for scope in scopes}
+    scopes = []
     for key, head in heads.items():
-        if key not in known:
-            scope = FlowContentScope(user.org_id, "__org__", user.role,
-                tuple(sorted(set(user.project_ids))), tuple(head["scope_identity"]["project_ids"]), (),
-                PRESENTATION_CONTRACT_VERSION, ROW_SCHEMA)
-            if scope.scope_hash == key and scope.identity == head["scope_identity"]:
-                scopes.append(scope)
+        identity = head["scope_identity"]
+        scope = FlowContentScope(user.org_id, identity["scope_key"], identity["role"],
+            tuple(identity["authorized_project_ids"]), tuple(identity["project_ids"]), (),
+            PRESENTATION_CONTRACT_VERSION, ROW_SCHEMA)
+        if scope.scope_hash == key and scope.identity == identity:
+            scopes.append(scope)
     if not heads:
         return ()
     from .postgres_read_models import PostgresReadModelProvider
@@ -105,6 +102,7 @@ async def publish_scalar_flow_scopes(cur, *, admitted, before_image, after_image
             financial_by_scope[(project, selected)] = await _build_with_transaction_reader(cur, read_financial)
 
     patches = []
+    wire_identities = {}
     for read, root, head in admitted:
         context = head["edit_context"]
         metadata = context["payload_metadata"]
@@ -157,8 +155,24 @@ async def publish_scalar_flow_scopes(cur, *, admitted, before_image, after_image
         if cur.rowcount != 1:
             raise ReadModelUnavailable("scalar FLOW data fence lost its committed root")
         receipt["rows_written"] += cur.rowcount
-        patches.append({"schema_version": "flow_scope_patch.v2" if project == "__org__" else "project_flow_scope_patch.v1",
+        patch = {"schema_version": "flow_scope_patch.v2" if project == "__org__" else "project_flow_scope_patch.v1",
             **({"scope_key": project} if project == "__org__" else {}),
             "project_ids": list(read.scope.project_ids), "receipt": receipt,
-            "target_context": prepared.target_context, "upserts": [new_row], "deletes": []})
+            "target_context": prepared.target_context, "upserts": [new_row], "deletes": []}
+        # Different permission profiles can have identical read content. Persist
+        # every head, but send an identical content transition only once. The
+        # scope receipt remains server-owned; edit permission is never inferred
+        # from a matching read root.
+        wire_identity = _hash({**patch, "receipt": {
+            key: value for key, value in receipt.items() if key not in {
+                "scope_hash", "base_event_sequence", "base_delta_sequence", "target_delta_sequence", "rows_written"}}})
+        position = wire_identities.get(wire_identity)
+        if position is None:
+            wire_identities[wire_identity] = len(patches)
+            patches.append(patch)
+        elif receipt["base_event_sequence"] < patches[position]["receipt"]["base_event_sequence"]:
+            # Notification-only refreshes can advance one profile's envelope
+            # without changing content. Use the oldest admitted event floor;
+            # exact base root/revision checks still bind the actual data.
+            patches[position] = patch
     return patches
