@@ -4007,3 +4007,10 @@ root and saved data-input hash. A newer complete read or edit disqualifies that
 head. Returned heads still need authoritative current context and verified row
 differences before atomic patch/outbox publication; no source finalizer currently
 invokes this path.
+
+Source row differences include aggregate before/after values over every captured
+affected source record, including unchanged sibling leaves. Reuse the full FLOW
+footer function so original amounts count once per source identity and split
+amounts retain the same cent rounding. Computing these totals from changed leaves
+alone is invalid. These small values are inputs to future context publication;
+they do not certify shared candidate dictionaries or publish the footer by themselves.

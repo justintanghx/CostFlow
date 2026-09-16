@@ -19,6 +19,26 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Derive source footer changes from complete affected records (2026-09-16)
+
+- Source row differences now include before/after row counts, distinct source
+  workflow counts and monetary totals for all leaves of the affected records,
+  including unchanged siblings. Reuse the complete FLOW footer domain function
+  for rounding and `(source_key,record_key)` deduplication; no additional database
+  scan is introduced. Invalid/non-leaf aggregate image identities fail explicitly.
+- Real Speed and Payment imports: 2 passed in 46.52 s
+  (`source-flow-footer-delta.xml`). The original complete footer plus this small
+  delta equals the next real complete footer for both amounts and distinct flow
+  counts. A focused split/sibling contract also passed: changing 4,000 to 3,500
+  leaves the sibling 6,000 intact, yields 9,500 recognized total, and counts the
+  original 10,000 once. Same record keys from different sources remain distinct.
+  Ramp amount/deletion regressions passed (2 tests, 33.41 s,
+  `source-flow-footer-ramp.xml`). Ruff and diff checks passed.
+- Current display context generation remains incomplete: source updates can
+  also change shared supplier/cost-code/contract candidates, so preserving the
+  old context blindly is not valid. Source finalizer integration, atomic publish,
+  client application and performance acceptance remain outstanding.
+
 ### Lock unchanged source FLOW baselines after input admission (2026-09-16)
 
 - Added `lock_source_flow_baselines`: the future source-finalizer transaction

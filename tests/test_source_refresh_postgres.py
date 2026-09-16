@@ -876,6 +876,25 @@ async def _reject_broken_source_dependency_steps(cur, preparation):
     assert await matching_source_dependency_scopes(cur, preparation=preparation) == expected
 
 
+def test_source_image_totals_preserve_split_siblings_and_source_identity():
+    from business_api.source_flow_preparation import _source_image_totals
+
+    def image(source, record, split, raw=10000):
+        return {"values": {"source_key": source, "record_key": record, "is_leaf": True,
+            "flow_amount": raw, "split_amount": split}}
+
+    before = [image("speed_lark", "shared", 4000), image("speed_lark", "shared", 6000)]
+    after = [image("speed_lark", "shared", 3500), before[1]]
+    assert _source_image_totals(before) == {"row_count": 2, "flow_count": 1,
+        "values": {"flow_amount": 10000.0, "split_amount": 10000.0}}
+    assert _source_image_totals(after) == {"row_count": 2, "flow_count": 1,
+        "values": {"flow_amount": 10000.0, "split_amount": 9500.0}}
+    assert _source_image_totals([*after, image("payment_lark", "shared", -5, -5)])["values"] == {
+        "flow_amount": 9995.0, "split_amount": 9495.0}
+    assert _source_image_totals([]) == {"row_count": 0, "flow_count": 0,
+        "values": {"flow_amount": 0.0, "split_amount": 0.0}}
+
+
 def test_source_dependency_intervals_respect_scope_and_not_finish_order():
     from business_api.source_flow_preparation import _dependency_chain_matches
 
@@ -1217,6 +1236,17 @@ async def _refresh(dsn, source_key, *, delta=False, expect_resolved_counts=False
             change = row_changes[prepared["scopes"][0]["scope_hash"]]
             assert len(change["upserts"]) == 1 and len(change["deletes"]) == 1 and len(change["before_rows"]) == 2
             after_flow = await asyncio.to_thread(_complete_source_flow, dsn, user, "project-1")
+            from decimal import Decimal
+
+            old_details = before_flow["payload"]["rows"].context["payload_metadata"]["presentation"]["metadata"]
+            new_details = after_flow["payload"]["rows"].context["payload_metadata"]["presentation"]["metadata"]
+            for key in ("flow_amount", "split_amount"):
+                delta = (Decimal(str(change["source_totals_after"]["values"][key]))
+                    - Decimal(str(change["source_totals_before"]["values"][key])))
+                assert Decimal(str(old_details["authoritative_footer"]["values"][key])) + delta == Decimal(
+                    str(new_details["authoritative_footer"]["values"][key]))
+            assert (old_details["scope_status_summary"]["flow_count"] + change["source_totals_after"]["flow_count"]
+                - change["source_totals_before"]["flow_count"]) == new_details["scope_status_summary"]["flow_count"]
             current_rows = {row["row_key"]: row for row in after_flow["payload"]["rows"]}
             assert change["deletes"][0] not in current_rows
             for image in change["upserts"]:

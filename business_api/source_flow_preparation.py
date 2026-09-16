@@ -458,5 +458,24 @@ async def read_source_flow_row_changes(cur, *, preparation):
         changes[binding["scope_hash"]] = {
             "before_rows": [before[key][0] for key in affected_before],
             "upserts": [current[key][0] for key in updated], "deletes": deleted,
+            "source_totals_before": _source_image_totals(value[0] for value in before.values()),
+            "source_totals_after": _source_image_totals(value[0] for value in current.values()),
         }
     return freeze_flow_value(changes)
+
+
+def _source_image_totals(images):
+    """Summarize complete affected records, including their unchanged leaves.
+
+    The full FLOW footer domain function supplies money rounding and per-source
+    record deduplication. Never derive raw-flow totals from changed leaves alone.
+    """
+    from .postgres_read_models import _flow_footer_totals
+
+    rows = [image["values"] for image in images]
+    records = set()
+    for row in rows:
+        if not row.get("source_key") or not row.get("record_key") or row.get("is_leaf") is not True:
+            raise ReadModelUnavailable("source FLOW aggregate image identity is invalid")
+        records.add((row["source_key"], row["record_key"]))
+    return {"row_count": len(rows), "flow_count": len(records), "values": _flow_footer_totals(rows)}
