@@ -129,6 +129,38 @@ def test_consumed_flow_normalization_releases_processed_rows_and_matches_referen
     assert result["rows"][0]["field_revisions"] is result["rows"][1]["field_revisions"]
 
 
+@pytest.mark.parametrize("allocation", [False, True])
+@pytest.mark.parametrize("options", ["", "contract_lines:project-a"])
+def test_direct_flow_authority_preserves_routes_and_builds_only_unique_templates(monkeypatch, allocation, options):
+    from business_api import runtime_snapshots as runtime
+    from business_api.change_events import canonical_content_hash
+
+    templates = {}
+    build = runtime._descriptor
+    constructed = []
+
+    def counted(**kwargs):
+        constructed.append(kwargs)
+        return build(**kwargs)
+
+    for index in range(3):
+        row = {"row_id": f"leaf-{index}", "revision": index + 2}
+        values = {**row, "recognized_project_id": f"project-{index}",
+                  "contract_override_revision": index + 10,
+                  "_contract_allocation_selection": allocation,
+                  "allocation_assignment_revision": index + 20,
+                  "_contract_options_source": options}
+        expected = runtime.runtime_row_authority("flow", row, values, {}, row_key=row["row_id"])
+        monkeypatch.setattr(runtime, "_descriptor", counted)
+        actual = runtime.runtime_row_authority("flow", row, values, {}, row_key=row["row_id"],
+                                               flow_edit_templates=templates)
+        monkeypatch.setattr(runtime, "_descriptor", build)
+        assert actual == expected
+        assert canonical_content_hash(actual) == canonical_content_hash(expected)
+        assert "flow_amount" not in actual["field_mutations"]
+    assert len(constructed) == len(templates) == 7
+
+
 @pytest.mark.parametrize("details", [(), [None], [{"row_id": "same"}, {"row_id": "same"}]])
 def test_consumed_flow_normalization_does_not_accept_invalid_candidates(details):
     with pytest.raises(ValueError):

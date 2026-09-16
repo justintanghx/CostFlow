@@ -19,6 +19,33 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Construct complete FLOW edit templates at the authority boundary (2026-09-16)
+
+- Consumed normalization now collects the existing `_flow_mutations` rules and
+  constructs expanded `_descriptor` objects only for distinct fixed templates.
+  Ordinary callers still use the same expanded route factory. The original
+  per-row construct/copy/normalize/validate/compact cycle is removed from this
+  trusted server producer; decoder and publication validation remain unchanged.
+- Bindings preserve leaf identity/revision, project, contract override revision,
+  allocation assignment revision and option-source identity. Raw flow amount
+  remains read-only. Tests compare complete canonical authority to the ordinary
+  path across allocation/override, option sources and changing row identities.
+  Three rows produce seven full templates, not 21 expanded route descriptors.
+- Focused checks: initial normalization/transfer 107 passed; final normalization
+  with new parity cases 50 passed; Ruff passed. Three real PostgreSQL project,
+  organization and contract edit/context convergence scenarios passed
+  (`flow-direct-authority-edits.xml`).
+- Independent complete 40,003-row end/EOF/content validation passed
+  (`flow-direct-authority-full.xml`). Normalization wall/CPU: 25,355.9/23,484.4 ms
+  versus 33,934.8/30,156.3 ms in the immediately preceding coverage-stream run.
+  Complete result: 132,415.85 ms versus 141,991.73 ms. These are individual
+  diagnostic runs, not P95 acceptance. Other stages vary and remain expensive.
+- Server private growth 283,725,824 bytes (270.58 MiB); client 357,679,104 bytes
+  (341.11 MiB), excluding live Qt/Grid. Memory is essentially unchanged and
+  server/latency targets still fail. Local fixture only; no production changes,
+  migration, final Gate or release. Broader P0–P9 completion remains unproven.
+
+
 ### Stream source coverage validation without retaining all bodies (2026-09-16)
 
 - Instrumented the complete payload boundary's source coverage, financial summary,

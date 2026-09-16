@@ -170,10 +170,13 @@ row/value collection. The complete FLOW builder transfers ownership of its
 native row list and replaces processed entries with normalized rows, releasing
 the original dictionaries progressively. A failed candidate is discarded;
 ordinary normalizer callers still retain their input unchanged.
-The consumed complete-FLOW normalizer also compacts generated edit routes as
-each row is produced, sharing fixed templates within that construction. Unknown
-descriptor extensions retain their original structure. This does not change
-permissions, canonical values or the wire protocol.
+The consumed complete-FLOW normalizer invokes the same FLOW mutation rules with
+a route collector and constructs full edit descriptors only for unique fixed
+templates. Each row retains its identity, OCC revision and variable payload;
+contract assignment and override revisions remain distinct. Ordinary callers
+keep expanded descriptors. This avoids constructing, normalizing and then
+compacting seven full descriptors per row without changing permissions,
+canonical values or the wire protocol.
 It also shares immutable presentation profiles while producing rows, bounded
 by the existing 256-profile/256 KiB catalog limits. Unknown/oversized profiles
 stay unchanged; JSON-distinct numeric and boolean values are not conflated.

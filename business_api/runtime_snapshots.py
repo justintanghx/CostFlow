@@ -410,12 +410,9 @@ def normalize_runtime_snapshot(
             native,
             candidate_sources=candidate_sources,
             presentation_contract_version=presentation_contract_version,
+            flow_edit_templates=edit_templates if owned_rows is not None else None,
         )
         if owned_rows is not None:
-            from .runtime_snapshot_transfer import compact_flow_edit_routes
-
-            normalized_row["field_mutations"] = compact_flow_edit_routes(
-                normalized_row["field_mutations"], edit_templates)
             profiles.apply(normalized_row)
             from costflow.services.flow_column_values import pack_flow_values
 
@@ -628,6 +625,7 @@ def _normalize_row(
     *,
     candidate_sources: Mapping[str, Any] | None,
     presentation_contract_version: str,
+    flow_edit_templates=None,
 ) -> dict[str, Any]:
     row = dict(raw)
     values = dict(row.get("values") or row)
@@ -656,42 +654,47 @@ def _normalize_row(
         presentation_contract_version=presentation_contract_version,
     )
     return {**presentation, "row_key": row_key, "values": values,
-            **runtime_row_authority(view_key, row, values, native, row_key=row_key)}
+            **runtime_row_authority(view_key, row, values, native, row_key=row_key,
+                                    flow_edit_templates=flow_edit_templates)}
 
 
-def runtime_row_authority(view_key, row, values, native, *, row_key):
+def runtime_row_authority(view_key, row, values, native, *, row_key, flow_edit_templates=None):
     """Server-only identity/OCC descriptors, independent of table geometry."""
     entity_type, entity_id = _entity_identity(view_key, row, values, row_key)
     row_revision = _row_revision(view_key, row, native, entity_id)
-    mutations = _field_mutations(
-        view_key,
-        row,
-        values,
-        entity_type=entity_type,
-        entity_id=entity_id,
-        row_revision=row_revision,
-        native=native,
-    )
-    read_only_derived = READ_ONLY_DERIVED_FIELDS_BY_VIEW.get(view_key, frozenset())
-    mutations = {
-        field_key: descriptor
-        for field_key, descriptor in mutations.items()
-        if field_key not in read_only_derived
-    }
-    normalized_mutations: dict[str, dict[str, Any]] = {}
-    for field_key, descriptor in mutations.items():
-        normalized_descriptor = {**descriptor, "field_key": field_key}
-        source_key = source_key_for_field(field_key)
-        if field_key in {"attributed_contract", "op_attributed_contract"}:
-            source_key = str(values.get("_contract_options_source") or source_key)
-        if source_key:
-            normalized_descriptor["options_source"] = source_key
-        normalized_mutations[field_key] = normalized_descriptor
-    mutations = normalized_mutations
-    field_revisions = {
-        field: _int(descriptor.get("expected_revision", row_revision))
-        for field, descriptor in mutations.items()
-    }
+    if view_key == "flow" and flow_edit_templates is not None:
+        mutations = _compact_flow_mutations(row, values, row_revision, flow_edit_templates)
+        field_revisions = {field: binding[2] for field, binding in dict.items(mutations)}
+    else:
+        mutations = _field_mutations(
+            view_key,
+            row,
+            values,
+            entity_type=entity_type,
+            entity_id=entity_id,
+            row_revision=row_revision,
+            native=native,
+        )
+        read_only_derived = READ_ONLY_DERIVED_FIELDS_BY_VIEW.get(view_key, frozenset())
+        mutations = {
+            field_key: descriptor
+            for field_key, descriptor in mutations.items()
+            if field_key not in read_only_derived
+        }
+        normalized_mutations: dict[str, dict[str, Any]] = {}
+        for field_key, descriptor in mutations.items():
+            normalized_descriptor = {**descriptor, "field_key": field_key}
+            source_key = source_key_for_field(field_key)
+            if field_key in {"attributed_contract", "op_attributed_contract"}:
+                source_key = str(values.get("_contract_options_source") or source_key)
+            if source_key:
+                normalized_descriptor["options_source"] = source_key
+            normalized_mutations[field_key] = normalized_descriptor
+        mutations = normalized_mutations
+        field_revisions = {
+            field: _int(descriptor.get("expected_revision", row_revision))
+            for field, descriptor in mutations.items()
+        }
     row_actions = _row_actions(
         view_key,
         row,
@@ -1090,13 +1093,52 @@ def _add_custom_mutations(
         )
 
 
+def _compact_flow_mutations(row, values, row_revision, templates):
+    """Apply the same route rules, constructing full descriptors only per template."""
+    from costflow.services.flow_row_store import FlowEditBindings, freeze_flow_value
+
+    bindings, variables = {}, {}
+    routes = _flow_mutations(row, values, row_revision, descriptor=lambda **route: route)
+    excluded = READ_ONLY_DERIVED_FIELDS_BY_VIEW.get("flow", frozenset())
+    for field, route in routes.items():
+        if field in excluded:
+            continue
+        options = source_key_for_field(field)
+        if field == "attributed_contract":
+            options = str(values.get("_contract_options_source") or options)
+        payload = route["payload"]
+        key = (field, route["entity_type"], route.get("operation", "upsert"),
+               route["field_key"], options)
+        template = templates.get(key)
+        if template is None:
+            descriptor = _descriptor(**route)
+            descriptor["field_key"] = field
+            if options:
+                descriptor["options_source"] = options
+            descriptor.pop("entity_id")
+            descriptor.pop("expected_revision")
+            descriptor.pop("payload")
+            template = freeze_flow_value({"field": field, "descriptor": descriptor,
+                                          "payload": {"field_key": payload["field_key"]}})
+            templates[key] = template
+        variable = {key: value for key, value in payload.items() if key != "field_key"}
+        variable_key = tuple(variable.items())
+        shared = variables.get(variable_key)
+        if shared is None:
+            shared = freeze_flow_value(variable)
+            variables[variable_key] = shared
+        bindings[field] = (template, route["entity_id"], route["expected_revision"], shared)
+    return FlowEditBindings(bindings)
+
+
 def _flow_mutations(
-    row: Mapping[str, Any], values: Mapping[str, Any], row_revision: int
+    row: Mapping[str, Any], values: Mapping[str, Any], row_revision: int, *, descriptor=None
 ) -> dict[str, dict[str, Any]]:
+    descriptor = descriptor or _descriptor
     row_id = str(row.get("row_id") or values.get("row_id") or "")
     project_id = str(values.get("recognized_project_id") or "")
     mutations = {
-        column: _descriptor(
+        column: descriptor(
             entity_type="split_row",
             entity_id=row_id,
             field_key=field,
@@ -1115,7 +1157,7 @@ def _flow_mutations(
     }
     # Source amount is display-only. Users edit the recognized leaf split amount;
     # never publish a route that offers to change the original flow amount.
-    mutations["attributed_contract"] = _descriptor(
+    mutations["attributed_contract"] = descriptor(
         entity_type="contract_row_override",
         entity_id=row_id,
         field_key="contract_ids",
@@ -1123,7 +1165,7 @@ def _flow_mutations(
         payload={"row_id": row_id, "project_id": project_id, "field_key": "contract_ids"},
     )
     if values.get("_contract_allocation_selection"):
-        mutations["attributed_contract"] = _descriptor(
+        mutations["attributed_contract"] = descriptor(
             entity_type="split_row", entity_id=row_id, field_key="attributed_contract",
             expected_revision=row_revision, operation="update",
             payload={"row_id": row_id, "project_id": project_id, "field_key": "attributed_contract",
