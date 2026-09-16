@@ -1236,6 +1236,7 @@ async def _refresh(dsn, source_key, *, delta=False, expect_resolved_counts=False
                     from business_api.flow_content_publication import prepare_flow_content_patch
                     from business_api.source_flow_publication import (
                         append_source_flow_events,
+                        finalize_source_flow,
                         persist_source_flow_scopes,
                         prepare_source_flow_contexts,
                     )
@@ -1307,10 +1308,43 @@ async def _refresh(dsn, source_key, *, delta=False, expect_resolved_counts=False
                     assert await cur.fetchall() == old_heads
                     await cur.execute("select * from business_flow_content_nodes order by scope_hash,row_id")
                     assert await cur.fetchall() == old_nodes
+                    finalized = await finalize_source_flow(cur, org_id="local", operation_id=loaded["operation_id"],
+                        audit_id=preparations[0]["audit_id"])
+                    assert finalized["status"] == "published" and len(finalized["event_sequences"]) == 1
+                    await cur.execute("select * from business_flow_content_heads order by scope_hash")
+                    committed_heads = await cur.fetchall()
+                    assert await finalize_source_flow(cur, org_id="local", operation_id=loaded["operation_id"],
+                        audit_id=preparations[0]["audit_id"]) == finalized
+                    await cur.execute("select * from business_flow_content_heads order by scope_hash")
+                    assert await cur.fetchall() == committed_heads
+                    from psycopg.types.json import Jsonb
+
+                    for fault in ("hash", "actor", "missing-scope-event"):
+                        await cur.execute("savepoint source_recovery_fault")
+                        sequence = finalized["event_sequences"][0]
+                        if fault == "missing-scope-event":
+                            await cur.execute("select authoritative_result from business_change_events where event_sequence=%s", (sequence,))
+                            invalid_body = (await cur.fetchone())["authoritative_result"]
+                            invalid_body["source_flow_delta"]["publication_scope_hashes"] = sorted([
+                                *invalid_body["source_flow_delta"]["publication_scope_hashes"], "0" * 64])
+                            await cur.execute("update business_change_events set authoritative_result=%s,content_hash=%s where event_sequence=%s",
+                                (Jsonb(invalid_body), _hash(invalid_body), sequence))
+                        else:
+                            assignment = "content_hash=repeat('0',64)" if fault == "hash" else "actor_id='wrong-recovery-actor'"
+                            await cur.execute("update business_change_events set " + assignment + " where event_sequence=%s", (sequence,))
+                        with pytest.raises(ReadModelUnavailable, match="source FLOW recovery event set is invalid"):
+                            await finalize_source_flow(cur, org_id="local", operation_id=loaded["operation_id"],
+                                audit_id=preparations[0]["audit_id"])
+                        await cur.execute("rollback to savepoint source_recovery_fault")
+                        await cur.execute("release savepoint source_recovery_fault")
             assert len(row_changes) == 1
             change = row_changes[prepared["scopes"][0]["scope_hash"]]
             assert len(change["upserts"]) == 1 and len(change["deletes"]) == 1 and len(change["before_rows"]) == 2
             after_flow = await asyncio.to_thread(_complete_source_flow, dsn, user, "project-1")
+            async with repository._pool.connection() as conn:
+                async with conn.cursor() as cur:
+                    assert await finalize_source_flow(cur, org_id="local", operation_id=loaded["operation_id"],
+                        audit_id=preparations[0]["audit_id"]) == finalized
             def context_differences(left, right, path=()):
                 if isinstance(left, dict) and isinstance(right, dict):
                     return [item for key in sorted(left.keys() | right.keys())

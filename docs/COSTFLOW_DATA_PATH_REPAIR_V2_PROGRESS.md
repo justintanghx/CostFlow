@@ -19,6 +19,27 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Compose source finalization and recover committed events (2026-09-16)
+
+- Added `finalize_source_flow` to compose verified loading, admission, differences,
+  context preparation, head writes and event writes on one caller transaction.
+  Missing preparation and failed admission return explicit non-success states.
+  Retry recovery returns original event sequences instead of writing another head.
+- Every event now declares the complete scope set for its atomic publication.
+  Recovery validates that full set, preparation/content hashes, scope identities,
+  operation/revision, event identities and actor binding. It does not require an
+  old target root still to be current after subsequent legitimate publications.
+- Real Speed and Payment tests commit through this entry and retry both inside
+  the original transaction and from a new connection after a complete FLOW read:
+  2 passed in 47.72 s (`source-flow-finalize-recover.xml`). Strengthened recovery
+  fault tests reject corrupted hashes/actors and missing declared scope events
+  even with a recomputed body hash: 2 passed in 47.34 s
+  (`source-flow-finalize-recovery-faults.xml`). Complete-root parity remains active.
+  Ruff and diff checks passed.
+- Worker invocation/recovery scheduling, preparation retirement, desktop event
+  consumption and broad/performance acceptance remain unfinished. No final Gate
+  or production mutation in this slice.
+
 ### Append source events atomically and filter subscription scope (2026-09-16)
 
 - Added deterministic per-scope source publication events bound to the verified

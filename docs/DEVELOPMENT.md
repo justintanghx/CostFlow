@@ -4046,3 +4046,12 @@ NOTIFY follows only a newly inserted event and is delivered on transaction commi
 SSE removes source patches outside the subscriber's project scope and recomputes
 the outgoing content hash. Finalizer recovery and desktop source-patch application
 are still not connected; this is not yet an enabled import completion path.
+
+`finalize_source_flow` now composes preparation loading, input/head admission,
+row differences, context generation, head persistence and event append in a
+caller-owned transaction. It returns explicit missing/not-admitted/published
+states. Retries recover the original event sequences without rewriting heads;
+each event declares the complete published scope set so a partial retained set
+cannot certify completion. Recovery validates event content, identities and
+actor binding. The function still needs worker scheduling/recovery integration
+and the desktop consumer; preparation retirement is not implemented.

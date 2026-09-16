@@ -16,6 +16,72 @@ from .read_models import ReadModelUnavailable
 from .runtime_snapshot_builder import read_transaction_flow_candidates
 
 
+async def finalize_source_flow(cur, *, org_id, operation_id, audit_id):
+    """Finish or recover one import in a fresh caller-owned transaction.
+
+    Unadmitted work is explicitly distinct from a published result. This does
+    not commit, silently rebuild a full view, or retire the preparation.
+    """
+    from .dependency_scopes import DependencyScope, acquire_scope
+    from .source_flow_preparation import (
+        load_source_flow_preparation,
+        lock_source_flow_baselines,
+        read_source_flow_row_changes,
+    )
+
+    await acquire_scope(cur, DependencyScope(org_id=org_id, global_write=True), write=False)
+    preparation = await load_source_flow_preparation(cur, org_id=org_id, operation_id=operation_id, audit_id=audit_id)
+    if preparation is None:
+        return {"status": "missing_preparation", "event_sequences": ()}
+    await cur.execute("select event.event_sequence,event.event_id,event.scope_key,event.revision,event.authoritative_result,event.content_hash,"
+        "event.audit_id,event.diagnostics_id,event.entity_type,event.entity_id,event.field_key,event.revision_scope,"
+        "event.actor_id,event.actor_display_name,event.is_deleted,audit.user_id as expected_actor "
+        "from business_change_events event join business_mutations audit on audit.audit_id=%s "
+        "where event.org_id=%s and event.operation_id=%s and event.operation='source_flow_published' "
+        "order by event.event_sequence", (audit_id, org_id, operation_id))
+    events = await cur.fetchall()
+    if events:
+        bindings = {item["scope_hash"]: item["identity"] for item in preparation["scopes"]}
+        scopes, declared = set(), None
+        try:
+            for event in events:
+                body = event["authoritative_result"]
+                delta = body["source_flow_delta"]
+                patch, = delta["patches"]
+                receipt = patch["receipt"]
+                scope_hash = receipt["scope_hash"]
+                identity = bindings[scope_hash]
+                expected_id = "source-flow:" + _hash({"org_id": org_id, "operation_id": operation_id, "scope_hash": scope_hash})
+                scope_set = delta["publication_scope_hashes"]
+                if (event["content_hash"] != _hash(body) or delta["preparation_hash"] != _hash(preparation)
+                        or delta["schema_version"] != "source_flow_delta.v1" or event["event_id"] != expected_id
+                        or receipt["operation_id"] != operation_id or scope_hash in scopes
+                        or event["scope_key"] != identity["scope_key"] or patch["scope_key"] != identity["scope_key"]
+                        or patch["project_ids"] != identity["project_ids"] or str(event["revision"]) != receipt["target_revision"]
+                        or event["audit_id"] != expected_id or event["diagnostics_id"] != expected_id
+                        or event["entity_type"] != "source_rows" or event["entity_id"] != preparation["source_records"][0][0]
+                        or event["field_key"] != "" or event["revision_scope"] != "collection" or event["is_deleted"] is not False
+                        or event["actor_id"] != event["expected_actor"] or event["actor_display_name"] != event["expected_actor"]
+                        or not isinstance(scope_set, list) or scope_set != sorted(set(scope_set))
+                        or declared is not None and scope_set != declared):
+                    raise ValueError("event identity")
+                declared = scope_set
+                scopes.add(scope_hash)
+            if sorted(scopes) != declared:
+                raise ValueError("incomplete event set")
+        except (KeyError, TypeError, ValueError) as exc:
+            raise ReadModelUnavailable("source FLOW recovery event set is invalid") from exc
+        return {"status": "published", "event_sequences": tuple(event["event_sequence"] for event in events)}
+    admitted = await lock_source_flow_baselines(cur, preparation=preparation)
+    if not admitted:
+        return {"status": "not_admitted", "event_sequences": ()}
+    changes = await read_source_flow_row_changes(cur, preparation=preparation)
+    contexts = await prepare_source_flow_contexts(cur, admitted=admitted, changes=changes)
+    patches = await persist_source_flow_scopes(cur, admitted=admitted, changes=changes, contexts=contexts, operation_id=operation_id)
+    sequences = await append_source_flow_events(cur, preparation=preparation, patches=patches)
+    return {"status": "published", "event_sequences": sequences}
+
+
 async def append_source_flow_events(cur, *, preparation, patches):
     """Append replayable scope events in the same transaction as their heads."""
     from psycopg.types.json import Jsonb
@@ -27,6 +93,9 @@ async def append_source_flow_events(cur, *, preparation, patches):
     if saved is None or saved["content_hash"] != _hash(preparation):
         raise ReadModelUnavailable("source FLOW event preparation is unavailable")
     sequences = []
+    published_scopes = sorted(patch["receipt"]["scope_hash"] for patch in patches)
+    if len(set(published_scopes)) != len(published_scopes):
+        raise ValueError("source FLOW event scopes are duplicated")
     bindings = {binding["scope_hash"]: binding["identity"] for binding in preparation["scopes"]}
     for patch in patches:
         receipt = patch["receipt"]
@@ -38,7 +107,7 @@ async def append_source_flow_events(cur, *, preparation, patches):
             "scope_hash": receipt["scope_hash"]}
         event_id = "source-flow:" + _hash(identity)
         body = {"source_flow_delta": {"schema_version": "source_flow_delta.v1",
-            "preparation_hash": saved["content_hash"], "patches": [patch]}}
+            "preparation_hash": saved["content_hash"], "publication_scope_hashes": published_scopes, "patches": [patch]}}
         digest = _hash(body)
         await cur.execute("select manifest->>'root' as root,last_operation_id from business_flow_content_heads "
             "where org_id=%s and scope_hash=%s", (preparation["org_id"], receipt["scope_hash"]))
