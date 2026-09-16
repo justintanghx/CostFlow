@@ -19,6 +19,39 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Carry scalar FLOW deltas through explicit organization project selections (2026-09-16)
+
+- Real PostgreSQL reproduction: an organization FLOW opened with explicit
+  project_ids returned zero matching scalar patches. After scope admission was
+  added, the existing before-image check rejected borrowing the unfiltered
+  organization cursor image. The client receipt verifier and SSE receipt filter
+  then independently exposed assumptions that organization scope meant no project
+  selection. These failures were repaired rather than bypassing root checks.
+- Capture now includes registered source-unfiltered organization heads containing
+  the edited project with matching organization, role, authorization identity and
+  protocol. Generation reads and financial summaries bind the actual selection.
+  Selected row images use the existing singleton reader; single-project selection
+  reuses the already-read project image. Unneeded unfiltered images are avoided.
+- Receipt verification admits canonical explicit selections containing the edited
+  project and continues to validate unique scopes, operation/revision/root/buckets,
+  exact upserts and authority. The old three-hardcoded-scope count assumption is
+  removed; payload/fan-out qualification across many simultaneous heads is still
+  required before default rollout, not claimed by these fixtures.
+- SSE retains an organization summary receipt only if all its selected projects
+  are authorized to the organization subscriber. Full-organization totals are
+  still removed from narrower subscriptions; filtered event hashes are recomputed.
+- Five real PostgreSQL/API/runtime scenarios passed (`flow-selected-scope-final.xml`):
+  project, unfiltered organization, contract edit, one selected project, multiple
+  selected projects. They retain sequential edits, outbox-failure rollback, exact
+  full-read parity, ACK/SSE and late-ACK convergence in independent caches, no full
+  download between edits and each exercised ACK below 128 KiB. Six scoped SSE
+  checks passed (`flow-selected-sse-scope.xml`); Ruff passed.
+- No formal latency qualification on the resource-anomalous host. Root/atomic
+  defaults remain staged; different authorization profiles, source-filter deltas,
+  project moves, large scope fan-out, remaining P0-P9 business terminals, final
+  Gate and release remain incomplete. No production mutation or migration.
+
+
 ### Encode stored FLOW columns through shared position plans (2026-09-16)
 
 - Complete encoding still called Mapping.get and membership per cell despite

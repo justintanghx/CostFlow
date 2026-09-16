@@ -3898,3 +3898,16 @@ a project predicate. They also remove per-code bodies before display expansion,
 while retaining the full publication's row-count validation. Current display
 overlays remain bound to their publication even when the financial head itself
 does not advance after a note edit.
+
+
+Explicit project selections in organization FLOW can retain scalar-edit bucket
+baselines. Capture matches the organization, role, authorization identity,
+selected projects and protocol, excluding source-filter variants. Publication
+uses selection-bound before/after row images, financial summaries and generation
+fences; it must not borrow the unfiltered organization cursor image. SSE retains
+an organization receipt only when its entire summary project set is authorized
+for that organization subscriber. Cache application still matches the exact
+project selection, base root, target root and operation. Multiple selected heads
+require separate receipts; their fan-out/ACK-byte budget needs qualification
+before default activation. Source-filter deltas and cross-project moves remain
+separate unfinished rollout work.

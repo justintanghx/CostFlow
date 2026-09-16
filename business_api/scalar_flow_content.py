@@ -1,5 +1,7 @@
 """Transaction-owned FLOW scope publication for scalar edits."""
 
+from psycopg.types.json import Jsonb
+
 from costflow.services.flow_bucket_hash import ROW_SCHEMA, _hash
 from costflow.services.runtime_presentation import PRESENTATION_CONTRACT_VERSION
 
@@ -20,10 +22,23 @@ async def capture_scalar_flow_baselines(cur, *, user, leaf):
         selected, (), PRESENTATION_CONTRACT_VERSION, ROW_SCHEMA) for selected in ((), (project,))]
     scopes.append(FlowContentScope(user.org_id, "__org__", user.role, tuple(sorted(set(user.project_ids))),
         (), (), PRESENTATION_CONTRACT_VERSION, ROW_SCHEMA))
+    selected_identity = FlowContentScope(user.org_id, "__org__", user.role,
+        tuple(sorted(set(user.project_ids))), (project,), (), PRESENTATION_CONTRACT_VERSION, ROW_SCHEMA).identity
     await cur.execute("select scope_hash,scope_identity,manifest->>'root' as root,data_input_hash,edit_context "
-        "from business_flow_content_heads where org_id=%s and scope_hash=any(%s::text[]) "
-        "and data_input_hash is not null", (user.org_id, [scope.scope_hash for scope in scopes]))
+        "from business_flow_content_heads where org_id=%s and "
+        "(scope_hash=any(%s::text[]) or (scope_identity @> %s::jsonb "
+        "and scope_identity->'authorized_project_ids'=%s::jsonb and scope_identity->'source_keys'='[]'::jsonb)) "
+        "and data_input_hash is not null", (user.org_id, [scope.scope_hash for scope in scopes],
+        Jsonb(selected_identity), Jsonb(sorted(set(user.project_ids)))))
     heads = {row["scope_hash"]: row for row in await cur.fetchall()}
+    known = {scope.scope_hash for scope in scopes}
+    for key, head in heads.items():
+        if key not in known:
+            scope = FlowContentScope(user.org_id, "__org__", user.role,
+                tuple(sorted(set(user.project_ids))), tuple(head["scope_identity"]["project_ids"]), (),
+                PRESENTATION_CONTRACT_VERSION, ROW_SCHEMA)
+            if scope.scope_hash == key and scope.identity == head["scope_identity"]:
+                scopes.append(scope)
     if not heads:
         return ()
     from .postgres_read_models import PostgresReadModelProvider
@@ -34,13 +49,14 @@ async def capture_scalar_flow_baselines(cur, *, user, leaf):
         head = heads.get(scope.scope_hash)
         if head is None or head["scope_identity"] != scope.identity:
             continue
-        if scope.scope_key not in generations:
+        generation_key = (scope.scope_key, scope.project_ids)
+        if generation_key not in generations:
             try:
-                generations[scope.scope_key] = await _build_with_transaction_reader(cur, lambda fetchall, scope=scope:
+                generations[generation_key] = await _build_with_transaction_reader(cur, lambda fetchall, scope=scope:
                     PostgresReadModelProvider("", org_id=user.org_id, query_runner=fetchall, query_runner_trust_jsonb=True)
-                        .require_runtime_project_inputs({"scope_key": scope.scope_key, "project_ids": ()}))
+                        .require_runtime_project_inputs({"scope_key": scope.scope_key, "project_ids": scope.project_ids}))
             except ReadModelUnavailable:
-                generations[scope.scope_key] = None
+                generations[generation_key] = None
         if scope.scope_key == "__org__":
             summary = head["edit_context"]["payload_metadata"]["presentation"]["metadata"]["scope_status_summary"]
             selected = summary["scope"]["authorized_project_ids"]
@@ -51,14 +67,15 @@ async def capture_scalar_flow_baselines(cur, *, user, leaf):
             keys = tuple(sorted(("__org__", project)))
         inputs = await _read_inputs(cur, scope, keys)
         sequence = max((row["delivery_sequence"] for row in inputs["events"]), default=0)
-        read = FlowContentRead(scope, keys, sequence, inputs, _hash(generations[scope.scope_key]))
+        read = FlowContentRead(scope, keys, sequence, inputs, _hash(generations[generation_key]))
         if read.data_input_hash == head["data_input_hash"]:
             found.append((read, head["root"]))
     return tuple(found)
 
 
 async def publish_scalar_flow_scopes(cur, *, admitted, before_image, after_image, publication, operation_id,
-                                    financial_changed, footer_delta, org_before_image=None, org_after_image=None):
+                                    financial_changed, footer_delta, org_before_image=None, org_after_image=None,
+                                    selected_before_images=None, selected_after_images=None):
     """Publish metadata and one exact row over already-admitted, locked roots.
 
     Supported same-project edits preserve FLOW membership and source amounts.
@@ -75,16 +92,16 @@ async def publish_scalar_flow_scopes(cur, *, admitted, before_image, after_image
     from .flow_content_publication import persist_flow_content_patch, prepare_flow_content_patch
     from .postgres_read_models import PostgresReadModelProvider
 
-    financial_by_project = {}
+    financial_by_scope = {}
     if financial_changed:
-        for project in sorted({read.scope.scope_key for read, _, _ in admitted}):
-            def read_financial(fetchall, project=project):
+        for project, selected in sorted({(read.scope.scope_key, read.scope.project_ids) for read, _, _ in admitted}):
+            def read_financial(fetchall, project=project, selected=selected):
                 provider = PostgresReadModelProvider("", org_id=admitted[0][0].scope.org_id,
                     query_runner=fetchall, query_runner_trust_jsonb=True)
-                return (provider.financial_summary(project_ids=() if project == "__org__" else (project,), scope_key=project),
-                    provider.require_runtime_project_inputs({"scope_key": project, "project_ids": ()}))
+                return (provider.financial_summary(project_ids=selected or (() if project == "__org__" else (project,)), scope_key=project),
+                    provider.require_runtime_project_inputs({"scope_key": project, "project_ids": selected}))
 
-            financial_by_project[project] = await _build_with_transaction_reader(cur, read_financial)
+            financial_by_scope[(project, selected)] = await _build_with_transaction_reader(cur, read_financial)
 
     patches = []
     for read, root, head in admitted:
@@ -94,8 +111,9 @@ async def publish_scalar_flow_scopes(cur, *, admitted, before_image, after_image
         details = presentation["metadata"]
         revision = str(publication["flow_revision"])
         project = read.scope.scope_key
+        financial_key = (project, read.scope.project_ids)
         summary = details["scope_status_summary"]
-        financial = financial_by_project[project][0] if financial_changed else details.get("financial_contract")
+        financial = financial_by_scope[financial_key][0] if financial_changed else details.get("financial_contract")
         identity = {**summary["scope"], "flow_count": summary["flow_count"], "flow_projection_revision": revision}
         if financial is None:
             updated_summary = build_flow_only_status_summary(scope_key=project,
@@ -117,7 +135,11 @@ async def publish_scalar_flow_scopes(cur, *, admitted, before_image, after_image
         target = {**context, "revision": revision, "payload_metadata": {
             **metadata, "generated_at": publication["flow_created_at"], "projection_revision": revision,
             "presentation": {**presentation, "metadata": target_details}}}
-        old_row, new_row = (org_before_image, org_after_image) if project == "__org__" else (before_image, after_image)
+        if project == "__org__" and read.scope.project_ids:
+            old_row = (selected_before_images or {}).get(read.scope.project_ids)
+            new_row = (selected_after_images or {}).get(read.scope.project_ids)
+        else:
+            old_row, new_row = (org_before_image, org_after_image) if project == "__org__" else (before_image, after_image)
         if old_row is None or new_row is None:
             raise ReadModelUnavailable("scalar FLOW scope images are missing")
         prepared = await prepare_flow_content_patch(cur, scope=read.scope, expected_root=root,
@@ -127,7 +149,7 @@ async def publish_scalar_flow_scopes(cur, *, admitted, before_image, after_image
         # Notification assignment happens after commit and is excluded here.
         current = FlowContentRead(read.scope, read.event_scope_keys, read.event_sequence,
             await _read_inputs(cur, read.scope, read.event_scope_keys),
-            _hash(financial_by_project[project][1]) if financial_changed else read.generation_hash)
+            _hash(financial_by_scope[financial_key][1]) if financial_changed else read.generation_hash)
         await cur.execute("update business_flow_content_heads set data_input_hash=%s "
             "where org_id=%s and scope_hash=%s and manifest->>'root'=%s",
             (current.data_input_hash, read.scope.org_id, read.scope.scope_hash, receipt["target_root"]))

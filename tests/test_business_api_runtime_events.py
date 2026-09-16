@@ -1961,7 +1961,8 @@ def test_org_sse_replays_org_and_authorized_project_events_without_cross_project
 
 
 @pytest.mark.parametrize("scope,authorized,keep_org", [
-    ("p1", (), False), ("__org__", ("p1",), False), ("__org__", ("p1", "p2"), True)])
+    ("p1", (), False), ("__org__", ("p1",), False), ("__org__", ("p1", "p2"), True),
+    ("__org__", ("p1", "p2", "p3"), True), ("__org__", ("p1", "p3"), False)])
 def test_sse_filters_organization_flow_receipts_before_delivery(scope, authorized, keep_org):
     import json
     from copy import deepcopy

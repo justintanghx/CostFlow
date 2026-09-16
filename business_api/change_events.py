@@ -404,7 +404,7 @@ def _scope_flow_receipts(authoritative, scope, authorized_project_ids):
         for patch in patches:
             if patch.get("scope_key") == ORG_SCOPE_KEY:
                 selected = patch["target_context"]["payload_metadata"]["presentation"]["metadata"]["scope_status_summary"]["scope"]["authorized_project_ids"]
-                if scope != ORG_SCOPE_KEY or set(selected) != set(authorized_project_ids):
+                if scope != ORG_SCOPE_KEY or not set(selected).issubset(authorized_project_ids):
                     continue
             kept.append(patch)
         updated = {key: value for key, value in item.items() if key != "flow_scope_patches"}

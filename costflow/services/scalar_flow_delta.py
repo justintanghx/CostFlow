@@ -87,7 +87,7 @@ def prepare_scalar_flow_candidate(snapshot, item, *, operation_id, publication, 
 def verify_scalar_flow_patches(item, *, operation_id, publication, project):
     """Validate the additive receipt even when this client has no FLOW cache."""
     patches = item["flow_scope_patches"]
-    if (not isinstance(patches, list) or not 1 <= len(patches) <= 3
+    if (not isinstance(patches, list) or not patches
             or item["edited_field"] not in {"remark", "split_amount", "recognized_cost_code", "include_in_dynamic", "recognized_vendor_name", "attributed_contract"}):
         raise ValueError("scalar FLOW patches have invalid scope")
     seen = set()
@@ -97,8 +97,12 @@ def verify_scalar_flow_patches(item, *, operation_id, publication, project):
         organization = patch.get("schema_version") == "flow_scope_patch.v2"
         scope_key = "__org__" if organization else project
         fields = {"schema_version", "project_ids", "receipt", "target_context", "upserts", "deletes"}
+        selected = patch.get("project_ids")
+        if (not isinstance(selected, list) or any(not isinstance(value, str) or not value or value != value.strip() for value in selected)
+                or selected != sorted(set(selected)) or selected and project not in selected):
+            raise ValueError("scalar FLOW project selection is invalid")
         if (set(patch) != fields | ({"scope_key"} if organization else set())
-                or organization and (patch.get("scope_key") != "__org__" or patch["project_ids"] != [])
+                or organization and patch.get("scope_key") != "__org__"
                 or not organization and (patch["schema_version"] != "project_flow_scope_patch.v1" or patch["project_ids"] not in ([], [project]))):
             raise ValueError("scalar FLOW patch schema is invalid")
         r, context = patch["receipt"], patch["target_context"]
@@ -132,7 +136,7 @@ def verify_scalar_flow_patches(item, *, operation_id, publication, project):
             raise ValueError("scalar FLOW changed buckets are invalid")
         metadata = context.get("payload_metadata", {})
         expected_row = item["flow_leaf_change"]["upsert"]
-        if organization:
+        if organization and not selected:
             # These are two representations of the same leaf, with the
             # organization cursor binding. All other authority must agree.
             org_id = item["upserted_leaves"][0].get("org_id")

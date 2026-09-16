@@ -803,7 +803,7 @@ def test_flow_notification_keeps_data_root_and_digest_rows(postgres_dsn, monkeyp
 
 
 @pytest.mark.parametrize("postgres_dsn", ["083"], indirect=True)
-@pytest.mark.parametrize("scope_key", ["project-1", "__org__", "project-1-contract"])
+@pytest.mark.parametrize("scope_key", ["project-1", "__org__", "project-1-contract", "__org__-selected", "__org__-selected-multiple"])
 def test_scalar_edit_full_flow_context_binding(postgres_dsn, monkeypatch, scope_key, record_property, tmp_path):
     import asyncio
     import json
@@ -826,6 +826,10 @@ def test_scalar_edit_full_flow_context_binding(postgres_dsn, monkeypatch, scope_
     monkeypatch.setenv("BUSINESS_PROJECT_PUBLICATION_MODE", "deferred_v1")
     monkeypatch.setenv("BUSINESS_SCALAR_EDIT_MODE", "atomic_v1")
     user = UserContext(user_id="editor", role="super_admin")
+    selected_projects = (["deferred-peer", "project-1"] if scope_key == "__org__-selected-multiple" else
+                         ["project-1"] if scope_key == "__org__-selected" else [])
+    if selected_projects:
+        scope_key = "__org__"
     contract_case = scope_key == "project-1-contract"
     if contract_case:
         scope_key = "project-1"
@@ -877,7 +881,7 @@ def test_scalar_edit_full_flow_context_binding(postgres_dsn, monkeypatch, scope_
                      backend_options={"loop_factory": lambda: asyncio.SelectorEventLoop(selectors.SelectSelector())}) as client:
             def complete():
                 with client.stream("GET", "/runtime/snapshots", params={"scope_key": scope_key, "view_key": "flow",
-                                   "complete_flow": "true"}, headers=headers) as response:
+                                   "complete_flow": "true", "project_ids": selected_projects}, headers=headers) as response:
                     assert response.status_code == 200, response.read()
                     bundle = read_flow_bundle(response.iter_raw())
                 preferences = client.get("/runtime/flow/preferences", params={"scope_key": scope_key}, headers=headers)
@@ -928,7 +932,7 @@ def test_scalar_edit_full_flow_context_binding(postgres_dsn, monkeypatch, scope_
                             "complete_flow": "true"}, headers=headers) as org_response:
                         assert org_response.status_code == 200
                         read_flow_bundle(org_response.iter_raw())
-                flow_scope = CloudScope("editor", "local", scope_key, "flow")
+                flow_scope = CloudScope("editor", "local", scope_key, "flow", tuple(selected_projects))
                 first = SnapshotEnvelope(_manifest_from_payload(flow_scope, baseline), baseline["payload"])
                 adapter = RuntimeAdapter([first.manifest], [first])
                 cache = VerifiedSnapshotStore(tmp_path / "note-flow.sqlite", protector=_Protector())
@@ -977,7 +981,7 @@ def test_scalar_edit_full_flow_context_binding(postgres_dsn, monkeypatch, scope_
                         with pytest.raises(ValueError):
                             verified_scalar_delta(invalid, value_hash(invalid))
                     invalid_item = deepcopy(item)
-                    next(patch for patch in invalid_item["flow_scope_patches"] if patch["project_ids"] == [] and patch.get("scope_key", "project-1") == scope_key)["receipt"]["target_root"] = "0" * 64
+                    next(patch for patch in invalid_item["flow_scope_patches"] if patch["project_ids"] == selected_projects and patch.get("scope_key", "project-1") == scope_key)["receipt"]["target_root"] = "0" * 64
                     with pytest.raises(ValueError, match="target root"):
                         prepare_scalar_flow_candidate(base_snapshot, invalid_item, operation_id=delta["operation_id"],
                             publication=delta["flow_publication"], event=next(e for e in ack.scope_events if e.scope_key == "project-1"))
@@ -1117,9 +1121,9 @@ def test_scalar_edit_full_flow_context_binding(postgres_dsn, monkeypatch, scope_
                 footer_deltas = [result.authoritative["committed_delta"]["projects"]["project-1"]["flow_footer_delta"]]
                 if scope_key in {"project-1", "__org__"}:
                     patches = result.authoritative["committed_delta"]["projects"]["project-1"].get("flow_scope_patches", [])
-                    assert {tuple(patch["project_ids"]) for patch in patches} == ({(), ("project-1",)} if scope_key == "project-1" else {()})
+                    assert {tuple(patch["project_ids"]) for patch in patches} == ({(), ("project-1",)} if scope_key == "project-1" else {tuple(selected_projects)})
                     assert len(patches) == (3 if scope_key == "project-1" else 1)
-                    patch = next(patch for patch in patches if patch["project_ids"] == [] and patch.get("scope_key", "project-1") == scope_key)
+                    patch = next(patch for patch in patches if patch["project_ids"] == selected_projects and patch.get("scope_key", "project-1") == scope_key)
                     receipt = patch["receipt"]
                     runtime_first = apply_runtime_ack(result, field=field)
                     assert runtime_first.manifest.content_hash == receipt["target_root"]
@@ -1172,7 +1176,7 @@ def test_scalar_edit_full_flow_context_binding(postgres_dsn, monkeypatch, scope_
                         revision=revision + 1))
                     footer_deltas.append(result.authoritative["committed_delta"]["projects"]["project-1"]["flow_footer_delta"])
                     patch = next(patch for patch in result.authoritative["committed_delta"]["projects"]["project-1"]["flow_scope_patches"]
-                                 if patch["project_ids"] == [] and patch.get("scope_key", "project-1") == scope_key)
+                                 if patch["project_ids"] == selected_projects and patch.get("scope_key", "project-1") == scope_key)
                     receipt = patch["receipt"]
                     runtime_second = apply_runtime_ack(result, field=field)
                     assert runtime_second.manifest.content_hash == receipt["target_root"]
@@ -1242,7 +1246,7 @@ def test_scalar_edit_full_flow_context_binding(postgres_dsn, monkeypatch, scope_
                 item = result.authoritative["committed_delta"]["projects"]["project-1"]["flow_leaf_change"]
                 assert item["normalization_scope"] == {"scope_key": "project-1", "project_ids": ["project-1"],
                                                        "presentation_contract_version": PRESENTATION_CONTRACT_VERSION}
-                if scope_key == "project-1":
+                if scope_key == "project-1" or selected_projects:
                     assert item["upsert"] == after_rows["published-1-0"]
                 else:
                     # Project and organization images have different native
