@@ -322,7 +322,11 @@ def _flow_shared_vectors(rows):
         for source in (row, row["values"]):
             for field in _FLOW_SHARED_VECTOR_FIELDS:
                 value = source.get(field)
-                if isinstance(value, (list, tuple)) and len(value) >= 2 and all(isinstance(item, str) for item in value):
+                if isinstance(value, (list, tuple)) and len(value) >= 2:
+                    try:
+                        sum(map(str.__len__, value))
+                    except TypeError:
+                        continue
                     key = tuple(value)
                     counts[key] = counts.get(key, 0) + 1
     vectors = [key for key, count in counts.items() if count > 1]
@@ -356,8 +360,15 @@ def _flow_row_array(fields, source, vector_indices, vector_positions, *, prepare
     # never need a vector lookup or a fresh field-type decision on each row.
     for index in vector_positions:
         value = values[index]
-        if isinstance(value, (list, tuple)) and all(isinstance(item, str) for item in value):
-            reference = vector_indices.get(tuple(value))
+        if isinstance(value, (list, tuple)):
+            # Validate strings through their native descriptor, avoiding one
+            # Python generator/type-dispatch call per sibling. Keep validation:
+            # custom objects may compare equal to strings without being JSON.
+            try:
+                sum(map(str.__len__, value))
+                reference = vector_indices.get(tuple(value))
+            except TypeError:
+                reference = None
             if reference is not None:
                 references.append([index, reference])
                 values[index] = None

@@ -1257,3 +1257,31 @@ def test_edit_template_or_binding_tampering_never_passes_authoritative_hash(faul
     frames[-1]["body_sha256"] = hashlib.sha256(prefix).hexdigest()
     with pytest.raises(FlowBundleError):
         read_flow_bundle([gzip.compress(prefix + json.dumps(frames[-1]).encode() + b"\n")])
+
+
+@pytest.mark.parametrize("value,expected", [(["a", "b"], ([None], [[0, 0]])),
+    ([1, 2], ([[1, 2]], [])), ([["a"], "b"], ([[["a"], "b"]], [])),
+    ([None, True], ([[None, True]], []))])
+def test_vector_reference_lookup_preserves_non_string_values(value, expected):
+    from business_api.runtime_snapshot_transfer import _flow_row_array
+
+    assert _flow_row_array(["record_row_ids"], {"record_row_ids": value},
+                           {("a", "b"): 0}, [0]) == expected
+
+
+def test_vector_lookup_does_not_admit_non_json_string_impostor():
+    from business_api.runtime_snapshot_transfer import _flow_row_array, _flow_shared_vectors
+
+    class Impostor:
+        def __hash__(self):
+            return hash("a")
+
+        def __eq__(self, other):
+            return other == "a"
+
+    values = [Impostor(), "b"]
+    rows = [{"record_row_ids": values, "values": {}}] * 2
+    assert _flow_shared_vectors(rows) == ([], {})
+    inline, references = _flow_row_array(["record_row_ids"], rows[0], {("a", "b"): 0}, [0])
+    assert inline[0] is values
+    assert references == []

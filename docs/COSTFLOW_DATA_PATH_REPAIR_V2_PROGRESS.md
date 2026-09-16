@@ -19,6 +19,30 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Reduce repeated Python dispatch in FLOW sibling-vector checks (2026-09-16)
+
+- Profiled a fixed 4,000-row, 150-extra-column encoding fixture. Shared-vector
+  collection and reference lookup repeatedly dispatched a Python generator/type
+  check for each sibling string. Replaced these checks with the native string
+  descriptor via `sum(map(str.__len__, value))`; non-string/nested/custom values
+  remain inline or excluded from the catalog. No wire format or limits change.
+- Rejected an identity-cache prototype: equal vectors may be separate objects,
+  and the experiment did not establish a benefit. No such cache remains.
+- Serial old/new/new/old stage CPU, eight iterations on identical input:
+  5640.625 / 3953.125 / 3875 / 5328.125 ms (about 29% lower for the changed stage).
+  Full encode CPU was noisy: 1750 / 1468.75 / 1609.375 / 1406.25 ms, so no material
+  end-to-end improvement is claimed. Decoded bytes were identical at 2,461,947.
+- Existing plus non-string/nested vector contracts: 207 passed
+  (`flow-vector-native-final.xml`); Ruff passed. An additional impostor regression
+  preserves rejection of arbitrary objects comparing equal to catalog strings.
+  It and the real PostgreSQL/separate-process complete transport path passed
+  (`flow-vector-api-final.xml`, 2 tests). No public behavior changed; generated
+  documentation and the full Gate remain reserved for the final stable candidate.
+- This diagnostic fixture is not full-scale acceptance. The last complete FLOW
+  result still misses the 15-second requirement; host resource anomaly, complete
+  path cost, true client rendering and other V2 requirements remain outstanding.
+
+
 ### Advance existing FLOW heads across permission profiles (2026-09-16)
 
 - Reproduced stale server authority hidden by matching client roots: an editor's
