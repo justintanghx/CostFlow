@@ -3952,6 +3952,10 @@ Migration 084 adds a staged source-operation before-image store. The internal
 an existing matching import audit. It saves one checksummed gzip body containing
 valid root/input bindings and content-deduplicated changed-row images; differing
 project/organization cursor bindings remain distinct. Duplicate operation keys
-cannot overwrite old state. It neither commits nor publishes. Ordinary/Ramp
-imports do not call this helper yet: source completion admission, consumption,
-retirement and client application remain required before activating this path.
+cannot overwrite old state. It neither commits nor publishes. Ordinary and Ramp
+v2 source imports call it after audit insertion and before any source overwrite,
+under the existing import gate. Migration 083 and earlier skip preparation;
+unchanged imports and imports without a valid complete read baseline save none.
+Preparation and source/audit/job writes share rollback. Source completion
+admission, consumption, retirement and client application remain required before
+this candidate's source-delta path is ready for deployment.

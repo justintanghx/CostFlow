@@ -30,6 +30,10 @@ async def prepare_source_flow_images(cur, *, user, operation_id, audit_id, sourc
         raise ValueError("FLOW source preparation record identities are malformed")
     if not source_records:
         return None
+    # Rolling upgrades retain the old source import path until migration 084.
+    await cur.execute("select to_regclass('business_source_flow_preparations') is not null as supported")
+    if not (await cur.fetchone())["supported"]:
+        return None
     await cur.execute("select 1 from business_mutations where audit_id=%s and operation_id=%s "
         "and operation='import' and entity_type='source_rows'", (audit_id, operation_id))
     if await cur.fetchone() is None:

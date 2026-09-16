@@ -704,7 +704,37 @@ def test_single_leaf_edit_produces_and_publishes_only_its_financial_project(
     _run_async(scenario())
 
 
-async def _refresh(dsn, source_key, *, delta=False, expect_resolved_counts=False):
+def _complete_source_flow(dsn, user, scope_key):
+    import selectors
+
+    from business_api.change_events import PostgresChangeEventStore
+    from business_api.postgres_read_models import PostgresReadModelProvider
+    from costflow.services.flow_bundle import read_flow_bundle
+    from costflow.services.runtime_presentation import PRESENTATION_CONTRACT_VERSION
+    from tests.test_business_api_runtime_events import _client, _headers
+
+    class Auth:
+        async def user_from_bearer(self, token):
+            return user
+
+    reader_repository = PostgresBusinessRepository(dsn)
+    provider = PostgresReadModelProvider(dsn)
+    events = PostgresChangeEventStore(dsn, connection_pool=reader_repository._pool)
+    headers = {**_headers(), "X-CostFlow-Flow-Bundle": "flow_bundle.v1",
+        "X-CostFlow-Flow-Root": "flow_bucket_root.v1", "X-CostFlow-Flow-Row-Hash": "flow_row_buckets.v1",
+        "X-CostFlow-Presentation-Contract": PRESENTATION_CONTRACT_VERSION}
+    try:
+        with _client(events, repository=reader_repository, provider=provider, auth_backend=Auth(),
+                backend_options={"loop_factory": lambda: asyncio.SelectorEventLoop(selectors.SelectSelector())}) as client:
+            with client.stream("GET", "/runtime/snapshots", params={"scope_key": scope_key, "view_key": "flow",
+                    "complete_flow": "true"}, headers=headers) as response:
+                assert response.status_code == 200, response.read()
+                return read_flow_bundle(response.iter_raw())
+    finally:
+        provider.close()
+
+
+async def _refresh(dsn, source_key, *, delta=False, expect_resolved_counts=False, prepare_flow=False):
     repository = PostgresBusinessRepository(dsn)
     user = UserContext(user_id="alice", role="super_admin")
     rows = [{"record_key": f"{source_key}:request:{key}", "request_no": f"20260906{index:02}",
@@ -897,8 +927,52 @@ async def _refresh(dsn, source_key, *, delta=False, expect_resolved_counts=False
         partial, _ = await commit([same[0]], second.revision, mode="incremental")
         assert not partial.business_changed and not partial.queued_jobs
         assert await read("select * from business_dependency_revisions order by scope_key") == dependencies
+        if prepare_flow:
+            before_flow = await asyncio.to_thread(_complete_source_flow, dsn, user, "project-1")
+            assert await read("select * from business_source_flow_preparations") == []
+            from psycopg import AsyncCursor
+
+            execute = AsyncCursor.execute
+            async def fail_source_write(cursor, sql, params=None, **kwargs):
+                if "insert into source_transactions(" in " ".join(str(sql).lower().split()):
+                    await execute(cursor, "select count(*) as count from business_source_flow_preparations")
+                    assert (await cursor.fetchone())["count"] == 1
+                    raise RuntimeError("source storage failed after preparation")
+                return await execute(cursor, sql, params, **kwargs)
+
+            tables = ("source_transactions", "business_mutations", "business_revisions", "business_compute_jobs",
+                      "business_change_events", "business_dependency_revisions", "business_source_flow_preparations")
+            async def state():
+                return {table: await read(f"select to_jsonb(t) as row from {table} t order by to_jsonb(t)::text") for table in tables}
+            before_failure = await state()
+            with pytest.MonkeyPatch.context() as fault:
+                fault.setattr(AsyncCursor, "execute", fail_source_write)
+                with pytest.raises(RuntimeError, match="after preparation"):
+                    await commit([{**rows[0], "amount": "15", "flow_split_amount": "15"}, rows[1]], partial.revision)
+            assert await state() == before_failure
         # Change A, remove C, preserve B and its published leaf byte for byte.
-        changed, _ = await commit([{**rows[0], "amount": "15", "flow_split_amount": "15"}, rows[1]], partial.revision)
+        changed, changed_request = await commit([{**rows[0], "amount": "15", "flow_split_amount": "15"}, rows[1]], partial.revision)
+        if prepare_flow:
+            import gzip
+            import hashlib
+            import json
+
+            preparations = await read("select operation_id,content_hash,body_gzip from business_source_flow_preparations")
+            assert len(preparations) == 1 and preparations[0]["operation_id"] == changed_request.client_import_id
+            raw = gzip.decompress(bytes(preparations[0]["body_gzip"]))
+            assert hashlib.sha256(raw).hexdigest() == preparations[0]["content_hash"]
+            prepared = json.loads(raw)
+            assert prepared["source_records"] == [[source_key, rows[index]["record_key"]] for index in (0, 2)]
+            assert len(prepared["scopes"]) == 1 and len(prepared["images"]) == 2
+            assert prepared["scopes"][0]["root"] == before_flow["payload"]["rows"].bucket_index.root
+            before_rows = {row["row_key"]: row for row in before_flow["payload"]["rows"]}
+            from costflow.services.flow_bucket_hash import _hash, bucket_id
+
+            for image in prepared["images"].values():
+                assert image["values"] == before_rows[image["row_key"]]["values"]
+                assert _hash(image) == before_flow["payload"]["rows"].bucket_index.row_hashes(bucket_id(image["row_key"]))[image["row_key"]]
+            assert await commit([], 0, request=changed_request) == (changed, changed_request)
+            assert await read("select operation_id,content_hash,body_gzip from business_source_flow_preparations") == preparations
         assert {row["record_key"]: row for row in await read(
             "select *,xmin::text as physical_version from business_flow_leaf_financial_fingerprints")} == original_financial_inputs
         assert changed.business_changed and changed.revision == 2
@@ -947,7 +1021,11 @@ async def _refresh(dsn, source_key, *, delta=False, expect_resolved_counts=False
             generation = (await read("select revision from business_dependency_revisions where scope_key='global'"))[0]["revision"]
             supplemented, _ = await commit([rows[2]], restored.revision, mode="incremental")
             assert not supplemented.business_changed
-            assert (await read("select revision from business_dependency_revisions where scope_key='global'"))[0]["revision"] == generation + 1
+            repair_increment = 0 if expect_resolved_counts else 1
+            assert (await read("select revision from business_dependency_revisions where scope_key='global'"))[0]["revision"] == generation + repair_increment
+            if expect_resolved_counts:
+                assert supplemented.queued_jobs[0].request_scope["scope_version"] == 2
+                assert supplemented.queued_jobs[0].request_scope["vendor_input_repair"] is True
             assert [job.job_type for job in supplemented.queued_jobs] == [
                 "rebuild_vendor_resolution", "recalculate_supplier_rollups", "recalculate_project_rollups"]
             finished = await repository.run_queued_compute_jobs(max_jobs=3)
@@ -1474,6 +1552,7 @@ def test_vendor_repair_rejects_unconsumed_or_incomplete_flow_before_output_write
     _run_async(scenario())
 
 
+@pytest.mark.parametrize("postgres_dsn", ["084"], indirect=True)
 @pytest.mark.parametrize("change_kind", ["amount", "retire"])
 def test_ramp_change_queues_only_resolved_financial_project(postgres_dsn, monkeypatch, change_kind):
     from tests.test_postgres_ramp_reconciliation import _bind_request, _request, _row
@@ -1512,10 +1591,49 @@ def test_ramp_change_queues_only_resolved_financial_project(postgres_dsn, monkey
             changed = {**rows[0], "amount": "12", "flow_split_amount": "12",
                        "canonical_content_hash": "e" * 64,
                        "canonical_fields": {**rows[0]["canonical_fields"], "amount": "12"}}
+            before_flow = await asyncio.to_thread(_complete_source_flow, postgres_dsn, user, "A")
             request = await _bind_request(repository, _request(rows=[changed, rows[1]] if change_kind == "amount" else [rows[1]],
                 base_revision=imported.revision, key=uuid.uuid4().hex))
+            from psycopg import AsyncCursor
+
+            execute = AsyncCursor.execute
+            async def fail_ramp_write(cursor, sql, params=None, **kwargs):
+                statement = " ".join(str(sql).lower().split())
+                if "insert into source_transactions(" in statement or "update source_transactions " in statement:
+                    await execute(cursor, "select count(*) as count from business_source_flow_preparations")
+                    assert (await cursor.fetchone())["count"] == 1
+                    raise RuntimeError("Ramp storage failed after preparation")
+                return await execute(cursor, sql, params, **kwargs)
+
+            async def import_state():
+                async with repository._pool.connection() as conn:
+                    return {table: await (await conn.execute(f"select to_jsonb(t) as row from {table} t order by to_jsonb(t)::text")).fetchall()
+                            for table in ("source_transactions", "business_mutations", "business_revisions", "business_compute_jobs",
+                                          "business_change_events", "business_dependency_revisions", "business_source_flow_preparations")}
+            before_failure = await import_state()
+            with monkeypatch.context() as fault:
+                fault.setattr(AsyncCursor, "execute", fail_ramp_write)
+                with pytest.raises(RuntimeError, match="Ramp storage failed"):
+                    await repository.import_source(request, user=user, impact=impact,
+                        operation_id=request.client_import_id, diagnostics_id="ramp-fault")
+            assert await import_state() == before_failure
             response = await repository.import_source(request, user=user, impact=impact,
                 operation_id=request.client_import_id, diagnostics_id="ramp-change")
+            import gzip
+            import json
+
+            async with repository._pool.connection() as conn:
+                saved = await (await conn.execute("select operation_id,body_gzip from business_source_flow_preparations")).fetchall()
+                assert len(saved) == 1 and saved[0]["operation_id"] == request.client_import_id
+                prepared = json.loads(gzip.decompress(bytes(saved[0]["body_gzip"])))
+                assert len(prepared["scopes"]) == 1 and len(prepared["images"]) == 1
+                assert prepared["scopes"][0]["root"] == before_flow["payload"]["rows"].bucket_index.root
+                old_row = list(before_flow["payload"]["rows"])[0]
+                assert next(iter(prepared["images"].values()))["values"] == old_row["values"]
+                from costflow.services.flow_bucket_hash import _hash, bucket_id
+
+                assert _hash(next(iter(prepared["images"].values()))) == before_flow["payload"]["rows"].bucket_index.row_hashes(
+                    bucket_id(old_row["row_key"]))[old_row["row_key"]]
             assert response.queued_jobs
             assert all(job.request_scope.get("scope_version") == 2 for job in response.queued_jobs)
             assert all(len(job.request_scope["source_records"]) == 1 for job in response.queued_jobs)
@@ -1601,6 +1719,13 @@ def test_partial_inventory_reads_only_submitted_identities(postgres_dsn):
 def test_resolved_source_publication_preserves_exact_work_counts(postgres_dsn, monkeypatch):
     monkeypatch.setenv("BUSINESS_PROJECT_PUBLICATION_MODE", "deferred_v1")
     _run_async(_refresh(postgres_dsn, "speed_lark", delta=True, expect_resolved_counts=True))
+
+
+@pytest.mark.parametrize("postgres_dsn", ["084"], indirect=True)
+@pytest.mark.parametrize("source_key", ["speed_lark", "payment_lark"])
+def test_source_import_preserves_complete_flow_before_images(postgres_dsn, monkeypatch, source_key):
+    monkeypatch.setenv("BUSINESS_PROJECT_PUBLICATION_MODE", "deferred_v1")
+    _run_async(_refresh(postgres_dsn, source_key, delta=True, expect_resolved_counts=True, prepare_flow=True))
 
 
 def test_projection_work_counts_do_not_invent_unknown_financial_counts():

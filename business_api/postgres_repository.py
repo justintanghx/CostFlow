@@ -2148,6 +2148,12 @@ class PostgresBusinessRepository:
                     ),
                 )
 
+                if source_scope_v2:
+                    from .source_flow_preparation import prepare_source_flow_images
+
+                    await prepare_source_flow_images(cur, user=user, operation_id=operation_id, audit_id=audit_id,
+                        source_records=tuple((SOURCE_RAMP, key) for key in scoped_keys),
+                        project_ids=tuple(comparison_projects))
                 affected_record_keys: list[str] = []
                 raw_audit_record_keys: list[str] = []
                 manual_rebases: list[dict[str, object]] = []
@@ -2694,6 +2700,13 @@ class PostgresBusinessRepository:
                         "",
                     ),
                 )
+                if source_scope_v2:
+                    from .source_flow_preparation import prepare_source_flow_images
+
+                    await prepare_source_flow_images(cur, user=user, operation_id=operation_id, audit_id=audit_id,
+                        source_records=tuple((source_key, key) for key in sorted(
+                            {str(row["record_key"]).strip() for row in changes.changed_rows} | set(changes.removed_keys))),
+                        project_ids=tuple(source_comparison_projects))
                 affected_record_keys = list(changes.removed_keys)
                 if changes.removed_keys:
                     await cur.execute(

@@ -19,6 +19,36 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Capture old FLOW images in actual source import transactions (2026-09-16)
+
+- Wired ordinary full/delta source import and the separate Ramp reconciliation
+  path into the preparation helper after audit creation, before overwrites,
+  tombstones or manual rebases. Both callers already hold the source import gate.
+  Inputs are exact changed source identities and comparison/read project scope,
+  not an expanded financial write set. Missing migration 084 is a compatibility
+  no-op; unchanged imports and absent/currently invalid read heads save nothing.
+- Extended real source refresh integration: build a complete baseline through
+  the HTTP API, change one source and remove another, check saved values/root
+  against the old bundle, and retry the same request without duplicating data.
+  Ramp amount and retirement cases also bind the old bundle while retaining the
+  unaffected project's financial proof and amounts. Source-write fault injection
+  verifies that an already-inserted preparation rolls back with sources, audit,
+  revisions, dependencies, queued jobs and events.
+- An initial Payment test reached all preparation assertions but failed a legacy
+  supplier-repair expectation of a global revision increment. The existing
+  deferred v2 repair intentionally stays scoped; the shared test now distinguishes
+  that mode and asserts its explicit `vendor_input_repair`/scope-version markers.
+  The legacy branch still requires its original increment.
+- The first four real import cases passed (`source-import-flow-preparation-final.xml`).
+  Final Ramp/ordinary rollback and old-schema compatibility cases: 7 passed in
+  88.40 seconds (`source-import-flow-rollback-compat.xml`). Added whole-row digest
+  assertions against the API bundle's persisted bucket index, not only value
+  equality; all four source/Ramp cases passed in 56.73 seconds
+  (`source-import-flow-exact-hash.xml`). Ruff and diff checks passed.
+  Completion publication, transition admission, preparation retirement and client
+  source-root delta application remain open. This is not end-to-end delta or
+  performance acceptance; no production writes, cleanup or full Gate occurred.
+
 ### Persist operation-bound source FLOW before-images (2026-09-16)
 
 - Added migration 084 and `source_flow_preparation.prepare_source_flow_images`.
