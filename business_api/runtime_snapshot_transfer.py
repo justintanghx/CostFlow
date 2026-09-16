@@ -374,6 +374,39 @@ def _flow_edit_template_key(field, descriptor):
     return field, tuple(fixed), fixed_payload
 
 
+def compact_flow_edit_routes(mutations, templates):
+    """Release repeated server route dictionaries as owned rows are normalized.
+
+    The cache belongs to one complete construction. Unknown descriptors remain
+    untouched; no permission, route or value is inferred by this representation.
+    """
+    from costflow.services.flow_row_store import FlowEditBindings, freeze_flow_value
+
+    if not isinstance(mutations, dict):
+        return mutations
+    bindings, variables = {}, {}
+    for field, descriptor in mutations.items():
+        key = _flow_edit_template_key(field, descriptor)
+        if key is None:
+            return mutations
+        template = templates.get(key)
+        if template is None:
+            template = freeze_flow_value({"field": field, "descriptor": {
+                name: value for name, value in descriptor.items() if name in _FLOW_EDIT_FIXED},
+                "payload": dict(key[2])})
+            templates[key] = template
+        variable = {name: value for name, value in descriptor["payload"].items() if name != "field_key"}
+        if all(type(value) is str for value in variable.values()):
+            variable_key = tuple(sorted(variable.items()))
+            if variable_key not in variables:
+                variables[variable_key] = freeze_flow_value(variable)
+            variable = variables[variable_key]
+        else:
+            variable = freeze_flow_value(variable)
+        bindings[field] = (template, descriptor["entity_id"], descriptor["expected_revision"], variable)
+    return FlowEditBindings(bindings)
+
+
 def _flow_edit_catalog(rows):
     templates, indices = [], {}
     for row in rows:

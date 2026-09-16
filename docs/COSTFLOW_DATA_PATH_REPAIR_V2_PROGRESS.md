@@ -19,6 +19,32 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Compact generated server edit routes during normalization (2026-09-16)
+
+- Complete-FLOW normalization previously retained generated full descriptor and
+  payload dictionaries until encoding ended. It now compacts each owned row as
+  produced using the same immutable mapping representation as the decoder.
+  Templates are shared only within this construction; unknown descriptor
+  extensions remain lossless original mappings. No protocol/authority change.
+- `.codex/flow-server-compact-routes.xml`: 30 normalization/contract tests pass;
+  owned/raw row release and canonical equality against ordinary normalization
+  are checked, alongside shared template identity. The 4 extension cases in
+  `.codex/flow-server-route-extensions.xml` verify unknown/null descriptors and
+  nested variable payloads remain intact and compact payloads detached.
+- `.codex/flow-server-compact-full.xml`: independent server/client real HTTP
+  PostgreSQL test passed for all 40,003 rows. Server sampled private growth
+  451,256,320 bytes (430.35 MiB), RSS 445,857,792. Previous comparable run
+  private growth was 484,040,704 bytes: approximately 31.27 MiB reduction,
+  not the full descriptor-retention estimate. Other stages dominate peak too.
+- Client private growth 356,978,688 bytes; request-to-verified-result
+  55,664.84 ms, transfer/wait 42,125.90 ms, decode 13,538.94 ms. Wire gzip
+  3,634,238 bytes; decoded 53,840,764. Both memory samplers completed and
+  children exited normally. Run-to-run latency differences are not a P95 claim.
+- Server 256 MiB and cold 15-second thresholds remain unmet; full Qt/Grid
+  and repeated-operation client memory are unqualified. Next diagnosis must
+  locate stage-specific peak allocation rather than assume edit dictionaries
+  explain the remaining memory. No production write, migration or final Gate.
+
 ### Retain compact client edit bindings (2026-09-16)
 
 - The decoder previously expanded every shared edit template into a descriptor

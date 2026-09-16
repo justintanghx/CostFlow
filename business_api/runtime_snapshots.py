@@ -397,6 +397,7 @@ def normalize_runtime_snapshot(
         ),
     )
     rows = owned_rows if owned_rows is not None else []
+    edit_templates = {}
     for position, row in enumerate(source_rows):
         normalized_row = _normalize_row(
             clean_view,
@@ -406,6 +407,10 @@ def normalize_runtime_snapshot(
             presentation_contract_version=presentation_contract_version,
         )
         if owned_rows is not None:
+            from .runtime_snapshot_transfer import compact_flow_edit_routes
+
+            normalized_row["field_mutations"] = compact_flow_edit_routes(
+                normalized_row["field_mutations"], edit_templates)
             rows[position] = normalized_row
         else:
             rows.append(normalized_row)

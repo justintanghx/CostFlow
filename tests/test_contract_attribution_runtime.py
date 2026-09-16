@@ -84,6 +84,13 @@ def test_consumed_flow_normalization_releases_processed_rows_and_matches_referen
     result = normalize_runtime_snapshot("flow", native, consume_flow_rows=True)
     assert result == expected
     assert result["rows"] is storage
+    from business_api.change_events import canonical_content_hash
+    from costflow.services.flow_row_store import FlowEditBindings
+
+    assert canonical_content_hash(result) == canonical_content_hash(expected)
+    routes = [row["field_mutations"] for row in result["rows"]]
+    assert all(isinstance(route, FlowEditBindings) for route in routes)
+    assert dict.__getitem__(routes[0], "remark")[0] is dict.__getitem__(routes[1], "remark")[0]
 
 
 @pytest.mark.parametrize("details", [(), [None], [{"row_id": "same"}, {"row_id": "same"}]])

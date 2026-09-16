@@ -17,6 +17,36 @@ from business_api.runtime_snapshot_transfer import (
 from costflow.services.cloud_runtime import canonical_snapshot_content_hash
 
 
+@pytest.mark.parametrize("variant", ["ordinary", "unknown", "null-option", "nested"])
+def test_server_compact_routes_preserve_descriptors_and_unknown_extensions(variant):
+    from copy import deepcopy
+
+    from business_api.runtime_snapshot_transfer import compact_flow_edit_routes
+    from costflow.services.flow_row_store import FlowEditBindings
+
+    route = {"operation": "update", "entity_type": "split_row", "entity_id": "leaf-a",
+             "field_key": "remark", "expected_revision": 3,
+             "payload": {"field_key": "remark", "project_id": "project-a"}}
+    if variant == "unknown":
+        route["future_extension"] = {"enabled": True}
+    elif variant == "null-option":
+        route["options_source"] = None
+    elif variant == "nested":
+        route["payload"]["context"] = {"flags": [True, 1, -0.0]}
+    source = {"remark": route}
+    original = deepcopy(source)
+    compact = compact_flow_edit_routes(source, {})
+    assert json.dumps(compact, sort_keys=True) == json.dumps(original, sort_keys=True)
+    if variant in {"unknown", "null-option"}:
+        assert compact is source
+    else:
+        assert isinstance(compact, FlowEditBindings)
+        route["payload"]["project_id"] = "changed"
+        if variant == "nested":
+            route["payload"]["context"]["flags"].append(False)
+        assert compact == original
+
+
 @pytest.mark.parametrize("value,expected", [(1, "1"), ("2", "2"), ("flow:17:900", "17")])
 def test_flow_data_revision_excludes_only_a_valid_notification_cursor(value, expected):
     from business_api.runtime_snapshot_transfer import flow_projection_data_revision

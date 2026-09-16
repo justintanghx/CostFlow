@@ -161,6 +161,10 @@ row/value collection. The complete FLOW builder transfers ownership of its
 native row list and replaces processed entries with normalized rows, releasing
 the original dictionaries progressively. A failed candidate is discarded;
 ordinary normalizer callers still retain their input unchanged.
+The consumed complete-FLOW normalizer also compacts generated edit routes as
+each row is produced, sharing fixed templates within that construction. Unknown
+descriptor extensions retain their original structure. This does not change
+permissions, canonical values or the wire protocol.
 Decoded edit routes retain immutable shared templates and per-row bindings;
 the complete descriptor is assembled only when a consumer accesses it. Existing
 mapping, JSON, validation and edit consumers still see the same descriptor and
