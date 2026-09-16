@@ -7,6 +7,45 @@ from .flow_row_store import FlowRowStore, freeze_flow_value
 from .scalar_flow_delta import assemble_flow_candidate
 
 
+def source_flow_event_patch(scope, event):
+    """Validate source notification identity before consulting a local baseline."""
+    from .scalar_edit_delta import value_hash
+
+    if (scope.view_key != "flow" or not isinstance(event.payload, dict)
+            or "source_flow_delta" not in event.payload):
+        return None
+    if (event.scope != scope or event.operation != "source_flow_published"
+            or event.entity_type != "source_rows" or event.revision_scope != "collection"
+            or event.is_deleted or event.field_key or not event.operation_id
+            or value_hash(event.payload) != event.content_hash):
+        raise ValueError("source FLOW event binding mismatch")
+    delta = event.payload["source_flow_delta"]
+    if (not isinstance(delta, dict) or set(delta) != {"schema_version", "preparation_hash", "publication_scope_hashes", "patches"}
+            or delta["schema_version"] != "source_flow_delta.v1"
+            or not isinstance(delta["preparation_hash"], str)
+            or re.fullmatch(r"[0-9a-f]{64}", delta["preparation_hash"]) is None):
+        raise ValueError("source FLOW event schema is invalid")
+    scopes, patches = delta["publication_scope_hashes"], delta["patches"]
+    if (not isinstance(scopes, list) or not scopes or any(not isinstance(key, str)
+            or re.fullmatch(r"[0-9a-f]{64}", key) is None for key in scopes)
+            or scopes != sorted(set(scopes)) or not isinstance(patches, list) or len(patches) > 1):
+        raise ValueError("source FLOW event scope set is invalid")
+    if not patches:
+        return None  # Server permission filtering can remove this scope's patch.
+    patch = patches[0]
+    receipt = patch["receipt"]
+    identity = "source-flow:" + value_hash({"org_id": scope.org_id,
+        "operation_id": event.operation_id, "scope_hash": receipt["scope_hash"]})
+    if (receipt["scope_hash"] not in scopes or event.event_id != identity
+            or event.audit_id != identity or event.diagnostics_id != identity
+            or event.scope_key != patch["scope_key"] or event.revision != receipt["target_revision"]
+            or event.operation_id != receipt["operation_id"]):
+        raise ValueError("source FLOW event identity differs from its receipt")
+    if patch["scope_key"] != scope.project_id or tuple(patch["project_ids"]) != scope.project_ids:
+        return None
+    return patch
+
+
 def prepare_source_flow_candidate(snapshot, patch, *, operation_id, event_sequence):
     """Build an isolated candidate from an authenticated, digest-verified event.
 

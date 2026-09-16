@@ -4070,5 +4070,10 @@ candidate assembler and immutable row store. It replaces candidate directories
 and source coverage in an isolated payload, checks every target shared-context
 reference, applies upserts/deletions and verifies the resulting complete root.
 Unchanged row objects remain shared; verification failure leaves the original
-snapshot intact. This is an assembly boundary only: authenticated source-event
-dispatch, cache activation and visible Grid publication are not yet wired.
+snapshot intact. The subscriber now verifies the source event digest, immutable
+event identity, operation and scope binding before activating its exact-root
+successor through the existing encrypted bucket cache. Epoch/base changes during
+assembly prevent activation; duplicate covered events do not rewrite the cache.
+Visible Grid insertion/deletion still needs incremental wiring. The preceding
+import/projection notification sequence and full-scale performance must also be
+qualified before enabling source deltas by default.

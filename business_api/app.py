@@ -2021,6 +2021,9 @@ def create_app(
             # and attaches metadata outside the receipt's content hash.
             if isinstance(item.authoritative.get("committed_delta"), dict):
                 return {}
+            if (item.operation == "source_flow_published"
+                    and isinstance(item.authoritative.get("source_flow_delta"), dict)):
+                return {}
             if str(item.entity_type or "") in {"source_metadata", "financial_ledger", "edit_history"}:
                 return {}
             if canonical_view_key(view_key) != "flow":

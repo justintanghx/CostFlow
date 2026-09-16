@@ -2752,6 +2752,39 @@ class HttpCloudRuntime:
             _validate_recoverable_mutation(item)
         return tuple(items)
 
+    def _try_apply_source_flow_event(self, scope, event):
+        """Activate an authenticated source successor over its exact cached root."""
+        from .source_flow_delta import prepare_source_flow_candidate, source_flow_event_patch
+
+        try:
+            patch = source_flow_event_patch(scope, event)
+            if patch is None:
+                return None
+            key = _scope_key(scope)
+            with self._authority_lock:
+                current = self._memory_snapshots.get(key)
+                if self._closed or current is None:
+                    return None
+                epoch = self._scope_epoch(scope)
+                if (epoch == self._scope_validation_versions.get(key, 0)
+                        and current.manifest.event_sequence >= event.sequence):
+                    return ()
+            target = prepare_source_flow_candidate(current, patch,
+                operation_id=event.operation_id, event_sequence=event.sequence)
+            if target is None:
+                return None
+            with self._authority_lock:
+                if (self._closed or self._scope_epoch(scope) != epoch
+                        or self._memory_snapshots.get(key) is not current):
+                    return None
+                target = self._cache.commit_flow_candidate(target, base=current)
+                self._memory_snapshots[key] = target
+                self._known_hashes[key] = target.manifest.content_hash
+                self._mark_scope_validated(scope, epoch)
+                return (target,)
+        except (ValueError, TypeError, KeyError) as exc:
+            raise SnapshotVerificationError("source FLOW event verification failed") from exc
+
     def _try_apply_scalar_flow_event(self, scope, event):
         """Consume the same complete-root receipt over ACK or scoped SSE."""
         from .scalar_edit_delta import verified_scalar_delta
@@ -2973,6 +3006,16 @@ class HttpCloudRuntime:
                             if not publication_observation_pending:
                                 last_sequence = observed_sequence
                         yield event
+                        continue
+                    source_candidates = self._try_apply_source_flow_event(scope, event)
+                    if source_candidates is not None:
+                        last_sequence = observed_sequence = event.sequence
+                        publication_observation_pending = False
+                        if source_candidates:
+                            snapshot, = source_candidates
+                            yield replace(event, revision=snapshot.manifest.revision,
+                                content_hash=snapshot.manifest.content_hash, event_type="snapshot_reloaded",
+                                payload=snapshot.payload, previous_content_hash=known_hash, source_status_refresh=True)
                         continue
                     flow_candidates = self._try_apply_scalar_flow_event(scope, event)
                     if flow_candidates is not None:

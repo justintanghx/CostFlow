@@ -704,7 +704,7 @@ def test_single_leaf_edit_produces_and_publishes_only_its_financial_project(
     _run_async(scenario())
 
 
-def _complete_source_flow(dsn, user, scope_key):
+def _complete_source_flow(dsn, user, scope_key, *, event_after=None):
     import selectors
 
     from business_api.change_events import PostgresChangeEventStore
@@ -726,10 +726,37 @@ def _complete_source_flow(dsn, user, scope_key):
     try:
         with _client(events, repository=reader_repository, provider=provider, auth_backend=Auth(),
                 backend_options={"loop_factory": lambda: asyncio.SelectorEventLoop(selectors.SelectSelector())}) as client:
+            if event_after is not None:
+                from unittest.mock import patch
+
+                import business_api.app as api
+                from costflow.services.cloud_runtime import CloudScope, _iter_sse_events
+
+                actual_stream = api.sse_event_stream
+
+                async def one_frame(*args, **kwargs):
+                    stream = actual_stream(*args, **kwargs)
+                    try:
+                        yield await anext(stream)
+                    finally:
+                        await stream.aclose()
+
+                with patch.object(provider, "complete_flow_projection_at_event",
+                        side_effect=AssertionError("source event attempted complete FLOW reconstruction")), \
+                        patch.object(api, "sse_event_stream", one_frame):
+                    response = client.get("/events", params={"scope_key": scope_key, "view_key": "flow",
+                        "last_event_id": event_after}, headers=headers)
+                assert response.status_code == 200
+                scope = CloudScope(user.user_id, "local", scope_key, "flow")
+                return tuple(_iter_sse_events(response.iter_lines(), scope=scope, stop_event=None))
             with client.stream("GET", "/runtime/snapshots", params={"scope_key": scope_key, "view_key": "flow",
                     "complete_flow": "true"}, headers=headers) as response:
                 assert response.status_code == 200, response.read()
-                return read_flow_bundle(response.iter_raw())
+                bundle = read_flow_bundle(response.iter_raw())
+            preferences = client.get("/runtime/flow/preferences", params={"scope_key": scope_key}, headers=headers)
+            assert preferences.status_code == 200
+            bundle["payload"]["preferences"] = preferences.json()["preferences"]
+            return bundle
     finally:
         provider.close()
 
@@ -1270,6 +1297,46 @@ async def _refresh(dsn, source_key, *, delta=False, expect_resolved_counts=False
                     prepare_source_flow_candidate(baseline, invalid,
                         operation_id=loaded["operation_id"], event_sequence=event["event_sequence"])
                 assert baseline.payload["rows"].bucket_index.root == published_patch["receipt"]["base_root"]
+            from dataclasses import replace
+            from pathlib import Path
+            from tempfile import TemporaryDirectory
+
+            from costflow.services.cloud_runtime import (
+                HttpCloudRuntime,
+                SessionReady,
+                SnapshotVerificationError,
+                VerifiedSnapshotStore,
+            )
+            from tests.test_cloud_runtime import _Adapter, _Protector
+
+            delivered = (await read("select * from business_change_events where event_id=%s", (event["event_id"],)))[0]
+            notification, = await asyncio.to_thread(_complete_source_flow, dsn, user, "project-1",
+                event_after=delivered["delivery_sequence"] - 1)
+            assert notification.operation_id == delivered["operation_id"]
+            assert notification.payload == delivered["authoritative_result"]
+
+            class SourceAdapter(_Adapter):
+                def ensure_session_ready(self):
+                    return SessionReady(user.user_id, "source-session", True)
+
+            with TemporaryDirectory(prefix="costflow-source-client-") as folder:
+                cache = VerifiedSnapshotStore(Path(folder) / "source.sqlite", protector=_Protector())
+                adapter = SourceAdapter([baseline.manifest], [baseline], [[notification]])
+                runtime = HttpCloudRuntime(adapter, cache=cache)
+                runtime.load_authoritative_snapshot(scope)
+                for field in ("content_hash", "event_id", "audit_id", "operation_id"):
+                    with pytest.raises(SnapshotVerificationError):
+                        runtime._try_apply_source_flow_event(scope, replace(notification, **{field: "invalid"}))
+                    assert cache.load_current(scope).manifest.content_hash == baseline.manifest.content_hash
+                subscription = runtime.subscribe_scope_changes(scope, last_event_id=baseline.manifest.event_sequence)
+                received = next(subscription)
+                subscription.close()
+                assert received.event_type == "snapshot_reloaded" and received.source_status_refresh
+                activated = runtime.load_cached_complete_snapshot(scope)
+                assert activated.manifest.content_hash == candidate.manifest.content_hash
+                assert cache.load_current(scope).payload["rows"].bucket_index.root == candidate.manifest.content_hash
+                assert runtime._try_apply_source_flow_event(scope, notification) == ()
+                assert (adapter.manifest_calls, adapter.snapshot_calls) == (1, 1)
             return
         await finish(35)
         if prepare_flow:

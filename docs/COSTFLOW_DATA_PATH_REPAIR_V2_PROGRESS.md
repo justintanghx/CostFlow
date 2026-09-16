@@ -19,6 +19,34 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Connect source SSE verification and encrypted-cache activation (2026-09-16)
+
+- Added source event validation for digest, deterministic event/audit identity,
+  operation, scope, publication scope set and revision. The runtime activates
+  the verified successor only if its cached base and authority epoch still match;
+  duplicate covered events are ignored. The subscription emits the verified
+  snapshot using the existing display notification contract.
+- The initial cache tests exposed missing preference retrieval in the test
+  reader; it now calls the same separate preference endpoint as the desktop.
+  Corrected Speed test passed in 24.97 s.
+- Testing real `/events` responses then exposed a production-path amplification:
+  `enrich_flow_event` rebuilt complete FLOW for a source event that already had
+  its immutable patch. All four guarded cases failed on that extra read
+  (`source-flow-client-sse-cache.xml`). Source publications now skip that
+  enrichment, like committed scalar receipts; scope filtering still runs.
+- The first corrected HTTP test waited indefinitely for the long-lived stream
+  to close. Its two verified launcher/worker processes were stopped; the test
+  now uses the existing one-real-frame SSE wrapper with generator close.
+  All four cases passed in 68.29 s (`source-flow-client-sse-cache-bounded.xml`):
+  real endpoint/decoder/subscriber, no complete server reconstruction, one
+  initial manifest/snapshot read only, changed encrypted-cache root, invalid
+  identity rejection and duplicate-event no-op.
+- Eight existing source/scalar SSE permission-filter cases passed in 12.81 s
+  (`source-flow-sse-filter-regression.xml`); Ruff and diff checks passed.
+- This does not yet qualify the entire import notification sequence, independent
+  desktop convergence or incremental Grid insertion/deletion. No feature flag
+  is enabled by this slice and no performance acceptance is claimed.
+
 ### Assemble client source FLOW candidates using the existing row store (2026-09-16)
 
 - Extracted the verified candidate assembler used by scalar edits, and added
