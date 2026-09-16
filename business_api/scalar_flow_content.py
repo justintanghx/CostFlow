@@ -12,21 +12,36 @@ from .read_models import ReadModelUnavailable
 
 async def capture_scalar_flow_baselines(cur, *, user, leaf):
     """Capture existing complete scopes before this operation increments inputs."""
+    return await capture_flow_change_baselines(cur, user=user, project_ids=(leaf["project_id"],))
+
+
+async def capture_flow_change_baselines(cur, *, user, project_ids):
+    """Capture valid read heads intersecting an explicit changed-project set.
+
+    This is read-baseline selection, never a financial write authorization or a
+    shared-flow closure. Capture before source/leaf inputs change in the caller's
+    protected transaction; a later publisher must still lock and verify roots.
+    """
+    if (not isinstance(project_ids, tuple) or any(not isinstance(project, str) or not project
+            or project != project.strip() for project in project_ids)):
+        raise ValueError("FLOW baseline project identities are malformed")
+    projects = tuple(sorted(set(project_ids)))
+    if not projects:
+        return ()
     await cur.execute("select exists(select 1 from pg_attribute where "
         "attrelid=to_regclass('business_flow_content_heads') and attname='data_input_hash' "
         "and not attisdropped) as supported")
     if not (await cur.fetchone())["supported"]:
         return ()
-    project = leaf["project_id"]
-    protocol = FlowContentScope(user.org_id, project, user.role, (), (), (),
+    protocol = FlowContentScope(user.org_id, "__org__", user.role, (), (), (),
         PRESENTATION_CONTRACT_VERSION, ROW_SCHEMA).identity
     protocol = {key: value for key, value in protocol.items()
                 if key not in {"scope_key", "role", "authorized_project_ids", "project_ids"}}
     await cur.execute("select scope_hash,scope_identity,manifest->>'root' as root,data_input_hash,edit_context "
         "from business_flow_content_heads where org_id=%s and scope_identity @> %s::jsonb "
-        "and (scope_identity->>'scope_key'=%s or (scope_identity->>'scope_key'='__org__' "
-        "and (scope_identity->'project_ids'='[]'::jsonb or scope_identity->'project_ids' @> %s::jsonb))) "
-        "and data_input_hash is not null", (user.org_id, Jsonb(protocol), project, Jsonb([project])))
+        "and (scope_identity->>'scope_key'=any(%s::text[]) or (scope_identity->>'scope_key'='__org__' "
+        "and (scope_identity->'project_ids'='[]'::jsonb or scope_identity->'project_ids' ?| %s::text[]))) "
+        "and data_input_hash is not null", (user.org_id, Jsonb(protocol), list(projects), list(projects)))
     heads = {row["scope_hash"]: row for row in await cur.fetchall()}
     scopes = []
     for key, head in heads.items():
@@ -57,11 +72,11 @@ async def capture_scalar_flow_baselines(cur, *, user, leaf):
         if scope.scope_key == "__org__":
             summary = head["edit_context"]["payload_metadata"]["presentation"]["metadata"]["scope_status_summary"]
             selected = summary["scope"]["authorized_project_ids"]
-            if project not in selected:
+            if not set(projects).intersection(selected):
                 continue
             keys = tuple(sorted({"__org__", *selected}))
         else:
-            keys = tuple(sorted(("__org__", project)))
+            keys = tuple(sorted(("__org__", scope.scope_key)))
         inputs = await _read_inputs(cur, scope, keys)
         sequence = max((row["delivery_sequence"] for row in inputs["events"]), default=0)
         read = FlowContentRead(scope, keys, sequence, inputs, _hash(generations[generation_key]))

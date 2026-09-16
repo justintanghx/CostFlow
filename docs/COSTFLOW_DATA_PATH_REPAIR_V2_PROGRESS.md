@@ -19,6 +19,28 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Capture FLOW baselines for explicit multi-project changes (2026-09-16)
+
+- Generalized existing scalar baseline selection into `capture_flow_change_baselines`
+  with an explicit project tuple. Scalar edits delegate to it with their one real
+  project. Source change preparation can now capture the union of affected read
+  scopes in one head-selection query without a shared-flow closure or an implied
+  financial write set. Empty projects return no baselines and execute no SQL.
+- Scope identities, role/profile bindings, deterministic head order, source/input
+  hashes and per-selection generation checks remain unchanged. Selected organization
+  heads qualify by project-set intersection; project heads retain their own event
+  scope, not the whole requested batch. Duplicate requested projects/heads coalesce.
+- Extended the existing five-head real API/PostgreSQL/runtime test to compare A,
+  B and combined captures, and reject every old head after its FLOW input revision
+  changes. The original scalar ACK/SSE/root/rollback checks still follow capture.
+  Five-head and cross-profile integrations: 2 passed (`source-flow-baselines-final.xml`);
+  malformed/empty scope checks: 4 passed (`source-flow-baselines-invalid.xml`).
+  Ruff/diff checks passed; no full Gate or final generated-doc run yet.
+- This prepares the multi-project baseline boundary; it does not persist source
+  before-images or publish/apply source deltas across background tasks. Those
+  steps, original performance thresholds and remaining V2 terminals remain open.
+
+
 ### Read source FLOW changes through one transaction-owned detail query (2026-09-16)
 
 - Added `flow_source_patch_rows` beside the existing scalar row reader. It accepts

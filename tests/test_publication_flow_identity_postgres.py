@@ -985,6 +985,31 @@ def test_scalar_edit_full_flow_context_binding(postgres_dsn, monkeypatch, scope_
                                 "complete_flow": "true", "project_ids": selection}, headers=headers) as selected_response:
                             assert selected_response.status_code == 200
                             read_flow_bundle(selected_response.iter_raw())
+                if mixed_scopes:
+                    async def verify_batch_baselines():
+                        from business_api.scalar_flow_content import capture_flow_change_baselines
+
+                        async with repository._pool.connection() as conn:
+                            async with conn.cursor() as cur:
+                                first_project = await capture_flow_change_baselines(cur, user=user, project_ids=("project-1",))
+                                peer_project = await capture_flow_change_baselines(cur, user=user, project_ids=("deferred-peer",))
+                                combined = await capture_flow_change_baselines(cur, user=user,
+                                    project_ids=("project-1", "deferred-peer", "project-1"))
+                                def identities(reads):
+                                    return {read.scope.scope_hash for read, _ in reads}
+                                assert len(first_project) == 5 and len(peer_project) == 2
+                                assert identities(combined) == identities(first_project) | identities(peer_project)
+                                assert len(combined) == len(identities(combined))
+                                assert await capture_flow_change_baselines(cur, user=user, project_ids=()) == ()
+                                await cur.execute("savepoint stale_flow_input")
+                                await cur.execute("update business_projection_revisions set revision=revision+1 where projection_key='flow'")
+                                assert cur.rowcount == 1
+                                assert await capture_flow_change_baselines(cur, user=user,
+                                    project_ids=("project-1", "deferred-peer")) == ()
+                                await cur.execute("rollback to savepoint stale_flow_input")
+                                await cur.execute("release savepoint stale_flow_input")
+
+                    client.portal.call(verify_batch_baselines)
                 flow_scope = CloudScope("editor", "local", scope_key, "flow", tuple(selected_projects))
                 first = SnapshotEnvelope(_manifest_from_payload(flow_scope, baseline), baseline["payload"])
                 adapter = RuntimeAdapter([first.manifest], [first])
@@ -2562,3 +2587,22 @@ def test_source_flow_patch_rejects_malformed_identity_before_sql(records):
     provider = PostgresReadModelProvider("", query_runner=unexpected)
     with pytest.raises(ValueError, match="source identities"):
         provider.flow_source_patch_rows(project_ids=(), source_records=records)
+
+
+@pytest.mark.parametrize("projects", [[], ("",), (" project-1",), (None,)])
+def test_flow_baseline_capture_rejects_malformed_scope_before_sql(projects):
+    from business_api.models import UserContext
+    from business_api.scalar_flow_content import capture_flow_change_baselines
+
+    class NoQuery:
+        async def execute(self, *args):
+            raise AssertionError("invalid baseline scope reached SQL")
+
+    async def exercise():
+        with pytest.raises(ValueError, match="project identities"):
+            await capture_flow_change_baselines(NoQuery(), user=UserContext(user_id="reader", role="editor"),
+                                                project_ids=projects)
+        assert await capture_flow_change_baselines(NoQuery(),
+            user=UserContext(user_id="reader", role="editor"), project_ids=()) == ()
+
+    _run_async(exercise())

@@ -3940,3 +3940,9 @@ FLOW detail semantics and preserves project/organization restrictions. Empty
 pairs produce no query; absent/deleted sources produce no current row. This is an
 internal image reader, not a completeness certificate or a committed delta; the
 caller must own authorization, baseline fences and atomic publication.
+
+FLOW baseline capture accepts an explicit changed-project set and returns current
+intersecting read heads once each. Empty means no capture. This set is not a
+financial write set or shared-flow closure. Call before input changes under the
+owning protection; later publication must still lock and validate the captured
+roots. Scalar editing delegates with a singleton project.
