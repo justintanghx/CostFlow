@@ -74,10 +74,22 @@ def _isolated_flow_server(dsn, pipe, stop):
 
             def measured(*args, **kwargs):
                 state = start()
+                profile = None
+                if name in os.environ.get("COSTFLOW_PROFILE_FLOW_STAGES", "").split(","):
+                    import cProfile
+
+                    profile = cProfile.Profile()
                 try:
-                    result = original(*args, **kwargs)
+                    result = profile.runcall(original, *args, **kwargs) if profile is not None else original(*args, **kwargs)
                 finally:
                     finish(state)
+                    if profile is not None:
+                        import io
+                        import pstats
+
+                        output = io.StringIO()
+                        pstats.Stats(profile, stream=output).strip_dirs().sort_stats("cumulative").print_stats(20)
+                        stage_measurements[-1]["cpu_profile"] = output.getvalue()
                 if name == "normalize_runtime_snapshot" and os.environ.get("COSTFLOW_INVENTORY_FLOW_OBJECTS") == "1":
                     from scripts.phase9_staging_client_performance import _flow_object_inventory
 
@@ -98,6 +110,8 @@ def _isolated_flow_server(dsn, pipe, stop):
         instrument(FlowBucketIndex, "__init__")
         instrument(PostgresBusinessRepository, "register_flow_content_read", asynchronous=True)
         instrument(importlib.import_module("business_api.runtime_snapshot_transfer"), "encode_flow_bundle")
+        instrument(importlib.import_module("business_api.app"), "_runtime_complete_snapshot_payload", asynchronous=True)
+        instrument(importlib.import_module("business_api.runtime_snapshot_builder"), "_runtime_dropdown_candidate_sources", asynchronous=True)
 
     class Auth:
         async def user_from_bearer(self, token):
@@ -241,7 +255,8 @@ def test_complete_flow_separate_process_memory(postgres_dsn, extra_rows, monkeyp
         if os.environ.get("COSTFLOW_MEASURE_FLOW_STAGE_MEMORY") == "1":
             assert {item["stage"] for item in report["server_stages"]} == {
                 "read_complete_flow_projection_at_event", "normalize_runtime_snapshot", "__init__",
-                "register_flow_content_read", "encode_flow_bundle"}
+                "register_flow_content_read", "encode_flow_bundle", "_runtime_complete_snapshot_payload",
+                "_runtime_dropdown_candidate_sources"}
             assert all(item["memory"]["sampling_complete"] for item in report["server_stages"])
             if os.environ.get("COSTFLOW_INVENTORY_FLOW_OBJECTS") == "1":
                 inventories = [item["object_inventory"] for item in report["server_stages"] if "object_inventory" in item]

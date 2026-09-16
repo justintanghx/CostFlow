@@ -19,6 +19,33 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Attribute normalization CPU and previously unmeasured payload work (2026-09-16)
+
+- Extended the existing opt-in isolated-stage instrumentation to cover the
+  complete payload coroutine and dropdown candidate assembly, plus a bounded
+  20-entry cProfile summary for explicitly named synchronous stages. Output is
+  function names/counts/timing only. No production path or behavior changed.
+- `.codex/flow-normalization-cpu-profile.xml`: real 40,003-row HTTP/PostgreSQL
+  transfer passed with all seven stage samples complete. Profiling intentionally
+  adds substantial overhead, so neither latency nor memory qualifies acceptance.
+  The candidate directory took 63 ms; it is not the main latency target.
+- Profiled normalization made approximately 53.3 million calls (51.0 million
+  primitive). Its business row normalization was 40,003 calls; profile included
+  280,021 edit-template key derivations, approximately 3.92 million freezing
+  calls, 1.32 million profile deep-comparison calls and 1.12 million structural
+  canonicalization calls. Visible aliases computed the broader cost-code display
+  surface before FLOW selected its subset. These are concrete repeated-work
+  targets; financial/hash checks must remain intact.
+- cProfile output also contains concurrent event-loop/thread-wait frames, with
+  inclusive times exceeding the stage wall time. Do not sum those numbers or
+  treat them as exclusive business CPU attribution. Function counts and direct
+  stage sampling guide the next controlled optimization.
+- Complete payload peak private bytes 779,264,000 versus normalization sample
+  peak 711,413,760. Manifest inspection found small metadata extraction, not
+  whole-row copying. Remaining inter-stage peak attribution is unresolved;
+  it must not be reported as a proven manifest or candidate-directory bug.
+  No final Gate, deployment or completion claim.
+
 ### Store server FLOW values in shared layouts (2026-09-16)
 
 - Replaced consumed complete-FLOW per-row values dictionaries with immutable
