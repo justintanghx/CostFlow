@@ -19,6 +19,31 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Read source FLOW changes through one transaction-owned detail query (2026-09-16)
+
+- Added `flow_source_patch_rows` beside the existing scalar row reader. It accepts
+  stable (source_key, record_key) pairs and project selection, reusing exactly the
+  existing authoritative FLOW detail SQL/normalization. It does not fetch a full
+  snapshot, scan publication manifests, or add a paged user flow.
+- Source pairs are canonicalized together (not independent IN lists), duplicate
+  identities do not duplicate results, foreign-organization leaves remain absent,
+  and empty source identities return no rows without SQL. The reader requires an
+  owning transaction; authorization, before/after fences and outbox stay caller
+  responsibilities. Missing/deleted sources yield no current images.
+- Expanded the existing real PostgreSQL parity path. Both row-ID and source-pair
+  readers match complete reads in organization/project/empty scopes and see typed
+  writes inside their owning transaction. Each nonempty source call uses one
+  detail query; the 10,000-history-row fixture retains index-based history lookup.
+  `source-flow-reader-final.xml`: 2 passed. Added current-image checks for new
+  leaves, moves between projects, source deletion and malformed-pair rejection:
+  `source-flow-reader-membership.xml`: 6 passed. Ruff/diff checks passed.
+  Final generated docs and full Gate remain reserved for stable product code.
+- This is the required narrow image reader for source delta publication, not an
+  activated source delta route. Persisting admitted baseline roots, publishing
+  final source changes and applying their client delta remain outstanding, along
+  with the original performance and business terminal requirements.
+
+
 ### Carry resolved source work counts into durable completion events (2026-09-16)
 
 - Confirmed the outstanding source FLOW connection: projection completions carry

@@ -280,7 +280,8 @@ def test_complete_flow_separate_process_memory(postgres_dsn, extra_rows, monkeyp
 
 
 @pytest.mark.parametrize("postgres_dsn", ["081"], indirect=True)
-def test_flow_patch_rows_match_complete_rows_in_owning_transaction(postgres_dsn, monkeypatch, record_property):
+@pytest.mark.parametrize("patch_kind", ["rows", "records"])
+def test_flow_patch_rows_match_complete_rows_in_owning_transaction(postgres_dsn, monkeypatch, record_property, patch_kind):
     monkeypatch.setenv("BUSINESS_PROJECT_PUBLICATION_MODE", "deferred_v1")
 
     async def exercise():
@@ -308,6 +309,12 @@ def test_flow_patch_rows_match_complete_rows_in_owning_transaction(postgres_dsn,
                                 return fetchall(sql, params)
 
                             provider = PostgresReadModelProvider("", query_runner=counted, query_runner_trust_jsonb=True)
+                            if patch and patch_kind == "records":
+                                assert provider.flow_source_patch_rows(project_ids=projects, source_records=()) == []
+                                assert not queries
+                                return provider.flow_source_patch_rows(project_ids=projects,
+                                    source_records=(("ramp", "published-1"), ("ramp", "published-1"),
+                                                    ("other-source", "published-2"), ("ramp", "absent-record")))
                             if patch:
                                 return provider.flow_patch_rows(project_ids=projects, row_ids=requested)
                             return provider.read_complete_flow_projection_at_event(project_ids=projects, event_sequence=0)["details"]
@@ -317,9 +324,10 @@ def test_flow_patch_rows_match_complete_rows_in_owning_transaction(postgres_dsn,
                     for projects in ((), ("project-1",), ("project-2",), ("empty-project",)):
                         complete, _ = await read(projects, patch=False)
                         patch, queries = await read(projects, patch=True)
-                        assert patch == [row for row in complete if row["row_id"] in requested]
+                        assert patch == [row for row in complete if ((row["source_key"], row["record_key"]) == ("ramp", "published-1")
+                            if patch_kind == "records" else row["row_id"] in requested)]
                         assert len(queries) == 1
-                        assert "leaf.row_id=any" in queries[0][0]
+                        assert ("leaf.source_key,leaf.record_key" if patch_kind == "records" else "leaf.row_id=any") in queries[0][0]
                         assert "business_flow_projection_outputs" not in queries[0][0]
                         assert "business_change_events" not in queries[0][0]
                         assert all(row["row_id"] != "private-row" for row in patch)
@@ -366,7 +374,8 @@ def test_flow_patch_rows_match_complete_rows_in_owning_transaction(postgres_dsn,
                                       "where org_id='local' and row_id='published-1-0'")
                     after, _ = await read((), patch=True)
                     complete, _ = await read((), patch=False)
-                    assert after == [row for row in complete if row["row_id"] in requested]
+                    assert after == [row for row in complete if ((row["source_key"], row["record_key"]) == ("ramp", "published-1")
+                            if patch_kind == "records" else row["row_id"] in requested)]
                     target = next(row for row in after if row["row_id"] == "published-1-0")
                     previous = next(row for row in before if row["row_id"] == "published-1-0")
                     assert target["split_amount"] == 3500 and target["flow_amount"] == previous["flow_amount"]
@@ -374,6 +383,22 @@ def test_flow_patch_rows_match_complete_rows_in_owning_transaction(postgres_dsn,
                     assert target["recognized_cost_code_state"] == "user"
                     assert next(row for row in before if row["row_id"] == "peer-project-row") == next(
                         row for row in after if row["row_id"] == "peer-project-row")
+                    if patch_kind == "records":
+                        await cur.execute("insert into business_flow_projection_leaf_rows(org_id,source_key,record_key,record_id,"
+                            "row_id,level,sort_order,is_leaf,recognized_project_id,split_amount,output_revision) values "
+                            "('local','ramp','published-1',901,'new-source-leaf',0,4,true,'project-1',5,1)")
+                        inserted, queries = await read(("project-1",), patch=True)
+                        assert len(queries) == 1 and any(row["row_id"] == "new-source-leaf" for row in inserted)
+                        await cur.execute("update business_flow_projection_leaf_rows set recognized_project_id='project-2' "
+                                          "where org_id='local' and row_id='new-source-leaf'")
+                        departed, _ = await read(("project-1",), patch=True)
+                        arrived, _ = await read(("project-2",), patch=True)
+                        assert not any(row["row_id"] == "new-source-leaf" for row in departed)
+                        assert any(row["row_id"] == "new-source-leaf" for row in arrived)
+                        await cur.execute("update source_transactions set is_deleted=1 "
+                                          "where source_key='ramp' and record_key='published-1'")
+                        deleted, queries = await read((), patch=True)
+                        assert deleted == [] and len(queries) == 1
         finally:
             await repository._pool.close()
 
@@ -2527,3 +2552,13 @@ def test_complete_flow_one_detail_query_matches_legacy_pages(postgres_dsn, proje
             await repository._pool.close()
 
     _run_async(scenario())
+
+
+@pytest.mark.parametrize("records", [[], (("ramp",),), (("ramp", ""),), ((" ramp", "r1"),), ("ramp",)])
+def test_source_flow_patch_rejects_malformed_identity_before_sql(records):
+    def unexpected(*args):
+        raise AssertionError("malformed source identity reached SQL")
+
+    provider = PostgresReadModelProvider("", query_runner=unexpected)
+    with pytest.raises(ValueError, match="source identities"):
+        provider.flow_source_patch_rows(project_ids=(), source_records=records)

@@ -1713,6 +1713,27 @@ class PostgresReadModelProvider:
         return self._flow_projection(project_ids=project_ids, limit=1, cursor="", max_limit=1,
                                      patch_row_ids=tuple(sorted(set(row_ids))))["details"]
 
+    def flow_source_patch_rows(self, *, project_ids: tuple[str, ...],
+                               source_records: tuple[tuple[str, str], ...]) -> list[dict[str, Any]]:
+        """Read current leaf images for changed source identities, in one query.
+
+        The caller owns authorization and the locked publication transaction.
+        Deleted/missing records yield no rows; an empty record set is never global.
+        This returns current images, not a complete delta or its publication proof.
+        """
+        if self._query_runner is None:
+            raise ValueError("FLOW source patch rows require a transaction-owned reader")
+        if (not isinstance(source_records, tuple) or any(not isinstance(pair, tuple) or len(pair) != 2
+                or any(not isinstance(key, str) or not key or key != key.strip() for key in pair)
+                for pair in source_records)):
+            raise ValueError("FLOW patch source identities are malformed")
+        if not isinstance(project_ids, tuple) or any(not isinstance(key, str) or not key or key != key.strip() for key in project_ids):
+            raise ValueError("FLOW patch project identities are malformed")
+        if not source_records:
+            return []
+        return self._flow_projection(project_ids=project_ids, limit=1, cursor="", max_limit=1,
+            patch_source_records=tuple(sorted(set(source_records))))["details"]
+
     def flow_patch_rollups(self, *, project_ids: tuple[str, ...]) -> list[dict[str, Any]]:
         """Read only affected FLOW totals in the owning edit transaction."""
         if self._query_runner is None:
@@ -2048,8 +2069,12 @@ class PostgresReadModelProvider:
         exact_record: tuple[str, str] | None = None,
         complete_scan: bool = False,
         patch_row_ids: tuple[str, ...] | None = None,
+        patch_source_records: tuple[tuple[str, str], ...] | None = None,
     ) -> dict[str, Any]:
-        if patch_row_ids is not None and (complete_scan or cursor or exact_record is not None):
+        patch_scan = patch_row_ids is not None or patch_source_records is not None
+        if patch_row_ids is not None and patch_source_records is not None:
+            raise ValueError("FLOW patch cannot combine row and source identities")
+        if patch_scan and (complete_scan or cursor or exact_record is not None):
             raise ValueError("FLOW patch cannot combine complete or paged reads")
         if complete_scan and (cursor or exact_record is not None):
             raise ValueError("complete FLOW scan cannot accept a cursor or record filter")
@@ -2069,7 +2094,7 @@ class PostgresReadModelProvider:
                 raise
 
         output_revision, generated_at = 0, ""
-        if patch_row_ids is None:
+        if not patch_scan:
             outputs = fetch(
                 """select output_revision, source_key, source_batch_id,
                           detail_rows, rollup_rows, created_at
@@ -2171,7 +2196,7 @@ class PostgresReadModelProvider:
                     list(clean_project_ids),
                     self._org_id,
                 )
-                if complete_scan or patch_row_ids is not None:
+                if complete_scan or patch_scan:
                     # Complete FLOW publishes leaves, never ancestor rows. Keep
                     # the selected facts directly instead of recursively expanding
                     # parents and joining their multi-column identities back to
@@ -2249,7 +2274,7 @@ class PostgresReadModelProvider:
                 split_amount_sql=split_amount_sql,
                 recognized_project_name_sql=recognized_project_name_sql,
                 materialize_values=complete_scan,
-            ) if patch_row_ids is None else "''::text"
+            ) if not patch_scan else "''::text"
             adjustment_join_sql = (
                 "left join flow_history_logs adjustment "
                 "on adjustment.org_id=leaf.org_id and adjustment.row_id=leaf.row_id"
@@ -2615,10 +2640,15 @@ class PostgresReadModelProvider:
                 {adjustment_join_sql}
                 where leaf.org_id=%s and leaf.is_leaf=true
             """
-            if patch_row_ids is not None:
-                detail_query += " and leaf.row_id=any(%s::text[])"
+            if patch_scan:
+                if patch_source_records is not None:
+                    detail_query += " and (leaf.source_key,leaf.record_key) in (select * from unnest(%s::text[],%s::text[]))"
+                    patch_params = ([pair[0] for pair in patch_source_records], [pair[1] for pair in patch_source_records])
+                else:
+                    detail_query += " and leaf.row_id=any(%s::text[])"
+                    patch_params = (list(patch_row_ids),)
                 detail_query += f" order by {cursor_project_sql},leaf.record_id,leaf.sort_order,leaf.row_id,leaf.source_key"
-                return {"details": [_flow_detail(row) for row in fetch(detail_query, (*detail_params, list(patch_row_ids)))]}
+                return {"details": [_flow_detail(row) for row in fetch(detail_query, (*detail_params, *patch_params))]}
             if exact_record is not None:
                 exact_source_key, exact_record_key = exact_record
                 detail_query += """

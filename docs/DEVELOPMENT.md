@@ -3933,3 +3933,10 @@ leaf rows, financial write projects and comparison projects. Unknown counts are
 omitted; they are not table cardinalities. Legacy tasks emit unchanged payloads
 so historical event hashes and strict replay checks remain valid. The marker is
 server-owned and cannot be supplied through public job enqueue.
+
+`PostgresReadModelProvider.flow_source_patch_rows` reads current FLOW leaf images
+for exact source/record pairs in one transaction-owned query. It shares scalar
+FLOW detail semantics and preserves project/organization restrictions. Empty
+pairs produce no query; absent/deleted sources produce no current row. This is an
+internal image reader, not a completeness certificate or a committed delta; the
+caller must own authorization, baseline fences and atomic publication.
