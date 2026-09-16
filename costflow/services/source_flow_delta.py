@@ -7,6 +7,37 @@ from .flow_row_store import FlowRowStore, freeze_flow_value
 from .scalar_flow_delta import assemble_flow_candidate
 
 
+def source_flow_preparation(scope, event, snapshot):
+    """Admit a bounded wait only for a durable preparation over our exact root."""
+    from .scalar_edit_delta import value_hash
+
+    marker = event.payload.get("source_flow_prepared") if isinstance(event.payload, dict) else None
+    if marker is None or snapshot is None or scope.view_key != "flow":
+        return None
+    if (not isinstance(marker, dict) or marker.get("schema_version") != "source_flow_prepared.v1"
+            or event.scope != scope or event.operation != "source_flow_prepared" or event.entity_type != "source_rows"
+            or event.revision_scope != "collection" or event.field_key or event.is_deleted
+            or marker.get("org_id") != scope.org_id or marker.get("operation_id") != event.operation_id
+            or not event.operation_id or marker.get("source_key") != event.entity_id
+            or value_hash(event.payload) != event.content_hash):
+        raise ValueError("source FLOW preparation event is invalid")
+    for key in ("scope_hash", "base_root", "preparation_hash"):
+        if not isinstance(marker.get(key), str) or re.fullmatch(r"[0-9a-f]{64}", marker[key]) is None:
+            raise ValueError("source FLOW preparation hash is invalid")
+    identity = "source-flow-prepared:" + value_hash({"org_id": scope.org_id,
+        "operation_id": event.operation_id, "scope_hash": marker["scope_hash"]})
+    if event.event_id != identity or event.audit_id != identity or event.diagnostics_id != identity:
+        raise ValueError("source FLOW preparation identity is invalid")
+    if (event.scope_key != marker.get("scope_key") or marker.get("scope_key") != scope.project_id
+            or tuple(marker.get("project_ids", ())) != scope.project_ids
+            or snapshot.manifest.content_hash_schema != "flow_bucket_root.v1"
+            or marker["base_root"] != snapshot.manifest.content_hash
+            or not isinstance(snapshot.payload.get("rows"), FlowRowStore)
+            or event.sequence <= snapshot.manifest.event_sequence):
+        return None
+    return marker
+
+
 def source_flow_event_patch(scope, event):
     """Validate source notification identity before consulting a local baseline."""
     from .scalar_edit_delta import value_hash

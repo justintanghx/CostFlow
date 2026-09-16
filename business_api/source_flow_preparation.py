@@ -8,6 +8,7 @@ saved roots and account for every intervening input transition before using it.
 import gzip
 import hashlib
 import json
+import os
 import re
 import zlib
 
@@ -72,6 +73,26 @@ async def prepare_source_flow_images(cur, *, user, operation_id, audit_id, sourc
     # An operation cannot silently replace its own before-state on replay.
     await cur.execute("insert into business_source_flow_preparations(org_id,operation_id,audit_id,content_hash,body_gzip) "
         "values(%s,%s,%s,%s,%s)", (user.org_id, operation_id, audit_id, digest, compressed))
+    if os.environ.get("BUSINESS_SOURCE_FLOW_DELTAS", "").strip().lower() in {"1", "true", "yes"}:
+        from psycopg.types.json import Jsonb
+
+        for binding in scopes:
+            identity = binding["identity"]
+            marker = {"schema_version": "source_flow_prepared.v1", "org_id": user.org_id,
+                "operation_id": operation_id, "source_key": records[0][0], "preparation_hash": digest,
+                "scope_key": identity["scope_key"], "project_ids": identity["project_ids"],
+                "scope_hash": binding["scope_hash"], "base_root": binding["root"]}
+            event_id = "source-flow-prepared:" + hashlib.sha256(_encode({"org_id": user.org_id,
+                "operation_id": operation_id, "scope_hash": binding["scope_hash"]})).hexdigest()
+            payload = {"source_flow_prepared": marker}
+            await cur.execute("insert into business_change_events(event_id,org_id,scope_key,audit_id,operation_id,diagnostics_id,"
+                "operation,entity_type,entity_id,field_key,revision_scope,revision,actor_id,actor_display_name,"
+                "authoritative_result,content_hash,is_deleted) values(%s,%s,%s,%s,%s,%s,"
+                "'source_flow_prepared','source_rows',%s,'','collection',1,%s,%s,%s,%s,false) returning event_sequence",
+                (event_id, user.org_id, identity["scope_key"], event_id, operation_id, event_id, records[0][0],
+                 user.user_id, str(user.display_name or user.user_id), Jsonb(payload), hashlib.sha256(_encode(payload)).hexdigest()))
+            sequence = (await cur.fetchone())["event_sequence"]
+            await cur.execute("select pg_notify('costflow_business_events',%s)", (str(sequence),))
     return {"content_hash": digest, "scope_count": len(scopes), "unique_image_count": len(images),
             "decoded_bytes": len(body), "compressed_bytes": len(compressed)}
 

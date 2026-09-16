@@ -19,6 +19,33 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Coalesce prepared source progress before visible publication (2026-09-16)
+
+- Confirmed the window normally schedules a read for each invalidation. Added a
+  durable scope/base-root preparation event, in the same source transaction and
+  behind the existing source-delta flag. Failed source writes roll it back too.
+  The event carries no business rows and passes through scope filtering.
+- Runtime validates preparation identity/digest/root before coalescing same-
+  operation contiguous source/job events into local pending notifications. It
+  does not advance authoritative cache state during the wait. Foreign events,
+  gaps and expiry leave the coalescing path; final delta checks are unchanged.
+- The window retains its verified display and starts one bounded recovery timer,
+  bound to scope, operation, runtime and state. Progress cannot restart it.
+  Successful source display cancels the timer and clears pending read-only state.
+  Timeout invokes the existing verified recovery path, not a successful ACK.
+- Speed/Payment prepared and legacy full-sequence cases passed 4/4 in 70.44 s
+  (`source-flow-prepared-and-legacy-sequences.xml`). Three Qt tests passed in
+  24.93 s (`source-flow-controller-wait-timeout.xml`): flat/grouped completion and
+  actual timer expiry. Eight SSE scope-filter regressions passed in 12.56 s
+  (`source-flow-preparation-scope-filter.xml`).
+- Preparation rejection checks (wrong operation/digest and stale base) passed
+  with the real Speed sequence in 24.08 s (`source-flow-preparation-rejection.xml`).
+  Ruff and diff checks passed.
+- Remaining qualification includes real interleaved operations/gaps/reconnects,
+  source finalization refusal/failure through the complete window, independent
+  clients and original full-scale performance. This is not release acceptance;
+  source deltas remain off by default, with no production writes or full Gate.
+
 ### Remove complete-FLOW work from preceding import/job notifications (2026-09-16)
 
 - Replayed the full real import sequence, rather than only its final delta:

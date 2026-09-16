@@ -2939,6 +2939,7 @@ class HttpCloudRuntime:
         last_sequence = max(0, int(last_event_id or 0))
         observed_sequence = last_sequence
         publication_observation_pending = False
+        source_wait = None
         reconnect_attempts = 0
         revalidate_after_reconnect = False
         failure_announced = ""
@@ -2985,6 +2986,31 @@ class HttpCloudRuntime:
                     known_hash = self._known_hashes.get(_scope_key(scope), "")
                     gap = (event.sequence != observed_sequence + 1
                            and event.previous_visible_sequence != observed_sequence)
+                    from .source_flow_delta import source_flow_preparation
+
+                    try:
+                        with self._authority_lock:
+                            current = self._memory_snapshots.get(_scope_key(scope))
+                        preparation = source_flow_preparation(scope, event, current)
+                    except (ValueError, TypeError, KeyError) as exc:
+                        raise SnapshotVerificationError("source FLOW preparation verification failed") from exc
+                    if preparation is not None and not gap:
+                        source_wait = (preparation, time.monotonic() + 5.0)
+                        self._mark_scope_invalidated(scope)
+                    waiting = source_wait is not None and time.monotonic() < source_wait[1] and not gap
+                    if waiting:
+                        pending = source_wait[0]
+                        waiting = (event.operation_id == pending["operation_id"] and (
+                            preparation is not None
+                            or event.operation == "import" and event.entity_type == "source_rows" and event.entity_id == pending["source_key"]
+                            or event.operation == "projection_job_completed" and event.entity_type == "compute_job"
+                                and isinstance(event.payload, dict) and event.payload.get("source_key") == pending["source_key"]))
+                    if waiting:
+                        observed_sequence = event.sequence
+                        publication_observation_pending = True
+                        yield replace(event, event_type="snapshot_pending", publication_pending_code="source_flow_preparing")
+                        continue
+                    source_wait = None
                     if event.entity_type in {"source_metadata", "edit_history"}:
                         # Metadata notifications are not business-view hashes. A
                         # missing sequence still requires normal reconciliation.

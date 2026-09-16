@@ -1156,12 +1156,17 @@ async def _refresh(dsn, source_key, *, delta=False, expect_resolved_counts=False
                 return {table: await read(f"select to_jsonb(t) as row from {table} t order by to_jsonb(t)::text") for table in tables}
             before_failure = await state()
             with pytest.MonkeyPatch.context() as fault:
+                if automatic == "completion-prepared":
+                    fault.setenv("BUSINESS_SOURCE_FLOW_DELTAS", "1")
                 fault.setattr(AsyncCursor, "execute", fail_source_write)
                 with pytest.raises(RuntimeError, match="after preparation"):
                     await commit([{**rows[0], "amount": "15", "flow_split_amount": "15"}, rows[1]], partial.revision)
             assert await state() == before_failure
         # Change A, remove C, preserve B and its published leaf byte for byte.
-        changed, changed_request = await commit([{**rows[0], "amount": "15", "flow_split_amount": "15"}, rows[1]], partial.revision)
+        with pytest.MonkeyPatch.context() as flags:
+            if automatic == "completion-prepared":
+                flags.setenv("BUSINESS_SOURCE_FLOW_DELTAS", "1")
+            changed, changed_request = await commit([{**rows[0], "amount": "15", "flow_split_amount": "15"}, rows[1]], partial.revision)
         if prepare_flow:
             import gzip
             import hashlib
@@ -1312,15 +1317,30 @@ async def _refresh(dsn, source_key, *, delta=False, expect_resolved_counts=False
 
             delivered = (await read("select * from business_change_events where event_id=%s", (event["event_id"],)))[0]
             notifications = None
-            if automatic == "completion-sequence":
+            if automatic in {"completion-sequence", "completion-prepared"}:
                 sequence_rows = await read("select delivery_sequence,scope_key,operation,entity_type,operation_id "
                     "from business_change_events where delivery_sequence>%s and scope_key in ('project-1','__org__') "
                     "order by delivery_sequence", (baseline.manifest.event_sequence,))
-                assert len(sequence_rows) == 7
+                prefix = ["source_flow_prepared"] if automatic == "completion-prepared" else []
+                assert len(sequence_rows) == 7 + len(prefix)
                 assert all(row["operation_id"] == loaded["operation_id"] for row in sequence_rows)
-                assert [row["operation"] for row in sequence_rows] == ["import", *["projection_job_completed"] * 5, "source_flow_published"]
+                assert [row["operation"] for row in sequence_rows] == [*prefix, "import", *["projection_job_completed"] * 5, "source_flow_published"]
                 notifications = await asyncio.to_thread(_complete_source_flow, dsn, user, "project-1",
                     event_after=baseline.manifest.event_sequence, event_count=len(sequence_rows))
+                if automatic == "completion-prepared":
+                    from costflow.services.scalar_edit_delta import value_hash
+                    from costflow.services.source_flow_delta import source_flow_preparation
+
+                    prepared_event = notifications[0]
+                    assert source_flow_preparation(scope, prepared_event, baseline) is not None
+                    with pytest.raises(ValueError):
+                        source_flow_preparation(scope, replace(prepared_event, operation_id="foreign"), baseline)
+                    with pytest.raises(ValueError):
+                        source_flow_preparation(scope, replace(prepared_event, content_hash="0" * 64), baseline)
+                    stale = deepcopy(prepared_event.payload)
+                    stale["source_flow_prepared"]["base_root"] = "0" * 64
+                    assert source_flow_preparation(scope, replace(prepared_event,
+                        payload=stale, content_hash=value_hash(stale)), baseline) is None
             notification, = await asyncio.to_thread(_complete_source_flow, dsn, user, "project-1",
                 event_after=delivered["delivery_sequence"] - 1)
             assert notification.operation_id == delivered["operation_id"]
@@ -1346,6 +1366,9 @@ async def _refresh(dsn, source_key, *, delta=False, expect_resolved_counts=False
                 if notifications:
                     assert [item.operation for item in received_events] == [item.operation for item in notifications]
                     assert all(item.event_type != "snapshot_reloaded" for item in received_events[:-1])
+                    if automatic == "completion-prepared":
+                        assert all(item.event_type == "snapshot_pending" and item.publication_pending_code == "source_flow_preparing"
+                            for item in received_events[:-1])
                 assert received.event_type == "snapshot_reloaded" and received.source_status_refresh
                 assert received.flow_display_delta.source_update
                 assert received.flow_display_delta.deletes == tuple(published_patch["deletes"])
@@ -2360,7 +2383,7 @@ def test_source_import_preserves_complete_flow_before_images(postgres_dsn, monke
 
 @pytest.mark.parametrize("postgres_dsn", ["084"], indirect=True)
 @pytest.mark.parametrize("source_key", ["speed_lark", "payment_lark"])
-@pytest.mark.parametrize("automatic", ["completion", "concurrent-recovery", "completion-sequence"])
+@pytest.mark.parametrize("automatic", ["completion", "concurrent-recovery", "completion-sequence", "completion-prepared"])
 def test_source_flow_first_publication_uses_existing_worker(postgres_dsn, monkeypatch, source_key, automatic):
     monkeypatch.setenv("BUSINESS_PROJECT_PUBLICATION_MODE", "deferred_v1")
     monkeypatch.delenv("BUSINESS_SOURCE_FLOW_DELTAS", raising=False)

@@ -2004,7 +2004,9 @@ def test_sse_filters_source_flow_patches_and_rebinds_digest(scope, authorized, k
     patch = {"scope_key": "__org__", "target_context": {"payload_metadata": {"presentation": {
         "metadata": {"scope_status_summary": {"scope": {"authorized_project_ids": ["p1", "p2"]}}}}}},
         "private_foreign_rows": [1234]}
-    body = {"source_flow_delta": {"schema_version": "source_flow_delta.v1", "patches": [patch]}}
+    prepared = {"scope_key": "__org__", "project_ids": ["p1", "p2"], "base_root": "private-root"}
+    body = {"source_flow_delta": {"schema_version": "source_flow_delta.v1", "patches": [patch]},
+        "source_flow_prepared": prepared}
     original = deepcopy(body)
     item = _event(42, scope_key="__org__").model_copy(update={"authoritative": body, "content_hash": canonical_content_hash(body)})
 
@@ -2019,6 +2021,7 @@ def test_sse_filters_source_flow_patches_and_rebinds_digest(scope, authorized, k
     frame = asyncio.run(scenario())
     message = json.loads(next(line[6:] for line in frame.splitlines() if line.startswith("data: ")))
     assert message["payload"]["source_flow_delta"]["patches"] == ([patch] if keep else [])
+    assert message["payload"]["source_flow_prepared"] == (prepared if keep else None)
     assert ("private_foreign_rows" in frame) is keep
     assert message["content_hash"] == canonical_content_hash(message["payload"])
     assert body == original

@@ -6819,7 +6819,7 @@ def test_admin_flow_amount_ack_recomputes_group_and_footer_without_blank_reload(
     assert loaded_window._v2_cloud_snapshot is probe.initial_snapshot
 
 
-@pytest.mark.parametrize("root_delta", [False, "sse", "ack", "sse_grouped", "ack_grouped", "sse_filtered", "ack_filtered", "sse_filtered_out", "ack_filtered_out", "sse_code_grouped", "ack_code_grouped", "source", "source_grouped", "source_filtered", "source_filtered_out", "source_empty", "source_catalog"])
+@pytest.mark.parametrize("root_delta", [False, "sse", "ack", "sse_grouped", "ack_grouped", "sse_filtered", "ack_filtered", "sse_filtered_out", "ack_filtered_out", "sse_code_grouped", "ack_code_grouped", "source", "source_grouped", "source_filtered", "source_filtered_out", "source_empty", "source_catalog", "source_wait", "source_wait_grouped", "source_wait_timeout"])
 def test_cross_client_flow_amount_delta_repaints_group_and_footer_without_blank_reload(
     loaded_window, qapp, monkeypatch, root_delta
 ) -> None:
@@ -6830,6 +6830,9 @@ def test_cross_client_flow_amount_delta_repaints_group_and_footer_without_blank_
 
     code_edit = "_code_" in str(root_delta)
     source_update = str(root_delta).startswith("source")
+    source_wait = str(root_delta).startswith("source_wait")
+    source_timeout = root_delta == "source_wait_timeout"
+    final_sequence = 15 if source_wait else 8
     source_empty = root_delta == "source_empty"
     source_catalog = root_delta == "source_catalog"
     expected_amount = "0.00" if source_empty else "100.00" if code_edit or source_catalog else "125.00"
@@ -7021,7 +7024,7 @@ def test_cross_client_flow_amount_delta_repaints_group_and_footer_without_blank_
     window._v2_cloud_change_generation = 17
     window._v2_cloud_change_scope = scope
     event = SimpleNamespace(
-        sequence=8,
+        sequence=final_sequence,
         scope=scope,
         revision="flow:r2",
         content_hash="flow-payload-r2",
@@ -7041,7 +7044,7 @@ def test_cross_client_flow_amount_delta_repaints_group_and_footer_without_blank_
                     {"value": "02-00-0000", "label": "02-00-0000 Structure"}]}}}
 
         target = root_envelope({**payload, "rows": target_rows, "total_count": len(target_rows), "presentation": updated_presentation,
-                                "paging": event_payload["paging"]}, "flow:r2", 8)
+                                "paging": event_payload["paging"]}, "flow:r2", final_sequence)
         event.payload = target.payload
         event.content_hash = target.manifest.content_hash
         event.flow_display_delta = FlowDisplayDelta(envelope.manifest.content_hash, target, () if source_catalog else tuple(target_rows),
@@ -7058,6 +7061,21 @@ def test_cross_client_flow_amount_delta_repaints_group_and_footer_without_blank_
     collapsed = set(model._collapsed)
     base_before = window._v2_base_grid_rows
     flow_base_before = window._v2_cloud_flow_base_rows
+    if source_wait:
+        timer = None
+        for sequence in range(8, 15):
+            pending = SimpleNamespace(sequence=sequence, scope=scope, event_type="snapshot_pending",
+                publication_pending_code="source_flow_preparing", operation_id="source-operation")
+            window._v2_on_cloud_scope_changed(17, scope, pending)
+            current_timer = window._v2_cloud_read_recovery_timer
+            assert current_timer.isActive() and current_timer.interval() == 5000
+            assert timer is None or current_timer is timer
+            timer = current_timer
+            assert window._v2_cloud_snapshot.rows is envelope.payload["rows"]
+        assert reloaded == [] and published_empty == []
+        if source_timeout:
+            assert _wait_until(qapp, lambda: len(reloaded) == 1, timeout=6.0)
+            assert not timer.isActive() and window._v2_cloud_showing_last_known
     if str(root_delta).startswith("ack"):
         assert window._v2_apply_committed_flow_display(SimpleNamespace(
             flow_display_deltas=(event.flow_display_delta,),
@@ -7103,9 +7121,13 @@ def test_cross_client_flow_amount_delta_repaints_group_and_footer_without_blank_
         assert leaf.cell_backgrounds["recognized_cost_code"] == ui_colors.USER_EDITED
         assert "02-00-0000" in str(header.cells)
         assert "01-00-0000" not in str(header.cells)
-    assert window._v2_cloud_snapshot.event_sequence == 8
+    assert window._v2_cloud_snapshot.event_sequence == final_sequence
+    if source_wait:
+        assert not timer.isActive()
+        assert not window._v2_cloud_showing_last_known
+        assert not window._v2_cloud_page_unavailable_reason
     assert published_empty == []
-    assert reloaded == []
+    assert len(reloaded) == (1 if source_timeout else 0)
     assert _business_scopes(runtime) == [scope]
 
     window._v2_on_flow_group_cost_toggled(True)

@@ -403,6 +403,12 @@ class PostgresChangeEventStore:
 
 def _scope_flow_receipts(authoritative, scope, authorized_project_ids):
     """Organization receipts contain totals outside a project subscriber's scope."""
+    prepared = authoritative.get("source_flow_prepared")
+    if isinstance(prepared, dict):
+        selected = set(prepared.get("project_ids") or ())
+        if ((scope == ORG_SCOPE_KEY and not selected.issubset(authorized_project_ids))
+                or (scope != ORG_SCOPE_KEY and (prepared.get("scope_key") != scope or selected - {scope}))):
+            authoritative = {**authoritative, "source_flow_prepared": None}
     source_delta = authoritative.get("source_flow_delta")
     if isinstance(source_delta, dict):
         kept = []

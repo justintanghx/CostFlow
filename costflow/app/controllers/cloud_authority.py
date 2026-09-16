@@ -4670,6 +4670,14 @@ class CloudAuthorityMixin:
             self._v2_cloud_page_unavailable_reason = {"message_key": "status.cloud." + key}
             self._v2_cloud_showing_last_known = self.__dict__.get("_v2_cloud_snapshot") is not None
             self._v2_update_transient_read_only_state()
+            if getattr(event, "publication_pending_code", "") == "source_flow_preparing":
+                current_state = self.__dict__.get("_v2_cloud_authority_state")
+                binding = (_cloud_scope_identity(scope), getattr(event, "operation_id", ""),
+                    current_state, self._v2_cloud_runtime_instance())
+                if self.__dict__.get("_v2_source_flow_wait_binding") != binding:
+                    self._v2_source_flow_wait_binding = binding
+                    if current_state is not None:
+                        self._v2_schedule_cloud_read_recovery(scope, current_state.current_generation(scope), delay_ms=5000)
             return
         state = self.__dict__.get("_v2_cloud_authority_state")
         if state is None:
@@ -4967,6 +4975,14 @@ class CloudAuthorityMixin:
                     )
                     hint.setStyleSheet("color: #107c41; font-weight: bold;")
                 if footer_valid:
+                    if source_update:
+                        timer = self.__dict__.get("_v2_cloud_read_recovery_timer")
+                        if timer is not None:
+                            timer.stop()
+                        self._v2_source_flow_wait_binding = None
+                        self._v2_cloud_showing_last_known = False
+                        self._v2_cloud_page_unavailable_reason = None
+                        self._v2_update_transient_read_only_state()
                     return
         if mode == ViewMode.FLOW:
             self._v2_defer_flow_search_for_reload()
@@ -5731,7 +5747,7 @@ class CloudAuthorityMixin:
             self._v2_cloud_snapshot_worker = None
             self._v2_schedule_cloud_read_recovery(scope, state.begin(scope), False)
 
-    def _v2_schedule_cloud_read_recovery(self, scope, generation: int, cached_surface: bool = True) -> None:
+    def _v2_schedule_cloud_read_recovery(self, scope, generation: int, cached_surface: bool = True, *, delay_ms=None) -> None:
         """Recover the current read; an initial uncached load gets three retries."""
         from PyQt6.QtCore import QTimer
 
@@ -5772,7 +5788,7 @@ class CloudAuthorityMixin:
 
         timer.timeout.connect(resume)
         self._v2_cloud_read_recovery_timer = timer
-        timer.start(min(30_000, 1_000 * 2**attempt))
+        timer.start(min(30_000, 1_000 * 2**attempt) if delay_ms is None else delay_ms)
 
     def _v2_publish_cloud_candidate_error(
         self,

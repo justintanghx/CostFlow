@@ -4091,3 +4091,14 @@ row-patch handler rejects unsupported entity/field pairs before manifest I/O or
 complete-row inventory construction. Ordinary invalidation notifications still
 reach the window; avoiding redundant controller-scheduled refreshes throughout
 an import remains a separate required validation.
+
+With `BUSINESS_SOURCE_FLOW_DELTAS` enabled, source preparation also appends a
+small scope-specific `source_flow_prepared.v1` event in the source transaction.
+Its operation, preparation digest and exact complete base root permit a bounded
+client wait, not financial authority. The subscriber verifies the event identity
+and digest; only contiguous import/job notifications from the same operation are
+coalesced. Other operations, gaps or expiry resume normal handling. The window
+retains its verified surface and starts one five-second recovery timer, bound to
+scope/runtime/state/operation; progress does not extend it. A valid final source
+delta cancels recovery and clears the pending state. The timeout is a failure
+recovery bound, not a relaxed performance target or successful-completion claim.
