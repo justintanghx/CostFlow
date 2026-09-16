@@ -4030,3 +4030,11 @@ and candidate/coverage references are updated together; the existing bucket
 patch preparer supplies final count and content-root bindings. Coverage must be
 complete. This preparation currently has no finalizer/outbox integration and
 has not qualified all scope, empty-result or degraded-financial cases.
+
+`persist_source_flow_scopes` prepares every admitted scope before writing any,
+then uses the existing head CAS and bucket digest writer and binds each target
+head to its current data inputs. It returns source patch bodies but neither
+commits nor emits notifications. Its caller must retain admission locks and roll
+back the complete transaction on any failure, including future outbox failures.
+The returned source patch schema is not yet consumed by desktop clients and this
+writer is not yet called by production source-task completion.

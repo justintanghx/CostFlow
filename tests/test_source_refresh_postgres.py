@@ -1233,7 +1233,10 @@ async def _refresh(dsn, source_key, *, delta=False, expect_resolved_counts=False
                     assert await cur.fetchall() == dependency_versions
                     row_changes = await read_source_flow_row_changes(cur, preparation=loaded)
                     from business_api.flow_content_publication import prepare_flow_content_patch
-                    from business_api.source_flow_publication import prepare_source_flow_contexts
+                    from business_api.source_flow_publication import (
+                        persist_source_flow_scopes,
+                        prepare_source_flow_contexts,
+                    )
 
                     contexts = await prepare_source_flow_contexts(cur, admitted=admitted, changes=row_changes)
                     read_scope, root, _head = admitted[0]
@@ -1241,6 +1244,45 @@ async def _refresh(dsn, source_key, *, delta=False, expect_resolved_counts=False
                     prepared_delta = await prepare_flow_content_patch(cur, scope=read_scope.scope, expected_root=root,
                         target_context=contexts[read_scope.scope.scope_hash]["context"], event_sequence=None,
                         before_rows=delta["before_rows"], upserts=delta["upserts"], deletes=delta["deletes"])
+                    await cur.execute("select * from business_flow_content_heads order by scope_hash")
+                    old_heads = await cur.fetchall()
+                    await cur.execute("select * from business_flow_content_nodes order by scope_hash,row_id")
+                    old_nodes = await cur.fetchall()
+                    await cur.execute("savepoint source_patch_write")
+                    patches = await persist_source_flow_scopes(cur, admitted=admitted, changes=row_changes,
+                        contexts=contexts, operation_id=loaded["operation_id"])
+                    assert len(patches) == 1
+                    assert patches[0]["receipt"]["target_root"] == prepared_delta.changes["target_manifest"]["root"]
+                    await cur.execute("select manifest,data_input_hash,last_operation_id from business_flow_content_heads "
+                        "where org_id='local' and scope_hash=%s", (read_scope.scope.scope_hash,))
+                    published_head = await cur.fetchone()
+                    assert published_head["manifest"] == prepared_delta.changes["target_manifest"]
+                    assert published_head["data_input_hash"] and published_head["data_input_hash"] != read_scope.data_input_hash
+                    assert published_head["last_operation_id"] == loaded["operation_id"]
+                    assert await lock_source_flow_baselines(cur, preparation=loaded) == ()
+                    await cur.execute("rollback to savepoint source_patch_write")
+                    await cur.execute("release savepoint source_patch_write")
+                    await cur.execute("select * from business_flow_content_heads order by scope_hash")
+                    assert await cur.fetchall() == old_heads
+                    await cur.execute("select * from business_flow_content_nodes order by scope_hash,row_id")
+                    assert await cur.fetchall() == old_nodes
+                    class FailSourceFence:
+                        def __getattr__(self, name):
+                            return getattr(cur, name)
+
+                        async def execute(self, query, params=None):
+                            if query.startswith("update business_flow_content_heads set data_input_hash="):
+                                raise RuntimeError("injected source publication fence failure")
+                            return await cur.execute(query, params)
+
+                    with pytest.raises(RuntimeError, match="injected source publication"):
+                        async with conn.transaction():
+                            await persist_source_flow_scopes(FailSourceFence(), admitted=admitted, changes=row_changes,
+                                contexts=contexts, operation_id=loaded["operation_id"])
+                    await cur.execute("select * from business_flow_content_heads order by scope_hash")
+                    assert await cur.fetchall() == old_heads
+                    await cur.execute("select * from business_flow_content_nodes order by scope_hash,row_id")
+                    assert await cur.fetchall() == old_nodes
             assert len(row_changes) == 1
             change = row_changes[prepared["scopes"][0]["scope_hash"]]
             assert len(change["upserts"]) == 1 and len(change["deletes"]) == 1 and len(change["before_rows"]) == 2

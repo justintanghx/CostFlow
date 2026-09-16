@@ -16,6 +16,46 @@ from .read_models import ReadModelUnavailable
 from .runtime_snapshot_builder import read_transaction_flow_candidates
 
 
+async def persist_source_flow_scopes(cur, *, admitted, changes, contexts, operation_id):
+    """Persist admitted scope patches in the caller's eventual outbox transaction.
+
+    No commits or notifications occur here. The caller must roll back every head
+    and digest write if any scope or outbox operation fails. Inputs/head locks
+    obtained by lock_source_flow_baselines must remain held throughout this call.
+    """
+    from .flow_content_publication import (
+        FlowContentRead,
+        _read_inputs,
+        persist_flow_content_patch,
+        prepare_flow_content_patch,
+    )
+
+    prepared = []
+    for read, root, _head in admitted:
+        delta = changes[read.scope.scope_hash]
+        context = contexts[read.scope.scope_hash]
+        patch = await prepare_flow_content_patch(cur, scope=read.scope, expected_root=root,
+            target_context=context["context"], event_sequence=None,
+            before_rows=delta["before_rows"], upserts=delta["upserts"], deletes=delta["deletes"])
+        prepared.append((read, patch, delta, context))
+    patches = []
+    for read, patch, delta, context in prepared:
+        receipt = await persist_flow_content_patch(cur, patch, operation_id=operation_id)
+        current = FlowContentRead(read.scope, read.event_scope_keys, read.event_sequence,
+            await _read_inputs(cur, read.scope, read.event_scope_keys), context["generation_hash"])
+        await cur.execute("update business_flow_content_heads set data_input_hash=%s "
+            "where org_id=%s and scope_hash=%s and manifest->>'root'=%s and last_operation_id=%s",
+            (current.data_input_hash, read.scope.org_id, read.scope.scope_hash, receipt["target_root"], operation_id))
+        if cur.rowcount != 1:
+            raise ReadModelUnavailable("source FLOW data fence lost its committed root")
+        receipt["rows_written"] += cur.rowcount
+        patches.append({"schema_version": "source_flow_scope_patch.v1", "scope_key": read.scope.scope_key,
+            "project_ids": list(read.scope.project_ids), "receipt": receipt, "target_context": patch.target_context,
+            "upserts": delta["upserts"], "deletes": delta["deletes"],
+            "candidate_sources": context["candidate_sources"], "source_projection_coverage": context["source_projection_coverage"]})
+    return patches
+
+
 async def prepare_source_flow_contexts(cur, *, admitted, changes):
     """Prepare small metadata; caller retains source/head fences until publication."""
     if not admitted:

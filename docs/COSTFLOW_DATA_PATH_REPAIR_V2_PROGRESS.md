@@ -19,6 +19,26 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Persist prepared source roots and verify rollback (2026-09-16)
+
+- Added a transaction-owned source scope writer. All scopes prepare against
+  their admitted roots before any writes. Existing CAS/bucket writers persist
+  only changed digests and heads, followed by current data-input hash binding.
+  Returned patches include the changed rows, metadata and shared candidate/
+  coverage bodies; no commit or notification occurs in this helper.
+- Real Speed and Payment cases check persisted root/manifest/operation identity,
+  changed data-input binding, old-preparation rejection and complete head/node
+  restoration after rollback (2 passed, 47.75 s,
+  `source-flow-persist-rollback.xml`). Added a failure injected after the head and
+  digest writes but before final data-input binding; a nested PostgreSQL
+  transaction restores every prior head/node (2 passed, 48.15 s,
+  `source-flow-persist-failure.xml`). Whole-context and complete-root parity
+  assertions remain active. Ruff and diff checks passed.
+- This writer is not yet wired into the source completion worker, outbox or
+  desktop source-patch consumer. Exactly-once recovery, cross-scope scenarios,
+  outbox-failure rollback and independent-client convergence remain unfinished.
+  No final Gate, performance acceptance or production mutation in this slice.
+
 ### Assemble source contexts and verify complete-read root parity (2026-09-16)
 
 - Added source context preparation using the admitted heads, changed-record
