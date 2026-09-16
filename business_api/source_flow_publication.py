@@ -16,6 +16,65 @@ from .read_models import ReadModelUnavailable
 from .runtime_snapshot_builder import read_transaction_flow_candidates
 
 
+async def append_source_flow_events(cur, *, preparation, patches):
+    """Append replayable scope events in the same transaction as their heads."""
+    from psycopg.types.json import Jsonb
+
+    await cur.execute("select saved.content_hash,audit.user_id,audit.audit_id from business_source_flow_preparations saved "
+        "join business_mutations audit on audit.audit_id=saved.audit_id and audit.operation_id=saved.operation_id "
+        "where saved.org_id=%s and saved.operation_id=%s", (preparation["org_id"], preparation["operation_id"]))
+    saved = await cur.fetchone()
+    if saved is None or saved["content_hash"] != _hash(preparation):
+        raise ReadModelUnavailable("source FLOW event preparation is unavailable")
+    sequences = []
+    bindings = {binding["scope_hash"]: binding["identity"] for binding in preparation["scopes"]}
+    for patch in patches:
+        receipt = patch["receipt"]
+        identity = bindings.get(receipt["scope_hash"])
+        if (receipt["operation_id"] != preparation["operation_id"] or identity is None
+                or patch["scope_key"] != identity["scope_key"] or patch["project_ids"] != identity["project_ids"]):
+            raise ValueError("source FLOW event operation differs")
+        identity = {"org_id": preparation["org_id"], "operation_id": preparation["operation_id"],
+            "scope_hash": receipt["scope_hash"]}
+        event_id = "source-flow:" + _hash(identity)
+        body = {"source_flow_delta": {"schema_version": "source_flow_delta.v1",
+            "preparation_hash": saved["content_hash"], "patches": [patch]}}
+        digest = _hash(body)
+        await cur.execute("select manifest->>'root' as root,last_operation_id from business_flow_content_heads "
+            "where org_id=%s and scope_hash=%s", (preparation["org_id"], receipt["scope_hash"]))
+        head = await cur.fetchone()
+        if not head or head["root"] != receipt["target_root"] or head["last_operation_id"] != preparation["operation_id"]:
+            raise ReadModelUnavailable("source FLOW event has no committed candidate head")
+        await cur.execute("insert into business_change_events(event_id,org_id,scope_key,audit_id,operation_id,diagnostics_id,"
+            "operation,entity_type,entity_id,field_key,revision_scope,revision,actor_id,actor_display_name,"
+            "authoritative_result,content_hash,is_deleted) values(%s,%s,%s,%s,%s,%s,"
+            "'source_flow_published','source_rows',%s,'','collection',%s,%s,%s,%s,%s,false) "
+            "on conflict(event_id) do nothing returning event_sequence",
+            (event_id, preparation["org_id"], patch["scope_key"], event_id, preparation["operation_id"], event_id,
+             preparation["source_records"][0][0], int(receipt["target_revision"]), saved["user_id"], saved["user_id"],
+             Jsonb(body), digest))
+        inserted = await cur.fetchone()
+        if inserted is None:
+            await cur.execute("select event_sequence,org_id,scope_key,operation_id,authoritative_result,content_hash,"
+                "audit_id,diagnostics_id,operation,entity_type,entity_id,field_key,revision_scope,revision,actor_id,actor_display_name,is_deleted "
+                "from business_change_events where event_id=%s", (event_id,))
+            existing = await cur.fetchone()
+            if (existing is None or existing["org_id"] != preparation["org_id"] or existing["scope_key"] != patch["scope_key"]
+                    or existing["operation_id"] != preparation["operation_id"] or existing["authoritative_result"] != body
+                    or existing["content_hash"] != digest or existing["audit_id"] != event_id or existing["diagnostics_id"] != event_id
+                    or existing["operation"] != "source_flow_published" or existing["entity_type"] != "source_rows"
+                    or existing["entity_id"] != preparation["source_records"][0][0] or existing["field_key"] != ""
+                    or existing["revision_scope"] != "collection" or existing["revision"] != int(receipt["target_revision"])
+                    or existing["actor_id"] != saved["user_id"] or existing["actor_display_name"] != saved["user_id"]
+                    or existing["is_deleted"] is not False):
+                raise ReadModelUnavailable("source FLOW event replay differs")
+            sequences.append(existing["event_sequence"])
+        else:
+            sequences.append(inserted["event_sequence"])
+            await cur.execute("select pg_notify('costflow_business_events',%s)", (str(inserted["event_sequence"]),))
+    return tuple(sequences)
+
+
 async def persist_source_flow_scopes(cur, *, admitted, changes, contexts, operation_id):
     """Persist admitted scope patches in the caller's eventual outbox transaction.
 

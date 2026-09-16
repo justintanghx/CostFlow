@@ -19,6 +19,27 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Append source events atomically and filter subscription scope (2026-09-16)
+
+- Added deterministic per-scope source publication events bound to the verified
+  preparation, scope and written target root. Replays compare both payload hash
+  and complete event identity; mismatches fail explicitly. The helper uses the
+  caller's head transaction and issues NOTIFY only for newly inserted events.
+- Real source tests append/replay/read back events, reject changed hashes,
+  actors, revisions and operations, and verify event removal together with head/
+  digest rollback. Initial Speed case passed (`source-flow-outbox.xml`). Expanded
+  run had Speed pass and Payment fail due to a test-only conditional exception
+  import (`source-flow-outbox-replay-faults.xml`); fixed the import and Payment
+  passed in 29.36 s (`source-flow-outbox-payment-corrected.xml`).
+- SSE filters source patches before delivery according to selected project
+  coverage and recomputes the outgoing digest. Actual SSE generator tests and
+  existing scalar receipt regressions: 8 passed in 10.52 s
+  (`source-flow-outbox-sse.xml`). Tests check absent foreign content, correct
+  post-filter hashes and unchanged stored payloads. Ruff/diff checks passed.
+- Source-worker finalization/recovery and desktop source-patch consumption are
+  not connected yet; event/head helpers are not an enabled production path.
+  Performance and broad scope acceptance, final Gate and rollout remain open.
+
 ### Persist prepared source roots and verify rollback (2026-09-16)
 
 - Added a transaction-owned source scope writer. All scopes prepare against

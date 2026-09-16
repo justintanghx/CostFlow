@@ -4038,3 +4038,11 @@ commits nor emits notifications. Its caller must retain admission locks and roll
 back the complete transaction on any failure, including future outbox failures.
 The returned source patch schema is not yet consumed by desktop clients and this
 writer is not yet called by production source-task completion.
+
+Source publication can append deterministic per-scope `source_flow_published`
+events in the head-writing transaction. The append verifies the saved preparation,
+scope binding and target head; replays must match content and full event identity.
+NOTIFY follows only a newly inserted event and is delivered on transaction commit.
+SSE removes source patches outside the subscriber's project scope and recomputes
+the outgoing content hash. Finalizer recovery and desktop source-patch application
+are still not connected; this is not yet an enabled import completion path.

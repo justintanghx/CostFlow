@@ -1994,6 +1994,36 @@ def test_sse_filters_organization_flow_receipts_before_delivery(scope, authorize
     assert authoritative == original
 
 
+@pytest.mark.parametrize("scope,authorized,keep", [
+    ("p1", ("p1", "p2"), False), ("__org__", ("p1",), False),
+    ("__org__", ("p1", "p2"), True)])
+def test_sse_filters_source_flow_patches_and_rebinds_digest(scope, authorized, keep):
+    import json
+    from copy import deepcopy
+
+    patch = {"scope_key": "__org__", "target_context": {"payload_metadata": {"presentation": {
+        "metadata": {"scope_status_summary": {"scope": {"authorized_project_ids": ["p1", "p2"]}}}}}},
+        "private_foreign_rows": [1234]}
+    body = {"source_flow_delta": {"schema_version": "source_flow_delta.v1", "patches": [patch]}}
+    original = deepcopy(body)
+    item = _event(42, scope_key="__org__").model_copy(update={"authoritative": body, "content_hash": canonical_content_hash(body)})
+
+    async def scenario():
+        stream = sse_event_stream(InMemoryChangeEventStore([item]), scope_key=scope,
+            authorized_project_ids=authorized, after_event_id=41)
+        try:
+            return await anext(stream)
+        finally:
+            await stream.aclose()
+
+    frame = asyncio.run(scenario())
+    message = json.loads(next(line[6:] for line in frame.splitlines() if line.startswith("data: ")))
+    assert message["payload"]["source_flow_delta"]["patches"] == ([patch] if keep else [])
+    assert ("private_foreign_rows" in frame) is keep
+    assert message["content_hash"] == canonical_content_hash(message["payload"])
+    assert body == original
+
+
 def test_sse_does_not_certify_missing_retained_events_as_an_out_of_scope_gap():
     async def scenario():
         stream = sse_event_stream(InMemoryChangeEventStore([_event(44)]), scope_key="p1", after_event_id=41)

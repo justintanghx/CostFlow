@@ -1204,6 +1204,7 @@ async def _refresh(dsn, source_key, *, delta=False, expect_resolved_counts=False
         await finish(35)
         if prepare_flow:
             from business_api.dependency_scopes import lock_source_import_inputs
+            from business_api.read_models import ReadModelUnavailable
             from business_api.source_flow_preparation import (
                 lock_source_flow_baselines,
                 read_source_flow_row_changes,
@@ -1234,6 +1235,7 @@ async def _refresh(dsn, source_key, *, delta=False, expect_resolved_counts=False
                     row_changes = await read_source_flow_row_changes(cur, preparation=loaded)
                     from business_api.flow_content_publication import prepare_flow_content_patch
                     from business_api.source_flow_publication import (
+                        append_source_flow_events,
                         persist_source_flow_scopes,
                         prepare_source_flow_contexts,
                     )
@@ -1259,9 +1261,31 @@ async def _refresh(dsn, source_key, *, delta=False, expect_resolved_counts=False
                     assert published_head["manifest"] == prepared_delta.changes["target_manifest"]
                     assert published_head["data_input_hash"] and published_head["data_input_hash"] != read_scope.data_input_hash
                     assert published_head["last_operation_id"] == loaded["operation_id"]
+                    events = await append_source_flow_events(cur, preparation=loaded, patches=patches)
+                    assert len(events) == 1
+                    assert await append_source_flow_events(cur, preparation=loaded, patches=patches) == events
+                    for assignment in ("content_hash=repeat('0',64)", "actor_id='wrong-actor'", "revision=revision+1",
+                                       "operation='wrong-operation'"):
+                        await cur.execute("savepoint source_event_replay_fault")
+                        await cur.execute("update business_change_events set " + assignment + " where event_sequence=%s", (events[0],))
+                        with pytest.raises(ReadModelUnavailable, match="source FLOW event replay differs"):
+                            await append_source_flow_events(cur, preparation=loaded, patches=patches)
+                        await cur.execute("rollback to savepoint source_event_replay_fault")
+                        await cur.execute("release savepoint source_event_replay_fault")
+                    await cur.execute("select authoritative_result from business_change_events where event_sequence=%s", (events[0],))
+                    event_body = (await cur.fetchone())["authoritative_result"]
+                    assert event_body["source_flow_delta"]["patches"] == patches
+                    from business_api.change_events import _scope_flow_receipts
+
+                    assert _scope_flow_receipts(event_body, "project-1", ("project-1",)) == event_body
+                    assert _scope_flow_receipts(event_body, "project-other", ("project-other",))["source_flow_delta"]["patches"] == []
+                    assert _scope_flow_receipts(event_body, "__org__", ())["source_flow_delta"]["patches"] == []
+                    assert _scope_flow_receipts(event_body, "__org__", ("project-1",)) == event_body
                     assert await lock_source_flow_baselines(cur, preparation=loaded) == ()
                     await cur.execute("rollback to savepoint source_patch_write")
                     await cur.execute("release savepoint source_patch_write")
+                    await cur.execute("select count(*) as count from business_change_events where event_sequence=%s", (events[0],))
+                    assert (await cur.fetchone())["count"] == 0
                     await cur.execute("select * from business_flow_content_heads order by scope_hash")
                     assert await cur.fetchall() == old_heads
                     await cur.execute("select * from business_flow_content_nodes order by scope_hash,row_id")
