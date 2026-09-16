@@ -40,8 +40,11 @@ async def _seed_complete_flow_rows(dsn, extra_rows):
 
 def _isolated_flow_server(dsn, pipe, stop):
     import asyncio
+    import importlib
+    import os
     import selectors
     import socket
+    import time
 
     import uvicorn
 
@@ -50,6 +53,46 @@ def _isolated_flow_server(dsn, pipe, stop):
     from business_api.config import Settings
     from business_api.models import UserContext
     from scripts.phase9_staging_client_performance import _FlowProcessMemory
+
+    stage_measurements = []
+    if os.environ.get("COSTFLOW_MEASURE_FLOW_STAGE_MEMORY") == "1":
+        from costflow.services.flow_bucket_hash import FlowBucketIndex
+
+        def instrument(owner, name, *, asynchronous=False):
+            original = getattr(owner, name)
+
+            def start():
+                sampler = _FlowProcessMemory()
+                sampler.start()
+                return sampler, time.perf_counter(), time.process_time()
+
+            def finish(state):
+                sampler, wall, cpu = state
+                stage_measurements.append({"stage": name, "wall_ms": (time.perf_counter() - wall) * 1000,
+                    "process_cpu_ms": (time.process_time() - cpu) * 1000,
+                    "memory": {**sampler.finish(), "scope": "server_stage"}})
+
+            def measured(*args, **kwargs):
+                state = start()
+                try:
+                    return original(*args, **kwargs)
+                finally:
+                    finish(state)
+
+            async def measured_async(*args, **kwargs):
+                state = start()
+                try:
+                    return await original(*args, **kwargs)
+                finally:
+                    finish(state)
+
+            setattr(owner, name, measured_async if asynchronous else measured)
+
+        instrument(PostgresReadModelProvider, "read_complete_flow_projection_at_event")
+        instrument(importlib.import_module("business_api.runtime_snapshot_builder"), "normalize_runtime_snapshot")
+        instrument(FlowBucketIndex, "__init__")
+        instrument(PostgresBusinessRepository, "register_flow_content_read", asynchronous=True)
+        instrument(importlib.import_module("business_api.runtime_snapshot_transfer"), "encode_flow_bundle")
 
     class Auth:
         async def user_from_bearer(self, token):
@@ -84,7 +127,8 @@ def _isolated_flow_server(dsn, pipe, stop):
                 server.should_exit = True
                 await task
                 if memory is not None:
-                    pipe.send({"server_memory": {**memory.finish(), "scope": "server_process"}})
+                    pipe.send({"server_memory": {**memory.finish(), "scope": "server_process"},
+                               "server_stages": stage_measurements})
                 provider.close()
                 await repository._pool.close()
 
@@ -189,6 +233,11 @@ def test_complete_flow_separate_process_memory(postgres_dsn, extra_rows, monkeyp
         server_memory = report["server_memory"]
         assert len({client_memory["pid"], server_memory["pid"], os.getpid()}) == 3
         assert client_memory["sampling_complete"] and server_memory["sampling_complete"]
+        if os.environ.get("COSTFLOW_MEASURE_FLOW_STAGE_MEMORY") == "1":
+            assert {item["stage"] for item in report["server_stages"]} == {
+                "read_complete_flow_projection_at_event", "normalize_runtime_snapshot", "__init__",
+                "register_flow_content_read", "encode_flow_bundle"}
+            assert all(item["memory"]["sampling_complete"] for item in report["server_stages"])
     finally:
         stop.set()
         for process in (client, server):

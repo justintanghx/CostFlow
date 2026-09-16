@@ -991,15 +991,52 @@ def test_v4_profile_capacity_and_large_values_fall_back_losslessly(monkeypatch):
 
 
 @pytest.mark.parametrize("before,after", [(False, 0), (1, 1.0), (0.0, -0.0), ([True], [1])])
-def test_v4_repeated_profiles_preserve_json_distinct_equal_python_values(before, after):
+@pytest.mark.parametrize("intern", [False, True])
+def test_v4_repeated_profiles_preserve_json_distinct_equal_python_values(before, after, intern):
     metadata, payload = _profile_fixture()
     for index, row in enumerate(payload["rows"]):
         row["tooltips"] = {"remark": {"params": {"value": before if index < 2 else after}}}
     metadata["full_content_hash"] = canonical_flow_content_hash(payload["rows"])
     metadata["content_hash"] = canonical_snapshot_content_hash(payload)
+    original_json = json.dumps(payload, sort_keys=True)
+    if intern:
+        from costflow.services.flow_row_profiles import FlowProfileInterner
+
+        interner = FlowProfileInterner()
+        for row in payload["rows"]:
+            interner.apply(row)
+        assert json.dumps(payload, sort_keys=True) == original_json
     encoded = encode_flow_bundle(metadata, payload, row_encoding="normalized-row-arrays.v4")
     result = read_flow_bundle([encoded])
     assert json.dumps(result["payload"], sort_keys=True) == json.dumps(payload, sort_keys=True)
+
+
+def test_server_profile_interning_is_bounded_immutable_and_lossless(monkeypatch):
+    from copy import deepcopy
+
+    from costflow.services import flow_row_profiles
+
+    monkeypatch.setattr(flow_row_profiles, "MAX_PROFILES", 1)
+    interner = flow_row_profiles.FlowProfileInterner()
+    rows = [{"row_key": str(index), "field_revisions": {"remark": revision},
+             "tooltips": {"remark": {"params": ["text"]}}} for index, revision in enumerate((1, 1, 2))]
+    original = deepcopy(rows)
+    original_payload = rows[0]["tooltips"]
+    for row in rows:
+        interner.apply(row)
+    assert rows == original
+    assert rows[0]["field_revisions"] is rows[1]["field_revisions"]
+    assert len(interner.profiles) == 1
+    assert type(rows[2]["field_revisions"]) is dict
+    original_payload["remark"]["params"].append("changed")
+    assert rows == original
+    with pytest.raises(TypeError, match="immutable"):
+        rows[0]["tooltips"]["remark"]["params"].append("changed")
+    large = {"tooltips": {"remark": "x" * 10_000}}
+    large_original = large["tooltips"]
+    interner.apply(large)
+    assert large["tooltips"] is large_original
+    assert len(interner.profiles) == 1
 
 
 def test_v4_singleton_profiles_before_shared_profiles_keep_correct_row_binding():

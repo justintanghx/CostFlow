@@ -39,6 +39,37 @@ def _same_json_profile(left, right):
     return left == right
 
 
+class FlowProfileInterner:
+    """Share bounded immutable presentation profiles while producing owned rows."""
+
+    def __init__(self):
+        self.profiles = {}
+        self.size = 0
+        self.previous = None
+        self.shared = None
+
+    def apply(self, row):
+        from .flow_row_store import freeze_flow_value
+
+        profile = row_profile(row)
+        if (self.previous is not None and profile == self.previous
+                and _same_json_profile(profile, self.previous)):
+            row.update(self.shared)
+            return
+        key = profile_key(profile)
+        if key is None:
+            return
+        shared = self.profiles.get(key)
+        if shared is None:
+            if len(self.profiles) >= MAX_PROFILES or self.size + len(key) > MAX_CATALOG_BYTES:
+                return
+            shared = freeze_flow_value(profile)
+            self.profiles[key] = shared
+            self.size += len(key)
+        self.previous, self.shared = profile, shared
+        row.update(shared)
+
+
 def build_profiles(rows):
     candidates = {}
     references = array("h")

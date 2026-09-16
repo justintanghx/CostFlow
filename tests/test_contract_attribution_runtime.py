@@ -91,6 +91,8 @@ def test_consumed_flow_normalization_releases_processed_rows_and_matches_referen
     routes = [row["field_mutations"] for row in result["rows"]]
     assert all(isinstance(route, FlowEditBindings) for route in routes)
     assert dict.__getitem__(routes[0], "remark")[0] is dict.__getitem__(routes[1], "remark")[0]
+    assert result["rows"][0]["editable_fields"] is result["rows"][1]["editable_fields"]
+    assert result["rows"][0]["field_revisions"] is result["rows"][1]["field_revisions"]
 
 
 @pytest.mark.parametrize("details", [(), [None], [{"row_id": "same"}, {"row_id": "same"}]])

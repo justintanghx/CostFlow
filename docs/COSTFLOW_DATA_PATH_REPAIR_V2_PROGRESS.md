@@ -19,6 +19,38 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Locate server peak and share bounded presentation profiles (2026-09-16)
+
+- Added opt-in `COSTFLOW_MEASURE_FLOW_STAGE_MEMORY=1` to the retained independent
+  process PostgreSQL/HTTP fixture. Five actual server stages record wall/process
+  CPU and bounded memory samples; no payload capture or new runner. The parent
+  checks all five stages were observed and sampling completed. Production is
+  unaffected. Small diagnostic `.codex/flow-stage-memory-small.xml` passed.
+- `.codex/flow-stage-memory-full.xml`: full 40,003-row baseline passed. Read
+  8,978 ms, normalization 8,733 ms, bucket index 6,718 ms, registration 5,011 ms,
+  encoding 11,862 ms. Server private growth 451,690,496 bytes; sampled maximum
+  occurred during normalization. Total request 53,645 ms; decode 13,122 ms.
+- Consumed normalization now interns immutable presentation profiles under
+  existing bounded catalog limits. Only presentation fields are shared, never
+  row identities/business values. Ordinary callers retain mutable independent
+  results. Unknown/large/capacity-exceeding profiles remain unchanged.
+- `.codex/flow-server-shared-profiles.xml`: 30 normalization/contract checks
+  passed. `.codex/flow-server-profile-contracts.xml`: 9 wire roundtrip/capacity/
+  immutability/JSON-distinct-value cases passed. Canonical output equality and
+  real shared-object identity are both asserted.
+- `.codex/flow-server-shared-profiles-full.xml`: 40,003-row transfer passed.
+  Server private growth 415,211,520 bytes (395.98 MiB), 34.79 MiB below the
+  measured baseline. Normalization stage growth 125,960,192 vs 175,890,432
+  bytes. However normalization took 11,367 ms (+2,634 ms); total 55,209 ms
+  versus 53,645 ms. This is a memory improvement with additional CPU work,
+  not a latency improvement or performance acceptance. Read 8,867 ms, bucket
+  index 6,526 ms, registration 4,115 ms, encoding 11,582 ms; client decode
+  13,991 ms and private growth 357,318,656 bytes. All samplers completed.
+- Next bottlenecks: profile comparison CPU and complete database result
+  materialization (read stage alone added 282,390,528 private bytes). Server
+  256 MiB / 15-second full latency targets remain unmet. No final Gate,
+  generated-doc sweep, production migration or release in this slice.
+
 ### Compact generated server edit routes during normalization (2026-09-16)
 
 - Complete-FLOW normalization previously retained generated full descriptor and
