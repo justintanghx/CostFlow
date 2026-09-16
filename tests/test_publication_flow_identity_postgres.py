@@ -803,7 +803,7 @@ def test_flow_notification_keeps_data_root_and_digest_rows(postgres_dsn, monkeyp
 
 
 @pytest.mark.parametrize("postgres_dsn", ["083"], indirect=True)
-@pytest.mark.parametrize("scope_key", ["project-1", "__org__", "project-1-contract", "__org__-selected", "__org__-selected-multiple"])
+@pytest.mark.parametrize("scope_key", ["project-1", "__org__", "project-1-contract", "__org__-selected", "__org__-selected-multiple", "project-1-mixed"])
 def test_scalar_edit_full_flow_context_binding(postgres_dsn, monkeypatch, scope_key, record_property, tmp_path):
     import asyncio
     import json
@@ -826,6 +826,9 @@ def test_scalar_edit_full_flow_context_binding(postgres_dsn, monkeypatch, scope_
     monkeypatch.setenv("BUSINESS_PROJECT_PUBLICATION_MODE", "deferred_v1")
     monkeypatch.setenv("BUSINESS_SCALAR_EDIT_MODE", "atomic_v1")
     user = UserContext(user_id="editor", role="super_admin")
+    mixed_scopes = scope_key == "project-1-mixed"
+    if mixed_scopes:
+        scope_key = "project-1"
     selected_projects = (["deferred-peer", "project-1"] if scope_key == "__org__-selected-multiple" else
                          ["project-1"] if scope_key == "__org__-selected" else [])
     if selected_projects:
@@ -932,6 +935,12 @@ def test_scalar_edit_full_flow_context_binding(postgres_dsn, monkeypatch, scope_
                             "complete_flow": "true"}, headers=headers) as org_response:
                         assert org_response.status_code == 200
                         read_flow_bundle(org_response.iter_raw())
+                if mixed_scopes:
+                    for selection in (["project-1"], ["deferred-peer", "project-1"]):
+                        with client.stream("GET", "/runtime/snapshots", params={"scope_key": "__org__", "view_key": "flow",
+                                "complete_flow": "true", "project_ids": selection}, headers=headers) as selected_response:
+                            assert selected_response.status_code == 200
+                            read_flow_bundle(selected_response.iter_raw())
                 flow_scope = CloudScope("editor", "local", scope_key, "flow", tuple(selected_projects))
                 first = SnapshotEnvelope(_manifest_from_payload(flow_scope, baseline), baseline["payload"])
                 adapter = RuntimeAdapter([first.manifest], [first])
@@ -1121,8 +1130,10 @@ def test_scalar_edit_full_flow_context_binding(postgres_dsn, monkeypatch, scope_
                 footer_deltas = [result.authoritative["committed_delta"]["projects"]["project-1"]["flow_footer_delta"]]
                 if scope_key in {"project-1", "__org__"}:
                     patches = result.authoritative["committed_delta"]["projects"]["project-1"].get("flow_scope_patches", [])
-                    assert {tuple(patch["project_ids"]) for patch in patches} == ({(), ("project-1",)} if scope_key == "project-1" else {tuple(selected_projects)})
-                    assert len(patches) == (3 if scope_key == "project-1" else 1)
+                    assert {tuple(patch["project_ids"]) for patch in patches} == (
+                        {(), ("project-1",), ("deferred-peer", "project-1")} if mixed_scopes else
+                        {(), ("project-1",)} if scope_key == "project-1" else {tuple(selected_projects)})
+                    assert len(patches) == (5 if mixed_scopes else 3 if scope_key == "project-1" else 1)
                     patch = next(patch for patch in patches if patch["project_ids"] == selected_projects and patch.get("scope_key", "project-1") == scope_key)
                     receipt = patch["receipt"]
                     runtime_first = apply_runtime_ack(result, field=field)
@@ -1187,7 +1198,9 @@ def test_scalar_edit_full_flow_context_binding(postgres_dsn, monkeypatch, scope_
                 from costflow.services.scalar_edit_delta import verified_scalar_delta
 
                 verified_scalar_delta(result.authoritative, result.content_hash)
-                assert len(result.model_dump_json().encode("utf-8")) <= 128 * 1024
+                ack_bytes = len(result.model_dump_json().encode("utf-8"))
+                record_property(f"scalar_ack_{field}_bytes", ack_bytes)
+                assert ack_bytes <= 128 * 1024
                 current = complete()
                 if scope_key in {"project-1", "__org__"}:
                     assert candidate.context == current["payload"]["rows"].context

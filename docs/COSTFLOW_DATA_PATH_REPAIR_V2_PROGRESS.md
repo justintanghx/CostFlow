@@ -19,6 +19,28 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Verify five concurrent FLOW scope heads and share equivalent input reads (2026-09-16)
+
+- Extended the real scalar integration path to retain five heads simultaneously:
+  implicit/explicit project, unfiltered organization, selected single project and
+  selected multiple projects. All five receipts are required on consecutive edits;
+  project-root ACK/SSE, independent cache convergence, full-root parity and injected
+  outbox rollback retain their existing assertions.
+- The test exposed no byte overflow for this fixture: note 65,497 bytes, amount
+  68,698, cost code 68,417, inclusion 70,377 and supplier 70,357, each below
+  131,072 bytes (`flow-mixed-scopes.xml`). This bounds these five heads/fixture only;
+  it is not a guarantee for arbitrary numbers of cached selections or long text.
+- Capture now keys generation reuse by the effective project selection, since
+  project A implicit/explicit and organization selected-A read the same project
+  input identities. Financial-summary reuse also normalizes implicit project A
+  to explicit A while retaining the scope key; organization summary bindings are
+  not interchanged with project bindings. No reuse crosses a transaction.
+- The same five-head real PostgreSQL/API/client path passed after that change
+  (`flow-mixed-scopes-shared.xml`). Ruff passed. No formal latency claim on the
+  resource-anomalous host, no default activation, production mutation, full Gate
+  or release. Remaining V2 requirements and wider fan-out qualification persist.
+
+
 ### Carry scalar FLOW deltas through explicit organization project selections (2026-09-16)
 
 - Real PostgreSQL reproduction: an organization FLOW opened with explicit

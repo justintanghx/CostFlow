@@ -3911,3 +3911,9 @@ project selection, base root, target root and operation. Multiple selected heads
 require separate receipts; their fan-out/ACK-byte budget needs qualification
 before default activation. Source-filter deltas and cross-project moves remain
 separate unfinished rollout work.
+
+Equivalent scalar FLOW heads share project-generation reads within the capture
+transaction. Project implicit/explicit selections also share financial-summary
+reads, but the summary scope key remains part of that cache identity so project
+and organization contexts cannot be interchanged. Separate heads, roots and
+receipts retain their own scope bindings.

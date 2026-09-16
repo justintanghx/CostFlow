@@ -49,7 +49,7 @@ async def capture_scalar_flow_baselines(cur, *, user, leaf):
         head = heads.get(scope.scope_hash)
         if head is None or head["scope_identity"] != scope.identity:
             continue
-        generation_key = (scope.scope_key, scope.project_ids)
+        generation_key = scope.project_ids or ((scope.scope_key,) if scope.scope_key != "__org__" else ())
         if generation_key not in generations:
             try:
                 generations[generation_key] = await _build_with_transaction_reader(cur, lambda fetchall, scope=scope:
@@ -94,7 +94,8 @@ async def publish_scalar_flow_scopes(cur, *, admitted, before_image, after_image
 
     financial_by_scope = {}
     if financial_changed:
-        for project, selected in sorted({(read.scope.scope_key, read.scope.project_ids) for read, _, _ in admitted}):
+        for project, selected in sorted({(read.scope.scope_key, read.scope.project_ids or
+                ((read.scope.scope_key,) if read.scope.scope_key != "__org__" else ())) for read, _, _ in admitted}):
             def read_financial(fetchall, project=project, selected=selected):
                 provider = PostgresReadModelProvider("", org_id=admitted[0][0].scope.org_id,
                     query_runner=fetchall, query_runner_trust_jsonb=True)
@@ -111,7 +112,7 @@ async def publish_scalar_flow_scopes(cur, *, admitted, before_image, after_image
         details = presentation["metadata"]
         revision = str(publication["flow_revision"])
         project = read.scope.scope_key
-        financial_key = (project, read.scope.project_ids)
+        financial_key = (project, read.scope.project_ids or ((project,) if project != "__org__" else ()))
         summary = details["scope_status_summary"]
         financial = financial_by_scope[financial_key][0] if financial_changed else details.get("financial_contract")
         identity = {**summary["scope"], "flow_count": summary["flow_count"], "flow_projection_revision": revision}
