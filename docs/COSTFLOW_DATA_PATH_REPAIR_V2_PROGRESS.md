@@ -19,6 +19,25 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Read current FLOW candidates on the publication transaction (2026-09-16)
+
+- Added a transaction-owned candidate reader using existing complete-read rules.
+  Master directories are read once and shared across scope results; contract
+  directories are read once per distinct selection. No separate candidate
+  normalization rules or persisted directory copy is introduced.
+- Initial real-source parity tests failed because the assertion compared base
+  catalogs to the complete payload, which additionally contains row-bound
+  contract scopes (`source-flow-candidate-read.xml`, 2 failures). Preserved the
+  full comparison and applied the existing row-contract binder first. Corrected
+  Speed and Payment tests passed (2 tests, 45.33 s,
+  `source-flow-candidate-bound-parity.xml`). They compare all candidate entries,
+  check empty contract scope semantics and verify shared master object identity.
+  Ruff and diff checks passed.
+- This supplies current base candidates, not a finished publication context.
+  Binding scopes for unchanged rows without scanning the complete FLOW, context
+  generation, atomic source finalizer integration and client convergence remain
+  required. No full Gate or production mutation in this slice.
+
 ### Derive source footer changes from complete affected records (2026-09-16)
 
 - Source row differences now include before/after row counts, distinct source

@@ -1236,6 +1236,22 @@ async def _refresh(dsn, source_key, *, delta=False, expect_resolved_counts=False
             change = row_changes[prepared["scopes"][0]["scope_hash"]]
             assert len(change["upserts"]) == 1 and len(change["deletes"]) == 1 and len(change["before_rows"]) == 2
             after_flow = await asyncio.to_thread(_complete_source_flow, dsn, user, "project-1")
+            from business_api.runtime_snapshot_builder import read_transaction_flow_candidates
+
+            async with repository._pool.connection() as conn:
+                async with conn.cursor() as cur:
+                    await lock_source_import_inputs(cur, org_id="local")
+                    candidates = await read_transaction_flow_candidates(cur, org_id="local",
+                        project_scopes=(("project-1",), ("project-1",), ()))
+            assert len(candidates) == 2
+            from costflow.services.cloud_dropdown_candidates import bind_contract_candidates
+
+            bind_contract_candidates([{"values": dict(row["values"])} for row in after_flow["payload"]["rows"]],
+                candidates[("project-1",)], allocation_lines=True)
+            assert candidates[("project-1",)] == after_flow["payload"]["candidate_sources"]
+            assert candidates[()]["contract_ledger"]["state"] == "ready_empty"
+            for key in set(candidates[()]) - {"contract_ledger"}:
+                assert candidates[()][key] is candidates[("project-1",)][key], "shared directories must not be copied per scope"
             from decimal import Decimal
 
             old_details = before_flow["payload"]["rows"].context["payload_metadata"]["presentation"]["metadata"]

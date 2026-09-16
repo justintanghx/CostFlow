@@ -4014,3 +4014,10 @@ footer function so original amounts count once per source identity and split
 amounts retain the same cent rounding. Computing these totals from changed leaves
 alone is invalid. These small values are inputs to future context publication;
 they do not certify shared candidate dictionaries or publish the footer by themselves.
+
+`read_transaction_flow_candidates` reuses complete-read candidate loaders on the
+owning publication transaction. It reads common master catalogs once and each
+distinct contract scope once; `None` and `()` retain their all/empty contract
+semantics. The consumer must still bind row-specific contract scopes with the
+existing contract binding function. The resulting base catalogs alone are not a
+complete presentation context and this reader does not publish any delta.

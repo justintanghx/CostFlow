@@ -553,6 +553,41 @@ async def _runtime_dropdown_candidate_sources(
     )
     return dict(zip(source_keys, payloads, strict=True))
 
+async def read_transaction_flow_candidates(cur, *, org_id, project_scopes):
+    """Use the complete-reader candidate rules on the publication transaction.
+
+    Shared master directories are read once; contract directories are read once
+    per distinct selected scope. None and an empty project selection retain the
+    existing all-contracts versus no-contracts meanings respectively.
+    """
+    if not isinstance(project_scopes, tuple) or any(scope is not None and (
+            not isinstance(scope, tuple) or any(not isinstance(key, str) or not key or key != key.strip() for key in scope)
+            or scope != tuple(sorted(set(scope)))) for scope in project_scopes):
+        raise ValueError("FLOW candidate project scopes must be canonical")
+    if not project_scopes:
+        return {}
+    from .postgres_read_models import PostgresReadModelProvider
+    from .project_analysis_outputs import _build_with_transaction_reader
+
+    def build(fetchall):
+        provider = PostgresReadModelProvider("", org_id=org_id, query_runner=fetchall, query_runner_trust_jsonb=True)
+
+        async def load():
+            shared = {}
+            for key in source_keys_for_view("flow"):
+                if key != CONTRACT_SOURCE:
+                    shared[key] = await _runtime_dropdown_candidate_source(provider, key)
+            result = {}
+            for scope in dict.fromkeys(project_scopes):
+                result[scope] = {**shared, CONTRACT_SOURCE: await _runtime_dropdown_candidate_source(
+                    provider, CONTRACT_SOURCE, project_ids=scope)}
+            return result
+
+        return asyncio.run(load())
+
+    return await _build_with_transaction_reader(cur, build)
+
+
 async def _runtime_complete_snapshot_payload(
     provider: ReadModelProvider,
     *,
