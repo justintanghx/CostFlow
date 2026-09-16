@@ -23,6 +23,71 @@ from business_api.sqlite_read_models import SQLiteReadModelProvider
 from costflow.db import MasterDataMirrorDAO, open_db
 
 
+@pytest.mark.parametrize("active", [False, True])
+@pytest.mark.parametrize("fail", [False, True])
+def test_postgres_read_conversion_does_not_retain_complete_driver_row_list(monkeypatch, active, fail):
+    import weakref
+    from contextlib import contextmanager
+    from types import SimpleNamespace
+
+    from business_api.postgres_read_models import PostgresReadModelProvider
+
+    class Row(dict):
+        pass
+
+    closed = []
+    first = []
+
+    class Cursor:
+        def execute(self, query, params):
+            assert (query, params) == ("select fixture", ())
+
+        def fetchall(self):
+            raise AssertionError("whole driver row list retained alongside converted rows")
+
+        def __iter__(self):
+            for index in range(3):
+                if index == 2:
+                    assert first[0]() is None
+                    if fail:
+                        raise ValueError("conversion source failed")
+                row = Row(id=index, amount=Decimal("1.25"), date=datetime(2026, 9, 16, tzinfo=UTC))
+                if index == 0:
+                    first.append(weakref.ref(row))
+                yield row
+
+    @contextmanager
+    def cursor():
+        try:
+            yield Cursor()
+        finally:
+            closed.append("cursor")
+
+    connection = SimpleNamespace(cursor=cursor)
+
+    @contextmanager
+    def acquire(**kwargs):
+        try:
+            yield connection
+        finally:
+            closed.append("connection")
+
+    provider = PostgresReadModelProvider("postgresql://unused")
+    monkeypatch.setattr(provider, "_connection_pool", lambda: SimpleNamespace(connection=acquire))
+    metrics = []
+    monkeypatch.setattr(provider, "_record_query_metrics", lambda **entry: metrics.append(entry))
+    if active:
+        provider._read_context.connection = connection
+    if fail:
+        with pytest.raises(ValueError, match="conversion source failed"):
+            provider._fetchall("select fixture", ())
+    else:
+        result = provider._fetchall("select fixture", ())
+        assert result == [{"id": index, "amount": 1.25, "date": "2026-09-16T00:00:00+00:00"} for index in range(3)]
+    assert closed == (["cursor"] if active else ["cursor", "connection"])
+    assert len(metrics) == 1 and metrics[0]["failed"] is fail
+
+
 class FakeAuthBackend:
     async def sign_in(self, username: str, password: str) -> TokenResponse:
         return TokenResponse(access_token=f"token-{username}", refresh_token="refresh")

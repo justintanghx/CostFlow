@@ -4232,7 +4232,9 @@ class PostgresReadModelProvider:
             try:
                 with active_connection.cursor() as cur:
                     cur.execute(query, params)
-                    return [_row_dict(row) for row in cur.fetchall()]
+                    # Convert each driver row before asking for the next one;
+                    # fetchall() retains a second complete dictionary collection.
+                    return [_row_dict(row) for row in cur]
             except Exception:
                 failed = True
                 raise
@@ -4253,7 +4255,7 @@ class PostgresReadModelProvider:
                 query_started = time.perf_counter()
                 with conn.cursor() as cur:
                     cur.execute(query, params)
-                    return [_row_dict(row) for row in cur.fetchall()]
+                    return [_row_dict(row) for row in cur]
         except Exception:
             failed = True
             raise

@@ -19,6 +19,31 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Release driver dictionaries during row conversion (2026-09-16)
+
+- `_fetchall` held `cur.fetchall()` (all driver dictionaries) while constructing
+  another complete converted list. Both active-transaction and pooled reads
+  now iterate the cursor, preserving conversion, exception/metrics behavior and
+  cursor ownership. Results remain complete; the libpq result buffer is not
+  eliminated and no user-facing pagination was introduced.
+- `.codex/flow-driver-list-red.xml`: four new lifetime/failure cases failed on
+  the old full-list branch. `.codex/flow-driver-list-green.xml`: all 45 read
+  model checks pass after the change, including raw row release before end,
+  date/decimal conversion, failures and correct cursor/connection closure.
+- `.codex/flow-driver-iteration-full.xml`: 40,003-row independent-process real
+  PostgreSQL/HTTP transfer passed, all stages sampled successfully. Read-stage
+  private growth 201,011,200 bytes (191.70 MiB), down from 282,390,528 bytes
+  (269.31 MiB). Read wall time 8,593 ms versus 8,867 ms in the prior run.
+- Whole-server private growth was 444,198,912 bytes (423.62 MiB), higher than
+  the previous 415,211,520 despite less read-stage allocation. The peak remained
+  normalization (191,873,024 stage growth); no whole-server memory gain is
+  claimed. Normalization 9,893 ms, bucket index 5,863 ms, registration 4,355 ms,
+  encoding 9,836 ms. Request-to-complete 50,994 ms, decode 13,002 ms, client
+  private growth 357,912,576 bytes. These individual runs are not P95 evidence.
+- Next work remains normalization representation/retention and profile CPU;
+  stage-local improvement does not satisfy the 256 MiB server or 15-second
+  full-load requirements. No production write, migration or final Gate.
+
 ### Locate server peak and share bounded presentation profiles (2026-09-16)
 
 - Added opt-in `COSTFLOW_MEASURE_FLOW_STAGE_MEMORY=1` to the retained independent

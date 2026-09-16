@@ -140,6 +140,11 @@ date events expand into four granularities locally; actual zero/refund-net-zero
 entries, complete axes and exports are preserved. No period matrices or five
 separate presentation tables are published for new project generations.
 
+The PostgreSQL read adapter converts cursor rows as they are yielded instead
+of retaining a complete driver dictionary list beside converted rows. The
+returned business result is still complete; this is not user-facing pagination
+and does not remove the driver's underlying result buffer.
+
 The desktop runtime factory requests complete FLOW through `flow_bundle.v1`
 with `normalized-row-arrays.v4` shared row descriptors. Its JSON manifest
 negotiates the same representation as the gzip NDJSON body; session and
