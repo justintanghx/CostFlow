@@ -4021,3 +4021,12 @@ distinct contract scope once; `None` and `()` retain their all/empty contract
 semantics. The consumer must still bind row-specific contract scopes with the
 existing contract binding function. The resulting base catalogs alone are not a
 complete presentation context and this reader does not publish any delta.
+
+`source_flow_publication.prepare_source_flow_contexts` combines admitted source
+row totals with current transaction-owned financial summaries, FLOW rollups,
+candidate catalogs and source coverage. Contract allocation scopes are bound
+once per current project rather than by revisiting every leaf. Mutable metadata
+and candidate/coverage references are updated together; the existing bucket
+patch preparer supplies final count and content-root bindings. Coverage must be
+complete. This preparation currently has no finalizer/outbox integration and
+has not qualified all scope, empty-result or degraded-financial cases.

@@ -1232,10 +1232,28 @@ async def _refresh(dsn, source_key, *, delta=False, expect_resolved_counts=False
                     await cur.execute("select scope_key,revision from business_dependency_revisions order by scope_key")
                     assert await cur.fetchall() == dependency_versions
                     row_changes = await read_source_flow_row_changes(cur, preparation=loaded)
+                    from business_api.flow_content_publication import prepare_flow_content_patch
+                    from business_api.source_flow_publication import prepare_source_flow_contexts
+
+                    contexts = await prepare_source_flow_contexts(cur, admitted=admitted, changes=row_changes)
+                    read_scope, root, _head = admitted[0]
+                    delta = row_changes[read_scope.scope.scope_hash]
+                    prepared_delta = await prepare_flow_content_patch(cur, scope=read_scope.scope, expected_root=root,
+                        target_context=contexts[read_scope.scope.scope_hash]["context"], event_sequence=None,
+                        before_rows=delta["before_rows"], upserts=delta["upserts"], deletes=delta["deletes"])
             assert len(row_changes) == 1
             change = row_changes[prepared["scopes"][0]["scope_hash"]]
             assert len(change["upserts"]) == 1 and len(change["deletes"]) == 1 and len(change["before_rows"]) == 2
             after_flow = await asyncio.to_thread(_complete_source_flow, dsn, user, "project-1")
+            def context_differences(left, right, path=()):
+                if isinstance(left, dict) and isinstance(right, dict):
+                    return [item for key in sorted(left.keys() | right.keys())
+                        for item in context_differences(left.get(key), right.get(key), (*path, key))]
+                return [(path, left, right)] if left != right else []
+
+            assert not context_differences(prepared_delta.target_context, after_flow["payload"]["rows"].context), context_differences(
+                prepared_delta.target_context, after_flow["payload"]["rows"].context)
+            assert prepared_delta.changes["target_manifest"]["root"] == after_flow["payload"]["rows"].bucket_index.root
             from business_api.runtime_snapshot_builder import read_transaction_flow_candidates
 
             async with repository._pool.connection() as conn:

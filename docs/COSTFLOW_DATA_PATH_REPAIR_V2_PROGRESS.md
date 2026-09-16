@@ -19,6 +19,27 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Assemble source contexts and verify complete-read root parity (2026-09-16)
+
+- Added source context preparation using the admitted heads, changed-record
+  totals, current financial summaries/generation, FLOW rollups, shared candidates
+  and coverage. Contract allocation scopes bind once per current project; no
+  full leaf reload is used for that binding. The existing bucket patch preparer
+  binds final counts, footer hashes and the target root.
+- Initial whole-context parity failed because the source coverage reference
+  retained its baseline version (`source-flow-context-parity.xml` and
+  `source-flow-context-diff.xml`). Read current coverage in the owning transaction,
+  reject incomplete coverage, and update its shared reference and returned body.
+  Corrected context comparison passed for Speed/Payment (2 tests, 46.39 s,
+  `source-flow-context-parity-corrected.xml`). The final stronger comparison also
+  requires the computed target root to equal a real complete HTTP FLOW root:
+  2 passed in 45.98 s (`source-flow-context-root-parity.xml`). Ruff/diff checks pass.
+- These tests exercise source amount change and deletion in a populated project.
+  Global/selected/multiple permission profiles, empty results, changed contracts,
+  unavailable financial generations and finalizer/outbox/client integration still
+  require verification. The preparer does not write a head or emit an event.
+  Performance acceptance, final Gate and production rollout remain unfinished.
+
 ### Read current FLOW candidates on the publication transaction (2026-09-16)
 
 - Added a transaction-owned candidate reader using existing complete-read rules.
