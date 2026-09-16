@@ -6819,7 +6819,7 @@ def test_admin_flow_amount_ack_recomputes_group_and_footer_without_blank_reload(
     assert loaded_window._v2_cloud_snapshot is probe.initial_snapshot
 
 
-@pytest.mark.parametrize("root_delta", [False, "sse", "ack", "sse_grouped", "ack_grouped", "sse_filtered", "ack_filtered", "sse_filtered_out", "ack_filtered_out", "sse_code_grouped", "ack_code_grouped", "source", "source_grouped", "source_filtered", "source_filtered_out", "source_empty"])
+@pytest.mark.parametrize("root_delta", [False, "sse", "ack", "sse_grouped", "ack_grouped", "sse_filtered", "ack_filtered", "sse_filtered_out", "ack_filtered_out", "sse_code_grouped", "ack_code_grouped", "source", "source_grouped", "source_filtered", "source_filtered_out", "source_empty", "source_catalog"])
 def test_cross_client_flow_amount_delta_repaints_group_and_footer_without_blank_reload(
     loaded_window, qapp, monkeypatch, root_delta
 ) -> None:
@@ -6831,7 +6831,8 @@ def test_cross_client_flow_amount_delta_repaints_group_and_footer_without_blank_
     code_edit = "_code_" in str(root_delta)
     source_update = str(root_delta).startswith("source")
     source_empty = root_delta == "source_empty"
-    expected_amount = "0.00" if source_empty else "100.00" if code_edit else "125.00"
+    source_catalog = root_delta == "source_catalog"
+    expected_amount = "0.00" if source_empty else "100.00" if code_edit or source_catalog else "125.00"
     window = loaded_window
     scope = _Scope("acct", "org", "project", "flow")
     seed = _envelope(scope)
@@ -6905,6 +6906,13 @@ def test_cross_client_flow_amount_delta_repaints_group_and_footer_without_blank_
         "content_hash": canonical_content_hash(footer_identity),
     }
     envelope = _Envelope(_Manifest(scope, "flow:r1", _hash(payload), 7), payload)
+    if source_catalog:
+        row["field_mutations"]["recognized_cost_code"] = {
+            "operation": "update", "entity_type": "split_row", "entity_id": "split-row-1",
+            "field_key": "recognized_cost_code", "expected_revision": 1,
+            "options_source": "cost_code_dict"}
+        payload["candidate_sources"] = {"cost_code_dict": {"state": "ready", "revision": "1",
+            "options": [{"value": "01-00-0000", "label": "01-00-0000 General"}]}}
     if root_delta:
         from costflow.services.cloud_runtime import SnapshotEnvelope
         from costflow.services.flow_bucket_hash import bundle_root_context
@@ -6967,7 +6975,7 @@ def test_cross_client_flow_amount_delta_repaints_group_and_footer_without_blank_
         changed_row["values"]["flow_amount_override_revision"] = 5
         changed_row["field_revisions"]["flow_amount"] = 5
         changed_row["field_mutations"]["flow_amount"]["expected_revision"] = 5
-    target_rows = [] if source_empty else [changed_row]
+    target_rows = list(payload["rows"]) if source_catalog else [] if source_empty else [changed_row]
     updated_hash = canonical_flow_content_hash(target_rows)
     updated_footer_identity = {
         **footer_identity,
@@ -7027,12 +7035,17 @@ def test_cross_client_flow_amount_delta_repaints_group_and_footer_without_blank_
     if root_delta:
         from costflow.services.scalar_flow_delta import FlowDisplayDelta
 
+        if source_catalog:
+            payload = {**payload, "candidate_sources": {"cost_code_dict": {"state": "ready", "revision": "2",
+                "options": [{"value": "01-00-0000", "label": "01-00-0000 General"},
+                    {"value": "02-00-0000", "label": "02-00-0000 Structure"}]}}}
+
         target = root_envelope({**payload, "rows": target_rows, "total_count": len(target_rows), "presentation": updated_presentation,
                                 "paging": event_payload["paging"]}, "flow:r2", 8)
         event.payload = target.payload
         event.content_hash = target.manifest.content_hash
-        event.flow_display_delta = FlowDisplayDelta(envelope.manifest.content_hash, target, tuple(target_rows),
-            ("split-row-1",) if source_update else (), source_update=source_update)
+        event.flow_display_delta = FlowDisplayDelta(envelope.manifest.content_hash, target, () if source_catalog else tuple(target_rows),
+            ("split-row-1",) if source_update and not source_catalog else (), source_update=source_update)
     resets = []
     window._v2_dyn_grid.grid_model().modelReset.connect(lambda: resets.append(True))
     from PyQt6.QtCore import QPersistentModelIndex
@@ -7052,7 +7065,7 @@ def test_cross_client_flow_amount_delta_repaints_group_and_footer_without_blank_
     else:
         window._v2_on_cloud_scope_changed(17, scope, event)
     assert resets == []
-    assert selected.isValid() is (not filtered_out and not source_update)
+    assert selected.isValid() is (not filtered_out and (not source_update or source_catalog))
     if not code_edit:
         assert set(model._collapsed) == (set() if filtered_out else collapsed)
     if root_delta:
@@ -7060,6 +7073,15 @@ def test_cross_client_flow_amount_delta_repaints_group_and_footer_without_blank_
         if not source_update:
             assert window._v2_base_grid_rows is base_before
             assert window._v2_cloud_flow_base_rows is flow_base_before
+        elif source_catalog:
+            from costflow.views.grid import _cloud_dropdown_contract
+
+            shown = next(row for row in model.rows() if not row.is_group)
+            choices, status, _message = _cloud_dropdown_contract(shown, "recognized_cost_code")
+            assert status == "ready" and len(choices) == 2
+            assert len(base_before[0].raw_cells["__cloud_dropdown_sources"]["recognized_cost_code"]["options"]) == 1
+            assert shown.raw_cells["__cloud_dropdown_sources"]["recognized_cost_code"]["revision"] == "2"
+            assert shown.row_id == "split-row-1"
         else:
             assert [row.row_id for row in window._v2_cloud_flow_base_rows] == ([] if source_empty else ["split-row-new"])
             assert "split-row-1" not in window._v2_cloud_row_metadata
@@ -7100,6 +7122,42 @@ def test_cross_client_flow_amount_delta_repaints_group_and_footer_without_blank_
     flattened = window._v2_dyn_grid.grid_model().rows()
     assert [row.cells["flow_amount"] for row in flattened] == ([] if filtered_out or source_empty else [expected_amount])
     assert _business_scopes(runtime) == [scope]
+
+
+def test_source_candidate_rebinding_shares_catalog_and_preserves_old_rows(monkeypatch):
+    import costflow.app.controllers.cloud_authority as authority
+    from costflow.services.flow_row_store import FlowRowStore
+
+    source = {"vendor_master": {"state": "ready", "revision": "1",
+        "options": [{"value": "vendor-a", "label": "Vendor A"}]}}
+    old_candidate = authority._shared_candidate_payload(source, "vendor_master")
+    display = [GridRow(str(i), i, 0, cells={"recognized_vendor_name": "Vendor A"},
+        raw_cells={"__cloud_dropdown_sources": {"recognized_vendor_name": old_candidate}}) for i in range(20)]
+    store = FlowRowStore({"scope_key": "project", "view_key": "flow", "schema": "flow_bucket_root.v1"},
+        [{"row_key": row.row_id, "field_mutations": {"recognized_vendor_name": {
+            "options_source": "vendor_master", "expected_revision": 7}}} for row in display])
+    source["vendor_master"] = {"state": "ready", "revision": "2", "options": [
+        {"value": "vendor-a", "label": "Vendor A"}, {"value": "vendor-b", "label": "Vendor B"}]}
+    calls = []
+    parse = authority.parse_candidate_source
+
+    def counted_parse(sources, key):
+        calls.append(key)
+        return parse(sources, key)
+
+    monkeypatch.setattr(authority, "parse_candidate_source", counted_parse)
+    result = authority._rebind_flow_candidate_directories(SimpleNamespace(rows=store,
+        payload={"candidate_sources": source}), {"base": display, "flow": list(display)})
+    assert calls == ["vendor_master"]
+    shared = result["base"][0].raw_cells["__cloud_dropdown_sources"]["recognized_vendor_name"]
+    assert len(shared["options"]) == 2 and len(old_candidate["options"]) == 1
+    for position, original in enumerate(display):
+        row = result["base"][position]
+        assert row is result["flow"][position] and row is not original
+        assert row.cells is original.cells and row.editable_override is original.editable_override
+        assert row.raw_cells["__cloud_dropdown_sources"]["recognized_vendor_name"] is shared
+        assert original.raw_cells["__cloud_dropdown_sources"]["recognized_vendor_name"] is old_candidate
+        assert store.row(original.row_id)["field_mutations"]["recognized_vendor_name"]["expected_revision"] == 7
 
 
 def test_rapid_admin_flow_amount_acks_rebase_without_reloading_snapshot(

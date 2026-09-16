@@ -19,6 +19,28 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Rebind unchanged display rows to verified candidate directories (2026-09-16)
+
+- Source display activation now resolves candidate references from the successor
+  for unchanged rows as well as changed rows. Each unique directory is parsed
+  once; equality is cached by old shared object/source key. A changed row gets
+  only a new presentation wrapper/raw mapping, retaining business cell mappings
+  and edit permissions. Old generations and directories are not mutated.
+- Both complete display bases reuse the same replacement wrappers and candidate
+  objects. Missing/removed candidate sources follow the existing unavailable
+  source parser; no local business lookup or permission route is introduced.
+- The 17 real-window source/scalar cases passed in 80.61 s
+  (`source-flow-grid-catalog.xml`). The new catalog-only case retains the row and
+  persistent selection, shows the new option through the actual Grid candidate
+  reader, retains the prior directory and performs no reset or complete reload.
+- A 20-row/two-base sharing check passed in 15.82 s
+  (`source-flow-catalog-sharing.xml`): one parse, one shared new directory,
+  shared replacement wrappers, preserved old references/values/permissions and
+  unchanged mutation revision. Ruff and diff checks passed.
+- The full import notification sequence, larger mixed insert/delete selection
+  behavior and performance thresholds remain unqualified. The feature stays off
+  by default; no production write or full Gate occurred.
+
 ### Apply source structural changes to the visible FLOW grid (2026-09-16)
 
 - The runtime now attaches a local verified display delta with source upserts

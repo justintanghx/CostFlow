@@ -90,6 +90,47 @@ class _SharedDropdownCandidatePayload(dict[str, Any]):
         return self
 
 
+def _shared_candidate_payload(candidate_sources, source_key):
+    parsed = parse_candidate_source(candidate_sources, source_key)
+    return _SharedDropdownCandidatePayload(state=parsed.state,
+        options=[{"label": option.label, "value": option.value,
+            **({"revision": option.revision} if option.revision is not None else {})} for option in parsed.options],
+        message_key=parsed.message_key, revision=parsed.revision)
+
+
+def _rebind_flow_candidate_directories(snapshot, bases):
+    """Replace display-only candidate references, preserving old generations."""
+    sources = snapshot.payload.get("candidate_sources") or {}
+    parsed, equal, replacements = {}, {}, {}
+    result = {}
+    for name, rows in bases.items():
+        rebound = []
+        for row in rows:
+            if id(row) not in replacements:
+                descriptors = snapshot.rows.row(row.row_id).get("field_mutations") or {}
+                old = row.raw_cells.get("__cloud_dropdown_sources") or {}
+                updated = {}
+                differs = False
+                for field, descriptor in descriptors.items():
+                    source_key = descriptor.get("options_source") if isinstance(descriptor, dict) else None
+                    if not source_key:
+                        continue
+                    if source_key not in parsed:
+                        parsed[source_key] = _shared_candidate_payload(sources, source_key)
+                    previous, candidate = old.get(field), parsed[source_key]
+                    comparison = (id(previous), source_key)
+                    if comparison not in equal:
+                        equal[comparison] = previous == candidate
+                    updated[field] = previous if equal[comparison] else candidate
+                    differs |= not equal[comparison]
+                differs |= set(old) != set(updated)
+                replacements[id(row)] = (replace(row, raw_cells={**row.raw_cells,
+                    "__cloud_dropdown_sources": updated}) if differs else row)
+            rebound.append(replacements[id(row)])
+        result[name] = rebound
+    return result
+
+
 _PREPARED_FACT_GRID_MODES = frozenset({ViewMode.COST_CODE, ViewMode.SUPPLIER,
                                     ViewMode.FEE_CATEGORY, ViewMode.COST_SUMMARY_DETAIL})
 
@@ -4839,6 +4880,7 @@ class CloudAuthorityMixin:
                             raise ValueError("source FLOW display base has duplicate identities")
                         by_id.update(changed_by_id)
                         source_bases[name] = [by_id[identity] for identity in snapshot.rows.identity_order]
+                    source_bases = _rebind_flow_candidate_directories(snapshot, source_bases)
                     base_updates = None
                 else:
                     base_updates = self._v2_prepare_indexed_flow_grid_updates(snapshot, changed_grid_rows)
@@ -6593,17 +6635,7 @@ class CloudAuthorityMixin:
                     continue
                 shared_source = parsed_candidate_sources.get(source_key)
                 if shared_source is None:
-                    parsed_source = parse_candidate_source(candidate_sources, source_key)
-                    shared_source = _SharedDropdownCandidatePayload(
-                        state=parsed_source.state,
-                        options=[
-                            {"label": option.label, "value": option.value,
-                             **({"revision": option.revision} if option.revision is not None else {})}
-                            for option in parsed_source.options
-                        ],
-                        message_key=parsed_source.message_key,
-                        revision=parsed_source.revision,
-                    )
+                    shared_source = _shared_candidate_payload(candidate_sources, source_key)
                     parsed_candidate_sources[source_key] = shared_source
                 dropdown_sources[str(field_key)] = shared_source
             cells = {

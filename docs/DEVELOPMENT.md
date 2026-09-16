@@ -4078,6 +4078,9 @@ Source notifications now carry a local verified display marker with upserts and
 deletions. View authority checks the count/identity transition; the controller
 reuses unchanged GridRow objects and the Qt reconciliation path rather than a
 model reset, then reapplies local filters/grouping and binds the new footer.
-Refreshing dropdown directories on unchanged display rows remains pending. The
-preceding import/projection notification sequence and full-scale performance
-must also be qualified before enabling source deltas by default.
+Dropdown directories on unchanged display rows are rebound from the verified
+successor. Each source is parsed once per rebind, equal shared objects are
+retained, and changed display wrappers share their new directory while preserving
+the prior generation. Business values and edit descriptors are not changed by
+this presentation step. The preceding import/projection notification sequence
+and full-scale performance still need qualification before enabling source deltas.
