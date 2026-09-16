@@ -98,8 +98,9 @@ def _isolated_flow_server(dsn, pipe, stop):
         pipe.close()
 
 
-def _isolated_flow_client(url, expected_rows, pipe):
+def _isolated_flow_client(url, expected_rows, pipe, expand_edits=False):
     import threading
+    import time
 
     import httpx
 
@@ -108,6 +109,13 @@ def _isolated_flow_client(url, expected_rows, pipe):
     from tests.test_business_api_runtime_events import _headers
 
     try:
+        if expand_edits:
+            from costflow.services import flow_bundle
+            from costflow.services.flow_row_store import FlowEditBindings, FlowValueDict
+
+            # Diagnostic reference: retain every restored descriptor, as the
+            # previous reader did. Wire bytes and all verification stay equal.
+            flow_bundle.FlowEditBindings = lambda bindings: FlowValueDict(FlowEditBindings(bindings).copy())
         collector = object.__new__(_LiveHttp)
         collector.business_url = url
         collector.timeout_seconds = 180
@@ -117,14 +125,17 @@ def _isolated_flow_client(url, expected_rows, pipe):
             "X-CostFlow-Presentation-Contract": PRESENTATION_CONTRACT_VERSION,
             "X-CostFlow-Flow-Root": "flow_bucket_root.v1", "X-CostFlow-Flow-Row-Hash": "flow_row_buckets.v1"}
         with httpx.Client(trust_env=False) as collector.client:
+            cpu_started = time.process_time()
             payload, elapsed, measurements = collector.request({"path": "/runtime/snapshots",
                 "params": {"scope_key": "project-1", "view_key": "flow", "complete_flow": "true"},
                 "response_protocol": "flow_bundle.v1"}, {})
+            cpu_ms = (time.process_time() - cpu_started) * 1000
         rows = payload["payload"]["rows"]
         assert len(rows) == expected_rows
         assert len({row["row_key"] for row in rows}) == expected_rows
         assert measurements["verified_end"] is True
-        pipe.send({"client_measurements": measurements, "elapsed_ms": elapsed, "rows": len(rows)})
+        pipe.send({"client_measurements": measurements, "elapsed_ms": elapsed, "rows": len(rows),
+            "client_cpu_ms": cpu_ms, "content_hash": payload["content_hash"], "expanded_edits": expand_edits})
     except Exception as exc:
         pipe.send({"error": type(exc).__name__})
         raise
@@ -151,16 +162,22 @@ def test_complete_flow_separate_process_memory(postgres_dsn, extra_rows, monkeyp
         assert parent.poll(45), "isolated server did not become ready"
         ready = parent.recv()
         assert "url" in ready, ready
-        reader, writer = context.Pipe()
-        client = context.Process(target=_isolated_flow_client, args=(ready["url"], extra_rows + 3, writer))
-        client.start()
-        writer.close()
-        assert reader.poll(210), "isolated client did not finish"
-        result = reader.recv()
-        assert "client_measurements" in result, result
-        record_property("isolated_client", result)
-        client.join(10)
-        assert client.exitcode == 0
+        compare_edits = os.environ.get("COSTFLOW_COMPARE_EDIT_BINDINGS") == "1"
+        results = []
+        for expanded in ((False, True, True, False) if compare_edits else (False,)):
+            reader, writer = context.Pipe()
+            client = context.Process(target=_isolated_flow_client, args=(ready["url"], extra_rows + 3, writer, expanded))
+            client.start()
+            writer.close()
+            assert reader.poll(210), "isolated client did not finish"
+            result = reader.recv()
+            assert "client_measurements" in result, result
+            record_property("isolated_client", result)
+            results.append(result)
+            client.join(10)
+            assert client.exitcode == 0
+            reader.close()
+        assert len({result["content_hash"] for result in results}) == 1
         stop.set()
         assert parent.poll(30), "isolated server did not report memory"
         report = parent.recv()
@@ -798,6 +815,13 @@ def test_scalar_edit_full_flow_context_binding(postgres_dsn, monkeypatch, scope_
                 return [path] if before != after else []
 
             baseline = complete()
+            from costflow.services.flow_row_store import FlowEditBindings
+
+            decoded_edit_row = next(row for row in baseline["payload"]["rows"] if row["row_key"] == "published-1-0")
+            assert isinstance(decoded_edit_row["field_mutations"], FlowEditBindings)
+            decoded_note_route = decoded_edit_row["field_mutations"]["remark"]
+            assert decoded_note_route["entity_id"] == "published-1-0"
+            assert decoded_note_route["payload"]["project_id"] == "project-1"
             if scope_key in {"project-1", "__org__"}:
                 from costflow.services.cloud_runtime import (
                     CloudScope,

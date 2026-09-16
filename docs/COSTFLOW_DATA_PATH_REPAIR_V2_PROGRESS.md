@@ -19,6 +19,37 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Retain compact client edit bindings (2026-09-16)
+
+- The decoder previously expanded every shared edit template into a descriptor
+  and payload dictionary for every row/field. It now retains immutable template
+  references, identities/revisions and variable payloads. Normal mapping access,
+  JSON, copying, equality and validation expose the original descriptor values;
+  protocol and canonical hash semantics are unchanged. String-only equal
+  variable payloads share one object within a row; other JSON types stay distinct.
+- `.codex/flow-lazy-edit-final.xml`: 128 decoder/complete-frame/hash/template
+  tests passed. `.codex/flow-lazy-edit-ui.xml`: 13 retained-row and local
+  ACK/SSE repaint cases passed. `.codex/flow-lazy-edit-postgres.xml`: 3 real
+  PostgreSQL project/organization/contract cases passed, including compact wire
+  decoding, authoritative validation, scalar commits, cached delta application
+  and independent runtime convergence. These are not a live two-desktop trial.
+- `.codex/flow-lazy-edit-isolated.xml`: independent-process 40,003-row transfer
+  passed. Client private growth 357,330,944 bytes; server 484,040,704 bytes.
+  Request 87,857.30 ms, transfer/wait 68,634.32 ms, decode 19,222.98 ms. The
+  server and cold latency remain over budget; run-to-run timing is variable.
+- `.codex/flow-lazy-edit-comparison.xml`: same cached complete body, fresh
+  clients in compact/expanded/expanded/compact order, identical content roots.
+  Client private growth: 355,180,544 / 475,684,864 / 474,382,336 /
+  357,806,080 bytes. Compact retention saves approximately 114 MiB against
+  the expanded reference. CPU: 14,437.5 / 12,015.625 / 11,843.75 / 11,562.5 ms;
+  no general CPU speedup is claimed. The opt-in diagnostic reference expands
+  mappings in its child process only and retains all authoritative verification.
+- Decoder-only compact growth is below 384 MiB in this fixture, but excludes
+  Qt/Grid activation and repeated-operation retention; full client acceptance is
+  still pending. Server representation and cold complete-load cost remain next
+  measured bottlenecks. No default root activation, production mutation,
+  migration, release, generated-doc sweep or final full Gate in this slice.
+
 ### Independent server/client full-FLOW measurement (2026-09-14)
 
 - Extended the retained PostgreSQL test module with spawned Uvicorn and HTTP

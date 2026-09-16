@@ -4,7 +4,7 @@ import hashlib
 import json
 import zlib
 
-from .flow_row_store import FlowRowStore, FlowValueDict, FlowValueList, freeze_flow_value
+from .flow_row_store import FlowEditBindings, FlowRowStore, FlowValueList, freeze_flow_value
 
 MAX_ENCODED_BYTES = 64 * 1024 * 1024
 MAX_DECODED_BYTES = 512 * 1024 * 1024
@@ -65,7 +65,7 @@ def _edit_templates(raw):
                 or not isinstance(payload, dict) or set(payload) - {"field_key"}
                 or any(not isinstance(value, str) for value in payload.values())):
             raise FlowBundleError("invalid edit template fields")
-    return raw
+    return freeze_flow_value(raw)
 
 
 def _restore_edits(row, bindings, templates):
@@ -74,6 +74,7 @@ def _restore_edits(row, bindings, templates):
     if not isinstance(bindings, list) or "field_mutations" not in row or row["field_mutations"] is not None:
         raise FlowBundleError("invalid edit template target")
     mutations = {}
+    shared_variables = []
     for binding in bindings:
         if (not isinstance(binding, list) or len(binding) != 4 or type(binding[0]) is not int
                 or binding[0] < 0 or binding[0] >= len(templates) or not isinstance(binding[1], str)
@@ -83,13 +84,20 @@ def _restore_edits(row, bindings, templates):
         field = template["field"]
         if field in mutations or "field_key" in binding[3]:
             raise FlowBundleError("duplicate or overriding edit template binding")
-        # Template values and identity/revision are already validated scalars.
-        # Freeze only the variable payload, then construct immutable containers
-        # directly instead of traversing every shared descriptor again per row.
-        payload = FlowValueDict({**template["payload"], **freeze_flow_value(binding[3])})
-        mutations[field] = FlowValueDict({**template["descriptor"], "entity_id": binding[1],
-            "expected_revision": binding[2], "payload": payload})
-    row["field_mutations"] = FlowValueDict(mutations)
+        # Ordinary routes repeat the same row/project binding across fields.
+        # Share only native string-valued payloads: Python equality must not
+        # conflate JSON-distinct booleans, integers or signed floating zero.
+        variable = binding[3]
+        if all(type(value) is str for value in variable.values()):
+            matched = next((item for item in shared_variables if item == variable), None)
+            if matched is None:
+                matched = freeze_flow_value(variable)
+                shared_variables.append(matched)
+            variable = matched
+        else:
+            variable = freeze_flow_value(variable)
+        mutations[field] = (freeze_flow_value(template), binding[1], binding[2], variable)
+    row["field_mutations"] = FlowEditBindings(mutations)
 
 
 def _unique_object(pairs):

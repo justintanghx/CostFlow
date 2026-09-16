@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+from collections.abc import ItemsView, ValuesView
 from types import MappingProxyType
 
 from .flow_bucket_hash import FlowBucketIndex
@@ -39,6 +40,54 @@ class FlowValueDict(dict):
 
     def __deepcopy__(self, memo):
         return self
+
+
+class FlowEditBindings(FlowValueDict):
+    """Immutable edit mapping retaining shared templates instead of full routes.
+
+    Keys stay native dict keys for existing consumers. Values are assembled on
+    access; JSON encoding, copying and equality expose the complete descriptors.
+    Bindings contain only frozen templates/payloads and validated scalar identity.
+    """
+
+    def __getitem__(self, key):
+        template, identity, revision, variable = dict.__getitem__(self, key)
+        payload = FlowValueDict({**template["payload"], **variable})
+        return FlowValueDict({**template["descriptor"], "entity_id": identity,
+            "expected_revision": revision, "payload": payload})
+
+    def __iter__(self):
+        return dict.__iter__(self)
+
+    def get(self, key, default=None):
+        return self[key] if key in self else default
+
+    def items(self):
+        return ItemsView(self)
+
+    def values(self):
+        return ValuesView(self)
+
+    def copy(self):
+        return {key: self[key] for key in self}
+
+    def __eq__(self, other):
+        if not isinstance(other, dict):
+            return NotImplemented
+        return self.keys() == other.keys() and all(self[key] == other[key] for key in self)
+
+    def __ne__(self, other):
+        equal = self.__eq__(other)
+        return NotImplemented if equal is NotImplemented else not equal
+
+    def __or__(self, other):
+        return self.copy() | other
+
+    def __ror__(self, other):
+        return other | self.copy()
+
+    def __repr__(self):
+        return repr(self.copy())
 
 
 _EMPTY_FLOW_DICT = FlowValueDict()

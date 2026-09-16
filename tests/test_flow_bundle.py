@@ -1033,6 +1033,38 @@ def test_real_flow_edit_routes_share_templates_and_keep_each_row_binding():
         assert row["field_mutations"]["attributed_contract"]["payload"]["expected_assignment_revision"] == index + 3
 
 
+def test_compact_edit_mapping_preserves_json_and_mapping_consumers():
+    from copy import deepcopy
+
+    from costflow.services.flow_row_store import FlowEditBindings
+
+    _, payload, encoded = _edit_fixture()
+    restored = read_flow_bundle([encoded])
+    for original, row in zip(payload["rows"], restored["payload"]["rows"], strict=True):
+        expected = original["field_mutations"]
+        compact = row["field_mutations"]
+        assert isinstance(compact, FlowEditBindings)
+        assert compact == expected and expected == compact
+        assert not (compact != expected or expected != compact)
+        for materialized in (dict(compact), {**compact}, compact.copy(), compact | {}, {} | compact):
+            assert materialized == expected
+        updated = {}
+        updated.update(compact)
+        assert updated == expected
+        assert list(compact.values()) == list(expected.values())
+        assert list(compact.items()) == list(expected.items())
+        assert json.dumps(compact, sort_keys=True) == json.dumps(expected, sort_keys=True)
+        assert deepcopy(compact) is compact
+        assert compact.get("absent", "fallback") == "fallback"
+        for field in expected:
+            assert compact.get(field) == expected[field]
+        # Retained bindings are compact; equal string-only row/project payloads
+        # share one immutable object, without changing per-field descriptions.
+        first = dict.__getitem__(compact, "recognized_cost_code")
+        second = dict.__getitem__(compact, "remark")
+        assert isinstance(first, tuple) and first[3] is second[3]
+
+
 def test_restored_edit_templates_keep_nested_payloads_immutable_and_detached():
     metadata, payload, _ = _edit_fixture()
     nested = {"notes": [{"text": "original"}]}
