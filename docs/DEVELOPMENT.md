@@ -3926,3 +3926,10 @@ transitions; profile-specific storage counters do not duplicate an otherwise
 identical transition. Notification-only differences use the oldest admitted event
 floor, with exact base root/revision and target root validation retained. This
 read publication does not confer mutation permission.
+
+New resolved source task scopes mark `work_counts_version=1`. Their durable
+projection completion events expose separate `work_counts` for changed financial
+leaf rows, financial write projects and comparison projects. Unknown counts are
+omitted; they are not table cardinalities. Legacy tasks emit unchanged payloads
+so historical event hashes and strict replay checks remain valid. The marker is
+server-owned and cannot be supplied through public job enqueue.

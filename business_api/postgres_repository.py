@@ -3389,7 +3389,7 @@ class PostgresBusinessRepository:
         if {"mutation_entity_type", "dependency_global", "candidate_change", "financial_change",
             "requires_supplier_rollup", "scope_version", "scope_kind", "write_project_ids",
             "comparison_project_ids", "global_reason", "financial_scope_pending", "vendor_input_repair",
-            "financial_changed_leaf_rows"} & body.scope.keys():
+            "financial_changed_leaf_rows", "work_counts_version"} & body.scope.keys():
             raise MutationRejected(400, "invalid_compute_scope", "dependency classification is server-owned")
         project_ids = _trusted_compute_job_project_ids(body, user)
         if clean_job_type == APPLY_AI_COST_ANALYSIS_JOB_TYPE:

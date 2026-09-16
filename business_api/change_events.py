@@ -94,6 +94,18 @@ def projection_completion_payload(
             }
         ),
     }
+    if (request_scope.get("scope_version") == 2 and request_scope.get("work_counts_version") == 1
+            and request_scope.get("financial_scope_pending") is False):
+        counts = {"write_project_count": len(payload["project_ids"])}
+        comparisons = request_scope.get("comparison_project_ids")
+        if isinstance(comparisons, (list, tuple)):
+            counts["comparison_project_count"] = len({str(item).strip() for item in comparisons if str(item).strip()})
+        if "financial_changed_leaf_rows" in request_scope:
+            changed = request_scope["financial_changed_leaf_rows"]
+            if type(changed) is not int or changed < 0:
+                raise ValueError("projection financial change count is invalid")
+            counts["financial_changed_leaf_rows"] = changed
+        payload["work_counts"] = counts
     if "source_records" in request_scope:
         payload["source_records"] = sorted(
             (

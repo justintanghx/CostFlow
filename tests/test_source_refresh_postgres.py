@@ -704,7 +704,7 @@ def test_single_leaf_edit_produces_and_publishes_only_its_financial_project(
     _run_async(scenario())
 
 
-async def _refresh(dsn, source_key, *, delta=False):
+async def _refresh(dsn, source_key, *, delta=False, expect_resolved_counts=False):
     repository = PostgresBusinessRepository(dsn)
     user = UserContext(user_id="alice", role="super_admin")
     rows = [{"record_key": f"{source_key}:request:{key}", "request_no": f"20260906{index:02}",
@@ -865,7 +865,8 @@ async def _refresh(dsn, source_key, *, delta=False):
         assert {row["record_key"]: row for row in await read(
             "select *,xmin::text as physical_version from business_flow_leaf_financial_fingerprints")} == original_financial_inputs
         manifest = await read("select * from business_source_snapshot_manifests")
-        heads = await read("select * from business_project_analysis_heads")
+        head_table = "business_project_financial_heads" if expect_resolved_counts else "business_project_analysis_heads"
+        heads = await read(f"select * from {head_table}")
         dependencies = await read("select * from business_dependency_revisions order by scope_key")
         assert heads and len(original_leaves) == 3
         # New download paths and receipt times are not new source content.
@@ -882,7 +883,7 @@ async def _refresh(dsn, source_key, *, delta=False):
                           "provenance_only_rows": 0}
         assert await read("select * from source_transactions order by record_key") == original
         assert await read("select * from business_source_snapshot_manifests") == manifest
-        assert await read("select * from business_project_analysis_heads") == heads
+        assert await read(f"select * from {head_table}") == heads
         assert await read("select * from business_flow_projection_leaf_rows order by record_key,row_id") == original_leaves
         assert await read("select * from business_dependency_revisions order by scope_key") == dependencies
         event = await read("select entity_type,authoritative_result from business_change_events where operation_id=%s", (request.client_import_id,))
@@ -904,6 +905,18 @@ async def _refresh(dsn, source_key, *, delta=False):
         expected_scope = [{"source_key": source_key, "record_key": rows[index]["record_key"]} for index in (0, 2)]
         assert all(job.request_scope["source_records"] == expected_scope for job in changed.queued_jobs if job.job_type != "rebuild_vendor_resolution")
         await finish(35)
+        publications = await read("select job.project_ids,job.request_scope,event.authoritative_result "
+            "from business_compute_jobs job join business_change_events event on event.entity_id=job.job_id "
+            "where job.job_type='recalculate_project_rollups' and job.request_scope->>'scope_version'='2' "
+            "and job.request_scope ? 'financial_changed_leaf_rows'")
+        if expect_resolved_counts:
+            assert publications
+        for publication in publications:
+            scope = publication["request_scope"]
+            counts = publication["authoritative_result"]["work_counts"]
+            assert counts["financial_changed_leaf_rows"] == scope["financial_changed_leaf_rows"]
+            assert counts["write_project_count"] == len(set(publication["project_ids"]))
+            assert counts["comparison_project_count"] == len(set(scope["comparison_project_ids"]))
         untouched_vendor = (await read(
             "select *,xmin::text as physical_version from business_vendor_resolution_rows where record_key=%s",
             (rows[1]["record_key"],)))[0]
@@ -1583,3 +1596,27 @@ def test_partial_inventory_reads_only_submitted_identities(postgres_dsn):
             await repository._pool.close()
 
     _run_async(scenario())
+
+
+def test_resolved_source_publication_preserves_exact_work_counts(postgres_dsn, monkeypatch):
+    monkeypatch.setenv("BUSINESS_PROJECT_PUBLICATION_MODE", "deferred_v1")
+    _run_async(_refresh(postgres_dsn, "speed_lark", delta=True, expect_resolved_counts=True))
+
+
+def test_projection_work_counts_do_not_invent_unknown_financial_counts():
+    from business_api.change_events import projection_completion_payload
+
+    job = {"project_ids": ["A", "A"], "request_scope": {"scope_version": 2,
+        "financial_scope_pending": False, "work_counts_version": 1, "comparison_project_ids": ["A", "B", "B"]}}
+    assert projection_completion_payload(job, output_revision=1)["work_counts"] == {
+        "write_project_count": 1, "comparison_project_count": 2}
+    legacy = {**job, "request_scope": {key: value for key, value in job["request_scope"].items() if key != "work_counts_version"}}
+    assert "work_counts" not in projection_completion_payload(legacy, output_revision=1)
+    for pending in (True, None):
+        job["request_scope"]["financial_scope_pending"] = pending
+        assert "work_counts" not in projection_completion_payload(job, output_revision=1)
+    job["request_scope"]["financial_scope_pending"] = False
+    for invalid in (-1, True, "3"):
+        job["request_scope"]["financial_changed_leaf_rows"] = invalid
+        with pytest.raises(ValueError, match="financial change count"):
+            projection_completion_payload(job, output_revision=1)

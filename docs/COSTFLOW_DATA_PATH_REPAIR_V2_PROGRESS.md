@@ -19,6 +19,34 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Carry resolved source work counts into durable completion events (2026-09-16)
+
+- Confirmed the outstanding source FLOW connection: projection completions carry
+  invalidation scope, not source row/root patches. Scalar patches cannot cover
+  source insertions/deletions/moves without a separate before/after publication.
+  No source-to-FLOW incremental terminal is claimed in this change.
+- Final vendor resolution already computes exact changed financial leaf IDs and
+  financial/comparison project scopes. Their counts were retained in task scope
+  but lost from completion events. New resolved scopes stamp work_counts_version=1;
+  their events retain financial_changed_leaf_rows, write_project_count and
+  comparison_project_count. Pending/unknown/legacy counts are not invented as zero.
+- Only newly marked tasks emit the additive fields: old event payloads/hashes and
+  strict replay matching stay unchanged. Public enqueue cannot supply this
+  server-owned marker. Invalid changed-leaf counts fail explicitly.
+- Added a real source refresh/compute/outbox assertion against stored resolved job
+  scope. The old payload function reproduced KeyError(work_counts) in the correct
+  deferred fixture (`source-counts-v2-red.xml`). Earlier setup attempts selected
+  legacy mode/head tables and were corrected, not counted as product failures.
+- Five existing/new source scenarios passed before the replay marker refinement
+  (`source-counts-final.xml`). Financial head persistence, unchanged-input versions,
+  deletion/restoration and source-content protections remain asserted. Final
+  versioned implementation: 3 checks passed (`source-counts-versioned-final.xml`),
+  including old-mode refresh, new resolved publication and unknown/invalid counts;
+  Ruff/diff checks passed. Final generated docs and full Gate remain deferred.
+- This implements part of P0 observability, not FLOW source-delta application or
+  five-second acceptance. No defaults, migration, production or release changed.
+
+
 ### Bound partial source inventory reads to submitted identities (2026-09-16)
 
 - Reproduced both inventory reads returning 1,000 rows for a partial import with

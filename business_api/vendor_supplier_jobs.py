@@ -647,7 +647,7 @@ async def _publish_resolved_leaf_difference(cur, job, guard, *, source_key, sour
         projects = list(difference.candidate_project_ids)
         comparisons = sorted(set(guard.scope.project_ids) | set(projects))
         publication_scope = {"write_project_ids": projects, "comparison_project_ids": comparisons,
-                             "financial_scope_pending": False,
+                             "financial_scope_pending": False, "work_counts_version": 1,
                              "financial_changed_leaf_rows": len(difference.changed_leaf_ids)}
         await cur.execute("""update business_compute_jobs set project_ids=%s,
             request_scope=request_scope || %s::jsonb
