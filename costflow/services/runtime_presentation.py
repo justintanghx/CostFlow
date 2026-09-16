@@ -1490,6 +1490,7 @@ def flow_display_aliases(
     aliases = cost_code_display_aliases(
         values,
         presentation_contract_version=presentation_contract_version,
+        _flow_only=True,
     )
     return {field: aliases[field] for field in COST_CODE_DISPLAY_FIELDS[17:] if field != "flow_ledger_comparison"}
 
@@ -1684,6 +1685,7 @@ def cost_code_display_aliases(
     values: Mapping[str, Any],
     *,
     presentation_contract_version: str = PRESENTATION_CONTRACT_VERSION,
+    _flow_only: bool = False,
 ) -> dict[str, Any]:
     """Return the complete Cost Code desktop display contract."""
 
@@ -1702,14 +1704,14 @@ def cost_code_display_aliases(
         and not _text(recognized_authority)
     )
     if values.get("_exact_p1_display") is True:
-        aliases = {field: values.get(field, "") for field in COST_CODE_DISPLAY_FIELDS}
+        aliases = {field: values.get(field, "") for field in (COST_CODE_DISPLAY_FIELDS[17:] if _flow_only else COST_CODE_DISPLAY_FIELDS)}
         if "contract_ids" in values:
             from costflow.services.contract_display import attributed_contract_text
 
             aliases["attributed_contract"] = attributed_contract_text(values)
         scope_code = _text(values.get("scope_cost_code") or values.get("scope_cost_code_key"))
         scope_description = _text(values.get("cost_code_description"))
-        if scope_code and scope_code != UNCATEGORIZED_COST_CODE_BUCKET_ID:
+        if not _flow_only and scope_code and scope_code != UNCATEGORIZED_COST_CODE_BUCKET_ID:
             aliases["cc_code"] = _cost_code_with_english(
                 scope_code,
                 scope_description,
@@ -1786,7 +1788,7 @@ def cost_code_display_aliases(
     attachment_hint = values.get("has_attachment")
     if not attachment_hint and _text(values.get("attachment") or values.get("url")):
         attachment_hint = True
-    aliases = {
+    subject_aliases = {} if _flow_only else {
         "cc_code": _text(values.get("cc_code"))
         or " ".join(item for item in (code, description) if item),
         "cc_desc_zh": _text(values.get("cc_desc_zh") or values.get("cost_code_description_zh")),
@@ -1805,6 +1807,9 @@ def cost_code_display_aliases(
         "subject_budget_surplus": values.get("subject_budget_surplus", ""),
         "subject_contract_names": values.get("subject_contract_names", ""),
         "subject_contract_amount": values.get("subject_contract_amount", ""),
+    }
+    aliases = {
+        **subject_aliases,
         "attributed_contract": _contract_attribution_alias(values),
         "sw_cost_code": flow_code_display,
         "recognized_cost_code": recognized_code_display if is_detail else "",
@@ -1846,7 +1851,8 @@ def cost_code_display_aliases(
         ),
     }
     aliases["flow_url"] = normalize_authoritative_url(values.get("flow_url") or values.get("url") or values.get("attachment")) if is_detail else ""
-    return {field: aliases.get(field, "") for field in COST_CODE_DISPLAY_FIELDS}
+    fields = COST_CODE_DISPLAY_FIELDS[17:] if _flow_only else COST_CODE_DISPLAY_FIELDS
+    return {field: aliases.get(field, "") for field in fields}
 
 
 def raw_flow_cost_code(values: Mapping[str, Any]) -> str:

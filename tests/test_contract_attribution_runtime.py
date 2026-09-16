@@ -16,6 +16,40 @@ from costflow.views.grid_columns import ViewMode
 from tests.test_analysis_projection_read_model import _AnalysisRunner
 
 
+@pytest.mark.parametrize("exact", [False, True])
+@pytest.mark.parametrize("kind", ["detail", "group"])
+@pytest.mark.parametrize("cleared", [False, True])
+@pytest.mark.parametrize("legacy", [False, True])
+def test_flow_display_subset_matches_complete_cost_code_contract(exact, kind, cleared, legacy):
+    from costflow.services.runtime_presentation import (
+        COST_CODE_DISPLAY_FIELDS,
+        LEGACY_PRESENTATION_CONTRACT_VERSION,
+        PRESENTATION_CONTRACT_VERSION,
+        cost_code_display_aliases,
+        flow_display_aliases,
+    )
+
+    values = {"_exact_p1_display": exact, "row_kind": kind, "level": 1,
+        "scope_cost_code": "01-01-0000", "cost_code_description": "General",
+        "sw_cost_code": "original", "recognized_cost_code": "" if cleared else "01-01-0000",
+        "recognized_cost_code_state": "user", "recognized_cost_code_description": "General",
+        "flow_reason": "Reason", "flow_details": "Details", "flow_project": "Project",
+        "flow_amount": 10000, "split_amount": 3500, "has_attachment": True, "attachment_count": 2,
+        "include_in_dynamic": "yes", "_include_in_dynamic_resolved": True,
+        "contract_ids": [], "remark": "note"}
+    version = LEGACY_PRESENTATION_CONTRACT_VERSION if legacy else PRESENTATION_CONTRACT_VERSION
+    full = cost_code_display_aliases(values, presentation_contract_version=version)
+    expected = {key: full[key] for key in COST_CODE_DISPLAY_FIELDS[17:] if key != "flow_ledger_comparison"}
+
+    class CheckedValues(dict):
+        def get(self, key, default=None):
+            if not legacy and key in COST_CODE_DISPLAY_FIELDS[:17]:
+                raise AssertionError("FLOW read unrelated subject display field")
+            return super().get(key, default)
+
+    assert flow_display_aliases(CheckedValues(values), presentation_contract_version=version) == expected
+
+
 class ContractProvider:
     def contract_ledger(self, *, project_ids, limit, cursor=""):
         assert project_ids == ()

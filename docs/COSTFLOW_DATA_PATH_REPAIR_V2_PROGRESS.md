@@ -19,6 +19,27 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Avoid unused subject-display work for FLOW (2026-09-16)
+
+- FLOW previously computed all cost-code display aliases then discarded the
+  first 17 subject/budget fields. It now requests only the flow subset from the
+  same shared rule implementation. Legacy display behavior and full cost-code
+  callers remain unchanged; no amount or recognition algorithm was duplicated.
+- `.codex/flow-display-subset.xml`: 52 checks plus 7 subtests pass, including
+  a 16-case parity matrix across exact display, detail/group, cleared recognized
+  code and legacy/current contract. Modern FLOW is forbidden from reading the
+  unrelated 17 display fields, while every returned field matches full-reference
+  output. Ruff passed.
+- `.codex/flow-display-subset-postgres.xml`: small real PostgreSQL/HTTP complete
+  transfer passed with separate processes; this is compatibility evidence only.
+- Controlled 40,003-call CPU comparison, subset/reference/reference/subset:
+  1,031.25 / 1,171.88 / 1,171.88 / 1,031.25 ms. This fixture shows only about
+  140.63 ms saved. It does not solve the multi-second overall bottleneck and
+  must not be described as a full performance pass. Full-scale timing was not
+  repeated solely for this small change; the prior unmet acceptance stands.
+- Documentation impact is an implementation/performance note only; visible
+  behavior and protocols are unchanged. No production work or final Gate.
+
 ### Attribute normalization CPU and previously unmeasured payload work (2026-09-16)
 
 - Extended the existing opt-in isolated-stage instrumentation to cover the
