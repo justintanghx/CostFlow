@@ -29,13 +29,17 @@ async def compare_source_inventory(cur, body, *, org_id):
         raise RevisionConflict(revision, entity_key=entity_key, expected_revision=body.base_revision)
     incoming = {item.record_key: item.content_hash for item in body.items}
     keys = sorted(incoming)
-    # Inventory already covers the source identity set. Two narrow reads avoid
-    # repeating the source/fingerprint join for every 512 manifest entries.
+    # Complete imports need all active identities to find deletions. Partial
+    # imports must retain absent records and only need the submitted identities.
+    # Keep separate narrow reads instead of a repeated source/fingerprint join.
+    partial = body.import_mode == "incremental"
+    predicate = " and record_key=any(%s::text[])" if partial else ""
+    params = (org_id, body.source_key, keys) if partial else (org_id, body.source_key)
     await cur.execute("""select record_key,xmin::text as source_xmin from source_transactions
-        where org_id=%s and source_key=%s and coalesce(is_deleted,0)=0""", (org_id, body.source_key))
+        where org_id=%s and source_key=%s and coalesce(is_deleted,0)=0""" + predicate, params)
     current_rows = {row["record_key"]: row["source_xmin"] for row in await cur.fetchall()}
     await cur.execute("""select record_key,content_hash,source_xmin from business_source_content_fingerprints
-        where org_id=%s and source_key=%s and schema_version='source.content.v1'""", (org_id, body.source_key))
+        where org_id=%s and source_key=%s and schema_version='source.content.v1'""" + predicate, params)
     matched = {row["record_key"] for row in await cur.fetchall()
                if row["record_key"] in incoming
                and row["record_key"] in current_rows

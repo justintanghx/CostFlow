@@ -1526,3 +1526,60 @@ def test_ramp_change_queues_only_resolved_financial_project(postgres_dsn, monkey
             await repository._pool.close()
 
     _run_async(scenario())
+
+
+def test_partial_inventory_reads_only_submitted_identities(postgres_dsn):
+    from business_api.models import SourceInventoryItem, SourceInventoryRequest
+    from business_api.source_import_changes import compare_source_inventory
+
+    async def scenario():
+        repository = PostgresBusinessRepository(postgres_dsn)
+        try:
+            async with repository._pool.connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute("insert into source_transactions(source_key,record_key,amount) "
+                        "select 'speed_lark','partial-'||n::text,'10' from generate_series(1,1000) n")
+                    await cur.execute("insert into business_source_content_fingerprints "
+                        "(org_id,source_key,record_key,schema_version,content_hash,source_xmin) "
+                        "select org_id,source_key,record_key,'source.content.v1',repeat('a',64),xmin::text "
+                        "from source_transactions where source_key='speed_lark'")
+                    body = SourceInventoryRequest(source_key="speed_lark", base_revision=0,
+                        import_mode="incremental", items=[SourceInventoryItem(record_key="partial-1", content_hash="a" * 64),
+                            SourceInventoryItem(record_key="partial-2", content_hash="b" * 64),
+                            SourceInventoryItem(record_key="new-record", content_hash="c" * 64)])
+
+                    class ObservedCursor:
+                        def __init__(self, cursor):
+                            self.cursor = cursor
+                            self.row_counts = []
+
+                        async def execute(self, sql, params=()):
+                            return await self.cursor.execute(sql, params)
+
+                        async def fetchone(self):
+                            return await self.cursor.fetchone()
+
+                        async def fetchall(self):
+                            rows = await self.cursor.fetchall()
+                            self.row_counts.append(len(rows))
+                            return rows
+
+                    observed = ObservedCursor(cur)
+                    partial = await compare_source_inventory(observed, body, org_id="local")
+                    assert partial.upload_record_keys == ["new-record", "partial-2"]
+                    assert partial.unchanged_count == 1 and partial.removed_record_keys == []
+                    assert observed.row_counts == [2, 2]
+                    observed.row_counts.clear()
+                    full = await compare_source_inventory(observed,
+                        body.model_copy(update={"import_mode": "snapshot"}), org_id="local")
+                    assert full.upload_record_keys == partial.upload_record_keys
+                    assert full.unchanged_count == 1 and len(full.removed_record_keys) == 998
+                    assert observed.row_counts == [1000, 1000]
+                    await conn.commit()
+                    await cur.execute("update source_transactions set amount='11' where record_key='partial-1'")
+                    stale = await compare_source_inventory(cur, body, org_id="local")
+                    assert stale.upload_record_keys == ["new-record", "partial-1", "partial-2"]
+        finally:
+            await repository._pool.close()
+
+    _run_async(scenario())

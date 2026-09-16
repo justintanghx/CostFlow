@@ -19,6 +19,29 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Bound partial source inventory reads to submitted identities (2026-09-16)
+
+- Reproduced both inventory reads returning 1,000 rows for a partial import with
+  only two existing submitted identities and one new identity
+  (`partial-inventory-red.xml`: expected [2,2], actual [1000,1000]).
+- `compare_source_inventory` now limits active source identities and fingerprints
+  by submitted stable record keys for incremental imports. Snapshot imports keep
+  the complete identity set for deletion detection. Revision, source xmin, content
+  hash and inventory-root validation are unchanged; no source body is read here.
+- The real PostgreSQL regression proves [2,2] returned rows for partial import,
+  [1000,1000] for snapshot, 998 explicit deletions only in snapshot, and re-upload
+  when an existing source has changed since its fingerprint. These are database
+  result-row counts, not physical page/tuple scan statistics.
+- Inventory HTTP permission/replay and desktop hash parity plus the new regression:
+  10 passed (`partial-inventory-fixed.xml`); Ruff/diff checks passed. Existing
+  differential refresh through financial publication also passed
+  (`partial-inventory-refresh.xml`, 1 test). No public behavior change or final
+  generated-document/full-Gate run in this slice.
+- Source-to-FLOW root delta publication remains incomplete. This fix addresses
+  partial-import comparison only, not the full-snapshot 200-change end-to-end
+  five-second requirement, and does not activate any rollout default.
+
+
 ### Reduce repeated Python dispatch in FLOW sibling-vector checks (2026-09-16)
 
 - Profiled a fixed 4,000-row, 150-extra-column encoding fixture. Shared-vector
