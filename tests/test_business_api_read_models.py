@@ -24,10 +24,10 @@ from costflow.db import MasterDataMirrorDAO, open_db
 
 
 @pytest.mark.parametrize("active", [False, True])
-@pytest.mark.parametrize("fail", [False, True])
+@pytest.mark.parametrize("fail", [False, True, "consumer"])
 def test_postgres_read_conversion_does_not_retain_complete_driver_row_list(monkeypatch, active, fail):
     import weakref
-    from contextlib import contextmanager
+    from contextlib import closing, contextmanager
     from types import SimpleNamespace
 
     from business_api.postgres_read_models import PostgresReadModelProvider
@@ -78,14 +78,48 @@ def test_postgres_read_conversion_does_not_retain_complete_driver_row_list(monke
     monkeypatch.setattr(provider, "_record_query_metrics", lambda **entry: metrics.append(entry))
     if active:
         provider._read_context.connection = connection
-    if fail:
+    if fail == "consumer":
+        with pytest.raises(ValueError, match="consumer rejected row"):
+            with closing(provider._iter_rows("select fixture", ())) as rows:
+                next(rows)
+                raise ValueError("consumer rejected row")
+    elif fail:
         with pytest.raises(ValueError, match="conversion source failed"):
             provider._fetchall("select fixture", ())
     else:
         result = provider._fetchall("select fixture", ())
         assert result == [{"id": index, "amount": 1.25, "date": "2026-09-16T00:00:00+00:00"} for index in range(3)]
     assert closed == (["cursor"] if active else ["cursor", "connection"])
-    assert len(metrics) == 1 and metrics[0]["failed"] is fail
+    assert len(metrics) == 1 and metrics[0]["failed"] is (fail is True)
+
+
+@pytest.mark.parametrize("early_close", [False, True])
+def test_postgres_stream_query_timing_excludes_consumer_work(monkeypatch, early_close):
+    from contextlib import closing
+
+    from business_api import postgres_read_models as module
+
+    clock = [0.0]
+    monkeypatch.setattr(module.time, "perf_counter", lambda: clock[0])
+
+    def query_runner(query, params):
+        clock[0] += 2.0
+        yield {"id": 1}
+        clock[0] += 3.0
+        yield {"id": 2}
+
+    provider = module.PostgresReadModelProvider("postgresql://unused", query_runner=query_runner)
+    metrics = []
+    monkeypatch.setattr(provider, "_record_query_metrics", lambda **entry: metrics.append(entry))
+    with closing(provider._iter_rows("fixture", ())) as rows:
+        assert next(rows) == {"id": 1}
+        clock[0] += 100.0
+        if not early_close:
+            assert next(rows) == {"id": 2}
+            clock[0] += 200.0
+            assert list(rows) == []
+    assert metrics == [{"pool_wait_seconds": 0.0,
+                        "query_seconds": 2.0 if early_close else 5.0, "failed": False}]
 
 
 class FakeAuthBackend:

@@ -19,6 +19,34 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Stream source coverage validation without retaining all bodies (2026-09-16)
+
+- Instrumented the complete payload boundary's source coverage, financial summary,
+  scope identity and canonical hash. The prior independent 40,003-row run located
+  a 176,623,616-byte coverage growth peak, not an unmeasured gzip/candidate spike.
+- Coverage now consumes and releases converted source rows individually while
+  preserving fingerprints, vendor/batch revisions, failed-job checks, zero-leaf
+  proofs and exact source counts. Cursor ownership closes on failures and early
+  consumer exit. Driver result buffering remains; this is not a server cursor.
+- Query timing excludes time suspended in the consumer. It still includes driver
+  conversion/fetch work and is not claimed as PostgreSQL-only execution time.
+- Focused evidence: 11 real PostgreSQL coverage/deleted-source checks passed
+  (`flow-coverage-stream-postgres.xml`). 49 read-adapter checks passed (`flow-coverage-stream-read-model-final.xml`),
+  covering conversion,
+  connection ownership, source failure, consumer failure and deterministic timing.
+- Independent complete 40,003-row HTTP/end/EOF verification passed
+  (`flow-coverage-stream-full.xml`). Coverage growth was 50,061,312 bytes
+  (47.74 MiB); total server growth 283,131,904 bytes (270.02 MiB), client growth
+  358,137,856 bytes (341.55 MiB). Complete response: 3,634,286 compressed bytes,
+  53,840,760 decoded bytes. The server still exceeds the 256 MiB limit; client
+  measurement excludes live Qt/Grid acceptance.
+- Complete request took 141,991.73 ms, versus about 53 seconds in the earlier
+  retained-binding run. Unchanged normalization, hashing and encoding stages also
+  increased substantially. This run proves no latency improvement and does not
+  qualify performance. Cause of the timing increase remains unestablished.
+- Local fixture only; no production write, migration, final Gate or release.
+
+
 ### Encode retained edit bindings without per-row re-expansion (2026-09-16)
 
 - The shared edit representation was expanded again by catalog/binding encoding.

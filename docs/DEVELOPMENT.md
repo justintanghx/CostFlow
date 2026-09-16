@@ -143,7 +143,11 @@ separate presentation tables are published for new project generations.
 The PostgreSQL read adapter converts cursor rows as they are yielded instead
 of retaining a complete driver dictionary list beside converted rows. The
 returned business result is still complete; this is not user-facing pagination
-and does not remove the driver's underlying result buffer.
+and does not remove the driver's underlying result buffer. Source coverage
+validates converted source rows individually, retaining all fingerprint, revision
+and failed-job checks without collecting every source body. Iterators close on
+normal completion, conversion failure and early consumer exit. Read timing excludes
+consumer processing pauses, but still includes conversion and cursor fetch time.
 
 The desktop runtime factory requests complete FLOW through `flow_bundle.v1`
 with `normalized-row-arrays.v4` shared row descriptors. Its JSON manifest

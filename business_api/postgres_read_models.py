@@ -11,6 +11,7 @@ import re
 import threading
 import time
 from collections.abc import Callable, Mapping, Sequence
+from contextlib import closing
 from copy import deepcopy
 from dataclasses import dataclass
 from datetime import date, datetime
@@ -215,7 +216,7 @@ class PostgresReadModelProvider:
         # Join other proofs via that scope, not the aggregate's low estimate.
         # Only return consumed source fields; plain JSON avoids building a
         # binary JSON object solely to serialize it back to the client.
-        rows = self._fetchall(
+        rows = self._iter_rows(
             f"""/* project_input_coverage */
             with scoped as materialized (
               select * from unnest(%s::text[],%s::text[]) as selected(source_key,record_key)
@@ -268,29 +269,30 @@ class PostgresReadModelProvider:
 
             candidate_states = read_candidate_job_state(self._fetchall, org_id=self._org_id,
                 source_records=records, ledger_project_ids=ledger_project_ids)
-        for row in rows:
-            source = row.get("source_row") or {}
-            if not source or _int(source.get("is_deleted")):
-                mark("leaf.extra_rows")
-                continue
-            if (source.get("source_key"), source.get("record_key")) in selected_empty:
-                # A successful, current zero-leaf output already proves this
-                # source's fingerprint and explicit deletion. It contributes
-                # one source input, zero leaves and no vendor-resolution row.
-                continue
-            if row.get("row_fingerprint") != _hash({key: source.get(key) for key in fingerprint_fields}):
-                mark("source.fingerprint")
-            if row.get("current_batch") is not True:
-                mark("leaf.stale_rows")
-            current_vendor = row.get("vendor_leaf_revision") == row.get("leaf_revision")
-            if not current_vendor and candidate_states is not None:
-                current_vendor = preserves_vendor_binding(
-                    candidate_states.get((source.get("source_key"), source.get("record_key"))),
-                    vendor_revision=row.get("vendor_leaf_revision"), leaf_revision=row.get("leaf_revision"))
-            if (row.get("vendor_batch") != source.get("source_batch_id") or not current_vendor
-                    or row.get("effective_match_key") is None
-                    or row.get("recognition_schema_version") != VENDOR_RECOGNITION_SCHEMA_VERSION):
-                mark("vendor.current_rows")
+        source_count = 0
+        with closing(rows):
+            for row in rows:
+                source_count += 1
+                source = row.get("source_row") or {}
+                if not source or _int(source.get("is_deleted")):
+                    mark("leaf.extra_rows")
+                    continue
+                if (source.get("source_key"), source.get("record_key")) in selected_empty:
+                    # A current zero-leaf proof already verifies this source.
+                    continue
+                if row.get("row_fingerprint") != _hash({key: source.get(key) for key in fingerprint_fields}):
+                    mark("source.fingerprint")
+                if row.get("current_batch") is not True:
+                    mark("leaf.stale_rows")
+                current_vendor = row.get("vendor_leaf_revision") == row.get("leaf_revision")
+                if not current_vendor and candidate_states is not None:
+                    current_vendor = preserves_vendor_binding(
+                        candidate_states.get((source.get("source_key"), source.get("record_key"))),
+                        vendor_revision=row.get("vendor_leaf_revision"), leaf_revision=row.get("leaf_revision"))
+                if (row.get("vendor_batch") != source.get("source_batch_id") or not current_vendor
+                        or row.get("effective_match_key") is None
+                        or row.get("recognition_schema_version") != VENDOR_RECOGNITION_SCHEMA_VERSION):
+                    mark("vendor.current_rows")
 
         unresolved = self._fetchall(
             """select source.source_key,source.record_key,source.desc_project,source.desc_project_addr,
@@ -417,7 +419,7 @@ class PostgresReadModelProvider:
         if pending_count:
             missing["source.project_jobs_pending"] = pending_count
         return {"complete": not missing, "authority": "record_scoped_source_inputs" if explicit else "project_scoped_source_inputs",
-                "project_ids": list(projects), "active_source_count": len(rows),
+                "project_ids": list(projects), "active_source_count": source_count,
                 "missing_requirements": sorted(missing), "missing_counts": missing}
 
     def source_projection_coverage(self) -> dict[str, Any]:
@@ -4206,21 +4208,38 @@ class PostgresReadModelProvider:
                     self._read_context.pool_wait_seconds = 0.0
 
     def _fetchall(self, query: str, params: tuple[Any, ...]) -> list[dict[str, Any]]:
+        with closing(self._iter_rows(query, params)) as rows:
+            return list(rows)
+
+    def _iter_rows(self, query: str, params: tuple[Any, ...]):
+        """Yield converted rows; consumers close this iterator on early exit."""
+        consumer_seconds = 0.0
+
+        def measured_rows(converted):
+            nonlocal consumer_seconds
+            for row in converted:
+                suspended_at = time.perf_counter()
+                try:
+                    yield row
+                finally:
+                    consumer_seconds += time.perf_counter() - suspended_at
+
         if self._query_runner is not None:
             started = time.perf_counter()
             failed = False
             try:
-                return [
+                yield from measured_rows(
                     _row_dict(row, trust_jsonb=self._query_runner_trust_jsonb)
                     for row in self._query_runner(query, params)
-                ]
+                )
+                return
             except Exception:
                 failed = True
                 raise
             finally:
                 self._record_query_metrics(
                     pool_wait_seconds=0.0,
-                    query_seconds=time.perf_counter() - started,
+                    query_seconds=max(0.0, time.perf_counter() - started - consumer_seconds),
                     failed=failed,
                 )
         active_connection = getattr(self._read_context, "connection", None)
@@ -4234,14 +4253,15 @@ class PostgresReadModelProvider:
                     cur.execute(query, params)
                     # Convert each driver row before asking for the next one;
                     # fetchall() retains a second complete dictionary collection.
-                    return [_row_dict(row) for row in cur]
+                    yield from measured_rows(_row_dict(row) for row in cur)
+                    return
             except Exception:
                 failed = True
                 raise
             finally:
                 self._record_query_metrics(
                     pool_wait_seconds=pool_wait_seconds,
-                    query_seconds=time.perf_counter() - query_started,
+                    query_seconds=max(0.0, time.perf_counter() - query_started - consumer_seconds),
                     failed=failed,
                 )
         pool_wait_started = time.perf_counter()
@@ -4255,14 +4275,14 @@ class PostgresReadModelProvider:
                 query_started = time.perf_counter()
                 with conn.cursor() as cur:
                     cur.execute(query, params)
-                    return [_row_dict(row) for row in cur]
+                    yield from measured_rows(_row_dict(row) for row in cur)
         except Exception:
             failed = True
             raise
         finally:
             self._record_query_metrics(
                 pool_wait_seconds=pool_wait_seconds,
-                query_seconds=max(0.0, time.perf_counter() - query_started),
+                query_seconds=max(0.0, time.perf_counter() - query_started - consumer_seconds),
                 failed=failed,
             )
 

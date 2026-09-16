@@ -112,6 +112,9 @@ def _isolated_flow_server(dsn, pipe, stop):
         instrument(importlib.import_module("business_api.runtime_snapshot_transfer"), "encode_flow_bundle")
         instrument(importlib.import_module("business_api.app"), "_runtime_complete_snapshot_payload", asynchronous=True)
         instrument(importlib.import_module("business_api.runtime_snapshot_builder"), "_runtime_dropdown_candidate_sources", asynchronous=True)
+        for name in ("project_input_coverage", "financial_summary", "scope_status_flow_identity"):
+            instrument(PostgresReadModelProvider, name)
+        instrument(importlib.import_module("costflow.services.cloud_runtime"), "canonical_flow_content_hash")
 
     class Auth:
         async def user_from_bearer(self, token):
@@ -256,7 +259,8 @@ def test_complete_flow_separate_process_memory(postgres_dsn, extra_rows, monkeyp
             assert {item["stage"] for item in report["server_stages"]} == {
                 "read_complete_flow_projection_at_event", "normalize_runtime_snapshot", "__init__",
                 "register_flow_content_read", "encode_flow_bundle", "_runtime_complete_snapshot_payload",
-                "_runtime_dropdown_candidate_sources"}
+                "_runtime_dropdown_candidate_sources", "project_input_coverage", "financial_summary",
+                "scope_status_flow_identity", "canonical_flow_content_hash"}
             assert all(item["memory"]["sampling_complete"] for item in report["server_stages"])
             if os.environ.get("COSTFLOW_INVENTORY_FLOW_OBJECTS") == "1":
                 inventories = [item["object_inventory"] for item in report["server_stages"] if "object_inventory" in item]
