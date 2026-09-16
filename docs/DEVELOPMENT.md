@@ -4055,3 +4055,13 @@ each event declares the complete published scope set so a partial retained set
 cannot certify completion. Recovery validates event content, identities and
 actor binding. The function still needs worker scheduling/recovery integration
 and the desktop consumer; preparation retirement is not implemented.
+
+The existing compute runner now has a bounded post-commit source recovery step,
+including idle drains. `BUSINESS_SOURCE_FLOW_DELTAS` gates it and remains off by
+default until client qualification. Ready imports retain finalization status in
+the project task's existing output detail. Failure preserves the successful
+compute result, records a sanitized error type and schedules a 30-second retry;
+terminal publication/admission outcomes are not retried every idle poll. Targeted
+compute runs only drain operations associated with their explicit target jobs.
+Project-output replay now checks its immutable persisted output before acquiring
+write guards, preserving dependency revisions and finalization metadata.

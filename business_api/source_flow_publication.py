@@ -1,6 +1,7 @@
 """Build source FLOW patches from admitted transaction-owned inputs."""
 
 import json
+import os
 from decimal import Decimal
 
 from costflow.services.cloud_dropdown_candidates import bind_contract_candidates
@@ -14,6 +15,59 @@ from .postgres_read_models import PostgresReadModelProvider, _flow_rollup
 from .project_analysis_outputs import _build_with_transaction_reader
 from .read_models import ReadModelUnavailable
 from .runtime_snapshot_builder import read_transaction_flow_candidates
+
+
+async def finish_ready_source_flows(connection, *, target_job_ids=(), limit=8):
+    """Recover ready imports after compute commits, using existing task metadata."""
+    if os.environ.get("BUSINESS_SOURCE_FLOW_DELTAS", "").strip().lower() not in {"1", "true", "yes"}:
+        return ()
+    async with connection.transaction():
+        async with connection.cursor() as cur:
+            await cur.execute("select to_regclass('business_source_flow_preparations') is not null as supported")
+            if not (await cur.fetchone())["supported"]:
+                return ()
+            await cur.execute("""select saved.org_id,saved.operation_id,saved.audit_id,job.job_id
+                from business_source_flow_preparations saved join business_compute_jobs job
+                  on job.operation_id=saved.operation_id and job.audit_id=saved.audit_id
+                where job.job_type='recalculate_project_rollups' and job.status='succeeded'
+                  and (job.output_detail->'source_flow_finalization' is null or
+                    (job.output_detail->'source_flow_finalization'->>'status'='retry'
+                     and (job.output_detail->'source_flow_finalization'->>'retry_at')::timestamptz<=clock_timestamp()))
+                  and (cardinality(%s::text[])=0 or exists(select 1 from business_compute_jobs target
+                    where target.job_id=any(%s::text[]) and target.operation_id=saved.operation_id))
+                  and (select count(*) from business_compute_jobs stage where stage.operation_id=saved.operation_id
+                    and stage.job_type=any(%s::text[]) and stage.status='succeeded')=5
+                order by saved.created_at,saved.operation_id limit %s""",
+                (list(target_job_ids), list(target_job_ids), ["fingerprint_source_rows", "rebuild_split_rows",
+                 "rebuild_vendor_resolution", "recalculate_supplier_rollups", "recalculate_project_rollups"], max(1, min(limit, 32))))
+            ready = await cur.fetchall()
+    results = []
+    for operation in ready:
+        try:
+            async with connection.transaction():
+                async with connection.cursor() as cur:
+                    result = await finalize_source_flow(cur, org_id=operation["org_id"],
+                        operation_id=operation["operation_id"], audit_id=operation["audit_id"])
+                    from psycopg.types.json import Jsonb
+
+                    await cur.execute("update business_compute_jobs set output_detail=output_detail || "
+                        "jsonb_build_object('source_flow_finalization',%s::jsonb) where job_id=%s and status='succeeded'",
+                        (Jsonb(result), operation["job_id"]))
+                    if cur.rowcount != 1:
+                        raise ReadModelUnavailable("source FLOW finalization task changed")
+            results.append(result)
+        except Exception as exc:
+            # The compute result is already committed. Preserve it and leave a
+            # bounded, durable retry instead of relabelling that work as failed.
+            async with connection.transaction():
+                async with connection.cursor() as cur:
+                    await cur.execute("update business_compute_jobs set output_detail=output_detail || "
+                        "jsonb_build_object('source_flow_finalization',jsonb_build_object('status','retry',"
+                        "'retry_at',clock_timestamp()+interval '30 seconds','error_type',%s::text)) "
+                        "where job_id=%s and status='succeeded'", (type(exc).__name__, operation["job_id"]))
+            print(json.dumps({"event": "source_flow_finalization", "status": "retry", "error_type": type(exc).__name__}), flush=True)
+            results.append({"status": "retry", "event_sequences": ()})
+    return tuple(results)
 
 
 async def finalize_source_flow(cur, *, org_id, operation_id, audit_id):

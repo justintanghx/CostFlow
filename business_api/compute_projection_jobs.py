@@ -1472,6 +1472,13 @@ async def complete_compute_job(
 
         output_detail_sql += " || %s::jsonb"
         output_params = (*output_params, Jsonb({"source_flow_dependency_step": dependency_step}))
+    if job.get("output_revision") == result.output_revision:
+        previous_finalization = (job.get("output_detail") or {}).get("source_flow_finalization")
+        if previous_finalization is not None:
+            from psycopg.types.json import Jsonb
+
+            output_detail_sql += " || %s::jsonb"
+            output_params = (*output_params, Jsonb({"source_flow_finalization": previous_finalization}))
     await cur.execute(
         f"""
         update business_compute_jobs
@@ -1610,6 +1617,14 @@ async def run_compute_projection_jobs(
                 )
             async with connection.cursor() as cur:
                 result = await vendor_supplier_replay(cur, job_id=job_id, job_type=job_type)
+                if job_type == PROJECT_ROLLUP_JOB_TYPE:
+                    # Recover a committed project output before acquiring any
+                    # new write guard: replay is not another financial change.
+                    await cur.execute("select output_revision,row_count from business_project_rollup_outputs where job_id=%s", (job_id,))
+                    prior_project = await cur.fetchone()
+                    if prior_project is not None:
+                        result = ProjectRollupResult(output_revision=int(prior_project["output_revision"]),
+                            row_count=int(prior_project["row_count"]))
                 replayed_output = result is not None
                 deferred_publication = (job_type == MATERIALIZE_PROJECT_FACTS_JOB or
                     (job_type == PROJECT_ROLLUP_JOB_TYPE and
@@ -1783,6 +1798,9 @@ async def run_compute_projection_jobs(
                     "status": outcome,
                     "elapsed_ms": round((time.perf_counter() - attempt_started) * 1000, 3),
                 }, separators=(",", ":")), flush=True)
+    from .source_flow_publication import finish_ready_source_flows
+
+    await finish_ready_source_flows(connection, target_job_ids=clean_targets or ((clean_target,) if clean_target else ()))
     return ComputeJobRunResponse(
         attempted=len(items),
         completed=sum(item.status == "succeeded" for item in items),

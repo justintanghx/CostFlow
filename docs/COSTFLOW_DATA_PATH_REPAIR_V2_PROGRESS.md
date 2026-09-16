@@ -19,6 +19,30 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Wire bounded source recovery into the existing compute runner (2026-09-16)
+
+- Added a post-commit recovery step to the shared compute runner, covering API
+  and worker/idle invocations. It selects ready prepared imports, respects explicit
+  target operations, uses existing task output metadata for finalization status,
+  and retains committed compute success on publication errors. Retry has a
+  durable 30-second cooldown and sanitized error type. No additional scheduler,
+  queue table or migration was introduced. The new protocol remains gated by
+  `BUSINESS_SOURCE_FLOW_DELTAS`, off by default pending client qualification.
+- The real idle-runner test injects failure, verifies compute status preservation,
+  no attempt during cooldown, successful recovery and no new event on another
+  idle drain (`source-flow-worker-recovery.xml`, Speed passed in 32.19 s).
+- Adding project-task replay exposed a real dependency increment despite reuse
+  of its prior output (`source-flow-worker-recovery-replay.xml`: Payment passed,
+  Speed failed). Resolve persisted project output before acquiring write guards,
+  as already done for vendor/supplier replay. Corrected Speed test passed in
+  31.18 s (`source-flow-worker-project-replay-fixed.xml`), including unchanged
+  task output detail, dependency rows and events across all three replays.
+  Ruff and diff checks passed.
+- These cases verify automatic recovery of an already-published operation;
+  first publication through the enabled automatic runner, concurrent drainers,
+  client consumption, lifecycle retirement and performance remain to qualify.
+  No default enablement, final Gate or production mutation in this slice.
+
 ### Compose source finalization and recover committed events (2026-09-16)
 
 - Added `finalize_source_flow` to compose verified loading, admission, differences,

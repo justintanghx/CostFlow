@@ -1341,6 +1341,33 @@ async def _refresh(dsn, source_key, *, delta=False, expect_resolved_counts=False
             change = row_changes[prepared["scopes"][0]["scope_hash"]]
             assert len(change["upserts"]) == 1 and len(change["deletes"]) == 1 and len(change["before_rows"]) == 2
             after_flow = await asyncio.to_thread(_complete_source_flow, dsn, user, "project-1")
+            import os
+            from unittest.mock import patch
+
+            with patch.dict(os.environ, {"BUSINESS_SOURCE_FLOW_DELTAS": "1"}):
+                with patch("business_api.source_flow_publication.finalize_source_flow", side_effect=RuntimeError("injected finalizer failure")):
+                    drained = await repository.run_queued_compute_jobs(max_jobs=1)
+                    assert drained.attempted == 0
+                publication_job = (await read("select job_id,status,output_detail from business_compute_jobs "
+                    "where operation_id=%s and job_type='recalculate_project_rollups'", (loaded["operation_id"],)))[0]
+                assert publication_job["status"] == "succeeded"
+                assert publication_job["output_detail"]["source_flow_finalization"]["status"] == "retry"
+                with patch("business_api.source_flow_publication.finalize_source_flow", side_effect=AssertionError("retry cooldown ignored")) as premature:
+                    await repository.run_queued_compute_jobs(max_jobs=1)
+                    premature.assert_not_called()
+                async with repository._pool.connection() as conn:
+                    await conn.execute("update business_compute_jobs set output_detail=jsonb_set(output_detail,"
+                        "'{source_flow_finalization,retry_at}',to_jsonb((clock_timestamp()-interval '1 minute')::text)) where job_id=%s",
+                        (publication_job["job_id"],))
+                await repository.run_queued_compute_jobs(max_jobs=1)
+                published_job = (await read("select status,output_detail from business_compute_jobs where job_id=%s",
+                    (publication_job["job_id"],)))[0]
+                assert published_job["status"] == "succeeded"
+                assert published_job["output_detail"]["source_flow_finalization"] == {
+                    "status": "published", "event_sequences": list(finalized["event_sequences"])}
+                before_idle = await read("select event_sequence,event_id from business_change_events order by event_sequence")
+                await repository.run_queued_compute_jobs(max_jobs=1)
+                assert await read("select event_sequence,event_id from business_change_events order by event_sequence") == before_idle
             async with repository._pool.connection() as conn:
                 async with conn.cursor() as cur:
                     assert await finalize_source_flow(cur, org_id="local", operation_id=loaded["operation_id"],
@@ -1386,7 +1413,7 @@ async def _refresh(dsn, source_key, *, delta=False, expect_resolved_counts=False
             for image in change["upserts"]:
                 assert _hash(image) == _hash(current_rows[image["row_key"]])
             if source_key == "speed_lark":
-                for replay_type in ("rebuild_vendor_resolution", "recalculate_supplier_rollups"):
+                for replay_type in ("rebuild_vendor_resolution", "recalculate_supplier_rollups", "recalculate_project_rollups"):
                     replay_job = (await read("select job_id,output_revision,output_detail from business_compute_jobs "
                         "where operation_id=%s and job_type=%s", (changed_request.client_import_id, replay_type)))[0]
                     dependency_before = await read("select * from business_dependency_revisions order by scope_key")
