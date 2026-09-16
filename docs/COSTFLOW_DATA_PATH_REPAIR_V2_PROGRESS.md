@@ -19,6 +19,27 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Remove complete-FLOW work from preceding import/job notifications (2026-09-16)
+
+- Replayed the full real import sequence, rather than only its final delta:
+  one source import, five projection completions and one source publication.
+  Initial Speed case failed the no-complete-build guard on a preceding event
+  (`source-flow-complete-event-sequence.xml`).
+- Source-row and compute-job invalidations no longer request complete FLOW
+  enrichment at the SSE endpoint. The desktop legacy row handler now admits
+  only its four supported entity/field pairs before any manifest I/O or full
+  inventory/copy work. This preserves delivery and normal invalidation behavior.
+- Speed and Payment whole-sequence cases passed in 42.91 s
+  (`source-flow-complete-event-sequence-fixed.xml`): all seven real endpoint
+  frames decoded and delivered, no complete server reconstruction, no extra
+  runtime manifest/snapshot reads, and the final verified cache root matches
+  complete HTTP FLOW. These cases do not run the Qt window controller.
+- Four retained legacy row-event cases passed in 3.82 s
+  (`source-sequence-legacy-row-regression.xml`); Ruff and diff checks passed.
+- Still required: prove/coalesce controller-scheduled refreshes on preceding
+  invalidations, live interleaving/failure/permission changes, independent clients
+  and original latency/memory thresholds. Source deltas remain disabled.
+
 ### Rebind unchanged display rows to verified candidate directories (2026-09-16)
 
 - Source display activation now resolves candidate references from the successor

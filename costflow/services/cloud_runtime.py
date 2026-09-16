@@ -2200,6 +2200,11 @@ class HttpCloudRuntime:
     ) -> SnapshotEnvelope | None:
         if scope.view_key != "flow":
             return None
+        if (event.entity_type, event.field_key) not in {
+            ("cell_state", "include_in_dynamic"), ("flow_amount_override", "amount"),
+            ("flow_amount_override", "flow_amount"), ("split_row", "split_amount"),
+        }:
+            return None  # Reject before manifest I/O or a complete-row inventory.
         current = self._memory_snapshots.get(_scope_key(scope))
         if current is None or not bool(current.payload.get("complete")):
             return None

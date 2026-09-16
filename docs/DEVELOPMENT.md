@@ -4084,3 +4084,10 @@ retained, and changed display wrappers share their new directory while preservin
 the prior generation. Business values and edit descriptors are not changed by
 this presentation step. The preceding import/projection notification sequence
 and full-scale performance still need qualification before enabling source deltas.
+
+Source import and compute-job notifications are not legacy row patches. The SSE
+enricher therefore does not build complete FLOW for them. The desktop legacy
+row-patch handler rejects unsupported entity/field pairs before manifest I/O or
+complete-row inventory construction. Ordinary invalidation notifications still
+reach the window; avoiding redundant controller-scheduled refreshes throughout
+an import remains a separate required validation.

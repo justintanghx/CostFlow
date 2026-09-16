@@ -2026,6 +2026,11 @@ def create_app(
                 return {}
             if str(item.entity_type or "") in {"source_metadata", "financial_ledger", "edit_history"}:
                 return {}
+            if str(item.entity_type or "") in {"source_rows", "compute_job"}:
+                # These are invalidation/progress notifications, not legacy
+                # single-row patches. Their consumer cannot use a full FLOW
+                # enrichment; source publications carry their own successor.
+                return {}
             if canonical_view_key(view_key) != "flow":
                 return {}
             if presentation_contract_version != PRESENTATION_CONTRACT_VERSION:

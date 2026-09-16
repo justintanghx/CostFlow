@@ -704,7 +704,7 @@ def test_single_leaf_edit_produces_and_publishes_only_its_financial_project(
     _run_async(scenario())
 
 
-def _complete_source_flow(dsn, user, scope_key, *, event_after=None):
+def _complete_source_flow(dsn, user, scope_key, *, event_after=None, event_count=1):
     import selectors
 
     from business_api.change_events import PostgresChangeEventStore
@@ -737,7 +737,8 @@ def _complete_source_flow(dsn, user, scope_key, *, event_after=None):
                 async def one_frame(*args, **kwargs):
                     stream = actual_stream(*args, **kwargs)
                     try:
-                        yield await anext(stream)
+                        for _ in range(event_count):
+                            yield await anext(stream)
                     finally:
                         await stream.aclose()
 
@@ -1232,7 +1233,7 @@ async def _refresh(dsn, source_key, *, delta=False, expect_resolved_counts=False
             import os
             from unittest.mock import patch
 
-            if automatic == "completion":
+            if automatic.startswith("completion"):
                 with patch.dict(os.environ, {"BUSINESS_SOURCE_FLOW_DELTAS": "1"}):
                     await finish(35)
             else:
@@ -1310,6 +1311,16 @@ async def _refresh(dsn, source_key, *, delta=False, expect_resolved_counts=False
             from tests.test_cloud_runtime import _Adapter, _Protector
 
             delivered = (await read("select * from business_change_events where event_id=%s", (event["event_id"],)))[0]
+            notifications = None
+            if automatic == "completion-sequence":
+                sequence_rows = await read("select delivery_sequence,scope_key,operation,entity_type,operation_id "
+                    "from business_change_events where delivery_sequence>%s and scope_key in ('project-1','__org__') "
+                    "order by delivery_sequence", (baseline.manifest.event_sequence,))
+                assert len(sequence_rows) == 7
+                assert all(row["operation_id"] == loaded["operation_id"] for row in sequence_rows)
+                assert [row["operation"] for row in sequence_rows] == ["import", *["projection_job_completed"] * 5, "source_flow_published"]
+                notifications = await asyncio.to_thread(_complete_source_flow, dsn, user, "project-1",
+                    event_after=baseline.manifest.event_sequence, event_count=len(sequence_rows))
             notification, = await asyncio.to_thread(_complete_source_flow, dsn, user, "project-1",
                 event_after=delivered["delivery_sequence"] - 1)
             assert notification.operation_id == delivered["operation_id"]
@@ -1321,7 +1332,7 @@ async def _refresh(dsn, source_key, *, delta=False, expect_resolved_counts=False
 
             with TemporaryDirectory(prefix="costflow-source-client-") as folder:
                 cache = VerifiedSnapshotStore(Path(folder) / "source.sqlite", protector=_Protector())
-                adapter = SourceAdapter([baseline.manifest], [baseline], [[notification]])
+                adapter = SourceAdapter([baseline.manifest], [baseline], [notifications or [notification]])
                 runtime = HttpCloudRuntime(adapter, cache=cache)
                 runtime.load_authoritative_snapshot(scope)
                 for field in ("content_hash", "event_id", "audit_id", "operation_id"):
@@ -1329,8 +1340,12 @@ async def _refresh(dsn, source_key, *, delta=False, expect_resolved_counts=False
                         runtime._try_apply_source_flow_event(scope, replace(notification, **{field: "invalid"}))
                     assert cache.load_current(scope).manifest.content_hash == baseline.manifest.content_hash
                 subscription = runtime.subscribe_scope_changes(scope, last_event_id=baseline.manifest.event_sequence)
-                received = next(subscription)
+                received_events = [next(subscription) for _ in range(len(notifications or [notification]))]
+                received = received_events[-1]
                 subscription.close()
+                if notifications:
+                    assert [item.operation for item in received_events] == [item.operation for item in notifications]
+                    assert all(item.event_type != "snapshot_reloaded" for item in received_events[:-1])
                 assert received.event_type == "snapshot_reloaded" and received.source_status_refresh
                 assert received.flow_display_delta.source_update
                 assert received.flow_display_delta.deletes == tuple(published_patch["deletes"])
@@ -2345,7 +2360,7 @@ def test_source_import_preserves_complete_flow_before_images(postgres_dsn, monke
 
 @pytest.mark.parametrize("postgres_dsn", ["084"], indirect=True)
 @pytest.mark.parametrize("source_key", ["speed_lark", "payment_lark"])
-@pytest.mark.parametrize("automatic", ["completion", "concurrent-recovery"])
+@pytest.mark.parametrize("automatic", ["completion", "concurrent-recovery", "completion-sequence"])
 def test_source_flow_first_publication_uses_existing_worker(postgres_dsn, monkeypatch, source_key, automatic):
     monkeypatch.setenv("BUSINESS_PROJECT_PUBLICATION_MODE", "deferred_v1")
     monkeypatch.delenv("BUSINESS_SOURCE_FLOW_DELTAS", raising=False)
