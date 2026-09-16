@@ -735,6 +735,31 @@ def _complete_source_flow(dsn, user, scope_key):
 
 
 async def _assert_source_dependency_steps(cur, *, operation_id, preparation, preparation_hash):
+    from business_api.source_flow_preparation import (
+        matching_source_dependency_scopes,
+        matching_source_manifest_scopes,
+    )
+
+    assert set(await matching_source_dependency_scopes(cur, preparation=preparation)) == {
+        binding["scope_hash"] for binding in preparation["scopes"]}
+    expected_scopes = tuple(binding["scope_hash"] for binding in preparation["scopes"])
+    assert await matching_source_manifest_scopes(cur, preparation=preparation) == expected_scopes
+    source = preparation["source_records"][0][0]
+    for assignment in ("revision=revision+1", "source_batch_id='another-batch'",
+                       "content_hash=repeat('0',64)", "row_count=row_count+1", "hash_schema='other-schema'"):
+        await cur.execute("savepoint source_manifest_fault")
+        await cur.execute("update business_source_snapshot_manifests set " + assignment + " where source_key=%s", (source,))
+        assert cur.rowcount == 1
+        assert await matching_source_manifest_scopes(cur, preparation=preparation) == ()
+        await cur.execute("rollback to savepoint source_manifest_fault")
+        await cur.execute("release savepoint source_manifest_fault")
+    await cur.execute("savepoint unrelated_source_manifest")
+    await cur.execute("insert into business_source_snapshot_manifests(source_key,revision,content_hash,row_count,source_batch_id) "
+        "values('unrelated-source-transition',1,repeat('1',64),1,'foreign-batch')")
+    assert await matching_source_manifest_scopes(cur, preparation=preparation) == ()
+    await cur.execute("rollback to savepoint unrelated_source_manifest")
+    await cur.execute("release savepoint unrelated_source_manifest")
+    assert await matching_source_manifest_scopes(cur, preparation=preparation) == expected_scopes
     await cur.execute("select job_type,output_detail from business_compute_jobs where operation_id=%s "
         "order by finished_at,job_id", (operation_id,))
     jobs = await cur.fetchall()
@@ -747,6 +772,7 @@ async def _assert_source_dependency_steps(cur, *, operation_id, preparation, pre
     for project in projects:
         for prefix in ("project:", "comparison:"):
             expected.setdefault(prefix + project, 0)
+    transitions = {}
     for job in jobs:
         step = job["output_detail"]["source_flow_dependency_step"]
         assert step["schema"] == "source_flow_dependency_step.v1"
@@ -757,12 +783,97 @@ async def _assert_source_dependency_steps(cur, *, operation_id, preparation, pre
                 assert key in allowed_writes, "source task claimed a foreign financial version write"
             assert after == before + 1
             if key in expected:
-                assert expected[key] == before, (job["job_type"], key, before, expected[key])
-                expected[key] = after
+                transitions.setdefault(key, []).append((before, after))
+    for key, intervals in transitions.items():
+        for before, after in sorted(intervals):
+            assert expected[key] == before
+            expected[key] = after
     await cur.execute("select scope_key,revision from business_dependency_revisions where org_id='local' "
         "and scope_key=any(%s::text[])", (list(expected),))
     actual = {row["scope_key"]: row["revision"] for row in await cur.fetchall()}
     assert {key: actual.get(key, 0) for key in expected} == expected
+
+
+async def _reject_broken_source_dependency_steps(cur, preparation):
+    from business_api.read_models import ReadModelUnavailable
+    from business_api.source_flow_preparation import (
+        matching_source_dependency_scopes,
+        matching_source_manifest_scopes,
+    )
+
+    operation = preparation["operation_id"]
+    expected = tuple(binding["scope_hash"] for binding in preparation["scopes"])
+    for assignment in ("operation='missing-import'", "content_hash=repeat('0',64)",
+                       "authoritative_result=jsonb_set(authoritative_result,'{row_count}','999999'::jsonb)"):
+        await cur.execute("savepoint import_event_fault")
+        await cur.execute("update business_change_events set " + assignment +
+            " where operation_id=%s and operation='import'", (operation,))
+        assert cur.rowcount == 1
+        with pytest.raises(ReadModelUnavailable, match="source FLOW import event"):
+            await matching_source_manifest_scopes(cur, preparation=preparation)
+        await cur.execute("rollback to savepoint import_event_fault")
+        await cur.execute("release savepoint import_event_fault")
+    assert await matching_source_manifest_scopes(cur, preparation=preparation) == expected
+    patches = (
+        ("missing", "output_detail=output_detail-'source_flow_dependency_step'", False),
+        ("gap", "output_detail=jsonb_set(output_detail,'{source_flow_dependency_step,writes}','[]'::jsonb)", False),
+        ("wrong-body", "output_detail=jsonb_set(output_detail,'{source_flow_dependency_step,preparation_hash}',to_jsonb(repeat('0',64)))", True),
+        ("wrong-batch", "source_batch_id='different-source-batch'", True),
+        ("unfinished", "status='failed'", False),
+        ("missing-output", "output_revision=null", False),
+    )
+    for _name, assignment, invalid in patches:
+        await cur.execute("savepoint source_step_fault")
+        await cur.execute("update business_compute_jobs set " + assignment + " where operation_id=%s "
+            "and job_type='recalculate_supplier_rollups'", (operation,))
+        assert cur.rowcount == 1
+        if invalid:
+            with pytest.raises(ReadModelUnavailable, match="source FLOW dependency"):
+                await matching_source_dependency_scopes(cur, preparation=preparation)
+        else:
+            assert await matching_source_dependency_scopes(cur, preparation=preparation) == ()
+        await cur.execute("rollback to savepoint source_step_fault")
+        await cur.execute("release savepoint source_step_fault")
+    await cur.execute("savepoint duplicate_step")
+    await cur.execute("update business_compute_jobs target set output_detail=jsonb_set(target.output_detail,"
+        "'{source_flow_dependency_step}',original.output_detail->'source_flow_dependency_step') "
+        "from business_compute_jobs original where original.operation_id=%s and target.operation_id=original.operation_id "
+        "and original.job_type='recalculate_supplier_rollups' and target.job_type='fingerprint_source_rows'", (operation,))
+    assert cur.rowcount == 1
+    assert await matching_source_dependency_scopes(cur, preparation=preparation) == ()
+    await cur.execute("rollback to savepoint duplicate_step")
+    await cur.execute("release savepoint duplicate_step")
+    project = preparation["scopes"][0]["identity"]["scope_key"]
+    assert project != "__org__"
+    for key, matches in (("project:" + project, ()), ("global", ()), ("project:unrelated-dependency-project", expected)):
+        await cur.execute("savepoint external_step")
+        await cur.execute("insert into business_dependency_revisions(org_id,scope_key,revision) values('local',%s,1) "
+            "on conflict(org_id,scope_key) do update set revision=business_dependency_revisions.revision+1", (key,))
+        assert await matching_source_dependency_scopes(cur, preparation=preparation) == matches
+        await cur.execute("rollback to savepoint external_step")
+        await cur.execute("release savepoint external_step")
+    assert await matching_source_dependency_scopes(cur, preparation=preparation) == expected
+
+
+def test_source_dependency_intervals_respect_scope_and_not_finish_order():
+    from business_api.source_flow_preparation import _dependency_chain_matches
+
+    before = [{"scope_key": "global", "revision": 1}, {"scope_key": "project:A", "revision": 2},
+              {"scope_key": "project:B", "revision": 7}]
+    current = [{"scope_key": "global", "revision": 1}, {"scope_key": "project:A", "revision": 4},
+               {"scope_key": "project:B", "revision": 8}]
+    steps = [{"writes": [["project:A", 3, 4]]}, {"writes": [["project:A", 2, 3]]}]
+    project = {"identity": {"scope_key": "A", "project_ids": []}, "inputs": {"dependencies": before}}
+    selected = {**project, "identity": {"scope_key": "__org__", "project_ids": ["A"]}}
+    organization = {**project, "identity": {"scope_key": "__org__", "project_ids": []}}
+    assert _dependency_chain_matches(project, steps, current)
+    assert _dependency_chain_matches(selected, steps, current)
+    assert not _dependency_chain_matches(organization, steps, current)
+    assert not _dependency_chain_matches(project, steps[:1], current)
+    assert not _dependency_chain_matches(project, [*steps, steps[1]], current)
+    complete_steps = [*steps, {"writes": [["project:B", 7, 8], ["project:C", 0, 1]]}]
+    assert _dependency_chain_matches(organization, complete_steps,
+        [*current, {"scope_key": "project:C", "revision": 1}])
 
 
 async def _refresh(dsn, source_key, *, delta=False, expect_resolved_counts=False, prepare_flow=False):
@@ -1084,6 +1195,12 @@ async def _refresh(dsn, source_key, *, delta=False, expect_resolved_counts=False
                         (replay_job["job_id"],)))[0] == replay_job
                     assert await read("select * from business_dependency_revisions order by scope_key") == dependency_before
                     assert await read("select * from business_change_events order by event_sequence") == events_before
+                async with repository._pool.connection() as conn:
+                    async with conn.cursor() as cur:
+                        await lock_source_import_inputs(cur, org_id="local")
+                        await _assert_source_dependency_steps(cur, operation_id=changed_request.client_import_id,
+                            preparation=loaded, preparation_hash=preparations[0]["content_hash"])
+                        await _reject_broken_source_dependency_steps(cur, loaded)
         publications = await read("select job.project_ids,job.request_scope,event.authoritative_result "
             "from business_compute_jobs job join business_change_events event on event.entity_id=job.job_id "
             "where job.job_type='recalculate_project_rollups' and job.request_scope->>'scope_version'='2' "

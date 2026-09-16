@@ -19,6 +19,33 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Verify prepared source dependency and manifest continuity (2026-09-16)
+
+- Added dependency admission over all five successful source stages. Each stage
+  must reference the same immutable preparation, audit and source batch. Numeric
+  per-key intervals must cover the captured-to-current dependency vector exactly;
+  replay completion time is not an ordering signal. Missing evidence, gaps,
+  duplicates and unexplained relevant changes cannot qualify a scope. Unrelated
+  project changes do not invalidate a selected-project scope.
+- Added source manifest admission against the original import event, validating
+  its content digest, source identity, batch, row count, content root and hash
+  schema. The baseline must equal the import's base revision; all other sources
+  must remain unchanged. Ramp's retained legacy hash format is handled explicitly.
+  This reads small manifests/events, not source record bodies.
+- Real Speed, Payment and Ramp amount/deletion chains plus the dependency scope
+  contract: 5 passed in 63.06 s (`source-flow-source-continuity.xml`). Additional
+  real Speed fault injection: 1 passed in 25.29 s
+  (`source-flow-source-continuity-faults.xml`). Missing/corrupt events fail explicitly;
+  changed manifest revisions, batches, hashes, counts, formats and unrelated
+  source additions reject admission. Savepoints restore each injected fault.
+  Earlier dependency-only checks passed 4 real chains and 2 fault/scope cases
+  (`source-flow-dependency-continuity.xml`,
+  `source-flow-dependency-continuity-faults.xml`). Ruff and diff checks passed.
+- These helpers are not yet wired into source completion publication. Projection
+  continuity, current root/context admission, atomic root/outbox publication,
+  client application and preparation retirement remain unfinished. No complete
+  FLOW performance acceptance, final Gate or production changes in this slice.
+
 ### Record actual source-task dependency transitions and preserve replay (2026-09-16)
 
 - Source tasks with an existing preparation now append a small preparation-bound

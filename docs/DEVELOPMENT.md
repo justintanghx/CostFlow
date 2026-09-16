@@ -3983,3 +3983,13 @@ immutable ordering signal because recovery can replay a previously stored output
 Resolved vendor task scope/counts are persisted at completion after progress and
 cancellation monitoring stop, so strict event replay sees the original scope.
 Updating that task row in its handler would block its separate progress connection.
+
+Prepared-source admission helpers separately verify dependency intervals and source
+manifests under the caller's publication fence. Dependency admission requires all
+five source tasks, bound to the same preparation/audit/batch, and exact contiguous
+per-key increments; missing keys start at zero. Selected project scopes ignore
+unrelated project changes, while organization scopes account for all projects.
+Source admission verifies the immutable import event digest, exact base revision,
+current source manifest and unchanged other sources. Ramp retains its explicit
+legacy hash format. Neither helper alone admits projection revisions, current
+heads, context or outbox writes; source completion integration is still pending.

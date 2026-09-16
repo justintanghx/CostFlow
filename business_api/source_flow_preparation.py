@@ -213,6 +213,136 @@ async def source_flow_dependency_step(cur, job):
             "writes": writes}
 
 
+def _dependency_chain_matches(binding, steps, current_dependencies):
+    """Compare relevant version intervals, independently of task completion time."""
+    identity = binding["identity"]
+    projects = set(identity["project_ids"] or ([identity["scope_key"]] if identity["scope_key"] != "__org__" else []))
+
+    def relevant(key):
+        return key == "global" or not projects or key.partition(":")[2] in projects
+
+    before = {row["scope_key"]: row["revision"] for row in binding["inputs"]["dependencies"] if relevant(row["scope_key"])}
+    current = {row["scope_key"]: row["revision"] for row in current_dependencies if relevant(row["scope_key"])}
+    transitions = {}
+    for step in steps:
+        for key, start, end in step["writes"]:
+            if relevant(key):
+                transitions.setdefault(key, []).append((start, end))
+    for key in before.keys() | current.keys() | transitions.keys():
+        version = before.get(key, 0)
+        for start, end in sorted(transitions.get(key, ())):
+            if start != version:
+                return False
+            version = end
+        if version != current.get(key, 0):
+            return False
+    return True
+
+
+async def matching_source_dependency_scopes(cur, *, preparation):
+    """Return scopes whose dependency changes are explained by this import.
+
+    Read under the caller's publication fence. This checks dependency continuity
+    only; it does not validate source/projection revisions or authorize head writes.
+    All five v2 source stages must have complete, preparation-bound evidence.
+    """
+    stages = ("fingerprint_source_rows", "rebuild_split_rows", "rebuild_vendor_resolution",
+              "recalculate_supplier_rollups", "recalculate_project_rollups")
+    digest = hashlib.sha256(_encode(preparation)).hexdigest()
+    await cur.execute("select job.job_type,job.status,job.output_revision,job.audit_id,job.source_batch_id,job.source_key,"
+        "job.output_detail,saved.audit_id as preparation_audit_id,saved.content_hash,"
+        "audit.entity_id as import_source_key,audit.payload->>'source_batch_id' as import_batch_id "
+        "from business_compute_jobs job join business_source_flow_preparations saved "
+        "on saved.operation_id=job.operation_id join business_mutations audit on audit.audit_id=saved.audit_id "
+        "where saved.org_id=%s and saved.operation_id=%s "
+        "and job.job_type=any(%s::text[])", (preparation["org_id"], preparation["operation_id"], list(stages)))
+    jobs = await cur.fetchall()
+    if (len(jobs) != len(stages) or {job["job_type"] for job in jobs} != set(stages)
+            or any(job["status"] != "succeeded" or type(job["output_revision"]) is not int or job["output_revision"] <= 0 for job in jobs)):
+        return ()
+    if (len({job["source_batch_id"] for job in jobs}) != 1 or not jobs[0]["source_batch_id"]
+            or any(job["audit_id"] != job["preparation_audit_id"] or job["content_hash"] != digest
+                   or job["source_batch_id"] != job["import_batch_id"] or job["source_key"] != job["import_source_key"] for job in jobs)):
+        raise ReadModelUnavailable("source FLOW dependency stages have different import bindings")
+    steps = []
+    for job in jobs:
+        if not isinstance(job["output_detail"], dict):
+            raise ReadModelUnavailable("source FLOW dependency stage output is invalid")
+        step = job["output_detail"].get("source_flow_dependency_step")
+        if step is None:
+            return ()
+        if (not isinstance(step, dict) or step.get("schema") != "source_flow_dependency_step.v1"
+                or step.get("preparation_hash") != digest or not isinstance(step.get("writes"), list)):
+            raise ReadModelUnavailable("source FLOW dependency stage evidence is invalid")
+        keys = set()
+        for entry in step["writes"]:
+            if (not isinstance(entry, list) or len(entry) != 3 or not isinstance(entry[0], str)
+                    or (entry[0] != "global" and (entry[0].partition(":")[0] not in {"project", "comparison"}
+                        or not entry[0].partition(":")[2] or entry[0].partition(":")[2] != entry[0].partition(":")[2].strip()))
+                    or entry[0] in keys or type(entry[1]) is not int or type(entry[2]) is not int
+                    or entry[1] < 0 or entry[2] != entry[1] + 1):
+                raise ReadModelUnavailable("source FLOW dependency stage interval is invalid")
+            keys.add(entry[0])
+        steps.append(step)
+    await cur.execute("select scope_key,revision from business_dependency_revisions where org_id=%s "
+        "and (scope_key='global' or scope_key like 'project:%%' or scope_key like 'comparison:%%')",
+        (preparation["org_id"],))
+    current = await cur.fetchall()
+    return tuple(binding["scope_hash"] for binding in preparation["scopes"]
+                 if _dependency_chain_matches(binding, steps, current))
+
+
+async def matching_source_manifest_scopes(cur, *, preparation):
+    """Check source transitions against the immutable import event, under a fence.
+
+    This is one admission condition only. Projection continuity and root/context
+    publication remain the caller's responsibility. An intervening source update
+    makes the candidate ineligible rather than silently absorbing another import.
+    """
+    await cur.execute("select audit.base_revision,audit.revision,audit.entity_id as source_key,"
+        "audit.payload->>'source_batch_id' as source_batch_id,event.authoritative_result,event.content_hash "
+        "from business_source_flow_preparations saved join business_mutations audit on audit.audit_id=saved.audit_id "
+        "join business_change_events event on event.audit_id=audit.audit_id and event.operation_id=saved.operation_id "
+        "and event.org_id=saved.org_id and event.operation='import' and event.entity_id=audit.entity_id "
+        "and event.revision=audit.revision where saved.org_id=%s and saved.operation_id=%s",
+        (preparation["org_id"], preparation["operation_id"]))
+    events = await cur.fetchall()
+    if len(events) != 1:
+        raise ReadModelUnavailable("source FLOW import event is missing or ambiguous")
+    event = events[0]
+    result = event["authoritative_result"]
+    if (not isinstance(result, dict) or hashlib.sha256(_encode(result)).hexdigest() != event["content_hash"]
+            or result.get("source_key") != event["source_key"]
+            or result.get("source_batch_id") != event["source_batch_id"]
+            or not event["source_batch_id"] or not _digest(result.get("content_hash"))
+            or type(result.get("row_count")) is not int or result["row_count"] < 0
+            or {pair[0] for pair in preparation["source_records"]} != {event["source_key"]}):
+        raise ReadModelUnavailable("source FLOW import event binding is invalid")
+    # Historical Ramp imports use the explicitly retained legacy manifest hash.
+    schema = result.get("hash_schema", "legacy" if event["source_key"] == "ramp" else None)
+    if schema not in {"legacy", "source.content.root.v1"}:
+        raise ReadModelUnavailable("source FLOW import hash schema is unsupported")
+    await cur.execute("select source_key,revision,content_hash,row_count,hash_schema,source_batch_id "
+        "from business_source_snapshot_manifests")
+    rows = await cur.fetchall()
+    current = {row["source_key"]: {key: row[key] for key in
+        ("source_key", "revision", "content_hash", "row_count", "hash_schema")} for row in rows}
+    expected = {"source_key": event["source_key"], "revision": event["revision"],
+        "content_hash": result["content_hash"], "row_count": result["row_count"], "hash_schema": schema}
+    if (current.get(event["source_key"]) != expected or not any(row["source_key"] == event["source_key"]
+            and row["source_batch_id"] == event["source_batch_id"] for row in rows)):
+        return ()
+    matches = []
+    for binding in preparation["scopes"]:
+        before = {row["source_key"]: dict(row) for row in binding["inputs"]["sources"]}
+        if before.get(event["source_key"], {}).get("revision", 0) != event["base_revision"]:
+            continue
+        before[event["source_key"]] = expected
+        if before == current:
+            matches.append(binding["scope_hash"])
+    return tuple(matches)
+
+
 async def read_source_flow_row_changes(cur, *, preparation):
     """Build unpublished row differences inside the caller's publication fence.
 
