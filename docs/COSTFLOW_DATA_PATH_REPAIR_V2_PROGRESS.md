@@ -19,6 +19,27 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Verify scalar organization FLOW across separate editor accounts (2026-09-16)
+
+- Added a non-admin editor case to the existing real PostgreSQL/API/FLOW scalar
+  test. Legacy `project_ids` remain edit scope: organization reads still include
+  `deferred-peer`, following the existing shared-business read contract.
+- Two bearer identities (`editor` and `peer`) obtain their own complete baseline
+  through the API. Their runtimes, account-bound manifests and encrypted-cache
+  files are separate. Consecutive note, amount, code, dynamic inclusion and vendor
+  edits converge through the actual outbox and HTTP SSE response, without another
+  complete FLOW read. Exact roots, local display updates and rollback assertions
+  remain in the same path. Authentication itself is the test auth backend.
+- The other-account case does not replay the actor's ACK as the peer's mutation;
+  existing same-account cases retain the late-ACK-after-SSE assertion.
+- `flow-two-editor-accounts.xml`: 1 passed; final identity assertions plus the
+  same-account contract/late-ACK path: 2 passed (`flow-peer-identity-final.xml`).
+  Ruff and diff checks passed. This establishes same-role, same-edit-
+  scope account convergence in the API/runtime integration fixture, not different
+  permission profiles or two running Qt desktops. No product default, production,
+  performance acceptance or release change is implied.
+
+
 ### Verify five concurrent FLOW scope heads and share equivalent input reads (2026-09-16)
 
 - Extended the real scalar integration path to retain five heads simultaneously:

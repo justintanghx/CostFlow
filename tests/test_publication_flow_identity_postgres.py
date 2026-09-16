@@ -803,7 +803,7 @@ def test_flow_notification_keeps_data_root_and_digest_rows(postgres_dsn, monkeyp
 
 
 @pytest.mark.parametrize("postgres_dsn", ["083"], indirect=True)
-@pytest.mark.parametrize("scope_key", ["project-1", "__org__", "project-1-contract", "__org__-selected", "__org__-selected-multiple", "project-1-mixed"])
+@pytest.mark.parametrize("scope_key", ["project-1", "__org__", "project-1-contract", "__org__-selected", "__org__-selected-multiple", "project-1-mixed", "__org__-restricted"])
 def test_scalar_edit_full_flow_context_binding(postgres_dsn, monkeypatch, scope_key, record_property, tmp_path):
     import asyncio
     import json
@@ -825,7 +825,11 @@ def test_scalar_edit_full_flow_context_binding(postgres_dsn, monkeypatch, scope_
 
     monkeypatch.setenv("BUSINESS_PROJECT_PUBLICATION_MODE", "deferred_v1")
     monkeypatch.setenv("BUSINESS_SCALAR_EDIT_MODE", "atomic_v1")
-    user = UserContext(user_id="editor", role="super_admin")
+    restricted = scope_key == "__org__-restricted"
+    user = UserContext(user_id="editor", role="editor" if restricted else "super_admin",
+                       project_ids=["project-1"] if restricted else [])
+    if restricted:
+        scope_key = "__org__"
     mixed_scopes = scope_key == "project-1-mixed"
     if mixed_scopes:
         scope_key = "project-1"
@@ -857,9 +861,15 @@ def test_scalar_edit_full_flow_context_binding(postgres_dsn, monkeypatch, scope_
         finally:
             await repository._pool.close()
 
+    peer_user = UserContext(user_id="peer", role=user.role, project_ids=user.project_ids) if restricted else user
+
+    authenticated_users = []
+
     class Auth:
         async def user_from_bearer(self, token):
-            return user
+            resolved = peer_user if token == "peer-token" else user
+            authenticated_users.append(resolved.user_id)
+            return resolved
 
     import business_api.app as api
 
@@ -882,12 +892,15 @@ def test_scalar_edit_full_flow_context_binding(postgres_dsn, monkeypatch, scope_
     try:
         with _client(events, repository=repository, provider=provider, auth_backend=Auth(),
                      backend_options={"loop_factory": lambda: asyncio.SelectorEventLoop(selectors.SelectSelector())}) as client:
-            def complete():
+            peer_headers = {**headers, "Authorization": "Bearer peer-token"} if restricted else headers
+
+            def complete(request_headers=None):
+                request_headers = headers if request_headers is None else request_headers
                 with client.stream("GET", "/runtime/snapshots", params={"scope_key": scope_key, "view_key": "flow",
-                                   "complete_flow": "true", "project_ids": selected_projects}, headers=headers) as response:
+                                   "complete_flow": "true", "project_ids": selected_projects}, headers=request_headers) as response:
                     assert response.status_code == 200, response.read()
                     bundle = read_flow_bundle(response.iter_raw())
-                preferences = client.get("/runtime/flow/preferences", params={"scope_key": scope_key}, headers=headers)
+                preferences = client.get("/runtime/flow/preferences", params={"scope_key": scope_key}, headers=request_headers)
                 assert preferences.status_code == 200
                 bundle["payload"]["preferences"] = preferences.json()["preferences"]
                 return bundle
@@ -899,6 +912,10 @@ def test_scalar_edit_full_flow_context_binding(postgres_dsn, monkeypatch, scope_
                 return [path] if before != after else []
 
             baseline = complete()
+            if restricted:
+                # project_ids are legacy edit scope, not a read restriction.
+                summary = baseline["payload"]["presentation"]["metadata"]["scope_status_summary"]
+                assert "deferred-peer" in summary["scope"]["authorized_project_ids"]
             from costflow.services.flow_row_store import FlowEditBindings
 
             decoded_edit_row = next(row for row in baseline["payload"]["rows"] if row["row_key"] == "published-1-0")
@@ -960,10 +977,22 @@ def test_scalar_edit_full_flow_context_binding(postgres_dsn, monkeypatch, scope_
                 preferred = preference_state.apply_preference_update(flow_scope, preferences={"hidden": ["remark"]}, revision="2")
                 assert preferred.content_hash == first.manifest.content_hash
                 assert preferred.rows is first.payload["rows"]
-                peer_adapter = RuntimeAdapter([first.manifest], [first])
+                peer_scope = CloudScope(peer_user.user_id, "local", scope_key, "flow", tuple(selected_projects))
+                peer_baseline = complete(peer_headers) if restricted else baseline
+                peer_first = SnapshotEnvelope(_manifest_from_payload(peer_scope, peer_baseline), peer_baseline["payload"])
+                assert peer_first.manifest.content_hash == first.manifest.content_hash
+                if restricted:
+                    assert set(authenticated_users) == {"editor", "peer"}
+                    assert peer_scope.account_id != flow_scope.account_id
+
+                class PeerRuntimeAdapter(RuntimeAdapter):
+                    def ensure_session_ready(self):
+                        return SessionReady(peer_user.user_id, "peer-session", True)
+
+                peer_adapter = PeerRuntimeAdapter([peer_first.manifest], [peer_first])
                 peer_cache = VerifiedSnapshotStore(tmp_path / "peer-flow.sqlite", protector=_Protector())
                 peer_runtime = HttpCloudRuntime(peer_adapter, cache=peer_cache)
-                peer_runtime.load_authoritative_snapshot(flow_scope)
+                peer_runtime.load_authoritative_snapshot(peer_scope)
 
                 def apply_runtime_ack(response, *, field="remark"):
                     ack = HttpxCloudRuntimeAdapter._mutation_result(response.model_dump(mode="json"))
@@ -1038,27 +1067,29 @@ def test_scalar_edit_full_flow_context_binding(postgres_dsn, monkeypatch, scope_
                     with monkeypatch.context() as wire_check:
                         wire_check.setattr(provider, "complete_flow_projection_at_event", no_complete_read)
                         wire = client.get("/events", params={"scope_key": scope_key, "view_key": "flow",
-                            "last_event_id": row["delivery_sequence"] - 1}, headers=headers)
+                            "last_event_id": row["delivery_sequence"] - 1}, headers=peer_headers)
                     assert wire.status_code == 200
                     wire_event, = list(_iter_sse_events(wire.iter_lines(), scope=flow_scope, stop_event=None))
                     assert wire_event.operation_id == event.operation_id
                     assert wire_event.scope_key == "project-1"
                     event = wire_event
-                    peer_adapter.event_streams.append([event])
-                    stream = peer_runtime.subscribe_scope_changes(flow_scope,
-                        last_event_id=peer_cache.load_current(flow_scope).manifest.event_sequence)
+                    peer_event, = list(_iter_sse_events(wire.iter_lines(), scope=peer_scope, stop_event=None))
+                    peer_adapter.event_streams.append([peer_event])
+                    stream = peer_runtime.subscribe_scope_changes(peer_scope,
+                        last_event_id=peer_cache.load_current(peer_scope).manifest.event_sequence)
                     received = next(stream)
                     stream.close()
                     assert received.event_type == "snapshot_reloaded" and received.content_hash == loaded.manifest.content_hash
-                    assert peer_cache.load_current(flow_scope).payload["rows"].bucket_index.root == loaded.manifest.content_hash
+                    assert peer_cache.load_current(peer_scope).payload["rows"].bucket_index.root == loaded.manifest.content_hash
                     assert (peer_adapter.manifest_calls, peer_adapter.snapshot_calls) == (1, 1)
                     assert runtime._try_apply_scalar_flow_event(flow_scope, event) == ()
                     # A late ACK after SSE must retain verified freshness without
                     # rewriting buckets or reloading a complete generation.
-                    peer_adapter.submit_mutation = lambda command, expected_user_id: ack
-                    peer_runtime.submit_mutation(command, expected_user_id="editor")
-                    assert peer_runtime._scope_versions(flow_scope)[0] == peer_runtime._scope_versions(flow_scope)[1]
-                    assert peer_cache.load_current(flow_scope).manifest.content_hash == loaded.manifest.content_hash
+                    if not restricted:
+                        peer_adapter.submit_mutation = lambda command, expected_user_id: ack
+                        peer_runtime.submit_mutation(command, expected_user_id="editor")
+                        assert peer_runtime._scope_versions(peer_scope)[0] == peer_runtime._scope_versions(peer_scope)[1]
+                    assert peer_cache.load_current(peer_scope).manifest.content_hash == loaded.manifest.content_hash
                     assert (peer_adapter.manifest_calls, peer_adapter.snapshot_calls) == (1, 1)
                     return loaded
 
