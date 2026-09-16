@@ -916,7 +916,7 @@ def test_source_dependency_intervals_respect_scope_and_not_finish_order():
         [*current, {"scope_key": "project:C", "revision": 1}])
 
 
-async def _refresh(dsn, source_key, *, delta=False, expect_resolved_counts=False, prepare_flow=False):
+async def _refresh(dsn, source_key, *, delta=False, expect_resolved_counts=False, prepare_flow=False, automatic=""):
     repository = PostgresBusinessRepository(dsn)
     user = UserContext(user_id="alice", role="super_admin")
     rows = [{"record_key": f"{source_key}:request:{key}", "request_no": f"20260906{index:02}",
@@ -1201,6 +1201,39 @@ async def _refresh(dsn, source_key, *, delta=False, expect_resolved_counts=False
         assert changed.business_changed and changed.revision == 2
         expected_scope = [{"source_key": source_key, "record_key": rows[index]["record_key"]} for index in (0, 2)]
         assert all(job.request_scope["source_records"] == expected_scope for job in changed.queued_jobs if job.job_type != "rebuild_vendor_resolution")
+        if automatic:
+            import os
+            from unittest.mock import patch
+
+            if automatic == "completion":
+                with patch.dict(os.environ, {"BUSINESS_SOURCE_FLOW_DELTAS": "1"}):
+                    await finish(35)
+            else:
+                await finish(35)
+                assert await read("select event_id from business_change_events where operation='source_flow_published'") == []
+                with patch.dict(os.environ, {"BUSINESS_SOURCE_FLOW_DELTAS": "1"}):
+                    drains = await asyncio.gather(*(repository.run_queued_compute_jobs(max_jobs=1) for _ in range(2)))
+                    assert all(result.attempted == 0 for result in drains)
+            events = await read("select * from business_change_events where operation='source_flow_published'")
+            assert len(events) == 1
+            event = events[0]
+            assert event["operation_id"] == loaded["operation_id"]
+            published_patch, = event["authoritative_result"]["source_flow_delta"]["patches"]
+            assert len(published_patch["upserts"]) == 1 and len(published_patch["deletes"]) == 1
+            assert published_patch["receipt"]["base_root"] == before_flow["payload"]["rows"].bucket_index.root
+            job = (await read("select status,output_detail from business_compute_jobs where operation_id=%s "
+                "and job_type='recalculate_project_rollups'", (loaded["operation_id"],)))[0]
+            assert job["status"] == "succeeded"
+            assert job["output_detail"]["source_flow_finalization"] == {"status": "published", "event_sequences": [event["event_sequence"]]}
+            heads = await read("select * from business_flow_content_heads order by scope_hash")
+            with patch.dict(os.environ, {"BUSINESS_SOURCE_FLOW_DELTAS": "1"}):
+                await repository.run_queued_compute_jobs(max_jobs=1)
+            assert await read("select * from business_flow_content_heads order by scope_hash") == heads
+            assert await read("select * from business_change_events where operation='source_flow_published'") == events
+            current = await asyncio.to_thread(_complete_source_flow, dsn, user, "project-1")
+            assert published_patch["target_context"] == current["payload"]["rows"].context
+            assert published_patch["receipt"]["target_root"] == current["payload"]["rows"].bucket_index.root
+            return
         await finish(35)
         if prepare_flow:
             from business_api.dependency_scopes import lock_source_import_inputs
@@ -2201,6 +2234,16 @@ def test_resolved_source_publication_preserves_exact_work_counts(postgres_dsn, m
 def test_source_import_preserves_complete_flow_before_images(postgres_dsn, monkeypatch, source_key):
     monkeypatch.setenv("BUSINESS_PROJECT_PUBLICATION_MODE", "deferred_v1")
     _run_async(_refresh(postgres_dsn, source_key, delta=True, expect_resolved_counts=True, prepare_flow=True))
+
+
+@pytest.mark.parametrize("postgres_dsn", ["084"], indirect=True)
+@pytest.mark.parametrize("source_key", ["speed_lark", "payment_lark"])
+@pytest.mark.parametrize("automatic", ["completion", "concurrent-recovery"])
+def test_source_flow_first_publication_uses_existing_worker(postgres_dsn, monkeypatch, source_key, automatic):
+    monkeypatch.setenv("BUSINESS_PROJECT_PUBLICATION_MODE", "deferred_v1")
+    monkeypatch.delenv("BUSINESS_SOURCE_FLOW_DELTAS", raising=False)
+    _run_async(_refresh(postgres_dsn, source_key, delta=True, expect_resolved_counts=True,
+        prepare_flow=True, automatic=automatic))
 
 
 def test_projection_work_counts_do_not_invent_unknown_financial_counts():

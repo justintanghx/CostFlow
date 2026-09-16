@@ -19,6 +19,20 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Verify first source publication through the real compute runner (2026-09-16)
+
+- Added four PostgreSQL entry-path cases for Speed and Payment sources, each
+  exercising normal compute completion and two concurrent idle recovery drains.
+  Unlike the earlier recovery cases, no direct/manual finalization occurs first.
+- Each case verifies exactly one published source event, one upsert and one
+  deletion, the captured complete baseline root, the durable successful task
+  marker, and unchanged heads/events on a subsequent idle drain. The resulting
+  context and root equal an independent complete HTTP FLOW read.
+- `source-flow-first-worker-publication.xml`: 4 passed in 61.11 s. This is
+  correctness evidence on the small fixture, not full-scale latency acceptance.
+  Client source-event application, other scope profiles and the full performance
+  requirements remain open; the source-delta feature stays off by default.
+
 ### Wire bounded source recovery into the existing compute runner (2026-09-16)
 
 - Added a post-commit recovery step to the shared compute runner, covering API
