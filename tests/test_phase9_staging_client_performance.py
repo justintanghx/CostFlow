@@ -16,6 +16,27 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def test_flow_object_inventory_counts_shared_bindings_without_materializing_routes(monkeypatch):
+    from costflow.services.flow_row_store import FlowEditBindings, freeze_flow_value
+    from scripts.phase9_staging_client_performance import _flow_object_inventory
+
+    shared = freeze_flow_value({"descriptor": {"operation": "update"}, "payload": {}})
+    bindings = FlowEditBindings({"remark": (shared, "leaf", 1, shared["payload"])})
+    row = {"field_mutations": bindings, "values": {"remark": "private-text"}}
+    def forbidden(*args):
+        raise AssertionError("inventory expanded routes")
+    monkeypatch.setattr(FlowEditBindings, "items", forbidden)
+    monkeypatch.setattr(FlowEditBindings, "__getitem__", forbidden)
+    result = _flow_object_inventory({"rows": [row, row]})
+    assert result["complete"] and result["rows"] == 2
+    assert result["count_by_type"]["FlowEditBindings"] == 1
+    assert result["count_by_type"]["tuple"] == 1
+    assert result["retained_bytes"] == sum(result["bytes_by_type"].values())
+    assert "private-text" not in json.dumps(result)
+    limited = _flow_object_inventory({"rows": [row]}, max_objects=2)
+    assert not limited["complete"] and limited["unique_objects"] == 2
+
+
 def _module():
     path = ROOT / "scripts" / "phase9_staging_client_performance.py"
     spec = importlib.util.spec_from_file_location("phase9_staging_client_performance", path)

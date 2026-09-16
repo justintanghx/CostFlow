@@ -2374,6 +2374,49 @@ def _explicit_ssl_context() -> ssl.SSLContext:
     return context
 
 
+def _flow_object_inventory(payload, *, max_objects=2_000_000):
+    """Diagnostic retained-object sizes, never business values or expanded routes.
+
+    Traversal itself allocates a bounded identity set. Runs using this inventory
+    must not qualify process memory/latency; sizeof excludes allocator overhead.
+    """
+    import sys
+    from collections import Counter
+
+    seen, sizes, counts = set(), Counter(), Counter()
+    pending = [iter((payload,))]
+    exhausted = object()
+    complete = True
+    while pending:
+        value = next(pending[-1], exhausted)
+        if value is exhausted:
+            pending.pop()
+            continue
+        identity = id(value)
+        if identity in seen:
+            continue
+        if len(seen) >= max_objects:
+            complete = False
+            break
+        seen.add(identity)
+        label = type(value).__name__
+        sizes[label] += sys.getsizeof(value)
+        counts[label] += 1
+        if isinstance(value, dict):
+            # FlowEditBindings deliberately exposes expanded routes through
+            # normal items(); underlying bindings are the retained objects.
+            from itertools import chain
+
+            pending.append(chain.from_iterable(dict.items(value)))
+        elif isinstance(value, (list, tuple)):
+            pending.append(iter(value))
+    rows = payload.get("rows", ())
+    return {"complete": complete, "unique_objects": len(seen), "bytes_by_type": dict(sizes),
+        "count_by_type": dict(counts), "retained_bytes": sum(sizes.values()), "rows": len(rows),
+        "row_dict_shallow_bytes": sum(sys.getsizeof(row) for row in rows),
+        "value_dict_shallow_bytes": sum(sys.getsizeof(row.get("values")) for row in rows)}
+
+
 class _FlowProcessMemory:
     """Bounded process sampling for the complete-transfer diagnostic only."""
 

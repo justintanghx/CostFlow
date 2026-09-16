@@ -19,6 +19,33 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Attribute retained normalized objects (2026-09-16)
+
+- Added bounded `_flow_object_inventory` to the existing staging collector,
+  enabled only through `COSTFLOW_INVENTORY_FLOW_OBJECTS=1` with stage-memory
+  diagnostics in the retained real HTTP test. It counts unique identities and
+  shallow sizes by type, walks actual compact bindings instead of materializing
+  edit descriptors, and emits no business values. The 2,000,000-object limit
+  returns explicit incompleteness rather than treating a prefix as complete.
+- `.codex/flow-object-inventory-contract.xml` passed: shared binding counted
+  once, descriptor expansion forbidden, private text absent from output and
+  limit exhaustion explicit. `.codex/flow-object-inventory-full.xml` passed
+  all 40,003 rows and protocol validation; inventory completed for 1,640,512
+  unique retained objects. Inventory adds its own memory/time; this run is
+  categorically not performance qualification.
+- Exact normalized object footprint: 282,330,947 bytes (269.25 MiB), excluding
+  allocator overhead. Of this, shallow per-row `values` dictionaries alone
+  occupy 133,129,984 bytes (126.96 MiB), and top-level row dictionaries
+  33,282,496 bytes (31.74 MiB). All ordinary dictionaries total 171,540,512
+  bytes; strings 43,706,215; lists 14,114,096; frozen dictionaries 16,006,656;
+  compact edit mappings 11,520,864; retained binding tuples 22,401,680 bytes.
+- This disproves small presentation objects as the dominant remaining target.
+  The next substantive change must share fixed value-field layouts and retain
+  value arrays while preserving every mapping/canonical/authority consumer.
+  Row storage, not truncating text or omitting complete data, is the target.
+  Actual process peak still requires separate non-inventory measurement after
+  that change. No product, production or default activation changes this slice.
+
 ### Release mirrored presentation profile references (2026-09-16)
 
 - Normalization mirrors structural fields inside `values`. Sharing only the

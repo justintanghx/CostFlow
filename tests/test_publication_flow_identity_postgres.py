@@ -75,9 +75,14 @@ def _isolated_flow_server(dsn, pipe, stop):
             def measured(*args, **kwargs):
                 state = start()
                 try:
-                    return original(*args, **kwargs)
+                    result = original(*args, **kwargs)
                 finally:
                     finish(state)
+                if name == "normalize_runtime_snapshot" and os.environ.get("COSTFLOW_INVENTORY_FLOW_OBJECTS") == "1":
+                    from scripts.phase9_staging_client_performance import _flow_object_inventory
+
+                    stage_measurements[-1]["object_inventory"] = _flow_object_inventory(result)
+                return result
 
             async def measured_async(*args, **kwargs):
                 state = start()
@@ -238,6 +243,10 @@ def test_complete_flow_separate_process_memory(postgres_dsn, extra_rows, monkeyp
                 "read_complete_flow_projection_at_event", "normalize_runtime_snapshot", "__init__",
                 "register_flow_content_read", "encode_flow_bundle"}
             assert all(item["memory"]["sampling_complete"] for item in report["server_stages"])
+            if os.environ.get("COSTFLOW_INVENTORY_FLOW_OBJECTS") == "1":
+                inventories = [item["object_inventory"] for item in report["server_stages"] if "object_inventory" in item]
+                assert len(inventories) == 1
+                assert inventories[0]["complete"] and inventories[0]["rows"] == extra_rows + 3
     finally:
         stop.set()
         for process in (client, server):
