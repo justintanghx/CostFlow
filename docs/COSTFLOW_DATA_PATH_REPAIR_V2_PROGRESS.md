@@ -19,6 +19,34 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Persist operation-bound source FLOW before-images (2026-09-16)
+
+- Added migration 084 and `source_flow_preparation.prepare_source_flow_images`.
+  Under the caller's source import gate, it captures only valid existing read
+  baselines and the changed source identities' old normalized rows. Distinct
+  project selections use the existing transaction-owned source row reader;
+  identical images share content-addressed references across read profiles.
+  One gzip body is stored per operation, with its digest, audit reference and
+  small root/input bindings. No second JSONB body, complete FLOW snapshot, or
+  terminal dependency task list is persisted.
+- Five real API-created scope heads in PostgreSQL share four distinct images
+  for two leaves. The test checks exact root bindings, canonical source identity
+  deduplication, compressed-body checksum, preservation after source mutation,
+  duplicate-operation rejection, unrelated audit/operation rejection and removal
+  on transaction rollback. Existing scalar ACK/SSE checks continue afterwards.
+- Initial fixture run exposed the migration discovery ceiling at 083; extended
+  the existing catalogue and fixture to 084. This was a test environment/schema
+  setup failure, not a passing product path. The subsequent PostgreSQL case
+  passed before the final added duplicate/identity assertions.
+- Final existing migration-catalogue suite plus the real five-scope integration:
+  51 passed in 75.01 seconds (`source-flow-preparation-final.xml`). Ruff and
+  diff whitespace checks passed. These are focused checks, not the full Gate.
+- This is a staged persistence primitive, not yet called by ordinary/Ramp import
+  or consumed by the source completion publisher. Those hooks, transition
+  validation, recovery/retirement and client application must be finished before
+  source deltas are enabled. No production migration, cleanup, full Gate or
+  performance acceptance is claimed.
+
 ### Capture FLOW baselines for explicit multi-project changes (2026-09-16)
 
 - Generalized existing scalar baseline selection into `capture_flow_change_baselines`

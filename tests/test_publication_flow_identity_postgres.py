@@ -827,7 +827,7 @@ def test_flow_notification_keeps_data_root_and_digest_rows(postgres_dsn, monkeyp
         provider.close()
 
 
-@pytest.mark.parametrize("postgres_dsn", ["083"], indirect=True)
+@pytest.mark.parametrize("postgres_dsn", ["084"], indirect=True)
 @pytest.mark.parametrize("scope_key", ["project-1", "__org__", "project-1-contract", "__org__-selected", "__org__-selected-multiple", "project-1-mixed", "__org__-restricted", "__org__-peer-profile"])
 def test_scalar_edit_full_flow_context_binding(postgres_dsn, monkeypatch, scope_key, record_property, tmp_path):
     import asyncio
@@ -1008,6 +1008,63 @@ def test_scalar_edit_full_flow_context_binding(postgres_dsn, monkeypatch, scope_
                                     project_ids=("project-1", "deferred-peer")) == ()
                                 await cur.execute("rollback to savepoint stale_flow_input")
                                 await cur.execute("release savepoint stale_flow_input")
+                                from business_api.dependency_scopes import lock_source_import_inputs
+                                from business_api.source_flow_preparation import (
+                                    prepare_source_flow_images,
+                                )
+
+                                await lock_source_import_inputs(cur, org_id=user.org_id)
+                                await cur.execute("savepoint source_preparation")
+                                await cur.execute("insert into business_mutations(audit_id,operation_id,diagnostics_id,user_id,"
+                                    "entity_key,idempotency_key,operation,entity_type,base_revision,revision) values "
+                                    "('prepare-source','prepare-operation','test',%s,'source_rows:ramp','prepare-source',"
+                                    "'import','source_rows',0,1)", (user.user_id,))
+                                prepared = await prepare_source_flow_images(cur, user=user,
+                                    operation_id="prepare-operation", audit_id="prepare-source",
+                                    source_records=(("ramp", "published-1"), ("ramp", "published-1")),
+                                    project_ids=("project-1", "deferred-peer"))
+                                assert prepared["scope_count"] == 5
+                                # Five scopes share two project images and two organization images.
+                                assert prepared["unique_image_count"] == 4
+                                await cur.execute("select content_hash,body_gzip from business_source_flow_preparations "
+                                    "where org_id='local' and operation_id='prepare-operation'")
+                                saved = await cur.fetchone()
+                                import gzip
+                                import hashlib
+
+                                raw = gzip.decompress(bytes(saved["body_gzip"]))
+                                assert hashlib.sha256(raw).hexdigest() == saved["content_hash"] == prepared["content_hash"]
+                                document = json.loads(raw)
+                                assert document["source_records"] == [["ramp", "published-1"]]
+                                assert len(document["images"]) == 4
+                                for binding in document["scopes"]:
+                                    assert binding["root"] == dict((read.scope.scope_hash, root) for read, root in combined)[binding["scope_hash"]]
+                                    assert len(binding["rows"]) == 2
+                                    assert set(binding["rows"]) <= document["images"].keys()
+                                assert len(saved["body_gzip"]) < len(raw)
+                                from psycopg.errors import UniqueViolation
+
+                                await cur.execute("savepoint duplicate_preparation")
+                                with pytest.raises(UniqueViolation):
+                                    await prepare_source_flow_images(cur, user=user,
+                                        operation_id="prepare-operation", audit_id="prepare-source",
+                                        source_records=(("ramp", "published-1"),), project_ids=("project-1",))
+                                await cur.execute("rollback to savepoint duplicate_preparation")
+                                await cur.execute("release savepoint duplicate_preparation")
+                                with pytest.raises(ValueError, match="matching import operation"):
+                                    await prepare_source_flow_images(cur, user=user,
+                                        operation_id="unrelated-operation", audit_id="prepare-source",
+                                        source_records=(("ramp", "published-1"),), project_ids=("project-1",))
+                                await cur.execute("update source_transactions set payee='Changed after capture' "
+                                    "where source_key='ramp' and record_key='published-1'")
+                                assert all(row["values"]["payee"] != 'Changed after capture' for row in document["images"].values())
+                                await cur.execute("select body_gzip from business_source_flow_preparations "
+                                    "where org_id='local' and operation_id='prepare-operation'")
+                                assert bytes((await cur.fetchone())["body_gzip"]) == bytes(saved["body_gzip"])
+                                await cur.execute("rollback to savepoint source_preparation")
+                                await cur.execute("select count(*) as count from business_source_flow_preparations")
+                                assert (await cur.fetchone())["count"] == 0
+                                await cur.execute("release savepoint source_preparation")
 
                     client.portal.call(verify_batch_baselines)
                 flow_scope = CloudScope("editor", "local", scope_key, "flow", tuple(selected_projects))

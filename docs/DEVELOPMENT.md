@@ -3946,3 +3946,12 @@ intersecting read heads once each. Empty means no capture. This set is not a
 financial write set or shared-flow closure. Call before input changes under the
 owning protection; later publication must still lock and validate the captured
 roots. Scalar editing delegates with a singleton project.
+
+Migration 084 adds a staged source-operation before-image store. The internal
+`prepare_source_flow_images` helper requires the caller's source import gate and
+an existing matching import audit. It saves one checksummed gzip body containing
+valid root/input bindings and content-deduplicated changed-row images; differing
+project/organization cursor bindings remain distinct. Duplicate operation keys
+cannot overwrite old state. It neither commits nor publishes. Ordinary/Ramp
+imports do not call this helper yet: source completion admission, consumption,
+retirement and client application remain required before activating this path.
