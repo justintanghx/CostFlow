@@ -19,6 +19,29 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Assemble client source FLOW candidates using the existing row store (2026-09-16)
+
+- Extracted the verified candidate assembler used by scalar edits, and added
+  source-patch binding checks for scope, operation, revision, sequence and bucket
+  identity. Source candidates replace candidate directories and coverage in a
+  separate payload, then verify all shared references and the complete root.
+- Real Speed/Payment automatic-publication fixtures now compare client-assembled
+  rows and directories with an independent complete HTTP read; unchanged rows
+  retain object identity. Tampered shared content must fail without modifying
+  the baseline. Initial four cases passed in 58.83 s
+  (`source-flow-client-candidate.xml`). The eight existing scalar scope cases
+  passed in 278.54 s (`source-flow-shared-assembler-scalar.xml`), including
+  organization, selected projects, contracts and restricted/peer profiles.
+  Final source cases, including invalid operation/revision/bucket/root rejection,
+  passed 4/4 in 64.85 s (`source-flow-client-candidate-faults.xml`). Ruff and
+  whitespace checks passed. No full Gate or production mutation was performed.
+- Still unconnected: authenticated source-event dispatch, cache activation and
+  Grid publication. `CloudViewAuthority._apply_flow_display_delta` currently
+  requires unchanged row count and nonempty upserts; the controller's incremental
+  path patches existing rows only. Source deletes/insertions must reach those
+  paths atomically, including candidate-directory changes, before enabling the
+  source-delta flag. Candidate construction alone is not end-to-end completion.
+
 ### Verify first source publication through the real compute runner (2026-09-16)
 
 - Added four PostgreSQL entry-path cases for Speed and Payment sources, each

@@ -19,8 +19,6 @@ def prepare_scalar_flow_candidate(snapshot, item, *, operation_id, publication, 
     bridge notification-only gaps; unrelated event consumers retain their cursor.
     A different complete root always requires reconciliation.
     """
-    from .cloud_runtime import SnapshotEnvelope, _verify_snapshot
-
     store = snapshot.payload.get("rows")
     manifest = snapshot.manifest
     if (not isinstance(store, FlowRowStore) or manifest.content_hash_schema != "flow_bucket_root.v1"
@@ -48,6 +46,19 @@ def prepare_scalar_flow_candidate(snapshot, item, *, operation_id, publication, 
             or target["scope_key"] != manifest.scope.project_id
             or target["payload_metadata"]["shared_refs"] != store.context["payload_metadata"]["shared_refs"]):
         raise ValueError("scalar FLOW baseline binding mismatch")
+    return assemble_flow_candidate(snapshot, patch, event_sequence=event.event_sequence)
+
+
+def assemble_flow_candidate(snapshot, patch, *, event_sequence, shared_payload=None):
+    """Verify a separate complete successor, retaining unchanged row objects.
+
+    Callers bind operation, event, scope and base revision before assembling.
+    Shared replacements are checked against every target context reference.
+    """
+    from .cloud_runtime import SnapshotEnvelope, _verify_snapshot
+
+    manifest, store = snapshot.manifest, snapshot.payload["rows"]
+    receipt, target = patch["receipt"], patch["target_context"]
     candidate = store.prepare_delta(base_root=receipt["base_root"], target_context=target,
         target_root=receipt["target_root"], changed_bucket_hashes={int(k): v for k, v in receipt["changed_bucket_hashes"].items()},
         upserts=patch["upserts"], deletes=patch["deletes"])
@@ -66,7 +77,7 @@ def prepare_scalar_flow_candidate(snapshot, item, *, operation_id, publication, 
                 raise ValueError("scalar FLOW context contains an unsupported mutable field")
         return result
 
-    payload = merge(snapshot.payload, target["payload_metadata"])
+    payload = merge(shared_payload if shared_payload is not None else snapshot.payload, target["payload_metadata"])
     payload.pop("query_hash", None)  # This binding belongs to paging in the envelope.
     payload["rows"] = candidate
     details = payload["presentation"]["metadata"]
@@ -77,7 +88,7 @@ def prepare_scalar_flow_candidate(snapshot, item, *, operation_id, publication, 
     if bundle_root_context(target, payload) != target:
         raise ValueError("scalar FLOW shared context reconstruction mismatch")
     envelope = SnapshotEnvelope(replace(manifest, revision=receipt["target_revision"],
-        content_hash=receipt["target_root"], event_sequence=event.event_sequence, total_count=len(candidate),
+        content_hash=receipt["target_root"], event_sequence=event_sequence, total_count=len(candidate),
         full_content_hash=candidate.bucket_index.row_content_hash, logical_hash=details["base_logical_hash"],
         authoritative_footer=footer), payload)
     _verify_snapshot(envelope, expected=envelope.manifest)

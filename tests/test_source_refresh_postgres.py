@@ -1233,6 +1233,43 @@ async def _refresh(dsn, source_key, *, delta=False, expect_resolved_counts=False
             current = await asyncio.to_thread(_complete_source_flow, dsn, user, "project-1")
             assert published_patch["target_context"] == current["payload"]["rows"].context
             assert published_patch["receipt"]["target_root"] == current["payload"]["rows"].bucket_index.root
+            from copy import deepcopy
+
+            from costflow.services.cloud_runtime import (
+                CloudScope,
+                SnapshotEnvelope,
+                _manifest_from_payload,
+            )
+            from costflow.services.source_flow_delta import prepare_source_flow_candidate
+
+            scope = CloudScope(user.user_id, "local", "project-1", "flow")
+            baseline = SnapshotEnvelope(_manifest_from_payload(scope, before_flow), before_flow["payload"])
+            candidate = prepare_source_flow_candidate(baseline, published_patch,
+                operation_id=loaded["operation_id"], event_sequence=event["event_sequence"])
+            assert candidate is not None
+            assert candidate.manifest.content_hash == published_patch["receipt"]["target_root"]
+            assert {row["row_key"]: row for row in candidate.payload["rows"]} == {
+                row["row_key"]: row for row in current["payload"]["rows"]}
+            assert candidate.payload["candidate_sources"] == current["payload"]["candidate_sources"]
+            changed_ids = {row["row_key"] for row in published_patch["upserts"]} | set(published_patch["deletes"])
+            for row in candidate.payload["rows"]:
+                if row["row_key"] not in changed_ids:
+                    assert row is baseline.payload["rows"].row(row["row_key"])
+            for field in ("candidate_sources", "source_projection_coverage"):
+                invalid = deepcopy(published_patch)
+                invalid[field] = {"tampered": True}
+                with pytest.raises(ValueError):
+                    prepare_source_flow_candidate(baseline, invalid,
+                        operation_id=loaded["operation_id"], event_sequence=event["event_sequence"])
+                assert baseline.payload["rows"].bucket_index.root == published_patch["receipt"]["base_root"]
+            for field, value in (("target_revision", "0"), ("operation_id", "foreign-operation"),
+                    ("changed_bucket_hashes", {"256": "0" * 64}), ("target_root", "0" * 64)):
+                invalid = deepcopy(published_patch)
+                invalid["receipt"][field] = value
+                with pytest.raises(ValueError):
+                    prepare_source_flow_candidate(baseline, invalid,
+                        operation_id=loaded["operation_id"], event_sequence=event["event_sequence"])
+                assert baseline.payload["rows"].bucket_index.root == published_patch["receipt"]["base_root"]
             return
         await finish(35)
         if prepare_flow:

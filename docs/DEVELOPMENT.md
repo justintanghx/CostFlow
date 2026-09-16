@@ -4053,8 +4053,7 @@ caller-owned transaction. It returns explicit missing/not-admitted/published
 states. Retries recover the original event sequences without rewriting heads;
 each event declares the complete published scope set so a partial retained set
 cannot certify completion. Recovery validates event content, identities and
-actor binding. The function still needs worker scheduling/recovery integration
-and the desktop consumer; preparation retirement is not implemented.
+actor binding. The desktop consumer and preparation retirement remain pending.
 
 The existing compute runner now has a bounded post-commit source recovery step,
 including idle drains. `BUSINESS_SOURCE_FLOW_DELTAS` gates it and remains off by
@@ -4065,3 +4064,11 @@ terminal publication/admission outcomes are not retried every idle poll. Targete
 compute runs only drain operations associated with their explicit target jobs.
 Project-output replay now checks its immutable persisted output before acquiring
 write guards, preserving dependency revisions and finalization metadata.
+
+The client source FLOW candidate builder reuses the scalar path's complete
+candidate assembler and immutable row store. It replaces candidate directories
+and source coverage in an isolated payload, checks every target shared-context
+reference, applies upserts/deletions and verifies the resulting complete root.
+Unchanged row objects remain shared; verification failure leaves the original
+snapshot intact. This is an assembly boundary only: authenticated source-event
+dispatch, cache activation and visible Grid publication are not yet wired.
