@@ -1600,9 +1600,11 @@ def validate_runtime_presentation_rows(
         for field in PRESENTATION_STRUCTURE_FIELDS:
             if field not in row or field not in values:
                 raise RuntimePresentationError(f"runtime presentation field {field!r} is missing")
-            if _canonical_structure_value(field, row[field]) != _canonical_structure_value(
-                field, values[field]
-            ):
+            actual, mirrored = row[field], values[field]
+            canonical = _canonical_structure_value(field, actual)
+            # Owned normalization and shared profiles alias these exact values.
+            # Validate the object once; divergent mirrors still require comparison.
+            if actual is not mirrored and canonical != _canonical_structure_value(field, mirrored):
                 raise RuntimePresentationError(
                     f"runtime presentation field {field!r} conflicts with values"
                 )

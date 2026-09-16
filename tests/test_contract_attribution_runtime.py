@@ -161,6 +161,33 @@ def test_direct_flow_authority_preserves_routes_and_builds_only_unique_templates
     assert len(constructed) == len(templates) == 7
 
 
+@pytest.mark.parametrize("invalid", [False, True])
+def test_aliased_structure_is_validated_once_and_still_rejects_malformed_values(monkeypatch, invalid):
+    import business_api.runtime_snapshots as runtime
+    from costflow.services import runtime_presentation as presentation
+
+    native = {"source_complete": True, "details": [
+        {"row_id": "leaf", "record_id": 1, "level": 0, "recognized_project_id": "project-a"}]}
+    rows = runtime.normalize_runtime_snapshot("flow", native)["rows"]
+    shared = [""] if invalid else ["remark"]
+    rows[0]["shared_columns"] = rows[0]["values"]["shared_columns"] = shared
+    original = presentation._canonical_structure_value
+    calls = []
+
+    def counted(field, value):
+        if field == "shared_columns":
+            calls.append(value)
+        return original(field, value)
+
+    monkeypatch.setattr(presentation, "_canonical_structure_value", counted)
+    if invalid:
+        with pytest.raises(presentation.RuntimePresentationError, match="shared_columns is malformed"):
+            presentation.validate_runtime_presentation_rows("flow", rows, copy_rows=False)
+    else:
+        assert presentation.validate_runtime_presentation_rows("flow", rows, copy_rows=False) is rows
+    assert len(calls) == 1 and calls[0] is shared
+
+
 @pytest.mark.parametrize("details", [(), [None], [{"row_id": "same"}, {"row_id": "same"}]])
 def test_consumed_flow_normalization_does_not_accept_invalid_candidates(details):
     with pytest.raises(ValueError):

@@ -19,6 +19,30 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Preserve validation while removing repeated structure canonicalization (2026-09-16)
+
+- Investigated edit-template JSON fragment reuse in bucket hashing with unchanged
+  canonical hashes. The first 8,000-row CPU comparison was slower (reference
+  1,140.6/1,218.8 ms, fragments 1,421.9/1,453.1 ms). Reusing variable fragments
+  removed that clear regression but produced no stable material gain (reference
+  1,328.1/1,265.6 ms, fragments 1,296.9/1,234.4 ms). Removed the experiment;
+  the bucket hash implementation and schema remain unchanged.
+- The retained change canonicalizes each presentation structure value once when
+  the top-level and values entries reference that exact object. Its validity is
+  still checked; differing objects still receive the full conflict comparison.
+  Tests prove aliased invalid lists fail, alongside existing schema, parent,
+  identity and divergent-mirror checks. No row, field or authority check is omitted.
+- Normalization/full-bundle checks: 189 passed; Ruff passed
+  (`flow-single-structure-validation.xml`). Controlled 8,000-row validator-only
+  CPU runs prior/current/current/prior: 453.125/281.25/421.875/468.75 ms
+  (`flow-single-structure-timing.json`). The small real PostgreSQL independent
+  server/client full-transfer path also passed (`flow-single-structure-postgres.xml`).
+  This is a limited stage improvement,
+  not evidence that the 132-second full-path result now meets 15 seconds.
+- No production mutation, protocol migration, final Gate or release. Complete
+  V2 performance and business terminals remain outstanding.
+
+
 ### Construct complete FLOW edit templates at the authority boundary (2026-09-16)
 
 - Consumed normalization now collects the existing `_flow_mutations` rules and

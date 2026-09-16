@@ -182,6 +182,9 @@ by the existing 256-profile/256 KiB catalog limits. Unknown/oversized profiles
 stay unchanged; JSON-distinct numeric and boolean values are not conflated.
 When values mirrors the exact same structure object, both references are
 replaced together; divergent mirrors remain unchanged for validation.
+Presentation validation canonicalizes an aliased structure object once, retaining
+the same type/value checks; distinct mirrors are still canonicalized and compared.
+No object identity alone bypasses validation.
 Consumed server FLOW rows store values in immutable arrays with a shared
 field-position mapping, bounded to 256 layouts per construction. JSON/hash
 adapters expand only the current bounded value object; canonical field presence,
