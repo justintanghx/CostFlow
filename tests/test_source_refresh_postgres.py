@@ -738,12 +738,22 @@ async def _assert_source_dependency_steps(cur, *, operation_id, preparation, pre
     from business_api.source_flow_preparation import (
         matching_source_dependency_scopes,
         matching_source_manifest_scopes,
+        matching_source_projection_scopes,
     )
 
     assert set(await matching_source_dependency_scopes(cur, preparation=preparation)) == {
         binding["scope_hash"] for binding in preparation["scopes"]}
     expected_scopes = tuple(binding["scope_hash"] for binding in preparation["scopes"])
     assert await matching_source_manifest_scopes(cur, preparation=preparation) == expected_scopes
+    assert await matching_source_projection_scopes(cur, preparation=preparation) == expected_scopes
+    for key in ("flow", "vendor_resolution", "supplier_rollup", "project_rollup", "unrelated_projection"):
+        await cur.execute("savepoint foreign_projection")
+        await cur.execute("insert into business_projection_revisions(projection_key,revision) values(%s,1) "
+            "on conflict(projection_key) do update set revision=business_projection_revisions.revision+1", (key,))
+        assert await matching_source_projection_scopes(cur, preparation=preparation) == ()
+        await cur.execute("rollback to savepoint foreign_projection")
+        await cur.execute("release savepoint foreign_projection")
+    assert await matching_source_projection_scopes(cur, preparation=preparation) == expected_scopes
     source = preparation["source_records"][0][0]
     for assignment in ("revision=revision+1", "source_batch_id='another-batch'",
                        "content_hash=repeat('0',64)", "row_count=row_count+1", "hash_schema='other-schema'"):
@@ -799,10 +809,21 @@ async def _reject_broken_source_dependency_steps(cur, preparation):
     from business_api.source_flow_preparation import (
         matching_source_dependency_scopes,
         matching_source_manifest_scopes,
+        matching_source_projection_scopes,
     )
 
     operation = preparation["operation_id"]
     expected = tuple(binding["scope_hash"] for binding in preparation["scopes"])
+    for stage in ("fingerprint_source_rows", "rebuild_split_rows", "rebuild_vendor_resolution",
+                  "recalculate_supplier_rollups", "recalculate_project_rollups"):
+        await cur.execute("savepoint missing_typed_output")
+        await cur.execute("update business_compute_jobs set output_revision=output_revision+100000 "
+            "where operation_id=%s and job_type=%s", (operation, stage))
+        assert cur.rowcount == 1
+        assert await matching_source_projection_scopes(cur, preparation=preparation) == ()
+        await cur.execute("rollback to savepoint missing_typed_output")
+        await cur.execute("release savepoint missing_typed_output")
+    assert await matching_source_projection_scopes(cur, preparation=preparation) == expected
     for assignment in ("operation='missing-import'", "content_hash=repeat('0',64)",
                        "authoritative_result=jsonb_set(authoritative_result,'{row_count}','999999'::jsonb)"):
         await cur.execute("savepoint import_event_fault")

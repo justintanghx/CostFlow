@@ -343,6 +343,54 @@ async def matching_source_manifest_scopes(cur, *, preparation):
     return tuple(matches)
 
 
+async def matching_source_projection_scopes(cur, *, preparation):
+    """Require exactly this import's five counter advances and persisted outputs.
+
+    Each source stage reserves one transactional counter value. A replay reuses
+    that value; an intervening publisher consumes another value and disqualifies
+    this candidate. This does not replace dependency/source or head admission.
+    """
+    source = preparation["source_records"][0][0]
+    keys = {"fingerprint_source_rows": "source_fingerprint:" + source,
+        "rebuild_split_rows": "flow", "rebuild_vendor_resolution": "vendor_resolution",
+        "recalculate_supplier_rollups": "supplier_rollup", "recalculate_project_rollups": "project_rollup"}
+    await cur.execute("""select job.job_type,job.status,job.output_revision,
+        case job.job_type
+          when 'fingerprint_source_rows' then exists(select 1 from business_source_fingerprint_outputs output
+            where output.job_id=job.job_id and output.output_revision=job.output_revision
+              and output.source_key=job.source_key and output.source_batch_id=job.source_batch_id)
+          when 'rebuild_split_rows' then exists(select 1 from business_flow_projection_outputs output
+            where output.output_revision=job.output_revision and output.source_key=job.source_key
+              and output.source_batch_id=job.source_batch_id)
+          when 'rebuild_vendor_resolution' then exists(select 1 from business_vendor_resolution_outputs output
+            where output.job_id=job.job_id and output.output_revision=job.output_revision)
+          when 'recalculate_supplier_rollups' then exists(select 1 from business_supplier_rollup_outputs output
+            where output.job_id=job.job_id and output.output_revision=job.output_revision)
+          when 'recalculate_project_rollups' then exists(select 1 from business_project_rollup_outputs output
+            where output.job_id=job.job_id and output.output_revision=job.output_revision)
+        end as persisted
+        from business_compute_jobs job join business_source_flow_preparations saved
+          on saved.operation_id=job.operation_id and saved.audit_id=job.audit_id
+        where saved.org_id=%s and saved.operation_id=%s and job.job_type=any(%s::text[])""",
+        (preparation["org_id"], preparation["operation_id"], list(keys)))
+    jobs = await cur.fetchall()
+    if (len(jobs) != len(keys) or {job["job_type"] for job in jobs} != keys.keys()
+            or any(job["status"] != "succeeded" or not job["persisted"]
+                   or type(job["output_revision"]) is not int or job["output_revision"] <= 0 for job in jobs)):
+        return ()
+    outputs = {keys[job["job_type"]]: job["output_revision"] for job in jobs}
+    await cur.execute("select projection_key,revision from business_projection_revisions")
+    current = {row["projection_key"]: row["revision"] for row in await cur.fetchall()}
+    matches = []
+    for binding in preparation["scopes"]:
+        before = {row["projection_key"]: row["revision"] for row in binding["inputs"]["projections"]}
+        if any(revision != before.get(key, 0) + 1 for key, revision in outputs.items()):
+            continue
+        if {**before, **outputs} == current:
+            matches.append(binding["scope_hash"])
+    return tuple(matches)
+
+
 async def read_source_flow_row_changes(cur, *, preparation):
     """Build unpublished row differences inside the caller's publication fence.
 

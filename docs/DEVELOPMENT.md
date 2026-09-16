@@ -3993,3 +3993,9 @@ Source admission verifies the immutable import event digest, exact base revision
 current source manifest and unchanged other sources. Ramp retains its explicit
 legacy hash format. Neither helper alone admits projection revisions, current
 heads, context or outbox writes; source completion integration is still pending.
+
+Projection admission additionally checks the five successful source tasks against
+their persisted output identities and the captured/current projection counters.
+Each fresh stage advances its counter once; replay reuses that output. Other
+counter changes disqualify the candidate. These small identity checks do not
+construct a complete runtime and do not themselves publish a source delta.

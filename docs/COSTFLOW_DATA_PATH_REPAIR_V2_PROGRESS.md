@@ -19,6 +19,27 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Verify prepared source projection continuity (2026-09-16)
+
+- Added a projection admission condition for the five source stages. Each stage
+  must be successful and have its own persisted typed output; fingerprint and
+  FLOW outputs must also match the source/batch. Current counters must equal the
+  captured vector plus exactly those five publications. Replays reuse output
+  versions and remain eligible; intervening publications or unrelated new
+  counters invalidate the candidate rather than being absorbed into its delta.
+- Verified current handlers reserve one transactional counter value for each
+  fresh output, including supplier copy-forward and project publications. This
+  helper reads only small task/output identities and counter rows.
+- Real Speed, Payment and Ramp amount/deletion chains: 4 passed in 64.47 s
+  (`source-flow-projection-continuity.xml`). Real Speed replay and fault tests:
+  1 passed in 27.26 s (`source-flow-projection-output-faults.xml`). Faults cover
+  changed FLOW/vendor/supplier/project counters, an unrelated counter, and each
+  task claiming an output revision with no matching persisted typed output.
+  Ruff and diff checks passed.
+- Not yet source publication integration: the three input admission helpers
+  still require a shared publication fence, current root/context checks and
+  atomic root/outbox writes. No performance acceptance or final Gate claimed.
+
 ### Verify prepared source dependency and manifest continuity (2026-09-16)
 
 - Added dependency admission over all five successful source stages. Each stage
