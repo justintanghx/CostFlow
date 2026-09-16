@@ -169,6 +169,8 @@ class FlowDisplayDelta:
     base_root: str
     envelope: object
     upserts: tuple
+    deletes: tuple = ()
+    source_update: bool = False
 
 
 def scalar_flow_display_delta(envelope, delta):

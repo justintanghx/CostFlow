@@ -4074,6 +4074,10 @@ snapshot intact. The subscriber now verifies the source event digest, immutable
 event identity, operation and scope binding before activating its exact-root
 successor through the existing encrypted bucket cache. Epoch/base changes during
 assembly prevent activation; duplicate covered events do not rewrite the cache.
-Visible Grid insertion/deletion still needs incremental wiring. The preceding
-import/projection notification sequence and full-scale performance must also be
-qualified before enabling source deltas by default.
+Source notifications now carry a local verified display marker with upserts and
+deletions. View authority checks the count/identity transition; the controller
+reuses unchanged GridRow objects and the Qt reconciliation path rather than a
+model reset, then reapplies local filters/grouping and binds the new footer.
+Refreshing dropdown directories on unchanged display rows remains pending. The
+preceding import/projection notification sequence and full-scale performance
+must also be qualified before enabling source deltas by default.

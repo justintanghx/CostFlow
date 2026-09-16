@@ -6819,7 +6819,7 @@ def test_admin_flow_amount_ack_recomputes_group_and_footer_without_blank_reload(
     assert loaded_window._v2_cloud_snapshot is probe.initial_snapshot
 
 
-@pytest.mark.parametrize("root_delta", [False, "sse", "ack", "sse_grouped", "ack_grouped", "sse_filtered", "ack_filtered", "sse_filtered_out", "ack_filtered_out", "sse_code_grouped", "ack_code_grouped"])
+@pytest.mark.parametrize("root_delta", [False, "sse", "ack", "sse_grouped", "ack_grouped", "sse_filtered", "ack_filtered", "sse_filtered_out", "ack_filtered_out", "sse_code_grouped", "ack_code_grouped", "source", "source_grouped", "source_filtered", "source_filtered_out", "source_empty"])
 def test_cross_client_flow_amount_delta_repaints_group_and_footer_without_blank_reload(
     loaded_window, qapp, monkeypatch, root_delta
 ) -> None:
@@ -6829,7 +6829,9 @@ def test_cross_client_flow_amount_delta_repaints_group_and_footer_without_blank_
     )
 
     code_edit = "_code_" in str(root_delta)
-    expected_amount = "100.00" if code_edit else "125.00"
+    source_update = str(root_delta).startswith("source")
+    source_empty = root_delta == "source_empty"
+    expected_amount = "0.00" if source_empty else "100.00" if code_edit else "125.00"
     window = loaded_window
     scope = _Scope("acct", "org", "project", "flow")
     seed = _envelope(scope)
@@ -6949,6 +6951,9 @@ def test_cross_client_flow_amount_delta_repaints_group_and_footer_without_blank_
     from costflow.services.flow_row_store import thaw_flow_value
 
     changed_row = thaw_flow_value(payload["rows"][0])
+    if source_update:
+        changed_row.update(row_key="split-row-new", row_id="split-row-new", entity_id="split-row-new")
+        changed_row["values"]["row_id"] = "split-row-new"
     if code_edit:
         from costflow import ui_colors
 
@@ -6962,12 +6967,14 @@ def test_cross_client_flow_amount_delta_repaints_group_and_footer_without_blank_
         changed_row["values"]["flow_amount_override_revision"] = 5
         changed_row["field_revisions"]["flow_amount"] = 5
         changed_row["field_mutations"]["flow_amount"]["expected_revision"] = 5
-    updated_hash = canonical_flow_content_hash([changed_row])
+    target_rows = [] if source_empty else [changed_row]
+    updated_hash = canonical_flow_content_hash(target_rows)
     updated_footer_identity = {
         **footer_identity,
         "projection_revision": "flow:r2",
+        "total_count": len(target_rows),
         "result_content_hash": updated_hash,
-        "values": {"flow_amount": float(expected_amount), "split_amount": 100.0},
+        "values": {"flow_amount": float(expected_amount), "split_amount": 0.0 if source_empty else 100.0},
     }
     updated_presentation = copy.deepcopy(payload["presentation"])
     updated_presentation["metadata"]["authoritative_footer"] = {
@@ -6979,6 +6986,8 @@ def test_cross_client_flow_amount_delta_repaints_group_and_footer_without_blank_
         "incremental_rows": [changed_row],
         "paging": {
             **dict(payload["paging"]),
+            "total_count": len(target_rows),
+            "page_count": len(target_rows),
             "logical_hash": updated_hash,
             "base_logical_hash": updated_hash,
             "full_content_hash": updated_hash,
@@ -7018,11 +7027,12 @@ def test_cross_client_flow_amount_delta_repaints_group_and_footer_without_blank_
     if root_delta:
         from costflow.services.scalar_flow_delta import FlowDisplayDelta
 
-        target = root_envelope({**payload, "rows": [changed_row], "presentation": updated_presentation,
+        target = root_envelope({**payload, "rows": target_rows, "total_count": len(target_rows), "presentation": updated_presentation,
                                 "paging": event_payload["paging"]}, "flow:r2", 8)
         event.payload = target.payload
         event.content_hash = target.manifest.content_hash
-        event.flow_display_delta = FlowDisplayDelta(envelope.manifest.content_hash, target, (changed_row,))
+        event.flow_display_delta = FlowDisplayDelta(envelope.manifest.content_hash, target, tuple(target_rows),
+            ("split-row-1",) if source_update else (), source_update=source_update)
     resets = []
     window._v2_dyn_grid.grid_model().modelReset.connect(lambda: resets.append(True))
     from PyQt6.QtCore import QPersistentModelIndex
@@ -7042,19 +7052,23 @@ def test_cross_client_flow_amount_delta_repaints_group_and_footer_without_blank_
     else:
         window._v2_on_cloud_scope_changed(17, scope, event)
     assert resets == []
-    assert selected.isValid() is (not filtered_out)
+    assert selected.isValid() is (not filtered_out and not source_update)
     if not code_edit:
         assert set(model._collapsed) == (set() if filtered_out else collapsed)
     if root_delta:
         assert window._v2_cloud_snapshot.rows is target.payload["rows"]
-        assert window._v2_base_grid_rows is base_before
-        assert window._v2_cloud_flow_base_rows is flow_base_before
+        if not source_update:
+            assert window._v2_base_grid_rows is base_before
+            assert window._v2_cloud_flow_base_rows is flow_base_before
+        else:
+            assert [row.row_id for row in window._v2_cloud_flow_base_rows] == ([] if source_empty else ["split-row-new"])
+            assert "split-row-1" not in window._v2_cloud_row_metadata
 
     rows = window._v2_dyn_grid.grid_model().rows()
     header = next((candidate for candidate in rows if candidate.is_group), None)
     leaf = next((candidate for candidate in rows if not candidate.is_group), None)
     footer = window._v2_dyn_grid._footer_model.rows()[0]
-    if filtered_out:
+    if filtered_out or source_empty:
         assert rows == [] and leaf is None and header is None
         assert footer.cells["flow_amount"] == "0.00"
     else:
@@ -7074,7 +7088,7 @@ def test_cross_client_flow_amount_delta_repaints_group_and_footer_without_blank_
 
     window._v2_on_flow_group_cost_toggled(True)
     regrouped = window._v2_dyn_grid.grid_model().rows()
-    if filtered_out:
+    if filtered_out or source_empty:
         assert regrouped == []
     else:
         assert next(row for row in regrouped if not row.is_group).cells["flow_amount"] == expected_amount
@@ -7084,7 +7098,7 @@ def test_cross_client_flow_amount_delta_repaints_group_and_footer_without_blank_
     )
     window._v2_on_flow_group_cost_toggled(False)
     flattened = window._v2_dyn_grid.grid_model().rows()
-    assert [row.cells["flow_amount"] for row in flattened] == ([] if filtered_out else [expected_amount])
+    assert [row.cells["flow_amount"] for row in flattened] == ([] if filtered_out or source_empty else [expected_amount])
     assert _business_scopes(runtime) == [scope]
 
 

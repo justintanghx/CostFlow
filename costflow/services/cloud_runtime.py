@@ -3013,9 +3013,12 @@ class HttpCloudRuntime:
                         publication_observation_pending = False
                         if source_candidates:
                             snapshot, = source_candidates
+                            patch, = event.payload["source_flow_delta"]["patches"]
                             yield replace(event, revision=snapshot.manifest.revision,
                                 content_hash=snapshot.manifest.content_hash, event_type="snapshot_reloaded",
-                                payload=snapshot.payload, previous_content_hash=known_hash, source_status_refresh=True)
+                                payload=snapshot.payload, previous_content_hash=known_hash, source_status_refresh=True,
+                                flow_display_delta=FlowDisplayDelta(patch["receipt"]["base_root"], snapshot,
+                                    tuple(patch["upserts"]), tuple(patch["deletes"]), source_update=True))
                         continue
                     flow_candidates = self._try_apply_scalar_flow_event(scope, event)
                     if flow_candidates is not None:

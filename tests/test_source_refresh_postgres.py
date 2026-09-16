@@ -1332,6 +1332,9 @@ async def _refresh(dsn, source_key, *, delta=False, expect_resolved_counts=False
                 received = next(subscription)
                 subscription.close()
                 assert received.event_type == "snapshot_reloaded" and received.source_status_refresh
+                assert received.flow_display_delta.source_update
+                assert received.flow_display_delta.deletes == tuple(published_patch["deletes"])
+                assert received.flow_display_delta.upserts == tuple(published_patch["upserts"])
                 activated = runtime.load_cached_complete_snapshot(scope)
                 assert activated.manifest.content_hash == candidate.manifest.content_hash
                 assert cache.load_current(scope).payload["rows"].bucket_index.root == candidate.manifest.content_hash

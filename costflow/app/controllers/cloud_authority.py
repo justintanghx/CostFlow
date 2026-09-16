@@ -4827,16 +4827,37 @@ class CloudAuthorityMixin:
                 )
                 if not flat_layout:
                     raise ValueError("incremental FLOW rows are not flat")
-                base_updates = self._v2_prepare_indexed_flow_grid_updates(snapshot, changed_grid_rows)
+                source_delta = getattr(event, "flow_display_delta", None)
+                source_update = source_delta is not None and source_delta.source_update
+                source_bases = {}
+                if source_update:
+                    changed_by_id = {row.row_id: row for row in changed_grid_rows}
+                    for name in ("_v2_base_grid_rows", "_v2_cloud_flow_base_rows"):
+                        old_rows = self.__dict__.get(name) or ()
+                        by_id = {row.row_id: row for row in old_rows}
+                        if len(by_id) != len(old_rows):
+                            raise ValueError("source FLOW display base has duplicate identities")
+                        by_id.update(changed_by_id)
+                        source_bases[name] = [by_id[identity] for identity in snapshot.rows.identity_order]
+                    base_updates = None
+                else:
+                    base_updates = self._v2_prepare_indexed_flow_grid_updates(snapshot, changed_grid_rows)
                 local_presentation = self._v2_cloud_flow_local_presentation_active()
                 if not local_presentation:
-                    self._v2_dyn_grid.patch_authoritative_rows(rows=changed_grid_rows)
+                    if source_update:
+                        self._v2_dyn_grid.reconcile_authoritative_rows(rows=source_bases["_v2_cloud_flow_base_rows"])
+                    else:
+                        self._v2_dyn_grid.patch_authoritative_rows(rows=changed_grid_rows)
             except Exception:
                 # The normal invalidation path below remains the fail-closed
                 # authority fallback for any malformed or stale delta.
                 pass
             else:
-                if base_updates is not None:
+                if source_update:
+                    self.__dict__.update(source_bases)
+                    for identity in source_delta.deletes:
+                        self.__dict__.setdefault("_v2_cloud_row_metadata", {}).pop(identity, None)
+                elif base_updates is not None:
                     for rows, position, row in base_updates:
                         rows[position] = row
                 else:

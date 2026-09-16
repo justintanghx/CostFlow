@@ -19,6 +19,30 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Apply source structural changes to the visible FLOW grid (2026-09-16)
+
+- The runtime now attaches a local verified display delta with source upserts
+  and deletions. View authority verifies deletion membership, disjoint identities
+  and resulting count before publishing the successor. Scalar markers retain
+  their unchanged-shape restrictions.
+- The controller builds new base lists from unchanged GridRow references plus
+  only converted changed rows, removes deleted metadata, uses existing Qt row
+  reconciliation and reapplies local presentation/footer binding. No model reset
+  or complete view request is needed for the tested structural updates.
+- Existing real-window entry tests plus source replacement cases passed 15/15
+  in 47.94 s (`source-flow-grid-structural.xml`), covering flat, grouped, filtered
+  and filtered-out display. Deletion to empty passed separately in 17.01 s
+  (`source-flow-grid-empty.xml`). The tests check model-reset absence, selection
+  invalidation only for removed rows, footer, regrouping and no extra view read.
+- Real source SSE/cache tests also verify the emitted local display marker's
+  upserts/deletions: 4 passed in 73.03 s (`source-flow-sse-display-marker.xml`).
+  Empty-result fixture with both footer amounts zero passed in 17.25 s
+  (`source-flow-grid-empty-footer.xml`); Ruff and diff checks passed.
+- Still pending: candidate-directory rebinding for unchanged display rows,
+  insertion/deletion mixtures retaining other selected rows at scale, complete
+  import notification sequence and the original performance acceptance. The
+  source-delta flag remains off; this is not full P5 completion.
+
 ### Connect source SSE verification and encrypted-cache activation (2026-09-16)
 
 - Added source event validation for digest, deterministic event/audit identity,

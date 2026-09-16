@@ -321,7 +321,7 @@ class CloudAuthorityState:
                        (manifest.revision, manifest.content_hash, manifest.event_sequence)):
                 raise SnapshotValidationError("FLOW display delta differs from active authority")
             store = payload.get("rows")
-            if (not isinstance(store, FlowRowStore) or len(store) != current.total_count
+            if (not isinstance(store, FlowRowStore) or (not delta.source_update and len(store) != current.total_count)
                     or payload.get("state") != "ready" or payload.get("missing_requirements") != []
                     or payload.get("presentation_contract_version") != current.presentation_contract_version
                     or payload.get("preferences") != current.payload.get("preferences")):
@@ -331,8 +331,16 @@ class CloudAuthorityState:
                 _validate_row(row)
                 if store.row(row["row_key"]) != row:
                     raise SnapshotValidationError("FLOW display row differs from verified store")
-            if not delta.upserts or len({row["row_key"] for row in delta.upserts}) != len(delta.upserts):
+            if (not delta.source_update and (not delta.upserts or delta.deletes)
+                    or len({row["row_key"] for row in delta.upserts}) != len(delta.upserts)):
                 raise SnapshotValidationError("FLOW display rows are empty or duplicated")
+            old_ids = current.rows.row_id_to_position
+            removed = set(delta.deletes)
+            upsert_ids = {row["row_key"] for row in delta.upserts}
+            if (len(removed) != len(delta.deletes) or removed & upsert_ids
+                    or any(identity not in old_ids or identity in store.row_id_to_position for identity in removed)
+                    or len(store) != len(current.rows) - len(removed) + sum(identity not in old_ids for identity in upsert_ids)):
+                raise SnapshotValidationError("FLOW display structural delta differs from its baseline")
             updated = replace(current, revision=manifest.revision, content_hash=manifest.content_hash,
                 event_sequence=manifest.event_sequence, projection_revision=manifest.revision, payload=payload,
                 rows=store, presentation=payload["presentation"], page_cursor="", next_cursor="", has_more=False,
