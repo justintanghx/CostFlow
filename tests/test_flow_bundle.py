@@ -1112,6 +1112,27 @@ def test_v4_singleton_profiles_before_shared_profiles_keep_correct_row_binding()
     assert read_flow_bundle([encoded]) == {**metadata, "payload": payload}
 
 
+def test_retained_route_encoding_expands_each_shared_template_only_once(monkeypatch):
+    from business_api.runtime_snapshot_transfer import _flow_edit_bindings, _flow_edit_catalog
+    from costflow.services.flow_row_store import FlowEditBindings
+
+    metadata, payload, encoded = _edit_fixture()
+    expected_templates, expected_indices = _flow_edit_catalog(payload["rows"])
+    expected_bindings = [_flow_edit_bindings(row["field_mutations"], expected_indices) for row in payload["rows"]]
+    rows = read_flow_bundle([encoded])["payload"]["rows"]
+    original = FlowEditBindings.__getitem__
+    calls = []
+    def counted(self, key):
+        calls.append(key)
+        return original(self, key)
+    monkeypatch.setattr(FlowEditBindings, "__getitem__", counted)
+    templates, indices = _flow_edit_catalog(rows)
+    assert templates == expected_templates
+    assert [_flow_edit_bindings(row["field_mutations"], indices) for row in rows] == expected_bindings
+    assert len(calls) == len(templates)
+    assert gzip.decompress(encode_flow_bundle(metadata, {**payload, "rows": rows})) == gzip.decompress(encoded)
+
+
 def test_real_flow_edit_routes_share_templates_and_keep_each_row_binding():
     metadata, payload, encoded = _edit_fixture()
     body = gzip.decompress(encoded)

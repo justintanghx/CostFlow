@@ -185,6 +185,9 @@ the complete descriptor is assembled only when a consumer accesses it. Existing
 mapping, JSON, validation and edit consumers still see the same descriptor and
 canonical hash. Equal string-only variable payloads share one object within a
 row; JSON-distinct numeric/boolean payloads are not interned by Python equality.
+The bundle encoder consumes retained edit bindings directly and validates each
+shared template once per catalog, avoiding per-row expansion and re-extraction.
+Custom bindings retain the ordinary descriptor path; encoded frames are equal.
 Other validation callers retain copying by default;
 identity, hierarchy and structure checks run in both modes. Corrupt or unsupported
 responses do not silently downgrade or restart a paged download. Deploy the

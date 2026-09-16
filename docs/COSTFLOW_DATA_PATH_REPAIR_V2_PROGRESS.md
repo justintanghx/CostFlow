@@ -19,6 +19,28 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Encode retained edit bindings without per-row re-expansion (2026-09-16)
+
+- The shared edit representation was expanded again by catalog/binding encoding.
+  The encoder now reads retained tuples directly, validates each unique template
+  through the existing descriptor checker, and reuses its catalog index. Custom
+  bindings (including variable field overrides) keep the ordinary path. Original
+  amount routes remain rejected. No new wire schema or authority exception.
+- `.codex/flow-retained-binding-encoding.xml`: 198 encoding/transfer contracts
+  pass. `.codex/flow-retained-binding-wire.xml`: exact decompressed body equality
+  against ordinary descriptor encoding passes; descriptor expansion count equals
+  unique template count instead of rows times editable fields.
+- `.codex/flow-retained-binding-full.xml`: independent PostgreSQL/HTTP complete
+  40,003-row test passed. Encoding 9,510 ms / 9,359 CPU ms versus the previous
+  11,565 / 11,562.5 sample. Total request 53,455.53 ms, still over 15 seconds.
+  Server private growth 377,741,312 bytes and client 357,961,728; server remains
+  above 256 MiB. This is not P95 acceptance.
+- Complete payload took 28,143 ms, while read was 9,483 ms, normalization
+  11,141 ms and candidates 62 ms. Approximately 7.5 seconds still belongs to
+  other payload work (coverage/status/complete validation); do not attribute
+  it to the network. Next measurement must separate these remaining calls.
+  No final Gate, production mutation, migration or release in this slice.
+
 ### Avoid unused subject-display work for FLOW (2026-09-16)
 
 - FLOW previously computed all cost-code display aliases then discarded the

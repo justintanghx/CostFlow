@@ -409,6 +409,21 @@ def compact_flow_edit_routes(mutations, templates):
     return FlowEditBindings(bindings)
 
 
+def _retained_flow_bindings(mutations):
+    from costflow.services.flow_row_store import FlowEditBindings
+
+    if not isinstance(mutations, FlowEditBindings):
+        return None
+    # These guards retain the ordinary descriptor path for custom bindings.
+    # Permission/template validation still runs once for each shared template.
+    for binding in dict.values(mutations):
+        if (not isinstance(binding, tuple) or len(binding) != 4
+                or not isinstance(binding[1], str) or type(binding[2]) is not int
+                or not isinstance(binding[3], dict) or "field_key" in binding[3]):
+            return None
+    return dict.items(mutations)
+
+
 def _flow_edit_catalog(rows):
     templates, indices = [], {}
     for row in rows:
@@ -417,7 +432,13 @@ def _flow_edit_catalog(rows):
             continue
         if "flow_amount" in mutations:
             raise ReadModelUnavailable("FLOW bundle cannot publish an original amount edit route")
-        for field, descriptor in mutations.items():
+        retained = _retained_flow_bindings(mutations)
+        entries = mutations.items() if retained is None else retained
+        for field, entry in entries:
+            reference = (id(entry[0]), field) if retained is not None else None
+            if reference is not None and reference in indices:
+                continue
+            descriptor = mutations[field] if retained is not None else entry
             key = _flow_edit_template_key(field, descriptor)
             if key is not None and key not in indices:
                 indices[key] = len(templates)
@@ -426,6 +447,8 @@ def _flow_edit_catalog(rows):
                 templates.append({"field": field, "descriptor": {
                     name: value for name, value in descriptor.items() if name in _FLOW_EDIT_FIXED},
                     "payload": dict(key[2])})
+            if reference is not None:
+                indices[reference] = indices[key] if key is not None else None
     return templates, indices
 
 
@@ -433,6 +456,14 @@ def _flow_edit_bindings(mutations, indices):
     if not isinstance(mutations, dict):
         return None
     bindings = []
+    retained = _retained_flow_bindings(mutations)
+    if retained is not None:
+        for field, (template, identity, revision, variable) in retained:
+            index = indices.get((id(template), field))
+            if index is None:
+                return None
+            bindings.append([index, identity, revision, variable])
+        return bindings
     for field, descriptor in mutations.items():
         key = _flow_edit_template_key(field, descriptor)
         if key is None:
