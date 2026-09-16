@@ -3970,3 +3970,16 @@ produce unpublished before-images, upserts and deletes. Neither helper certifies
 current input continuity or publishes heads/events. A caller must hold its
 publication fence and still verify intervening input changes, current head roots,
 context/aggregates and atomic outbox publication before using these differences.
+
+Prepared v2 source tasks record `source_flow_dependency_step.v1` in their existing
+`output_detail` at completion. It references the preparation hash and only the
+global/project/comparison versions actually incremented by the fresh owning
+guard; read-only dependencies are not writes. Borrowed/replayed guards cannot
+invent another increment. Replaying the same persisted output retains its prior
+step. This is dependency evidence, not a complete FLOW publication proof: source
+and projection transitions and current head/context checks are still required.
+Validate per-key contiguous revision intervals; task `finished_at` is not an
+immutable ordering signal because recovery can replay a previously stored output.
+Resolved vendor task scope/counts are persisted at completion after progress and
+cancellation monitoring stop, so strict event replay sees the original scope.
+Updating that task row in its handler would block its separate progress connection.

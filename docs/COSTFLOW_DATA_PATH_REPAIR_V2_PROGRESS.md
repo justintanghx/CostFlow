@@ -19,6 +19,46 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Record actual source-task dependency transitions and preserve replay (2026-09-16)
+
+- Source tasks with an existing preparation now append a small preparation-bound
+  dependency step to their existing output detail, in the same completion
+  transaction. It records only the owning guard's actual global/project/comparison
+  increments. Read scopes are not substituted for writes; absent or borrowed
+  guards do not fabricate a transition. Existing output replay retains its prior
+  step instead of erasing it or claiming another version increment. Row reading
+  and normalization imports are lazy so this metadata path does not initialize
+  complete-runtime machinery by itself.
+- The real five-task source chains check these steps against the captured and
+  final dependency vectors, with no foreign financial write claims. Ramp still
+  preserves the other project's financial result. Speed replay tests additionally
+  compare complete prior output detail, dependency rows and events.
+- This revealed an existing source-vendor replay failure: the first event used
+  resolved scope/counts held only in memory; the task row retained the pending
+  scope (`source-flow-dependency-replay.xml`, event replay mismatch). Persist the
+  resolved scope at completion, retaining strict event identity/hash comparison.
+- An initial attempted fix wrote the current task row inside the handler and
+  caused its separate progress connection to wait on that transaction. Verified
+  the blocking PostgreSQL PIDs in the isolated test database and cancelled only
+  the matching blocked query. Reverted that placement; the completion write now
+  runs after all checkpoints/monitor shutdown. The failed/cancelled test remains
+  recorded in `source-flow-dependency-replay-fixed.xml`; it is not passing evidence.
+  Corrected real source/replay case passed (`source-flow-dependency-replay-commit.xml`).
+- Related regression run had 21 passes and 5 test failures
+  (`source-flow-dependency-final.xml`). Four new assertions incorrectly treated
+  absent project dependency rows as foreign writes instead of revision zero;
+  they now initialize the explicitly selected projects at zero and verify those
+  transitions as well. The retained supplier SQL assertion selected an earlier
+  source-validation query; narrowed its selector to the actual canonical fact
+  read without removing any semantic assertions. All five corrected cases passed
+  in 59.53 seconds (`source-flow-dependency-final-corrected.xml`). Ruff/diff checks
+  passed; preserve both runs rather than describing the first as green.
+- This supplies dependency-transition evidence only. Source/projection transition
+  continuity, root/context admission, atomic delta publication and client apply
+  remain open; no performance, full-Gate or deployment acceptance is claimed.
+  A later consumer must validate each key's contiguous revision intervals rather
+  than order steps by `finished_at`, which recovery/replay can change.
+
 ### Validate stored source preparations and derive bounded row changes (2026-09-16)
 
 - Added operation/audit-bound preparation loading, checking compressed checksum,

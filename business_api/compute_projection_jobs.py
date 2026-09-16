@@ -1446,6 +1446,32 @@ async def complete_compute_job(
         )
         output_params = (result.detail_rows, result.rollup_rows, result.leaf_rows, json.dumps(result.empty_source_records))
 
+    from .source_flow_preparation import source_flow_dependency_step
+
+    dependency_step = await source_flow_dependency_step(cur, job)
+    if (job_type == VENDOR_RESOLUTION_JOB_TYPE and job.get("_resolved_financial_leaf_difference") is not None
+            and (job.get("request_scope") or {}).get("work_counts_version") == 1):
+        from psycopg.types.json import Jsonb
+
+        # Do not lock this job's row in the handler: later checkpoints use a
+        # separate progress connection and would wait on our own transaction.
+        # Completion runs after checkpoints/cancellation monitoring have stopped.
+        resolved_scope = {key: job["request_scope"][key] for key in ("write_project_ids", "comparison_project_ids",
+            "financial_scope_pending", "work_counts_version", "financial_changed_leaf_rows")}
+        await cur.execute("update business_compute_jobs set request_scope=request_scope || %s::jsonb "
+            "where job_id=%s and status='running' and lease_token=%s and cancel_requested_at is null",
+            (Jsonb(resolved_scope), job_id, lease_token))
+        if cur.rowcount != 1:
+            raise RuntimeError("compute job lease was lost before scope completion")
+    if dependency_step is None and job.get("output_revision") == result.output_revision:
+        previous_detail = job.get("output_detail") or {}
+        if isinstance(previous_detail, Mapping):
+            dependency_step = previous_detail.get("source_flow_dependency_step")
+    if dependency_step is not None:
+        from psycopg.types.json import Jsonb
+
+        output_detail_sql += " || %s::jsonb"
+        output_params = (*output_params, Jsonb({"source_flow_dependency_step": dependency_step}))
     await cur.execute(
         f"""
         update business_compute_jobs

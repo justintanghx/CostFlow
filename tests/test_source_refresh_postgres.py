@@ -734,6 +734,37 @@ def _complete_source_flow(dsn, user, scope_key):
         provider.close()
 
 
+async def _assert_source_dependency_steps(cur, *, operation_id, preparation, preparation_hash):
+    await cur.execute("select job_type,output_detail from business_compute_jobs where operation_id=%s "
+        "order by finished_at,job_id", (operation_id,))
+    jobs = await cur.fetchall()
+    assert len(jobs) == 5
+    expected = {row["scope_key"]: row["revision"] for row in preparation["scopes"][0]["inputs"]["dependencies"]}
+    identity = preparation["scopes"][0]["identity"]
+    projects = identity["project_ids"] or [identity["scope_key"]]
+    assert projects and "__org__" not in projects
+    allowed_writes = {f"project:{project}" for project in projects}
+    for project in projects:
+        for prefix in ("project:", "comparison:"):
+            expected.setdefault(prefix + project, 0)
+    for job in jobs:
+        step = job["output_detail"]["source_flow_dependency_step"]
+        assert step["schema"] == "source_flow_dependency_step.v1"
+        assert step["preparation_hash"] == preparation_hash
+        for key, before, after in step["writes"]:
+            assert key == "global" or key.startswith(("project:", "comparison:"))
+            if key.startswith("project:"):
+                assert key in allowed_writes, "source task claimed a foreign financial version write"
+            assert after == before + 1
+            if key in expected:
+                assert expected[key] == before, (job["job_type"], key, before, expected[key])
+                expected[key] = after
+    await cur.execute("select scope_key,revision from business_dependency_revisions where org_id='local' "
+        "and scope_key=any(%s::text[])", (list(expected),))
+    actual = {row["scope_key"]: row["revision"] for row in await cur.fetchall()}
+    assert {key: actual.get(key, 0) for key in expected} == expected
+
+
 async def _refresh(dsn, source_key, *, delta=False, expect_resolved_counts=False, prepare_flow=False):
     repository = PostgresBusinessRepository(dsn)
     user = UserContext(user_id="alice", role="super_admin")
@@ -1027,6 +1058,8 @@ async def _refresh(dsn, source_key, *, delta=False, expect_resolved_counts=False
             async with repository._pool.connection() as conn:
                 async with conn.cursor() as cur:
                     await lock_source_import_inputs(cur, org_id="local")
+                    await _assert_source_dependency_steps(cur, operation_id=changed_request.client_import_id,
+                        preparation=loaded, preparation_hash=preparations[0]["content_hash"])
                     row_changes = await read_source_flow_row_changes(cur, preparation=loaded)
             assert len(row_changes) == 1
             change = row_changes[prepared["scopes"][0]["scope_hash"]]
@@ -1036,6 +1069,21 @@ async def _refresh(dsn, source_key, *, delta=False, expect_resolved_counts=False
             assert change["deletes"][0] not in current_rows
             for image in change["upserts"]:
                 assert _hash(image) == _hash(current_rows[image["row_key"]])
+            if source_key == "speed_lark":
+                for replay_type in ("rebuild_vendor_resolution", "recalculate_supplier_rollups"):
+                    replay_job = (await read("select job_id,output_revision,output_detail from business_compute_jobs "
+                        "where operation_id=%s and job_type=%s", (changed_request.client_import_id, replay_type)))[0]
+                    dependency_before = await read("select * from business_dependency_revisions order by scope_key")
+                    events_before = await read("select * from business_change_events order by event_sequence")
+                    async with repository._pool.connection() as conn:
+                        await conn.execute("update business_compute_jobs set status='queued',finished_at=null,not_before=now() "
+                            "where job_id=%s", (replay_job["job_id"],))
+                    replayed = await repository.run_queued_compute_jobs(max_jobs=1, target_job_ids=(replay_job["job_id"],))
+                    assert replayed.completed == 1 and not replayed.failed, replayed.model_dump()
+                    assert (await read("select job_id,output_revision,output_detail from business_compute_jobs where job_id=%s",
+                        (replay_job["job_id"],)))[0] == replay_job
+                    assert await read("select * from business_dependency_revisions order by scope_key") == dependency_before
+                    assert await read("select * from business_change_events order by event_sequence") == events_before
         publications = await read("select job.project_ids,job.request_scope,event.authoritative_result "
             "from business_compute_jobs job join business_change_events event on event.entity_id=job.job_id "
             "where job.job_type='recalculate_project_rollups' and job.request_scope->>'scope_version'='2' "
@@ -1680,7 +1728,7 @@ def test_ramp_change_queues_only_resolved_financial_project(postgres_dsn, monkey
             import json
 
             async with repository._pool.connection() as conn:
-                saved = await (await conn.execute("select audit_id,operation_id,body_gzip from business_source_flow_preparations")).fetchall()
+                saved = await (await conn.execute("select audit_id,operation_id,content_hash,body_gzip from business_source_flow_preparations")).fetchall()
                 assert len(saved) == 1 and saved[0]["operation_id"] == request.client_import_id
                 prepared = json.loads(gzip.decompress(bytes(saved[0]["body_gzip"])))
                 from business_api.source_flow_preparation import load_source_flow_preparation
@@ -1708,6 +1756,8 @@ def test_ramp_change_queues_only_resolved_financial_project(postgres_dsn, monkey
             async with repository._pool.connection() as conn:
                 async with conn.cursor() as cur:
                     await lock_source_import_inputs(cur, org_id="local")
+                    await _assert_source_dependency_steps(cur, operation_id=request.client_import_id,
+                        preparation=loaded, preparation_hash=saved[0]["content_hash"])
                     row_changes = await read_source_flow_row_changes(cur, preparation=loaded)
             assert len(row_changes) == 1
             delta = row_changes[prepared["scopes"][0]["scope_hash"]]

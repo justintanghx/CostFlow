@@ -753,7 +753,7 @@ def test_supplier_rollup_includes_zero_master_and_leaf_unmatched_totals() -> Non
     leaf_query = next(
         sql
         for sql, _params in cursor.calls
-        if "from business_flow_projection_leaf_rows leaf" in sql
+        if "from canonical_flow_cost_facts fact" in sql
     )
     assert "join cloud_project_master project" in leaf_query
     assert "coalesce(project.is_deleted,0)=0" in leaf_query

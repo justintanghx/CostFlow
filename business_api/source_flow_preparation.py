@@ -14,11 +14,7 @@ import zlib
 from costflow.services.flow_row_store import freeze_flow_value
 
 from .flow_content_publication import FlowContentRead, FlowContentScope
-from .postgres_read_models import PostgresReadModelProvider
-from .project_analysis_outputs import _build_with_transaction_reader
 from .read_models import ReadModelUnavailable
-from .runtime_snapshots import normalize_runtime_snapshot
-from .scalar_flow_content import capture_flow_change_baselines
 
 
 async def prepare_source_flow_images(cur, *, user, operation_id, audit_id, source_records, project_ids):
@@ -45,6 +41,8 @@ async def prepare_source_flow_images(cur, *, user, operation_id, audit_id, sourc
     if await cur.fetchone() is None:
         raise ValueError("FLOW source preparation has no matching import operation")
     records = tuple(sorted(set(source_records)))
+    from .scalar_flow_content import capture_flow_change_baselines
+
     baselines = await capture_flow_change_baselines(cur, user=user, project_ids=project_ids)
     if not baselines:
         return None
@@ -83,6 +81,10 @@ def _encode(value):
 
 
 async def _source_images(cur, org_id, selected, records):
+    from .postgres_read_models import PostgresReadModelProvider
+    from .project_analysis_outputs import _build_with_transaction_reader
+    from .runtime_snapshots import normalize_runtime_snapshot
+
     def build(fetchall):
         provider = PostgresReadModelProvider("", org_id=org_id, query_runner=fetchall, query_runner_trust_jsonb=True)
         rows = provider.flow_source_patch_rows(project_ids=selected, source_records=records)
@@ -168,6 +170,47 @@ async def load_source_flow_preparation(cur, *, org_id, operation_id, audit_id):
 
 def _digest(value):
     return isinstance(value, str) and re.fullmatch(r"[0-9a-f]{64}", value) is not None
+
+
+async def source_flow_dependency_step(cur, job):
+    """Record only this fresh transaction's actual relevant version increments.
+
+    Keep the small step in the existing task result. A replay or borrowed guard
+    cannot fabricate a new transition; missing evidence must later prevent delta
+    admission. Read dependencies never become claimed writes.
+    """
+    from .dependency_scopes import ScopeGuard, validate_projection_scope
+
+    request = job.get("request_scope") or {}
+    guard = job.get("_dependency_guard")
+    if (request.get("scope_version") != 2 or not job.get("source_batch_id")
+            or not isinstance(guard, ScopeGuard) or guard.locks_preheld):
+        return None
+    await cur.execute("select to_regclass('business_source_flow_preparations') is not null as supported")
+    if not (await cur.fetchone())["supported"]:
+        return None
+    await cur.execute("select audit_id,content_hash from business_source_flow_preparations where org_id=%s and operation_id=%s",
+        (guard.scope.org_id, job["operation_id"]))
+    prepared = await cur.fetchone()
+    if prepared is None:
+        return None
+    if prepared["audit_id"] != job["audit_id"]:
+        raise ReadModelUnavailable("source FLOW dependency step import binding differs")
+    held = getattr(cur.connection, "_costflow_dependency_scope", None)
+    if (held is None or held[0] != guard.transaction_id or held[1] != guard.scope or type(held[2]) is not bool):
+        raise ReadModelUnavailable("source FLOW dependency step has no owning guard")
+    await validate_projection_scope(cur, guard)
+    keys = (("global",) if guard.scope.global_write else guard.scope.write_keys) if held[2] else ()
+    versions = dict(guard.versions)
+    writes = []
+    for key in keys:
+        if key == "global" or key.startswith(("project:", "comparison:")):
+            after = versions[key]
+            if after <= 0:
+                raise ReadModelUnavailable("source FLOW dependency step version is invalid")
+            writes.append([key, after - 1, after])
+    return {"schema": "source_flow_dependency_step.v1", "preparation_hash": prepared["content_hash"],
+            "writes": writes}
 
 
 async def read_source_flow_row_changes(cur, *, preparation):
