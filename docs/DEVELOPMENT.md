@@ -175,6 +175,11 @@ by the existing 256-profile/256 KiB catalog limits. Unknown/oversized profiles
 stay unchanged; JSON-distinct numeric and boolean values are not conflated.
 When values mirrors the exact same structure object, both references are
 replaced together; divergent mirrors remain unchanged for validation.
+Consumed server FLOW rows store values in immutable arrays with a shared
+field-position mapping, bounded to 256 layouts per construction. JSON/hash
+adapters expand only the current bounded value object; canonical field presence,
+ordering rules and values remain unchanged. Ordinary non-consumed callers and
+the wire protocol retain their previous representation.
 Decoded edit routes retain immutable shared templates and per-row bindings;
 the complete descriptor is assembled only when a consumer accesses it. Existing
 mapping, JSON, validation and edit consumers still see the same descriptor and

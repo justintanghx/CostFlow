@@ -1011,6 +1011,40 @@ def test_v4_repeated_profiles_preserve_json_distinct_equal_python_values(before,
     assert json.dumps(result["payload"], sort_keys=True) == json.dumps(payload, sort_keys=True)
 
 
+@pytest.mark.parametrize("large", [False, True])
+def test_shared_column_values_preserve_complete_bundle_and_all_hashes(large):
+    from copy import deepcopy
+
+    from business_api.change_events import canonical_content_hash
+    from costflow.services.flow_bucket_hash import _hash
+    from costflow.services.flow_column_values import FlowColumnValues, pack_flow_values
+
+    metadata, payload = _profile_fixture()
+    payload["rows"][0]["values"]["remark"] = "汉字\n" * (30_000 if large else 1)
+    payload["rows"][1]["values"].pop("remark", None)
+    metadata["full_content_hash"] = canonical_flow_content_hash(payload["rows"])
+    metadata["content_hash"] = canonical_snapshot_content_hash(payload)
+    expected = deepcopy(payload)
+    layouts = {}
+    for row in payload["rows"]:
+        row["values"] = pack_flow_values(row["values"], layouts)
+    assert isinstance(payload["rows"][0]["values"], FlowColumnValues)
+    assert payload == expected
+    assert _hash(payload) == _hash(expected)
+    assert canonical_content_hash(payload) == canonical_content_hash(expected)
+    assert canonical_snapshot_content_hash(payload) == metadata["content_hash"]
+    assert canonical_flow_content_hash(payload["rows"]) == metadata["full_content_hash"]
+    assert read_flow_bundle([encode_flow_bundle(metadata, payload, row_encoding="normalized-row-arrays.v4")]) == {**metadata, "payload": expected}
+    values = payload["rows"][0]["values"]
+    assert deepcopy(values) is values
+    with pytest.raises(TypeError):
+        values.cells = ()
+    with pytest.raises(TypeError):
+        values.layout["injected"] = 0
+    with pytest.raises(KeyError):
+        values["missing-field"]
+
+
 def test_server_profile_interning_is_bounded_immutable_and_lossless(monkeypatch):
     from copy import deepcopy
 

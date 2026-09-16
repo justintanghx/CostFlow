@@ -9,6 +9,8 @@ import zlib
 
 from fastapi.responses import StreamingResponse
 
+from costflow.services.flow_column_values import FlowColumnValues, flow_json_default
+
 from .read_models import ReadModelUnavailable
 
 PAYLOAD_GZIP_KEY = "_published_payload_gzip"
@@ -114,13 +116,13 @@ def _bounded_json_parts(value, active, shared_subtrees=None, *, canonical=False,
         for start in range(0, len(value), characters):
             yield encode_json(value[start:start + characters])[1:-1]
         yield b'"'
-    elif isinstance(value, (dict, list, tuple)):
+    elif isinstance(value, (dict, FlowColumnValues, list, tuple)):
         identity = id(value)
         if identity in active:
             raise ValueError("Circular reference detected")
         active.add(identity)
         try:
-            mapping = isinstance(value, dict)
+            mapping = isinstance(value, (dict, FlowColumnValues))
             yield b"{" if mapping else b"["
             items = value.items() if mapping else value
             if mapping and canonical:
@@ -229,12 +231,12 @@ def _encode_payload(payload, *, shared_subtrees, canonical):
 
 
 def _json(value):
-    return json.dumps(value, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode("utf-8")
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":"), allow_nan=False, default=flow_json_default).encode("utf-8")
 
 
 def _canonical_json(value):
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"), allow_nan=False,
-                      sort_keys=True).encode("utf-8")
+                      sort_keys=True, default=flow_json_default).encode("utf-8")
 
 
 def _envelope_parts(envelope, encoded, preferences):
@@ -582,7 +584,7 @@ def encode_flow_bundle(metadata, payload, *, bucket_index=None, row_encoding="no
     if (payload.get("view_key") != "flow" or payload.get("complete") is not True
             or not isinstance(rows, list) or len(rows) != payload.get("total_count")
             or paging.get("has_more") or paging.get("next_cursor")
-            or any(not isinstance(row, dict) or not isinstance(row.get("values"), dict) for row in rows)):
+            or any(not isinstance(row, dict) or not isinstance(row.get("values"), (dict, FlowColumnValues)) for row in rows)):
         raise ReadModelUnavailable("FLOW bundle requires a verified complete row payload")
     output = io.BytesIO()
     for chunk in _compressed(_flow_bundle_parts(metadata, {**payload, "preferences": {}}, bucket_index=bucket_index, row_encoding=row_encoding)):

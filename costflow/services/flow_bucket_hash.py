@@ -5,6 +5,8 @@ import json
 import re
 from types import MappingProxyType
 
+from .flow_column_values import flow_json_default
+
 SCHEMA = "flow_bucket_root.v1"
 ROW_SCHEMA = "flow_row_buckets.v1"
 CONTEXT_SCHEMA = "flow_context_refs.v1"
@@ -56,7 +58,7 @@ def compact_flow_context_metadata(metadata):
 
 def _hash(value):
     return hashlib.sha256(json.dumps(value, ensure_ascii=False, sort_keys=True,
-        separators=(",", ":"), allow_nan=False).encode("utf-8")).hexdigest()
+        separators=(",", ":"), allow_nan=False, default=flow_json_default).encode("utf-8")).hexdigest()
 
 
 def bucket_id(row_id):

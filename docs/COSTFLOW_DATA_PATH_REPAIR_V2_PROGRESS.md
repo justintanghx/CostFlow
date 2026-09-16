@@ -19,6 +19,34 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Store server FLOW values in shared layouts (2026-09-16)
+
+- Replaced consumed complete-FLOW per-row values dictionaries with immutable
+  `FlowColumnValues`: one field-position mapping per distinct layout plus each
+  row's frozen value tuple. The layout directory is bounded at 256, with lossless
+  original-dictionary fallback. Normal non-consumed callers are unchanged.
+  This avoids false dict-subclass behavior; mapping, bounded JSON and canonical
+  hash adapters explicitly recognize the representation. Wire schema unchanged.
+- `.codex/flow-column-values-normalization.xml`: 30 checks pass. The two new
+  large-text/missing-field contracts verify all relevant hashes and complete v4
+  roundtrips against ordinary dictionaries. `.codex/flow-column-values-transfer-final.xml`:
+  197 encoder/decoder/transfer cases pass. `.codex/flow-column-values-inventory.xml`:
+  2 diagnostic contracts pass; retained layout dictionaries/cell tuples are
+  counted, without expanding whole rows or logging business content.
+- `.codex/flow-column-values-edits.xml`: three real PostgreSQL project,
+  organization and contract edit cases pass, including scalar ACK/SSE content
+  convergence against complete reads and retained-cache mutation handling.
+- `.codex/flow-column-values-full.xml`: 40,003-row independent server/client
+  PostgreSQL HTTP path passed. Server private growth 376,262,656 bytes
+  (358.83 MiB), versus 447,225,856 before layout packing. Normalization
+  growth 53,350,400 bytes (50.88 MiB), versus 183,738,368 previously.
+  Read 9,201 ms, normalization 11,140 ms, bucket index 6,348 ms,
+  registration 4,173 ms, encoding 11,565 ms. Complete request 54,492 ms,
+  client decode 11,723 ms and private growth 358,428,672 bytes.
+- This is a substantial measured server allocation reduction, not a latency
+  pass. The 256 MiB and 15-second limits remain unmet. Client layout packing
+  is not enabled by this server change. No final Gate, migration or release.
+
 ### Attribute retained normalized objects (2026-09-16)
 
 - Added bounded `_flow_object_inventory` to the existing staging collector,

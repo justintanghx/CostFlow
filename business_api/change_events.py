@@ -513,7 +513,11 @@ def _normalized_scope_keys(scope_key: str, scope_keys: Sequence[str]) -> tuple[s
     return values or (normalize_scope_key(scope_key),)
 
 
-def _json_default(value: Any) -> str:
+def _json_default(value: Any) -> Any:
+    from costflow.services.flow_column_values import FlowColumnValues, flow_json_default
+
+    if isinstance(value, FlowColumnValues):
+        return flow_json_default(value)
     if isinstance(value, datetime):
         return value.astimezone(UTC).isoformat()
     return str(value)

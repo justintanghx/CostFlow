@@ -398,6 +398,7 @@ def normalize_runtime_snapshot(
     )
     rows = owned_rows if owned_rows is not None else []
     edit_templates = {}
+    value_layouts = {}
     if owned_rows is not None:
         from costflow.services.flow_row_profiles import FlowProfileInterner
 
@@ -416,6 +417,9 @@ def normalize_runtime_snapshot(
             normalized_row["field_mutations"] = compact_flow_edit_routes(
                 normalized_row["field_mutations"], edit_templates)
             profiles.apply(normalized_row)
+            from costflow.services.flow_column_values import pack_flow_values
+
+            normalized_row["values"] = pack_flow_values(normalized_row["values"], value_layouts)
             rows[position] = normalized_row
         else:
             rows.append(normalized_row)

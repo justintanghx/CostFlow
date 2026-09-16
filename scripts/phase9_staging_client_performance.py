@@ -2382,6 +2382,9 @@ def _flow_object_inventory(payload, *, max_objects=2_000_000):
     """
     import sys
     from collections import Counter
+    from types import MappingProxyType
+
+    from costflow.services.flow_column_values import FlowColumnValues
 
     seen, sizes, counts = set(), Counter(), Counter()
     pending = [iter((payload,))]
@@ -2402,7 +2405,13 @@ def _flow_object_inventory(payload, *, max_objects=2_000_000):
         label = type(value).__name__
         sizes[label] += sys.getsizeof(value)
         counts[label] += 1
-        if isinstance(value, dict):
+        if isinstance(value, FlowColumnValues):
+            pending.append(iter((value.layout, value.cells)))
+        elif isinstance(value, MappingProxyType):
+            import gc
+
+            pending.append(iter(gc.get_referents(value)))
+        elif isinstance(value, dict):
             # FlowEditBindings deliberately exposes expanded routes through
             # normal items(); underlying bindings are the retained objects.
             from itertools import chain

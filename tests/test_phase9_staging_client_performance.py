@@ -37,6 +37,19 @@ def test_flow_object_inventory_counts_shared_bindings_without_materializing_rout
     assert not limited["complete"] and limited["unique_objects"] == 2
 
 
+def test_flow_object_inventory_includes_shared_column_layout_and_cells():
+    from costflow.services.flow_column_values import pack_flow_values
+    from scripts.phase9_staging_client_performance import _flow_object_inventory
+
+    layouts = {}
+    rows = [{"values": pack_flow_values({"remark": str(index)}, layouts)} for index in range(2)]
+    result = _flow_object_inventory({"rows": rows})
+    assert result["complete"]
+    assert result["count_by_type"]["FlowColumnValues"] == 2
+    assert result["count_by_type"]["mappingproxy"] == 1
+    assert result["count_by_type"]["tuple"] == 2
+
+
 def _module():
     path = ROOT / "scripts" / "phase9_staging_client_performance.py"
     spec = importlib.util.spec_from_file_location("phase9_staging_client_performance", path)

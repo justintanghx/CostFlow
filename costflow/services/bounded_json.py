@@ -2,6 +2,8 @@
 
 import json
 
+from .flow_column_values import FlowColumnValues, flow_json_default
+
 
 def canonical_json_parts(payload):
     """Preserve sorted JSON bytes, encoding bounded whole facts in C.
@@ -10,7 +12,7 @@ def canonical_json_parts(payload):
     their children. Both this traversal and each C allocation remain bounded;
     oversized facts fall back to smaller pieces, including long text values.
     """
-    encoder = json.JSONEncoder(ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    encoder = json.JSONEncoder(ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=flow_json_default)
     active = set()
 
     def visit(value):
@@ -22,13 +24,13 @@ def canonical_json_parts(payload):
             for start in range(0, len(value), characters):
                 yield encoder.encode(value[start:start + characters])[1:-1].encode("utf-8")
             yield b'"'
-        elif isinstance(value, (dict, list, tuple)):
+        elif isinstance(value, (dict, FlowColumnValues, list, tuple)):
             identity = id(value)
             if identity in active:
                 raise ValueError("Circular reference detected")
             active.add(identity)
             try:
-                mapping = isinstance(value, dict)
+                mapping = isinstance(value, (dict, FlowColumnValues))
                 yield b"{" if mapping else b"["
                 items = sorted(value.items()) if mapping else value
                 for index, item in enumerate(items):
@@ -128,7 +130,7 @@ def small_json_subtree(value, shared_subtrees=None, *, canonical=False, chunk_by
                 nodes -= length
                 size += key_bytes
                 pending.extend(item.values())
-        elif isinstance(item, dict):
+        elif isinstance(item, (dict, FlowColumnValues)):
             if shared_subtrees and id(item) in shared_subtrees:
                 return False
             # Subclasses can expose different JSON content through items().
