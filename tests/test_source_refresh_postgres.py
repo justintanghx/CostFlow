@@ -957,11 +957,52 @@ async def _refresh(dsn, source_key, *, delta=False, expect_resolved_counts=False
             import hashlib
             import json
 
-            preparations = await read("select operation_id,content_hash,body_gzip from business_source_flow_preparations")
+            preparations = await read("select audit_id,operation_id,content_hash,body_gzip from business_source_flow_preparations")
             assert len(preparations) == 1 and preparations[0]["operation_id"] == changed_request.client_import_id
             raw = gzip.decompress(bytes(preparations[0]["body_gzip"]))
             assert hashlib.sha256(raw).hexdigest() == preparations[0]["content_hash"]
             prepared = json.loads(raw)
+            from business_api.source_flow_preparation import load_source_flow_preparation
+
+            async with repository._pool.connection() as conn:
+                async with conn.cursor() as cur:
+                    loaded = await load_source_flow_preparation(cur, org_id="local", operation_id=changed_request.client_import_id,
+                        audit_id=preparations[0]["audit_id"])
+                    assert loaded == prepared
+                    if source_key == "speed_lark":
+                        from business_api.read_models import ReadModelUnavailable
+
+                        with pytest.raises(ReadModelUnavailable, match="import binding"):
+                            await load_source_flow_preparation(cur, org_id="local", operation_id=changed_request.client_import_id,
+                                audit_id="different-import-audit")
+                        assert await load_source_flow_preparation(cur, org_id="local", operation_id="absent-import",
+                            audit_id="absent-audit") is None
+                        for corruption in ("gzip", "checksum", "operation", "image", "input", "references"):
+                            malformed = json.loads(raw)
+                            if corruption == "operation":
+                                malformed["operation_id"] = "different-import"
+                            elif corruption == "image":
+                                next(iter(malformed["images"].values()))["values"]["payee"] = "Corrupted value"
+                            elif corruption == "input":
+                                malformed["scopes"][0]["data_input_hash"] = "0" * 64
+                            elif corruption == "references":
+                                malformed["scopes"][0]["rows"].append("0" * 64)
+                            encoded = json.dumps(malformed, ensure_ascii=False, sort_keys=True,
+                                separators=(",", ":"), allow_nan=False).encode()
+                            digest = "0" * 64 if corruption == "checksum" else hashlib.sha256(encoded).hexdigest()
+                            compressed = b"not-gzip" if corruption == "gzip" else gzip.compress(encoded, mtime=0)
+                            await cur.execute("savepoint corrupt_preparation")
+                            await cur.execute("delete from business_source_flow_preparations where org_id='local' and operation_id=%s",
+                                (changed_request.client_import_id,))
+                            await cur.execute("insert into business_source_flow_preparations(org_id,operation_id,audit_id,content_hash,body_gzip) "
+                                "values('local',%s,%s,%s,%s)", (changed_request.client_import_id, preparations[0]["audit_id"], digest, compressed))
+                            with pytest.raises(ReadModelUnavailable, match="content is invalid"):
+                                await load_source_flow_preparation(cur, org_id="local", operation_id=changed_request.client_import_id,
+                                    audit_id=preparations[0]["audit_id"])
+                            await cur.execute("rollback to savepoint corrupt_preparation")
+                            await cur.execute("release savepoint corrupt_preparation")
+                        assert await load_source_flow_preparation(cur, org_id="local", operation_id=changed_request.client_import_id,
+                            audit_id=preparations[0]["audit_id"]) == loaded
             assert prepared["source_records"] == [[source_key, rows[index]["record_key"]] for index in (0, 2)]
             assert len(prepared["scopes"]) == 1 and len(prepared["images"]) == 2
             assert prepared["scopes"][0]["root"] == before_flow["payload"]["rows"].bucket_index.root
@@ -972,13 +1013,29 @@ async def _refresh(dsn, source_key, *, delta=False, expect_resolved_counts=False
                 assert image["values"] == before_rows[image["row_key"]]["values"]
                 assert _hash(image) == before_flow["payload"]["rows"].bucket_index.row_hashes(bucket_id(image["row_key"]))[image["row_key"]]
             assert await commit([], 0, request=changed_request) == (changed, changed_request)
-            assert await read("select operation_id,content_hash,body_gzip from business_source_flow_preparations") == preparations
+            assert await read("select audit_id,operation_id,content_hash,body_gzip from business_source_flow_preparations") == preparations
         assert {row["record_key"]: row for row in await read(
             "select *,xmin::text as physical_version from business_flow_leaf_financial_fingerprints")} == original_financial_inputs
         assert changed.business_changed and changed.revision == 2
         expected_scope = [{"source_key": source_key, "record_key": rows[index]["record_key"]} for index in (0, 2)]
         assert all(job.request_scope["source_records"] == expected_scope for job in changed.queued_jobs if job.job_type != "rebuild_vendor_resolution")
         await finish(35)
+        if prepare_flow:
+            from business_api.dependency_scopes import lock_source_import_inputs
+            from business_api.source_flow_preparation import read_source_flow_row_changes
+
+            async with repository._pool.connection() as conn:
+                async with conn.cursor() as cur:
+                    await lock_source_import_inputs(cur, org_id="local")
+                    row_changes = await read_source_flow_row_changes(cur, preparation=loaded)
+            assert len(row_changes) == 1
+            change = row_changes[prepared["scopes"][0]["scope_hash"]]
+            assert len(change["upserts"]) == 1 and len(change["deletes"]) == 1 and len(change["before_rows"]) == 2
+            after_flow = await asyncio.to_thread(_complete_source_flow, dsn, user, "project-1")
+            current_rows = {row["row_key"]: row for row in after_flow["payload"]["rows"]}
+            assert change["deletes"][0] not in current_rows
+            for image in change["upserts"]:
+                assert _hash(image) == _hash(current_rows[image["row_key"]])
         publications = await read("select job.project_ids,job.request_scope,event.authoritative_result "
             "from business_compute_jobs job join business_change_events event on event.entity_id=job.job_id "
             "where job.job_type='recalculate_project_rollups' and job.request_scope->>'scope_version'='2' "
@@ -1623,9 +1680,15 @@ def test_ramp_change_queues_only_resolved_financial_project(postgres_dsn, monkey
             import json
 
             async with repository._pool.connection() as conn:
-                saved = await (await conn.execute("select operation_id,body_gzip from business_source_flow_preparations")).fetchall()
+                saved = await (await conn.execute("select audit_id,operation_id,body_gzip from business_source_flow_preparations")).fetchall()
                 assert len(saved) == 1 and saved[0]["operation_id"] == request.client_import_id
                 prepared = json.loads(gzip.decompress(bytes(saved[0]["body_gzip"])))
+                from business_api.source_flow_preparation import load_source_flow_preparation
+
+                async with conn.cursor() as cur:
+                    loaded = await load_source_flow_preparation(cur, org_id="local", operation_id=request.client_import_id,
+                        audit_id=saved[0]["audit_id"])
+                    assert loaded == prepared
                 assert len(prepared["scopes"]) == 1 and len(prepared["images"]) == 1
                 assert prepared["scopes"][0]["root"] == before_flow["payload"]["rows"].bucket_index.root
                 old_row = list(before_flow["payload"]["rows"])[0]
@@ -1639,6 +1702,18 @@ def test_ramp_change_queues_only_resolved_financial_project(postgres_dsn, monkey
             assert all(len(job.request_scope["source_records"]) == 1 for job in response.queued_jobs)
             result = await repository.run_queued_compute_jobs(max_jobs=5)
             assert result.completed == 5, result.model_dump()
+            from business_api.dependency_scopes import lock_source_import_inputs
+            from business_api.source_flow_preparation import read_source_flow_row_changes
+
+            async with repository._pool.connection() as conn:
+                async with conn.cursor() as cur:
+                    await lock_source_import_inputs(cur, org_id="local")
+                    row_changes = await read_source_flow_row_changes(cur, preparation=loaded)
+            assert len(row_changes) == 1
+            delta = row_changes[prepared["scopes"][0]["scope_hash"]]
+            assert len(delta["before_rows"]) == 1
+            assert len(delta["upserts"]) == (1 if change_kind == "amount" else 0)
+            assert delta["deletes"] == ([] if change_kind == "amount" else [old_row["row_key"]])
             async with repository._pool.connection() as conn:
                 jobs = await (await conn.execute("select job_type,project_ids from business_compute_jobs where operation_id=%s",
                                                 (request.client_import_id,))).fetchall()

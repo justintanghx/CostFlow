@@ -8,9 +8,15 @@ saved roots and account for every intervening input transition before using it.
 import gzip
 import hashlib
 import json
+import re
+import zlib
 
+from costflow.services.flow_row_store import freeze_flow_value
+
+from .flow_content_publication import FlowContentRead, FlowContentScope
 from .postgres_read_models import PostgresReadModelProvider
 from .project_analysis_outputs import _build_with_transaction_reader
+from .read_models import ReadModelUnavailable
 from .runtime_snapshots import normalize_runtime_snapshot
 from .scalar_flow_content import capture_flow_change_baselines
 
@@ -49,13 +55,7 @@ async def prepare_source_flow_images(cur, *, user, operation_id, audit_id, sourc
         scope = read.scope
         selected = scope.project_ids or ((scope.scope_key,) if scope.scope_key != "__org__" else ())
         if selected not in selections:
-            def build(fetchall, selected=selected):
-                provider = PostgresReadModelProvider("", org_id=user.org_id,
-                    query_runner=fetchall, query_runner_trust_jsonb=True)
-                native = provider.flow_source_patch_rows(project_ids=selected, source_records=records)
-                return normalize_runtime_snapshot("flow", {"details": native})["rows"]
-
-            rows = await _build_with_transaction_reader(cur, build)
+            rows = await _source_images(cur, user.org_id, selected, records)
             refs = []
             for row in rows:
                 key = hashlib.sha256(_encode(row)).hexdigest()
@@ -80,3 +80,122 @@ async def prepare_source_flow_images(cur, *, user, operation_id, audit_id, sourc
 
 def _encode(value):
     return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
+
+
+async def _source_images(cur, org_id, selected, records):
+    def build(fetchall):
+        provider = PostgresReadModelProvider("", org_id=org_id, query_runner=fetchall, query_runner_trust_jsonb=True)
+        rows = provider.flow_source_patch_rows(project_ids=selected, source_records=records)
+        return normalize_runtime_snapshot("flow", {"details": rows})["rows"]
+
+    return await _build_with_transaction_reader(cur, build)
+
+
+async def load_source_flow_preparation(cur, *, org_id, operation_id, audit_id):
+    """Read a verified candidate once; this does not admit a current publication.
+
+    A missing candidate is a normal full-read fallback. Corruption or a different
+    import identity is an explicit failure, never interpreted as an empty delta.
+    The caller must separately fence current inputs and lock/verify old heads.
+    """
+    if any(not isinstance(key, str) or not key or key != key.strip() for key in (org_id, operation_id, audit_id)):
+        raise ValueError("FLOW source preparation lookup identity is malformed")
+    await cur.execute("select to_regclass('business_source_flow_preparations') is not null as supported")
+    if not (await cur.fetchone())["supported"]:
+        return None
+    await cur.execute("select saved.audit_id,saved.content_hash,saved.body_gzip,audit.operation_id,audit.entity_id "
+        "as source_key,audit.operation,audit.entity_type,audit.base_revision,audit.revision "
+        "from business_source_flow_preparations saved join business_mutations audit on audit.audit_id=saved.audit_id "
+        "where saved.org_id=%s and saved.operation_id=%s", (org_id, operation_id))
+    saved = await cur.fetchone()
+    if saved is None:
+        return None
+    if (saved["audit_id"] != audit_id or saved["operation_id"] != operation_id
+            or saved["operation"] != "import" or saved["entity_type"] != "source_rows"
+            or int(saved["revision"]) <= int(saved["base_revision"])):
+        raise ReadModelUnavailable("source FLOW preparation import binding differs")
+    try:
+        raw = gzip.decompress(bytes(saved["body_gzip"]))
+        if hashlib.sha256(raw).hexdigest() != saved["content_hash"]:
+            raise ValueError("checksum")
+        body = json.loads(raw)
+        if (_encode(body) != raw or body["schema"] != "source_flow_preparation.v1"
+                or body["org_id"] != org_id or body["operation_id"] != operation_id):
+            raise ValueError("identity")
+        records = body["source_records"]
+        if (not isinstance(records, list) or not records or any(not isinstance(pair, list) or len(pair) != 2
+                or pair[0] != saved["source_key"] or not isinstance(pair[1], str) or not pair[1]
+                or pair[1] != pair[1].strip() for pair in records)
+                or records != sorted(map(list, set(map(tuple, records))))):
+            raise ValueError("sources")
+        images = body["images"]
+        if not isinstance(images, dict) or any(not _digest(key) or hashlib.sha256(_encode(row)).hexdigest() != key
+                or not isinstance(row, dict) or not isinstance(row.get("row_key"), str) or not row["row_key"]
+                for key, row in images.items()):
+            raise ValueError("images")
+        scopes, referenced, identities = body["scopes"], set(), set()
+        if not isinstance(scopes, list) or not scopes:
+            raise ValueError("scopes")
+        for binding in scopes:
+            identity = binding["identity"]
+            scope = FlowContentScope(identity["org_id"], identity["scope_key"], identity["role"],
+                tuple(identity["authorized_project_ids"]), tuple(identity["project_ids"]), tuple(identity["source_keys"]),
+                identity["presentation_contract_version"], identity["row_content_hash_schema"])
+            if (scope.org_id != org_id or scope.identity != identity or scope.scope_hash != binding["scope_hash"]
+                    or scope.scope_hash in identities or not _digest(binding["root"]) or not _digest(binding["generation_hash"])):
+                raise ValueError("scope identity")
+            identities.add(scope.scope_hash)
+            keys = binding["event_scope_keys"]
+            if (not isinstance(keys, list) or not keys or any(not isinstance(key, str) or not key for key in keys)
+                    or keys != sorted(set(keys)) or "__org__" not in keys
+                    or type(binding["event_sequence"]) is not int or binding["event_sequence"] < 0):
+                raise ValueError("event binding")
+            read = FlowContentRead(scope, tuple(keys), binding["event_sequence"],
+                {**binding["inputs"], "data_fence_supported": True}, binding["generation_hash"])
+            if read.data_input_hash != binding["data_input_hash"]:
+                raise ValueError("input binding")
+            refs = binding["rows"]
+            if (not isinstance(refs, list) or any(not isinstance(ref, str) or ref not in images for ref in refs)
+                    or len({images[ref]["row_key"] for ref in refs}) != len(refs)):
+                raise ValueError("row references")
+            referenced.update(refs)
+        if referenced != images.keys():
+            raise ValueError("unreferenced images")
+    except (ValueError, TypeError, KeyError, UnicodeError, OSError, EOFError, zlib.error) as exc:
+        raise ReadModelUnavailable("source FLOW preparation content is invalid") from exc
+    return freeze_flow_value(body)
+
+
+def _digest(value):
+    return isinstance(value, str) and re.fullmatch(r"[0-9a-f]{64}", value) is not None
+
+
+async def read_source_flow_row_changes(cur, *, preparation):
+    """Build unpublished row differences inside the caller's publication fence.
+
+    Accept the result of load_source_flow_preparation. Only recorded source
+    identities are read, once per distinct project selection. The caller still
+    owns current-input admission, context/footer calculation and atomic publish.
+    """
+    current_by_selection = {}
+    changes = {}
+    records = tuple(tuple(pair) for pair in preparation["source_records"])
+    for binding in preparation["scopes"]:
+        identity = binding["identity"]
+        selected = tuple(identity["project_ids"]) or ((identity["scope_key"],) if identity["scope_key"] != "__org__" else ())
+        if selected not in current_by_selection:
+            rows = await _source_images(cur, preparation["org_id"], selected, records)
+            current = {row["row_key"]: (row, hashlib.sha256(_encode(row)).hexdigest()) for row in rows}
+            if len(current) != len(rows):
+                raise ReadModelUnavailable("source FLOW current rows have duplicate identities")
+            current_by_selection[selected] = current
+        current = current_by_selection[selected]
+        before = {preparation["images"][ref]["row_key"]: (preparation["images"][ref], ref) for ref in binding["rows"]}
+        deleted = sorted(before.keys() - current.keys())
+        updated = sorted(key for key, (_, digest) in current.items() if key not in before or before[key][1] != digest)
+        affected_before = sorted(set(deleted) | set(updated).intersection(before))
+        changes[binding["scope_hash"]] = {
+            "before_rows": [before[key][0] for key in affected_before],
+            "upserts": [current[key][0] for key in updated], "deletes": deleted,
+        }
+    return freeze_flow_value(changes)

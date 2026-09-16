@@ -19,6 +19,34 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Validate stored source preparations and derive bounded row changes (2026-09-16)
+
+- Added operation/audit-bound preparation loading, checking compressed checksum,
+  canonical JSON, source identity selection, scope identity/hash, input hash,
+  image digests, unique row references and absence of orphan images. Missing
+  preparation remains distinct from corruption; invalid content raises a sanitized
+  read-model error rather than returning an empty successful patch. The loaded
+  candidate is immutable and contains no claim about current input continuity.
+- Added unpublished row comparison through the same source-scoped detail reader
+  used at capture. Distinct project selections are read once each; unchanged rows
+  are omitted, deletions retain their exact old images, and new/changed rows use
+  current normalized data. No complete FLOW query is introduced by this helper.
+- Extended actual source/Ramp refresh tests to load their persisted preparations,
+  corrupt stored gzip/checksum/operation/image/input/reference bindings under
+  rollback, then derive changed/deleted rows after the real task chain. Ordinary
+  source upserts are compared by whole-row hash with a subsequent complete HTTP
+  bundle; Ramp amount and retirement preserve the unrelated project's assertions.
+- Final four real PostgreSQL/API/task-chain cases passed in 60.34 seconds
+  (`source-flow-preparation-consumption-final.xml`), including six persisted
+  corruption variants, wrong-audit rejection, absent preparation and restoration
+  after each corruption rollback. Ruff and diff checks passed. The earlier read
+  and comparison iterations also passed; this final run includes the shared
+  transaction-owned normalization helper used by both capture and comparison.
+- These helpers are not yet called by the production completion publisher. Its
+  interleaving/version admission, authoritative context/footer, atomic head/event
+  publication and preparation retirement remain required. No source-delta
+  end-to-end, performance, full-Gate or production acceptance is claimed.
+
 ### Capture old FLOW images in actual source import transactions (2026-09-16)
 
 - Wired ordinary full/delta source import and the separate Ramp reconciliation

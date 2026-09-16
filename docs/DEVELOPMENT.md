@@ -3959,3 +3959,14 @@ unchanged imports and imports without a valid complete read baseline save none.
 Preparation and source/audit/job writes share rollback. Source completion
 admission, consumption, retirement and client application remain required before
 this candidate's source-delta path is ready for deployment.
+
+`load_source_flow_preparation` validates the stored checksum, canonical encoding,
+import/audit identity, source selection, scope identities, input bindings and
+every referenced row image before returning an immutable candidate. Missing
+preparation is distinct from corrupt preparation: the latter raises an explicit
+read-model error. `read_source_flow_row_changes` then reads just those source
+identities once per project selection and compares stable row IDs/digests to
+produce unpublished before-images, upserts and deletes. Neither helper certifies
+current input continuity or publishes heads/events. A caller must hold its
+publication fence and still verify intervening input changes, current head roots,
+context/aggregates and atomic outbox publication before using these differences.
