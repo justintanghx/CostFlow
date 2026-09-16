@@ -1185,13 +1185,33 @@ async def _refresh(dsn, source_key, *, delta=False, expect_resolved_counts=False
         await finish(35)
         if prepare_flow:
             from business_api.dependency_scopes import lock_source_import_inputs
-            from business_api.source_flow_preparation import read_source_flow_row_changes
+            from business_api.source_flow_preparation import (
+                lock_source_flow_baselines,
+                read_source_flow_row_changes,
+            )
 
             async with repository._pool.connection() as conn:
                 async with conn.cursor() as cur:
                     await lock_source_import_inputs(cur, org_id="local")
                     await _assert_source_dependency_steps(cur, operation_id=changed_request.client_import_id,
                         preparation=loaded, preparation_hash=preparations[0]["content_hash"])
+                    await cur.execute("select scope_key,revision from business_dependency_revisions order by scope_key")
+                    dependency_versions = await cur.fetchall()
+                    admitted = await lock_source_flow_baselines(cur, preparation=loaded)
+                    assert len(admitted) == 1 and admitted[0][1] == prepared["scopes"][0]["root"]
+                    assert admitted[0][0].data_input_hash == admitted[0][2]["data_input_hash"]
+                    for assignment in ("data_input_hash=repeat('0',64)",
+                            "manifest=jsonb_set(manifest,'{root}',to_jsonb(repeat('0',64)))"):
+                        await cur.execute("savepoint changed_flow_head")
+                        await cur.execute("update business_flow_content_heads set " + assignment +
+                            " where org_id='local' and scope_hash=%s", (prepared["scopes"][0]["scope_hash"],))
+                        assert cur.rowcount == 1
+                        assert await lock_source_flow_baselines(cur, preparation=loaded) == ()
+                        await cur.execute("rollback to savepoint changed_flow_head")
+                        await cur.execute("release savepoint changed_flow_head")
+                    assert len(await lock_source_flow_baselines(cur, preparation=loaded)) == 1
+                    await cur.execute("select scope_key,revision from business_dependency_revisions order by scope_key")
+                    assert await cur.fetchall() == dependency_versions
                     row_changes = await read_source_flow_row_changes(cur, preparation=loaded)
             assert len(row_changes) == 1
             change = row_changes[prepared["scopes"][0]["scope_hash"]]
@@ -1222,6 +1242,7 @@ async def _refresh(dsn, source_key, *, delta=False, expect_resolved_counts=False
                         await _assert_source_dependency_steps(cur, operation_id=changed_request.client_import_id,
                             preparation=loaded, preparation_hash=preparations[0]["content_hash"])
                         await _reject_broken_source_dependency_steps(cur, loaded)
+                        assert await lock_source_flow_baselines(cur, preparation=loaded) == (), "new complete head must not be overwritten"
         publications = await read("select job.project_ids,job.request_scope,event.authoritative_result "
             "from business_compute_jobs job join business_change_events event on event.entity_id=job.job_id "
             "where job.job_type='recalculate_project_rollups' and job.request_scope->>'scope_version'='2' "

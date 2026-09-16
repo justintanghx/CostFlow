@@ -3999,3 +3999,11 @@ their persisted output identities and the captured/current projection counters.
 Each fresh stage advances its counter once; replay reuses that output. Other
 counter changes disqualify the candidate. These small identity checks do not
 construct a complete runtime and do not themselves publish a source delta.
+
+`lock_source_flow_baselines` combines these three conditions under a non-writing
+organization fence in the finalizer transaction, before any project/head locks.
+It locks candidate content heads in scope-hash order and requires both the saved
+root and saved data-input hash. A newer complete read or edit disqualifies that
+head. Returned heads still need authoritative current context and verified row
+differences before atomic patch/outbox publication; no source finalizer currently
+invokes this path.

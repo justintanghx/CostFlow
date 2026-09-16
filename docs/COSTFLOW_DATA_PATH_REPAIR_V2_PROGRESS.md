@@ -19,6 +19,24 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Lock unchanged source FLOW baselines after input admission (2026-09-16)
+
+- Added `lock_source_flow_baselines`: the future source-finalizer transaction
+  takes a non-writing organization fence before head locks, intersects dependency,
+  source and projection admission, then locks heads in sorted scope-hash order.
+  Both the captured root and captured data-input hash must still match. It does
+  not increment dependencies, authorize financial writes or overwrite newer heads.
+- Real Speed and Payment import chains passed (2 tests, 47.76 s,
+  `source-flow-root-admission.xml`). Tests mutate the root or data-input hash
+  within savepoints and require rejection, verify the original head is accepted
+  after rollback, and check that dependency revisions remain unchanged. Following
+  a real complete FLOW refresh and task replay, the old preparation is rejected
+  because its head has already advanced.
+- Current authoritative context/footer generation and atomic patch/outbox
+  publication are still required; the source finalizer is not integrated yet.
+  This short fence has not been performance-qualified. No final Gate or production
+  mutation in this slice.
+
 ### Verify prepared source projection continuity (2026-09-16)
 
 - Added a projection admission condition for the five source stages. Each stage

@@ -391,6 +391,46 @@ async def matching_source_projection_scopes(cur, *, preparation):
     return tuple(matches)
 
 
+async def lock_source_flow_baselines(cur, *, preparation):
+    """Fence inputs and lock still-current prepared heads in canonical order.
+
+    Call in the source finalizer transaction before any project/head locks, after
+    all source tasks commit. The brief organization read fence increments no
+    dependency and grants no financial write scope. Returned heads still require
+    current context/row verification and atomic patch/outbox publication.
+    """
+    from .dependency_scopes import DependencyScope, acquire_scope, validate_projection_scope
+    from .flow_content_publication import _read_head
+
+    guard = await acquire_scope(cur, DependencyScope(org_id=preparation["org_id"], global_write=True), write=False)
+    matches = set(await matching_source_dependency_scopes(cur, preparation=preparation))
+    if not matches:
+        return ()
+    matches.intersection_update(await matching_source_manifest_scopes(cur, preparation=preparation))
+    if not matches:
+        return ()
+    matches.intersection_update(await matching_source_projection_scopes(cur, preparation=preparation))
+    admitted = []
+    for binding in sorted(preparation["scopes"], key=lambda value: value["scope_hash"]):
+        if binding["scope_hash"] not in matches:
+            continue
+        identity = binding["identity"]
+        scope = FlowContentScope(identity["org_id"], identity["scope_key"], identity["role"],
+            tuple(identity["authorized_project_ids"]), tuple(identity["project_ids"]), tuple(identity["source_keys"]),
+            identity["presentation_contract_version"], identity["row_content_hash_schema"])
+        await cur.execute("select pg_advisory_xact_lock(hashtextextended(%s,0))",
+            ("flow-content:" + scope.org_id + ":" + scope.scope_hash,))
+        head = await _read_head(cur, scope)
+        if (head is None or head["manifest"].get("root") != binding["root"]
+                or head["data_input_hash"] != binding["data_input_hash"]):
+            continue
+        read = FlowContentRead(scope, tuple(binding["event_scope_keys"]), binding["event_sequence"],
+            {**binding["inputs"], "data_fence_supported": True}, binding["generation_hash"])
+        admitted.append((read, binding["root"], head))
+    await validate_projection_scope(cur, guard)
+    return tuple(admitted)
+
+
 async def read_source_flow_row_changes(cur, *, preparation):
     """Build unpublished row differences inside the caller's publication fence.
 
