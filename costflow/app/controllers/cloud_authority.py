@@ -4672,12 +4672,13 @@ class CloudAuthorityMixin:
             self._v2_update_transient_read_only_state()
             if getattr(event, "publication_pending_code", "") == "source_flow_preparing":
                 current_state = self.__dict__.get("_v2_cloud_authority_state")
+                current_generation = current_state.current_generation(scope) if current_state is not None else 0
                 binding = (_cloud_scope_identity(scope), getattr(event, "operation_id", ""),
-                    current_state, self._v2_cloud_runtime_instance())
+                    current_state, current_generation, self._v2_cloud_runtime_instance())
                 if self.__dict__.get("_v2_source_flow_wait_binding") != binding:
                     self._v2_source_flow_wait_binding = binding
                     if current_state is not None:
-                        self._v2_schedule_cloud_read_recovery(scope, current_state.current_generation(scope), delay_ms=5000)
+                        self._v2_schedule_cloud_read_recovery(scope, current_generation, delay_ms=5000)
             return
         state = self.__dict__.get("_v2_cloud_authority_state")
         if state is None:

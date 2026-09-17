@@ -2947,6 +2947,9 @@ class HttpCloudRuntime:
         while stop_event is None or not stop_event.is_set():
             try:
                 if revalidate_after_reconnect:
+                    # Preparation only admits contiguous events on the original
+                    # stream. A verified replacement does not renew that wait.
+                    source_wait = None
                     known_hash = self._known_hashes.get(_scope_key(scope), "")
                     snapshot = self.load_authoritative_snapshot(scope)
                     last_sequence = snapshot.manifest.event_sequence

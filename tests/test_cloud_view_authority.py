@@ -6819,7 +6819,7 @@ def test_admin_flow_amount_ack_recomputes_group_and_footer_without_blank_reload(
     assert loaded_window._v2_cloud_snapshot is probe.initial_snapshot
 
 
-@pytest.mark.parametrize("root_delta", [False, "sse", "ack", "sse_grouped", "ack_grouped", "sse_filtered", "ack_filtered", "sse_filtered_out", "ack_filtered_out", "sse_code_grouped", "ack_code_grouped", "source", "source_grouped", "source_filtered", "source_filtered_out", "source_empty", "source_catalog", "source_wait", "source_wait_grouped", "source_wait_timeout"])
+@pytest.mark.parametrize("root_delta", [False, "sse", "ack", "sse_grouped", "ack_grouped", "sse_filtered", "ack_filtered", "sse_filtered_out", "ack_filtered_out", "sse_code_grouped", "ack_code_grouped", "source", "source_grouped", "source_filtered", "source_filtered_out", "source_empty", "source_catalog", "source_wait", "source_wait_grouped", "source_wait_timeout", "source_wait_generation"])
 def test_cross_client_flow_amount_delta_repaints_group_and_footer_without_blank_reload(
     loaded_window, qapp, monkeypatch, root_delta
 ) -> None:
@@ -7073,6 +7073,16 @@ def test_cross_client_flow_amount_delta_repaints_group_and_footer_without_blank_
             timer = current_timer
             assert window._v2_cloud_snapshot.rows is envelope.payload["rows"]
         assert reloaded == [] and published_empty == []
+        if root_delta == "source_wait_generation":
+            old_timer = timer
+            state = window._v2_cloud_authority_state
+            state.begin(scope)
+            window._v2_on_cloud_scope_changed(17, scope, pending)
+            timer = window._v2_cloud_read_recovery_timer
+            assert timer is not old_timer and timer.isActive()
+            assert not old_timer.isActive()
+            old_timer.timeout.emit()
+            assert reloaded == []
         if source_timeout:
             assert _wait_until(qapp, lambda: len(reloaded) == 1, timeout=6.0)
             assert not timer.isActive() and window._v2_cloud_showing_last_known

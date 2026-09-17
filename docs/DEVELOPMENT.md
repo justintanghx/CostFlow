@@ -4099,6 +4099,10 @@ client wait, not financial authority. The subscriber verifies the event identity
 and digest; only contiguous import/job notifications from the same operation are
 coalesced. Other operations, gaps or expiry resume normal handling. The window
 retains its verified surface and starts one five-second recovery timer, bound to
-scope/runtime/state/operation; progress does not extend it. A valid final source
+scope/runtime/state/view-generation/operation; progress does not extend it. A valid final source
 delta cancels recovery and clears the pending state. The timeout is a failure
 recovery bound, not a relaxed performance target or successful-completion claim.
+
+Reconnection revalidation clears any preparation wait from the old stream.
+A new view generation replaces its recovery timer; late callbacks from the old
+generation cannot schedule a read in the new generation.

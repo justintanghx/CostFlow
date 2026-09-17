@@ -2187,9 +2187,10 @@ def test_pending_observation_never_becomes_reconnect_last_event_id(tmp_path, mon
     pending = CloudRuntimeError("publication in progress")
     pending.status_code, pending.code = 503, "runtime_snapshot_pending"
     initial = {"sequence": 8, "revision": "8", "content_hash": canonical_content_hash({"revision": 8}),
-               "entity_type": "split_row", "entity_id": "1", "field_key": "recognized_cost_code",
+               "entity_type": "split_row", "entity_id": "1", "field_key": "split_amount",
                "payload": {"revision": 8}}
-    later = {**initial, "sequence": 9, "entity_type": "edit_history" if following == "metadata" else "split_row"}
+    later = {**initial, "sequence": 9, "entity_type": "edit_history" if following == "metadata" else "split_row",
+             "field_key": "recognized_cost_code"}
 
     def frame(event):
         return ["id: " + str(event["sequence"]), "event: business-change", "data: " + json.dumps(event), ""]
@@ -2214,12 +2215,6 @@ def test_pending_observation_never_becomes_reconnect_last_event_id(tmp_path, mon
 
     monkeypatch.setattr(adapter, "fetch_snapshot_manifest", fetch_manifest)
     monkeypatch.setattr(adapter, "fetch_snapshot", lambda _manifest: _envelope(manifest, payload))
-    actual_apply = runtime._try_apply_complete_flow_event
-
-    def apply_event(current_scope, event, **kwargs):
-        return None if event.sequence == 9 else actual_apply(current_scope, event, **kwargs)
-
-    monkeypatch.setattr(runtime, "_try_apply_complete_flow_event", apply_event)
     stream = runtime.subscribe_scope_changes(scope, last_event_id=7)
     try:
         assert next(stream).publication_pending_code == "runtime_snapshot_pending"

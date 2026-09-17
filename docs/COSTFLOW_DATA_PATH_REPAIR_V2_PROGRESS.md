@@ -19,6 +19,31 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Bind preparation waits to connection and view generation (2026-09-17)
+
+- Reproduced a stale source wait after transport disconnect and successful
+  snapshot revalidation: the following notification was still coalesced as
+  `source_flow_preparing`. Revalidation now clears the old connection's wait.
+- Reproduced reuse of the recovery timer after the same scope began a new view
+  generation. The binding now includes that generation; the old timer stops
+  and its late callback cannot trigger a read in the replacement generation.
+- Actual Speed/Payment endpoint sequences with controlled foreign-operation,
+  gap, deadline and disconnect boundaries pass (4 cases, 80.11 s,
+  `source-flow-wait-boundaries-fixed.xml`). Recovery envelopes in boundary
+  tests retain baseline data deliberately; these are not concurrent database
+  acceptance tests. Earlier fixture failures were missing recovery responses
+  and an incomplete clock proxy; the subsequent disconnect failure reproduced
+  the product defect before its fix.
+- Four real Qt source-wait cases pass (25.50 s,
+  `source-flow-wait-generation-fixed.xml`). Eleven runtime reconnection/cursor
+  regressions pass (5.50 s, `source-flow-reconnect-regressions-fixed.xml`).
+  The cursor fixture now uses the supported amount event and no longer stubs
+  the legacy apply handler; all original cursor assertions remain.
+- Source delta defaults stay off. Full-scale timings, independent clients,
+  concurrent real writes and final publication failure recovery remain open.
+  No production mutation, migration, final Gate or release in this slice.
+
+
 ### Coalesce prepared source progress before visible publication (2026-09-16)
 
 - Confirmed the window normally schedules a read for each invalidation. Added a

@@ -1378,6 +1378,48 @@ async def _refresh(dsn, source_key, *, delta=False, expect_resolved_counts=False
                 assert cache.load_current(scope).payload["rows"].bucket_index.root == candidate.manifest.content_hash
                 assert runtime._try_apply_source_flow_event(scope, notification) == ()
                 assert (adapter.manifest_calls, adapter.snapshot_calls) == (1, 1)
+                if automatic == "completion-prepared":
+                    from types import SimpleNamespace
+
+                    import costflow.services.cloud_runtime as runtime_module
+
+                    # Replay genuine endpoint events with controlled transport
+                    # boundaries. Recovery envelopes deliberately retain the
+                    # baseline rows; this is not concurrent database acceptance.
+                    for boundary in ("foreign", "gap", "expired", "disconnect"):
+                        first, progress = notifications[:2]
+                        if boundary == "foreign":
+                            progress = replace(progress, operation_id="another-operation")
+                        elif boundary == "gap":
+                            progress = replace(progress, sequence=progress.sequence + 2, previous_visible_sequence=None)
+                        manifests = [baseline.manifest]
+                        streams = [[first, progress]]
+                        if boundary == "gap":
+                            manifests.append(replace(baseline.manifest, event_sequence=progress.sequence))
+                        if boundary == "disconnect":
+                            manifests.append(replace(baseline.manifest, event_sequence=first.sequence))
+                            streams = [[first], [progress]]
+                        guarded_cache = VerifiedSnapshotStore(Path(folder) / (boundary + ".sqlite"), protector=_Protector())
+                        snapshots = [baseline]
+                        if len(manifests) > 1:
+                            snapshots.append(SnapshotEnvelope(manifests[1], baseline.payload))
+                        guarded_adapter = SourceAdapter(manifests, snapshots, streams)
+                        guarded = HttpCloudRuntime(guarded_adapter, cache=guarded_cache, reconnect_delay_seconds=0)
+                        guarded.load_authoritative_snapshot(scope)
+                        clock = [0.0]
+                        with patch.object(runtime_module, "time", SimpleNamespace(monotonic=lambda clock=clock: clock[0], sleep=lambda _: None, time=runtime_module.time.time)):
+                            listener = guarded.subscribe_scope_changes(scope, last_event_id=baseline.manifest.event_sequence)
+                            assert next(listener).publication_pending_code == "source_flow_preparing"
+                            if boundary == "expired":
+                                clock[0] = 5.01
+                            elif boundary == "disconnect":
+                                assert next(listener).event_type == "stream_disconnected"
+                                assert next(listener).event_type == "snapshot_reloaded"
+                            after_boundary = next(listener)
+                            listener.close()
+                        assert after_boundary.event_type == ("snapshot_reloaded" if boundary == "gap" else progress.event_type), boundary
+                        assert not after_boundary.publication_pending_code, boundary
+                        assert guarded_cache.load_current(scope).manifest.content_hash == baseline.manifest.content_hash
             return
         await finish(35)
         if prepare_flow:
