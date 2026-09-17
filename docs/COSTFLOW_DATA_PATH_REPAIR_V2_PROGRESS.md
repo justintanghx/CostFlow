@@ -19,6 +19,24 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Resume full-FLOW CPU diagnosis (2026-09-17)
+
+- Full 40,000-extra-row profile attempt did not enter product code: the local
+  PostgreSQL fixture timed out connecting to its admin endpoint in 138.59 s
+  (`flow-normalize-decode-profile-sep17.xml`). Docker's Linux engine was absent;
+  started the existing Docker Desktop application, without recreating or
+  deleting any container or data. This is environment setup time, not FLOW time.
+- A 4,000-row synthetic fixture using the existing consumed-normalization
+  contract completed under cProfile: 3,669,828 calls, 4.014 s. Cumulative CPU
+  hotspots include row normalization 2.058 s, profile interning 0.619 s,
+  presentation validation 0.551 s and column packing 0.360 s. This isolates
+  Python processing only; it cannot qualify real-data performance or memory.
+  Profile: `flow-normalize-synthetic-sep17.prof` in task-local evidence.
+- The earlier full-scale profile paths no longer exist in pytest's temporary
+  directory; retained JUnit timings remain available. New complete profiling
+  must run after the local database is ready. No performance threshold changed.
+
+
 ### Bind preparation waits to connection and view generation (2026-09-17)
 
 - Reproduced a stale source wait after transport disconnect and successful
