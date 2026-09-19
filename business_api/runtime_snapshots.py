@@ -539,7 +539,7 @@ def _runtime_project_row_counts(
     if field is None:
         return counts
     for row in rows:
-        values = row.get("values") if isinstance(row.get("values"), dict) else {}
+        values = row.get("values") if isinstance(row.get("values"), Mapping) else {}
         project_id = str(values.get(field) or "").strip()
         if project_id in counts:
             counts[project_id] += 1

@@ -19,6 +19,26 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Preserve project completion counts with packed FLOW values (2026-09-20)
+
+- Inspection of complete normalization found that project completion evidence
+  counted only dict values. The owned FLOW path packs values as immutable
+  FlowColumnValues (Mapping), so a populated project was reported as zero.
+  Extended the existing owned/reference parity case with populated and empty
+  projects; it failed with counts 0 versus 3 before the fix:
+  .codex/v2-flow-packed-project-count-red.xml.
+- The shared counter now accepts Mapping. All 52 attribution/normalization
+  checks pass in .codex/v2-flow-packed-project-count-contract.xml, retaining
+  original-row release, exact canonical equality and mutation route sharing.
+- Added a receiver-side project-count assertion to the existing independent
+  process PG/HTTP complete bundle test. The 40,003-row v6 case passes through
+  end/root validation and actual Grid paint:
+  .codex/v2-flow-packed-project-count-scale.xml. Receive 39551.75ms, Grid
+  prepare 5497.55ms, request-through-paint 46329.23ms; extra private peak
+  365.316MiB. This repairs evidence correctness, not cold-load performance.
+- Ruff and diff checks pass. No production writes or final Gate; P1-P9 remain
+  open under the existing acceptance boundaries.
+
 ### Exclude failed local presentation from retained FLOW state (2026-09-20)
 
 - Injecting a financial display failure through the real header-filter entry

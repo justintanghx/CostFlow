@@ -255,6 +255,9 @@ def _isolated_flow_client(url, expected_rows, pipe, expand_edits=False, row_enco
                 payload, elapsed, measurements = collector.request(request, {})
             cpu_ms = (time.process_time() - cpu_started) * 1000
         rows = payload["payload"]["rows"]
+        assert payload["payload"]["presentation"]["authority_evidence"]["project_row_counts"] == {
+            "project-1": expected_rows,
+        }
         assert len(rows) == expected_rows
         assert len({row["row_key"] for row in rows}) == expected_rows
         assert measurements["verified_end"] is True

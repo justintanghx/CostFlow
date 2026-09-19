@@ -101,10 +101,14 @@ def test_consumed_flow_normalization_releases_processed_rows_and_matches_referen
     class RawRow(dict):
         pass
 
-    native = {"source_complete": True, "total_count": 3, "details": [
+    native = {"source_complete": True, "project_ids": ["project-a", "project-empty"],
+        "total_count": 3, "details": [
         RawRow(row_id=f"leaf-{index}", record_id=index + 1, level=0,
                recognized_project_id="project-a", remark="原文") for index in range(3)]}
     expected = normalize_runtime_snapshot("flow", deepcopy(native))
+    assert expected["presentation"]["authority_evidence"]["project_row_counts"] == {
+        "project-a": 3, "project-empty": 0,
+    }
     first = weakref.ref(native["details"][0])
     storage = native["details"]
     normalize_row = runtime._normalize_row
