@@ -19,6 +19,18 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Exclude failed local presentation from retained FLOW state (2026-09-20)
+
+- Injecting a financial display failure through the real header-filter entry
+  exposed a retained stale projection after failure (red evidence:
+  .codex/v2-flow-filter-failure-red.xml). Reporting a local presentation failure
+  now invalidates the projection; local/filter errors also prevent capture.
+  The authoritative snapshot and visible error remain intact. A successful
+  filter retry clears the error and can retain its verified display again.
+- Ten focused navigation/filter/failure/session checks pass in
+  .codex/v2-flow-filter-failure-contract.xml; Ruff and diff checks pass. This
+  correctness fence does not change the cold-load or performance claims.
+
 ### Retain the applied filtered FLOW projection (2026-09-20)
 
 - Extended the existing single retained projection to bind serialized applied

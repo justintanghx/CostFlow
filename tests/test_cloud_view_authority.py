@@ -5864,6 +5864,22 @@ def test_revisiting_loaded_view_is_local_and_does_not_download_again(
         window._v2_grid_header_sorts = {}
         window._v2_apply_header_filters()
         assert len(window._v2_cloud_flow_presentation_source_rows) == count
+        original_binding = window._v2_cloud_financial_binding
+
+        def fail_filtered_binding(*args, **kwargs):
+            raise CloudFinancialDisplayError("injected local binding failure")
+
+        monkeypatch.setattr(window, "_v2_cloud_financial_binding", fail_filtered_binding)
+        window._v2_apply_header_filters()
+        assert window._v2_cloud_local_presentation_error
+        assert window._v2_flow_display_projection is None
+        # A surrounding snapshot repaint must not capture this failed state.
+        window._v2_retain_flow_display_projection(window._v2_cloud_snapshot)
+        assert window._v2_flow_display_projection is None
+        monkeypatch.setattr(window, "_v2_cloud_financial_binding", original_binding)
+        window._v2_apply_header_filters()
+        assert not window._v2_cloud_local_presentation_error
+        assert window._v2_flow_display_projection is not None
         model = window._v2_dyn_grid.grid_model()
         leaf = next(row for row in model.rows() if not row.is_group)
         expected = leaf.cells.get("flow_detail", "")

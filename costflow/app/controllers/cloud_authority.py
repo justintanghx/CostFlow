@@ -3442,6 +3442,8 @@ class CloudAuthorityMixin:
                 or self.__dict__.get("_v2_cloud_mutation_context")
                 or self.__dict__.get("_v2_cloud_leaf_edit_acks")
                 or self.__dict__.get("_v2_cloud_last_mutation_error")
+                or self.__dict__.get("_v2_cloud_local_presentation_error")
+                or self.__dict__.get("_v2_cloud_filter_state_error")
                 or self.__dict__.get("_v2_flash_record_ids")
                 or self.__dict__.get("_v2_cloud_active_mutation")
                 or self.__dict__.get("_v2_cloud_flow_query_hash")
@@ -5930,6 +5932,7 @@ class CloudAuthorityMixin:
         # from disabling later edits and jobs against the still-verified
         # snapshot.
         self._v2_cloud_local_presentation_error = clean_message
+        self._v2_invalidate_flow_display_projection()
         hint = getattr(self, "lbl_table_hint", None)
         if hint is not None:
             hint.setText(clean_message)
