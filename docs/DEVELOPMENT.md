@@ -158,6 +158,12 @@ does not alter database-wide settings or defer authoritative validation.
 
 Runtime generation guards request only the financial revision from each sealed
 project's values, alongside the unchanged input proof and publication status.
+Status queries restrict publication revision, organization and project selection
+inside each storage branch before loading financial versions or expanding
+presentation values. They must not expand historical publications through the
+union compatibility view and discard them afterward. The legacy storage branch
+retains its original values/proof semantics; compact reads extract identity
+directly from financial values without constructing presentation overlays.
 They do not transfer per-code financial facts or presentation notes solely to
 validate a generation. Financial edits and project readers retain the complete
 values by default; both modes apply the same proof, dependency and terminal-job

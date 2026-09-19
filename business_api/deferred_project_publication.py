@@ -74,15 +74,18 @@ def read_project_input_statuses(fetchall, *, org_id, project_ids, include_financ
     # Generation guards need the financial identity, not the per-code amounts
     # and presentation notes. Preserve malformed values for the same rejection
     # path rather than disguising them as a valid compact object.
-    values_sql = "snapshot.values" if include_financial_values else """case
-        when jsonb_typeof(snapshot.values)='object' then jsonb_build_object(
-          'financial_output_revision',snapshot.values->'financial_output_revision')
-        else snapshot.values end"""
+    def identity_values(body):
+        return f"""case when jsonb_typeof({body})='object' then jsonb_build_object(
+          'financial_output_revision',{body}->'financial_output_revision') else {body} end"""
+
+    version_values = ("business_project_financial_display(version.values,presentation.values)"
+                      if include_financial_values else identity_values("version.values"))
+    legacy_values = "snapshot.values" if include_financial_values else identity_values("snapshot.values")
     # Filter status and terminal coverage before touching each job's potentially
     # wide, TOAST-backed project scope. Otherwise a summary rereads historical
     # scopes once per project even when none of those jobs can block the view.
     rows = fetchall(f"""with latest as materialized (
-        select output_revision from business_project_rollup_outputs
+        select output_revision,storage_schema from business_project_rollup_outputs
         order by output_revision desc limit 1
       ), jobs as materialized (
         select job.job_id,case when job.attempts>=job.max_attempts and
@@ -120,12 +123,29 @@ def read_project_input_statuses(fetchall, *, org_id, project_ids, include_financ
         select project_ids,global_financial or (empty_scope_global and project_ids='[]'::jsonb)
           as global_financial,directory from jobs
         where status in ('queued','leased','running','failed') and not dependency_failed
+      ), requested as materialized (
+        select %s::text as org_id,%s::text[] as project_ids
       ), snapshots as materialized (
+        select publication.org_id,publication.project_id,publication.output_revision,
+          coalesce(seal.input_proof,version.input_proof) as input_proof,
+          coalesce(publication.input_hash,version.input_hash) as input_hash,{version_values} as values
+        from latest join business_project_financial_publications publication
+          on latest.storage_schema='project_versions.v1' and publication.output_revision=latest.output_revision
+        join requested on publication.org_id=requested.org_id and publication.project_id=any(requested.project_ids)
+        join business_project_financial_versions version
+          on version.org_id=publication.org_id and version.project_id=publication.project_id
+          and version.financial_revision=publication.financial_revision
+        left join business_project_financial_seals seal
+          on seal.org_id=publication.org_id and seal.input_hash=publication.input_hash
+        left join business_project_financial_presentations presentation
+          on presentation.org_id=publication.org_id and presentation.content_hash=publication.presentation_hash
+        union all
         select snapshot.org_id,snapshot.project_id,snapshot.output_revision,
-          snapshot.input_proof,snapshot.input_hash,{values_sql} as values
-        from business_project_financial_snapshot_read snapshot
-        join latest using(output_revision)
-        where snapshot.org_id=%s and snapshot.project_id=any(%s::text[])
+          snapshot.input_proof,snapshot.input_hash,{legacy_values} as values
+        from latest join business_project_rollup_snapshot_rows snapshot
+          on latest.storage_schema is distinct from 'project_versions.v1'
+          and snapshot.output_revision=latest.output_revision
+        join requested on snapshot.org_id=requested.org_id and snapshot.project_id=any(requested.project_ids)
       ), shared_terminal_ids as materialized (
         select shared.org_id,shared.content_hash,
           (select coalesce(jsonb_object_agg(shared_terminal.job_id,true)

@@ -19,6 +19,43 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Restrict current status reads before expanding historical financial bodies (2026-09-19)
+
+- Added optional `COSTFLOW_DIAGNOSE_GENERATION_SQL=1` to the existing scale test:
+  capture EXPLAIN at each actual pre/post-import status query and record execute,
+  fetch/decode time plus column byte counts. Extra EXPLAIN is inside the operation
+  timer, so this mode is diagnostic, not acceptance. No field values are printed.
+  Corrected the earlier coverage-plan selector: matching only `with latest as
+  materialized` captured the global-repair predicate first, not the slow status
+  query. Earlier 36-ms/no-JIT evidence must not be attributed to status reads.
+- Actual status plans have no JIT. Before/after source execution is 351.37 /
+  581.24 ms, observed execute 439.71 / 725.28 ms, decode 30.56 / 34.28 ms. The
+  proof column is 4,281,240 / 4,214,760 bytes. The post-import compatibility-view
+  branch emits 876 historical publication records before filtering to 438;
+  financial body/presentation work therefore grows with history. Evidence:
+  `.codex/generation-sql-boundary.xml`.
+- Status SQL now joins the latest output, requested organization and project
+  identities within each storage branch before reading versions/presentation.
+  Compact mode reads financial identity directly without building overlays.
+  Legacy values, coalesced seals/input hashes and all readiness checks retain
+  their existing meaning. A 24-output history fixture proves one selected project
+  expands only one current financial row, with exact values/proof parity against
+  the compatibility reader. All four legacy/current and compact/full combinations
+  pass (`.codex/latest-generation-history.xml`). Seven generation/proof/readiness
+  focused cases pass (`.codex/latest-generation-snapshot-focused.xml`).
+- Revalidated shared-coverage bounds on the final query: both 8/128 and 438/2,219
+  cases still expand each shared set once and preserve pending/failed isolation
+  (`.codex/latest-generation-shared-coverage.xml`). Ruff/diff checks pass.
+- Normal scale run (no profiling/extra EXPLAIN) passes at **7,218.68 ms** through
+  verified candidate, including 1,887.97-ms source commit. Status SQL totals
+  563.12 ms across two reads; source coverage is 648.47 ms. Five compute jobs are
+  235 / 359 / 730 / 200 / 1,124 ms; 447 observed SQL calls include verification
+  probes. Exactly 12 heads/proofs change; 426 peers and 25,008 unchanged client
+  rows remain unchanged/reused. Evidence: `.codex/source-flow-latest-generation.xml`.
+- This remains above five seconds and is not Qt repaint/two-client qualification.
+  Complete FLOW's separate fifteen-second target remains unproved. No final Gate,
+  generated documents, production write, migration or release occurred.
+
 ### Expand shared terminal coverage once per batch, including 438 projects (2026-09-19)
 
 - P2's shared storage still had a SQL read amplification: the status query's

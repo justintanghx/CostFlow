@@ -168,6 +168,66 @@ def test_generation_guard_omits_financial_bodies_without_changing_states(postgre
     _run_async(scenario())
 
 
+@pytest.mark.parametrize("legacy", [False, True])
+@pytest.mark.parametrize("include_values", [False, True])
+def test_generation_status_limits_history_before_financial_expansion(
+    postgres_dsn, monkeypatch, record_property, legacy, include_values,
+):
+    from business_api.deferred_project_publication import read_project_input_statuses
+    from business_api.project_analysis_outputs import _build_with_transaction_reader
+
+    monkeypatch.setenv("BUSINESS_PROJECT_PUBLICATION_MODE", DEFERRED_PUBLICATION_MODE)
+
+    async def scenario():
+        repository = PostgresBusinessRepository(postgres_dsn)
+        try:
+            await _initial_financial(repository)
+            async with repository._pool.connection() as conn:
+                await conn.execute("insert into business_project_rollup_outputs(output_revision,job_id,job_type,"
+                    "project_ids,row_count,content_hash,content_hash_schema,storage_schema) select n,'history-'||n,"
+                    "job_type,project_ids,row_count,content_hash,content_hash_schema,storage_schema "
+                    "from business_project_rollup_outputs cross join generate_series(2,24) n where output_revision=1")
+                await conn.execute("insert into business_project_financial_publications(org_id,output_revision,project_id,"
+                    "financial_revision,input_hash,presentation_hash) select org_id,n,project_id,financial_revision,input_hash,"
+                    "presentation_hash from business_project_financial_publications cross join generate_series(2,24) n "
+                    "where output_revision=1")
+                if legacy:
+                    await conn.execute("insert into business_project_rollup_snapshot_rows(output_revision,org_id,project_id,"
+                        "values,input_proof,input_hash) select output_revision,org_id,project_id,values,input_proof,input_hash "
+                        "from business_project_financial_snapshot_read where output_revision=24")
+                    await conn.execute("update business_project_rollup_outputs set storage_schema='legacy' where output_revision=24")
+                reference = await (await conn.execute("select values,input_proof,input_hash from business_project_financial_snapshot_read "
+                    "where output_revision=24 and project_id='project-1'")).fetchone()
+                plans = []
+                async with conn.cursor() as cur:
+                    def read(fetch):
+                        def measured(sql, args):
+                            if "pending_jobs as materialized" in sql:
+                                plans.append(fetch("explain (analyze,buffers,format json) " + sql, args)[0]["QUERY PLAN"][0]["Plan"])
+                            return fetch(sql, args)
+                        return read_project_input_statuses(measured, org_id="local", project_ids=("project-1",),
+                            include_financial_values=include_values)
+                    state = (await _build_with_transaction_reader(cur, read))["project-1"]
+                assert state["state"] == "ready" and state["financial_revision"] == 24
+                assert state["input_hash"] == reference["input_hash"] and state["input_proof"] == reference["input_proof"]
+                assert state["financial_values"] == (reference["values"] if include_values else {
+                    "financial_output_revision": reference["values"]["financial_output_revision"]})
+
+                def nodes(node):
+                    yield node
+                    for child in node.get("Plans", []):
+                        yield from nodes(child)
+                snapshot = next(node for node in nodes(plans[0]) if node.get("Subplan Name") == "CTE snapshots")
+                expanded = [node["Actual Rows"] * node["Actual Loops"] for node in nodes(snapshot)
+                            if node["Node Type"] == "Append"]
+                record_property("snapshot_append_rows", expanded)
+                assert expanded and max(expanded) <= 1, "history and unselected projects must not expand financial bodies"
+        finally:
+            await repository._pool.close()
+
+    _run_async(scenario())
+
+
 def test_scoped_financial_summary_reads_only_selected_head(postgres_dsn, monkeypatch):
     monkeypatch.setenv("BUSINESS_PROJECT_PUBLICATION_MODE", DEFERRED_PUBLICATION_MODE)
 

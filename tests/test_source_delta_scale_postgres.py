@@ -98,6 +98,20 @@ def test_25208_source_inventory_uploads_only_200_changed_bodies(postgres_dsn, mo
             body_reads, sql_times, publisher_body_scopes = [], {}, []
             diagnostic_queries = {}
             execute = AsyncCursor.execute
+            generation_diagnostics = []
+            generation_results = {}
+            fetchall = AsyncCursor.fetchall
+
+            async def observed_fetchall(cur):
+                diagnostic = generation_results.get(id(cur.pgresult))
+                fetch_started = perf_counter()
+                result = await fetchall(cur)
+                if diagnostic is not None:
+                    diagnostic["fetch_ms"] = (perf_counter() - fetch_started) * 1000
+                return result
+
+            if os.environ.get("COSTFLOW_DIAGNOSE_GENERATION_SQL") == "1":
+                monkeypatch.setattr(AsyncCursor, "fetchall", observed_fetchall)
             profile = None
             if os.environ.get("COSTFLOW_PROFILE_SOURCE_COMMIT") == "1":
                 import cProfile
@@ -130,10 +144,17 @@ def test_25208_source_inventory_uploads_only_200_changed_bodies(postgres_dsn, mo
 
             async def observe(cur, sql, params=None, **kwargs):
                 normalized = " ".join(str(sql).lower().split())
+                diagnostic = None
+                if os.environ.get("COSTFLOW_DIAGNOSE_GENERATION_SQL") == "1" and "pending_jobs as materialized" in normalized:
+                    # Diagnostic only: explain at the actual before/after source
+                    # state. This extra read is inside the business timer, so
+                    # diagnostic runs must never qualify performance thresholds.
+                    await execute(cur, "explain (analyze,buffers,format json) " + str(sql), params)
+                    diagnostic = {"plan": (await fetchall(cur))[0]["QUERY PLAN"][0]}
                 if os.environ.get("COSTFLOW_EXPLAIN_SOURCE_COVERAGE") == "1":
                     if normalized.startswith("/* source_projection_coverage */"):
                         diagnostic_queries.setdefault("source_coverage", (sql, params))
-                    elif normalized.startswith("with latest as materialized"):
+                    elif "pending_jobs as materialized" in normalized:
                         diagnostic_queries.setdefault("publication_inputs", (sql, params))
                 if normalized.startswith("select") and "raw_json" in normalized and "from source_transactions" in normalized:
                     body_reads.append(params)
@@ -144,6 +165,10 @@ def test_25208_source_inventory_uploads_only_200_changed_bodies(postgres_dsn, mo
                 stats = sql_times.setdefault(normalized, [0, 0.0])
                 stats[0] += 1
                 stats[1] += (perf_counter() - query_started) * 1000
+                if diagnostic is not None:
+                    diagnostic.update(result=cur.pgresult, execute_ms=(perf_counter() - query_started) * 1000)
+                    generation_results[id(cur.pgresult)] = diagnostic
+                    generation_diagnostics.append(diagnostic)
                 return result
 
             monkeypatch.setattr(AsyncCursor, "execute", observe)
@@ -244,6 +269,13 @@ def test_25208_source_inventory_uploads_only_200_changed_bodies(postgres_dsn, mo
                     stream = io.StringIO()
                     pstats.Stats(profile, stream=stream).strip_dirs().sort_stats(sort).print_stats(30)
                     record_property("source_commit_profile_" + sort, stream.getvalue())
+            for index, diagnostic in enumerate(generation_diagnostics):
+                result = diagnostic.pop("result")
+                diagnostic["rows"] = result.ntuples
+                diagnostic["column_bytes"] = {result.fname(column).decode(): sum(
+                    len(result.get_value(row, column) or b"") for row in range(result.ntuples))
+                    for column in range(result.nfields)}
+                record_property(f"generation_sql_diagnostic_{index}", json.dumps(diagnostic))
             # Diagnostic repetitions run after every business-terminal timer.
             # They use the same captured read SQL and transaction-local settings.
             if diagnostic_queries:
