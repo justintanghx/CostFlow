@@ -19,6 +19,37 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Measure repeated Grid scalar transaction distributions (2026-09-20)
+
+- Extended the existing real Grid -> runtime -> repository -> PostgreSQL test,
+  enabled only by COSTFLOW_MEASURE_SCALAR_P95=1. Four original field cases are
+  followed by twenty alternating remark/amount edits, each with a different
+  value. All 44 operations verify installed authoritative roots and displayed
+  values, no full snapshot download and no Grid reset. Worker cleanup remains
+  in the original finally block. No product code changed.
+- Each measured field has 21 observations, including its first edit; no warm-up
+  exclusion. The report records the nearest-rank percentile method, sample
+  counts and maxima. .codex/v2-grid-scalar-distribution.xml passes in 37.19s.
+  This is local Grid/repository/PG with SQL tracing, not HTTP, representative
+  438-project scale, cross-machine P95 qualification or full V2 acceptance.
+- Remark transaction body P50/P95: 336.95/402.98ms; warm-pool repository commit
+  P95 457.70ms; authoritative display P95 732.50ms. Amount transaction body
+  P50/P95: 498.93/559.74ms; warm-pool repository commit P95 602.52ms;
+  authoritative display P95 737.64ms. Both transaction distributions exceed
+  200ms even before claiming a target-scale qualification.
+- Median SQL execution / body: remark 320.58/336.95ms, amount 473.09/498.93ms.
+  SQL counts are normally 107 for remarks and 156 for amounts (first remark
+  116). Reader/caller records bind the next investigation to database round
+  trips rather than client feedback: direct SQL median 260.39/357.99ms;
+  scope expansion six/eight calls, repeated history/input/leaf reads and
+  publication checks remain. Do not remove cancellation, OCC, coverage or
+  failure checks merely to lower this count; inspect batching at unchanged
+  transaction/locking boundaries.
+- Ruff/diff checks pass. Only diagnostic tests and current status evidence
+  changed, so no public documentation regeneration is due now. Final Gate,
+  production-equivalent qualification, P6-P9 and complete delivery remain open.
+
+
 ### Reject normalization/checksum fusion after full terminal measurement (2026-09-20)
 
 - Reused retained read/normalization profiles rather than collecting the same

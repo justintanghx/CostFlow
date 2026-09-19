@@ -311,6 +311,8 @@ def test_grid_edit_commits_postgres_and_installs_root_without_reload(
 ):
     import hashlib
     import json
+    import math
+    import os
     import re
     import sys
     import time
@@ -485,10 +487,18 @@ def test_grid_edit_commits_postgres_and_installs_root_without_reload(
         model = window._v2_dyn_grid.grid_model()
         resets = QSignalSpy(model.modelReset)
         downloads = adapter.snapshot_calls
-        for field, value in (("remark", "Real grid committed note"),
-                             ("recognized_cost_code", "01-00-0000"),
-                             ("recognized_vendor_name", "Recipient B"),
-                             ("split_amount", "35.75")):
+        edit_cases = [("remark", "Real grid committed note"),
+                      ("recognized_cost_code", "01-00-0000"),
+                      ("recognized_vendor_name", "Recipient B"),
+                      ("split_amount", "35.75")]
+        measure_distribution = os.environ.get("COSTFLOW_MEASURE_SCALAR_P95") == "1"
+        if measure_distribution:
+            # Repeat real edits through the same Grid/runtime. Each value changes;
+            # no warm-up samples are discarded from the per-field distribution.
+            edit_cases += [case for index in range(20) for case in (
+                ("remark", f"Measured committed note {index}"),
+                ("split_amount", str(Decimal("36.25") + index / Decimal(100))))]
+        for field, value in edit_cases:
             row = next(index for index, current in enumerate(model.rows()) if current.row_id.endswith(":published-1-0"))
             old_row_id = model.rows()[row].row_id
             column = next(index for index, current in enumerate(model.columns()) if current.key == field)
@@ -520,6 +530,22 @@ def test_grid_edit_commits_postgres_and_installs_root_without_reload(
                 assert current.cells[field] == value
             assert adapter.snapshot_calls == downloads
             assert len(resets) == 0
+        if measure_distribution:
+            metrics = ("business_transaction_body_ms", "repository_commit_warm_pool_ms",
+                       "grid_edit_to_authoritative_display_ms", "transaction_sql_statement_count")
+            distributions = {}
+            for field in ("remark", "split_amount"):
+                samples = [sample for sample in measurements if sample["field"] == field]
+                assert len(samples) == 21
+                distributions[field] = {"samples": len(samples)}
+                for metric in metrics:
+                    values = sorted(sample[metric] for sample in samples)
+                    distributions[field][metric] = {"p50": values[math.ceil(len(values) * .5) - 1],
+                        "p95": values[math.ceil(len(values) * .95) - 1], "max": values[-1]}
+            record_testsuite_property("grid_postgres_distribution", json.dumps({
+                "percentile_method": "nearest_rank", "warmup_excluded": False,
+                "boundary": "local Grid/repository/PG; SQL tracing enabled; no HTTP or target-scale qualification",
+                "fields": distributions}, sort_keys=True))
     finally:
         for worker in list(window.__dict__.get("_v2_cloud_workers", [])):
             worker.cancel()
