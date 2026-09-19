@@ -19,6 +19,31 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Reuse private grouped leaves across local filters (2026-09-20)
+
+- Extended the existing single retained projection, without another persistent
+  cache: local FLOW filtering indexes its currently retained private children
+  only when snapshot/context/group/hide identity matches. Filter selection may
+  differ. Each selected child is reused only under the same derived parent;
+  headers, financial totals and selection are rebuilt from canonical rows.
+  Uncached children retain the original deep-copy isolation. Existing pending
+  edit, failure, highlight, snapshot and model invalidation fences still apply.
+- 36 focused filter/navigation/failure/grouping/amount-ACK/cross-client cases
+  pass (.codex/v2-retained-group-leaf-final-contract.xml). The entry test checks
+  object reuse, a one-leaf working set, empty results, complete base retention,
+  model-edit invalidation/rebuild, full recovery and highlight isolation.
+- Final 40,003-leaf immutable grouped entry passes through actual Paint in
+  1721.70ms: header selection 255.23ms, financial binding 344.51ms, zero leaf
+  copies (.codex/v2-retained-group-leaf-final-scale.xml). This measures a clean
+  eligible display; prior highlight-active timings are not an identical-state
+  comparison. Highlights still force isolation. It remains above 200ms and
+  is not full-width/continuous-memory or network qualification.
+- The first scale attempt failed a newly added test assertion that converted
+  the fixture's blank amount directly to float. Corrected that assertion to
+  the existing blank-as-zero rule; product money calculation was unchanged.
+  Ruff/diff checks pass. Cold-load behavior was not modified or requalified;
+  final gen_docs/Gate and the remaining V2 packages remain open.
+
 ### Reduce immutable FLOW display-copy and truthiness work (2026-09-20)
 
 - Bound CPU profile of the actual immutable flat filter entry records 12.20M

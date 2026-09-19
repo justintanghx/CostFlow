@@ -13441,7 +13441,9 @@ def test_complete_cloud_flow_filter_isolates_display_through_paint(
     window._v2_grid_header_filters = {
         "flow_detail": HeaderFilterSpec(column_key="flow_detail", selected_values={"filter-measurement"})}
     base_backgrounds = [row.background for row in window._v2_base_grid_rows]
-    window._v2_flash_record_ids = {window._v2_base_grid_rows[0].record_id}
+    reuse_children = root_flow and grouped
+    if not reuse_children:
+        window._v2_flash_record_ids = {window._v2_base_grid_rows[0].record_id}
     began = time.perf_counter()
     window._v2_apply_header_filters()
     grid.viewport().repaint()
@@ -13452,11 +13454,42 @@ def test_complete_cloud_flow_filter_isolates_display_through_paint(
         record_property("cloud_flow_filter_phase_" + name + "_ms", elapsed)
     assert observer.authoritative_paints > 0
     assert len([row for row in grid.grid_model().rows() if not row.is_group]) == count
-    assert len(copies) == count, "each filtered leaf needs exactly one private display copy"
+    assert len(copies) == (0 if reuse_children else count)
     displayed = grid.grid_model().rows()
     assert [row.row_id for row in displayed] == [row.row_id for row in original_rows]
     from costflow.ui_colors import IMPORTED_NEW
 
+    if reuse_children:
+        old_leaves = [row for row in original_rows if not row.is_group]
+        assert all(row is old for row, old in zip(
+            (row for row in displayed if not row.is_group), old_leaves, strict=True))
+        copies.clear()
+        assert window._v2_apply_current_cloud_rows_locally(row_ids={window._v2_base_grid_rows[0].row_id})
+        assert not copies
+        assert [row for row in grid.grid_model().rows() if not row.is_group] == old_leaves[:1]
+        assert len(window._v2_base_grid_rows) == count
+        assert window._v2_cloud_financial_display.visible_detail_count == 1
+        assert window._v2_cloud_financial_display.footer_raw_cells["split_amount"] == float(
+            window._v2_base_grid_rows[0].raw_cells["split_amount"] or 0)
+        model = grid.grid_model()
+        leaf = next(row for row in model.rows() if not row.is_group)
+        model.patch_cells({leaf.row_id: {"flow_detail": "private draft"}})
+        assert window._v2_flow_display_projection is None
+        assert window._v2_apply_current_cloud_rows_locally(row_ids={window._v2_base_grid_rows[0].row_id})
+        assert len(copies) == 1
+        assert next(row for row in model.rows() if not row.is_group).cells["flow_detail"] == "filter-measurement"
+        window._v2_grid_header_filters = {
+            "flow_detail": HeaderFilterSpec(column_key="flow_detail", selected_values={"absent"})}
+        window._v2_apply_header_filters()
+        assert not grid.grid_model().rows()
+        assert window._v2_cloud_financial_display.visible_detail_count == 0
+        assert window._v2_cloud_financial_display.footer_raw_cells["split_amount"] == 0
+        window._v2_grid_header_filters = {}
+        window._v2_flash_record_ids = {window._v2_base_grid_rows[0].record_id}
+        copies.clear()
+        window._v2_apply_header_filters()
+        assert len(copies) == count
+        displayed = grid.grid_model().rows()
     assert next(row for row in displayed if not row.is_group).background == IMPORTED_NEW
     assert [row.background for row in window._v2_base_grid_rows] == base_backgrounds
     next(row for row in displayed if not row.is_group).raw_cells["flow_detail"] = "display-only-edit"

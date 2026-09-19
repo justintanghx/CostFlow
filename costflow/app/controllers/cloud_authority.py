@@ -6227,6 +6227,7 @@ class CloudAuthorityMixin:
         flat_layout: bool,
         *,
         complete: bool = False,
+        retained_children=None,
     ) -> tuple[list[GridRow], bool]:
         """Apply device-local FLOW presentation without changing authority rows.
 
@@ -6404,15 +6405,17 @@ class CloudAuthorityMixin:
             derived_metadata: dict[str, dict[str, Any]] = {}
             derived_row_ids: set[str] = set()
             for row in bucket:
-                child = copy.deepcopy(row)
-                child.cost_code_level = 2
                 canonical_row_id = str(row.row_id)
                 # Each canonical leaf belongs to exactly one display bucket.
                 # Code edits move that same leaf; its identity must not change
                 # with its parent or Qt will discard persistent selections.
-                child.row_id = f"{canonical_row_id}::local-cost-code::leaf"
-                child.parent_row_key = group_id
-                child.raw_cells["_canonical_row_id"] = canonical_row_id
+                child = (retained_children or {}).get(canonical_row_id)
+                if child is None or child.parent_row_key != group_id:
+                    child = copy.deepcopy(row)
+                    child.cost_code_level = 2
+                    child.row_id = f"{canonical_row_id}::local-cost-code::leaf"
+                    child.parent_row_key = group_id
+                    child.raw_cells["_canonical_row_id"] = canonical_row_id
                 canonical_meta = canonical_metadata.get(canonical_row_id)
                 if canonical_meta is not None:
                     derived_metadata[child.row_id] = canonical_meta
@@ -6547,6 +6550,19 @@ class CloudAuthorityMixin:
             return False
 
         base_rows = list(self.__dict__.get("_v2_base_grid_rows") or ())
+        retained_children = None
+        if mode == ViewMode.FLOW and self._v2_flow_group_by_cost_code:
+            retained = self.__dict__.get("_v2_flow_display_projection")
+            key = self._v2_flow_projection_reuse_key(snapshot)
+            # Filters select a new working set; untouched private children do
+            # not depend on that selection. The preceding key components bind
+            # authority, permissions/display context and grouping settings.
+            if key is not None and retained is not None and retained["key"][:-1] == key[:-1]:
+                retained_children = {
+                    str(row.raw_cells["_canonical_row_id"]): row
+                    for row in retained["rows"]
+                    if not row.is_group and "_canonical_row_id" in row.raw_cells
+                }
         rows = list(base_rows)
         if row_ids is not None:
             keep_row_ids = {str(value) for value in row_ids if str(value)}
@@ -6633,6 +6649,7 @@ class CloudAuthorityMixin:
                 mode,
                 flat_layout,
                 complete=complete,
+                retained_children=retained_children,
             )
             if grouping:
                 self._v2_apply_import_flash(display_rows)
