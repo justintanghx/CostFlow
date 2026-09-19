@@ -186,6 +186,9 @@ def test_grid_hierarchy_filter_keeps_ancestors_and_recomputes_visible_leaf_amoun
     assert filtered[0].cells["split_amount"] == "40.00"
     assert filtered[1].raw_cells["split_amount"] == 40.0
     assert filtered[1].cells["split_amount"] == "40.00"
+    assert filtered[2] is rows[2]
+    assert filtered[0] is not rows[0] and filtered[1] is not rows[1]
+    assert rows[0].raw_cells["split_amount"] == rows[1].raw_cells["split_amount"] == 100.0
 
 
 def test_hierarchy_sort_never_moves_a_leaf_above_its_ancestors():
@@ -584,3 +587,22 @@ def test_subject_filter_mixed_with_flow_condition_is_flow_subset():
     assert scope.kind == "flow_subset"
     assert scope.selected_root_ids == ()
     assert scope.owner_row_ids == ()
+def test_large_hierarchy_filter_retains_leaf_objects(record_property):
+    import time
+
+    group = GridRow(row_id="group", record_id=-1, level=0, is_group=True,
+                    cells={"split_amount": "original"}, raw_cells={"split_amount": -1})
+    leaves = [GridRow(row_id=f"leaf-{i}", record_id=i, level=3, parent_row_key="group",
+                      cells={"vendor": "A", "split_amount": "1.25"},
+                      raw_cells={"split_amount": 1.25}, source_key="source", record_key=str(i))
+              for i in range(40000)]
+    began = time.perf_counter()
+    selected = apply_header_state_to_hierarchy([group, *leaves],
+        {"vendor": HeaderFilterSpec(column_key="vendor", selected_values={"A"})}, {},
+        column_keys={"vendor", "split_amount"}, aggregate_keys={"split_amount"})
+    record_property("hierarchy_filter_40000_ms", (time.perf_counter() - began) * 1000)
+    assert len(selected) == 40001
+    assert selected[0] is not group
+    assert selected[0].raw_cells["split_amount"] == 50000.0
+    assert group.raw_cells["split_amount"] == -1
+    assert all(actual is source for actual, source in zip(selected[1:], leaves, strict=True))

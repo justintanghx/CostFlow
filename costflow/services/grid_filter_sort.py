@@ -429,8 +429,11 @@ def apply_header_state_to_hierarchy(
                 setattr(clone, field_name, copy.copy(value))
         return clone
 
+    # Only group totals are rewritten below. Leaves retain the same working
+    # rows as flat filtering; their authoritative values and edit overlays
+    # must not be copied into another full-table display collection.
     filtered = [
-        projection_copy(row)
+        projection_copy(row) if bool(getattr(row, "is_group", False)) else row
         for row in row_list
         if str(getattr(row, "row_id", "") or "") in kept_ids
     ]

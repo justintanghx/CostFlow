@@ -19,6 +19,31 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Reuse business leaves during hierarchy filtering (2026-09-20)
+
+- While checking P5 presentation reuse, found that apply_header_state_to_hierarchy
+  cloned every selected row and all mutable row fields, although only group
+  totals are subsequently rewritten. This contradicted P5 index/reference-only
+  filtering and the existing flat-filter behavior.
+- Retain the original leaf working rows and their edit overlays. Clone only
+  group rows, whose display totals and record counts remain isolated from the
+  original authoritative groups. Hierarchy ordering, exact amount identities,
+  deduplication and ancestor traversal remain unchanged.
+- New 40,000-leaf identity assertion fails on retained code, then passes after
+  the fix. Its filter plus split-amount group calculation took 762.12ms before
+  and 369.56ms after. The original group stays untouched; its projected total
+  is exactly 50,000.00. Evidence: .codex/v2-filter-leaf-copy-before.xml and
+  .codex/v2-filter-leaf-reuse.xml. This helper sample excludes installation/
+  paint, is not full-width FLOW, and still exceeds the 200ms target.
+- Fifteen filter tests pass including real-window hierarchy behavior, ancestor
+  order and amount ownership. The separate real-window cloud filter/card/fixed
+  authority scope test passes: .codex/v2-filter-authority-reuse.xml. Ruff and
+  diff checks pass. No cold-load performance improvement or overall P5 claim.
+- Public amounts and filtering semantics are unchanged; this implements the
+  approved shared-row contract. Final generated docs/full Gate stay deferred
+  until V2 code is stable. No new cache, worktree or production operation.
+
+
 ### Reject cached array-bound layouts after complete FLOW measurement (2026-09-20)
 
 - Tested a direct response to the current encoder profile: per-bundle bounded
