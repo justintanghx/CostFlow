@@ -19,6 +19,36 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Measure lossless edit-template commitments on actual complete rows (2026-09-20)
+
+- Extended the existing opt-in complete-client encoder diagnostic with
+  COSTFLOW_PROFILE_FLOW_TEMPLATE_HASH=1. It retains all row/value fields and
+  replaces expanded edit routes only in the diagnostic projection: each route
+  binds a digest of its entire static descriptor/base payload, target identity,
+  expected revision and complete variable payload. Template identity caching is
+  capped at 256. No product hash algorithm, protocol or persistence changes.
+- On 5,000 actual rows from the real 40,003-row PG/HTTP/independent-client
+  fixture, all rows use seven templates. Reconstructing each projected row from
+  its bound template yields exactly the original canonical bytes. Expanded
+  bytes total 26,596,731 versus 22,286,731 projected bytes; these are diagnostic
+  canonical bytes, not compressed transfer sizes.
+- Six alternating encoding-plus-SHA samples (including per-row projection and
+  rebuilding the bounded template cache each iteration) give medians 362.18ms
+  for the current parsed-row encoder and 250.84ms for template commitments,
+  about 31% lower in this isolated stage. Evidence:
+  .codex/v2-template-row-commitment-probe.xml. Full current-protocol row counts,
+  end/EOF/root and project-count integrity pass before the diagnostic runs.
+- This establishes a concrete seam for eliminating repeated route expansion,
+  not overall <=15s performance or a completed new hash implementation. Plan
+  8.2 requires any new algorithm to have its own version; full-read, incremental
+  patch, server publication, cached-root and compatibility consumers must agree
+  before adoption. P4 scan/hash/compact-encoding integration is still required;
+  this result alone does not close it. Existing body/root bytes are unchanged.
+- Ruff/diff pass. Diagnostic-only change: retained product baseline remains
+  619b314b and 44.49s / 367.270MiB. No final generated docs/Gate, production
+  migration, release, or overall completion claim; all remaining V2 scope stays
+  active.
+
 ### Reject server canonical-column preparation after whole-path comparison (2026-09-20)
 
 - Tested preparing exact float tokens inside the existing owned FLOW column

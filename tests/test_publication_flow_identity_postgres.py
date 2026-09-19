@@ -284,7 +284,8 @@ def _isolated_flow_client(url, expected_rows, pipe, expand_edits=False, row_enco
         assert len({row["row_key"] for row in rows}) == expected_rows
         assert measurements["verified_end"] is True
         hash_probe = None
-        if os.environ.get("COSTFLOW_PROFILE_FLOW_HASH_ENCODER") == "1":
+        if (os.environ.get("COSTFLOW_PROFILE_FLOW_HASH_ENCODER") == "1"
+                or os.environ.get("COSTFLOW_PROFILE_FLOW_TEMPLATE_HASH") == "1"):
             assert os.environ.get("COSTFLOW_MEASURE_FLOW_GRID") != "1", "hash probes are not end-to-end measurements"
             import hashlib
             import json
@@ -375,6 +376,63 @@ def _isolated_flow_client(url, expected_rows, pipe, expand_edits=False, row_enco
                 "samples_ms": timings, "median_ms": {key: statistics.median(value)
                                                      for key, value in timings.items()},
                 "qualification": False}
+            if os.environ.get("COSTFLOW_PROFILE_FLOW_TEMPLATE_HASH") == "1":
+                # Diagnostic only: a changed row commitment would require an
+                # explicit algorithm version and all full/delta consumers.
+                # Retain every row field and bind static edit routes by digest.
+                def projected(row, known, catalog=None):
+                    mutations = row.get("field_mutations")
+                    if not isinstance(mutations, FlowEditBindings):
+                        return row
+                    bindings = {}
+                    for key, (template, identity, revision, variable) in dict.items(mutations):
+                        saved = known.get(id(template))
+                        if saved is None or saved[0] is not template:
+                            body = {"descriptor": template["descriptor"], "payload": template["payload"]}
+                            token = hashlib.sha256(CanonicalJsonEncoder().encode(body)).hexdigest()
+                            if len(known) < 256:
+                                known[id(template)] = (template, token)
+                            if catalog is not None:
+                                catalog[token] = body
+                        else:
+                            token = saved[1]
+                        bindings[key] = (token, identity, revision, variable)
+                    return {**row, "field_mutations": {"schema": "edit-template-commitment.probe.v1",
+                                                        "bindings": bindings}}
+
+                direct = CanonicalJsonEncoder(parsed_floats=True)
+                known, catalog = {}, {}
+                expanded_bytes = projected_bytes = eligible = 0
+                for row in sample:
+                    compact = projected(row, known, catalog)
+                    before, after = direct.encode(row), direct.encode(compact)
+                    expanded_bytes += len(before)
+                    projected_bytes += len(after)
+                    if compact is row:
+                        continue
+                    eligible += 1
+                    restored = {**compact, "field_mutations": {}}
+                    for key, (token, identity, revision, variable) in compact["field_mutations"]["bindings"].items():
+                        template = catalog[token]
+                        restored["field_mutations"][key] = {**template["descriptor"],
+                            "entity_id": identity, "expected_revision": revision,
+                            "payload": {**template["payload"], **variable}}
+                    assert direct.encode(restored) == before
+                template_timings = {"parsed_current": [], "template_commitment": []}
+                for iteration in range(6):
+                    for name in (tuple(template_timings) if iteration % 2 == 0
+                                 else tuple(reversed(template_timings))):
+                        known = {}
+                        began = time.perf_counter()
+                        for row in sample:
+                            value = projected(row, known) if name == "template_commitment" else row
+                            hashlib.sha256(direct.encode(value)).digest()
+                        template_timings[name].append((time.perf_counter() - began) * 1000)
+                hash_probe["template_commitment"] = {"eligible_rows": eligible, "templates": len(catalog),
+                    "expanded_bytes": expanded_bytes, "projected_bytes": projected_bytes,
+                    "samples_ms": template_timings,
+                    "median_ms": {key: statistics.median(value) for key, value in template_timings.items()},
+                    "qualification": False, "production_algorithm_changed": False}
         grid_report = None
         if os.environ.get("COSTFLOW_MEASURE_FLOW_GRID") == "1":
             from types import SimpleNamespace
