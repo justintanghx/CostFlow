@@ -566,7 +566,7 @@ def bind_flow_bucket_row_hash(metadata, payload, bucket_manifest):
     return {key: value if key == "rows" else freeze_flow_value(value) for key, value in prepared.items()}
 
 
-def _flow_bundle_parts(metadata, payload, *, bucket_index=None, row_encoding="normalized-row-arrays.v3"):
+def _flow_bundle_parts(metadata, payload, *, bucket_index=None, row_encoding="normalized-row-arrays.v3", before_end=None):
     """Emit lossless row arrays; the end digest covers exact preceding frame bytes."""
     rows = payload["rows"]
     row_fields = sorted({key for row in rows for key in row if key != "values"})
@@ -660,12 +660,14 @@ def _flow_bundle_parts(metadata, payload, *, bucket_index=None, row_encoding="no
                 or footer.get("result_content_hash") != buckets.row_content_hash
                 or footer != payload.get("presentation", {}).get("metadata", {}).get("authoritative_footer")):
             raise ReadModelUnavailable("FLOW bundle row checksum binding mismatch")
+    if before_end is not None:
+        before_end()
     yield from emit({"type": "end", "bucket_manifest": buckets.manifest(), "actual_rows": len(rows),
         "full_content_hash": metadata["full_content_hash"],
         "body_sha256": digest.hexdigest(), "complete": True}, hashed=False)
 
 
-def encode_flow_bundle(metadata, payload, *, bucket_index=None, row_encoding="normalized-row-arrays.v3", on_chunk=None):
+def encode_flow_bundle(metadata, payload, *, bucket_index=None, row_encoding="normalized-row-arrays.v3", on_chunk=None, before_end=None):
     """Publish the protocol body once; request preferences are separate metadata."""
     if row_encoding not in {"normalized-row-arrays.v3", "normalized-row-arrays.v4", "normalized-row-arrays.v5"}:
         raise ReadModelUnavailable("unsupported FLOW row encoding")
@@ -677,7 +679,7 @@ def encode_flow_bundle(metadata, payload, *, bucket_index=None, row_encoding="no
             or any(not isinstance(row, dict) or not isinstance(row.get("values"), (dict, FlowColumnValues)) for row in rows)):
         raise ReadModelUnavailable("FLOW bundle requires a verified complete row payload")
     output = io.BytesIO()
-    for chunk in _compressed(_flow_bundle_parts(metadata, {**payload, "preferences": {}}, bucket_index=bucket_index, row_encoding=row_encoding)):
+    for chunk in _compressed(_flow_bundle_parts(metadata, {**payload, "preferences": {}}, bucket_index=bucket_index, row_encoding=row_encoding, before_end=before_end)):
         output.write(chunk)
         if output.tell() > MAX_ENCODED_BYTES:
             raise ReadModelUnavailable("complete FLOW bundle exceeds its encoded byte limit")

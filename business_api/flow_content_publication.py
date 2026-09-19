@@ -209,7 +209,8 @@ async def load_flow_content_manifest(pool, *, user, scope_key, project_ids, sour
 async def register_flow_content_read(pool, read, *, context, index, snapshot_metadata):
     """Register the already-built index while briefly fencing participating writes.
 
-    The full scan, normalization and encoding have finished before this lock.
+    The full scan, normalization and row hashing finish before this lock.
+    Encoding may overlap registration, but its end frame waits for success.
     write=False never increments dependency versions or schedules computation.
     """
     from .dependency_scopes import DependencyScope, acquire_scope

@@ -1004,14 +1004,35 @@ async def _runtime_materialized_snapshot(
             ).model_dump(mode="json", exclude={"payload"})
             if flow_root:
                 binding["content_hash_schema"] = "flow_bucket_root.v1"
+            registration = None
+            before_end = None
             if flow_read is not None:
+                from anyio import from_thread
+
                 from costflow.services.flow_bucket_hash import bundle_root_context
 
-                await flow_content_repository.register_flow_content_read(flow_read,
-                    context=bundle_root_context(binding, payload), index=buckets, snapshot_metadata=metadata)
-            encoded = await run_in_threadpool(lambda: encode_flow_bundle(
-                binding, payload, bucket_index=buckets, row_encoding=flow_row_encoding,
-                **({"on_chunk": flow_chunk_sink} if flow_chunk_sink is not None else {})))
+                # Encoding reads the already-built immutable candidate while
+                # PostgreSQL fences and registers the same root. No end frame
+                # can leave the worker until that registration has succeeded.
+                registration = asyncio.create_task(flow_content_repository.register_flow_content_read(flow_read,
+                    context=bundle_root_context(binding, payload), index=buckets, snapshot_metadata=metadata))
+
+                async def require_registration():
+                    await registration
+
+                def before_end():
+                    from_thread.run(require_registration)
+
+            try:
+                encoded = await run_in_threadpool(lambda: encode_flow_bundle(
+                    binding, payload, bucket_index=buckets, row_encoding=flow_row_encoding,
+                    **({"before_end": before_end} if before_end is not None else {}),
+                    **({"on_chunk": flow_chunk_sink} if flow_chunk_sink is not None else {})))
+            finally:
+                if registration is not None:
+                    if not registration.done():
+                        registration.cancel()
+                    await asyncio.gather(registration, return_exceptions=True)
             return {**metadata, FLOW_BUNDLE_GZIP_KEY: encoded}, content_hash, revision, generated_at
         if complete_flow:
             from .runtime_snapshot_transfer import PAYLOAD_GZIP_KEY, encode_published_payload

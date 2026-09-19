@@ -682,6 +682,36 @@ def test_bundle_encodes_nested_row_whole_and_streams_oversized_text(monkeypatch)
     assert read_flow_bundle([encoded])["payload"]["rows"] == payload["rows"]
 
 
+@pytest.mark.parametrize("registration_fails", [False, True])
+def test_complete_end_waits_for_authoritative_registration(registration_fails):
+    from business_api.runtime_snapshot_transfer import _flow_bundle_parts
+
+    metadata, payload, _ = _fixture()
+    parts, calls = [], []
+
+    def before_end():
+        frames = [json.loads(line) for line in b"".join(parts).splitlines()]
+        assert sum(len(frame["rows"]) for frame in frames if frame["type"] == "rows") == len(payload["rows"])
+        assert all(frame["type"] != "end" for frame in frames)
+        calls.append("registered")
+        if registration_fails:
+            raise RuntimeError("authority changed during registration")
+
+    def collect():
+        for part in _flow_bundle_parts(metadata, payload, before_end=before_end):
+            parts.append(part)
+
+    if registration_fails:
+        with pytest.raises(RuntimeError, match="authority changed"):
+            collect()
+        with pytest.raises(FlowBundleError, match="incomplete"):
+            read_flow_bundle([gzip.compress(b"".join(parts))])
+    else:
+        collect()
+        assert read_flow_bundle([gzip.compress(b"".join(parts))])["payload"] == payload
+    assert calls == ["registered"]
+
+
 def test_long_frame_search_scans_each_decoded_byte_once(monkeypatch):
     import costflow.services.flow_bundle as reader
 

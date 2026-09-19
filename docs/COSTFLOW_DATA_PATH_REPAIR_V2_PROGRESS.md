@@ -19,6 +19,39 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Overlap complete-body encoding with fenced index registration (2026-09-20)
+
+- The previous candidate waited for PostgreSQL index registration before
+  starting body encoding. Registration of the already-built immutable candidate
+  now overlaps the existing encoder worker. A `before_end` barrier awaits its
+  success before any completion frame is emitted; failed registration cannot
+  activate a client candidate. Encoding failure joins/cancels registration.
+  The protocol, row values, root algorithm, locks and publication checks remain.
+- New protocol checks prove all row frames precede the registration barrier,
+  success completes normally, and failure leaves an incomplete rejected body.
+  Actual PostgreSQL small legacy/root/profile paths pass; root paths require
+  encoding to start before registration is allowed to finish. Four scope/schema
+  cases also preserve concurrent-input rejection and now inject encoding failure
+  to prove the pending registration task is reaped and cache stays empty.
+- Focused evidence: 239 protocol/transfer checks, 7 cache checks, 3 real-PG small
+  paths and 4 real-PG fencing/failure paths pass; Ruff/diff checks pass.
+  `.codex/flow-v2-overlap-protocol.xml`, `flow-v2-overlap-cache.xml`,
+  `flow-v2-overlap-small.xml`, `flow-v2-overlap-fencing.xml` under `.codex/`.
+- Full separate-process PG/HTTP/client end/root + real Grid check passes for
+  40,003 rows: receive 37,773.21 ms, Grid preparation 5,674.50 ms, install/paint
+  497.76 ms, continuous request-to-paint 44,694.91 ms; extra client private
+  memory 374.754 MiB. Evidence: `.codex/flow-v2-overlap-widget.xml`.
+  Registration 3,775.14 ms overlaps encoding 6,867.67 ms: these stage times
+  must not be added. Earlier construction was 21,757.03 ms. Prior retained
+  terminal sample was 45,531.17 ms; both remain far above 15 seconds.
+- A preliminary inline-scalar canonical-hash experiment was rejected before
+  full-scale measurement: fair alternating 10,000-row streaming-hash medians
+  1,042.48 / 1,008.86 ms showed only about 3 percent benefit. All its code was
+  reverted; do not confuse it with this retained pipeline change.
+- Updated operating documentation; final generated docs/Gate remain deferred
+  to stable final shape. No production, migration, signing or cleanup work.
+  P1-P5 targets, P6/P7 and P8/P9 qualification remain incomplete.
+
 ### Bound compact scalar arrays without per-cell stack dispatch (2026-09-20)
 
 - The measured encoder hotspot now counts native scalar array cells directly

@@ -4205,6 +4205,12 @@ this internal mapping alongside legacy dictionaries. Use the FLOW canonical
 encoders (or `flow_json_default` for explicit JSON output), and `thaw_flow_value`
 when a mutable draft is required; raw `json.dumps` cannot encode value vectors.
 Wire formats, canonical hashes and encrypted cache plaintext remain compatible.
+Complete bundle encoding can overlap PostgreSQL registration of its already-built
+index. The encoder waits for successful registration immediately before emitting
+`end`; a rejected input fence therefore cannot produce a complete candidate.
+Encoding failure/cancellation joins or cancels the registration task, and only a
+successful full body enters the existing cache. No client activates preceding
+header/dictionary/row bytes without end, EOF and root verification.
 Complete bucket-index construction uses the pinned `orjson` runtime through
 `CanonicalJsonEncoder`. It preserves the existing sorted JSON bytes: floats
 retain Python's canonical representation, compact edit bindings expand their

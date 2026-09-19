@@ -735,6 +735,38 @@ def test_complete_flow_api_registers_fenced_digest_baseline(postgres_dsn, monkey
             assert not client.app.state.runtime_snapshot_cache._entries
             stale = client.get("/runtime/snapshots/manifest", params=params, headers=headers)
             assert stale.status_code == 404 and stale.json()["code"] == "runtime_flow_manifest_missing"
+
+            # An encoder failure must also reap its overlapping registration;
+            # leaving it alive could hold database resources past the response.
+            from anyio import from_thread
+
+            from business_api import runtime_snapshot_transfer as transfer
+            from business_api.read_models import ReadModelUnavailable
+
+            registration_started = asyncio.Event()
+            registration_closed = []
+
+            async def pending_registration(*args, **kwargs):
+                registration_started.set()
+                try:
+                    await asyncio.Event().wait()
+                finally:
+                    registration_closed.append(True)
+
+            async def require_started():
+                await asyncio.wait_for(registration_started.wait(), 5)
+
+            def failed_encoding(*args, **kwargs):
+                from_thread.run(require_started)
+                raise ReadModelUnavailable("injected encoding failure")
+
+            monkeypatch.setattr(repository, "register_flow_content_read", pending_registration)
+            monkeypatch.setattr(transfer, "encode_flow_bundle", failed_encoding)
+            failed = client.get("/runtime/snapshots", params=params, headers=headers)
+            assert failed.status_code == 503
+            assert failed.json()["code"] == "runtime_snapshot_unavailable"
+            assert registration_closed == [True]
+            assert not client.app.state.runtime_snapshot_cache._entries
     finally:
         provider.close()
 
@@ -2045,6 +2077,26 @@ def test_complete_flow_bundle_without_project_financial_publication(postgres_dsn
     from tests.test_business_api_runtime_events import _client, _headers
 
     monkeypatch.setenv("BUSINESS_PROJECT_PUBLICATION_MODE", "deferred_v1")
+
+    if flow_root and not extra_rows:
+        import asyncio
+
+        from business_api import runtime_snapshot_transfer as transfer
+
+        encoding_started = threading.Event()
+        original_parts = transfer._flow_bundle_parts
+        original_registration = PostgresBusinessRepository.register_flow_content_read
+
+        def parts_after_start(*args, **kwargs):
+            encoding_started.set()
+            yield from original_parts(*args, **kwargs)
+
+        async def registration_overlaps_encoding(self, *args, **kwargs):
+            assert await asyncio.to_thread(encoding_started.wait, 5), "registration still blocks encoding startup"
+            return await original_registration(self, *args, **kwargs)
+
+        monkeypatch.setattr(transfer, "_flow_bundle_parts", parts_after_start)
+        monkeypatch.setattr(PostgresBusinessRepository, "register_flow_content_read", registration_overlaps_encoding)
 
     if extra_rows:
         import importlib
