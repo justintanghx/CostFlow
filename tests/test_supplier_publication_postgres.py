@@ -26,6 +26,51 @@ from tests.test_project_analysis_outputs_postgres import _seed
 postgres_dsn = _postgres_dsn
 
 
+def test_vendor_coverage_uses_latest_leaf_across_projects_and_retains_org_count(postgres_dsn):
+    from business_api.vendor_supplier_jobs import (
+        _vendor_resolution_coverage_sql,
+        validate_vendor_resolution_coverage,
+    )
+
+    async def scenario():
+        repository = PostgresBusinessRepository(postgres_dsn)
+        try:
+            async with repository._pool.connection() as conn:
+                for record, deleted in (("shared", 0), ("peer", 0), ("deleted", 1)):
+                    await conn.execute("insert into source_transactions(org_id,source_key,record_key,source_batch_id,is_deleted) "
+                        "values('local','coverage',%s,'batch',%s)", (record, deleted))
+                for index, (record, project, revision, leaf) in enumerate((
+                    ("shared", "A", 2, True), ("shared", "B", 5, True),
+                    ("shared", "A", 99, False), ("peer", "C", 4, True), ("deleted", "D", 8, True),
+                ), 1):
+                    await conn.execute("insert into business_flow_projection_leaf_rows(org_id,source_key,record_key,"
+                        "record_id,row_id,level,sort_order,is_leaf,recognized_project_id,output_revision) "
+                        "values('local','coverage',%s,%s,%s,2,%s,%s,%s,%s)",
+                        (record, index, f"coverage:{index}", index, leaf, project, revision))
+                for index, (record, revision) in enumerate((("shared", 2), ("peer", 4)), 1):
+                    await conn.execute("insert into business_vendor_resolution_rows(org_id,source_key,record_key,record_id,"
+                        "source_batch_id,flow_output_revision,output_revision,effective_match_key) "
+                        "values('local','coverage',%s,%s,'batch',%s,1,'vendor:matched')", (record, index, revision))
+                full = await (await conn.execute(_vendor_resolution_coverage_sql(), ("local",))).fetchone()
+                assert full["organization_active_identity_count"] == full["active_identity_count"] == 2
+                assert full["current_resolution_count"] == full["stale_revision_count"] == 1
+                selected_sql = _vendor_resolution_coverage_sql(record_scoped=True)
+                params = ("local", ["coverage"], ["shared"])
+                selected = await (await conn.execute(selected_sql, params)).fetchone()
+                assert selected["organization_active_identity_count"] == 2 and selected["active_identity_count"] == 1
+                with pytest.raises(RuntimeError, match="stale_revision=1"):
+                    validate_vendor_resolution_coverage(selected)
+                await conn.execute("update business_vendor_resolution_rows set flow_output_revision=5 "
+                                   "where source_key='coverage' and record_key='shared'")
+                selected = await (await conn.execute(selected_sql, params)).fetchone()
+                assert validate_vendor_resolution_coverage(selected)["current_resolution_count"] == 1
+                assert selected["organization_active_identity_count"] == 2
+        finally:
+            await repository._pool.close()
+
+    _run_async(scenario())
+
+
 @pytest.mark.parametrize("field,value", [("recognized_cost_code", "01-01-0020"), ("split_amount", "125")])
 def test_record_scoped_vendors_publish_after_both_projects_flow_jobs(postgres_dsn, field, value):
     """Another project's pending vendor generation cannot deadlock either job."""
@@ -48,7 +93,8 @@ def test_record_scoped_vendors_publish_after_both_projects_flow_jobs(postgres_ds
             async with repository._pool.connection() as conn:
                 return await (await conn.execute("select leaf.record_key,leaf.recognized_project_id,leaf.split_amount,"
                     "leaf.recognized_cost_code,leaf.output_revision,vendor.flow_output_revision,"
-                    "vendor.recognized_vendor_name from business_flow_projection_leaf_rows leaf "
+                    "vendor.recognized_vendor_name,vendor.output_revision as vendor_output_revision,"
+                    "vendor.xmin::text as vendor_physical_version from business_flow_projection_leaf_rows leaf "
                     "join business_vendor_resolution_rows vendor using(org_id,source_key,record_key) "
                     "where leaf.org_id='local' and leaf.is_leaf order by leaf.record_key")).fetchall()
 
@@ -104,6 +150,7 @@ def test_record_scoped_vendors_publish_after_both_projects_flow_jobs(postgres_ds
                 with pytest.raises(RuntimeError, match="stale_revision=2"):
                     validate_vendor_resolution_coverage(coverage)
             for index, jobs in enumerate(operations):
+                before_vendor = await bindings()
                 vendor_id = next(job.job_id for job in jobs if job.job_type == "rebuild_vendor_resolution")
                 await run_one(vendor_id)
                 current = await bindings()
@@ -118,7 +165,9 @@ def test_record_scoped_vendors_publish_after_both_projects_flow_jobs(postgres_ds
                         "from business_vendor_resolution_outputs output cross join business_vendor_resolution_rows vendor "
                         "where output.job_id=%s and vendor.org_id='local' group by output.row_count,output.output_revision",
                         (vendor_id,))).fetchone()
-                    assert output["row_count"] == 2 and output["minimum"] == output["maximum"] == output["output_revision"]
+                    assert output["row_count"] == 2 and output["maximum"] == output["output_revision"]
+                    assert current[index]["vendor_output_revision"] == output["output_revision"]
+                    assert current[1 - index] == before_vendor[1 - index]
                     if index == 0:
                         coverage = await (await conn.execute(VENDOR_RESOLUTION_COVERAGE_SQL, ("local",))).fetchone()
                         with pytest.raises(RuntimeError, match="stale_revision=1"):

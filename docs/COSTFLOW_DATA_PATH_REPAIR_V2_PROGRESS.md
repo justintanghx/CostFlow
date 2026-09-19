@@ -19,6 +19,24 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Reject vendor coverage grouping experiment (2026-09-20)
+
+- Replaced DISTINCT ON temporarily with grouped maximum leaf revision. The
+  full source fixture preserved correctness but took 7,249ms, including 320ms
+  coverage SQL, versus the retained 6,358ms sample. Other phases also varied;
+  this does not establish causality, but shows no end-to-end benefit. Reverted
+  the product SQL. Evidence: `.codex/source-v2-vendor-group-scale.xml`.
+- The focused vendor tests exposed an obsolete global revision-stamp assertion.
+  The same two failures reproduced with the original SQL before changing tests
+  (`.codex/source-v2-vendor-original-control.xml`). The replacement assertion
+  binds changed rows to the new output and requires unchanged peer rows,
+  including xmin, to remain exact. Stale-revision rejection remains checked.
+- Added real PostgreSQL coverage for one source identity spanning projects:
+  coverage must use its latest leaf, ignore non-leaf/deleted inputs, and retain
+  the organization identity count even for record-scoped freshness checks.
+  All three cases pass on restored product SQL:
+  `.codex/source-v2-vendor-retained-contracts.xml`. No speedup claimed.
+
 ### Refresh source FLOW rollups only for affected projects (2026-09-20)
 
 - Added opt-in phase timing to the existing source-scale test. Baseline verified
