@@ -1799,10 +1799,10 @@ class FilteringMixin:
         except Exception as e:
             print(f"_v2_clear_all_view_filters warning: {e}")
 
-    def _v2_apply_header_filters_to_rows(self, rows, *, isolate_result=False):
+    def _v2_apply_header_filters_to_rows(self, rows, *, isolate_result=False, apply_flash=True):
         """Apply persisted v2 header filters/sorts to freshly built GridRows."""
         # R13: 本次导入/更新新增的流程行短暂标色(就地改 background, 须在下方提前 return 之前)。
-        if not isolate_result and hasattr(self, "_v2_apply_import_flash"):
+        if apply_flash and not isolate_result and hasattr(self, "_v2_apply_import_flash"):
             self._v2_apply_import_flash(rows)
         from costflow.services.grid_filter_sort import apply_header_state_to_hierarchy
 
@@ -1811,7 +1811,7 @@ class FilteringMixin:
                 from copy import deepcopy
 
                 selected = deepcopy(selected)
-                if hasattr(self, "_v2_apply_import_flash"):
+                if apply_flash and hasattr(self, "_v2_apply_import_flash"):
                     self._v2_apply_import_flash(selected)
             return selected
 

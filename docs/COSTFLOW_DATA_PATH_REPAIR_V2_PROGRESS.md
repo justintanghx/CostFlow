@@ -19,6 +19,31 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Remove duplicate display isolation from grouped FLOW filtering (2026-09-20)
+
+- The real header-filter path isolated all selected leaves, then cost-code
+  grouping deep-copied every leaf again. Extended the existing paint/isolation
+  test to flat and grouped modes and counted leaf copies: three leaves made
+  six copies before the fix (.codex/v2-flow-group-filter-copy-red.xml).
+- Grouped FLOW now performs read-only header selection, leaving isolation to
+  its existing group-child construction. Import highlighting is applied after
+  that copy. Flat presentation retains its original isolation. No canonical
+  identity, amount, filter or grouping semantics change.
+- Same 40,003-leaf grouped entry before/after: 6156.91ms to 3313.05ms through
+  actual Paint. Header selection/isolation fell from 3283.09ms to 55.37ms;
+  financial binding stayed about 202ms. Evidence:
+  .codex/v2-flow-group-filter-before.xml (expected duplicate-copy failure),
+  .codex/v2-flow-group-filter-single-copy-scale.xml (passes). One private copy
+  per leaf, exact displayed order, no download, isolated edits and import
+  highlight with unchanged base backgrounds are asserted.
+- Ten focused navigation/group/filter/failure cases passed before the final
+  highlight assertions; the complete grouped case then passed those assertions.
+  All 15 filter-cascade checks and the flat cloud highlight/isolation case also
+  passed (.codex/v2-flow-group-filter-cascade.xml).
+  Ruff and diff checks pass. This narrow fixture improves grouped filtering,
+  but remains above 200ms and does not qualify full-width memory, cold loading
+  or remaining P1-P9 acceptance. No final Gate or production action.
+
 ### Preserve project completion counts with packed FLOW values (2026-09-20)
 
 - Inspection of complete normalization found that project completion evidence

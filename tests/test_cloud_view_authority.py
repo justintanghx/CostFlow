@@ -13349,12 +13349,13 @@ def test_grid_row_copy_preserves_aliases_cycles_and_private_overlays():
     assert row.raw_cells["draft"] == ["pending"]
 
 
-def test_complete_cloud_flow_filter_isolates_display_through_paint(loaded_window, qapp, monkeypatch, record_property):
+@pytest.mark.parametrize("grouped", [False, True], ids=["flat", "grouped"])
+def test_complete_cloud_flow_filter_isolates_display_through_paint(loaded_window, qapp, monkeypatch, record_property, grouped):
     import os
 
     count = 40003 if os.environ.get("COSTFLOW_MEASURE_FLOW_FILTER") == "1" else 3
     window = loaded_window
-    window._v2_flow_group_by_cost_code = False
+    window._v2_flow_group_by_cost_code = grouped
     window._v2_hide_split_rows = False
     scope = _Scope("acct", "org", "project", "flow")
     runtime = _Runtime({"flow": _envelope(scope, marker="filter-measurement", flow_row_count=count)})
@@ -13371,6 +13372,15 @@ def test_complete_cloud_flow_filter_isolates_display_through_paint(loaded_window
     observer = _AuthoritativePaintObserver(grid, marker=None)
     grid.viewport().installEventFilter(observer)
     phases = {}
+    copies = []
+    original_copy = GridRow.__deepcopy__
+
+    def count_copy(row, memo):
+        if not row.is_group:
+            copies.append(row.row_id)
+        return original_copy(row, memo)
+
+    monkeypatch.setattr(GridRow, "__deepcopy__", count_copy)
 
     def measure(name):
         original = getattr(window, name)
@@ -13389,6 +13399,8 @@ def test_complete_cloud_flow_filter_isolates_display_through_paint(loaded_window
         measure(name)
     window._v2_grid_header_filters = {
         "flow_detail": HeaderFilterSpec(column_key="flow_detail", selected_values={"filter-measurement"})}
+    base_backgrounds = [row.background for row in window._v2_base_grid_rows]
+    window._v2_flash_record_ids = {window._v2_base_grid_rows[0].record_id}
     began = time.perf_counter()
     window._v2_apply_header_filters()
     grid.viewport().repaint()
@@ -13398,10 +13410,15 @@ def test_complete_cloud_flow_filter_isolates_display_through_paint(loaded_window
     for name, elapsed in phases.items():
         record_property("cloud_flow_filter_phase_" + name + "_ms", elapsed)
     assert observer.authoritative_paints > 0
-    assert len(grid.grid_model().rows()) == count
+    assert len([row for row in grid.grid_model().rows() if not row.is_group]) == count
+    assert len(copies) == count, "each filtered leaf needs exactly one private display copy"
     displayed = grid.grid_model().rows()
     assert [row.row_id for row in displayed] == [row.row_id for row in original_rows]
-    displayed[0].raw_cells["flow_detail"] = "display-only-edit"
+    from costflow.ui_colors import IMPORTED_NEW
+
+    assert next(row for row in displayed if not row.is_group).background == IMPORTED_NEW
+    assert [row.background for row in window._v2_base_grid_rows] == base_backgrounds
+    next(row for row in displayed if not row.is_group).raw_cells["flow_detail"] = "display-only-edit"
     assert window._v2_base_grid_rows[0].raw_cells["flow_detail"] == "filter-measurement"
     assert window._v2_cloud_snapshot is snapshot
     assert len(runtime.scopes) == downloads

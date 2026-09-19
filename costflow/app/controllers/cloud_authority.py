@@ -6579,7 +6579,12 @@ class CloudAuthorityMixin:
 
         if mode == ViewMode.FLOW:
             self._v2_cloud_filter_state_error = ""
-            rows = self._v2_apply_header_filters_to_rows(rows, isolate_result=True)
+            # Grouping creates private children below. Selection must remain
+            # read-only here so those children need only one isolation copy.
+            grouping = bool(self._v2_flow_group_by_cost_code)
+            rows = self._v2_apply_header_filters_to_rows(
+                rows, isolate_result=not grouping, apply_flash=not grouping,
+            )
             footer_scope = None
         else:
             rows, footer_scope = self._v2_cloud_filtered_rows_and_footer_scope(
@@ -6629,6 +6634,8 @@ class CloudAuthorityMixin:
                 flat_layout,
                 complete=complete,
             )
+            if grouping:
+                self._v2_apply_import_flash(display_rows)
         captured = _capture_cloud_grid_repaint_state(grid)
         # Capture panel conditions only when their local filtering result is
         # applied. Editing an unapplied panel or repainting the table must not
