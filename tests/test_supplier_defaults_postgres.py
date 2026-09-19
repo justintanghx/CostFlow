@@ -300,14 +300,18 @@ def test_refresh_payee_selection_preserves_leaf_manual_scope_and_supplier_audit(
     execute = AsyncCursor.execute
 
     async def compared_execute(self, query, params=None, **kwargs):
-        if "select distinct btrim(source.payee) as name" in str(query):
-            await execute(self, original_sql, params)
+        if "candidate_sources as materialized" in str(query):
+            await execute(self, original_sql, params[:3])
             before = await self.fetchall()
             await execute(self, query, params, **kwargs)
             after = await self.fetchall()
             expected = [{"name": name} for name in expected_by_source[params[1]]]
-            assert before == after == expected
-            assert canonical_content_hash(before) == canonical_content_hash(after)
+            assert before == expected
+            # The new query removes only labels already present in the active
+            # master; every other manual/source eligibility result is identical.
+            eligible_unknown = [row for row in before if row["name"] not in params[3]]
+            assert after == eligible_unknown
+            assert canonical_content_hash(eligible_unknown) == canonical_content_hash(after)
             comparisons.append(params[1])
         # Let the real helper consume its own actual cursor result normally.
         return await execute(self, query, params, **kwargs)
@@ -393,13 +397,24 @@ def test_refresh_payee_selection_preserves_leaf_manual_scope_and_supplier_audit(
     _run_async(scenario())
 
 
-def test_refresh_payee_selection_remains_bounded_before_source_statistics(postgres_dsn):
+def test_refresh_payee_selection_remains_bounded_before_source_statistics(postgres_dsn, monkeypatch, record_property):
     """A fresh source import must not pair every source with every eligible leaf."""
     import os
 
-    from psycopg import Connection, conninfo
+    from psycopg import AsyncCursor, Connection, conninfo
 
     from business_api.supplier_master import supplement_refresh_suppliers
+
+    execute = AsyncCursor.execute
+    plans = []
+
+    async def observe(cur, sql, params=None, **kwargs):
+        if "cross join lateral" in str(sql) and "cell_state manual" in str(sql):
+            await execute(cur, "explain (analyze,buffers,format json) " + str(sql), params)
+            plans.append((await cur.fetchone())["QUERY PLAN"][0]["Plan"])
+        return await execute(cur, sql, params, **kwargs)
+
+    monkeypatch.setattr(AsyncCursor, "execute", observe)
 
     # Only the existing isolated test schema uses controlled statistics. The
     # runtime still uses its real restricted role and unchanged planner settings.
@@ -438,6 +453,15 @@ def test_refresh_payee_selection_remains_bounded_before_source_statistics(postgr
                     await cur.execute("select count(*) as n from business_flow_projection_leaf_rows "
                                       "where org_id='local' and source_key='speed_lark' and is_leaf and output_revision=1")
                     assert (await cur.fetchone())["n"] == 40000
+                    def nodes(node):
+                        yield node
+                        for child in node.get("Plans", []):
+                            yield from nodes(child)
+                    assert len(plans) == 1
+                    leaf_rows = sum(node["Actual Rows"] * node["Actual Loops"] for node in nodes(plans[0])
+                                    if node.get("Alias") == "leaf" and "Scan" in node["Node Type"])
+                    record_property("supplier_candidate_leaf_rows", leaf_rows)
+                    assert leaf_rows == 1, "known exact suppliers must not probe every leaf"
         finally:
             await repository._pool.close()
 

@@ -168,6 +168,13 @@ They do not transfer per-code financial facts or presentation notes solely to
 validate a generation. Financial edits and project readers retain the complete
 values by default; both modes apply the same proof, dependency and terminal-job
 checks, including legacy proof compatibility and malformed-reference rejection.
+
+Supplier supplementation first removes source payee labels that exactly equal
+an active master label. It then probes eligible FLOW leaves and manual state
+only for the remaining source records, with a bounded indexed lookup that also
+works before import statistics exist. Other spelling/alias/fuzzy decisions stay
+in the existing resolver. Deleted suppliers remain candidates for restoration;
+refresh source scope, manual exclusions and cross-source stale repair are intact.
 Batch status SQL expands schema-v2 terminal coverage once per distinct
 organization/content-hash reference, then joins the shared membership map to
 projects. It does not rebuild the same JSON membership map for each project.

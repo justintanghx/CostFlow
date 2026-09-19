@@ -19,6 +19,35 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Exclude known supplier labels before probing FLOW/manual eligibility (2026-09-19)
+
+- Supplier supplementation was probing every eligible leaf and its source even
+  when the payee already exactly matched an active master and Python would skip
+  it. Do not simply restrict supplementation to imported rows: refresh also
+  restores deleted supplemental suppliers and repairs matching other sources.
+- The query now materializes active source candidates after exact active-label
+  exclusion, then uses a bounded lateral leaf/manual eligibility lookup. Names
+  not excluded still use the existing case/alias/fuzzy resolver. This preserves
+  any-eligible-leaf semantics, parent/deleted/blank exclusions and source scope.
+  There is no change to raw facts, identity, audit or supplier restoration rules.
+- Extended the existing 30,000-source / 40,000-leaf no-statistics regression to
+  count actual EXPLAIN leaf rows. Running the previous committed function in a
+  separate process (without editing/resetting the worktree) fails at **40,000**
+  rows; the new function passes at **1**, for the single unknown supplier.
+  Evidence: `.codex/supplier-candidate-before.xml` (expected failure),
+  `.codex/supplier-candidate-prefilter.xml`.
+- Nine supplier defaults/import/undo/rename/restore/manual/scope tests pass. The
+  differential SQL oracle still checks the prior full name set, then compares
+  the new candidate set after removing only currently exact master labels. An
+  initial observer mismatch was fixed to observe the new query, not ignored.
+  Two legacy/precise cross-source restoration paths also pass, preserving source
+  and FLOW bytes (`.codex/supplier-prefilter-cross-source-repair.xml`). Ruff and
+  diff checks pass.
+- This verifies processing-work reduction, not new end-to-end timing. The last
+  normal full-chain measurement remains 7,218.68 ms, above the five-second goal.
+  No full Gate, generated documents, production change, migration or release was
+  performed. The full V2 objective remains active and incomplete.
+
 ### Restrict current status reads before expanding historical financial bodies (2026-09-19)
 
 - Added optional `COSTFLOW_DIAGNOSE_GENERATION_SQL=1` to the existing scale test:

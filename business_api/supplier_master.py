@@ -76,26 +76,28 @@ async def supplement_refresh_suppliers(cur, job, *, source_key=""):
     masters = [dict(row) for row in await cur.fetchall()]
     resolver = supplier_resolver(masters)
     exact_names = {str(row["vendor_name"]).strip().casefold() for row in masters}
-    # Evaluate manual eligibility once per leaf before joining source records.
-    # Source identity is unique. Keep its lookup parameterized even before a
-    # fresh import has statistics, when a flattened join can rescan every leaf.
+    # Exact active labels never need supplementation, regardless of eligibility.
+    # Eliminate them before probing leaves/manual state. Keep the remaining
+    # lookup parameterized and bounded even on a fresh import without statistics.
+    exact_labels = sorted({str(row["vendor_name"]).strip() for row in masters})
     await cur.execute(
-        """with eligible_leaves as materialized (
-          select leaf.source_key,leaf.record_key from business_flow_projection_leaf_rows leaf
+        """with candidate_sources as materialized (
+          select source.source_key,source.record_key,btrim(source.payee) as name
+          from source_transactions source where source.org_id=%s and coalesce(source.is_deleted,0)=0
+            and (%s='' or source.source_key=%s) and nullif(btrim(source.payee),'') is not null
+            and not (btrim(source.payee)=any(%s::text[]))
+        )
+        select distinct source.name from candidate_sources source
+        cross join lateral (
+          select 1 from business_flow_projection_leaf_rows leaf
           where leaf.org_id=%s and leaf.is_leaf=true
+            and leaf.source_key=source.source_key and leaf.record_key=source.record_key
             and not exists(select 1 from cell_state manual where manual.org_id=leaf.org_id
               and manual.record_id=leaf.record_id and manual."column" in ('recognized_vendor_id','recognized_vendor_name')
               and coalesce(manual.is_user_modified,0)=1 and coalesce(manual.is_deleted,0)=0)
-        )
-        select distinct btrim(source.payee) as name from eligible_leaves leaf
-        cross join lateral (
-          select source.payee from source_transactions source
-          where source.source_key=leaf.source_key and source.record_key=leaf.record_key
-            and coalesce(source.is_deleted,0)=0 and (%s='' or source.source_key=%s)
           limit 1
-        ) source
-        where nullif(btrim(source.payee),'') is not null
-        order by name""", ("local", source_key, source_key),
+        ) eligible
+        order by source.name""", ("local", source_key, source_key, exact_labels, "local"),
     )
     groups = defaultdict(list)
     for row in await cur.fetchall():
