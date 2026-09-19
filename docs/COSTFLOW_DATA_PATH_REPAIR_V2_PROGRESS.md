@@ -19,6 +19,32 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Avoid expanding compact edit routes for dropdown discovery (2026-09-20)
+
+- Grid construction expanded each FlowEditBindings descriptor, including its
+  identity/revision/payload, only to read the fixed options_source. The new
+  expansion-count assertion failed on retained code in both non-admin route
+  cases: `.codex/flow-v2-dropdown-expansion-before.xml`.
+- Grid preparation and source candidate-directory rebinding now use one small
+  descriptor iterator that reads the shared fixed template for compact routes.
+  Expanded/legacy descriptors keep the existing path. Actual editing retains
+  complete bindings; no authority descriptor, value or OCC revision changes.
+- Four final Qt checks cover zero expansion in both paths, exact semantic
+  supplier ID, shared candidate catalogs, preserved old generations, immutable
+  bindings, and removal of non-admin raw-amount routes. Ruff passes. Evidence:
+  `.codex/flow-v2-dropdown-shared-paths.xml`.
+- Full 40,003-row PG/HTTP/separate-client/widget test passes: receive 37,807ms,
+  Grid preparation 5,301ms, request-through-paint 44,489ms; extra private memory
+  364.934MiB. Compared with retained 5,799ms Grid / 45,053ms whole sample, Grid
+  preparation is about half a second lower; other stages vary. Evidence:
+  `.codex/flow-v2-dropdown-template-scale.xml`. This remains far above 15 seconds.
+  Timing precedes extraction of the same iterator into the shared helper and
+  its use by candidate rebinding; final focused paths pass, source timing not
+  rerun. No warm-reopen, network/P95, two-client or full-V2 qualification claim.
+- Existing mutable GridRow overlays preclude blindly retaining prepared rows
+  across edits/navigation; no second row cache was added. Generated docs/full
+  Gate remain deferred until final V2 code shape. No production mutation.
+
 ### Measure complete-row-count FLOW confirmation through actual paint (2026-09-20)
 
 - Extended the existing real-window confirmation test with opt-in 40,003 rows

@@ -105,6 +105,14 @@ def _shared_candidate_payload(candidate_sources, source_key):
         message_key=parsed.message_key, revision=parsed.revision)
 
 
+def _cloud_dropdown_descriptors(mutations):
+    """Read fixed candidate sources without expanding compact edit routes."""
+    from costflow.services.flow_row_store import FlowEditBindings
+
+    return (((field, binding[0]["descriptor"]) for field, binding in dict.items(mutations))
+            if isinstance(mutations, FlowEditBindings) else mutations.items())
+
+
 def _rebind_flow_candidate_directories(snapshot, bases):
     """Replace display-only candidate references, preserving old generations."""
     sources = snapshot.payload.get("candidate_sources") or {}
@@ -118,7 +126,7 @@ def _rebind_flow_candidate_directories(snapshot, bases):
                 old = row.raw_cells.get("__cloud_dropdown_sources") or {}
                 updated = {}
                 differs = False
-                for field, descriptor in descriptors.items():
+                for field, descriptor in _cloud_dropdown_descriptors(descriptors):
                     source_key = descriptor.get("options_source") if isinstance(descriptor, dict) else None
                     if not source_key:
                         continue
@@ -6685,7 +6693,9 @@ class CloudAuthorityMixin:
                 if not is_admin_user:
                     field_mutations.pop("flow_amount", None)
             dropdown_sources: dict[str, _SharedDropdownCandidatePayload] = {}
-            for field_key, descriptor in field_mutations.items():
+            # Candidate source is a fixed template field. Expanding every
+            # identity/revision/payload route here defeats compact bindings.
+            for field_key, descriptor in _cloud_dropdown_descriptors(field_mutations):
                 if not isinstance(descriptor, dict):
                     continue
                 source_key = str(descriptor.get("options_source") or "").strip()

@@ -7177,18 +7177,22 @@ def test_cross_client_flow_amount_delta_repaints_group_and_footer_without_blank_
     assert _business_scopes(runtime) == [scope]
 
 
-def test_source_candidate_rebinding_shares_catalog_and_preserves_old_rows(monkeypatch):
+@pytest.mark.parametrize("compact", [False, True])
+def test_source_candidate_rebinding_shares_catalog_and_preserves_old_rows(monkeypatch, compact):
     import costflow.app.controllers.cloud_authority as authority
-    from costflow.services.flow_row_store import FlowRowStore
+    from costflow.services.flow_row_store import FlowEditBindings, FlowRowStore, freeze_flow_value
 
     source = {"vendor_master": {"state": "ready", "revision": "1",
         "options": [{"value": "vendor-a", "label": "Vendor A"}]}}
     old_candidate = authority._shared_candidate_payload(source, "vendor_master")
     display = [GridRow(str(i), i, 0, cells={"recognized_vendor_name": "Vendor A"},
         raw_cells={"__cloud_dropdown_sources": {"recognized_vendor_name": old_candidate}}) for i in range(20)]
+    template = freeze_flow_value({"descriptor": {"options_source": "vendor_master"}, "payload": {}})
     store = FlowRowStore({"scope_key": "project", "view_key": "flow", "schema": "flow_bucket_root.v1"},
-        [{"row_key": row.row_id, "field_mutations": {"recognized_vendor_name": {
-            "options_source": "vendor_master", "expected_revision": 7}}} for row in display])
+        [{"row_key": row.row_id, "field_mutations":
+            FlowEditBindings({"recognized_vendor_name": (template, row.row_id, 7, freeze_flow_value({}))})
+            if compact else {"recognized_vendor_name": {"options_source": "vendor_master", "expected_revision": 7}}}
+         for row in display])
     source["vendor_master"] = {"state": "ready", "revision": "2", "options": [
         {"value": "vendor-a", "label": "Vendor A"}, {"value": "vendor-b", "label": "Vendor B"}]}
     calls = []
@@ -7199,9 +7203,14 @@ def test_source_candidate_rebinding_shares_catalog_and_preserves_old_rows(monkey
         return parse(sources, key)
 
     monkeypatch.setattr(authority, "parse_candidate_source", counted_parse)
+    expanded = []
+    original_get = FlowEditBindings.__getitem__
+    monkeypatch.setattr(FlowEditBindings, "__getitem__",
+        lambda bindings, key: (expanded.append(key), original_get(bindings, key))[1])
     result = authority._rebind_flow_candidate_directories(SimpleNamespace(rows=store,
         payload={"candidate_sources": source}), {"base": display, "flow": list(display)})
     assert calls == ["vendor_master"]
+    assert expanded == []
     shared = result["base"][0].raw_cells["__cloud_dropdown_sources"]["recognized_vendor_name"]
     assert len(shared["options"]) == 2 and len(old_candidate["options"]) == 1
     for position, original in enumerate(display):
@@ -9341,11 +9350,18 @@ def test_complete_flow_grid_retains_compact_edit_bindings(loaded_window, monkeyp
                                   "payload": {"field_key": "remark"}})
     binding = (template, "1", "7", freeze_flow_value({"row_id": "1"}))
     bindings = FlowEditBindings({"remark": binding, **({"flow_amount": binding} if raw_amount_route else {})})
-    store = FlowRowStore({}, [{"row_key": str(index), "values": {"remark": "retained"},
+    vendor_template = freeze_flow_value({"descriptor": {"entity_type": "split_row",
+        "field_key": "recognized_vendor_name", "options_source": "vendor_master"},
+        "payload": {"field_key": "recognized_vendor_name"}})
+    bindings = FlowEditBindings({**{field: value for field, value in dict.items(bindings)},
+        "recognized_vendor_name": (vendor_template, "1", "7", freeze_flow_value({"row_id": "1"}))})
+    store = FlowRowStore({}, [{"row_key": str(index), "values": {"remark": "retained", "recognized_vendor_name": "Supplier"},
                               "field_mutations": bindings, "field_revisions": {"remark": 7}}
                              for index in range(2)])
     snapshot = SimpleNamespace(rows=store, revision="7", presentation={},
-        payload={"candidate_sources": {"contract_ledger": {"state": "ready_empty", "entries": []}}})
+        payload={"candidate_sources": {"contract_ledger": {"state": "ready_empty", "entries": []},
+            "vendor_master": {"state": "ready", "revision": "v1", "message_key": "",
+                "options": [{"label": "Supplier", "value": "supplier-id"}]}}})
     context = _CloudGridContext(ViewMode.FLOW, frozenset(), tuple(visible_columns(ViewMode.FLOW, set())), "en", False, {})
     original = cloud_dropdown_candidates.iter_bound_contract_candidates
     consumed = []
@@ -9369,10 +9385,21 @@ def test_complete_flow_grid_retains_compact_edit_bindings(loaded_window, monkeyp
 
     monkeypatch.setattr(cloud_dropdown_candidates, "iter_bound_contract_candidates", streamed)
     monkeypatch.setattr(cloud_authority, "_display_value", measured)
+    expanded = []
+    expand_binding = FlowEditBindings.__getitem__
+
+    def tracked_binding(bindings, field):
+        expanded.append(field)
+        return expand_binding(bindings, field)
+
+    monkeypatch.setattr(FlowEditBindings, "__getitem__", tracked_binding)
     rows, _, metadata = loaded_window._v2_cloud_grid_rows_with_metadata(snapshot, ViewMode.FLOW, prepared_context=context)
+    assert expanded == [], "Grid dropdown discovery must not materialize per-row authority routes"
     assert len(rows) == 2 and consumed == ["0", "1"] and not formatted
     assert [row.cells["remark"] for row in rows] == ["retained", "retained"]
     assert formatted == ["0", "1"]
+    assert all(row.semantic_edit_values["recognized_vendor_name"] == "supplier-id" for row in rows)
+    assert rows[0].raw_cells["__cloud_dropdown_sources"]["recognized_vendor_name"] is rows[1].raw_cells["__cloud_dropdown_sources"]["recognized_vendor_name"]
     for identity, meta in metadata.items():
         assert meta["field_revisions"] is store.row(identity)["field_revisions"]
         with pytest.raises(TypeError):
