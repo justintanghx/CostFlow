@@ -9220,6 +9220,84 @@ def test_released_flow_wire_url_survives_localized_attachment_display(loaded_win
     assert rows[0].raw_cells["flow_url"] == url
 
 
+@pytest.mark.parametrize("hidden", [set(), {"remark"}])
+def test_complete_flow_grid_does_not_format_internal_metadata(loaded_window, monkeypatch, hidden):
+    from costflow.app.controllers import cloud_authority
+    from costflow.services.flow_row_store import FlowRowStore
+
+    internal = {"nested": ["not a table column"] * 1000}
+    snapshot = SimpleNamespace(rows=FlowRowStore(
+        {"scope_key": "project", "view_key": "flow", "revision": "r1"},
+        [{"row_key": "flow-1", "record_id": 7, "values": {
+            "remark": "visible business text", "_private_proof": internal}}]),
+        presentation={"contract": {"field_aliases": {}}}, revision="r1")
+    original = cloud_authority._display_value
+    formatted = []
+
+    def measured(value, **kwargs):
+        formatted.append(kwargs.get("field_key"))
+        return original(value, **kwargs)
+
+    monkeypatch.setattr(cloud_authority, "_display_value", measured)
+    rows, _, _ = loaded_window._v2_cloud_grid_rows_with_metadata(snapshot, ViewMode.FLOW, hidden_keys=hidden)
+    assert rows[0].cells["remark"] == "visible business text"
+    assert rows[0].raw_cells["_private_proof"] == internal
+    assert "_private_proof" not in rows[0].cells
+    assert "_private_proof" not in formatted
+
+
+@pytest.mark.parametrize("raw_amount_route", [False, True])
+def test_complete_flow_grid_retains_compact_edit_bindings(loaded_window, monkeypatch, raw_amount_route):
+    from costflow.app.controllers.cloud_authority import _CloudGridContext
+    from costflow.services import cloud_dropdown_candidates
+    from costflow.services.flow_row_store import FlowEditBindings, FlowRowStore, freeze_flow_value
+    from costflow.views.grid_columns import visible_columns
+
+    template = freeze_flow_value({"descriptor": {"entity_type": "split_row", "field_key": "remark"},
+                                  "payload": {"field_key": "remark"}})
+    binding = (template, "1", "7", freeze_flow_value({"row_id": "1"}))
+    bindings = FlowEditBindings({"remark": binding, **({"flow_amount": binding} if raw_amount_route else {})})
+    store = FlowRowStore({}, [{"row_key": str(index), "values": {"remark": "retained"},
+                              "field_mutations": bindings} for index in range(2)])
+    snapshot = SimpleNamespace(rows=store, revision="7", presentation={},
+        payload={"candidate_sources": {"contract_ledger": {"state": "ready_empty", "entries": []}}})
+    context = _CloudGridContext(ViewMode.FLOW, frozenset(), tuple(visible_columns(ViewMode.FLOW, set())), "en", False, {})
+    original = cloud_dropdown_candidates.iter_bound_contract_candidates
+    consumed = []
+
+    def streamed(*args, **kwargs):
+        for row in original(*args, **kwargs):
+            consumed.append(row["row_key"])
+            yield row
+            # Resuming candidate generation must follow this row's formatting.
+            assert formatted == consumed
+
+    from costflow.app.controllers import cloud_authority
+
+    display = cloud_authority._display_value
+    formatted = []
+
+    def measured(value, **kwargs):
+        if kwargs.get("field_key") == "remark":
+            formatted.append(str(len(formatted)))
+        return display(value, **kwargs)
+
+    monkeypatch.setattr(cloud_dropdown_candidates, "iter_bound_contract_candidates", streamed)
+    monkeypatch.setattr(cloud_authority, "_display_value", measured)
+    rows, _, metadata = loaded_window._v2_cloud_grid_rows_with_metadata(snapshot, ViewMode.FLOW, prepared_context=context)
+    assert len(rows) == 2 and formatted == ["0", "1"]
+    for meta in metadata.values():
+        retained = meta["field_mutations"]
+        assert isinstance(retained, FlowEditBindings)
+        assert retained["remark"] == bindings["remark"]
+        assert "flow_amount" not in retained
+        if not raw_amount_route:
+            assert retained is bindings
+        with pytest.raises(TypeError):
+            retained["remark"]["payload"]["row_id"] = "other"
+    assert ("flow_amount" in bindings) == raw_amount_route
+
+
 def test_hierarchical_flow_continuation_rebuilds_verified_cumulative_snapshot(
     loaded_window,
     monkeypatch,

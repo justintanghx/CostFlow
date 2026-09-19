@@ -6580,9 +6580,13 @@ class CloudAuthorityMixin:
         prepared_context=None,
         cancelled=None,
     ) -> tuple[list[GridRow], bool, dict[str, dict[str, Any]]]:
+        from costflow.services.flow_row_store import FlowEditBindings
+
         context = prepared_context or _capture_cloud_grid_context(self, mode, hidden_keys=hidden_keys)
         columns = context.columns
         all_keys = {column.key for column in columns}
+        display_keys = ({column.key for column in visible_columns(mode, set())}
+                        if mode == ViewMode.FLOW else all_keys)
         column_by_key = {column.key: column for column in columns}
         presentation = getattr(snapshot, "presentation", {}) or {}
         contract = presentation.get("contract") if isinstance(presentation, dict) else {}
@@ -6598,12 +6602,12 @@ class CloudAuthorityMixin:
             candidate_sources = context.candidate_sources
         source_rows = snapshot.rows
         if mode in {ViewMode.FLOW, ViewMode.COST_CODE, ViewMode.OFF_PROCESS_COST} and "contract_ledger" in candidate_sources:
-            from costflow.services.cloud_dropdown_candidates import bind_contract_candidates
+            from costflow.services.cloud_dropdown_candidates import iter_bound_contract_candidates
 
             # Page one carries the scope-bound catalog once. New page/code
             # combinations and assembled caches reuse the same display rule.
             candidate_sources = dict(candidate_sources)
-            source_rows = bind_contract_candidates(source_rows, candidate_sources,
+            source_rows = iter_bound_contract_candidates(source_rows, candidate_sources,
                 allocation_lines=mode in {ViewMode.FLOW, ViewMode.COST_CODE}
                 and candidate_sources.get("contract_ledger", {}).get("allocation_selection_version") == 1)
         parsed_candidate_sources: dict[str, _SharedDropdownCandidatePayload] = {}
@@ -6635,15 +6639,20 @@ class CloudAuthorityMixin:
                 source_values = dict(source_values)
             display_values = _cloud_display_values(
                 source_values,
-                visible_keys=all_keys,
+                visible_keys=display_keys,
                 contract_aliases=contract_aliases,
+                column_fields_only=mode == ViewMode.FLOW,
             )
             editable = {str(key) for key in item.get("editable_fields", ()) if str(key) in all_keys}
             if not is_admin_user:
                 editable.discard("flow_amount")
-            field_mutations = dict(item.get("field_mutations") or {})
-            if not is_admin_user:
-                field_mutations.pop("flow_amount", None)
+            bindings = item.get("field_mutations") or {}
+            if mode == ViewMode.FLOW and isinstance(bindings, FlowEditBindings):
+                field_mutations = bindings if is_admin_user else bindings.without("flow_amount")
+            else:
+                field_mutations = dict(bindings)
+                if not is_admin_user:
+                    field_mutations.pop("flow_amount", None)
             dropdown_sources: dict[str, _SharedDropdownCandidatePayload] = {}
             for field_key, descriptor in field_mutations.items():
                 if not isinstance(descriptor, dict):
@@ -6835,6 +6844,8 @@ class CloudAuthorityMixin:
             getattr(self, "_v2_hidden_keys", set()),
         )
         visible_keys = {column.key for column in visible_columns_for_mode}
+        display_keys = ({column.key for column in visible_columns(mode, set())}
+                        if mode == ViewMode.FLOW else visible_keys)
         column_by_key = {column.key: column for column in visible_columns_for_mode}
         seen: set[int] = set()
 
@@ -6861,8 +6872,9 @@ class CloudAuthorityMixin:
                 )
                 display_values = _cloud_display_values(
                     source_values,
-                    visible_keys=visible_keys,
+                    visible_keys=display_keys,
                     contract_aliases=contract_aliases,
+                    column_fields_only=mode == ViewMode.FLOW,
                 )
                 cells.update(
                     {
@@ -8567,10 +8579,12 @@ def _cloud_display_values(
     *,
     visible_keys: set[str],
     contract_aliases: dict[str, Any],
+    column_fields_only: bool = False,
 ) -> dict[str, Any]:
     """Resolve canonical visible fields without translating business values."""
 
-    display_values = dict(source_values)
+    display_values = ({key: source_values[key] for key in visible_keys if key in source_values}
+                      if column_fields_only else dict(source_values))
     for visible_key in visible_keys:
         current = display_values.get(visible_key)
         if not _missing_presentation_value(current):

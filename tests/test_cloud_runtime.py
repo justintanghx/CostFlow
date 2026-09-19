@@ -1778,7 +1778,7 @@ def test_contiguous_flow_manifest_503_does_not_advance_cursor_before_verified_re
     )
 
     def packet(value):
-        payload = _ui_payload([{"id": "1", "amount": value}])
+        payload = _ui_payload([{"id": "1", "split_amount": value}])
         payload["paging"] = {"cursor": "", "next_cursor": "", "has_more": False,
                              "page_count": 1, "total_count": 1,
                              "full_content_hash": canonical_flow_content_hash(payload["rows"]),
@@ -1788,8 +1788,12 @@ def test_contiguous_flow_manifest_503_does_not_advance_cursor_before_verified_re
 
     before, after = packet("1"), packet("2")
     m1, m2 = _manifest("r1", before, 1), _manifest("r2", after, 2)
-    event = ChangeEvent(sequence=2, scope=_scope(), revision="r2", content_hash=m2.content_hash,
-                        previous_content_hash=m1.content_hash, event_type="mutation", payload={})
+    # Unknown event kinds intentionally bypass legacy manifest-based patches.
+    # Use a real admitted event so the queued 503s actually test that boundary.
+    event = ChangeEvent(sequence=2, scope=_scope(), revision="2", content_hash=m2.content_hash,
+                        previous_content_hash=m1.content_hash, event_type="mutation",
+                        payload={"row_id": "1", "split_amount": "2", "revision": 2},
+                        entity_type="split_row", entity_id="1", field_key="split_amount", operation="update")
     error = HttpxCloudRuntimeAdapter._error_from_response(503, {"code": code, "message": "synthetic read status"})
     adapter = _Adapter([m1, error, error, m2], [_envelope(m1, before), _envelope(m2, after)], [[event]])
     store = VerifiedSnapshotStore(tmp_path / "contiguous.sqlite", protector=_Protector())
@@ -1821,6 +1825,10 @@ def test_contiguous_flow_manifest_503_does_not_advance_cursor_before_verified_re
         assert waiting.sequence == 1
         assert waiting.event_type == expected_event
         assert runtime._known_hashes[_scope_key(_scope())] == m1.content_hash
+        assert runtime._memory_snapshots[_scope_key(_scope())].payload == before
+        assert store.load_page(_scope(), cursor="", revision="r1", event_sequence=1,
+                               logical_hash=before["paging"]["logical_hash"]).payload == before
+        assert adapter.manifest_calls == (3 if code == "runtime_snapshot_pending" else 2)
         assert adapter.snapshot_calls == 1
         recovered = next(changes)
         assert recovered.event_type == "snapshot_reloaded"

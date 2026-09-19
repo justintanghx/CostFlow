@@ -4205,6 +4205,16 @@ this internal mapping alongside legacy dictionaries. Use the FLOW canonical
 encoders (or `flow_json_default` for explicit JSON output), and `thaw_flow_value`
 when a mutable draft is required; raw `json.dumps` cannot encode value vectors.
 Wire formats, canonical hashes and encrypted cache plaintext remain compatible.
+The FLOW Grid adapter formats declared table columns (including user-hidden
+columns) rather than internal proof/structure fields. Raw values remain available
+for edits, exports and attachment lookup. Contract candidates bind one row at a
+time. Grid metadata retains immutable `FlowEditBindings`; removing a forbidden
+raw-amount route filters its compact binding without expanding the remaining
+routes. Other views retain their existing display-field behavior.
+The existing isolated complete-FLOW PostgreSQL test can include real Grid-row
+preparation with `COSTFLOW_MEASURE_FLOW_GRID=1`. It reports preparation time,
+memory, complete row counts and request-through-preparation wall time separately;
+this does not include widget installation or paint and is not GUI qualification.
 This does not yet eliminate Grid display/raw-cell copies or complete the P5
 whole-client memory and latency qualification.
 

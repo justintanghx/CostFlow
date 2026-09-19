@@ -71,6 +71,13 @@ class FlowEditBindings(FlowValueDict):
     def copy(self):
         return {key: self[key] for key in self}
 
+    def without(self, key):
+        """Filter a presentation-forbidden field without expanding other routes."""
+        if key not in self:
+            return self
+        return FlowEditBindings({field: dict.__getitem__(self, field)
+                                 for field in self if field != key})
+
     def __eq__(self, other):
         if not isinstance(other, dict):
             return NotImplemented

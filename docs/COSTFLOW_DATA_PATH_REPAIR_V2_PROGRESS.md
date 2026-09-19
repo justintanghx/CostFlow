@@ -19,6 +19,55 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Measure and reduce complete FLOW Grid preparation (2026-09-19)
+
+- Resolved the previous two recovery-test failures by correcting their event
+  fixture: empty entity/field events bypass the incremental manifest path, so
+  the queued 503 responses never represented the asserted pending recovery.
+  The fixture now submits a typed split-amount event. All cursor, pending,
+  verification and recovery assertions remain, with extra checks for unchanged
+  memory/page cache and actual manifest call counts. No product SSE behavior
+  changed. The runtime FLOW selection is 44 passed (`.codex/flow-recovery-runtime-selection.xml`).
+- Added optional real Grid-row preparation to the existing separate-process
+  PostgreSQL/API/client test. First 40,003-row measurement: verified bundle
+  42,946.60 ms, client extra private memory 230,371,328 bytes; Grid preparation
+  alone 7,777.62 ms and a further 693,084,160 private bytes. This disproves
+  whole-client memory acceptance based only on the decoded row store. Evidence:
+  `.codex/flow-full-grid-preparation.xml`. That first artifact's combined timing
+  sums load/preparation and excludes import/setup; the current harness instead
+  records one continuous request-through-preparation clock.
+- FLOW now formats declared columns, preserving hidden formal columns and all
+  raw business fields, without stringifying internal metadata. Contract candidate
+  binding uses the existing iterator rather than retaining a complete temporary
+  row list. Grid edit metadata keeps immutable shared bindings; filtering the
+  forbidden raw-amount field does not expand all remaining routes. No source
+  value, permission, candidate identity or canonical hash is changed.
+- Thirteen focused real-window checks pass, including language/attachment
+  behavior, hidden-column preservation, per-row candidate consumption and compact
+  route retention (`.codex/flow-grid-compact-bindings.xml`). Full-scale candidate
+  evidence and the remaining qualification boundary are recorded below.
+- Candidate 40,003-row Grid preparation extra private memory fell from
+  **693,084,160 to 348,565,504 bytes** (49.7% lower). Time did not improve:
+  8,123.38 ms versus 7,777.62 ms. Verified load was 45,080.68 ms; continuous
+  request-through-preparation was 53,727.52 ms. The same process's peak minus
+  pre-request baseline is 600,707,072 bytes, still above 384 MiB; widget install
+  and paint remain excluded. Full data/root checks passed; 15 seconds remains
+  unmet (`.codex/flow-grid-streamed-compact.xml`). This is a memory improvement,
+  not demonstrated end-to-end speed improvement or completed P5 acceptance.
+- Candidate/dropdown and complete bundle contracts: 181 passed
+  (`.codex/flow-grid-candidate-bundle-contracts.xml`). Raw-cell dictionaries,
+  display strings and Grid presentation containers still duplicate data; further
+  changes must preserve their edit/export/language consumers. No full Gate,
+  generated-doc pass, migration, production write or release in this slice.
+- The four new Grid regressions fail when only the prior committed Grid method
+  is substituted in memory: internal metadata becomes display strings and the
+  candidate list is consumed before formatting begins. The current method
+  passes those same tests. Evidence: `.codex/flow-grid-prior-method-red.xml`;
+  no checkout files were reverted to run this control.
+- Four existing real-window edit/candidate-rebinding paths also pass
+  (`.codex/flow-grid-edit-consumers.xml`). Focused Ruff and whitespace checks
+  pass. This remains a partial implementation checkpoint, not overall delivery.
+
 ### Retain shared column layouts on the desktop (2026-09-19)
 
 - Server normalization already used compact value vectors, but bundle decoding

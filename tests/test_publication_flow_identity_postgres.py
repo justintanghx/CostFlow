@@ -226,6 +226,7 @@ def _isolated_flow_client(url, expected_rows, pipe, expand_edits=False, row_enco
             "X-CostFlow-Presentation-Contract": PRESENTATION_CONTRACT_VERSION,
             "X-CostFlow-Flow-Root": "flow_bucket_root.v1", "X-CostFlow-Flow-Row-Hash": "flow_row_buckets.v1"}
         with httpx.Client(trust_env=False) as collector.client:
+            request_started = time.perf_counter()
             cpu_started = time.process_time()
             request = {"path": "/runtime/snapshots",
                 "params": {"scope_key": "project-1", "view_key": "flow", "complete_flow": "true"},
@@ -257,9 +258,39 @@ def _isolated_flow_client(url, expected_rows, pipe, expand_edits=False, row_enco
         assert len(rows) == expected_rows
         assert len({row["row_key"] for row in rows}) == expected_rows
         assert measurements["verified_end"] is True
+        grid_report = None
+        if os.environ.get("COSTFLOW_MEASURE_FLOW_GRID") == "1":
+            from types import SimpleNamespace
+
+            from costflow.app.controllers.cloud_authority import (
+                CloudAuthorityMixin,
+                _CloudGridContext,
+            )
+            from costflow.views.grid_columns import ViewMode, visible_columns
+            from scripts.phase9_staging_client_performance import _FlowProcessMemory
+
+            snapshot = SimpleNamespace(rows=rows, payload=payload["payload"],
+                presentation=payload["payload"].get("presentation", {}), revision=payload["revision"])
+            context = _CloudGridContext(ViewMode.FLOW, frozenset(),
+                tuple(visible_columns(ViewMode.FLOW, set())), "en", False, {})
+            sampler = _FlowProcessMemory()
+            sampler.start()
+            started = time.perf_counter()
+            grid_rows, _, grid_metadata = CloudAuthorityMixin._v2_cloud_grid_rows_with_metadata(
+                None, snapshot, ViewMode.FLOW, prepared_context=context)
+            grid_elapsed = (time.perf_counter() - started) * 1000
+            grid_memory = sampler.finish()
+            assert len(grid_rows) == len(grid_metadata) == expected_rows
+            assert [row.row_id for row in grid_rows] == [row["row_key"] for row in rows]
+            grid_report = {"prepare_ms": grid_elapsed, "process_memory": grid_memory,
+                "rows": len(grid_rows), "display_cells": sum(len(row.cells) for row in grid_rows),
+                "raw_cells": sum(len(row.raw_cells) for row in grid_rows),
+                "request_through_grid_prepare_ms": (time.perf_counter() - request_started) * 1000,
+                "includes_widget_install_or_paint": False}
         pipe.send({"client_measurements": measurements, "elapsed_ms": elapsed, "rows": len(rows),
             "client_cpu_ms": cpu_ms, "content_hash": payload["content_hash"], "expanded_edits": expand_edits,
-            "row_encoding": row_encoding, **({"cpu_profile": profile_report} if profile_report is not None else {})})
+            "row_encoding": row_encoding, **({"cpu_profile": profile_report} if profile_report is not None else {}),
+            **({"grid_preparation": grid_report} if grid_report is not None else {})})
     except Exception as exc:
         pipe.send({"error": type(exc).__name__})
         raise
