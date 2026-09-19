@@ -19,6 +19,30 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Reject cached array-bound layouts after complete FLOW measurement (2026-09-20)
+
+- Tested a direct response to the current encoder profile: per-bundle bounded
+  type-layout plans (128 entries) for native arrays, using native item getters
+  and string/integer sizing while retaining nested traversal and byte/node caps.
+  Every row rechecked actual scalar types. No cap, source field or hash changed.
+- 181 bundle protocol tests and 71 transfer tests passed, including comparison
+  against the retained bound traversal for type changes, integer extremes,
+  non-ASCII/control text, nested immutable values, long fields, circular input
+  and cache limits. Evidence: .codex/flow-v2-array-bounds-contract.xml and
+  .codex/flow-v2-array-bounds-limits.xml.
+- A synthetic 10,000-call probe improved 280ms to 191ms, but the real 40,003-row
+  PG/HTTP/independent-client/end/EOF/root/Grid-paint run did not establish a gain:
+  complete receipt 38,937.89ms, Grid preparation 5,377.02ms, request through paint
+  45,435.15ms, extra private memory 364.895MiB; encoder 7,940.72ms. Evidence:
+  .codex/flow-v2-array-bounds-scale.xml. Retained earlier whole sample remains
+  44.49s with an approximately 7.51s encoder stage. Single-run differences are
+  not statistical proof, but do not justify this added cache and dispatch.
+- Reverted both product files and the dedicated experimental test. Retain no
+  layout-cache implementation or speedup claim. Do not repeat this attempt
+  without new evidence. No generated docs/full Gate or production operations;
+  complete V2 acceptance remains open.
+
+
 ### Locate current complete FLOW encoder CPU cost (2026-09-20)
 
 - Reused existing opt-in stage profiling on the current retained code; no
