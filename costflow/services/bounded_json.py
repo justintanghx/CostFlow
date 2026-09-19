@@ -5,6 +5,67 @@ import json
 from .flow_column_values import FlowColumnValues, flow_json_default
 
 
+class CanonicalJsonEncoder:
+    """Encode the existing canonical bytes, sharing only immutable subtrees.
+
+    Native JSON float formatting is not the Python canonical contract. Encode
+    those scalars with the original encoder; unsupported native values fall
+    back to that encoder for the whole fact, preserving legacy rejection rules.
+    The cache belongs to one complete index build and is strictly bounded.
+    """
+
+    def __init__(self):
+        from .flow_row_store import FlowEditBindings, FlowValueDict, FlowValueList
+
+        try:
+            import orjson
+        except ImportError:
+            orjson = None
+        self.native = orjson
+        self.encoder = json.JSONEncoder(ensure_ascii=False, sort_keys=True,
+            separators=(",", ":"), allow_nan=False, default=flow_json_default)
+        self.shared = {}
+        self.immutable = (FlowValueDict, FlowValueList)
+        self.bindings = FlowEditBindings
+
+    def encode(self, value):
+        if self.native is not None:
+            try:
+                return self.native.dumps(self._prepare(value), option=self.native.OPT_SORT_KEYS)
+            except (TypeError, ValueError, RecursionError):
+                pass
+        return self.encoder.encode(value).encode("utf-8")
+
+    def _prepare(self, value):
+        kind = type(value)
+        if value is None or kind in (str, int, bool):
+            return value
+        if kind is float:
+            return self.native.Fragment(self.encoder.encode(value).encode("utf-8"))
+        shared = kind in self.immutable and len(value) <= 64
+        if shared:
+            saved = self.shared.get(id(value))
+            if saved is not None and saved[0] is value:
+                return saved[1]
+        if kind is self.bindings:
+            result = {}
+            for key, (template, identity, revision, variable) in dict.items(value):
+                result[key] = {**self._prepare(template["descriptor"]), "entity_id": self._prepare(identity),
+                    "expected_revision": self._prepare(revision),
+                    "payload": {**self._prepare(template["payload"]), **self._prepare(variable)}}
+        elif kind in (dict, FlowColumnValues, self.immutable[0]):
+            if any(type(key) is not str for key in value):
+                raise TypeError("native canonical objects require string keys")
+            result = {key: self._prepare(item) for key, item in value.items()}
+        elif kind in (list, tuple, self.immutable[1]):
+            result = [self._prepare(item) for item in value]
+        else:
+            raise TypeError("native canonical value is unsupported")
+        if shared and len(self.shared) < 256:
+            self.shared[id(value)] = (value, result)
+        return result
+
+
 def canonical_json_parts(payload):
     """Preserve sorted JSON bytes, encoding bounded whole facts in C.
 

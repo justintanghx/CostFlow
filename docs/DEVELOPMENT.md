@@ -4205,6 +4205,14 @@ this internal mapping alongside legacy dictionaries. Use the FLOW canonical
 encoders (or `flow_json_default` for explicit JSON output), and `thaw_flow_value`
 when a mutable draft is required; raw `json.dumps` cannot encode value vectors.
 Wire formats, canonical hashes and encrypted cache plaintext remain compatible.
+Complete bucket-index construction uses the pinned `orjson` runtime through
+`CanonicalJsonEncoder`. It preserves the existing sorted JSON bytes: floats
+retain Python's canonical representation, compact edit bindings expand their
+exact descriptors, and unsupported native values use the standard encoder.
+A per-construction cache holds at most 256 immutable subtrees; incremental
+hashing still uses the standard encoder and must yield identical roots.
+Missing native support retains correctness through that standard path, but
+does not qualify the faster timing. Install the pinned desktop/API requirements.
 The FLOW Grid adapter formats declared table columns (including user-hidden
 columns) rather than internal proof/structure fields. Raw values remain available
 for edits, exports and attachment lookup. Contract candidates bind one row at a

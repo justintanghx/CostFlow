@@ -19,6 +19,45 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Preserve canonical bytes with native complete-row encoding (2026-09-19)
+
+- A new complete-row hash profile identifies 6.62 seconds in hashing, including
+  5.82 seconds in JSON dumps versus 0.54 seconds expanding edit descriptors.
+  Evidence: `.codex/flow-v2-bucket-cpu-profile.xml`. This supports replacing
+  the encoding work rather than retrying rejected descriptor-fragment stitching.
+- Complete bucket construction now uses `CanonicalJsonEncoder` in the existing
+  bounded JSON module. It prepares the exact expanded data for pinned orjson
+  3.12.0, retains Python's float bytes through fragments, and falls back to the
+  original encoder for unsupported values. At most 256 immutable subtrees are
+  retained per construction. Standard incremental hashes, schema, signatures,
+  full-content checks and all row values remain unchanged.
+- Both desktop/API requirements pin the dependency. Checked upstream semantics:
+  [orjson serialization documentation](https://github.com/ijl/orjson#serialize).
+  The native wheel is installed locally; the initial isolated probe remains in
+  `.codex/orjson-probe`. No production installation or package build occurred.
+- Final bundle contracts: 167 passed, including 1,000 seeded numeric/Unicode
+  samples, negative zero/exponents, large integers, invalid/circular values,
+  compact bindings, standard-incremental root parity and missing-native fallback.
+  Cache contracts: 20 passed, including protected block readback, delta writes,
+  failed-transaction preservation and unbound-root rejection. Ruff passes.
+  Evidence: `.codex/flow-v2-native-json-final-contracts.xml` and
+  `.codex/flow-v2-native-json-cache-contracts.xml`.
+- A final guard sends unknown container subclasses to the standard encoder,
+  including a custom mapping that emits duplicate JSON keys; two focused
+  parity cases pass (`.codex/flow-v2-native-json-subclass-contracts.xml`). The
+  full timing below precedes that guard and covers the unchanged native types.
+- Diagnostic full sample: 40,003 verified rows, hash stage 4,837.27 ms,
+  request-through-real-paint 47,677.32 ms, extra client private memory
+  375.6875 MiB (`.codex/flow-v2-native-json-widget.xml`). Final normal-install
+  sample: receipt 41,988.86 ms, Grid 5,992.12 ms, install/paint 300.53 ms,
+  continuous terminal **48,958.51 ms**, extra private memory **375.539 MiB**
+  (`.codex/flow-v2-native-json-installed-widget.xml`). Both verify complete
+  rows/end/root. Compared with prior 51,272.45 ms there is useful improvement,
+  but samples vary and are not P95 or real-network qualification.
+- Still far above 15 seconds. Normalization, other content checks, SQL reads and
+  encoding remain substantial. P6/P7 and final P8/P9 requirements remain open;
+  no final generated docs, full Gate, packaging, migration or release claim.
+
 ### Reuse source coverage scans without weakening completeness (2026-09-19)
 
 - The measured largest source-delta SQL repeated active-source and leaf scans

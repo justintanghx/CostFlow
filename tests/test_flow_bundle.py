@@ -20,6 +20,63 @@ from costflow.services.flow_column_values import flow_json_default
 from costflow.services.flow_row_store import FlowRowStore
 
 
+def test_complete_index_native_encoder_preserves_canonical_float_and_binding_bytes():
+    from costflow.services.bounded_json import CanonicalJsonEncoder
+
+    encoder = CanonicalJsonEncoder()
+    assert encoder.native is not None, "install the pinned runtime JSON encoder"
+    _, _, encoded = _edit_fixture()
+    row = read_flow_bundle([encoded])["payload"]["rows"][0]
+    samples = [row, {"z": -0.0, "a": [1e-7, 1e20, 0.00001, True, None, "中文\n\u0000😀"]},
+               {"huge": 2**128}, {2: "numeric key"}]
+    class CustomItems(dict):
+        def items(self):
+            return [("repeated", 1), ("repeated", 2)]
+    samples.append(CustomItems(original=3))
+    for value in samples:
+        expected = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"),
+                              allow_nan=False, default=flow_json_default).encode("utf-8")
+        assert encoder.encode(value) == expected
+    context = {"revision": "original"}
+    initial = FlowBucketIndex(context, [row])
+    # changed() uses the retained standard encoder; its root must be identical.
+    assert initial.changed(context=context, upserts=[row]).root == initial.root
+    for value in (float("nan"), float("inf"), {"unsupported": object()}):
+        with pytest.raises((TypeError, ValueError)):
+            encoder.encode(value)
+    recursive = []
+    recursive.append(recursive)
+    with pytest.raises(ValueError, match="Circular"):
+        encoder.encode(recursive)
+    encoder.native = None
+    assert encoder.encode(row) == json.dumps(row, ensure_ascii=False, sort_keys=True,
+        separators=(",", ":"), allow_nan=False, default=flow_json_default).encode("utf-8")
+
+
+def test_complete_index_encoder_matches_standard_for_numeric_and_unicode_corpus():
+    import math
+    import random
+    import struct
+
+    from costflow.services.bounded_json import CanonicalJsonEncoder
+    from costflow.services.flow_row_store import freeze_flow_value
+
+    randomizer = random.Random(731)
+    encoder = CanonicalJsonEncoder()
+    for index in range(1000):
+        number = struct.unpack("!d", randomizer.getrandbits(64).to_bytes(8))[0]
+        if not math.isfinite(number):
+            continue
+        value = {"number": number, "id": index, "integer": 2**(index % 128),
+                 "text": chr(index) + "\"\\\n中文😀", "flags": [True, False, None]}
+        frozen = freeze_flow_value(value)
+        expected = json.dumps(value, ensure_ascii=False, sort_keys=True,
+            separators=(",", ":"), allow_nan=False).encode("utf-8")
+        assert encoder.encode(frozen) == expected
+        assert encoder.encode({"nested": frozen}) == b'{"nested":' + expected + b'}'
+    assert len(encoder.shared) <= 256
+
+
 def test_lazy_grid_display_preserves_mapping_edits_and_bounds_format_cache():
     from costflow.services.flow_column_values import (
         FlowDisplayCache,

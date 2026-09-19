@@ -158,13 +158,16 @@ class FlowBucketIndex:
     schema = SCHEMA
 
     def __init__(self, context, rows):
+        from .bounded_json import CanonicalJsonEncoder
+
+        encoder = CanonicalJsonEncoder()
         buckets = [{} for _ in range(256)]
         for row in rows:
             identity = row.get("row_key")
             bucket = buckets[bucket_id(identity)]
             if identity in bucket:
                 raise ValueError("duplicate FLOW row identity")
-            bucket[identity] = _hash(row)
+            bucket[identity] = hashlib.sha256(encoder.encode(row)).hexdigest()
         self._context_hash = _hash(context)
         self._buckets = tuple(MappingProxyType(bucket) for bucket in buckets)
         self.bucket_hashes = tuple(_bucket_hash(bucket) for bucket in buckets)

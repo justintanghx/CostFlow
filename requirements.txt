@@ -12,6 +12,7 @@ pandas>=2.1.0
 openpyxl>=3.1.2
 xlwings>=0.31.0                  # Triggers VBA recalc + sheet writes
 rapidfuzz>=3.6.0                 # Fast fuzzy matching for project_map (item 5)
+orjson==3.12.0                   # Canonical-compatible complete FLOW row encoding
 keyring>=24.0                    # Securely store AI / Supabase API keys
 matplotlib>=3.8.0                # 付款视角柱线图 + 成本报告图表 (大改造III C)
 
