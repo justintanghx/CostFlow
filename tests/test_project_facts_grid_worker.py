@@ -315,11 +315,13 @@ def test_grid_edit_commits_postgres_and_installs_root_without_reload(
     import sys
     import time
     import uuid
+    from contextvars import ContextVar
     from decimal import Decimal
 
     from PyQt6.QtCore import Qt
     from PyQt6.QtTest import QSignalSpy
 
+    from business_api import project_analysis_outputs
     from business_api.flow_financial_changes import (
         FinancialLeafBaseline,
         publish_financial_leaf_baseline,
@@ -345,6 +347,20 @@ def test_grid_edit_commits_postgres_and_installs_root_without_reload(
     )
     from tests.test_project_facts_runtime import _FactsAdapter
 
+    reader_context = ContextVar("grid_measurement_reader", default="direct")
+    original_reader = project_analysis_outputs._build_with_transaction_reader
+
+    async def traced_reader(cursor, build, **kwargs):
+        # Preserve the reader identity across the worker-thread/async SQL bridge.
+        # Only code locations are recorded, never closure values or SQL parameters.
+        code = build.__code__
+        token = reader_context.set(f"{build.__module__}:{code.co_firstlineno}:{code.co_name}")
+        try:
+            return await original_reader(cursor, build, **kwargs)
+        finally:
+            reader_context.reset(token)
+
+    monkeypatch.setattr(project_analysis_outputs, "_build_with_transaction_reader", traced_reader)
     monkeypatch.setenv("BUSINESS_PROJECT_PUBLICATION_MODE", DEFERRED_PUBLICATION_MODE)
     monkeypatch.setenv("BUSINESS_SCALAR_EDIT_MODE", "atomic_v1")
 
@@ -381,6 +397,7 @@ def test_grid_edit_commits_postgres_and_installs_root_without_reload(
                 phase_ms = {}
                 sql_callers = {}
                 sql_shapes = {}
+                sql_readers = {}
                 original_transaction = repository._commit_mutation_in_transaction
                 class TimedCursor:
                     def __init__(self, cursor):
@@ -394,6 +411,8 @@ def test_grid_edit_commits_postgres_and_installs_root_without_reload(
                         del frame
                         entry = sql_callers.setdefault(caller, {"count": 0, "execute_ms": 0.0})
                         entry["count"] += 1
+                        reader = sql_readers.setdefault(reader_context.get(), {"count": 0, "execute_ms": 0.0})
+                        reader["count"] += 1
                         # Record statement identity and schema relations, never parameters
                         # or business text. The bridge's generic `query` caller otherwise
                         # hides which synchronous publication reader spends the time.
@@ -412,6 +431,7 @@ def test_grid_edit_commits_postgres_and_installs_root_without_reload(
                         finally:
                             elapsed = (time.perf_counter() - began) * 1000
                             entry["execute_ms"] += elapsed
+                            reader["execute_ms"] += elapsed
                             statement["execute_ms"] += elapsed
                             phase_ms["transaction_sql_execute_ms"] = phase_ms.get("transaction_sql_execute_ms", 0) + elapsed
                 async def timed_transaction(cursor, *args, **kwargs):
@@ -438,6 +458,7 @@ def test_grid_edit_commits_postgres_and_installs_root_without_reload(
                     "repository_commit_warm_pool_ms": (finished - started) * 1000, **phase_ms,
                     "sql_callers": sql_callers,
                     "sql_shapes": sql_shapes,
+                    "sql_readers": sql_readers,
                     "database_roundtrip_probe": database_roundtrip,
                     "ack_parse_ms": (time.perf_counter() - finished) * 1000,
                     "request_json_bytes": len(body.model_dump_json().encode("utf-8")),
@@ -480,6 +501,9 @@ def test_grid_edit_commits_postgres_and_installs_root_without_reload(
             displayed = time.perf_counter()
             measurements[-1].update(grid_edit_feedback_ms=(feedback_done - edit_started) * 1000,
                 grid_edit_to_authoritative_display_ms=(displayed - edit_started) * 1000)
+            readers = measurements[-1]["sql_readers"]
+            assert sum(entry["count"] for entry in readers.values()) == measurements[-1]["transaction_sql_statement_count"]
+            assert any(key.startswith("business_api.financial_edit:") and key.endswith(":read") for key in readers)
             record_testsuite_property("grid_postgres_operation", json.dumps(measurements[-1], sort_keys=True))
             result = committed[-1]
             root = result.authoritative["committed_delta"]["projects"]["project-1"]["content_delta"]["target_root"]

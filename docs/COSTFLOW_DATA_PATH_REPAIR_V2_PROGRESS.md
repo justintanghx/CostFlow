@@ -19,6 +19,32 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Refresh ordinary Grid edit measurements and identify bridged SQL readers (2026-09-20)
+
+- Current real Qt Grid to PostgreSQL path passed all four sequential edits
+  (remark, cost code, vendor, amount), authoritative root installation and no
+  snapshot reload/model reset. Before new instrumentation, transaction bodies
+  were 338/485/481/540ms with 116/156/158/156 statements; SQL execution accounted
+  for 312/455/454/512ms. Evidence: .codex/v2-current-grid-edit-phases.xml.
+- Extended this existing measurement only: a context variable carries the
+  synchronous reader code location through the worker/async SQL bridge. Receipts
+  contain module/line/function, statement counts and times, never parameters or
+  closure contents. Reader counts must reconcile to the transaction SQL count,
+  and the normalized FLOW-image reader must be observed.
+- Diagnostic sample .codex/v2-grid-edit-reader-phases.xml: the two before/after
+  FLOW-image queries cost 31-51ms; financial publication input readers use ten
+  queries and 32-45ms; readiness reads use four queries and 24-26ms. These are
+  distinct transaction responsibilities, not evidence that either before/after
+  validation may be removed. Project ownership reads also surround different
+  dependency/project/record lock boundaries and must not be blindly deduplicated.
+- No product optimization or latency improvement claimed. Four fields are not
+  a target-scale P95 or two-client/network qualification. Full V2 remains open.
+  Final instrumentation assertions passed in the real Qt/PG test:
+  `.codex/v2-grid-edit-reader-contract.xml`; Ruff and diff checks passed.
+  Tests-only instrumentation needs no generated product symbols; final Gate and
+  generated-doc pass stay deferred until the V2 candidate is stable.
+
+
 ### Avoid expanding compact edit routes for dropdown discovery (2026-09-20)
 
 - Grid construction expanded each FlowEditBindings descriptor, including its
