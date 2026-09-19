@@ -278,7 +278,7 @@ async def prepare_source_flow_contexts(cur, *, admitted, changes):
                 if coverage.get("complete") is not True:
                     raise ReadModelUnavailable("source FLOW input coverage is incomplete")
                 return financial, generation, rollups, coverage
-            facts[key] = await _build_with_transaction_reader(cur, build)
+            facts[key] = await _build_with_transaction_reader(cur, build, disable_jit=not selected)
         financial, generation, rollups, coverage = facts[key]
         context = head["edit_context"]
         metadata = context["payload_metadata"]

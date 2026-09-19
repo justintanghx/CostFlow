@@ -149,6 +149,13 @@ and failed-job checks without collecting every source body. Iterators close on
 normal completion, conversion failure and early consumer exit. Read timing excludes
 consumer processing pauses, but still includes conversion and cursor fetch time.
 
+Source FLOW delta finalization disables PostgreSQL JIT only while reading
+organization-wide publication metadata and source coverage on its existing
+transaction. The reader restores the previous setting on success; a nested
+transaction restores it on error or cancellation after the worker thread drains.
+The query and all identity/revision/completeness checks remain unchanged. This
+does not alter database-wide settings or defer authoritative validation.
+
 The desktop runtime factory requests complete FLOW through `flow_bundle.v1`
 with `normalized-row-arrays.v4` shared row descriptors. Its JSON manifest
 negotiates the same representation as the gzip NDJSON body; session and

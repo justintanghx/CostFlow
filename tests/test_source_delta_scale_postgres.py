@@ -1,6 +1,7 @@
 """Full input-count and financial-scope checks; not production timing qualification."""
 
 import json
+import os
 import uuid
 from time import perf_counter
 
@@ -95,10 +96,16 @@ def test_25208_source_inventory_uploads_only_200_changed_bodies(postgres_dsn, mo
                 rows=incoming[:200], inventory=inventory, inventory_hash=checked.inventory_hash)
             assert len(json.dumps(commit.model_dump()).encode()) < len(json.dumps(initial.model_dump()).encode())
             body_reads, sql_times, publisher_body_scopes = [], {}, []
+            diagnostic_queries = {}
             execute = AsyncCursor.execute
 
             async def observe(cur, sql, params=None, **kwargs):
                 normalized = " ".join(str(sql).lower().split())
+                if os.environ.get("COSTFLOW_EXPLAIN_SOURCE_COVERAGE") == "1":
+                    if normalized.startswith("/* source_projection_coverage */"):
+                        diagnostic_queries.setdefault("source_coverage", (sql, params))
+                    elif normalized.startswith("with latest as materialized"):
+                        diagnostic_queries.setdefault("publication_inputs", (sql, params))
                 if normalized.startswith("select") and "raw_json" in normalized and "from source_transactions" in normalized:
                     body_reads.append(params)
                 if "version.values as base_values" in normalized:
@@ -193,6 +200,17 @@ def test_25208_source_inventory_uploads_only_200_changed_bodies(postgres_dsn, mo
                 assert (await (await conn.execute("select sum((values->>'summary_dynamic_cost')::numeric) as cost "
                     "from business_project_financial_current_read")).fetchone())["cost"] == 25208 * 100 + 200
                 assert await (await conn.execute("select revision from business_dependency_revisions where scope_key='global'")).fetchall() == global_before
+            # Diagnostic repetitions run after every business-terminal timer.
+            # They use the same captured read SQL and transaction-local settings.
+            if diagnostic_queries:
+                async with repository._pool.connection() as conn:
+                    async with conn.cursor() as cur:
+                        for label, (query, params) in diagnostic_queries.items():
+                            for mode in ("on", "off"):
+                                await execute(cur, "select set_config('jit',%s,true)", (mode,))
+                                await execute(cur, "explain (analyze,buffers,format json) " + str(query), params)
+                                plan = next(iter((await cur.fetchone()).values()))[0]
+                                record_property(f"{label}_jit_{mode}_plan", json.dumps(plan))
         finally:
             await repository._pool.close()
 

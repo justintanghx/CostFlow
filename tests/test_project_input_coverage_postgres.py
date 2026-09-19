@@ -13,6 +13,82 @@ from tests.test_projection_project_concurrency_postgres import _queue_job
 postgres_dsn = _postgres_dsn
 
 
+@pytest.mark.parametrize("initial_jit", ["on", "off"])
+@pytest.mark.parametrize("fail", [False, True])
+def test_latency_reader_restores_jit_and_outer_transaction(postgres_dsn, initial_jit, fail):
+    from psycopg.errors import DivisionByZero
+
+    async def scenario():
+        repository = PostgresBusinessRepository(postgres_dsn)
+        try:
+            async with repository._pool.connection() as conn:
+                async with conn.transaction():
+                    async with conn.cursor() as cur:
+                        await cur.execute("select set_config('jit',%s,true)", (initial_jit,))
+                        await cur.execute("create temporary table jit_survivor(value integer) on commit drop")
+                        await cur.execute("insert into jit_survivor values(7)")
+
+                        def build(fetch):
+                            assert fetch("select current_setting('jit') as jit", ())[0]["jit"] == "off"
+                            if fail:
+                                fetch("select 1/0", ())
+                            return fetch("select value from jit_survivor", ())
+
+                        if fail:
+                            with pytest.raises(DivisionByZero):
+                                await _build_with_transaction_reader(cur, build, disable_jit=True)
+                        else:
+                            assert await _build_with_transaction_reader(cur, build, disable_jit=True) == [{"value": 7}]
+                        await cur.execute("select current_setting('jit') as jit,value from jit_survivor")
+                        assert await cur.fetchone() == {"jit": initial_jit, "value": 7}
+        finally:
+            await repository._pool.close()
+
+    _run_async(scenario())
+
+
+def test_latency_reader_cancellation_drains_then_restores_setting(postgres_dsn):
+    import asyncio
+    from threading import Event
+
+    async def scenario():
+        repository = PostgresBusinessRepository(postgres_dsn)
+        release = Event()
+        try:
+            async with repository._pool.connection() as conn:
+                async with conn.transaction():
+                    async with conn.cursor() as cur:
+                        await cur.execute("select set_config('jit','on',true)")
+                        started = asyncio.Event()
+                        loop = asyncio.get_running_loop()
+
+                        def build(fetch):
+                            assert fetch("select current_setting('jit') as jit", ())[0]["jit"] == "off"
+                            loop.call_soon_threadsafe(started.set)
+                            assert release.wait(5)
+                            fetch("select 1", ())
+
+                        task = asyncio.create_task(_build_with_transaction_reader(cur, build, disable_jit=True))
+                        try:
+                            await asyncio.wait_for(started.wait(), 5)
+                            task.cancel()
+                            await asyncio.sleep(0)
+                            task.cancel()
+                            await asyncio.sleep(0)
+                            assert not task.done()
+                        finally:
+                            release.set()
+                        with pytest.raises(asyncio.CancelledError):
+                            await asyncio.wait_for(task, 5)
+                        await cur.execute("select current_setting('jit') as jit")
+                        assert (await cur.fetchone())["jit"] == "on"
+        finally:
+            release.set()
+            await repository._pool.close()
+
+    _run_async(scenario())
+
+
 @pytest.mark.parametrize("postgres_dsn", ["076"], indirect=True)
 def test_source_job_lookup_migration_preserves_existing_jobs_and_rolls_back(postgres_dsn):
     import os

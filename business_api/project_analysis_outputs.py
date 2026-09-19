@@ -105,13 +105,25 @@ def _validated_manifest(value):
     return value
 
 
-async def _build_with_transaction_reader(cur, build: Callable):
+async def _build_with_transaction_reader(cur, build: Callable, *, disable_jit: bool = False):
     """Reuse the domain's synchronous readers on this job's transaction.
 
     Queries run on the owning event loop, in order; pure presentation building
     runs off that loop. Cancellation drains the builder before its connection
     can roll back or be returned to the pool.
     """
+    if disable_jit:
+        # Coverage reads are latency-bound: compiling their many expressions
+        # costs more than execution. A savepoint also restores the setting on
+        # SQL failure/cancellation without masking the original exception.
+        async with cur.connection.transaction():
+            await cur.execute("select current_setting('jit') as jit")
+            previous_jit = (await cur.fetchone())["jit"]
+            await cur.execute("select set_config('jit','off',true)")
+            result = await _build_with_transaction_reader(cur, build)
+            await cur.execute("select set_config('jit',%s,true)", (previous_jit,))
+            return result
+
     loop = asyncio.get_running_loop()
     cancelled = Event()
     query_lock = asyncio.Lock()

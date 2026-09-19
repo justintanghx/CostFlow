@@ -19,6 +19,37 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Remove measured JIT compilation from source FLOW metadata reads (2026-09-19)
+
+- Captured the real organization coverage SQL from the 25,208-row / 200-change /
+  12-project fixture. Optional `COSTFLOW_EXPLAIN_SOURCE_COVERAGE=1` repeats only
+  captured read queries after all business-terminal timers and assertions, with
+  transaction-local JIT on/off, preserving plans in existing JUnit properties.
+  Coverage took 3,368.10 ms with JIT, including 2,679.47 ms compiling 284
+  functions, versus 721.60 ms without it. Publication-input SQL captured after
+  completion showed no JIT; this does not explain its earlier timed latency.
+  Evidence: `.codex/source-delta-coverage-plans.xml`.
+- Organization source FLOW context construction now opts into a scoped JIT-off
+  transaction reader. SQL and completeness/identity/version checks are unchanged.
+  It restores the caller's setting after success, and uses savepoint rollback
+  after SQL error or cancellation. Cancellation drains the worker before the
+  cursor/transaction is released. Project-scoped reads retain their default.
+- Existing input-coverage and cancellation checks plus four real PostgreSQL
+  on/off-success/failure cases passed (16 tests); a separate real repeated-
+  cancellation/settings-restoration case passed. Ruff and diff checks passed.
+- Final scale run passes: exactly 200 uploaded/upserted rows, 12 changed financial
+  heads/proofs, 426 unchanged peer heads and 25,008 reused client row objects.
+  Commit through verified candidate is 8,919.63 ms, versus 11,570.12 ms in the
+  diagnostic baseline. Coverage SQL drops from 3,429.99 to 807.99 ms. Source
+  commit remains 2,016.13 ms; two publication-input checks total 1,314.53 ms;
+  five jobs take 231 / 384 / 829 / 266 / 1,534 ms. Observed SQL count is 458,
+  including verification probes and scoped settings/savepoint statements.
+  Evidence: `.codex/source-flow-candidate-jit-off.xml`.
+- The 5-second requirement remains unmet. Candidate validation is not actual
+  Qt repaint or independent-client SSE convergence. Complete FLOW remains above
+  its 15-second target. No final Gate, generated-doc pass, production change,
+  migration, signing or release occurred in this slice.
+
 ### Extend current-schema source scale evidence through a verified FLOW candidate (2026-09-19)
 
 - Moved the existing 25,208-source / 200-change / 12-write-project / 438-active-
