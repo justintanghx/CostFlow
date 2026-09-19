@@ -19,6 +19,40 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Reuse the verified FLOW display across local view navigation (2026-09-20)
+
+- The real reopen entry discarded both the prepared Grid and its grouped
+  display, although the complete immutable snapshot was unchanged. Retain one
+  FLOW projection using existing GridRow objects, base references, derived
+  metadata and financial binding. Scope/facts/preferences identity, language,
+  columns/admin context and grouping/hide state must match before local reuse.
+- Admission currently excludes legacy/missing/incomplete stores, active
+  filters/sorts/queries, pending or failed edits, retained leaf ACK overlays
+  and import flash state. Those paths retain the original rebuild behavior.
+  This is a bounded implementation slice, not completion of all P5 scenarios.
+- Model data changes/resets and mutation dispatch invalidate the retained
+  display. Runtime reconfiguration, FLOW publication clearing and session loss
+  also release it. The authority state's existing current-scope/generation
+  checks remain in front of publication; no raw/source values, authority
+  completion, permission or download rules changed.
+- 40,003-leaf immutable FLOW -> supplier -> FLOW entry through actual Paint:
+  216.49ms, with one derived group and no download. Assertions prove zero Grid
+  preparation, grouping and financial recomputation on this exact reuse path.
+  Evidence: .codex/v2-flow-retained-projection-scale.xml; preceding same-entry
+  controls were 4453.66ms and 5857.66ms. Narrow synthetic runtime fixture only;
+  not full-width/network, continuous-memory or 100-switch qualification.
+- Both protocol navigation tests pass, including private cell changes forcing
+  authoritative rebuild, grouping changes forcing rebuild, supplier filters
+  and invalidation refresh, and session loss prohibiting cached restoration:
+  .codex/v2-flow-retained-projection-fences.xml. Fifteen cached/SSE/session/
+  confirmation checks and 26 amount ACK/cross-client/root checks pass in
+  separate focused runs: .codex/v2-flow-retained-projection-regressions.xml and
+  .codex/v2-flow-retained-projection-edit-regressions.xml. Ruff/diff pass.
+- Full cold-load <=15s, filtered/edited reopen, overall <=384MiB, 100-switch
+  stability and two-independent-client qualification remain open. Final
+  generated docs and full Gate are deferred until the complete V2 candidate
+  is stable. No production writes, signing or resource deletion.
+
 ### Reject flat-style copy shortcut after navigation control (2026-09-20)
 
 - Tested a GridRow deepcopy shortcut for exact scalar-only dict/list/set fields,

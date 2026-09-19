@@ -573,6 +573,7 @@ class CloudAuthorityMixin:
         self._v2_cloud_snapshot = None
         self._v2_cloud_prepared_grid = None
         self._v2_cloud_grid_installation = None
+        self._v2_flow_display_projection = None
         self._v2_cloud_financial_display = None
         self._v2_reset_flow_paging()
         grid = getattr(self, "_v2_dyn_grid", None)
@@ -3431,6 +3432,33 @@ class CloudAuthorityMixin:
             return
         self._v2_cloud_prepared_grid = (generation, prepared)
 
+    def _v2_flow_projection_reuse_key(self, snapshot):
+        """Admit one unfiltered, untouched display over complete immutable facts."""
+        from costflow.services.flow_row_store import FlowRowStore
+
+        if (not isinstance(getattr(snapshot, "rows", None), FlowRowStore)
+                or not self._v2_snapshot_is_locally_complete(snapshot)
+                or self.__dict__.get("_v2_cloud_mutation_queue")
+                or self.__dict__.get("_v2_cloud_mutation_context")
+                or self.__dict__.get("_v2_cloud_leaf_edit_acks")
+                or self.__dict__.get("_v2_cloud_last_mutation_error")
+                or self.__dict__.get("_v2_flash_record_ids")
+                or self.__dict__.get("_v2_cloud_active_mutation")
+                or self.__dict__.get("_v2_cloud_flow_query_hash")
+                or self.__dict__.get("_v2_cloud_flow_pending_query_hash")
+                or self._v2_grid_header_filters or self._v2_grid_header_sorts):
+            return None
+        matcher, sources, statuses, conditions, _logic = self._v2_cloud_panel_filter_state("flow")
+        if matcher is not None or sources or statuses or conditions:
+            return None
+        return (snapshot_presentation_identity(snapshot),
+                _capture_cloud_grid_context(self, ViewMode.FLOW, candidate_fallback=False).identity,
+                bool(self._v2_flow_group_by_cost_code), bool(self._v2_hide_split_rows))
+
+    def _v2_invalidate_flow_display_projection(self, *_args):
+        if self._v2_view_mode == ViewMode.FLOW:
+            self._v2_flow_display_projection = None
+
     def _v2_on_last_known_view_loaded(self, generation, scope, snapshot) -> None:
         state = self.__dict__.get("_v2_cloud_authority_state")
         if state is None or not state.is_current(scope, generation):
@@ -3667,6 +3695,10 @@ class CloudAuthorityMixin:
                 state.discard(scope, generation)
             return
         installed = self.__dict__.get("_v2_cloud_grid_installation")
+        retained = self.__dict__.get("_v2_flow_display_projection")
+        if not (mode == ViewMode.FLOW and local_repaint and retained is not None
+                and retained["key"] == self._v2_flow_projection_reuse_key(snapshot)):
+            retained = None
         reuse_installation = bool(
             was_last_known and not local_repaint
             and (mode in _PREPARED_FACT_GRID_MODES
@@ -3678,7 +3710,11 @@ class CloudAuthorityMixin:
             and installed["model"] is self._v2_dyn_grid.grid_model()
             and installed["rows"] == tuple(id(row) for row in self._v2_dyn_grid.grid_model().rows())
         )
-        if reuse_installation:
+        if retained is not None:
+            rows, flat_layout = retained["base_rows"], retained["flat_layout"]
+            self._v2_cloud_row_metadata = dict(retained["metadata"])
+            self._v2_cloud_derived_row_ids = set(retained["derived_ids"])
+        elif reuse_installation:
             rows, flat_layout = self._v2_base_grid_rows, installed["flat_layout"]
         else:
             rows, flat_layout = self._v2_cloud_grid_rows(snapshot, mode)
@@ -3706,7 +3742,9 @@ class CloudAuthorityMixin:
         if callable(filter_scoped_rows):
             rows = filter_scoped_rows(rows, mode)
         try:
-            if reuse_installation:
+            if retained is not None:
+                display, footer = retained["display"], retained["footer"]
+            elif reuse_installation:
                 display, footer = self._v2_cloud_financial_display, installed["footer"]
             else:
                 display, footer = self._v2_cloud_financial_binding(snapshot, mode, rows)
@@ -3746,12 +3784,15 @@ class CloudAuthorityMixin:
             )
         self._v2_bind_download_scope(self._v2_dyn_grid, snapshot, complete=presentation_complete)
         if not reuse_installation:
-            display_rows, display_flat_layout = self._v2_cloud_local_display_rows(
-                rows,
-                mode,
-                flat_layout,
-                complete=presentation_complete,
-            )
+            if retained is not None:
+                display_rows, display_flat_layout = retained["rows"], retained["display_flat_layout"]
+            else:
+                display_rows, display_flat_layout = self._v2_cloud_local_display_rows(
+                    rows,
+                    mode,
+                    flat_layout,
+                    complete=presentation_complete,
+                )
             incremental = self.__dict__.get("_v2_cloud_incremental_installation")
             source = getattr(snapshot, "source_manifest", None)
             if (incremental is not None and incremental["generation"] == generation
@@ -3921,6 +3962,23 @@ class CloudAuthorityMixin:
             reapply_local_filters(only_if_active=True)
         self._v2_overlay_leaf_edit_values()
         self._v2_update_cloud_grid_editability()
+        if mode == ViewMode.FLOW:
+            key = self._v2_flow_projection_reuse_key(snapshot)
+            self._v2_flow_display_projection = None
+            if key is not None:
+                model = self._v2_dyn_grid.grid_model()
+                if self.__dict__.get("_v2_flow_projection_model") is not model:
+                    model.dataChanged.connect(self._v2_invalidate_flow_display_projection)
+                    model.modelReset.connect(self._v2_invalidate_flow_display_projection)
+                    self._v2_flow_projection_model = model
+                self._v2_flow_display_projection = {
+                    "key": key, "base_rows": self._v2_base_grid_rows,
+                    "rows": list(model.rows()), "flat_layout": flat_layout,
+                    "display_flat_layout": bool(self._v2_dyn_grid._authoritative_flat_layout),
+                    "metadata": dict(self._v2_cloud_row_metadata),
+                    "derived_ids": set(self._v2_cloud_derived_row_ids),
+                    "display": display, "footer": footer,
+                }
         if not local_repaint and mode == ViewMode.FLOW:
             self._v2_resume_deferred_flow_search()
         if not local_repaint and mode == ViewMode.FLOW and self.__dict__.pop(
@@ -6046,6 +6104,7 @@ class CloudAuthorityMixin:
     def _v2_clear_cloud_publication_state(self, mode: ViewMode) -> None:
         """Remove every UI-side reference to the rejected or stale revision."""
         if mode == ViewMode.FLOW:
+            self._v2_flow_display_projection = None
             self._v2_reset_flow_paging()
         self._v2_cloud_snapshot = None
         self._v2_cloud_prepared_grid = None
@@ -7627,6 +7686,7 @@ class CloudAuthorityMixin:
         return self._v2_dispatch_authoritative_mutation(tuple(commands))
 
     def _v2_dispatch_authoritative_mutation(self, command) -> bool:
+        self._v2_flow_display_projection = None
         runtime = self._v2_cloud_runtime_instance()
         if runtime is None:
             return False

@@ -5734,6 +5734,10 @@ def test_revisiting_loaded_view_is_local_and_does_not_download_again(
     displayed = window._v2_dyn_grid.grid_model().rows()
     record_property("flow_reopen_display_rows", len(displayed))
     assert sum(not row.is_group for row in displayed) == count
+    if root_flow:
+        assert phases.get("_v2_cloud_grid_rows", 0) == 0
+        assert phases.get("_v2_cloud_local_display_rows", 0) == 0
+        assert phases.get("_v2_cloud_financial_binding", 0) == 0
     assert window._v2_cloud_snapshot.scope.view_key == "flow"
     assert load_calls == 2
 
@@ -5774,6 +5778,34 @@ def test_revisiting_loaded_view_is_local_and_does_not_download_again(
     qapp.processEvents()
     assert window._v2_cloud_snapshot.scope.view_key == "flow"
     assert load_calls == 3
+
+    if root_flow:
+        assert window._v2_flow_display_projection is not None
+        model = window._v2_dyn_grid.grid_model()
+        leaf = next(row for row in model.rows() if not row.is_group)
+        expected = leaf.cells.get("flow_detail", "")
+        model.patch_cells({leaf.row_id: {"flow_detail": "private draft"}})
+        assert window._v2_flow_display_projection is None
+        phases.clear()
+        window._v2_on_view_mode_changed(ViewMode.SUPPLIER)
+        window._v2_on_view_mode_changed(ViewMode.FLOW)
+        qapp.processEvents()
+        assert phases.get("_v2_cloud_grid_rows", 0) > 0
+        assert next(row for row in model.rows() if not row.is_group).cells.get("flow_detail", "") == expected
+        assert load_calls == 3
+        assert window._v2_flow_display_projection is not None
+        window._v2_on_view_mode_changed(ViewMode.SUPPLIER)
+        window._v2_flow_group_by_cost_code = False
+        phases.clear()
+        window._v2_on_view_mode_changed(ViewMode.FLOW)
+        qapp.processEvents()
+        assert phases.get("_v2_cloud_grid_rows", 0) > 0
+        assert not any(row.is_group for row in model.rows())
+        assert load_calls == 3
+        window._v2_on_cloud_session_lost("expired")
+        assert window._v2_flow_display_projection is None
+        assert not window._v2_restore_cached_authoritative_view(ViewMode.FLOW)
+
 
 
 def test_cached_view_restore_cancels_unrelated_worker_without_downloading(
