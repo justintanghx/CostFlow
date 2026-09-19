@@ -19,6 +19,25 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Actual normalization and encoder CPU profile (2026-09-20)
+
+- Retained candidate `4bbf908a` passed the separate-process 40,003-row real
+  PostgreSQL/HTTP end/root test with CPU profiles on the two selected stages.
+  `.codex/flow-v2-normalize-encode-cpu-profile.xml` is diagnostic evidence only;
+  instrumentation overhead and sampled event-loop/wait functions prohibit
+  using its wall times as qualification or adding overlapping cumulative times.
+- Within encoder calls, `small_json_subtree` consumed 10.33 profiled seconds,
+  versus 1.69 for JSON encoding. The repeated conservative byte-size walk is
+  the largest actionable encoder cost, ahead of edit grouping (1.68) and
+  binding extraction (1.32). Its bounded-allocation guarantee must remain.
+- Actual normalized rows still spend most CPU in `_normalize_row` (12.65 s),
+  including presentation (9.74), with interning (3.32) and packing (3.20) as
+  additional work. These are cumulative profiled call costs, not elapsed
+  production estimates. Moving those calls into the scan did not eliminate them.
+- No product mutation accompanies this diagnostic. Next implementation must
+  reduce repeated traversal while preserving oversized-text fallback, exact
+  row bytes, raw values and full checks; no reduced-data or first-screen metric.
+
 ### Reject scan-only normalization relocation (2026-09-19)
 
 - Tested the original normalizer inside bounded 1,000-row complete SQL scan
