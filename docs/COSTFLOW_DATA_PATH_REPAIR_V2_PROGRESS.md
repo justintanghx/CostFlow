@@ -19,6 +19,29 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Reject flat-style copy shortcut after navigation control (2026-09-20)
+
+- Tested a GridRow deepcopy shortcut for exact scalar-only dict/list/set fields,
+  with the existing memo preserving aliases and recursive fallback preserving
+  nested values/cycles. Four cloud grouping/isolation checks and fifteen
+  filter checks pass (.codex/v2-flow-flat-style-copy-contract.xml and
+  .codex/v2-flow-flat-style-copy-filters.xml). No new Ruff findings beyond
+  the existing 44 grid_columns modernization findings.
+- Candidate 40,003-leaf immutable FLOW navigation: entry-to-paint 4431.05ms,
+  Grid build 1907.01ms, grouping 2156.89ms, financial binding 162.64ms:
+  .codex/v2-flow-flat-style-copy-reopen.xml. The untouched Grid-build phase
+  also improved versus the preceding sample, requiring a current control.
+- Restored the original method and ran the same entry: 4453.66ms total,
+  Grid build 1734.41ms, grouping 2344.85ms, financial binding 160.23ms:
+  .codex/v2-flow-flat-style-copy-control.xml. The 22ms whole-entry difference
+  does not establish a useful gain. Both runs preserve complete leaf counts,
+  grouping, supplier filter restoration and zero-download revisits.
+- Product experiment reverted. Retained only flat-style dictionary/set alias
+  isolation assertions in the existing copy contract, alongside prior nested
+  overlay and cycle assertions. Do not repeat this shortcut absent new evidence.
+  Eliminating whole-table projection creation/rebuild remains necessary; no
+  <=300ms, full-width/memory, cold-load or overall V2 acceptance claim.
+
 ### Measure actual FLOW navigation reopen with immutable rows (2026-09-20)
 
 - Extended the existing FLOW -> supplier -> FLOW MainWindow entry test with

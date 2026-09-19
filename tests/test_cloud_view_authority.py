@@ -13198,12 +13198,20 @@ def test_grid_row_copy_preserves_aliases_cycles_and_private_overlays():
     nested = {"choices": ["original"]}
     row = GridRow("one", 1, 0, raw_cells=FlowCellOverlay(facts), tooltips=nested)
     row.semantic_edit_values = nested
+    row.cell_fg = row.cell_backgrounds = {"amount": "red"}
+    row.cell_bold = row.shared_columns = {"amount"}
     row.extra_state = {"owner": row}
     row.raw_cells["draft"] = ["pending"]
     copied = deepcopy(row)
     assert copied.extra_state["owner"] is copied
     assert copied.tooltips is copied.semantic_edit_values
     assert copied.raw_cells.base is facts
+    assert copied.cell_fg is copied.cell_backgrounds
+    assert copied.cell_bold is copied.shared_columns
+    copied.cell_fg["amount"] = "blue"
+    copied.cell_bold.add("draft")
+    assert row.cell_fg == {"amount": "red"}
+    assert row.cell_bold == {"amount"}
     copied.tooltips["choices"].append("new")
     copied.raw_cells["draft"].append("changed")
     assert row.tooltips == {"choices": ["original"]}
