@@ -19,6 +19,43 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Build retained FLOW bindings without full-route intermediates (2026-09-19)
+
+- Current 40,003-row CPU sampling identified `_compact_flow_mutations` at
+  2.964 s cumulative profiler time. Despite retaining shared templates, it
+  called the full-route builder for every row, created route/payload dictionaries
+  for every field, then split them back into templates and variable payloads.
+  Evidence: `.codex/flow-current-normalization-profile.xml` (diagnostic overhead,
+  not performance acceptance).
+- Full descriptors and compact bindings now consume one `_flow_mutation_specs`
+  rule stream. The compact path creates descriptors only for new templates and
+  freezes the shared row/project variable once. The allocation-assignment payload
+  remains separate, as do its OCC revision and the legacy contract-override
+  revision. Original amount stays read-only; route permissions and hashes do not
+  change. This removes temporary representations rather than introducing a
+  second authority algorithm.
+- The consumed-normalization ownership/parity test now rejects full-route
+  intermediates. Running the prior committed compact builder in a separate
+  Python process produces the expected failure (`flow-direct-binding-before.xml`);
+  the new implementation passes (`flow-direct-binding-ownership.xml`). No
+  checkout/reset was used. Independent comparison against the prior committed
+  module verified 200 project/revision/contract-mode cases with exact canonical
+  authority hashes, in addition to the existing full-vs-compact checks.
+- Focused contracts/bundles: 212 passed. Final ownership/contracts: 52 passed.
+  Two real PostgreSQL owning-transaction paths verify row- and record-scoped
+  patches match complete rows (`flow-direct-binding-patch-parity.xml`). Ruff
+  and diff checks pass. The route-only 40,003-row interleaved comparison reduced
+  median construction from 765.98 to 341.85 ms
+  (`.codex/flow-direct-binding-compare.json`); this is not an end-to-end claim.
+- Complete isolated PostgreSQL/API/client run: 40,003 rows verified, 42,242.58 ms
+  total, normalization 8,372.48 ms, decoder 9,920.16 ms. Wire/decoded bytes remain
+  2,252,622 / 37,710,752. Extra private bytes: server 212,996,096; client
+  343,064,576 (Qt excluded). Evidence: `.codex/flow-direct-binding-isolated.xml`.
+  The neighboring preceding run was 45,034.61 ms total / 10,438.12 ms
+  normalization; single-run variation is not P95 qualification. Complete-load
+  15-second acceptance is still unmet. No final Gate, generated-doc pass,
+  migration, production change or release occurred. Full V2 remains incomplete.
+
 ### Complete FLOW decode investigation and dense-array restore (2026-09-19)
 
 - Profiled the real 40,003-row isolated client. The diagnostic exposed 40,006

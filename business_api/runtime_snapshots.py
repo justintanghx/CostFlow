@@ -1097,21 +1097,21 @@ def _compact_flow_mutations(row, values, row_revision, templates):
     """Apply the same route rules, constructing full descriptors only per template."""
     from costflow.services.flow_row_store import FlowEditBindings, freeze_flow_value
 
-    bindings, variables = {}, {}
-    routes = _flow_mutations(row, values, row_revision, descriptor=lambda **route: route)
+    bindings = {}
+    previous_variable = shared = None
     excluded = READ_ONLY_DERIVED_FIELDS_BY_VIEW.get("flow", frozenset())
-    for field, route in routes.items():
+    for field, entity_type, field_key, revision, operation, row_id, variable in _flow_mutation_specs(row, values, row_revision):
         if field in excluded:
             continue
         options = source_key_for_field(field)
         if field == "attributed_contract":
             options = str(values.get("_contract_options_source") or options)
-        payload = route["payload"]
-        key = (field, route["entity_type"], route.get("operation", "upsert"),
-               route["field_key"], options)
+        key = (field, entity_type, operation, field_key, options)
         template = templates.get(key)
         if template is None:
-            descriptor = _descriptor(**route)
+            descriptor = _descriptor(entity_type=entity_type, entity_id=row_id,
+                field_key=field_key, expected_revision=revision, operation=operation,
+                payload={**variable, "field_key": field_key})
             descriptor["field_key"] = field
             if options:
                 descriptor["options_source"] = options
@@ -1119,59 +1119,40 @@ def _compact_flow_mutations(row, values, row_revision, templates):
             descriptor.pop("expected_revision")
             descriptor.pop("payload")
             template = freeze_flow_value({"field": field, "descriptor": descriptor,
-                                          "payload": {"field_key": payload["field_key"]}})
+                                          "payload": {"field_key": field_key}})
             templates[key] = template
-        variable = {key: value for key, value in payload.items() if key != "field_key"}
-        variable_key = tuple(variable.items())
-        shared = variables.get(variable_key)
-        if shared is None:
+        if variable is not previous_variable:
             shared = freeze_flow_value(variable)
-            variables[variable_key] = shared
-        bindings[field] = (template, route["entity_id"], route["expected_revision"], shared)
+            previous_variable = variable
+        bindings[field] = (template, row_id, revision, shared)
     return FlowEditBindings(bindings)
 
 
-def _flow_mutations(
-    row: Mapping[str, Any], values: Mapping[str, Any], row_revision: int, *, descriptor=None
-) -> dict[str, dict[str, Any]]:
-    descriptor = descriptor or _descriptor
+def _flow_mutation_specs(row, values, row_revision):
+    """One authority rule set for full descriptors and retained template bindings."""
     row_id = str(row.get("row_id") or values.get("row_id") or "")
     project_id = str(values.get("recognized_project_id") or "")
-    mutations = {
-        column: descriptor(
-            entity_type="split_row",
-            entity_id=row_id,
-            field_key=field,
-            expected_revision=row_revision,
-            operation="update",
-            payload={"row_id": row_id, "project_id": project_id, "field_key": field},
-        )
-        for column, field in {
-            "recognized_project_name": "recognized_project_name",
-            "recognized_cost_code": "recognized_cost_code",
-            "split_amount": "split_amount",
-            "include_in_dynamic": "include_in_dynamic",
-            "remark": "remark",
-            "recognized_vendor_name": "recognized_vendor_name",
-        }.items()
-    }
+    variable = {"row_id": row_id, "project_id": project_id}
+    for field in ("recognized_project_name", "recognized_cost_code", "split_amount",
+                  "include_in_dynamic", "remark", "recognized_vendor_name"):
+        yield field, "split_row", field, row_revision, "update", row_id, variable
     # Source amount is display-only. Users edit the recognized leaf split amount;
     # never publish a route that offers to change the original flow amount.
-    mutations["attributed_contract"] = descriptor(
-        entity_type="contract_row_override",
-        entity_id=row_id,
-        field_key="contract_ids",
-        expected_revision=_int(values.get("contract_override_revision")),
-        payload={"row_id": row_id, "project_id": project_id, "field_key": "contract_ids"},
-    )
     if values.get("_contract_allocation_selection"):
-        mutations["attributed_contract"] = descriptor(
-            entity_type="split_row", entity_id=row_id, field_key="attributed_contract",
-            expected_revision=row_revision, operation="update",
-            payload={"row_id": row_id, "project_id": project_id, "field_key": "attributed_contract",
-                     "expected_assignment_revision": _int(values.get("allocation_assignment_revision"))},
-        )
-    return mutations
+        yield ("attributed_contract", "split_row", "attributed_contract", row_revision, "update", row_id,
+               {**variable, "expected_assignment_revision": _int(values.get("allocation_assignment_revision"))})
+    else:
+        yield ("attributed_contract", "contract_row_override", "contract_ids",
+               _int(values.get("contract_override_revision")), "upsert", row_id, variable)
+
+
+def _flow_mutations(
+    row: Mapping[str, Any], values: Mapping[str, Any], row_revision: int
+) -> dict[str, dict[str, Any]]:
+    return {field: _descriptor(entity_type=entity_type, entity_id=row_id, field_key=field_key,
+                expected_revision=revision, operation=operation, payload={**variable, "field_key": field_key})
+            for field, entity_type, field_key, revision, operation, row_id, variable
+            in _flow_mutation_specs(row, values, row_revision)}
 
 
 def _contract_mutations(

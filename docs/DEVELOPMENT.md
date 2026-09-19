@@ -4189,6 +4189,13 @@ stream requests, including their retries, negotiate the same encoding. A
 response using another encoding is rejected. The server retains v3/v4 readers
 and writers; deploy this matching server before distributing the new client.
 
+FLOW authority builds legacy descriptors and retained bindings from one stream
+of route specifications. Consumed complete normalization creates shared templates
+only when a template is first encountered, and freezes each shared per-row
+identity payload once; it does not first construct complete route dictionaries
+for every field. Contract override and allocation-assignment revisions remain
+distinct. This changes temporary construction only, not routes or content hashes.
+
 Pooled complete FLOW reads consume a named server cursor within the same
 repeatable-read transaction. Its 1,000-row internal buffer is not a public
 pagination contract. SQL-derived digest, footer and final details are built

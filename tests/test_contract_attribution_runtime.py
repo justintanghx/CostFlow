@@ -115,6 +115,10 @@ def test_consumed_flow_normalization_releases_processed_rows_and_matches_referen
         return normalize_row(view, row, metadata, **kwargs)
 
     monkeypatch.setattr(runtime, "_normalize_row", checked)
+    def full_route_intermediate(*args, **kwargs):
+        raise AssertionError("owned FLOW normalization constructed per-row full route dictionaries")
+
+    monkeypatch.setattr(runtime, "_flow_mutations", full_route_intermediate)
     result = normalize_runtime_snapshot("flow", native, consume_flow_rows=True)
     assert result == expected
     assert result["rows"] is storage
