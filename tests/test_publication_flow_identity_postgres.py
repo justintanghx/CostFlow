@@ -14,7 +14,7 @@ from tests.test_project_analysis_outputs_postgres import _seed
 postgres_dsn = _postgres_dsn
 
 
-async def _seed_complete_flow_rows(dsn, extra_rows):
+async def _seed_complete_flow_rows(dsn, extra_rows, *, analyze_seed=True):
     from business_api.authority_jobs import fingerprint_source_rows
     from business_api.vendor_supplier_jobs import rebuild_vendor_resolution
 
@@ -34,7 +34,7 @@ async def _seed_complete_flow_rows(dsn, extra_rows):
                     await rebuild_vendor_resolution(cur, {"job_id": "complete-api-vendors", "project_ids": []})
     finally:
         await repository._pool.close()
-    if extra_rows:
+    if extra_rows and analyze_seed:
         # The application role deliberately cannot maintain admin-owned fixture
         # tables. ANALYZE under that role only warns and leaves reltuples=-1,
         # making this scale fixture measure an unintended one-row query plan.
@@ -1863,15 +1863,16 @@ def test_complete_flow_digest_does_not_retain_legacy_row_text():
     assert streamed[2] == streamed[4] == ()
 
 
-@pytest.mark.parametrize(("postgres_dsn", "extra_rows", "flow_root", "current_presentation", "profiles"), [
-    pytest.param("077", 0, False, False, False, id="legacy-small"), pytest.param("080", 0, True, False, False, id="root-small"),
-    pytest.param("083", 0, True, True, True, id="profiles-small"),
-    pytest.param("077", 40000, False, False, False, id="complete-api-40000"),
-    pytest.param("080", 40000, True, False, False, id="complete-api-40000-root"),
-    pytest.param("083", 40000, True, True, False, id="complete-api-40000-current"),
-    pytest.param("083", 40000, True, True, True, id="complete-api-40000-profiles"),
+@pytest.mark.parametrize(("postgres_dsn", "extra_rows", "flow_root", "current_presentation", "profiles", "analyze_seed"), [
+    pytest.param("077", 0, False, False, False, True, id="legacy-small"), pytest.param("080", 0, True, False, False, True, id="root-small"),
+    pytest.param("083", 0, True, True, True, True, id="profiles-small"),
+    pytest.param("077", 40000, False, False, False, True, id="complete-api-40000"),
+    pytest.param("080", 40000, True, False, False, True, id="complete-api-40000-root"),
+    pytest.param("083", 40000, True, True, False, True, id="complete-api-40000-current"),
+    pytest.param("083", 40000, True, True, True, True, id="complete-api-40000-profiles"),
+    pytest.param("083", 40000, True, True, True, False, id="no-statistics-40000-profiles"),
 ], indirect=["postgres_dsn"])
-def test_complete_flow_bundle_without_project_financial_publication(postgres_dsn, monkeypatch, extra_rows, flow_root, current_presentation, profiles, record_property, tmp_path):
+def test_complete_flow_bundle_without_project_financial_publication(postgres_dsn, monkeypatch, extra_rows, flow_root, current_presentation, profiles, analyze_seed, record_property, tmp_path):
     import threading
     from contextlib import contextmanager
 
@@ -1996,7 +1997,7 @@ def test_complete_flow_bundle_without_project_financial_publication(postgres_dsn
             timed_async_stage(publication, name, label)
 
     async def seed():
-        await _seed_complete_flow_rows(postgres_dsn, extra_rows)
+        await _seed_complete_flow_rows(postgres_dsn, extra_rows, analyze_seed=analyze_seed)
 
     class Auth:
         async def user_from_bearer(self, token):
@@ -2088,8 +2089,15 @@ def test_complete_flow_bundle_without_project_financial_publication(postgres_dsn
             return super()._fetchall(sql, params)
 
     _run_async(seed())
-    provider = BoundedProvider(postgres_dsn)
+    provider = BoundedProvider(postgres_dsn, pool_max_size=1)
     try:
+        with provider._connection_pool().connection() as settings_connection:
+            original_nestloop = settings_connection.execute("show enable_nestloop").fetchone()["enable_nestloop"]
+            if not analyze_seed:
+                estimates = settings_connection.execute(
+                    "select reltuples from pg_class where oid in "
+                    "('source_transactions'::regclass,'business_flow_projection_leaf_rows'::regclass)").fetchall()
+                assert all(row["reltuples"] == -1 for row in estimates)
         coverage = provider.project_input_coverage(project_ids=("project-1",))
         assert coverage["complete"], coverage.get("missing_counts")
         with pytest.raises(ReadModelUnavailable):
@@ -2165,6 +2173,8 @@ def test_complete_flow_bundle_without_project_financial_publication(postgres_dsn
                 monkeypatch.setattr(cloud_runtime, "canonical_flow_content_hash", counted_flat_hash)
             result, elapsed, measurements = collector.request({"path": "/runtime/snapshots",
                 "params": params, "response_protocol": "flow_bundle.v1"}, {})
+            with provider._connection_pool().connection() as settings_connection:
+                assert settings_connection.execute("show enable_nestloop").fetchone()["enable_nestloop"] == original_nestloop
             if flow_root:
                 assert len(bucket_builds) == 2  # One server index, one independently verified client index.
                 assert len(flat_row_hash_calls) == 1  # Source-to-normalized parity only; decoder uses buckets.

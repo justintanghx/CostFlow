@@ -4106,3 +4106,12 @@ recovery bound, not a relaxed performance target or successful-completion claim.
 Reconnection revalidation clears any preparation wait from the old stream.
 A new view generation replaces its recovery timer; late callbacks from the old
 generation cannot schedule a read in the new generation.
+
+Complete FLOW reads use transaction-local `enable_nestloop=off` alongside the
+existing `jit=off`. Materialized sibling/history sets must not be rescanned per
+leaf when fresh or stale statistics underestimate the scope. PostgreSQL can
+still use loops required by lateral dependencies. This setting applies to the
+pooled complete-read transaction and expires on exit; ordinary paged/record
+reads and subsequent pooled operations retain their original planner settings.
+The full-scale fixture separately covers absent statistics and verifies pool
+setting restoration. This does not waive the complete-load latency threshold.

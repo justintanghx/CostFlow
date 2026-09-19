@@ -19,6 +19,29 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Avoid repeated full-set joins when FLOW statistics are absent (2026-09-19)
+
+- Followed the independently reproduced no-statistics timeout from the previous
+  slice rather than treating fixture ANALYZE as a product fix. The previous
+  complete plan estimated one leaf and nested-scanned the materialized sibling
+  set for each actual leaf. Its read hit the unchanged 15-second SQL timeout.
+- Pooled complete reads now set enable_nestloop=off locally in their existing
+  repeatable-read transaction, alongside jit=off. Necessary lateral loops remain
+  possible. There is no global planner change, source mutation or row limit.
+- Added an explicit no-statistics 40,000-extra-row case to the retained complete
+  endpoint test. It verifies both tables still have reltuples=-1 before loading;
+  a single-connection pool also proves the planner setting restores after use.
+  Ordinary legacy/root/profile small cases exercise the same restoration check.
+- First complete no-statistics run passes integrity (96.23 s test time,
+  `flow-no-statistics-set-joins.xml`): complete read 7,339.65 ms and whole request
+  50,984.97 ms. Recorded plan uses a hash join for record_siblings. This resolves
+  the reproduced timeout; it does not satisfy the 15-second complete-load goal.
+- Final checks with the added statistics/restoration assertions pass 4/4 in
+  106.83 s (`flow-set-join-scope-restoration.xml`). Ruff and diff checks pass.
+  Source/update/ledger terminals, independent clients, full Qt memory and final
+  performance remain open. No full Gate, migration, production write or release.
+
+
 ### Restore scale measurement and remove scalar freeze callbacks (2026-09-19)
 
 - Restarted the existing disposable PostgreSQL container after verifying it was

@@ -2045,6 +2045,12 @@ class PostgresReadModelProvider:
                         # Avoid compile overhead for this interactive full read;
                         # SET LOCAL is restored on transaction exit.
                         conn.execute("set local jit=off")
+                        # A complete scan joins materialized sibling/history
+                        # sets. Missing or stale statistics can estimate one
+                        # leaf and repeatedly scan those full sets per row.
+                        # Prefer set joins only for this complete-read transaction;
+                        # necessary lateral loops remain available to PostgreSQL.
+                        conn.execute("set local enable_nestloop=off")
                     return self._flow_projection(
                         project_ids=project_ids,
                         limit=limit,
