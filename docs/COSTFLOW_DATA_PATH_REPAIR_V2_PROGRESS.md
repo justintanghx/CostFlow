@@ -19,6 +19,25 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Linux source runtime diagnostic (2026-09-20)
+
+- Ran the existing complete source-scale fixture using current repository code
+  mounted read-only in an ephemeral Linux Python 3.13.15 container, with current
+  business_api requirements and pytest 8.4.2 installed inside that container.
+  Base image was the existing `costflow-business-api:234-c2f889cb-20260911`;
+  it is not a current release artifact. Code under test was f23d255c (product
+  unchanged from 42a63175), not the image's old application copy.
+- Same host and local shadow PostgreSQL, direct Docker bridge connection,
+  25,208 inputs, 200 changed rows, 12 affected and all 438 enabled projects.
+  Correctness passed: commit 1,829ms, through financial publication 5,757ms,
+  verified FLOW candidate 5,905ms. Finalization 1,663ms, context 981ms, project
+  handler 1,019ms. Evidence: `.codex/source-v2-linux-runtime-scale.xml`.
+- Still exceeds 5 seconds. Runtime, interpreter and connection route differ
+  together; this is not a controlled single-variable attribution, product
+  speedup, Windows client timing, GUI terminal or production qualification.
+  No hardware expansion or disabled projects. The --rm container exited and
+  is absent from running containers; no image built or production changed.
+
 ### Reject vendor coverage grouping experiment (2026-09-20)
 
 - Replaced DISTINCT ON temporarily with grouped maximum leaf revision. The
