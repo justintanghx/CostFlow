@@ -19,6 +19,35 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Current v6 client profile and rejected duplicate-key-check experiment (2026-09-20)
+
+- Re-profiled the actual 40,003-row PG/HTTP/independent client on product HEAD
+  75e574da, with v6 decoding, end/EOF/root/project-count checks and Grid paint.
+  .codex/v2-current-v6-client-profile.xml passes. Diagnostic instrumentation
+  adds overhead; its elapsed time is not a replacement qualification sample.
+- Current client profile has 30.57M calls. Canonical preparation remains the
+  largest CPU seam: 6.84M calls, 7.894s internal / 10.821s cumulative under
+  profiling. Packing costs 3.472s cumulative; JSON loading 1.927s. Duplicate
+  freeze_flow_row entry calls (80,006) include the already-frozen fast path;
+  their count alone does not prove another full deep copy. Thread waits appear
+  in this profiler too; cumulative totals must not be added.
+- Tested removing the Python string-key pre-scan while retaining native JSON
+  key rejection and the existing standard-encoder fallback. All 181 bundle/hash
+  cases pass, including extended numeric/null/subclass/mixed/unsupported key
+  parity, float/Unicode bytes, cycles and incremental-root identity. Evidence:
+  .codex/v2-canonical-key-validation-contract.xml. Ruff/diff checks pass.
+- The unprofiled full candidate test passes but does not establish an overall
+  gain: receipt 39,035.99ms, Grid preparation 5,325.83ms, request through actual
+  paint 45,432.85ms, extra private memory 364.785MiB. Index construction is
+  4,144.94ms, native read 9,216.81ms, normalization 8,639.39ms. Evidence:
+  .codex/v2-canonical-key-validation-scale.xml. The prior retained whole sample
+  is 44,846.34ms; these samples are not a statistical slowdown claim either.
+- Reverted both experimental product/test changes exactly. Do not repeat this
+  key-scan substitution or the previously rejected receive/hash overlap absent
+  new evidence. Retained product remains 75e574da; the outstanding architectural
+  issue is repeated complete-row construction, not another scalar/key spelling
+  change. No final Gate, generated docs, production action or V2 completion.
+
 ### Reuse private grouped leaves across local filters (2026-09-20)
 
 - Extended the existing single retained projection, without another persistent
