@@ -19,6 +19,35 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Reject normalization/checksum fusion after full terminal measurement (2026-09-20)
+
+- Reused retained read/normalization profiles rather than collecting the same
+  profile again. Tested a distinct fusion: the existing independent ordered
+  33-field source checksum consumed normalized dictionaries before lossless
+  column packing, removing the later full packed-row expansion. Source SQL
+  checksum, field/sign semantics, count and final structure/identity checks
+  remained enabled. No source read was skipped or authority deferred.
+- 29 focused normalization/complete-transfer checks passed, plus four checksum
+  cases. A matching checksum over duplicate identities still failed structure
+  validation; sign/count corruption failed. Evidence:
+  .codex/v2-fused-normalized-checksum-focused.xml and
+  .codex/v2-fused-normalized-checksum-identity.xml.
+- Real 40,003-row PG/HTTP/independent process/Grid-paint measurement passed
+  correctness but did not establish improvement. Receipt 45,662.95ms,
+  decode 10,409.13ms, Grid prepare 7,385.33ms, through paint 54,377.75ms,
+  extra private peak 366.758MiB. Read 11,648.56ms, normalization including
+  checksum 12,717.53ms, root index 5,802.93ms, encoding 9,137.14ms.
+  Evidence: .codex/v2-fused-normalized-checksum-scale.xml.
+- Unchanged read/decode/Grid stages also slowed; this sample cannot prove the
+  fusion caused the entire regression. Conversely it provides no end-to-end
+  gain or target qualification. Restored exactly the three active-turn product/
+  test files to HEAD; no fusion option or generator remains. Retained product
+  identity is 88ec8b7b. Do not repeat this attempt without new evidence.
+- Current accepted measurements and V2 incomplete status remain unchanged.
+  Next work must remove larger repeated construction rather than merely move
+  existing per-row work. No final Gate/gen_docs, production mutation or cleanup.
+
+
 ### Verify template source terminal and reject slower server encoder (2026-09-20)
 
 - Added an explicit test-only row checksum selection to the existing source
