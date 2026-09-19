@@ -19,6 +19,33 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Reject direct column lookup as an end-to-end optimization (2026-09-20)
+
+- On `285b5bab`, tested avoiding `dict(FlowColumnValues)` inside the ordered
+  33-field checksum. The immutable vector was read directly; other mappings
+  retained their existing snapshot-copy behavior. No checksum was removed.
+- Five targeted cases proved unchanged canonical bytes for precise source
+  amounts, negative zero, a small float and a large integer, without iterating
+  the full column vector. Changed raw payee still changed the checksum. Two
+  allocation/contract identity checks passed; Ruff passed.
+- Full 40,003-row PG/HTTP/client/Grid validation passed. Checksum time fell from
+  2,798ms in the preceding restored control to 2,585ms, but continuous request
+  through paint was **48,052ms**, compared with control **45,053ms**. Receive
+  41,226ms, Grid preparation 5,865ms, extra private memory 364.770MiB. Other
+  unmodified stages varied too; this is not proof of a causal 3s regression,
+  but it does not demonstrate the required whole-chain benefit.
+- Reverted both task-owned code and accompanying experimental tests. Do not
+  repeat this small lookup rewrite without new evidence. Retained normal
+  baseline remains the prior restored control, not this rejected experiment.
+  Evidence: `.codex/flow-v2-column-checksum-focused.xml`,
+  `.codex/flow-v2-column-checksum-attribution.xml`,
+  `.codex/flow-v2-column-checksum-widget.xml`.
+- Consolidated STATUS into implemented/verified/not-qualified/not-implemented
+  categories and one current measurement table; removed stale percentages and
+  superseded handoff timings from that current assessment. Historical evidence
+  remains here and in Git. This retained delta is documentation only; no
+  production change, generated-document run or full Gate. Goal remains active.
+
 ### Reject scalar-loop profile comparison after a full terminal check (2026-09-20)
 
 - On `3697059b`, investigated the existing server profile attribution of
