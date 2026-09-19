@@ -248,6 +248,7 @@ def _isolated_flow_client(url, expected_rows, pipe, expand_edits=False, row_enco
     pytest.param("083", 40000, "normalized-row-arrays.v4", id="isolated-40000"),
     pytest.param("083", 40000, "normalized-row-arrays.v5", id="isolated-40000-grouped"),
     pytest.param("085", 40000, "normalized-row-arrays.v5", id="isolated-40000-input-versions"),
+    pytest.param("086", 40000, "normalized-row-arrays.v5", id="isolated-40000-digest-check"),
 ], indirect=["postgres_dsn"])
 def test_complete_flow_separate_process_memory(postgres_dsn, extra_rows, row_encoding, monkeypatch, record_property):
     import multiprocessing
@@ -1678,7 +1679,54 @@ def test_complete_flow_registration_advances_before_notification_delivery(postgr
     _run_async(exercise())
 
 
-@pytest.mark.parametrize("postgres_dsn", ["080"], indirect=True)
+@pytest.mark.parametrize("postgres_dsn", ["085"], indirect=True)
+def test_flow_digest_check_migration_is_equivalent_preserves_rows_and_rolls_back(postgres_dsn):
+    import os
+    from pathlib import Path
+
+    from psycopg import Connection, conninfo
+    from psycopg.errors import CheckViolation
+
+    admin_dsn = conninfo.make_conninfo(os.environ["COSTFLOW_TEST_POSTGRES_ADMIN_DSN"],
+        options=conninfo.conninfo_to_dict(postgres_dsn)["options"])
+    with Connection.connect(admin_dsn, autocommit=True) as admin:
+        schema = admin.execute("select current_schema()").fetchone()[0]
+        migration = Path("business_api/sql/086_flow_digest_check_cost.sql").read_text(
+            encoding="utf-8").replace("public.", f'"{schema}".')
+        assert admin.execute("""with samples(value) as (
+            select overlay(repeat('a',64) placing chr(character) from position for 1)
+              from generate_series(1,64) position cross join generate_series(1,127) character
+            union all select repeat('a',length) from generate_series(0,130) length
+            union all select overlay(repeat('a',64) placing token from position for 1)
+              from generate_series(1,64) position cross join unnest(
+                array['中','😀','é','Ａ','０',U&'\\00A0',U&'\\2028']) token
+            union all select null::text
+        ) select count(*) from samples where (value ~ '^[0-9a-f]{64}$') is distinct from
+          (length(value)=64 and value !~ '[^0-9a-f]')""").fetchone()[0] == 0
+        admin.execute("insert into business_flow_content_heads(org_id,scope_hash,scope_identity,revision,event_sequence,manifest) "
+            "values('local',%s,'{}','1',0,'{\"schema\":\"flow_bucket_root.v1\"}')", ("a" * 64,))
+        admin.execute("insert into business_flow_content_nodes(org_id,scope_hash,row_id,bucket_id,row_hash) "
+            "values('local',%s,'fixture',get_byte(sha256(convert_to('fixture','UTF8')),0),%s)", ("a" * 64, "b" * 64))
+        baseline = admin.execute("select row_id,row_hash,xmin::text from business_flow_content_nodes").fetchall()
+        definition_query = "select pg_get_constraintdef(oid) from pg_constraint " \
+            "where conrelid='business_flow_content_nodes'::regclass and conname='business_flow_content_nodes_row_hash_check'"
+        original = admin.execute(definition_query).fetchone()[0]
+        with admin.transaction(force_rollback=True):
+            admin.execute(migration)
+            assert "length" in admin.execute(definition_query).fetchone()[0]
+        assert admin.execute(definition_query).fetchone()[0] == original
+        with admin.transaction():
+            admin.execute(migration)
+            admin.execute(migration)
+        assert admin.execute("select row_id,row_hash,xmin::text from business_flow_content_nodes").fetchall() == baseline
+        for invalid in ("", "a" * 63, "a" * 65, "A" * 64, "a" * 63 + "\n", "a" * 63 + "中"):
+            with pytest.raises(CheckViolation):
+                with admin.transaction():
+                    admin.execute("update business_flow_content_nodes set row_hash=%s where row_id='fixture'", (invalid,))
+        assert admin.execute("select row_id,row_hash,xmin::text from business_flow_content_nodes").fetchall() == baseline
+
+
+@pytest.mark.parametrize("postgres_dsn", ["080", "086"], indirect=True)
 @pytest.mark.parametrize("extra_nodes", [0, 40000], ids=["small", "complete-nodes-40000"])
 def test_flow_content_index_scoped_updates_and_rollback(postgres_dsn, extra_nodes, record_property):
     from dataclasses import replace

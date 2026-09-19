@@ -4156,3 +4156,13 @@ rollback can retain the additive columns and trigger: old readers validate
 full bodies and old writers leave unbound proofs. The trigger/token approach
 does not use transaction IDs or physical tuple locations as lasting identity
 (see PostgreSQL [system columns](https://www.postgresql.org/docs/15/ddl-system-columns.html)).
+
+Migration 086 keeps the FLOW node digest domain unchanged (exactly 64 lowercase
+hexadecimal characters), replacing its quantified regex with a length check
+and a negated invalid-character search. The replacement is validated before
+the old constraint is removed, then renamed to the original constraint name.
+Apply through the transactional migration runner. No business row/hash,
+foreign key, bucket identity check, RLS policy or application format changes.
+The ALTER/VALIDATE lock window must be rehearsed before production use; this
+is not a disk-reclamation operation. Rollback before commit restores the old
+constraint and data. Existing applications still see the same accepted values.

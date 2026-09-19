@@ -19,6 +19,40 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Reduce equivalent database digest-check work on complete registration (2026-09-19)
+
+- Existing write EXPLAIN evidence attributed substantial time to the real
+  40,003-node INSERT, including 40,003 FK checks; small input-fence/head reads
+  were not the bottleneck. A read-only PostgreSQL comparison of the digest
+  predicates over 40,003 generated hashes measured median 1,112.24 ms for
+  `^[0-9a-f]{64}$` versus 132.28 ms for length 64 plus absence of non-hex chars.
+- Added migration 086: validate the equivalent node row-hash constraint,
+  replace the old predicate transactionally, retain its original name. No
+  foreign key, RLS, bucket membership check, source value or hash is removed.
+  Migration rollback/reapply tests preserve existing node values and xmin.
+  8,708 SQL samples (all ASCII substitutions at all positions, length variants,
+  selected Unicode/whitespace characters, and null) have identical predicate
+  results; representative invalid writes remain rejected.
+- Real index registration/scope/delta/no-op/rollback checks pass on old 080 and
+  new 086, both small and 40,000-added-node cases (5 tests including migration).
+  Two large initial registrations measured 3,484.44 / 3,537.53 ms on the old
+  fixture versus 2,276.26 / 2,300.61 ms on the new one. The existing migration
+  catalog tests pass (50); Ruff and diff checks pass. Production lock-window
+  rehearsal and deployment remain pending, as does the final product Gate.
+- Independent 40,003-row complete client load on 086 passes end/root/count:
+  44,431.40 ms total, 10,058.09 ms decode, 2,252,618 wire bytes,
+  37,710,752 decoded bytes. Registration is 2,421.51 ms, compared with
+  3,816.56 ms in the accepted 085 run. Server/client private growth:
+  209,735,680 / 344,018,944 bytes (client Qt excluded). These are local single
+  runs; not P95, production or whole-plan acceptance. The 15-second limit
+  remains unmet. Other overlapping stages: read 7,666.81 ms, normalization
+  9,790.20 ms, canonical parity 2,887.03 ms, bucket index 6,829.48 ms,
+  encoding 6,774.78 ms. The generic hash counter confirms 40,003 row hashes;
+  the preceding rejected candidate is absent.
+- Evidence: `.codex/flow-digest-constraint-postgres.xml`,
+  `flow-digest-constraint-catalog.xml`, `flow-digest-constraint-isolated-40000.xml`.
+  No production writes, cleanup, full Gate or release occurred.
+
 ### Reject a template-encoding optimization without full-scale benefit (2026-09-19)
 
 - Investigated the 6.51-second complete bucket-index stage. A candidate reused
