@@ -311,20 +311,21 @@ class _FailingOnceStreamingRuntime(_Runtime):
 
 
 class _AuthoritativePaintObserver(QObject):
-    def __init__(self, grid) -> None:
+    def __init__(self, grid, marker="cloud") -> None:
         super().__init__(grid)
         self._grid = grid
+        self._marker = marker
         self.authoritative_paints = 0
 
     def eventFilter(self, watched, event):  # noqa: N802 - Qt virtual
         if event.type() == QEvent.Type.Paint:
             rows = self._grid.grid_model().rows()
-            if rows and rows[0].raw_cells.get("marker") == "cloud":
+            if rows and (self._marker is None or rows[0].raw_cells.get("marker") == self._marker):
                 self.authoritative_paints += 1
         return super().eventFilter(watched, event)
 
 
-def _envelope(scope: _Scope, *, marker: str = "cloud") -> _Envelope:
+def _envelope(scope: _Scope, *, marker: str = "cloud", flow_row_count: int = 1) -> _Envelope:
     values = {"marker": marker}
     if scope.view_key == "flow":
         values["flow_detail"] = marker
@@ -432,9 +433,12 @@ def _envelope(scope: _Scope, *, marker: str = "cloud") -> _Envelope:
                 "imported_by": "",
             },
         }
+    rows = [] if row is None else [row]
+    if scope.view_key == "flow" and flow_row_count != 1:
+        rows = [_row(f"flow-row-{index}", values=values) for index in range(flow_row_count)]
     payload = _payload(
         scope,
-        rows=[] if row is None else [row],
+        rows=rows,
         presentation=presentation,
     )
     if scope.view_key == "flow":
@@ -10171,24 +10175,38 @@ def test_transient_manifest_failure_keeps_verified_cached_scope_visible(
 
 
 @pytest.mark.parametrize("change", ["none", "grouping", "content"])
-def test_flow_online_confirmation_reuses_exact_last_known_grid(loaded_window, qapp, monkeypatch, change):
+def test_flow_online_confirmation_reuses_exact_last_known_grid(loaded_window, qapp, monkeypatch, change, record_property):
+    import os
+
+    count = 40003 if os.environ.get("COSTFLOW_MEASURE_FLOW_CONFIRMATION") == "1" else 1
     window = loaded_window
+    observer = _AuthoritativePaintObserver(window._v2_dyn_grid, marker=None)
+    window._v2_dyn_grid.viewport().installEventFilter(observer)
+    window.resize(1000, 700)
+    window.show()
+    qapp.processEvents()
     window._v2_flow_group_by_cost_code = False
     window._v2_hide_split_rows = False
     scope = _Scope("acct", "org", "project", "flow")
-    runtime = _Runtime({"flow": _envelope(scope, marker="verified-cache")})
+    runtime = _Runtime({"flow": _envelope(scope, marker="verified-cache", flow_row_count=count)})
     window._v2_configure_cloud_runtime(runtime, account_id="acct", org_id="org", project_id="project",
         authorized_project_ids=("project",), scope_factory=_Scope)
     window._v2_view_mode = ViewMode.FLOW
     assert window._v2_request_authoritative_view()
-    assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None)
+    assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None, timeout=120)
     snapshot = window._v2_cloud_snapshot
     generation = window._v2_cloud_authority_state.begin(scope)
     window._v2_clear_cloud_publication_state(ViewMode.FLOW)
+    prior_paints = observer.authoritative_paints
+    started = time.perf_counter()
     window._v2_on_last_known_view_loaded(generation, scope, snapshot)
+    window._v2_dyn_grid.viewport().repaint()
+    assert observer.authoritative_paints > prior_paints
+    record_property("last_known_install_paint_ms", (time.perf_counter() - started) * 1000)
     assert window._v2_cloud_showing_last_known
     model = window._v2_dyn_grid.grid_model()
     original_rows = tuple(model.rows())
+    assert len(original_rows) == count
     builds, installs = [], []
     build = window._v2_cloud_grid_rows
     install = window._v2_dyn_grid.apply_authoritative_rows
@@ -10200,8 +10218,14 @@ def test_flow_online_confirmation_reuses_exact_last_known_grid(loaded_window, qa
     if change == "content":
         from costflow.services.cloud_view_authority import validate_view_snapshot
 
-        snapshot = validate_view_snapshot(_envelope(scope, marker="new-authority"), expected_scope=scope)
+        snapshot = validate_view_snapshot(_envelope(scope, marker="new-authority", flow_row_count=count), expected_scope=scope)
+    prior_paints = observer.authoritative_paints
+    started = time.perf_counter()
     window._v2_on_authoritative_view_loaded(generation, scope, snapshot)
+    window._v2_dyn_grid.viewport().repaint()
+    assert observer.authoritative_paints > prior_paints
+    record_property("online_confirmation_paint_ms", (time.perf_counter() - started) * 1000)
+    record_property("confirmation_row_count", count)
     assert not window._v2_cloud_showing_last_known
     assert bool(builds) is (change != "none")
     assert bool(installs) is (change != "none")

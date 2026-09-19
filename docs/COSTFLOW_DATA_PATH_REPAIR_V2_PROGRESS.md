@@ -19,6 +19,27 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Measure complete-row-count FLOW confirmation through actual paint (2026-09-20)
+
+- Extended the existing real-window confirmation test with opt-in 40,003 rows
+  (`COSTFLOW_MEASURE_FLOW_CONFIRMATION=1`) and phase timing. The first sample
+  called repaint without explicitly showing the window: its 19ms confirmation
+  is not paint evidence. Added visible-window Paint event assertions for both
+  phases and repeated once; no assumption that repaint invocation means paint.
+- Actual-paint sample: last-known snapshot install 4,733.652ms, same-snapshot
+  online confirmation 22.455ms. All 40,003 Grid rows retain their objects and
+  confirmation performs zero Grid builds/installs. Evidence:
+  `.codex/flow-v2-confirm-grid-scale-painted.xml`; initial diagnostic only:
+  `.codex/flow-v2-confirm-grid-scale.xml`.
+- This uses the existing test runtime and narrow synthetic FLOW rows. It is
+  evidence for eliminating repeated confirmation work, not production network,
+  full-width memory, edit/permission transitions, cold loading or <=300ms warm
+  reopening. Last-known installation still clearly fails that timing target.
+- Four focused visible Qt cases pass, covering content/grouping changes and
+  the retained authoritative user-entry paint check. Ruff passed. Evidence:
+  `.codex/flow-v2-confirm-grid-painted-contracts.xml`. No further product edits,
+  final Gate, generated-doc pass or production changes in this measurement.
+
 ### Reuse an installed last-known FLOW on identical online confirmation (2026-09-20)
 
 - The current profile comparison alternative was rejected before product edits:
