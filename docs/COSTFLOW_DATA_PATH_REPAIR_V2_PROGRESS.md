@@ -19,6 +19,23 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Reject shared canonical-fragment cache (2026-09-20)
+
+- Tested reusing native canonical byte fragments for the existing bounded
+  immutable-subtree cache; merging edit templates still used prepared mappings.
+  Two canonical parity tests passed, including the seeded float/Unicode corpus,
+  expanded bindings and standard incremental-root parity.
+- Complete 40,003-row PG/HTTP/separate-client/widget sample passed correctness
+  but took 47,313ms through paint, with 40,213ms receive and 5,795ms Grid prepare.
+  Server bucket construction took 5,182ms, not better than the retained sample.
+  Evidence: `.codex/flow-v2-shared-fragment-contract.xml` and
+  `.codex/flow-v2-shared-fragment-scale.xml`. Other stages also varied; no causal
+  claim for the full regression. Product change fully reverted to HEAD.
+- Do not retry fragment caching without new evidence. Current normalization
+  still costs about 9 seconds in this diagnostic sample, followed by about
+  8 seconds encoding; complete-loading target remains unmet. No protocol,
+  hash, amount, permission or production behavior change retained.
+
 ### Recheck current generation-query costs (2026-09-20)
 
 - Ran the existing actual-before/after EXPLAIN diagnostic on e4ef929d:
