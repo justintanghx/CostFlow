@@ -238,6 +238,23 @@ async def persist_source_flow_scopes(cur, *, admitted, changes, contexts, operat
     return patches
 
 
+def _replace_source_flow_rollups(previous, current, affected_projects):
+    """Retain admitted peer summaries and replace complete affected groups."""
+    affected = set(affected_projects)
+    merged = {row["recognized_project_id"]: row for row in previous
+              if row["recognized_project_id"] not in affected}
+    if len({row["recognized_project_id"] for row in previous}) != len(previous):
+        raise ReadModelUnavailable("source FLOW baseline rollups have duplicate projects")
+    seen = set()
+    for row in current:
+        project = row["recognized_project_id"]
+        if project not in affected or project in seen:
+            raise ReadModelUnavailable("source FLOW refreshed rollups differ from affected projects")
+        seen.add(project)
+        merged[project] = row
+    return [merged[project] for project in sorted(merged)]
+
+
 async def prepare_source_flow_contexts(cur, *, admitted, changes):
     """Prepare small metadata; caller retains source/head fences until publication."""
     if not admitted:
@@ -261,9 +278,13 @@ async def prepare_source_flow_contexts(cur, *, admitted, changes):
     for read, _, head in admitted:
         scope = read.scope
         selected = scope.project_ids or ((scope.scope_key,) if scope.scope_key != "__org__" else ())
-        key = (scope.scope_key, selected)
+        change = changes[scope.scope_hash]
+        previous_rollups = head["edit_context"]["payload_metadata"]["presentation"]["metadata"].get("rollups")
+        affected_projects = change.get("rollup_project_ids") if isinstance(previous_rollups, list) else None
+        rollup_selection = tuple(affected_projects) if affected_projects is not None else selected or None
+        key = (scope.scope_key, selected, rollup_selection)
         if key not in facts:
-            def build(fetchall, scope=scope, selected=selected):
+            def build(fetchall, scope=scope, selected=selected, rollup_selection=rollup_selection):
                 provider = PostgresReadModelProvider("", org_id=org_id, query_runner=fetchall, query_runner_trust_jsonb=True)
                 try:
                     financial = provider.financial_summary(project_ids=selected, scope_key=scope.scope_key)
@@ -273,18 +294,26 @@ async def prepare_source_flow_contexts(cur, *, admitted, changes):
                     generation = provider.require_runtime_project_inputs({"scope_key": scope.scope_key, "project_ids": selected})
                 except ReadModelUnavailable:
                     generation = None
-                rollups = [_flow_rollup(row) for row in provider._flow_rollup_rows(selected or None)]
+                rollups = ([_flow_rollup(row) for row in provider._flow_rollup_rows(rollup_selection)]
+                           if rollup_selection != () else [])
                 coverage = (provider.project_input_coverage(project_ids=selected) if selected else provider.source_projection_coverage())
                 if coverage.get("complete") is not True:
                     raise ReadModelUnavailable("source FLOW input coverage is incomplete")
                 return financial, generation, rollups, coverage
             facts[key] = await _build_with_transaction_reader(cur, build, disable_jit=not selected)
         financial, generation, rollups, coverage = facts[key]
+        if affected_projects is not None:
+            rollups = _replace_source_flow_rollups(previous_rollups, rollups, affected_projects)
+            # Match the full reader's database collation, including project
+            # identities whose order differs from Python's Unicode ordering.
+            await cur.execute("select project_id from unnest(%s::text[]) as projects(project_id) order by project_id",
+                ([row["recognized_project_id"] for row in rollups],))
+            by_project = {row["recognized_project_id"]: row for row in rollups}
+            rollups = [by_project[row["project_id"]] for row in await cur.fetchall()]
         context = head["edit_context"]
         metadata = context["payload_metadata"]
         presentation = metadata["presentation"]
         details = presentation["metadata"]
-        change = changes[scope.scope_hash]
         before, after = change["source_totals_before"], change["source_totals_after"]
         summary = details["scope_status_summary"]
         identity = {**summary["scope"], "flow_count": summary["flow_count"] + after["flow_count"] - before["flow_count"],

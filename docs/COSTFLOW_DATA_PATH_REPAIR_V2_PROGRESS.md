@@ -19,6 +19,44 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Refresh source FLOW rollups only for affected projects (2026-09-20)
+
+- Added opt-in phase timing to the existing source-scale test. Baseline verified
+  candidate 6,756ms: source commit 1,813ms, finalization 1,942ms, of which context
+  building took 1,172ms. All five completion checks totalled about 104ms. This
+  identifies context work, not polling/completion updates, as the larger seam.
+  The first diagnostic run failed on a misplaced hook; after terminal failure
+  the corrected original-module hook ran successfully. Evidence:
+  `.codex/source-v2-publication-stage.xml` (successful rerun).
+- Source row changes now retain project identities from every before/current
+  leaf of the affected source records, including unchanged sibling images.
+  The context builder reads complete rollup groups for only those projects and
+  replaces them in the admitted prior directory. Other projects retain their
+  exact summaries. Deletions remove absent groups; project moves include both
+  old and new groups. Database collation orders the final small directory.
+  Missing old image identity or missing prior rollups uses the full scoped read.
+- Existing source/head/dependency admission, financial generation and source
+  coverage checks, exact footer calculation and atomic root/outbox writes remain.
+  No permission, amount, OCC, idempotency or project enablement rule changed.
+- Full 25,208-input/200-change/12-project/438-enabled PG run passed. Only the 12
+  affected projects were requested by the rollup query; a separate full aggregate
+  after the business timer matched the entire client summary. All 426 peer heads
+  and proofs and 25,008 unchanged client row objects were preserved.
+  Commit 1,695ms, through financial/finalization 6,201ms, verified FLOW candidate
+  **6,358ms**. Context 1,040ms, finalization 1,772ms. This sample improves on the
+  same-turn baseline but still fails 5s and does not include actual GUI display.
+  Evidence: `.codex/source-v2-scoped-rollup-scale.xml`.
+- Focused real PostgreSQL source paths for Speed/Payment passed; a separate
+  PostgreSQL case checks A-to-B movement, deletion of the unassigned source and
+  exact C retention against full aggregation. Four identity cases distinguish
+  missing from empty identity and include unchanged siblings. Final compatibility
+  fallback was added after the full timing and rechecked with focused paths.
+  Evidence: `.codex/source-v2-scoped-rollup-boundaries.xml`,
+  `.codex/source-v2-scoped-rollup-identity.xml`, `.codex/source-v2-scoped-rollup-final.xml`.
+- Ruff passes. Operating documentation and current STATUS updated; no final
+  generated-doc pass, full Gate or production mutation. P1–P5 qualification and
+  P6–P9 remain open; this is a retained scope/performance improvement, not completion.
+
 ### Reject direct column lookup as an end-to-end optimization (2026-09-20)
 
 - On `285b5bab`, tested avoiding `dict(FlowColumnValues)` inside the ordered

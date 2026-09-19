@@ -149,6 +149,15 @@ and failed-job checks without collecting every source body. Iterators close on
 normal completion, conversion failure and early consumer exit. Read timing excludes
 consumer processing pauses, but still includes conversion and cursor fetch time.
 
+Source FLOW delta finalization refreshes project rollups only for the projects
+present in the changed source records' complete before/after leaf images.
+Unchanged sibling images still contribute their project identity. Admitted
+baseline rollups supply untouched project amounts, counts and revisions;
+affected groups are replaced from PostgreSQL, including removal of empty groups.
+The final small project directory uses database ordering. Old images without a
+project identity or baselines without rollups retain the full scoped reader.
+Admission fences, source coverage and atomic root/outbox publication still run.
+
 Source FLOW delta finalization disables PostgreSQL JIT only while reading
 organization-wide publication metadata and source coverage on its existing
 transaction. The reader restores the previous setting on success; a nested

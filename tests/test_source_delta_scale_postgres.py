@@ -95,7 +95,7 @@ def test_25208_source_inventory_uploads_only_200_changed_bodies(postgres_dsn, mo
                 base_revision=first.revision, client_import_id=uuid.uuid4().hex, import_mode="snapshot",
                 rows=incoming[:200], inventory=inventory, inventory_hash=checked.inventory_hash)
             assert len(json.dumps(commit.model_dump()).encode()) < len(json.dumps(initial.model_dump()).encode())
-            body_reads, sql_times, publisher_body_scopes = [], {}, []
+            body_reads, sql_times, publisher_body_scopes, rollup_reads = [], {}, [], []
             diagnostic_queries = {}
             execute = AsyncCursor.execute
             generation_diagnostics = []
@@ -113,6 +113,37 @@ def test_25208_source_inventory_uploads_only_200_changed_bodies(postgres_dsn, mo
             if os.environ.get("COSTFLOW_DIAGNOSE_GENERATION_SQL") == "1":
                 monkeypatch.setattr(AsyncCursor, "fetchall", observed_fetchall)
             profile = None
+            publication_stages = {}
+            if os.environ.get("COSTFLOW_MEASURE_SOURCE_PUBLICATION") == "1":
+                from functools import wraps
+
+                from business_api import (
+                    compute_projection_jobs,
+                    source_flow_preparation,
+                    source_flow_publication,
+                )
+
+                def measure_publication(module, name):
+                    original = getattr(module, name)
+
+                    @wraps(original)
+                    async def measured(*args, **kwargs):
+                        began = perf_counter()
+                        try:
+                            return await original(*args, **kwargs)
+                        finally:
+                            publication_stages.setdefault(name, []).append((perf_counter() - began) * 1000)
+
+                    monkeypatch.setattr(module, name, measured)
+
+                for module, names in (
+                    (source_flow_publication, ("finalize_source_flow",
+                        "prepare_source_flow_contexts", "persist_source_flow_scopes", "append_source_flow_events")),
+                    (source_flow_preparation, ("read_source_flow_row_changes", "lock_source_flow_baselines")),
+                    (compute_projection_jobs, ("complete_compute_job", "_run_deferred_publication_handler")),
+                ):
+                    for name in names:
+                        measure_publication(module, name)
             if os.environ.get("COSTFLOW_PROFILE_SOURCE_COMMIT") == "1":
                 import cProfile
                 from functools import wraps
@@ -144,6 +175,8 @@ def test_25208_source_inventory_uploads_only_200_changed_bodies(postgres_dsn, mo
 
             async def observe(cur, sql, params=None, **kwargs):
                 normalized = " ".join(str(sql).lower().split())
+                if normalized.startswith("select leaf.recognized_project_id, sum(leaf.split_amount)"):
+                    rollup_reads.append((normalized, params))
                 diagnostic = None
                 if os.environ.get("COSTFLOW_DIAGNOSE_GENERATION_SQL") == "1" and "pending_jobs as materialized" in normalized:
                     # Diagnostic only: explain at the actual before/after source
@@ -231,6 +264,12 @@ def test_25208_source_inventory_uploads_only_200_changed_bodies(postgres_dsn, mo
                         for row in candidate.payload["rows"] if row["row_key"] not in changed_ids)
                 record_property("delta_through_verified_flow_candidate_ms", (perf_counter() - started) * 1000)
             record_property("delta_sql_statement_count", sum(stats[0] for stats in sql_times.values()))
+            if publication_stages:
+                record_property("delta_publication_stages_ms", json.dumps(publication_stages))
+            if flow_delta:
+                assert len(rollup_reads) == 1
+                assert "leaf.recognized_project_id=any(%s::text[])" in rollup_reads[0][0]
+                assert set(rollup_reads[0][1][1]) == {f"scale-{index:03d}" for index in range(12)}
             record_property("delta_lease_renew_statements", sum(stats[0] for statement, stats in sql_times.items()
                 if statement.startswith("update business_compute_jobs set heartbeat_at=now()")))
             record_property("delta_slowest_sql", json.dumps([
@@ -276,6 +315,21 @@ def test_25208_source_inventory_uploads_only_200_changed_bodies(postgres_dsn, mo
                     len(result.get_value(row, column) or b"") for row in range(result.ntuples))
                     for column in range(result.nfields)}
                 record_property(f"generation_sql_diagnostic_{index}", json.dumps(diagnostic))
+            if flow_delta:
+                # Independent full aggregate after the business timer proves
+                # the scoped refresh retains every untouched project summary.
+                from business_api.postgres_read_models import (
+                    PostgresReadModelProvider,
+                    _flow_rollup,
+                )
+                from business_api.project_analysis_outputs import _build_with_transaction_reader
+
+                async with repository._pool.connection() as conn:
+                    async with conn.cursor() as cur:
+                        all_rollups = await _build_with_transaction_reader(cur, lambda fetch:
+                            [_flow_rollup(row) for row in PostgresReadModelProvider("", org_id="local",
+                                query_runner=fetch)._flow_rollup_rows(None)])
+                assert candidate.payload["presentation"]["metadata"]["rollups"] == all_rollups
             # Diagnostic repetitions run after every business-terminal timer.
             # They use the same captured read SQL and transaction-local settings.
             if diagnostic_queries:

@@ -906,6 +906,96 @@ async def _reject_broken_source_dependency_steps(cur, preparation):
     assert await matching_source_dependency_scopes(cur, preparation=preparation) == expected
 
 
+def test_source_rollup_replacement_preserves_peers_and_removes_empty_projects():
+    from business_api.read_models import ReadModelUnavailable
+    from business_api.source_flow_publication import _replace_source_flow_rollups
+
+    def row(project, amount, count, revision):
+        return dict(recognized_project_id=project, split_amount=amount,
+                    row_count=count, output_revision=revision)
+
+    peer = row("C", 301.25, 3, 4)
+    previous = [row("", 50, 1, 2), row("A", 100, 1, 2), peer]
+    # Last A leaf moves to B; the unassigned bucket is emptied. A peer retains
+    # its exact authoritative amount, count, revision and object.
+    updated = row("B", 150, 2, 5)
+    result = _replace_source_flow_rollups(previous, [updated], ["", "A", "B"])
+    assert result == [updated, peer] and result[1] is peer
+    assert _replace_source_flow_rollups(previous, [], []) == previous
+    with pytest.raises(ReadModelUnavailable):
+        _replace_source_flow_rollups(previous, [peer], ["A"])
+    with pytest.raises(ReadModelUnavailable):
+        _replace_source_flow_rollups(previous, [updated, updated], ["B"])
+    with pytest.raises(ReadModelUnavailable):
+        _replace_source_flow_rollups([peer, peer], [], [])
+
+
+@pytest.mark.parametrize("before,after,expected", [
+    ({}, {"recognized_project_id": ""}, None),
+    ({"recognized_project_id": ""}, {"recognized_project_id": ""}, [""]),
+    ({"recognized_project_id": "A"}, {"recognized_project_id": "B"}, ["A", "B"]),
+    ({"recognized_project_id": "A"}, {"recognized_project_id": "A"}, ["A"]),
+])
+def test_source_rollup_selection_distinguishes_missing_identity_and_unchanged_siblings(
+    monkeypatch, before, after, expected,
+):
+    import hashlib
+
+    from business_api import source_flow_preparation as preparation
+
+    old = {"row_key": "leaf", "values": before}
+    ref = hashlib.sha256(preparation._encode(old)).hexdigest()
+    saved = {"org_id": "local", "source_records": [["source", "record"]], "images": {ref: old},
+        "scopes": [{"scope_hash": "scope", "identity": {"scope_key": "__org__", "project_ids": []}, "rows": [ref]}]}
+
+    async def images(*_args):
+        return [{"row_key": "leaf", "values": after}]
+
+    monkeypatch.setattr(preparation, "_source_images", images)
+    monkeypatch.setattr(preparation, "_source_image_totals", lambda rows: {"count": sum(1 for _ in rows)})
+    changes = _run_async(preparation.read_source_flow_row_changes(None, preparation=saved))["scope"]
+    assert changes["rollup_project_ids"] == expected
+    if before == after:
+        assert not changes["upserts"] and not changes["deletes"]
+
+
+def test_scoped_flow_rollup_query_matches_full_after_project_move_and_source_delete(postgres_dsn):
+    import psycopg
+    from psycopg.rows import dict_row
+
+    from business_api.postgres_read_models import PostgresReadModelProvider, _flow_rollup
+    from business_api.source_flow_publication import _replace_source_flow_rollups
+
+    source = "rollup-" + uuid.uuid4().hex
+    with psycopg.connect(postgres_dsn, row_factory=dict_row) as conn, conn.cursor() as cur:
+        for index, project in enumerate(("", "A", "C"), 1):
+            cur.execute("insert into source_transactions(org_id,source_key,record_key) values('local',%s,%s)",
+                        (source, str(index)))
+            cur.execute("insert into business_flow_projection_leaf_rows(org_id,source_key,record_key,record_id,"
+                "row_id,level,sort_order,is_leaf,recognized_project_id,split_amount,output_revision) "
+                "values('local',%s,%s,%s,%s,2,%s,true,%s,%s,4)",
+                (source, str(index), index, "rollup:" + str(index), index, project, str(index * 10) + ".25"))
+
+        def fetch(sql, params):
+            cur.execute(sql, params)
+            return cur.fetchall()
+
+        provider = PostgresReadModelProvider("", query_runner=fetch)
+        before = [_flow_rollup(row) for row in provider._flow_rollup_rows(None)]
+        peer = next(row for row in before if row["recognized_project_id"] == "C")
+        cur.execute("update source_transactions set is_deleted=1 where source_key=%s and record_key='1'", (source,))
+        cur.execute("update business_flow_projection_leaf_rows set recognized_project_id='B',output_revision=9 "
+                    "where source_key=%s and record_key='2'", (source,))
+        affected = ("", "A", "B")
+        partial = [_flow_rollup(row) for row in provider._flow_rollup_rows(affected)]
+        merged = _replace_source_flow_rollups(before, partial, affected)
+        full = [_flow_rollup(row) for row in provider._flow_rollup_rows(None)]
+        assert {row["recognized_project_id"]: row for row in merged} == {
+            row["recognized_project_id"]: row for row in full}
+        assert next(row for row in merged if row["recognized_project_id"] == "C") is peer
+        assert {row["recognized_project_id"] for row in merged} == {"B", "C"}
+
+
 def test_source_image_totals_preserve_split_siblings_and_source_identity():
     from business_api.source_flow_preparation import _source_image_totals
 

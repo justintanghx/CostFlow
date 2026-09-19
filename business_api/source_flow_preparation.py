@@ -476,11 +476,19 @@ async def read_source_flow_row_changes(cur, *, preparation):
         deleted = sorted(before.keys() - current.keys())
         updated = sorted(key for key, (_, digest) in current.items() if key not in before or before[key][1] != digest)
         affected_before = sorted(set(deleted) | set(updated).intersection(before))
+        rollup_projects = [image["values"].get("recognized_project_id")
+                           for collection in (before, current) for image, _ in collection.values()]
         changes[binding["scope_hash"]] = {
             "before_rows": [before[key][0] for key in affected_before],
             "upserts": [current[key][0] for key in updated], "deletes": deleted,
             "source_totals_before": _source_image_totals(value[0] for value in before.values()),
             "source_totals_after": _source_image_totals(value[0] for value in current.values()),
+            # Include all leaves of changed source records, even a sibling
+            # whose display image is unchanged. Its output revision can move.
+            # Older images lacking this identity use the full scoped reader;
+            # missing identity must never be mistaken for the empty bucket.
+            "rollup_project_ids": (sorted({project.strip() for project in rollup_projects})
+                                   if all(isinstance(project, str) for project in rollup_projects) else None),
         }
     return freeze_flow_value(changes)
 
