@@ -59,6 +59,7 @@ def test_complete_index_encoder_matches_standard_for_numeric_and_unicode_corpus(
     import struct
 
     from costflow.services.bounded_json import CanonicalJsonEncoder, CanonicalJsonFloat
+    from costflow.services.flow_column_values import pack_flow_values
     from costflow.services.flow_row_store import freeze_flow_value
 
     randomizer = random.Random(731)
@@ -75,6 +76,9 @@ def test_complete_index_encoder_matches_standard_for_numeric_and_unicode_corpus(
             separators=(",", ":"), allow_nan=False).encode("utf-8")
         assert encoder.encode(frozen) == expected
         assert encoder.encode({"nested": frozen}) == b'{"nested":' + expected + b'}'
+        packed = pack_flow_values(value, {})
+        assert encoder.encode(packed) == expected
+        assert encoder.encode({"nested": packed}) == b'{"nested":' + expected + b'}'
         parsed = freeze_flow_value(json.loads(expected, parse_float=CanonicalJsonFloat))
         assert parsed_encoder.encode(parsed) == expected
         assert parsed_encoder.encode({"nested": parsed}) == b'{"nested":' + expected + b'}'

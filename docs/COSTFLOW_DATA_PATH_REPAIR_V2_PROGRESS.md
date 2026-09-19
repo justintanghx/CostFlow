@@ -19,6 +19,29 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Reject standard-encoded column fragments after complete FLOW measurement (2026-09-20)
+
+- Tested encoding a `FlowColumnValues` fact directly with the retained Python
+  canonical encoder, then handing that exact fragment to the native encoder.
+  This eliminated the native preparation tree for that fact without changing
+  row algorithms, fields, raw values or float representation. No new framework.
+- Existing 231 bundle/template-hash checks passed. Expanded the existing
+  numeric/Unicode corpus to encode packed columns directly and nested inside a
+  row, including broad finite IEEE doubles and integers beyond native range;
+  its canonical byte comparison passed. Evidence:
+  `.codex/v2-column-fragment-contract.xml`, `.codex/v2-column-fragment-bundle.xml`,
+  `.codex/v2-column-fragment-corpus.xml`.
+- Full 40,003-row real PG/HTTP/isolated client/Grid paint passed correctness,
+  but receipt took 42,129.59ms, Grid preparation 5,570.13ms and actual paint
+  48,800.51ms. Server index 5,987.81ms versus prior template-mode 5,695.09ms;
+  no end-to-end improvement established. Extra client private memory through
+  paint was 366.81MiB (384,626,688 bytes), still one local narrow sample.
+  `.codex/v2-column-fragment-complete.xml` retains stage details.
+- Unchanged read/normalize/wire stages also varied, so the whole latency
+  difference is not attributed to this experiment. Product edit withdrawn;
+  retain only the broader canonical corpus. Do not repeat column-fragment
+  encoding as an assumed improvement. No final Gate/gen_docs or production work.
+
 ### Separate SQL observation from real Grid latency (2026-09-20)
 
 - Added `COSTFLOW_MEASURE_SCALAR_SQL_TRACE=0` to the existing Grid/PG
