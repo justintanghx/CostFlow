@@ -19,6 +19,35 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Bind versioned hashes through bundle readers and cache (2026-09-20)
+
+- The explicit payload row_hash_schema now becomes the root context algorithm;
+  cache context/payload disagreement is rejected. The checksum domain is derived
+  through one shared function, retaining the legacy default and manifest shape.
+- The existing server bundle/footer encoder and client NDJSON reader validate
+  the declared algorithm against the bucket manifest, footer and root authority.
+  Runtime verification and financial-footer display accept the new checksum
+  domain while rejecting mixed/downgraded bindings. No wire row representation
+  changes, raw values or money conversions were introduced.
+- Existing protected-cache storage needs no new table or parallel cache: its
+  head already retains context and manifest, and the payload carries the version.
+  The cache fixture verifies new-version restore, exact float parity, stale-base
+  rejection and one changed bucket plus head only, with full-row iteration
+  forbidden during incremental writing. This is the existing test protector,
+  not a new production encryption qualification.
+- Evidence: 225 bundle/core tests pass in .codex/v2-template-hash-readers-final.xml;
+  15 runtime/cache focused tests pass in .codex/v2-template-hash-runtime-final.xml;
+  two footer-display cases pass in .codex/v2-template-hash-footer-display.xml.
+  Corrupt cases recompute the frame digest, proving rejection by algorithm/root
+  binding rather than merely transport checksums. Ruff and diff checks pass.
+- HTTP negotiation, FlowContentScope publication and scalar/source baseline
+  selection still require integration before actual requests can select the new
+  algorithm. Default requests remain legacy. No new full-scale performance claim:
+  current retained complete terminal remains 44.49 seconds. Next integrate those
+  shared entry points, then measure the actual PG/HTTP/Grid terminal. P6-P9 and
+  final gen_docs/full Gate remain open; no production mutation or cleanup.
+
+
 ### Implement explicitly versioned template-row hash core (2026-09-20)
 
 - Added opt-in context row_hash_schema=flow_row_templates.v1, with a separate

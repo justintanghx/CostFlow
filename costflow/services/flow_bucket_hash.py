@@ -21,6 +21,11 @@ def _row_hash_schema(value):
     return schema
 
 
+def row_checksum_schema(value):
+    """Return the checksum domain bound to a validated row algorithm."""
+    return TEMPLATE_ROWS_SCHEMA if _row_hash_schema(value) else ROW_SCHEMA
+
+
 class _TemplateRowHasher:
     """Commit every row field while sharing immutable edit-template digests."""
 
@@ -155,7 +160,7 @@ def row_content_hash(manifest):
             or not isinstance(hashes, (list, tuple)) or len(hashes) != 256
             or any(not isinstance(value, str) or re.fullmatch(r"[0-9a-f]{64}", value) is None for value in hashes)):
         raise ValueError("FLOW row checksum requires a valid bucket manifest")
-    schema = TEMPLATE_ROWS_SCHEMA if _row_hash_schema(manifest) else ROW_SCHEMA
+    schema = row_checksum_schema(manifest)
     return _hash({"schema": schema, "row_count": count, "buckets": hashes})
 
 
@@ -178,7 +183,7 @@ def bind_compact_flow_patch_context(context, manifest):
     details = dict(presentation["metadata"])
     footer = dict(details["authoritative_footer"])
     row_schema = _row_hash_schema(context)
-    expected_schema = TEMPLATE_ROWS_SCHEMA if row_schema else ROW_SCHEMA
+    expected_schema = row_checksum_schema(context)
     if (footer.get("schema_version") != "flow_footer.bucket.v1"
             or footer.get("row_content_hash_schema") != expected_schema
             or _row_hash_schema(manifest) != row_schema):
@@ -215,8 +220,11 @@ def bind_compact_flow_patch_context(context, manifest):
 
 def bundle_root_context(metadata, payload):
     """Bind scope and shared definitions/summary without transient preferences."""
+    row_schema = _row_hash_schema(payload)
+    if "row_hash_schema" in metadata and _row_hash_schema(metadata) != row_schema:
+        raise ValueError("FLOW row hash context differs from its payload")
     shared = {key: value for key, value in payload.items()
-              if key not in {"rows", "preferences", "paging"}}
+              if key not in {"rows", "preferences", "paging", "row_hash_schema"}}
     paging = payload.get("paging") or {}
     # Legacy envelopes independently check flat row hashes. Negotiated bucket-row
     # envelopes bind ROW_SCHEMA in their footer and replace those metadata hashes.
@@ -229,7 +237,8 @@ def bundle_root_context(metadata, payload):
         shared = compact_flow_context_metadata(shared)
     return {"schema": SCHEMA, "scope_key": metadata.get("scope_key"),
             "view_key": metadata.get("view_key"), "revision": metadata.get("revision"),
-            "payload_metadata": shared}
+            "payload_metadata": shared,
+            **({"row_hash_schema": row_schema} if row_schema else {})}
 
 
 class FlowBucketIndex:

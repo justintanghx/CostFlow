@@ -535,23 +535,26 @@ def bind_flow_bucket_row_hash(metadata, payload, bucket_manifest):
     """
     from costflow.services.flow_bucket_hash import (
         CONTEXT_SCHEMA,
-        ROW_SCHEMA,
         _hash,
+        row_checksum_schema,
         row_content_hash,
     )
     from costflow.services.flow_row_store import freeze_flow_value
 
+    expected_schema = row_checksum_schema(payload)
+    if row_checksum_schema(bucket_manifest) != expected_schema:
+        raise ReadModelUnavailable("FLOW row hash algorithm binding mismatch")
     presentation = dict(payload["presentation"])
     details = dict(presentation["metadata"])
     footer = dict(details["authoritative_footer"])
     if (footer.get("schema_version") not in {"flow_footer.v1", "flow_footer.bucket.v1"}
-            or footer.get("schema_version") == "flow_footer.bucket.v1" and footer.get("row_content_hash_schema") != ROW_SCHEMA):
+            or footer.get("schema_version") == "flow_footer.bucket.v1" and footer.get("row_content_hash_schema") != expected_schema):
         raise ReadModelUnavailable("bucket row publication requires a validated FLOW footer")
     row_hash = row_content_hash(bucket_manifest)
     if payload.get("total_count") != bucket_manifest["row_count"]:
         raise ReadModelUnavailable("bucket row publication count is inconsistent")
     footer.pop("content_hash", None)
-    footer.update(schema_version="flow_footer.bucket.v1", row_content_hash_schema=ROW_SCHEMA,
+    footer.update(schema_version="flow_footer.bucket.v1", row_content_hash_schema=expected_schema,
                   result_content_hash=row_hash, projection_revision=metadata["revision"], total_count=bucket_manifest["row_count"])
     footer["content_hash"] = _hash(footer)
     for key in ("full_content_hash", "result_content_hash"):
@@ -665,10 +668,13 @@ def _flow_bundle_parts(metadata, payload, *, bucket_index=None, row_encoding="no
     if hash_schema == FlowBucketIndex.schema and metadata.get("content_hash") != buckets.root:
         raise ReadModelUnavailable("FLOW bundle content root mismatch")
     footer = metadata.get("authoritative_footer") or {}
+    if context.get("row_hash_schema") and (hash_schema != FlowBucketIndex.schema
+            or footer.get("schema_version") != "flow_footer.bucket.v1"):
+        raise ReadModelUnavailable("versioned FLOW rows require bucket checksum authority")
     if footer.get("schema_version") == "flow_footer.bucket.v1":
-        from costflow.services.flow_bucket_hash import ROW_SCHEMA
+        from costflow.services.flow_bucket_hash import row_checksum_schema
 
-        if (hash_schema != FlowBucketIndex.schema or footer.get("row_content_hash_schema") != ROW_SCHEMA
+        if (hash_schema != FlowBucketIndex.schema or footer.get("row_content_hash_schema") != row_checksum_schema(context)
                 or metadata.get("full_content_hash") != buckets.row_content_hash
                 or footer.get("result_content_hash") != buckets.row_content_hash
                 or footer != payload.get("presentation", {}).get("metadata", {}).get("authoritative_footer")):

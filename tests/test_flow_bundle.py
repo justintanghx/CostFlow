@@ -510,7 +510,7 @@ def _root_fixture():
     return metadata, payload, encode_flow_bundle(metadata, payload, bucket_index=index)
 
 
-def _bucket_row_fixture():
+def _bucket_row_fixture(*, template_hash=False):
     from business_api.runtime_snapshot_transfer import bind_flow_bucket_row_hash
     from costflow.services.flow_bucket_hash import bundle_root_context
 
@@ -520,6 +520,10 @@ def _bucket_row_fixture():
               "result_content_hash": metadata["full_content_hash"], "values": {"flow_amount": 0, "split_amount": 0}}
     payload = {**payload, "paging": {"has_more": False, "next_cursor": "", "full_content_hash": metadata["full_content_hash"]},
                "presentation": {"metadata": {"authoritative_footer": footer}}}
+    if template_hash:
+        from costflow.services.flow_bucket_hash import TEMPLATE_ROW_SCHEMA
+
+        payload["row_hash_schema"] = TEMPLATE_ROW_SCHEMA
     index = FlowBucketIndex(bundle_root_context(metadata, payload), payload["rows"])
     payload = bind_flow_bucket_row_hash(metadata, payload, index.manifest())
     index = index.changed(context=bundle_root_context(metadata, payload))
@@ -528,12 +532,13 @@ def _bucket_row_fixture():
     return metadata, payload, encode_flow_bundle(metadata, payload, bucket_index=index)
 
 
-def test_bucket_row_complete_and_delta_never_rehash_flat_table(monkeypatch):
+@pytest.mark.parametrize("template_hash", [False, True])
+def test_bucket_row_complete_and_delta_never_rehash_flat_table(monkeypatch, template_hash):
     from business_api.runtime_snapshot_transfer import bind_flow_bucket_row_hash
     from costflow.services import cloud_runtime
     from costflow.services.flow_bucket_hash import bundle_root_context
 
-    metadata, payload, encoded = _bucket_row_fixture()
+    metadata, payload, encoded = _bucket_row_fixture(template_hash=template_hash)
 
     def forbidden(*args, **kwargs):
         raise AssertionError("bucket rows reconstructed a legacy whole-table hash")
@@ -564,8 +569,9 @@ def test_bucket_row_complete_and_delta_never_rehash_flat_table(monkeypatch):
 
 @pytest.mark.parametrize("fault", ["footer_schema", "footer_hash", "header_hash", "end_hash", "legacy_authority",
                                    "unknown_context_field", "unknown_context_schema"])
-def test_bucket_row_bundle_rejects_mixed_or_corrupt_checksum_authority(fault):
-    _, _, encoded = _bucket_row_fixture()
+@pytest.mark.parametrize("template_hash", [False, True])
+def test_bucket_row_bundle_rejects_mixed_or_corrupt_checksum_authority(fault, template_hash):
+    _, _, encoded = _bucket_row_fixture(template_hash=template_hash)
     frames = [json.loads(line) for line in gzip.decompress(encoded).splitlines()]
     metadata = frames[0]["envelope"]
     if fault == "footer_schema":
@@ -587,6 +593,49 @@ def test_bucket_row_bundle_rejects_mixed_or_corrupt_checksum_authority(fault):
     modified = gzip.compress(prior + json.dumps(frames[-1]).encode() + b"\n")
     with pytest.raises(FlowBundleError):
         read_flow_bundle([modified])
+
+
+@pytest.mark.parametrize("fault", ["missing_algorithm", "unknown_algorithm", "legacy_algorithm",
+                                   "manifest_algorithm", "context_only_algorithm", "legacy_footer"])
+def test_template_bundle_rejects_algorithm_confusion_even_with_valid_frame_digest(fault):
+    from costflow.services.flow_bucket_hash import TEMPLATE_ROW_SCHEMA
+
+    _, _, encoded = _bucket_row_fixture(template_hash=True)
+    frames = [json.loads(line) for line in gzip.decompress(encoded).splitlines()]
+    payload = frames[1]["payload_metadata"]
+    if fault == "missing_algorithm":
+        payload.pop("row_hash_schema")
+    elif fault == "unknown_algorithm":
+        payload["row_hash_schema"] = "future.unrecognized"
+    elif fault == "legacy_algorithm":
+        payload["row_hash_schema"] = ""
+    elif fault == "manifest_algorithm":
+        frames[-1]["bucket_manifest"].pop("row_hash_schema")
+    elif fault == "context_only_algorithm":
+        payload.pop("row_hash_schema")
+        frames[0]["envelope"]["row_hash_schema"] = TEMPLATE_ROW_SCHEMA
+    else:
+        frames[0]["envelope"]["authoritative_footer"]["schema_version"] = "flow_footer.v1"
+    prior = b"".join(json.dumps(frame, ensure_ascii=False).encode() + b"\n" for frame in frames[:-1])
+    frames[-1]["body_sha256"] = hashlib.sha256(prior).hexdigest()
+    with pytest.raises(FlowBundleError):
+        read_flow_bundle([gzip.compress(prior + json.dumps(frames[-1]).encode() + b"\n")])
+
+
+@pytest.mark.parametrize("template_hash", [False, True])
+def test_bucket_footer_display_checks_its_versioned_checksum(template_hash):
+    from costflow.services.cloud_financial_display import (
+        CloudFinancialDisplayError,
+        _validated_authoritative_footer,
+    )
+
+    metadata, _, _ = _bucket_row_fixture(template_hash=template_hash)
+    footer = metadata["authoritative_footer"]
+    arguments = {"snapshot_revision": metadata["revision"], "query_hash": "", "total_count": metadata["total_count"],
+                 "result_content_hash": metadata["full_content_hash"]}
+    assert _validated_authoritative_footer(footer, **arguments) == footer
+    with pytest.raises(CloudFinancialDisplayError):
+        _validated_authoritative_footer({**footer, "row_content_hash_schema": "unsupported"}, **arguments)
 
 
 def test_compact_flow_context_retains_shared_hashes_without_catalog_bodies(monkeypatch):

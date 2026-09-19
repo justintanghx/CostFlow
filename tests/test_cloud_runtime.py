@@ -261,7 +261,7 @@ class _Protector:
 
 
 def _block_envelope(*, revision="r1", changed=False, scope=None, row_count=400, root_authority=False,
-                    fractional=False):
+                    fractional=False, template_hash=False):
     from costflow.services.cloud_runtime import canonical_flow_content_hash
     from costflow.services.flow_bucket_hash import bundle_root_context
     from costflow.services.flow_row_store import FlowRowStore
@@ -276,8 +276,20 @@ def _block_envelope(*, revision="r1", changed=False, scope=None, row_count=400, 
     payload["paging"]["result_content_hash"] = payload["paging"]["full_content_hash"]
     if root_authority:
         payload["projection_revision"] = revision
-    payload["rows"] = FlowRowStore(bundle_root_context({"scope_key": scope.project_id, "view_key": "flow",
-        "revision": revision}, payload), payload["rows"])
+    binding = {"scope_key": scope.project_id, "view_key": "flow", "revision": revision}
+    if template_hash:
+        from business_api.runtime_snapshot_transfer import bind_flow_bucket_row_hash
+        from costflow.services.flow_bucket_hash import TEMPLATE_ROW_SCHEMA, FlowBucketIndex
+
+        assert root_authority
+        payload["row_hash_schema"] = TEMPLATE_ROW_SCHEMA
+        payload["presentation"]["metadata"]["authoritative_footer"] = {
+            "schema_version": "flow_footer.v1", "projection_revision": revision, "scope_hash": "fixture",
+            "query_hash": "", "total_count": row_count, "result_content_hash": payload["paging"]["full_content_hash"],
+            "values": {"flow_amount": 0, "split_amount": 0}}
+        index = FlowBucketIndex(bundle_root_context(binding, payload), payload["rows"])
+        payload = bind_flow_bucket_row_hash(binding, payload, index.manifest())
+    payload["rows"] = FlowRowStore(bundle_root_context(binding, payload), payload["rows"])
     manifest = _manifest(revision, payload, 2 if changed else 1, scope=scope)
     if root_authority:
         from dataclasses import replace
@@ -318,9 +330,9 @@ def test_reopen_complete_flow_does_not_build_legacy_content_copy(tmp_path, monke
     assert len(inventory["row_positions"]) == row_count
 
 
-@pytest.mark.parametrize("root_authority", [False, True])
+@pytest.mark.parametrize("root_authority,template_hash", [(False, False), (True, False), (True, True)])
 @pytest.mark.parametrize("parsed_floats", [False, True])
-def test_flow_block_cache_roundtrip_and_one_bucket_delta_write(tmp_path, monkeypatch, root_authority, parsed_floats):
+def test_flow_block_cache_roundtrip_and_one_bucket_delta_write(tmp_path, monkeypatch, root_authority, parsed_floats, template_hash):
     from costflow.services.cloud_runtime import SnapshotVerificationError, VerifiedSnapshotStore
     from costflow.services.flow_bucket_hash import bucket_id
     from costflow.services.flow_row_store import FlowRowStore
@@ -334,7 +346,7 @@ def test_flow_block_cache_roundtrip_and_one_bucket_delta_write(tmp_path, monkeyp
 
     protector = CountProtector()
     cache = VerifiedSnapshotStore(tmp_path / "blocks.sqlite", protector=protector)
-    first = _block_envelope(root_authority=root_authority, fractional=parsed_floats)
+    first = _block_envelope(root_authority=root_authority, fractional=parsed_floats, template_hash=template_hash)
     if parsed_floats:
         from dataclasses import replace
 
@@ -364,7 +376,7 @@ def test_flow_block_cache_roundtrip_and_one_bucket_delta_write(tmp_path, monkeyp
         conn.execute("CREATE TRIGGER count_bucket_writes AFTER INSERT ON verified_flow_blocks "
                      "BEGIN INSERT INTO bucket_writes VALUES(NEW.bucket_id); END")
         old_order = bytes(conn.execute("SELECT payload FROM verified_flow_order").fetchone()[0])
-    second = _block_envelope(revision="r2", changed=True, root_authority=root_authority, fractional=parsed_floats)
+    second = _block_envelope(revision="r2", changed=True, root_authority=root_authority, fractional=parsed_floats, template_hash=template_hash)
     base_root = first.payload["rows"].bucket_index.root
     calls = protector.calls
     def no_full_iteration(self):
@@ -382,6 +394,29 @@ def test_flow_block_cache_roundtrip_and_one_bucket_delta_write(tmp_path, monkeyp
     with pytest.raises(SnapshotVerificationError, match="base root"):
         cache._activate_verified_envelope(second, expected_flow_base_root=base_root)
     assert cache.load(second.manifest).payload == second.payload
+
+
+@pytest.mark.parametrize("fault", ["legacy_authority", "legacy_footer", "payload_algorithm"])
+def test_versioned_flow_runtime_rejects_algorithm_downgrade(fault):
+    from dataclasses import replace
+
+    from costflow.services.cloud_runtime import (
+        SnapshotVerificationError,
+        _verify_snapshot,
+        canonical_snapshot_content_hash,
+    )
+
+    envelope = _block_envelope(root_authority=True, template_hash=True)
+    if fault == "legacy_authority":
+        envelope = replace(envelope, manifest=replace(envelope.manifest,
+            content_hash_schema="snapshot_canonical.v1", content_hash=canonical_snapshot_content_hash(envelope.payload)))
+    elif fault == "legacy_footer":
+        footer = {**envelope.manifest.authoritative_footer, "row_content_hash_schema": "flow_row_buckets.v1"}
+        envelope = replace(envelope, manifest=replace(envelope.manifest, authoritative_footer=footer))
+    else:
+        envelope = replace(envelope, payload={**envelope.payload, "row_hash_schema": ""})
+    with pytest.raises((SnapshotVerificationError, ValueError)):
+        _verify_snapshot(envelope, expected=envelope.manifest)
 
 
 def test_flow_candidate_rejects_a_concurrently_advanced_disk_event_cursor(tmp_path):

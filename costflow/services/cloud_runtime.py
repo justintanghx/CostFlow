@@ -4416,6 +4416,8 @@ def _verify_snapshot(envelope: SnapshotEnvelope, *, expected: SnapshotManifest) 
         raise SnapshotVerificationError("downloaded snapshot manifest mismatch")
     if envelope.manifest.scope.view_key == "flow":
         payload = envelope.payload if isinstance(envelope.payload, dict) else {}
+        if payload.get("row_hash_schema") and expected.content_hash_schema != "flow_bucket_root.v1":
+            raise SnapshotVerificationError("versioned FLOW rows require root authority")
         presentation = payload.get("presentation")
         metadata = presentation.get("metadata") if isinstance(presentation, dict) else None
         embedded_footer = (
@@ -4453,10 +4455,12 @@ def _verify_snapshot(envelope: SnapshotEnvelope, *, expected: SnapshotManifest) 
                 or embedded_footer != expected.authoritative_footer):
             raise SnapshotVerificationError("FLOW root envelope full-content identity mismatch")
         actual_hash = store.bucket_index.root
+        if context.get("row_hash_schema") and expected.authoritative_footer.get("schema_version") != "flow_footer.bucket.v1":
+            raise SnapshotVerificationError("versioned FLOW rows require bucket checksum authority")
         if expected.authoritative_footer.get("schema_version") == "flow_footer.bucket.v1":
-            from .flow_bucket_hash import ROW_SCHEMA
+            from .flow_bucket_hash import row_checksum_schema
 
-            if (expected.authoritative_footer.get("row_content_hash_schema") != ROW_SCHEMA
+            if (expected.authoritative_footer.get("row_content_hash_schema") != row_checksum_schema(context)
                     or expected.full_content_hash != store.bucket_index.row_content_hash
                     or paging.get("result_content_hash") != expected.full_content_hash
                     or expected.authoritative_footer.get("result_content_hash") != expected.full_content_hash):

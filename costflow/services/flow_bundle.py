@@ -329,6 +329,8 @@ def read_flow_bundle(chunks, *, measurements=None, expected_row_encoding=None):
         raise FlowBundleError("bundle completion identity mismatch")
     payload["rows"] = rows
     bucket_rows = (metadata.get("authoritative_footer") or {}).get("schema_version") == "flow_footer.bucket.v1"
+    if payload.get("row_hash_schema") and not bucket_rows:
+        raise FlowBundleError("versioned FLOW rows require bucket checksum authority")
     if bucket_rows and hash_schema != "flow_bucket_root.v1":
         raise FlowBundleError("bucket row checksum requires root authority")
     content_hash = None if bucket_rows else canonical_flow_content_hash(rows)
@@ -349,11 +351,11 @@ def read_flow_bundle(chunks, *, measurements=None, expected_row_encoding=None):
     if hash_schema == "flow_bucket_root.v1" and payload["rows"].bucket_index.root != metadata.get("content_hash"):
         raise FlowBundleError("bundle authoritative content root mismatch")
     if bucket_rows:
-        from .flow_bucket_hash import ROW_SCHEMA
+        from .flow_bucket_hash import row_checksum_schema
 
         content_hash = payload["rows"].bucket_index.row_content_hash
         footer = metadata["authoritative_footer"]
-        if (footer.get("row_content_hash_schema") != ROW_SCHEMA
+        if (footer.get("row_content_hash_schema") != row_checksum_schema(payload)
                 or footer.get("result_content_hash") != content_hash
                 or footer != payload.get("presentation", {}).get("metadata", {}).get("authoritative_footer")
                 or payload.get("paging", {}).get("full_content_hash") != content_hash
