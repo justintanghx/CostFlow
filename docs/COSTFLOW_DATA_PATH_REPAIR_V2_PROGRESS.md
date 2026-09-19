@@ -19,6 +19,30 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Locate current complete FLOW encoder CPU cost (2026-09-20)
+
+- Reused existing opt-in stage profiling on the current retained code; no
+  product edits. The 40,003-row separate PG/HTTP/client completeness test passed
+  with end/EOF/root verification. Evidence:
+  .codex/flow-v2-current-encoder-profile.xml.
+- The profile reports 25.20 million calls. Within the encoder's own call paths,
+  small_json_subtree accounts for 9.38s cumulative / 6.10s self across 40,286
+  calls, while json.dumps accounts for 1.67s cumulative. Grouped edit bindings
+  account for 1.80s cumulative. These are profiled costs, not normal latency or
+  additive whole-process timings: event-loop/sampler activity and a sampler
+  join appear in the same report. Do not add overlapping stage totals.
+- Confirmed registration runs concurrently with encoding and the end frame
+  waits for registration success. Its duration is not solely JSON CPU work.
+  Registration's authority fences, monotonic head checks and durable row hashes
+  remain required; no delivery before registration is proposed.
+- Next optimization target is repeated bounded-capacity traversal, preserving
+  scalar types, circular handling, large-field streaming and exact byte caps.
+  Native JSON serialization substitution alone does not address this hot path.
+  Historical multi-row frame experiments already failed to show an end-to-end
+  benefit and were not repeated. No new framework, product change, acceptance
+  claim, final Gate or production operation in this diagnostic round.
+
+
 ### Reject binary server-cursor experiment after complete FLOW measurement (2026-09-20)
 
 - Checked the retained normalization profile before changing code. Existing
