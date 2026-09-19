@@ -19,6 +19,30 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Reject scan-only normalization relocation (2026-09-19)
+
+- Tested the original normalizer inside bounded 1,000-row complete SQL scan
+  batches, sharing its existing profiles, edit templates and column layouts.
+  Final validation and canonical content checks remained enabled. Focused
+  batching/parity checks passed; legacy/root/profile real PostgreSQL small
+  bundle paths passed (`.codex/flow-v2-scan-normalization-small.xml`).
+- Full 40,003-row end/root validation and real Grid terminal passed, but the
+  request-to-paint measurement was 48,553.61 ms (receive 41,515.93 ms, Grid
+  preparation 5,877.23 ms, paint 521.19 ms). Extra client private memory was
+  375.457 MiB. This does not demonstrate improvement over the retained
+  48,958.51 ms sample and does not qualify the 15-second target.
+- Combined scan/normalization was 15,409.42 ms; remaining validation 975.08 ms,
+  canonical business checksum 2,827.84 ms, bucket construction 5,551.69 ms,
+  registration 2,481.53 ms, encoding 7,061.26 ms. Total runtime construction
+  remained 21,457.96 ms. Merely relocating normalization did not remove work.
+  Evidence: `.codex/flow-v2-scan-normalization-widget.xml` (stage instrumentation).
+- Reverted all five experimental source/test files exactly to HEAD. No new
+  normalized-reader API or pre-normalized trust path is retained. P4's actual
+  shared scan/hash/encoding integration remains incomplete; the next work must
+  eliminate repeated computation, not just rename stage ownership.
+- No final Gate, documentation generation, production mutation or cleanup.
+  P1-P5 performance and P6-P9 remain incomplete; the persistent goal is active.
+
 ### Reject owned-driver conversion branch; return to P4 scan contract (2026-09-19)
 
 - Tried in-place SQL-type conversion only for dictionaries owned by a named
