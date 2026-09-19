@@ -19,6 +19,34 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Reject small history-query batching after repeated Grid measurement (2026-09-20)
+
+- Based on measured direct SQL round trips, combined split history topology and
+  its ABA revision into one bounded PostgreSQL observation. Source locks kept
+  their order; root resolution, tombstones, source identity and 1,000-row limit
+  remained unchanged. No OCC/cancellation or financial assertion was removed.
+- Seven real PG tests passed: foreign-user structural ABA, exact delete/restore,
+  net-zero batch history, and history after whole projection removal. Evidence:
+  .codex/v2-batched-history-relations-postgres.xml.
+- The real 44-edit Grid distribution also passed root/display and no-reset/
+  no-download checks. SQL fell deterministically from 107/156 to 105/154 for
+  ordinary remark/amount cases, but latency did not improve. Transaction P50
+  363.29/508.21ms and P95 583.42/601.06ms; authoritative-display P95
+  799.21/829.24ms. Each field has 21 samples, no warm-up exclusion, local
+  repository/PG with SQL tracing. Evidence:
+  .codex/v2-batched-history-grid-distribution.xml.
+- This is not proof that aggregation caused the entire timing variation, but
+  eliminating two round trips does not establish an end-to-end benefit. The
+  product experiment was fully restored to HEAD; no JSON topology aggregation
+  remains. Do not repeat it without new evidence. Next implementation needs a
+  materially larger reduction at a shared transaction boundary, retaining all
+  protection and authoritative completion semantics. Avoid a sequence of
+  two-query micro-optimizations.
+- Current retained product is unchanged from 36169e27. No final Gate/gen_docs,
+  production mutation, migration, signing or cleanup. All V2 obligations stay
+  active; this evidence is neither performance qualification nor completion.
+
+
 ### Measure repeated Grid scalar transaction distributions (2026-09-20)
 
 - Extended the existing real Grid -> runtime -> repository -> PostgreSQL test,
