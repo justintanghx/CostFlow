@@ -399,6 +399,7 @@ def test_source_refresh_rejects_stale_automatic_edit_before_materializing_amount
     _run_async(scenario())
 
 
+@pytest.mark.parametrize("postgres_dsn", ["077", "085"], indirect=True)
 def test_fingerprint_batches_keep_hash_scope_replay_and_cancel_rollback(postgres_dsn):
     from business_api.authority_jobs import _hash, fingerprint_source_rows
     from business_api.job_control import (
@@ -458,7 +459,8 @@ def test_fingerprint_batches_keep_hash_scope_replay_and_cancel_rollback(postgres
                     async with conn.cursor() as cur:
                         counted = CountCursor(cur)
                         result = await fingerprint_source_rows(counted, job)
-                        expected_hashes = {row["record_key"]: _hash(dict(row)) for row in counted.source_rows}
+                        expected_hashes = {row["record_key"]: _hash({key: value for key, value in row.items()
+                            if key != "_fingerprint_input_version"}) for row in counted.source_rows}
             finally:
                 reset_job_runtime_control(token)
             assert result.row_count == 251 and result.output_revision == 1

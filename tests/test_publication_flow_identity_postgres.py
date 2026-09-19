@@ -233,6 +233,7 @@ def _isolated_flow_client(url, expected_rows, pipe, expand_edits=False, row_enco
     ("083", 0, "normalized-row-arrays.v4"),
     pytest.param("083", 40000, "normalized-row-arrays.v4", id="isolated-40000"),
     pytest.param("083", 40000, "normalized-row-arrays.v5", id="isolated-40000-grouped"),
+    pytest.param("085", 40000, "normalized-row-arrays.v5", id="isolated-40000-input-versions"),
 ], indirect=["postgres_dsn"])
 def test_complete_flow_separate_process_memory(postgres_dsn, extra_rows, row_encoding, monkeypatch, record_property):
     import multiprocessing

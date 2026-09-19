@@ -145,6 +145,130 @@ async def _coverage(cur, **kwargs):
             project_ids=("project-1",), **kwargs))
 
 
+@pytest.mark.parametrize("postgres_dsn", ["085"], indirect=True)
+def test_version_bound_fingerprints_skip_bodies_but_revalidate_changed_inputs(postgres_dsn):
+    from business_api.authority_jobs import fingerprint_source_rows
+
+    async def scenario():
+        repository = PostgresBusinessRepository(postgres_dsn)
+        try:
+            await _seed(repository)
+            async with repository._pool.connection() as connection:
+                async with connection.cursor() as cur:
+                    captured = []
+
+                    def read(fetchall):
+                        def measured(query, params):
+                            rows = fetchall(query, params)
+                            if "/* project_input_coverage */" in query:
+                                captured.extend(rows)
+                            return rows
+                        return PostgresReadModelProvider("", query_runner=measured,
+                            query_runner_trust_jsonb=True).project_input_coverage(project_ids=("project-1",),
+                                source_records=(("ramp", "published-1"),))
+
+                    async def coverage():
+                        captured.clear()
+                        return await _build_with_transaction_reader(cur, read)
+
+                    assert (await coverage())["complete"]
+                    await cur.execute("select source.fingerprint_input_version::text as version, proof.input_binding, "
+                        "proof.row_fingerprint from source_transactions source join business_source_fingerprint_rows proof "
+                        "using(org_id,source_key,record_key) where source.source_key='ramp' and source.record_key='published-1'")
+                    binding = await cur.fetchone()
+                    assert captured[0]["fingerprint_input_verified"] is True, binding
+                    assert set(captured[0]["source_row"]) == {
+                        "source_key", "record_key", "is_deleted", "source_batch_id"}
+                    await cur.execute("select fingerprint_input_version from source_transactions "
+                        "where source_key='ramp' and record_key='published-1'")
+                    version = (await cur.fetchone())["fingerprint_input_version"]
+                    # Repeated source writes share one transaction, but must not
+                    # reuse its already-verified input version, even if requested.
+                    await cur.execute("savepoint bound_input")
+                    for amount in ("123", "456"):
+                        await cur.execute("update source_transactions set amount=%s,fingerprint_input_version=%s "
+                            "where source_key='ramp' and record_key='published-1'", (amount, version))
+                        assert (await coverage())["missing_counts"] == {"source.fingerprint": 1}
+                        assert captured[0]["fingerprint_input_verified"] is False
+                        assert "raw_json" in captured[0]["source_row"]
+                    await cur.execute("rollback to savepoint bound_input")
+                    assert (await coverage())["complete"]
+                    assert captured[0]["fingerprint_input_verified"] is True
+                    for mutation, expected in (
+                        ("input_binding=null", {}),
+                        ("input_binding='damaged'", {}),
+                        ("row_fingerprint='damaged'", {"source.fingerprint": 1}),
+                    ):
+                        await cur.execute("savepoint proof_binding")
+                        await cur.execute("update business_source_fingerprint_rows set " + mutation +
+                            " where source_key='ramp' and record_key='published-1'")
+                        assert (await coverage())["missing_counts"] == expected
+                        assert captured[0]["fingerprint_input_verified"] is not True
+                        assert "raw_json" in captured[0]["source_row"]
+                        await cur.execute("rollback to savepoint proof_binding")
+                    # Recompute only the affected record and regain the compact
+                    # verification path without changing unrelated proof rows.
+                    await cur.execute("update source_transactions set amount='123' "
+                        "where source_key='ramp' and record_key='published-1'")
+                    await fingerprint_source_rows(cur, {"job_id": "bound-scope", "source_key": "ramp",
+                        "request_scope": {"source_records": [{"source_key": "ramp", "record_key": "published-1"}]}})
+                    assert (await coverage())["complete"]
+                    assert captured[0]["fingerprint_input_verified"] is True
+        finally:
+            await repository._pool.close()
+    _run_async(scenario())
+
+
+@pytest.mark.parametrize("postgres_dsn", ["084"], indirect=True)
+def test_input_version_migration_preserves_old_sources_proofs_and_rollback(postgres_dsn):
+    import os
+    from pathlib import Path
+
+    from psycopg import Connection, conninfo
+
+    async def seed():
+        repository = PostgresBusinessRepository(postgres_dsn)
+        try:
+            await _seed(repository)
+        finally:
+            await repository._pool.close()
+    _run_async(seed())
+    admin_dsn = conninfo.make_conninfo(os.environ["COSTFLOW_TEST_POSTGRES_ADMIN_DSN"],
+        options=conninfo.conninfo_to_dict(postgres_dsn)["options"])
+    with Connection.connect(admin_dsn, autocommit=True) as admin:
+        schema = admin.execute("select current_schema()").fetchone()[0]
+        migration = Path("business_api/sql/085_source_fingerprint_input_versions.sql").read_text(
+            encoding="utf-8").replace("public.", f'"{schema}".')
+        sources = admin.execute("select to_jsonb(source) from source_transactions source "
+            "order by source_key,record_key").fetchall()
+        proofs = admin.execute("select to_jsonb(proof) from business_source_fingerprint_rows proof "
+            "order by org_id,source_key,record_key").fetchall()
+        with admin.transaction(force_rollback=True):
+            admin.execute(migration)
+            assert admin.execute("select count(*) from source_transactions "
+                "where fingerprint_input_version is not null").fetchone()[0] == len(sources)
+        assert admin.execute("select count(*) from pg_attribute where attrelid='source_transactions'::regclass "
+            "and attname='fingerprint_input_version' and not attisdropped").fetchone()[0] == 0
+        with admin.transaction():
+            admin.execute(migration)
+            versions = admin.execute("select fingerprint_input_version from source_transactions "
+                "order by source_key,record_key").fetchall()
+            admin.execute(migration)
+            assert admin.execute("select fingerprint_input_version from source_transactions "
+                "order by source_key,record_key").fetchall() == versions
+        assert admin.execute("select to_jsonb(source)-'fingerprint_input_version' from source_transactions source "
+            "order by source_key,record_key").fetchall() == sources
+        assert admin.execute("select to_jsonb(proof)-'input_binding' from business_source_fingerprint_rows proof "
+            "order by org_id,source_key,record_key").fetchall() == proofs
+        assert admin.execute("select count(*) from business_source_fingerprint_rows "
+            "where input_binding is not null").fetchone()[0] == 0
+    provider = PostgresReadModelProvider(postgres_dsn)
+    try:
+        assert provider.project_input_coverage(project_ids=("project-1",))["complete"]
+    finally:
+        provider.close()
+
+
 def test_record_coverage_checks_other_project_leaves_and_missing_leaf_identity(postgres_dsn):
     async def scenario():
         repository = PostgresBusinessRepository(postgres_dsn)

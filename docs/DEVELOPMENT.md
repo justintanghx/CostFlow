@@ -4135,3 +4135,24 @@ in one pass, releasing raw rows as they are converted. Exceptions close the
 cursor before the transaction exits; partial details never become a complete
 snapshot. Query-runner adapters preserve their existing buffering semantics.
 Ordinary bounded reads retain their existing cursor behavior.
+
+Migration 085 adds a database-maintained `fingerprint_input_version` to source
+rows. It is an internal validation token, not a source identity, financial
+revision or editable value. INSERT and every UPDATE generate a fresh UUID,
+including repeated writes in one transaction. Fingerprint jobs bind the token
+and computed fingerprint together in `business_source_fingerprint_rows`.
+Project input coverage reads only identity/deletion/batch metadata when that
+binding matches. Missing/old/mismatched bindings use the existing full source
+body and fingerprint validation, including detection of changed proof hashes.
+Leaf/vendor generation, empty-source and source-inventory checks remain intact.
+Both producer and reader detect schema capability, keeping older restored
+schemas usable. No read silently backfills or rewrites a source/proof row.
+
+The initial UUID default in 085 rewrites existing source storage and needs a
+rehearsed lock window and disk/WAL headroom before deployment. It preserves
+business fields and existing fingerprints; their null bindings retain full
+validation until an ordinary fingerprint job recomputes them. Old-server
+rollback can retain the additive columns and trigger: old readers validate
+full bodies and old writers leave unbound proofs. The trigger/token approach
+does not use transaction IDs or physical tuple locations as lasting identity
+(see PostgreSQL [system columns](https://www.postgresql.org/docs/15/ddl-system-columns.html)).

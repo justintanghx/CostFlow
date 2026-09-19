@@ -23,6 +23,13 @@ CONTRACT_ROLLUP_JOB_TYPE = "recalculate_contract_rollups"
 REPORT_SNAPSHOT_JOB_TYPE = "capture_cost_report_snapshot"
 CONTRACT_ROLLUP_KEY = "contract_rollup"
 
+# Capability lookup keeps old restored schemas and old proofs readable.
+SOURCE_FINGERPRINT_BINDING_CAPABILITY_SQL = """select
+    exists(select 1 from pg_attribute where attrelid='source_transactions'::regclass
+      and attname='fingerprint_input_version' and not attisdropped)
+    and exists(select 1 from pg_attribute where attrelid='business_source_fingerprint_rows'::regclass
+      and attname='input_binding' and not attisdropped) as enabled"""
+
 
 @dataclass(frozen=True)
 class SourceFingerprintResult:
@@ -69,6 +76,10 @@ async def fingerprint_source_rows(
 
     projection_key = f"source_fingerprint:{source_key or '__all__'}"
     output_revision = await _next_projection_revision(cur, projection_key)
+    await cur.execute(SOURCE_FINGERPRINT_BINDING_CAPABILITY_SQL)
+    binding_capability = await cur.fetchone()
+    bind_inputs = bool(binding_capability and binding_capability.get("enabled"))
+    version_column = ",fingerprint_input_version::text as _fingerprint_input_version" if bind_inputs else ""
     if source_records is None:
         where = "and source_key=%s" if source_key else ""
         params: tuple[Any, ...] = (source_key,) if source_key else ()
@@ -78,7 +89,7 @@ async def fingerprint_source_rows(
                    desc_cost_code,sw_cost_code,payer,payee,amount,flow_split_amount,
                    sw_split_amount,d_door_numbers,fg_door_numbers,desc_project_addr,
                    sw_project_addr,split_row_type,split_basis,remark,source_sheet,
-                   source_row,source_record_id,raw_json
+                   source_row,source_record_id,raw_json{version_column}
             from source_transactions
             where coalesce(is_deleted,0)=0 {where}
             order by source_key,record_key""",
@@ -88,7 +99,7 @@ async def fingerprint_source_rows(
     elif source_records:
         source_keys, record_keys = zip(*source_records, strict=True)
         await cur.execute(
-            """with scoped(source_key,record_key) as (
+            f"""with scoped(source_key,record_key) as (
               select * from unnest(%s::text[],%s::text[])
             )
             select source.source_key,source.record_key,source.flow_type,
@@ -101,7 +112,7 @@ async def fingerprint_source_rows(
                    source.desc_project_addr,source.sw_project_addr,
                    source.split_row_type,source.split_basis,source.remark,
                    source.source_sheet,source.source_row,source.source_record_id,
-                   source.raw_json
+                   source.raw_json{version_column}
             from source_transactions source
             join scoped on scoped.source_key=source.source_key
              and scoped.record_key=source.record_key
@@ -138,18 +149,25 @@ async def fingerprint_source_rows(
     total_rows = max(1, len(rows))
     for start in range(0, len(rows), 100):
         batch = rows[start:start + 100]
+        versions = [row.pop("_fingerprint_input_version", "") for row in batch]
+        hashes = [_hash(row) for row in batch]
+        binding_column = ",input_binding" if bind_inputs else ""
+        binding_value = ",entry.input_binding" if bind_inputs else ""
+        binding_array = ",%s::text[]" if bind_inputs else ""
         await cur.execute(
-            """insert into business_source_fingerprint_rows(
-                org_id,source_key,record_key,row_fingerprint,output_revision,updated_at
-            ) select %s,entry.source_key,entry.record_key,entry.row_fingerprint,%s,now()
-              from unnest(%s::text[],%s::text[],%s::text[])
-                as entry(source_key,record_key,row_fingerprint)""",
+            f"""insert into business_source_fingerprint_rows(
+                org_id,source_key,record_key,row_fingerprint,output_revision,updated_at{binding_column}
+            ) select %s,entry.source_key,entry.record_key,entry.row_fingerprint,%s,now(){binding_value}
+              from unnest(%s::text[],%s::text[],%s::text[]{binding_array})
+                as entry(source_key,record_key,row_fingerprint{binding_column})""",
             (
                 ORG_ID,
                 output_revision,
                 [_text(row.get("source_key")) for row in batch],
                 [_text(row.get("record_key")) for row in batch],
-                [_hash(row) for row in batch],
+                hashes,
+                *([list(version + "/" + digest for version, digest in zip(versions, hashes, strict=True))]
+                  if bind_inputs else []),
             ),
         )
         await checkpoint_job(

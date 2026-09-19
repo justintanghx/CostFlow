@@ -179,7 +179,7 @@ class PostgresReadModelProvider:
                                source_records: tuple[tuple[str, str], ...] | None = None,
                                ledger_project_ids: tuple[str, ...] | None = None) -> dict[str, Any]:
         """Prove project inputs, or an explicit accounting candidate record set."""
-        from .authority_jobs import _hash
+        from .authority_jobs import SOURCE_FINGERPRINT_BINDING_CAPABILITY_SQL, _hash
         from .empty_flow_coverage import SOURCE_FINGERPRINT_FIELDS, proven_empty_sources
         from .flow_leaf_projection import _project_recognition_authority_from_rows
         from .vendor_supplier_jobs import VENDOR_RECOGNITION_SCHEMA_VERSION
@@ -209,6 +209,17 @@ class PostgresReadModelProvider:
         selected_params = ([record[0] for record in selected_records], [record[1] for record in selected_records])
         fingerprint_fields = SOURCE_FINGERPRINT_FIELDS
         source_columns = ",".join([*fingerprint_fields, "org_id", "is_deleted", "source_batch_id"])
+        capability = self._fetchall(SOURCE_FINGERPRINT_BINDING_CAPABILITY_SQL, ())
+        bind_inputs = bool(capability and capability[0].get("enabled"))
+        binding_matches = "false"
+        source_body = "row_to_json(source)"
+        if bind_inputs:
+            source_columns += ",fingerprint_input_version"
+            binding_matches = "(fingerprint.input_binding = source.fingerprint_input_version::text || '/' || fingerprint.row_fingerprint)"
+            source_body = f"""case when {binding_matches} then json_build_object(
+                'source_key',source.source_key,'record_key',source.record_key,
+                'is_deleted',source.is_deleted,'source_batch_id',source.source_batch_id)
+                else row_to_json(source) end"""
         # Pass the actual scope cardinality to PostgreSQL, even before ANALYZE.
         # A one-record estimate can prefer repeatedly scanning the source-key
         # import index over its full unique identity. Aggregate all selected
@@ -230,7 +241,8 @@ class PostgresReadModelProvider:
                 and source.source_key=leaf.source_key and source.record_key=leaf.record_key
               group by leaf.source_key,leaf.record_key
             )
-            select row_to_json(source) as source_row, leaves.current_batch,leaves.revision as leaf_revision,
+            select {source_body} as source_row, {binding_matches} as fingerprint_input_verified,
+                   leaves.current_batch,leaves.revision as leaf_revision,
                    fingerprint.row_fingerprint,
                    resolution.source_batch_id as vendor_batch, resolution.flow_output_revision as vendor_leaf_revision,
                    resolution.effective_match_key, resolution.recognition_schema_version
@@ -280,7 +292,8 @@ class PostgresReadModelProvider:
                 if (source.get("source_key"), source.get("record_key")) in selected_empty:
                     # A current zero-leaf proof already verifies this source.
                     continue
-                if row.get("row_fingerprint") != _hash({key: source.get(key) for key in fingerprint_fields}):
+                if (row.get("fingerprint_input_verified") is not True
+                        and row.get("row_fingerprint") != _hash({key: source.get(key) for key in fingerprint_fields})):
                     mark("source.fingerprint")
                 if row.get("current_batch") is not True:
                     mark("leaf.stale_rows")
