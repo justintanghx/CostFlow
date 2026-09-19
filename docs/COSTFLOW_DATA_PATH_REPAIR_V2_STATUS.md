@@ -54,6 +54,8 @@
 
 ## 建议的剩余工作组织
 
+单叶编辑Linux环境核对：当前源码在同机临时Linux容器及影子PG中通过8项原子提交/幂等场景，事务体185–654ms、116–176条SQL（`.codex/v2-linux-scalar-current.xml`）。低数据库往返延迟未消除超标，不能归因于Windows或用一次备注低于200ms代表P95通过；仍需降低实际事务SQL工作。该运行不是完整GUI或目标规模资格，容器已退出。
+
 当前紧凑表示的编码器对照已核对：同一40,003行按原生/标准/标准/原生交替编码，完整字节摘要一致；原生4.58–4.67秒，标准5.82–5.84秒（`.codex/v2-canonical-encoder-current-comparison.xml`）。保留现有编码器，不能靠换回标准库改善主链路。该诊断额外执行四次编码，不作为完整请求性能样本。
 
 最新完整候选测量为 `.codex/flow-v2-grid-row-copy-scale.xml`；筛选收益证据为 `.codex/v2-cloud-filter-row-copy-scale.xml`。显示复制优化保留可变字段隔离和不可变原值共享，4 项 focused 检查通过；没有改善完整冷加载，不替代上述未达标结论。`grid_columns.py` 的 44 项既有 Ruff 现代化提示未新增，最终 Gate 尚未运行。

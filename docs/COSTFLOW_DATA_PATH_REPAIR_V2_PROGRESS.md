@@ -19,6 +19,28 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Check atomic scalar edits in the local Linux runtime (2026-09-20)
+
+- Executed the existing eight non-injected atomic repository/idempotency
+  scenarios from current HEAD 55e64a30 with source mounted read-only in a
+  disposable Linux container. Used the same host/shadow PostgreSQL via its
+  container network, the existing 234-c2f889cb base image and current API
+  requirements plus pytest 8.4.2. No new image or production change.
+- All eight cases pass (.codex/v2-linux-scalar-current.xml). Transaction body
+  times: amount 654.40ms, cost code 544.11ms, vendor 561.56/307.40ms, dynamic
+  inclusion 281.41ms, remark 184.56ms, contract 333.18ms, project 301.86ms.
+  Statement counts 116-176. Simple SELECT roundtrip medians 0.15-0.49ms were
+  recorded separately, never subtracted from the business timer.
+- This rules out attributing the unmet scalar target solely to the Windows
+  runtime/connection path. The fixtures differ from the sequential Grid test;
+  these samples are not a controlled OS speed comparison, target-scale P95,
+  Windows GUI or network qualification. One remark sample below 200ms does
+  not satisfy P3. Transaction SQL work remains the implementation target.
+- The named --rm container completed successfully and is absent from running
+  containers. Its probe and JUnit remain under .codex; no resources deleted
+  outside that task-owned container. Documentation-only tracked change; no
+  generated product docs or final Gate required for this diagnostic checkpoint.
+
 ### Compare current canonical encoders on identical complete rows (2026-09-20)
 
 - Added an opt-in comparison to the existing independent PG/HTTP test, after
