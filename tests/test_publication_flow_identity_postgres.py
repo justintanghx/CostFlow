@@ -150,6 +150,27 @@ def _isolated_flow_server(dsn, pipe, stop):
                             "digest": checksum.hexdigest()})
                     assert len({item["digest"] for item in comparisons}) == 1
                     stage_measurements[-1]["canonical_encoder_comparison"] = comparisons
+                if name == "normalize_runtime_snapshot" and os.environ.get("COSTFLOW_COMPARE_TEMPLATE_ENCODERS") == "1":
+                    assert os.environ.get("COSTFLOW_MEASURE_FLOW_GRID") != "1", "encoder probes are not end-to-end measurements"
+                    import hashlib
+
+                    from costflow.services.flow_bucket_hash import _TemplateRowHasher
+
+                    comparisons = []
+                    sample = result["rows"][:5000]
+                    for native in (True, False, False, True):
+                        hasher = _TemplateRowHasher()
+                        if not native:
+                            hasher.encoder.native = None
+                        checksum = hashlib.sha256()
+                        began = time.perf_counter()
+                        for row in sample:
+                            checksum.update(hasher.hash(row).encode("ascii"))
+                        comparisons.append({"native": native, "rows": len(sample),
+                            "wall_ms": (time.perf_counter() - began) * 1000,
+                            "digest": checksum.hexdigest(), "cached_templates": len(hasher.templates)})
+                    assert len({item["digest"] for item in comparisons}) == 1
+                    stage_measurements[-1]["template_encoder_comparison"] = comparisons
                 return result
 
             async def measured_async(*args, **kwargs):

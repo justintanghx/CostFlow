@@ -706,7 +706,7 @@ def test_single_leaf_edit_produces_and_publishes_only_its_financial_project(
     _run_async(scenario())
 
 
-def _complete_source_flow(dsn, user, scope_key, *, event_after=None, event_count=1):
+def _complete_source_flow(dsn, user, scope_key, *, event_after=None, event_count=1, row_hash_schema="flow_row_buckets.v1"):
     import selectors
 
     from business_api.change_events import PostgresChangeEventStore
@@ -723,7 +723,7 @@ def _complete_source_flow(dsn, user, scope_key, *, event_after=None, event_count
     provider = PostgresReadModelProvider(dsn)
     events = PostgresChangeEventStore(dsn, connection_pool=reader_repository._pool)
     headers = {**_headers(), "X-CostFlow-Flow-Bundle": "flow_bundle.v1",
-        "X-CostFlow-Flow-Root": "flow_bucket_root.v1", "X-CostFlow-Flow-Row-Hash": "flow_row_buckets.v1",
+        "X-CostFlow-Flow-Root": "flow_bucket_root.v1", "X-CostFlow-Flow-Row-Hash": row_hash_schema,
         "X-CostFlow-Presentation-Contract": PRESENTATION_CONTRACT_VERSION}
     try:
         with _client(events, repository=reader_repository, provider=provider, auth_backend=Auth(),

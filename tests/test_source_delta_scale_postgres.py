@@ -71,7 +71,11 @@ def test_25208_source_inventory_uploads_only_200_changed_bodies(postgres_dsn, mo
 
                 from tests.test_source_refresh_postgres import _complete_source_flow
 
-                before_flow = await asyncio.to_thread(_complete_source_flow, postgres_dsn, user, "__org__")
+                template_hash = os.environ.get("COSTFLOW_MEASURE_FLOW_TEMPLATE_HASH") == "1"
+                before_flow = await asyncio.to_thread(_complete_source_flow, postgres_dsn, user, "__org__",
+                    row_hash_schema="flow_template_row_buckets.v1" if template_hash else "flow_row_buckets.v1")
+                assert before_flow["payload"]["rows"].bucket_index.row_hash_schema == ("flow_row_templates.v1" if template_hash else "")
+                record_property("flow_row_hash_schema", before_flow["payload"]["rows"].bucket_index.row_hash_schema)
                 assert len(before_flow["payload"]["rows"]) == 25208
             async with repository._pool.connection() as conn:
                 untouched_before = await (await conn.execute("select record_key,xmin::text as version "

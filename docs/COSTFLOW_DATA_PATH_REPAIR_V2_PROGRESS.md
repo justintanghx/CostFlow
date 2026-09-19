@@ -19,6 +19,37 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Verify template source terminal and reject slower server encoder (2026-09-20)
+
+- Added an explicit test-only row checksum selection to the existing source
+  complete-read helper and scale test. Normal defaults are unchanged. The test
+  asserts the resulting FlowRowStore actually uses flow_row_templates.v1.
+- .codex/v2-template-hash-source-scale.xml passes real PG/API baseline plus
+  source-delta publication: 25,208 source rows, 438 enabled projects, 200 changed
+  rows in twelve projects. Exactly 200 upserts reach the verified candidate;
+  unchanged row objects, unrelated project heads/proofs and global version are
+  preserved. Financial totals and persisted content root agree. 448 SQL calls.
+  Commit through financial publication is 6,464.35ms; through verified FLOW
+  candidate 6,647.13ms. This still FAILS 5s and does not include GUI paint.
+  It is a local sample, not proof of sustained improvement over legacy 7.05s.
+- Existing server measurement now optionally compares native/standard encoders
+  on the same 5,000 actual normalized rows with four alternating passes. All
+  digests match; all runs cache seven templates. Native: 589.06/597.60ms;
+  standard: 639.22/657.79ms. Evidence:
+  .codex/v2-template-server-encoder-probe.xml. This confirms template-cache misses
+  are not the cause and standard encoding is not a better substitute. No
+  product encoder change was made. The diagnostic is forbidden with Grid
+  terminal measurement so added probe work cannot masquerade as performance.
+- Next investigate repeated full-read/normalization work, maintaining the
+  independent source-to-normalized parity check and all authority bindings.
+  Do not repeat this encoder substitution without new evidence. Full FLOW
+  remains about 44.79s in explicit new mode; the previous real paint measurement
+  remains authoritative. P1-P5 qualification and P6-P9 remain incomplete.
+- Only test instrumentation and current evidence documentation changed. No
+  public behavior change, no gen_docs/final Gate, no production mutation or
+  cleanup. Ruff/diff checks pass; original test handles were polled to exit.
+
+
 ### Negotiate and publish versioned FLOW roots; measure the real terminal (2026-09-20)
 
 - Both snapshot HTTP routes accept explicit flow_template_row_buckets.v1
