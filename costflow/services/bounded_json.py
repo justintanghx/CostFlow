@@ -208,7 +208,27 @@ def small_json_subtree(value, shared_subtrees=None, *, canonical=False, chunk_by
             if len(item) + len(pending) > nodes:
                 return item is value and type(item) in (list, tuple) and _flat_small_json_subtree(item, limit)
             size += 2 + len(item)
-            pending.extend(item)
+            if type(item) not in (list, tuple):
+                pending.extend(item)
+            else:
+                # Compact FLOW arrays contain mostly scalar cells. Account for
+                # those directly instead of pushing and popping every cell through
+                # the general container dispatcher. Containers still use the same
+                # bounded traversal, including subclass and circular-value handling.
+                for child in item:
+                    child_kind = type(child)
+                    if child_kind is str:
+                        size += 2 + 6 * len(child)
+                    elif child is None or child_kind is bool:
+                        size += 7
+                    elif child_kind is int:
+                        size += int.bit_length(child) + 5
+                    elif child_kind is float:
+                        size += 32
+                    else:
+                        pending.append(child)
+                        continue
+                    nodes -= 1
         elif item is None or isinstance(item, bool):
             size += 7  # Includes quotes when the value occurs as an object key.
         elif isinstance(item, int):

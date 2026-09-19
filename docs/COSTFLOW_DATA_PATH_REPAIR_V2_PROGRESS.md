@@ -19,6 +19,31 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Bound compact scalar arrays without per-cell stack dispatch (2026-09-20)
+
+- The measured encoder hotspot now counts native scalar array cells directly
+  in the existing conservative size probe. Nested objects and subclasses keep
+  the original traversal; node/byte limits, oversized-string streaming and
+  rejection rules remain. This is not a new encoder or protocol.
+- Same-process alternating 20,000-frame probes (five rounds, normalized FLOW
+  row shape) gave median 1,333.24 ms before / 1,192.81 ms after. This isolates
+  a modest probe improvement; it is not a full-scale acceptance result.
+- Final focused transfer/bundle checks: 237 passed; Ruff passed. Existing exact
+  byte, oversized text, escaping, subclass, nonfinite and resource-boundary
+  contracts cover this implementation. Evidence:
+  `.codex/flow-v2-scalar-bound-focused.xml`.
+- Complete separate PostgreSQL/HTTP/client 40,003-row end/root check and actual
+  Grid terminal passed: receive 38,363.95 ms, Grid preparation 6,108.05 ms,
+  install/paint 429.31 ms, continuous request-to-paint 45,531.17 ms; extra
+  private memory 375.516 MiB. Encoder 6,313.30 ms; complete runtime construction
+  20,436.87 ms. `.codex/flow-v2-scalar-bound-widget.xml`.
+- Prior retained full sample was 48,958.51 ms. Other stages also varied; do not
+  attribute the entire difference to this small change. The full FLOW 15-second
+  target still fails, and sustained-memory/P95/network qualification is absent.
+- No public behavior, data model or protocol change. Final generated docs and
+  full Gate remain deferred until the final candidate; no production writes.
+  Source-delta 5 seconds, leaf-edit P95, and P6-P9 remain open.
+
 ### Actual normalization and encoder CPU profile (2026-09-20)
 
 - Retained candidate `4bbf908a` passed the separate-process 40,003-row real
