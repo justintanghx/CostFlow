@@ -1654,6 +1654,7 @@ def test_atomic_scalar_repository_commit_and_idempotent_retry(
 @pytest.mark.parametrize(("field", "value"), [("split_amount", "25"), ("split_amount", "35.75"),
                                               ("recognized_cost_code", "01-01-0010")])
 def test_scalar_edit_preparation_reads_authority_and_dedupes_unchanged_cost(postgres_dsn, monkeypatch, field, value):
+    from business_api import deferred_project_publication
     from business_api.financial_edit import prepare_scalar_edit, publish_scalar_edit
     from business_api.financial_ledger_accounting import lock_accounting_mutation_scope
     from business_api.flow_financial_changes import (
@@ -1666,6 +1667,15 @@ def test_scalar_edit_preparation_reads_authority_and_dedupes_unchanged_cost(post
 
     monkeypatch.setenv("BUSINESS_PROJECT_PUBLICATION_MODE", DEFERRED_PUBLICATION_MODE)
     changed_amount = field == "split_amount" and value == "35.75"
+    status_reads = []
+    read_status = deferred_project_publication.read_project_input_statuses
+
+    def observed_status(*args, **kwargs):
+        result = read_status(*args, **kwargs)
+        status_reads.append(result)
+        return result
+
+    monkeypatch.setattr(deferred_project_publication, "read_project_input_statuses", observed_status)
 
     async def scenario():
         repository = PostgresBusinessRepository(postgres_dsn)
@@ -1685,6 +1695,9 @@ def test_scalar_edit_preparation_reads_authority_and_dedupes_unchanged_cost(post
             async with repository._pool.connection() as conn:
                 async with conn.cursor() as cur:
                     prepared = await prepare_scalar_edit(cur, body, user, operation_id=operation)
+                    assert status_reads[-1]["project-1"]["state"] == "ready"
+                    assert set(status_reads[-1]["project-1"]["financial_values"]) == {"financial_output_revision"}
+                    assert "financial_by_cost_code" in prepared.snapshot.financial_baseline["project-1"]["values"]
                     assert prepared.before["split_amount"] == 25
                     await lock_accounting_mutation_scope(cur, body, user)
                     await apply_split_row_mutation(cur, body, user)

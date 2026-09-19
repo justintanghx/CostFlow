@@ -19,6 +19,31 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Reuse identity-only readiness reads during scalar edits (2026-09-20)
+
+- Scalar preparation already captures the complete protected financial baseline,
+  but its subsequent readiness-only check fetched the financial body again.
+  Reused the existing include_financial_values=False reader option; retained
+  generation identity, input proofs, pending/failed/unsealed checks and the
+  complete baseline used for calculation. No locks or authority checks removed.
+- Four real PG contracts passed: changed amount, unchanged amount/code version
+  deduplication, independent project preservation, stale-baseline rejection and
+  ready/pending/failed/unsealed compact/full status parity. The fixture status
+  result is 1,670 bytes versus 5,728 bytes with financial values. Evidence:
+  .codex/v2-scalar-identity-status-contract.xml.
+- Complete existing real Grid-to-PG four-edit path passed with authoritative
+  roots, no snapshot reload and no model reset. Transaction bodies were
+  370/470/535/511ms; edit-to-authoritative-display 547/613/711/685ms for
+  remark/code/vendor/amount. SQL counts remain 116/156/158/156. Evidence:
+  .codex/v2-grid-edit-identity-status.xml. No clear end-to-end latency benefit
+  versus the prior sample; retain the deterministic body reduction, not a
+  timing improvement claim. P95<=200ms is still unproven and these samples fail
+  that threshold. This is not target-scale or actual-network qualification.
+- Ruff passed. No public behavior/API changes; final generated docs and full
+  Gate remain deferred until the complete V2 candidate stabilizes. No production
+  mutation, resources deleted or new worktrees.
+
+
 ### Refresh ordinary Grid edit measurements and identify bridged SQL readers (2026-09-20)
 
 - Current real Qt Grid to PostgreSQL path passed all four sequential edits

@@ -198,7 +198,8 @@ async def prepare_scalar_edit(cur, body, user, *, operation_id):
             "candidate_change": mutation_changes_candidates(body), "requires_supplier_rollup": False}}
     snapshot = await capture_project_publication_snapshot(cur, job, write=True)
     statuses = await _build_with_transaction_reader(cur, lambda fetchall:
-        read_project_input_statuses(fetchall, org_id=user.org_id, project_ids=projects)) if projects else {}
+        read_project_input_statuses(fetchall, org_id=user.org_id, project_ids=projects,
+                                   include_financial_values=False)) if projects else {}
     for project in projects:
         if statuses[project]["state"] != "ready" or project not in snapshot.financial_baseline:
             raise ReadModelUnavailable("scalar edit requires a current sealed financial baseline")
