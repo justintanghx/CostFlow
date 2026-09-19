@@ -19,6 +19,38 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Complete FLOW decode investigation and dense-array restore (2026-09-19)
+
+- Profiled the real 40,003-row isolated client. The diagnostic exposed 40,006
+  JSON loads, 80,006 array restores, repeated freezing and expanded canonical
+  row serialization. Profiling adds overhead; its 51,041.85 ms total is not a
+  performance acceptance result (`.codex/flow-client-full-decode-profile.xml`).
+- Rejected and removed a multi-row-frame experiment. It reduced JSON framing
+  and decoded bytes, but the complete run was 46,621.18 ms with 9,667.97 ms
+  decoding, versus the earlier accepted 42,682.73 / 9,821.97 ms. Registration
+  also varied from 2,385 to 5,401 ms. This does not prove an end-to-end gain.
+  Candidate evidence: `.codex/flow-batched-frames.xml` and
+  `.codex/flow-batched-frames-isolated.xml`; no batching change is retained.
+- Retained only the direct dictionary construction for already-validated dense
+  row arrays. It avoids Python index/set lookups when there are no missing
+  fields. Width, missing-index, null, duplicate-key, end/EOF and content-root
+  checks remain unchanged. A 40,003 x 110-column five-run comparison reduced
+  median restore work from 608.60 to 333.91 ms; the sparse path was essentially
+  unchanged (664.35 / 671.37 ms). This is a local operation benchmark only.
+- All 160 existing bundle contracts pass (`.codex/flow-dense-restore.xml`).
+  The complete independent-process PostgreSQL/API/client test also passes its
+  integrity checks (`.codex/flow-dense-restore-isolated.xml`): all 40,003 rows,
+  2,252,622 wire bytes, 37,710,752 decoded bytes, 45,034.61 ms total including
+  10,240.43 ms decode. Extra private bytes: server 213,184,512 and client
+  345,456,640, excluding Qt. These measurements do **not** establish faster
+  complete loading; the 15-second requirement remains unmet. Normalization
+  (10,438 ms), expanded bucket hashing (6,649 ms), encoding (7,169 ms) and
+  decode/freezing remain material work, with stages potentially overlapping.
+- Ruff/diff checks pass. This internal construction change does not alter a
+  public contract; no architecture narrative or generated-doc update is needed
+  for it. No final Gate, migration, production write or release was performed.
+  The full V2 objective remains active and incomplete.
+
 ### Exclude known supplier labels before probing FLOW/manual eligibility (2026-09-19)
 
 - Supplier supplementation was probing every eligible leaf and its source even

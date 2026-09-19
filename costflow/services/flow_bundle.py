@@ -177,6 +177,8 @@ def _restore(fields, values, missing):
     if (any(type(index) is not int or index < 0 or index >= len(fields) for index in missing)
             or missing != sorted(set(missing)) or any(values[index] is not None for index in missing)):
         raise FlowBundleError("invalid missing-field indices")
+    if not missing:
+        return dict(zip(fields, values, strict=True))
     absent = set(missing)
     return {key: values[index] for index, key in enumerate(fields) if index not in absent}
 
