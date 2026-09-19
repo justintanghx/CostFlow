@@ -401,6 +401,29 @@ def test_flat_scalar_fast_path_preserves_nonfinite_rejection():
         encode_published_payload({"facts": [0] * 499 + [float("nan")]})
 
 
+@pytest.mark.parametrize("byte_limit", [128, 65536])
+@pytest.mark.parametrize("node_limit", [256, 4096])
+def test_nested_scalar_arrays_preserve_exact_bytes_and_allocation_bound(monkeypatch, byte_limit, node_limit):
+    import business_api.runtime_snapshot_transfer as transfer
+
+    # Compact row arrays mix scalar values, nested authority bindings, shared
+    # children and long escaped text. Exercise the actual streaming encoder.
+    cells = ["中文😀\\\"\n", -123, -0.0, True, None] * 80
+    original = {"type": "rows", "rows": [[cells, cells, {"revision": 7}, "\u0000" * 12000]]}
+    expected = json.dumps(original, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode("utf-8")
+    original_json = transfer._json
+
+    def bounded_json(value):
+        encoded = original_json(value)
+        assert len(encoded) <= byte_limit
+        return encoded
+
+    monkeypatch.setattr(transfer, "CHUNK_BYTES", byte_limit)
+    monkeypatch.setattr(transfer, "_json", bounded_json)
+    actual = b"".join(transfer._bounded_json_parts(original, set(), max_nodes=node_limit))
+    assert actual == expected
+
+
 def test_real_authority_publication_bounds_bytes_without_visiting_every_mapping_key(monkeypatch):
     """Guard the measured CPU regression without a machine-dependent time limit."""
     import cProfile

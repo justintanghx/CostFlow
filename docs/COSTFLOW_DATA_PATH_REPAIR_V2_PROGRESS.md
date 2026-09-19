@@ -19,6 +19,26 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Reject scalar probe specialization without a measurable encoding gain (2026-09-19)
+
+- A complete 40,003-row encoder profile identified `small_json_subtree` as
+  the largest instrumented Python hotspot (10.73 seconds cumulative under
+  cProfile). Profiling overhead is substantial; this is hotspot evidence,
+  not acceptance timing. Evidence: `.codex/flow-encoder-profile-086.xml`.
+- Trialed accounting native array scalars directly instead of pushing and
+  popping every value. Transfer/bundle tests passed (226). A separate-process,
+  unprofiled complete load passed count/end/root checks in 43,857.39 ms;
+  encoding was 6,732.79 ms versus the preceding accepted 6,774.78 ms. This
+  difference does not establish a useful gain, so the product change was
+  removed. Do not treat the candidate's total as a new accepted baseline.
+- Retained four encoder boundary checks for nested compact arrays, repeated
+  children, Unicode/escaped strings, signed zero, mixed scalar values and
+  long text, exercising both node budgets and 128-byte / 64-KiB allocation
+  caps. They compare exact JSON bytes through the actual streaming encoder.
+- Evidence: `.codex/flow-scalar-probe-isolated.xml`. The complete-load
+  15-second threshold is still unmet. No production change, full Gate,
+  generated-document run or release was performed in this slice.
+
 ### Reduce equivalent database digest-check work on complete registration (2026-09-19)
 
 - Existing write EXPLAIN evidence attributed substantial time to the real
