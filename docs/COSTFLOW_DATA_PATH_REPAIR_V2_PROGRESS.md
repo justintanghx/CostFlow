@@ -19,6 +19,28 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Avoid recursively revisiting already-shared profile children (2026-09-19)
+
+- A descriptor-construction trial removed temporary dictionaries but did not
+  improve alternating canonical-row-hash samples (662.85 versus 665.81 ms
+  medians). Removed the trial after 30 relevant contracts passed; did not spend
+  another complete-scale run on a candidate without a local gain. Evidence:
+  `.codex/flow-descriptor-construction-ab.json`.
+- Verified the current cold bundle path already sends compressor chunks through
+  `streaming_flow_bundle_response`; no additional buffering fix was inferred.
+  Encoding nevertheless revisits profiles already shared during normalization.
+  Strict profile comparison now accepts identical child objects before entering
+  the recursive helper. Distinct children retain the existing type-sensitive
+  comparison, including signed zero and bool/int distinctions. The same shortcut
+  already existed inside that helper, so hashes and accepted values are unchanged.
+- All 23 profile/shared-column contracts pass. Six alternating samples over
+  100,000 identical shared-profile comparisons measured medians 284.84 ms before
+  and 183.72 ms after. Evidence: `.codex/flow-profile-identity-ab.json`.
+  This is a local CPU reduction only; no new complete-load or P95 claim is made.
+- Last full result remains 42.68 seconds, above the 15-second limit. Final Gate,
+  production-equivalent qualification and deployment remain pending. No product
+  protocol, permission check, financial rule or stored source value changed.
+
 ### Reduce immutable-row construction overhead and profile the decoder (2026-09-19)
 
 - Extended the existing separate-process full-FLOW fixture with optional

@@ -31,9 +31,10 @@ def _same_json_profile(left, right):
     if left is right:
         return True
     if isinstance(left, dict):
-        return left.keys() == right.keys() and all(_same_json_profile(value, right[key]) for key, value in left.items())
+        return left.keys() == right.keys() and all(
+            value is right[key] or _same_json_profile(value, right[key]) for key, value in left.items())
     if isinstance(left, (list, tuple)):
-        return len(left) == len(right) and all(_same_json_profile(a, b) for a, b in zip(left, right, strict=True))
+        return len(left) == len(right) and all(a is b or _same_json_profile(a, b) for a, b in zip(left, right, strict=True))
     if isinstance(left, float):
         return repr(left) == repr(right)  # In particular, 0.0 and -0.0 differ on the wire.
     return left == right
