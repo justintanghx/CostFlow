@@ -19,6 +19,22 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Compare current canonical encoders on identical complete rows (2026-09-20)
+
+- Added an opt-in comparison to the existing independent PG/HTTP test, after
+  actual normalization. It alternates native/standard/standard/native encoders
+  over the same 40,003 rows, framing every encoded row into a SHA-256 digest.
+  All four digests match. No product encoder or protocol was changed.
+- .codex/v2-canonical-encoder-current-comparison.xml passes. Native encoding
+  took 4670.94/4583.64ms; standard encoding 5817.90/5839.04ms. This directly
+  compares current packed values and compact routes without profiler overhead;
+  switching back to standard encoding is not a performance repair.
+- The added comparison deliberately increases request duration, so the full
+  test timing is diagnostic only, not a replacement qualification sample.
+  Keep the native encoder; remaining work must eliminate repeated complete-row
+  construction rather than substitute the slower serializer. Ruff/diff pass.
+  Tests/docs only, no generated product documentation change or final Gate.
+
 ### Remove duplicate display isolation from grouped FLOW filtering (2026-09-20)
 
 - The real header-filter path isolated all selected leaves, then cost-code

@@ -128,6 +128,28 @@ def _isolated_flow_server(dsn, pipe, stop):
                     from scripts.phase9_staging_client_performance import _flow_object_inventory
 
                     stage_measurements[-1]["object_inventory"] = _flow_object_inventory(result)
+                if name == "normalize_runtime_snapshot" and os.environ.get("COSTFLOW_COMPARE_CANONICAL_ENCODERS") == "1":
+                    import hashlib
+
+                    from costflow.services.bounded_json import CanonicalJsonEncoder
+
+                    comparisons = []
+                    for native in (True, False, False, True):
+                        encoder = CanonicalJsonEncoder()
+                        assert encoder.native is not None
+                        if not native:
+                            encoder.native = None
+                        checksum = hashlib.sha256()
+                        began = time.perf_counter()
+                        for row in result["rows"]:
+                            encoded = encoder.encode(row)
+                            checksum.update(len(encoded).to_bytes(8, "big"))
+                            checksum.update(encoded)
+                        comparisons.append({"native": native, "rows": len(result["rows"]),
+                            "wall_ms": (time.perf_counter() - began) * 1000,
+                            "digest": checksum.hexdigest()})
+                    assert len({item["digest"] for item in comparisons}) == 1
+                    stage_measurements[-1]["canonical_encoder_comparison"] = comparisons
                 return result
 
             async def measured_async(*args, **kwargs):

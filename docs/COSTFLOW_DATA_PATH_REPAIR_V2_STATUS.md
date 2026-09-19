@@ -54,6 +54,8 @@
 
 ## 建议的剩余工作组织
 
+当前紧凑表示的编码器对照已核对：同一40,003行按原生/标准/标准/原生交替编码，完整字节摘要一致；原生4.58–4.67秒，标准5.82–5.84秒（`.codex/v2-canonical-encoder-current-comparison.xml`）。保留现有编码器，不能靠换回标准库改善主链路。该诊断额外执行四次编码，不作为完整请求性能样本。
+
 最新完整候选测量为 `.codex/flow-v2-grid-row-copy-scale.xml`；筛选收益证据为 `.codex/v2-cloud-filter-row-copy-scale.xml`。显示复制优化保留可变字段隔离和不可变原值共享，4 项 focused 检查通过；没有改善完整冷加载，不替代上述未达标结论。`grid_columns.py` 的 44 项既有 Ruff 现代化提示未新增，最终 Gate 尚未运行。
 
 补充环境诊断：相同源码和本机影子 PG 在 Linux Python 3.13 容器中完成来源规模测试，至已验证 FLOW 候选约 5.91 秒，仍未达标（`.codex/source-v2-linux-runtime-scale.xml`）。解释器、操作系统和连接路径同时不同，不能归因为单个因素，也不能替代 Windows 客户端或真实 GUI 验收；当前主指标仍保留上述 Windows 样本及其边界。
