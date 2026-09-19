@@ -36,7 +36,8 @@ def test_sql_scalar_conversion_preserves_values_and_structured_types(trusted):
     assert converted == {"text": "  原始备注  ", "broken_json": " [not JSON ", "empty": None,
         "integer": 7, "flag": False, "number": 1.25, "money": 12.5, "date": "2026-09-13",
         "timestamp": "2026-09-13T12:30:00", "uuid": "00000000-0000-0000-0000-000000000001",
-        "json_text": ["原文", 1, None], "tuple": [2.5, "2026-09-12"], "mapping": {"amount": 3.5}}
+        "json_text": raw["json_text"] if trusted else ["原文", 1, None],
+        "tuple": [2.5, "2026-09-12"], "mapping": {"amount": 3.5}}
     assert raw["money"] == Decimal("12.50") and raw["json_text"] == '["原文",1,null]'
 
 
@@ -56,6 +57,20 @@ def test_transaction_reader_preserves_published_jsonb_text_and_hash(trusted):
         assert canonical_snapshot_content_hash(row["payload"]) == canonical_snapshot_content_hash(document)
     else:
         assert row["payload"]["flows"][0] == {"contract_ids_json": [], "remark": [1, 2]}
+
+
+def test_real_postgres_reader_preserves_json_shaped_source_text(postgres_dsn):
+    provider = PostgresReadModelProvider(postgres_dsn)
+    raw_text = '  ["原文", 1, null]  '
+    document = {"remark": raw_text, "nested": [raw_text]}
+    query = "select %s::text as remark, %s::jsonb as payload, %s::jsonb as scalar_json, %s::jsonb as array_json"
+    params = (raw_text, json.dumps(document), json.dumps(raw_text), json.dumps([raw_text]))
+    try:
+        expected = [{"remark": raw_text, "payload": document, "scalar_json": raw_text, "array_json": [raw_text]}]
+        assert provider._fetchall(query, params) == expected
+        assert list(provider._iter_rows(query, params)) == expected
+    finally:
+        provider.close()
 
 
 def test_runtime_query_shares_business_views_but_isolates_personal_permissions():

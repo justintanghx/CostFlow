@@ -19,6 +19,40 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Preserve driver-typed source text and avoid redundant scalar conversions (2026-09-19)
+
+- A bounded pure-text cost-code formatting cache did not establish a useful
+  full-load gain (44,497.63 ms total; normalization 9,527.84 ms). The cache and
+  its candidate-only tests were removed. Evidence:
+  `.codex/flow-code-display-cache-isolated.xml`.
+- A fresh complete-read profile showed 3,160,252 `_json_value` calls and
+  substantial Python row conversion/detail construction work; cursor iteration
+  and connection waits did not explain most instrumented cost. Profiling
+  perturbs timings and is not performance acceptance. Evidence:
+  `.codex/flow-complete-read-profile.xml`.
+- Driver-native scalar cells now pass through `_row_dict` directly. Previously,
+  SQL text resembling JSON was parsed by content, so a source description such
+  as `["unchanged",1,null]` became a Python list before display/hash handling.
+  JSON string scalars and strings inside arrays are preserved too. UUID/date/
+  Decimal conversions and legacy untrusted query-runner conversion remain.
+  Known structured text columns still use explicit decoding; an intermediate
+  candidate that broke contract-ID decoding failed and was repaired before
+  the accepted complete run. No failing candidate is claimed as verified.
+- Real PostgreSQL checks cover text/JSON/JSONB scalar/array preservation.
+  The existing complete-versus-legacy read contract now includes JSON-shaped
+  source details, alongside contract identity, scoped/empty reads and checksums.
+  The initial eight targeted cases and all 62 read-model regression cases pass;
+  the latter report is `.codex/flow-native-scalars-regressions.xml`.
+- Final independent 40,003-row run passes count/end/root validation:
+  44,346.24 ms total, 7,564.81 ms complete read, 9,153.09 ms normalization,
+  11,926.86 ms client decode; 2,252,611 compressed / 37,710,752 decoded bytes.
+  Server/client private growth: 211,034,112 / 344,035,328 bytes (Qt excluded).
+  Evidence: `.codex/flow-native-scalars-final-isolated.xml`. The change fixes
+  source fidelity; the single-run timings do not demonstrate whole-path speed
+  acceptance. The 15-second threshold is still unmet.
+- Production, migration/recovery rehearsal, final generated docs, full Gate
+  and release remain pending. No production writes or cleanup occurred.
+
 ### Make the existing fast entry select the actual implementation slice (2026-09-19)
 
 - `check-fast.ps1` now accepts `-TestFiles`, `-SourceFiles` and a new

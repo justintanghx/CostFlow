@@ -2605,6 +2605,8 @@ def test_complete_flow_one_detail_query_matches_legacy_pages(postgres_dsn, proje
         try:
             await _seed(repository)
             async with repository._pool.connection() as conn:
+                await conn.execute("update source_transactions set desc_details=%s "
+                    "where source_key='ramp' and record_key='published-1'", ('["unchanged",1,null]',))
                 await conn.execute("insert into source_transactions(source_key,record_key,amount,flow_type,status) "
                     "select 'ramp','complete-'||n,'1','Ramp','Approved' from generate_series(1,%s) n", (row_count,))
                 await conn.execute("insert into business_flow_projection_leaf_rows(org_id,source_key,record_key,record_id,"
@@ -2664,6 +2666,7 @@ def test_complete_flow_one_detail_query_matches_legacy_pages(postgres_dsn, proje
             assert len(complete["details"]) == (0 if projects == ("empty-project",) else row_count + 3 if projects else row_count + 4)
             if complete["details"]:
                 rows = {row["row_id"]: row for row in complete["details"]}
+                assert rows["published-1-0"]["desc_details"] == '["unchanged",1,null]'
                 for row_id, contracts, revision in (
                     ("published-1-0", ["auto"], 9),
                     ("published-1-1", ["manual"], 12),

@@ -4652,6 +4652,12 @@ def _row_dict(
     *,
     trust_jsonb: bool = True,
 ) -> dict[str, Any]:
+    if trust_jsonb:
+        # psycopg already distinguishes SQL text from JSON/JSONB. Native
+        # scalar cells must retain that distinction, including text which
+        # happens to contain valid JSON. Only SQL-specific types need coercion.
+        return {str(key): value if value is None or type(value) in (str, int, float, bool)
+                else _json_value(value, trust_jsonb=True) for key, value in row.items()}
     return {
         str(key): _json_value(value, trust_jsonb=trust_jsonb) for key, value in row.items()
     }
@@ -4686,6 +4692,9 @@ def _json_value(value: Any, *, trust_jsonb: bool = True) -> Any:
     if isinstance(value, Mapping):
         return {str(key): _json_value(item, trust_jsonb=trust_jsonb) for key, item in value.items()}
     if isinstance(value, (list, tuple)):
+        if trust_jsonb:
+            return [item if item is None or type(item) in (str, int, float, bool)
+                    else _json_value(item, trust_jsonb=True) for item in value]
         return [_json_value(item, trust_jsonb=trust_jsonb) for item in value]
     return value
 

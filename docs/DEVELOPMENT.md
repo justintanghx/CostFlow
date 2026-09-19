@@ -2592,6 +2592,18 @@ The repository also retains narrower lanes for faster local feedback.
 - `scripts/test-inventory.ps1` outputs file counts, markers and heuristic risk
   flags for audit work; `scripts/profile-tests.ps1` profiles selected slow test
   files with per-file wall time and per-case duration output.
+### PostgreSQL read-model scalar preservation
+
+For driver-backed reads, native text, numbers, booleans and nulls pass through
+without a second content-based conversion. SQL text and JSON string values such
+as `[1,2]` remain strings, including inside JSON arrays. UUID, date and Decimal
+conversion retains the existing read-model contract. Known structured text
+columns (for example `contract_ids_json`) are decoded explicitly by their
+consumer. Custom query runners must opt into `query_runner_trust_jsonb=True`
+only when they provide driver-decoded values; their default legacy conversion
+continues to accept encoded JSON text. Do not infer a source field's type from
+its first character.
+
 ### Bug-fix acceptance discipline
 `AGENTS.md` §2–§3 are binding for every bug fix. In short:
 1. Always turn the bug into exact user-path acceptance criteria before coding.
