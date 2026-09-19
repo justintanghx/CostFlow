@@ -1001,7 +1001,9 @@ def test_scalar_edit_full_flow_context_binding(postgres_dsn, monkeypatch, scope_
                 return bundle
 
             def differences(before, after, path=""):
-                if isinstance(before, dict) and isinstance(after, dict):
+                from collections.abc import Mapping
+
+                if isinstance(before, Mapping) and isinstance(after, Mapping):
                     return [part for key in sorted(before.keys() | after.keys())
                             for part in differences(before.get(key), after.get(key), path + "/" + key)]
                 return [path] if before != after else []

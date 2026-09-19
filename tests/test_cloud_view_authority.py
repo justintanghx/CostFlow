@@ -9184,7 +9184,8 @@ def test_flow_amount_cloud_edit_metadata_is_admin_only() -> None:
     assert "flow_amount" in admin_metadata["flow-amount-1"]["field_mutations"]
 
 
-def test_released_flow_wire_url_survives_localized_attachment_display(loaded_window) -> None:
+@pytest.mark.parametrize("packed_values", [False, True])
+def test_released_flow_wire_url_survives_localized_attachment_display(loaded_window, packed_values) -> None:
     url = "https://www.larksuite.com/base/authoritative-row"
     snapshot = SimpleNamespace(
         rows=[
@@ -9203,6 +9204,10 @@ def test_released_flow_wire_url_survives_localized_attachment_display(loaded_win
         presentation={"contract": {"field_aliases": {}}},
         revision="flow:r1",
     )
+    if packed_values:
+        from costflow.services.flow_row_store import FlowRowStore
+
+        snapshot.rows = FlowRowStore({"scope_key": "project", "view_key": "flow", "revision": "flow:r1"}, snapshot.rows)
 
     rows, _flat_layout, _metadata = loaded_window._v2_cloud_grid_rows_with_metadata(
         snapshot,

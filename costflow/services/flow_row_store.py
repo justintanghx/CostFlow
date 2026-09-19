@@ -1,4 +1,4 @@
-"""Immutable JSON-compatible FLOW values and verified copy-on-write candidates."""
+"""Immutable FLOW values, shared column layouts and verified delta candidates."""
 
 import hashlib
 import json
@@ -122,11 +122,28 @@ def thaw_flow_value(value):
     """Explicit mutable copy for legacy adapters, never for ordinary edits."""
     from copy import deepcopy
 
-    if isinstance(value, dict):
+    from .flow_column_values import FlowColumnValues
+
+    if isinstance(value, (dict, FlowColumnValues)):
         return {key: thaw_flow_value(item) for key, item in value.items()}
     if isinstance(value, (list, tuple)):
         return [thaw_flow_value(item) for item in value]
     return deepcopy(value)
+
+
+def freeze_flow_row(row, layouts):
+    """Retain one immutable value vector with a bounded shared column layout."""
+    from .flow_column_values import FlowColumnValues, pack_flow_values
+
+    values = row.get("values")
+    if isinstance(values, FlowColumnValues):
+        # Reuse layouts on subsequent row deltas without copying their values.
+        fields = tuple(values)
+        if len(layouts) < 256:
+            layouts.setdefault(fields, values.layout)
+    elif isinstance(values, dict):
+        row = {**row, "values": pack_flow_values(values, layouts)}
+    return freeze_flow_value(row)
 
 
 class FlowRowStore(FlowValueList):
@@ -137,7 +154,9 @@ class FlowRowStore(FlowValueList):
     """
 
     def __init__(self, context, rows, *, expected_manifest=None):
-        list.__init__(self, (freeze_flow_value(row) for row in rows))
+        layouts = {}
+        list.__init__(self, (freeze_flow_row(row, layouts) for row in rows))
+        self.value_layouts = MappingProxyType(layouts)
         self.context = freeze_flow_value(context)
         self.bucket_index = FlowBucketIndex(self.context, self)
         if expected_manifest is not None and self.bucket_index.manifest() != expected_manifest:
@@ -161,7 +180,8 @@ class FlowRowStore(FlowValueList):
         if any(target_context.get(key) != self.context.get(key) for key in ("scope_key", "view_key", "schema")):
             raise ValueError("FLOW delta scope or schema mismatch")
         frozen_context = freeze_flow_value(target_context)
-        upserts = [freeze_flow_value(row) for row in upserts]
+        layouts = dict(self.value_layouts)
+        upserts = [freeze_flow_row(row, layouts) for row in upserts]
         deletes = tuple(deletes)
         index = self.bucket_index.changed(context=frozen_context, upserts=upserts, deletes=deletes)
         changed = {number: value for number, value in enumerate(index.bucket_hashes)
@@ -172,6 +192,7 @@ class FlowRowStore(FlowValueList):
         removed = set(deletes)
         candidate = list.__new__(type(self))
         candidate.context = frozen_context
+        candidate.value_layouts = MappingProxyType(layouts)
         candidate.bucket_index = index
         if not deletes and all(identity in self.row_id_to_position for identity in replacements):
             # Copy references for atomic activation, not business values. Existing

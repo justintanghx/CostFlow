@@ -1572,6 +1572,7 @@ def validate_runtime_presentation_rows(
     This does not confer the immutable-store guarantee of preserve_verified.
     """
 
+    from .flow_column_values import FlowColumnValues
     from .flow_row_store import FlowRowStore, FlowValueDict
 
     clean_view = str(view_key or "").strip()
@@ -1663,7 +1664,7 @@ def validate_runtime_presentation_rows(
             normalized_row = row
         else:
             normalized_row = dict(row)
-            normalized_row["values"] = values if isinstance(values, FlowValueDict) else dict(values)
+            normalized_row["values"] = values if isinstance(values, (FlowValueDict, FlowColumnValues)) else dict(values)
             normalized.append(normalized_row)
         by_row_key[row_key] = normalized_row
 

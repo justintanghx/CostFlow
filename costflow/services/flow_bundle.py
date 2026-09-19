@@ -4,7 +4,13 @@ import hashlib
 import json
 import zlib
 
-from .flow_row_store import FlowEditBindings, FlowRowStore, FlowValueList, freeze_flow_value
+from .flow_row_store import (
+    FlowEditBindings,
+    FlowRowStore,
+    FlowValueList,
+    freeze_flow_row,
+    freeze_flow_value,
+)
 
 MAX_ENCODED_BYTES = 64 * 1024 * 1024
 MAX_DECODED_BYTES = 512 * 1024 * 1024
@@ -191,6 +197,7 @@ def read_flow_bundle(chunks, *, measurements=None, expected_row_encoding=None):
     digest = hashlib.sha256()
     header = payload = end = None
     rows = []
+    value_layouts = {}
     identities = set()
     decoded_bytes = 0
     for chunk in _decoded_chunks(chunks):
@@ -272,7 +279,7 @@ def read_flow_bundle(chunks, *, measurements=None, expected_row_encoding=None):
                     if not isinstance(identity, str) or not identity or identity in identities:
                         raise FlowBundleError("invalid or duplicate row identity")
                     identities.add(identity)
-                    rows.append(freeze_flow_value(row))
+                    rows.append(freeze_flow_row(row, value_layouts))
                     if len(rows) > header["expected_rows"]:
                         raise FlowBundleError("bundle row count exceeded")
             elif kind == "end":

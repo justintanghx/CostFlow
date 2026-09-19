@@ -16,6 +16,7 @@ from costflow.services.cloud_runtime import (
 )
 from costflow.services.flow_bucket_hash import FlowBucketIndex, bucket_id
 from costflow.services.flow_bundle import FlowBundleError, read_flow_bundle
+from costflow.services.flow_column_values import flow_json_default
 from costflow.services.flow_row_store import FlowRowStore
 
 
@@ -180,7 +181,7 @@ def test_row_store_retains_verified_rows_and_prepares_isolated_delta(monkeypatch
     assert store.row("r1")["values"]["split_amount"] == 1.25
     replacement["values"]["split_amount"] = 777
     assert candidate.row("r1")["values"]["split_amount"] == 35
-    assert json.loads(json.dumps(candidate)) == list(candidate)
+    assert json.loads(json.dumps(candidate, default=flow_json_default)) == list(candidate)
 
 
 def test_row_store_context_and_payload_share_one_frozen_candidate_catalog():
@@ -238,7 +239,7 @@ def test_large_row_store_replacements_retain_indexes_and_converge(record_testsui
 def test_row_store_rejects_delta_without_changing_visible_base(fault):
     _, _, encoded = _fixture()
     store = read_flow_bundle([encoded])["payload"]["rows"]
-    before = json.dumps(store)
+    before = json.dumps(store, default=flow_json_default)
     context = {**store.context, "revision": "2"}
     row = {"row_key": "new", "values": {"split_amount": 7}}
     target = store.bucket_index.changed(context=context, upserts=[row], deletes=["r1"])
@@ -263,7 +264,7 @@ def test_row_store_rejects_delta_without_changing_visible_base(fault):
     else:
         with pytest.raises(ValueError):
             store.prepare_delta(**args)
-    assert json.dumps(store) == before
+    assert json.dumps(store, default=flow_json_default) == before
 
 
 def test_bucket_delta_matches_full_rebuild_without_reading_unchanged_rows(monkeypatch):
@@ -1010,7 +1011,7 @@ def test_v4_repeated_profiles_preserve_json_distinct_equal_python_values(before,
         assert json.dumps(payload, sort_keys=True) == original_json
     encoded = encode_flow_bundle(metadata, payload, row_encoding="normalized-row-arrays.v4")
     result = read_flow_bundle([encoded])
-    assert json.dumps(result["payload"], sort_keys=True) == json.dumps(payload, sort_keys=True)
+    assert json.dumps(result["payload"], sort_keys=True, default=flow_json_default) == json.dumps(payload, sort_keys=True)
 
 
 @pytest.mark.parametrize("large", [False, True])
@@ -1135,6 +1136,46 @@ def test_retained_route_encoding_expands_each_shared_template_only_once(monkeypa
     assert [_flow_edit_bindings(row["field_mutations"], indices) for row in rows] == expected_bindings
     assert len(calls) == len(templates)
     assert gzip.decompress(encode_flow_bundle(metadata, {**payload, "rows": rows})) == gzip.decompress(encoded)
+
+
+def test_received_rows_and_delta_share_column_layout_without_mutable_value_aliases():
+    from costflow.services.flow_column_values import FlowColumnValues
+    from costflow.services.flow_row_store import thaw_flow_value
+
+    _, original, encoded = _edit_fixture()
+    store = read_flow_bundle([encoded])["payload"]["rows"]
+    assert all(isinstance(row["values"], FlowColumnValues) for row in store)
+    layout = store[0]["values"].layout
+    assert all(row["values"].layout is layout for row in store)
+    assert store == original["rows"]
+    replacement = thaw_flow_value(store[0])
+    replacement["values"]["record_id"] += 1000
+    context = {**store.context, "revision": "next"}
+    target = store.bucket_index.changed(context=context, upserts=[replacement])
+    changes = {i: digest for i, digest in enumerate(target.bucket_hashes) if digest != store.bucket_index.bucket_hashes[i]}
+    candidate = store.prepare_delta(base_root=store.bucket_index.root, target_context=context,
+        target_root=target.root, changed_bucket_hashes=changes, upserts=[replacement])
+    assert candidate[0]["values"].layout is layout
+    assert candidate[1] is store[1]
+    assert candidate[0]["values"]["record_id"] == original["rows"][0]["values"]["record_id"] + 1000
+    replacement["values"]["record_id"] = -1
+    assert candidate[0]["values"]["record_id"] != -1
+    with pytest.raises(TypeError):
+        layout["record_id"] = 1000
+
+
+def test_received_column_layout_budget_preserves_unusual_fields_and_nested_values():
+    rows = [{"row_key": f"row-{i}", "values": {f"unusual-{i}": [i, {"text": "original"}]}}
+            for i in range(260)]
+    context = {"scope_key": "project", "view_key": "flow", "revision": "1"}
+    reference = FlowBucketIndex(context, rows)
+    store = FlowRowStore(context, rows)
+    assert len(store.value_layouts) == 256
+    assert store == rows and store.bucket_index.manifest() == reference.manifest()
+    rows[-1]["values"]["unusual-259"][1]["text"] = "changed"
+    assert store[-1]["values"]["unusual-259"][1]["text"] == "original"
+    with pytest.raises(TypeError):
+        store[-1]["values"]["unusual-259"].append("changed")
 
 
 def test_real_flow_edit_routes_share_templates_and_keep_each_row_binding():
@@ -1315,7 +1356,7 @@ def test_v5_edit_groups_preserve_exact_routes_and_content_roots(variant, root):
     assert len(gzip.decompress(encoded)) < len(gzip.decompress(older))
     result = read_flow_bundle([encoded], expected_row_encoding="normalized-row-arrays.v5")
     assert result == {**metadata, "payload": payload}
-    assert json.dumps(result["payload"], sort_keys=True, ensure_ascii=False) == original
+    assert json.dumps(result["payload"], sort_keys=True, ensure_ascii=False, default=flow_json_default) == original
     assert json.dumps(payload, sort_keys=True, ensure_ascii=False) == original
     with pytest.raises(FlowBundleError):
         read_flow_bundle([encoded], expected_row_encoding="normalized-row-arrays.v4")

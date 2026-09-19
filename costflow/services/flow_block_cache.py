@@ -1,7 +1,7 @@
 """FLOW bucket persistence inside the existing verified-cache transaction."""
 
 from .flow_bucket_hash import bucket_id, bundle_root_context
-from .flow_row_store import FlowRowStore, freeze_flow_value, identity_order_hash
+from .flow_row_store import FlowRowStore, freeze_flow_row, freeze_flow_value, identity_order_hash
 
 REFERENCE = "_verified_flow_blocks_v1"
 
@@ -56,6 +56,7 @@ def read(conn, scope_key, stub, decode):
     if len(blocks) != 256:
         raise ValueError("FLOW cache bucket coverage is incomplete")
     rows = {}
+    value_layouts = {}
     for record in blocks:
         block = decode(bytes(record["payload"]))
         if block.get("scope_key") != scope_key or block.get("bucket_id") != record["bucket_id"]:
@@ -64,7 +65,7 @@ def read(conn, scope_key, stub, decode):
             identity = row["row_key"]
             if identity in rows or bucket_id(identity) != record["bucket_id"]:
                 raise ValueError("FLOW cache row identity mismatch")
-            rows[identity] = freeze_flow_value(row)
+            rows[identity] = freeze_flow_row(row, value_layouts)
     if len(identities) != len(rows) or len(set(identities)) != len(identities) or set(identities) != rows.keys():
         raise ValueError("FLOW cache row order coverage mismatch")
     payload = {key: freeze_flow_value(value) for key, value in stub["metadata"].items()}

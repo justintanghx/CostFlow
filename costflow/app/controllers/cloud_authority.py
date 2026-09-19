@@ -38,6 +38,7 @@ from costflow.services.error_guard import (
     log_exception,
     record_error_diagnostic,
 )
+from costflow.services.flow_column_values import FlowColumnValues
 from costflow.services.i18n import current_language, t, t_for_language
 from costflow.services.i18n import t as _ui_t
 from costflow.services.link_opening import normalize_authoritative_url
@@ -6617,7 +6618,7 @@ class CloudAuthorityMixin:
             if row_key in metadata:
                 raise ValueError("validated cloud snapshot contains a duplicate row identity")
             source_values = item.get("values")
-            if not isinstance(source_values, dict):
+            if not isinstance(source_values, (dict, FlowColumnValues)):
                 source_values = {
                     str(key): value
                     for key, value in item.items()

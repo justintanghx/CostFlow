@@ -337,6 +337,11 @@ def test_flow_block_cache_roundtrip_and_one_bucket_delta_write(tmp_path, monkeyp
     loaded = cache.load(first.manifest)
     assert loaded is not None and loaded.payload == first.payload
     assert isinstance(loaded.payload["rows"], FlowRowStore)
+    from costflow.services.flow_column_values import FlowColumnValues
+
+    values = [row["values"] for row in loaded.payload["rows"]]
+    assert all(isinstance(value, FlowColumnValues) for value in values)
+    assert all(value.layout is values[0].layout for value in values)
     assert loaded.payload["rows"].bucket_index.root == first.payload["rows"].bucket_index.root
     with cache._connect() as conn:
         assert conn.execute("SELECT count(*) FROM verified_snapshot_row_owners").fetchone()[0] == 0

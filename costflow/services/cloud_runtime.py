@@ -4746,6 +4746,8 @@ def _validate_authoritative_snapshot_payload(
 
 
 def _validate_cloud_ui_row(row: Any) -> None:
+    from .flow_column_values import FlowColumnValues
+
     if not isinstance(row, dict):
         raise SnapshotVerificationError("cloud UI snapshot row is malformed")
     identity_keys = ("row_key", "entity_type", "entity_id")
@@ -4758,7 +4760,7 @@ def _validate_cloud_ui_row(row: Any) -> None:
     field_revisions = row.get("field_revisions")
     editable_fields = row.get("editable_fields")
     field_mutations = row.get("field_mutations")
-    if not isinstance(values, dict) or not isinstance(field_revisions, dict):
+    if not isinstance(values, (dict, FlowColumnValues)) or not isinstance(field_revisions, dict):
         raise SnapshotVerificationError("cloud UI snapshot row values are malformed")
     if not isinstance(editable_fields, list) or any(
         not isinstance(field, str) or not field for field in editable_fields

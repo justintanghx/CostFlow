@@ -24,6 +24,7 @@ from .cloud_runtime import (
     canonical_preferences_hash,
     canonical_snapshot_content_hash,
 )
+from .flow_column_values import FlowColumnValues
 from .flow_row_store import FlowValueDict, FlowValueList
 from .runtime_presentation import (
     COST_CODE_DISPLAY_FIELDS,
@@ -833,7 +834,7 @@ def _validate_row(row: dict[str, Any], *, preserve_verified: bool = False) -> di
     row_actions = row.get("row_actions", {})
     if not row_key or not entity_type or not entity_id:
         raise SnapshotValidationError("cloud snapshot row identity is malformed")
-    if not isinstance(values, dict):
+    if not isinstance(values, (dict, FlowColumnValues)):
         raise SnapshotValidationError("cloud snapshot row values are malformed")
     if not isinstance(field_revisions, dict):
         raise SnapshotValidationError("cloud snapshot field revisions are malformed")
@@ -883,7 +884,7 @@ def _validate_row(row: dict[str, Any], *, preserve_verified: bool = False) -> di
     normalized["entity_type"] = entity_type
     normalized["entity_id"] = entity_id
     normalized["row_revision"] = row_revision
-    normalized["values"] = values if isinstance(values, FlowValueDict) else dict(values)
+    normalized["values"] = values if isinstance(values, (FlowValueDict, FlowColumnValues)) else dict(values)
     normalized["field_revisions"] = field_revisions if isinstance(field_revisions, FlowValueDict) else dict(field_revisions)
     normalized["editable_fields"] = editable_fields if isinstance(editable_fields, FlowValueList) else list(editable_fields)
     normalized["field_mutations"] = {

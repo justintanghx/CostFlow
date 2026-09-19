@@ -19,6 +19,49 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Retain shared column layouts on the desktop (2026-09-19)
+
+- Server normalization already used compact value vectors, but bundle decoding
+  and encrypted-cache reopening recreated a full field dictionary for each row.
+  Added `freeze_flow_row` to reuse bounded immutable layouts across complete
+  rows and ordinary deltas. Unchanged rows retain identity; nested values remain
+  frozen and detached from mutable drafts. Layout overflow preserves all fields
+  in frozen dictionaries. No wire/hash/SQL migration is needed.
+- Updated the runtime and presentation validators and the real Grid input to
+  recognize the existing `FlowColumnValues` type. Explicit JSON test comparisons
+  now use the same FLOW JSON default as production canonical encoders; they
+  still compare all bytes/types, including bool/int and signed zero. Mutable
+  drafts use `thaw_flow_value`, which now expands column mappings correctly.
+- 160 bundle contracts passed; new layout-sharing/delta isolation and 260-shape
+  budget checks passed. Five shared-layout/cache/delta/Windows-DPAPI checks,
+  two retained-authority checks and two real-window attachment/raw-URL checks
+  passed. Evidence: `.codex/flow-client-columns-bundle.xml`,
+  `flow-client-columns-bounds.xml`, `flow-client-columns-sharing.xml`,
+  `flow-client-columns-validation.xml`, `flow-client-columns-grid.xml`.
+- Real PostgreSQL scalar-edit chains pass for project and organization scopes.
+  The organization test initially stopped in its dict-only diagnostic comparer;
+  it now recursively compares mappings and still asserts the sole expected
+  cursor-path difference. It then reaches all unchanged integrity assertions
+  (`flow-client-columns-real-delta.xml`, `flow-client-columns-org-delta.xml`).
+- The broader runtime FLOW selection is **42 passed, 2 failed**. Pending/503
+  recovery tests expect an old event cursor but receive the next event; this
+  remains unresolved. Both also fail with the prior validator while a guard
+  proves they never enter the changed row-store construction. This is not a
+  full clean-baseline checkout qualification and is not waived as green.
+  Useful evidence: `flow-client-columns-cache.xml` and
+  `flow-client-columns-baseline-recovery-isolated.xml`; an earlier attempted
+  whole-module replacement had class-identity interference and is not used.
+- Complete 40,003-row isolated measurement: client extra private bytes fell
+  from **343,064,576 to 230,289,408** (about 32.9%). Server extra private bytes
+  211,795,968; wire 2,252,620 bytes; decoded 37,710,752 bytes; all rows and roots
+  verified. Total 43,329.11 ms / decode 10,449.56 ms, so **15 seconds remains
+  unmet** (`.codex/flow-client-columns-isolated.xml`). This excludes Qt; Grid
+  still copies display/raw-cell data, so P5's complete-client requirement is
+  not proved. Next work must address that real retained duplication and the
+  unresolved event-recovery path, not claim whole-client completion here.
+- Ruff/diff checks pass. No final Gate, generated-doc pass, production write,
+  migration or release. The complete V2 goal remains active and incomplete.
+
 ### Build retained FLOW bindings without full-route intermediates (2026-09-19)
 
 - Current 40,003-row CPU sampling identified `_compact_flow_mutations` at

@@ -4196,6 +4196,18 @@ identity payload once; it does not first construct complete route dictionaries
 for every field. Contract override and allocation-assignment revisions remain
 distinct. This changes temporary construction only, not routes or content hashes.
 
+Desktop FLOW row stores retain `FlowColumnValues` vectors using shared immutable
+column layouts, including bundle decode, encrypted-block reopen and changed-row
+activation. Layout catalogs are bounded to 256 shapes; extra shapes retain frozen
+dictionary values without dropping fields. Unchanged rows and existing layouts
+are reused by a delta. Runtime/presentation validation and the Grid adapter accept
+this internal mapping alongside legacy dictionaries. Use the FLOW canonical
+encoders (or `flow_json_default` for explicit JSON output), and `thaw_flow_value`
+when a mutable draft is required; raw `json.dumps` cannot encode value vectors.
+Wire formats, canonical hashes and encrypted cache plaintext remain compatible.
+This does not yet eliminate Grid display/raw-cell copies or complete the P5
+whole-client memory and latency qualification.
+
 Pooled complete FLOW reads consume a named server cursor within the same
 repeatable-read transaction. Its 1,000-row internal buffer is not a public
 pagination contract. SQL-derived digest, footer and final details are built
