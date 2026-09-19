@@ -126,6 +126,15 @@ def read_project_input_statuses(fetchall, *, org_id, project_ids, include_financ
         from business_project_financial_snapshot_read snapshot
         join latest using(output_revision)
         where snapshot.org_id=%s and snapshot.project_id=any(%s::text[])
+      ), shared_terminal_ids as materialized (
+        select shared.org_id,shared.content_hash,
+          (select coalesce(jsonb_object_agg(shared_terminal.job_id,true)
+             filter(where shared_terminal.job_id is not null),'{{}}'::jsonb)
+           from jsonb_array_elements_text(shared.job_ids) shared_terminal(job_id)) as terminal_ids
+        from business_project_terminal_coverage shared
+        join (select distinct org_id,input_proof->'publication'->>'terminal_coverage_hash' as content_hash
+              from snapshots where input_proof->>'schema_version'='2') refs
+          on refs.org_id=shared.org_id and refs.content_hash=shared.content_hash
       ) select project.project_id,latest.output_revision,snapshot.values,
         snapshot.input_proof,snapshot.input_hash,
         coalesce(display.revision,0) as display_revision,
@@ -144,16 +153,18 @@ def read_project_input_statuses(fetchall, *, org_id, project_ids, include_financ
       left join snapshots snapshot
         on snapshot.org_id=project.org_id and snapshot.project_id=project.project_id
         and snapshot.output_revision=latest.output_revision
-      left join business_project_terminal_coverage shared_coverage
+      left join shared_terminal_ids shared_coverage
         on shared_coverage.org_id=snapshot.org_id
         and shared_coverage.content_hash=snapshot.input_proof->'publication'->>'terminal_coverage_hash'
       left join lateral (
-        select coalesce(jsonb_object_agg(terminal.job_id,true)
-          filter(where terminal.job_id is not null),'{{}}'::jsonb) as terminal_ids
-        from jsonb_array_elements_text(case
-          when snapshot.input_proof->>'schema_version'='2' then coalesce(shared_coverage.job_ids,'[]'::jsonb)
-          when jsonb_typeof(snapshot.input_proof->'publication'->'included_terminal_jobs')='array'
-          then snapshot.input_proof->'publication'->'included_terminal_jobs' else '[]'::jsonb end) terminal(job_id)
+        select case when snapshot.input_proof->>'schema_version'='2'
+          then coalesce(shared_coverage.terminal_ids,'{{}}'::jsonb)
+          else (select coalesce(jsonb_object_agg(terminal.job_id,true)
+            filter(where terminal.job_id is not null),'{{}}'::jsonb)
+            from jsonb_array_elements_text(case
+              when jsonb_typeof(snapshot.input_proof->'publication'->'included_terminal_jobs')='array'
+              then snapshot.input_proof->'publication'->'included_terminal_jobs'
+              else '[]'::jsonb end) terminal(job_id)) end as terminal_ids
       ) coverage on true
       where project.org_id=%s and project.project_id=any(%s::text[])
         and coalesce(project.is_deleted,0)=0 order by project.project_id""",

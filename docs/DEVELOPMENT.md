@@ -162,6 +162,11 @@ They do not transfer per-code financial facts or presentation notes solely to
 validate a generation. Financial edits and project readers retain the complete
 values by default; both modes apply the same proof, dependency and terminal-job
 checks, including legacy proof compatibility and malformed-reference rejection.
+Batch status SQL expands schema-v2 terminal coverage once per distinct
+organization/content-hash reference, then joins the shared membership map to
+projects. It does not rebuild the same JSON membership map for each project.
+Per-project legacy arrays remain readable, and missing/corrupt shared coverage
+still fails validation; membership reuse never covers a newly failed task.
 The financial component of a runtime generation is the sealed project's own
 `financial_output_revision`, not the latest organization publication revision.
 Publishing a peer therefore cannot change an unchanged project's generation

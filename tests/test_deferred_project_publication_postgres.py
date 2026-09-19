@@ -2811,30 +2811,41 @@ def test_successful_global_repair_covers_prior_failed_source_financial_scope(pos
     _run_async(scenario())
 
 
-def test_terminal_history_keeps_batch_status_reads_bounded(postgres_dsn, monkeypatch):
+@pytest.mark.parametrize("project_count,history_count,retired_count", [(8, 128, 4096), (438, 2219, 0)])
+def test_terminal_history_keeps_batch_status_reads_bounded(
+    postgres_dsn, monkeypatch, record_property, project_count, history_count, retired_count,
+):
     """Wide historical scopes must not be detoasted for every project read."""
     import hashlib
 
     from business_api.deferred_project_publication import read_project_input_statuses
 
     monkeypatch.setenv("BUSINESS_PROJECT_PUBLICATION_MODE", DEFERRED_PUBLICATION_MODE)
-    projects = ["project-1", "deferred-peer", *(f"history-peer-{i}" for i in range(6))]
-    history = [f"covered-history-{i}" for i in range(128)]
+    projects = ["project-1", "deferred-peer", *(f"history-peer-{i}" for i in range(project_count - 2))]
+    history = [f"covered-history-{i}" for i in range(history_count)]
     historical_scope = projects + [hashlib.sha256(f"retired-project-{i}".encode()).hexdigest()
-                                   for i in range(4096)]
+                                   for i in range(retired_count)]
 
     def read_batch():
         work = []
+        expansions = []
         with Connection.connect(postgres_dsn, row_factory=dict_row) as conn:
             conn.execute("set transaction isolation level repeatable read read only")
 
             def measured(sql, args):
                 plan = conn.execute("explain (analyze, buffers, format json) " + sql, args).fetchone()["QUERY PLAN"][0]["Plan"]
                 work.append(plan.get("Shared Hit Blocks", 0) + plan.get("Shared Read Blocks", 0))
+                if "pending_jobs as materialized" in sql:
+                    def count_expansion(node):
+                        if node.get("Node Type") == "Function Scan" and node.get("Alias") in {"terminal", "shared_terminal"}:
+                            expansions.append(node["Actual Rows"] * node["Actual Loops"])
+                        for child in node.get("Plans", []):
+                            count_expansion(child)
+                    count_expansion(plan)
                 return conn.execute(sql, args).fetchall()
 
             states = read_project_input_statuses(measured, org_id="local", project_ids=projects)
-        return states, sum(work)
+        return states, sum(work), sum(expansions)
 
     async def scenario():
         repository = PostgresBusinessRepository(postgres_dsn)
@@ -2850,7 +2861,10 @@ def test_terminal_history_keeps_batch_status_reads_bounded(postgres_dsn, monkeyp
                                  request_scope={"publication_mode": DEFERRED_PUBLICATION_MODE})
             run = await repository.run_queued_compute_jobs(max_jobs=1)
             assert run.completed == 1 and run.failed == 0, run.model_dump()
-            states, blocks = await asyncio.to_thread(read_batch)
+            states, blocks, expanded_ids = await asyncio.to_thread(read_batch)
+            record_property("terminal_coverage_project_count", len(projects))
+            record_property("terminal_ids_expanded_by_batch_sql", expanded_ids)
+            assert expanded_ids == len(history), "one shared coverage must be expanded once per batch"
             assert set(states) == set(projects)
             assert all(row["state"] == "ready" for row in states.values())
             assert all(set(history).issubset(row["included_terminal_jobs"])
@@ -2866,7 +2880,8 @@ def test_terminal_history_keeps_batch_status_reads_bounded(postgres_dsn, monkeyp
             # This bounds actual database work, independently of wall-clock
             # speed and planner node names. The old query repeatedly fetched
             # each wide TOAST value despite every terminal job being covered.
-            assert blocks < 5000, f"batch status reread historical scopes: {blocks} shared blocks"
+            if retired_count:
+                assert blocks < 5000, f"batch status reread historical scopes: {blocks} shared blocks"
 
             async with repository._pool.connection() as conn:
                 await _queue_job(conn, "new-project-work", ["project-1"])
@@ -2880,8 +2895,10 @@ def test_terminal_history_keeps_batch_status_reads_bounded(postgres_dsn, monkeyp
     _run_async(scenario())
 
 
-@pytest.mark.parametrize("mode", ["missing", "corrupt", "legacy"])
+@pytest.mark.parametrize("mode", ["missing", "corrupt", "corrupt-null", "legacy"])
 def test_financial_coverage_reference_validation_and_legacy_read(postgres_dsn, monkeypatch, mode):
+    from psycopg.types.json import Jsonb
+
     from business_api.change_events import canonical_content_hash
     from business_api.deferred_project_publication import read_project_input_statuses
     from business_api.project_financial_versions import publish_versions
@@ -2908,16 +2925,16 @@ def test_financial_coverage_reference_validation_and_legacy_read(postgres_dsn, m
                 ref = proof["publication"]["terminal_coverage_hash"]
                 if mode == "missing":
                     proof["publication"]["terminal_coverage_hash"] = "0" * 64
-                elif mode == "corrupt":
-                    await conn.execute("update business_project_terminal_coverage set job_ids=jsonb_build_array('unverified') "
-                                       "where content_hash=%s", (ref,))
+                elif mode in {"corrupt", "corrupt-null"}:
+                    await conn.execute("update business_project_terminal_coverage set job_ids=%s "
+                                       "where content_hash=%s", (Jsonb(["unverified"] if mode == "corrupt" else [None]), ref))
                 else:
                     coverage = await (await conn.execute("select job_ids from business_project_terminal_coverage "
                                                          "where content_hash=%s", (ref,))).fetchone()
                     proof["schema_version"] = 1
                     del proof["publication"]["terminal_coverage_hash"]
                     proof["publication"]["included_terminal_jobs"] = coverage["job_ids"]
-                if mode != "corrupt":
+                if mode not in {"corrupt", "corrupt-null"}:
                     async with conn.cursor() as cur:
                         await publish_versions(cur, job_id="coverage-reader-test", prepared=PreparedProjectRollup(
                             project_ids=("project-1",), values_by_project={"project-1": row["values"]}),

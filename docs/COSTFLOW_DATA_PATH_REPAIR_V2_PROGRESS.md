@@ -19,6 +19,35 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Expand shared terminal coverage once per batch, including 438 projects (2026-09-19)
+
+- P2's shared storage still had a SQL read amplification: the status query's
+  lateral aggregate expanded the same terminal list once per project. Extended
+  the existing bounded-history test with actual EXPLAIN ANALYZE function-row
+  counts. Before the fix, eight projects sharing 128 IDs expanded 1,024 IDs and
+  failed the new requirement. Evidence: `.codex/terminal-expansion-before.xml`.
+- The query now materializes a membership map for each distinct referenced
+  `(org_id, content_hash)` before joining projects. Legacy arrays retain their
+  original per-proof reader. Existing complete hash/reference validation runs
+  afterward; null entries are not disguised as valid history, and missing or
+  modified shared records still fail. No historical tasks/proofs were deleted.
+- Real PostgreSQL verifies 8 projects/128 IDs expands exactly 128 IDs and the
+  plan-sized 438 projects/2,219 IDs expands exactly 2,219 IDs. All projects share
+  one stored coverage record and one validated Python list. The original wide
+  historical-scope buffer-work bound remains for its original fixture. New
+  pending and uncovered failed jobs still change only applicable project states.
+  This is the terminal-coverage scale qualification, not full financial-load or
+  source-update latency qualification.
+- Missing, modified, null-containing and legacy coverage pass their expected
+  accept/reject checks in both compact/full status modes. Batched metadata,
+  generation-state parity, distinct per-project terminal coverage and unchanged
+  peer packet tests pass. Evidence: `.codex/terminal-expansion-after.xml`,
+  `.codex/terminal-expansion-scale.xml`,
+  `.codex/terminal-expansion-scope-isolation.xml`. Ruff/diff checks pass.
+- Overall latency targets, remaining P0-P9 terminals, final Gate and production
+  rollout remain outstanding. No migration, cleanup, generated-document pass,
+  production mutation or release occurred in this slice.
+
 ### Bind runtime financial generations to independent project versions (2026-09-19)
 
 - Extended the existing real two-project publication/demand test to read runtime
