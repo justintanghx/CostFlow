@@ -19,6 +19,27 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Measure actual immutable-root FLOW filtering (2026-09-20)
+
+- The existing filter-to-Paint benchmark used legacy row dictionaries. Added
+  the same immutable FlowRowStore/root envelope used by the current navigation
+  test, retaining legacy coverage. All four flat/grouped and legacy/root cases
+  pass, including exactly one leaf isolation copy, import highlight isolation,
+  unchanged authoritative base, row order and zero downloads:
+  .codex/v2-flow-root-filter-entry-contract.xml.
+- Complete 40,003-leaf immutable-root cases pass in
+  .codex/v2-flow-root-filter-entry-scale.xml. Flat entry-to-Paint 5139.64ms,
+  selection/isolation 3677.82ms, financial binding 1154.87ms. Grouped entry
+  4977.01ms, selection 297.51ms, financial binding 751.78ms. These timings
+  describe the new representation and must not be replaced by the faster
+  legacy fixture numbers. Both remain far above 200ms.
+- This is a narrow synthetic runtime with a real Qt entry/Paint, not a full
+  production-width/network qualification. No product optimization in this
+  checkpoint; next work must address immutable-to-display isolation and local
+  financial binding. Existing generation-query EXPLAIN evidence already covers
+  the source query shape, so it was not needlessly rerun. Ruff/diff pass;
+  tests/docs only, no gen_docs or final Gate.
+
 ### Avoid overwritten project aggregates in publication metadata (2026-09-20)
 
 - Shared metadata previously aggregated the selected projects' union before

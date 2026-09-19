@@ -13350,7 +13350,10 @@ def test_grid_row_copy_preserves_aliases_cycles_and_private_overlays():
 
 
 @pytest.mark.parametrize("grouped", [False, True], ids=["flat", "grouped"])
-def test_complete_cloud_flow_filter_isolates_display_through_paint(loaded_window, qapp, monkeypatch, record_property, grouped):
+@pytest.mark.parametrize("root_flow", [False, True], ids=["legacy", "immutable-root"])
+def test_complete_cloud_flow_filter_isolates_display_through_paint(
+    loaded_window, qapp, monkeypatch, record_property, grouped, root_flow,
+):
     import os
 
     count = 40003 if os.environ.get("COSTFLOW_MEASURE_FLOW_FILTER") == "1" else 3
@@ -13359,6 +13362,19 @@ def test_complete_cloud_flow_filter_isolates_display_through_paint(loaded_window
     window._v2_hide_split_rows = False
     scope = _Scope("acct", "org", "project", "flow")
     runtime = _Runtime({"flow": _envelope(scope, marker="filter-measurement", flow_row_count=count)})
+    if root_flow:
+        from costflow.services.cloud_runtime import SnapshotEnvelope
+        from costflow.services.flow_bucket_hash import bundle_root_context
+        from costflow.services.flow_row_store import FlowRowStore
+        from tests.test_cloud_runtime import _manifest
+
+        payload = {**runtime.envelopes["flow"].payload, "projection_revision": "flow:r1", "complete": True}
+        store = FlowRowStore(bundle_root_context(
+            {"scope_key": scope.project_id, "view_key": "flow", "revision": "flow:r1"}, payload), payload["rows"])
+        payload["rows"] = store
+        manifest = replace(_manifest("flow:r1", payload, 7, scope=scope),
+            content_hash_schema="flow_bucket_root.v1", content_hash=store.bucket_index.root)
+        runtime.envelopes["flow"] = SnapshotEnvelope(manifest, payload)
     window._v2_configure_cloud_runtime(runtime, account_id="acct", org_id="org", project_id="project",
         authorized_project_ids=("project",), scope_factory=_Scope)
     window._v2_view_mode = ViewMode.FLOW
