@@ -78,6 +78,17 @@ def _isolated_flow_server(dsn, pipe, stop):
     if os.environ.get("COSTFLOW_MEASURE_FLOW_STAGE_MEMORY") == "1":
         from costflow.services.flow_bucket_hash import FlowBucketIndex
 
+        bucket_module = importlib.import_module("costflow.services.flow_bucket_hash")
+        generic_hash = bucket_module._hash
+        row_fallbacks = [0]
+
+        def counted_hash(value):
+            if isinstance(value, dict) and "row_key" in value and "values" in value:
+                row_fallbacks[0] += 1
+            return generic_hash(value)
+
+        bucket_module._hash = counted_hash
+
         def instrument(owner, name, *, asynchronous=False):
             original = getattr(owner, name)
 
@@ -94,6 +105,7 @@ def _isolated_flow_server(dsn, pipe, stop):
 
             def measured(*args, **kwargs):
                 state = start()
+                previous_fallbacks = row_fallbacks[0]
                 profile = None
                 if name in os.environ.get("COSTFLOW_PROFILE_FLOW_STAGES", "").split(","):
                     import cProfile
@@ -103,6 +115,8 @@ def _isolated_flow_server(dsn, pipe, stop):
                     result = profile.runcall(original, *args, **kwargs) if profile is not None else original(*args, **kwargs)
                 finally:
                     finish(state)
+                    if name == "__init__":
+                        stage_measurements[-1]["generic_row_hashes"] = row_fallbacks[0] - previous_fallbacks
                     if profile is not None:
                         import io
                         import pstats
@@ -287,6 +301,10 @@ def test_complete_flow_separate_process_memory(postgres_dsn, extra_rows, row_enc
                 "_runtime_dropdown_candidate_sources", "project_input_coverage", "financial_summary",
                 "scope_status_flow_identity", "canonical_flow_content_hash"}
             assert all(item["memory"]["sampling_complete"] for item in report["server_stages"])
+            indexes = [item for item in report["server_stages"] if item["stage"] == "__init__"]
+            assert indexes and all(0 <= item["generic_row_hashes"] <= extra_rows + 3 for item in indexes)
+            if not extra_rows:
+                assert indexes[0]["generic_row_hashes"] == 3
             if os.environ.get("COSTFLOW_INVENTORY_FLOW_OBJECTS") == "1":
                 inventories = [item["object_inventory"] for item in report["server_stages"] if "object_inventory" in item]
                 assert len(inventories) == 1

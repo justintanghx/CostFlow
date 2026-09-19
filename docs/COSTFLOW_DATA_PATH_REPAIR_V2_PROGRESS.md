@@ -19,6 +19,38 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Reject a template-encoding optimization without full-scale benefit (2026-09-19)
+
+- Investigated the 6.51-second complete bucket-index stage. A candidate reused
+  escaped canonical JSON fragments for immutable edit templates, preserving
+  exact expanded row hashes and bounding its memo at 256 entries / 256 KiB.
+  An 8,000-row synthetic comparison improved median hashing from 725 to 649 ms.
+  Escaping, typed values, memo capacity and delta/root parity checks passed;
+  transfer/bundle regression checks passed (233 tests at that candidate stage).
+- This did not translate into the real complete build. First 40,003-row run
+  produced 46,343.67 ms total / 6,593.32 ms index. Typed allocation revisions
+  were found to trigger its fallback. After supporting exact JSON encoding of
+  those typed variables, a second run proved **zero generic row-hash fallbacks**
+  but still took 6,931.91 ms in the index (46,032.38 ms total). The neighboring
+  accepted baseline was 6,511.88 ms / 46,738.81 ms; total variation is not proof
+  of improvement in the targeted stage.
+- Removed the entire candidate hasher, its candidate-specific tests and its
+  proposed runtime documentation. Product code remains at the preceding
+  accepted implementation. Retained only a counter in the existing isolated
+  performance harness to expose generic row-hash calls and prevent future
+  claims based on a path that was never exercised. Next work must address the
+  remaining real normalization/serialization volume, rather than assume a
+  synthetic template benchmark solves it. The 15-second target is still open.
+- Candidate evidence (not accepted performance):
+  `.codex/flow-template-hash-regressions.xml`, `flow-template-hash-typed.xml`,
+  `flow-template-hash-isolated-40000.xml`,
+  `flow-template-hash-typed-isolated-40000.xml`. No migration, production write,
+  final Gate or release occurred in this investigation.
+- Retained harness change: independent-process small complete load passes with
+  three measured generic row hashes (`.codex/flow-hash-counter-small.xml`);
+  Ruff and diff checks pass. No public behavior change or generated-symbol
+  update is needed for this test-only instrumentation.
+
 ### Validate unchanged source fingerprints without reloading full bodies (2026-09-19)
 
 - Project input coverage previously transferred every scoped source's full
