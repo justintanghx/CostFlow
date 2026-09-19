@@ -13139,3 +13139,83 @@ def test_retained_flow_validation_still_rejects_invalid_hierarchy_and_edit_route
         "entity_id": row["entity_id"], "field_key": "remark", "payload": {}}
     with pytest.raises(SnapshotValidationError, match="operation"):
         _validate_row(freeze_flow_value(row), preserve_verified=True)
+
+
+def test_grid_row_copy_preserves_aliases_cycles_and_private_overlays():
+    from copy import deepcopy
+
+    from costflow.services.flow_column_values import FlowCellOverlay
+    from costflow.services.flow_row_store import FlowRowStore
+
+    facts = FlowRowStore({}, [{"row_key": "one", "values": {"amount": "12.30"}}])[0]["values"]
+    nested = {"choices": ["original"]}
+    row = GridRow("one", 1, 0, raw_cells=FlowCellOverlay(facts), tooltips=nested)
+    row.semantic_edit_values = nested
+    row.extra_state = {"owner": row}
+    row.raw_cells["draft"] = ["pending"]
+    copied = deepcopy(row)
+    assert copied.extra_state["owner"] is copied
+    assert copied.tooltips is copied.semantic_edit_values
+    assert copied.raw_cells.base is facts
+    copied.tooltips["choices"].append("new")
+    copied.raw_cells["draft"].append("changed")
+    assert row.tooltips == {"choices": ["original"]}
+    assert row.raw_cells["draft"] == ["pending"]
+
+
+def test_complete_cloud_flow_filter_isolates_display_through_paint(loaded_window, qapp, monkeypatch, record_property):
+    import os
+
+    count = 40003 if os.environ.get("COSTFLOW_MEASURE_FLOW_FILTER") == "1" else 3
+    window = loaded_window
+    window._v2_flow_group_by_cost_code = False
+    window._v2_hide_split_rows = False
+    scope = _Scope("acct", "org", "project", "flow")
+    runtime = _Runtime({"flow": _envelope(scope, marker="filter-measurement", flow_row_count=count)})
+    window._v2_configure_cloud_runtime(runtime, account_id="acct", org_id="org", project_id="project",
+        authorized_project_ids=("project",), scope_factory=_Scope)
+    window._v2_view_mode = ViewMode.FLOW
+    window.show()
+    assert window._v2_request_authoritative_view()
+    assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None, timeout=120)
+    grid = window._v2_dyn_grid
+    original_rows = tuple(grid.grid_model().rows())
+    snapshot = window._v2_cloud_snapshot
+    downloads = len(runtime.scopes)
+    observer = _AuthoritativePaintObserver(grid, marker=None)
+    grid.viewport().installEventFilter(observer)
+    phases = {}
+
+    def measure(name):
+        original = getattr(window, name)
+
+        def measured(*args, **kwargs):
+            started = time.perf_counter()
+            try:
+                return original(*args, **kwargs)
+            finally:
+                phases[name] = phases.get(name, 0) + (time.perf_counter() - started) * 1000
+
+        monkeypatch.setattr(window, name, measured)
+
+    for name in ("_v2_apply_cloud_filters_locally", "_v2_apply_header_filters_to_rows",
+                 "_v2_cloud_financial_binding"):
+        measure(name)
+    window._v2_grid_header_filters = {
+        "flow_detail": HeaderFilterSpec(column_key="flow_detail", selected_values={"filter-measurement"})}
+    began = time.perf_counter()
+    window._v2_apply_header_filters()
+    grid.viewport().repaint()
+    qapp.processEvents()
+    record_property("cloud_flow_filter_entry_to_paint_ms", (time.perf_counter() - began) * 1000)
+    record_property("cloud_flow_filter_rows", count)
+    for name, elapsed in phases.items():
+        record_property("cloud_flow_filter_phase_" + name + "_ms", elapsed)
+    assert observer.authoritative_paints > 0
+    assert len(grid.grid_model().rows()) == count
+    displayed = grid.grid_model().rows()
+    assert [row.row_id for row in displayed] == [row.row_id for row in original_rows]
+    displayed[0].raw_cells["flow_detail"] = "display-only-edit"
+    assert window._v2_base_grid_rows[0].raw_cells["flow_detail"] == "filter-measurement"
+    assert window._v2_cloud_snapshot is snapshot
+    assert len(runtime.scopes) == downloads

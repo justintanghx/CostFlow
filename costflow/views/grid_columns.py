@@ -73,6 +73,19 @@ class GridRow:
     parent_row_key: str = ""
     footer_own: dict[str, object] = field(default_factory=dict)
 
+    def __deepcopy__(self, memo):
+        """Isolate mutable display state while retaining immutable row metadata."""
+        from copy import deepcopy
+
+        result = object.__new__(type(self))
+        memo[id(self)] = result
+        result.__dict__.update(
+            (key, value if type(value) in (str, int, float, bool, type(None))
+             else deepcopy(value, memo))
+            for key, value in self.__dict__.items()
+        )
+        return result
+
 
 # Group ids
 G_COST_CODE = "cost_code_band"  # 科目代码栏  (cost_code view only)

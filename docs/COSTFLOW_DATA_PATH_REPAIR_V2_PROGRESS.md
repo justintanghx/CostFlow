@@ -19,6 +19,38 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Cloud filtering: isolate display rows without generic reconstruction (2026-09-20)
+
+- Corrected the measurement boundary: the previous local cost-code statistics
+  scan does not run for cloud financial display. The actual cloud header-filter
+  path intentionally isolates mutable display rows after selection. Generic
+  hierarchy leaf reuse does not eliminate this outer copy.
+- Added a 40,003-row opt-in measurement through the cloud MainWindow filter
+  handler and observed viewport Paint, with unchanged snapshot/download count
+  and a display edit that cannot mutate the base rows. This narrow synthetic
+  runtime fixture is not real-network/full-width acceptance.
+- Before: entry-to-paint 4344.09ms, header selection/isolation 3692.24ms,
+  financial binding 394.95ms (.codex/v2-cloud-filter-entry-scale.xml).
+  GridRow now supplies its deepcopy implementation, retaining exact immutable
+  scalar metadata while recursively isolating mutable state with the same memo.
+  After: 3197.14ms, 2688.62ms and 239.06ms respectively
+  (.codex/v2-cloud-filter-row-copy-scale.xml). Still far above 200ms.
+- Four focused checks pass, including grouped/hidden rows, original amounts,
+  private nested overlays, aliases, cycles and immutable fact sharing:
+  .codex/v2-cloud-filter-row-copy-contract.xml. The initial row-identity
+  assertion was invalid for this cloud isolation contract and was replaced
+  with base-value isolation and zero-download assertions, not relaxed timing.
+- Full real PostgreSQL/HTTP/separate-client 40,003-row check passes:
+  .codex/flow-v2-grid-row-copy-scale.xml. Receive 39933.28ms, Grid prepare
+  6172.10ms, request-through-paint 47056.34ms, extra private memory 364.879MiB.
+  No cold-load gain versus the preceding 44488.53ms sample. SQL read 8127ms,
+  normalization 8567ms and encoding 7403ms remain major costs; stage timings
+  overlap. This sample is not final network/P95/two-client qualification.
+- Ruff reports the same 44 pre-existing grid_columns modernization findings
+  as HEAD, with no introduced findings; diff check passes. Final generated
+  docs and full Gate remain deferred until the full V2 code shape is stable.
+  No production, signing, cleanup or completion claim.
+
 ### Measure the 40,000-leaf filter through the visible window (2026-09-20)
 
 - Extended the retained leaf-reuse test through the actual MainWindow header
