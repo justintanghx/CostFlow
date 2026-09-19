@@ -19,6 +19,31 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Measure actual FLOW navigation reopen with immutable rows (2026-09-20)
+
+- Extended the existing FLOW -> supplier -> FLOW MainWindow entry test with
+  opt-in 40,003-row scale and viewport Paint observation. Preserved supplier
+  filter/sort restoration, zero-download revisits and invalidation-triggered
+  refresh checks. Covers both legacy dictionary rows and current immutable
+  FlowRowStore/bucket-root envelopes; no product behavior changed.
+- Current immutable-root sample: reopen entry-to-paint 5857.66ms; Grid rebuild
+  2455.79ms; financial binding 209.17ms; local display/grouping 2982.27ms.
+  Exactly 40,003 leaves plus one derived group are displayed. Evidence:
+  .codex/v2-flow-navigation-reopen-root-scale.xml. This is a narrow synthetic
+  runtime using the real navigation handler, not full-width/network acceptance.
+- Legacy sample: 6999.97ms, Grid rebuild 3932.37ms, grouping 2829.10ms,
+  financial binding 33.41ms (.codex/v2-flow-navigation-reopen-scale-final.xml).
+  The first added count assertion incorrectly counted the derived group as
+  another business row; corrected to verify all leaf rows, preserving grouping.
+- Both default-size protocol variants pass, as do Ruff/diff checks:
+  .codex/v2-flow-navigation-reopen-contract.xml. The earlier 4.73s manual
+  clear/last-known installation measurement is a different entry and cannot
+  substitute for this saved-grouping navigation path. <=300ms still fails.
+- Next reuse work must cover the mutable grouping projection as well as Grid
+  preparation; generation guards or private edit isolation cannot simply be
+  removed to reuse cached rows. No cold-load improvement, final Gate,
+  generated-symbol changes, production action or overall completion claim.
+
 ### Reject scalar-dispatch shortcut in canonical preparation (2026-09-20)
 
 - Tried passing exact str/int/bool/None directly through the existing native

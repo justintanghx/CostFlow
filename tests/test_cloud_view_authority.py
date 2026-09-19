@@ -5617,9 +5617,13 @@ def test_real_view_switch_entry_routes_all_modes_without_local_presenter(
     assert [scope.view_key for scope in _business_scopes(runtime)] == list(CLOUD_VIEW_KEYS)
 
 
+@pytest.mark.parametrize("root_flow", [False, True], ids=["legacy", "immutable-root"])
 def test_revisiting_loaded_view_is_local_and_does_not_download_again(
-    loaded_window, qapp, monkeypatch
+    loaded_window, qapp, monkeypatch, record_property, root_flow
 ) -> None:
+    import os
+
+    count = 40003 if os.environ.get("COSTFLOW_MEASURE_FLOW_REOPEN") == "1" else 3
     window = loaded_window
     flow = _Scope("acct", "org", "project", "flow")
     supplier = _Scope("acct", "org", "project", "supplier")
@@ -5632,13 +5636,26 @@ def test_revisiting_loaded_view_is_local_and_does_not_download_again(
     )
     runtime = _Runtime(
         {
-            "flow": _envelope(flow),
+            "flow": _envelope(flow, flow_row_count=count),
             "supplier": _Envelope(
                 _Manifest(supplier, "supplier:r1", _hash(supplier_payload), 7),
                 supplier_payload,
             ),
         }
     )
+    if root_flow:
+        from costflow.services.cloud_runtime import SnapshotEnvelope
+        from costflow.services.flow_bucket_hash import bundle_root_context
+        from costflow.services.flow_row_store import FlowRowStore
+        from tests.test_cloud_runtime import _manifest
+
+        payload = {**runtime.envelopes["flow"].payload, "projection_revision": "flow:r1", "complete": True}
+        store = FlowRowStore(bundle_root_context(
+            {"scope_key": flow.project_id, "view_key": "flow", "revision": "flow:r1"}, payload), payload["rows"])
+        payload["rows"] = store
+        manifest = replace(_manifest("flow:r1", payload, 7, scope=flow),
+            content_hash_schema="flow_bucket_root.v1", content_hash=store.bucket_index.root)
+        runtime.envelopes["flow"] = SnapshotEnvelope(manifest, payload)
     load_calls = 0
     original_load = runtime.load_authoritative_snapshot
 
@@ -5659,11 +5676,13 @@ def test_revisiting_loaded_view_is_local_and_does_not_download_again(
     )
 
     window._v2_view_mode = ViewMode.FLOW
+    window.show()
     assert window._v2_request_authoritative_view()
     assert _wait_until(
         qapp,
         lambda: window._v2_cloud_snapshot is not None
         and window._v2_cloud_snapshot.scope.view_key == "flow",
+        timeout=120,
     )
     window._v2_on_view_mode_changed(ViewMode.SUPPLIER)
     assert _wait_until(
@@ -5685,8 +5704,36 @@ def test_revisiting_loaded_view_is_local_and_does_not_download_again(
         row.cells["supplier_name"] for row in window._v2_dyn_grid.grid_model().rows()
     ] == ["Beta", "Alpha"]
 
+    phases = {}
+
+    def measure(name):
+        original = getattr(window, name)
+
+        def measured(*args, **kwargs):
+            started = time.perf_counter()
+            try:
+                return original(*args, **kwargs)
+            finally:
+                phases[name] = phases.get(name, 0) + (time.perf_counter() - started) * 1000
+
+        monkeypatch.setattr(window, name, measured)
+
+    for name in ("_v2_cloud_grid_rows", "_v2_cloud_financial_binding", "_v2_cloud_local_display_rows"):
+        measure(name)
+    observer = _AuthoritativePaintObserver(window._v2_dyn_grid, marker=None)
+    window._v2_dyn_grid.viewport().installEventFilter(observer)
+    began = time.perf_counter()
     window._v2_on_view_mode_changed(ViewMode.FLOW)
+    window._v2_dyn_grid.viewport().repaint()
     qapp.processEvents()
+    record_property("flow_reopen_entry_to_paint_ms", (time.perf_counter() - began) * 1000)
+    record_property("flow_reopen_rows", count)
+    for name, elapsed in phases.items():
+        record_property("flow_reopen_phase_" + name + "_ms", elapsed)
+    assert observer.authoritative_paints > 0
+    displayed = window._v2_dyn_grid.grid_model().rows()
+    record_property("flow_reopen_display_rows", len(displayed))
+    assert sum(not row.is_group for row in displayed) == count
     assert window._v2_cloud_snapshot.scope.view_key == "flow"
     assert load_calls == 2
 
