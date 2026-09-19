@@ -19,6 +19,56 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Resume V2: bound Grid display storage and share field profiles (2026-09-19)
+
+- Took over the primary checkout at `5b68f9999d1d6fa826ac9b21e8072fa830831d17`,
+  tree `7e065cde678b9be762c43779fab621c66d5f39b4`; origin matched. The old task
+  was idle with completed turns, and there were no Python/pytest/CostFlow child
+  processes. Tracked files were clean; `.codex/` and `.costflow-release/` remain.
+- Refreshed the existing separate-process PostgreSQL/HTTP/client measurement:
+  40,003 verified rows, 45,869.87 ms receipt, 8,060.68 ms Grid preparation,
+  54,764.08 ms through preparation, 455.75 MiB extra client private memory.
+  Evidence: `.codex/flow-v2-resume-baseline-pg.xml`. An earlier invocation was
+  skipped because the new window lacked the disposable database environment;
+  that skip is not verification. Reused the existing loopback shadow container.
+- Rejected and removed canonical-JSON fragment stitching: two 10,000-row
+  alternating probes were slower (about 792-808 vs 625-685 ms; revised version
+  775-778 vs 658-676 ms). Canonical parity passed, but no performance gain.
+  Do not repeat that approach without new evidence. No hash/protocol change remains.
+- FLOW Grid now formats visible values on demand over the verified columns,
+  using a per-prepared-table LRU capped at 4,096 cells. Aliases, raw source
+  values, attachment URLs, private drafts and full mapping/export enumeration
+  are retained. Field permission sets share immutable profiles and detach on
+  row-local changes. Filtering copies mutable mapping/set overlays, preserving
+  the base rows. This changes presentation allocation, not server permissions.
+- Lazy text alone was insufficient: 7,745.35 ms preparation, 59,038.41 ms through
+  preparation and 458.31 MiB extra client private memory
+  (`.codex/flow-v2-lazy-grid-full.xml`). After sharing field profiles and empty
+  containers, the complete run measured 45,401.07 ms receipt, 6,296.75 ms Grid,
+  52,419.46 ms through preparation and 392.96 MiB extra client private memory.
+  Grid growth is 152.39 MiB; server growth is 201.71 MiB. Evidence:
+  `.codex/flow-v2-grid-shared-profiles-full.xml`. All 40,003 rows/end/root checks
+  pass. **Still over both time and client memory limits; widget install/paint
+  is excluded from those figures.** This is a measured P5 improvement only.
+- Extended the same isolated-client diagnostic with opt-in real Grid install
+  and repaint measurement (`COSTFLOW_MEASURE_FLOW_WIDGET=1`), retaining the
+  continuous request timer and separate memory sample; no parallel runner.
+- Final focused contracts/download/filter checks: 185 passed; real-window FLOW
+  focused checks: 17 passed, including packed-value filtering/sorting, language,
+  draft isolation, permissions and attachment export; separate Grid export module:
+  13 passed. Evidence: `.codex/flow-v2-grid-final-contracts.xml`,
+  `.codex/flow-v2-grid-final-ui.xml`, `.codex/flow-v2-grid-final-export.xml`.
+  Ruff on touched modules and diff whitespace checks pass (the pre-existing
+  annotation debt in grid_columns.py remains outside this slice).
+  Actual widget run (`.codex/flow-v2-grid-widget-full.xml`) verifies 40,003 model
+  rows after show/repaint: 43,138.20 ms receipt, 6,427.89 ms preparation,
+  298.77 ms widget install/paint, 50,593.53 ms continuous request-through-paint,
+  401.96 MiB extra client private memory. The single local fixture run is not
+  P95 or real-user-network qualification; both limits remain unmet.
+  No final Gate, generated-doc pass, production
+  mutation, signing, deployment or cleanup. P1-P5 qualification and P6-P9 remain
+  required; the complete V2 goal stays active.
+
 ### Share verified raw FLOW values with Grid cells (2026-09-19)
 
 - The previous Grid preparation still retained one dictionary containing every

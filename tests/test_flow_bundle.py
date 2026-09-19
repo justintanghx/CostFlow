@@ -20,6 +20,62 @@ from costflow.services.flow_column_values import flow_json_default
 from costflow.services.flow_row_store import FlowRowStore
 
 
+def test_lazy_grid_display_preserves_mapping_edits_and_bounds_format_cache():
+    from costflow.services.flow_column_values import (
+        FlowDisplayCache,
+        FlowDisplayCells,
+        pack_flow_values,
+    )
+
+    calls = []
+    def formatter(key, value, source):
+        calls.append((key, value))
+        return str(value)
+
+    cache = FlowDisplayCache(formatter, limit=2)
+    source = pack_flow_values({"amount": "1.20", "note": "原值", "other": None}, {})
+    cells = FlowDisplayCells(source, {"amount": "1.20", "note": "alias", "other": None}, cache)
+    assert not calls and len(cells) == 3 and list(cells) == ["amount", "note", "other"]
+    assert cells["amount"] == cells["amount"] == "1.20" and len(calls) == 1
+    assert dict(cells) == {"amount": "1.20", "note": "alias", "other": "None"}
+    assert len(cache.entries) == 2
+    copy = deepcopy(cells)
+    copy["amount"] = "draft"
+    del copy["note"]
+    copy["new"] = "added"
+    assert copy.get("note") is None and len(copy) == 3
+    assert cells["amount"] == source["amount"] == "1.20"
+    assert cells["note"] == "alias" and source["note"] == "原值"
+    assert copy.source is source
+    copy.clear()
+    assert not copy and len(cells) == 3
+    with pytest.raises(KeyError):
+        del copy["absent"]
+    for index in range(20):
+        row = FlowDisplayCells(source, {"amount": str(index)}, cache)
+        assert row["amount"] == str(index)
+    assert len(cache.entries) == 2
+
+
+def test_shared_grid_field_sets_detach_on_permission_changes():
+    from copy import copy
+
+    from costflow.services.flow_column_values import FlowFieldSet
+
+    base = frozenset({"remark", "recognized_cost_code"})
+    first, second = FlowFieldSet(base), FlowFieldSet(base)
+    assert first.base is second.base is base
+    first.difference_update({"remark"})
+    assert first == {"recognized_cost_code"} and second == base
+    draft = copy(first)
+    draft.update({"custom_field"})
+    draft.add("remark")
+    draft.discard("recognized_cost_code")
+    assert draft == {"custom_field", "remark"} and first == {"recognized_cost_code"}
+    draft.clear()
+    assert not draft and second == base
+
+
 def test_empty_flow_containers_share_immutable_storage_without_sharing_nonempty_values():
     from costflow.services.flow_row_store import freeze_flow_value
 

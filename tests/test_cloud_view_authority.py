@@ -6207,10 +6207,12 @@ def test_cloud_flow_local_presentation_hides_parents_then_groups_leaves(
     assert incomplete[0].raw_cells["split_amount"] is None
 
 
+@pytest.mark.parametrize("packed_values", [False, True])
 def test_flow_local_filter_working_set_survives_presentation_toggles_without_download(
     loaded_window,
     qapp,
     monkeypatch,
+    packed_values,
 ) -> None:
     window = loaded_window
     scope = _Scope("acct", "org", "project", "flow")
@@ -6258,6 +6260,13 @@ def test_flow_local_filter_working_set_survives_presentation_toggles_without_dow
             },
         ),
     ]
+    if packed_values:
+        from costflow.services.flow_row_store import FlowRowStore
+
+        prepared = SimpleNamespace(rows=FlowRowStore({}, [
+            {"row_key": row.row_id, "record_id": row.record_id, "level": row.level,
+             "values": row.raw_cells} for row in base_rows]), presentation={}, revision="1")
+        base_rows, _, _ = window._v2_cloud_grid_rows_with_metadata(prepared, ViewMode.FLOW)
     window._v2_base_grid_rows = list(base_rows)
     window._v2_cloud_flow_base_rows = list(base_rows)
     window._v2_cloud_flow_base_total_count = len(base_rows)
@@ -6304,6 +6313,14 @@ def test_flow_local_filter_working_set_survives_presentation_toggles_without_dow
         for row in window._v2_dyn_grid.grid_model().rows()
         if not row.is_group
     ] == ["flow-beta", "flow-alpha"]
+    if packed_values:
+        displayed = next(row for row in window._v2_dyn_grid.grid_model().rows() if not row.is_group)
+        displayed.cells["flow_detail"] = "draft display"
+        displayed.raw_cells["flow_detail"] = "draft fact"
+        displayed.readonly_override.clear()
+        assert base_rows[1].cells["flow_detail"] == "Beta"
+        assert base_rows[1].raw_cells["flow_detail"] == "Beta"
+        assert "remark" in base_rows[1].readonly_override
 
 
 def test_cloud_flow_local_grouping_counts_multi_code_rows_once(
@@ -9268,10 +9285,45 @@ def test_complete_flow_grid_does_not_format_internal_metadata(loaded_window, mon
 
     monkeypatch.setattr(cloud_authority, "_display_value", measured)
     rows, _, _ = loaded_window._v2_cloud_grid_rows_with_metadata(snapshot, ViewMode.FLOW, hidden_keys=hidden)
+    assert "remark" not in formatted  # Complete rows are queryable without eager display strings.
     assert rows[0].cells["remark"] == "visible business text"
+    assert formatted.count("remark") == 1
+    assert rows[0].cells["remark"] == "visible business text"
+    assert formatted.count("remark") == 1
     assert rows[0].raw_cells["_private_proof"] == internal
     assert "_private_proof" not in rows[0].cells
     assert "_private_proof" not in formatted
+
+
+def test_lazy_flow_display_language_and_grid_patch_keep_authoritative_values(loaded_window, qapp):
+    from costflow.services.flow_row_store import FlowRowStore
+    from costflow.services.i18n import current_language, set_language
+
+    window = loaded_window
+    original_language = current_language()
+    snapshot = SimpleNamespace(rows=FlowRowStore({}, [{"row_key": "leaf", "record_id": 7,
+        "values": {"include_in_dynamic": True, "remark": "original"}}]),
+        presentation={}, revision="1")
+    try:
+        set_language("en")
+        rows, _, _ = window._v2_cloud_grid_rows_with_metadata(snapshot, ViewMode.FLOW)
+        window._v2_view_mode = ViewMode.FLOW
+        window._v2_cloud_snapshot = snapshot
+        window._v2_base_grid_rows = rows
+        window._v2_hide_split_rows = window._v2_flow_group_by_cost_code = False
+        grid = window._v2_dyn_grid
+        grid.set_view_mode(ViewMode.FLOW)
+        grid.set_rows(rows)
+        assert rows[0].cells["include_in_dynamic"] == "Yes"
+        set_language("zh")
+        window._v2_retranslate_loaded_cloud_rows()
+        qapp.processEvents()
+        assert rows[0].cells["include_in_dynamic"] == "是"
+        grid.grid_model().patch_cells({"leaf": {"remark": "pending draft"}})
+        assert rows[0].cells["remark"] == "pending draft"
+        assert rows[0].raw_cells["remark"] == snapshot.rows[0]["values"]["remark"] == "original"
+    finally:
+        set_language(original_language)
 
 
 @pytest.mark.parametrize("raw_amount_route", [False, True])
@@ -9297,8 +9349,8 @@ def test_complete_flow_grid_retains_compact_edit_bindings(loaded_window, monkeyp
         for row in original(*args, **kwargs):
             consumed.append(row["row_key"])
             yield row
-            # Resuming candidate generation must follow this row's formatting.
-            assert formatted == consumed
+            # Candidate rows remain streamed, without formatting unseen cells.
+            assert not formatted
 
     from costflow.app.controllers import cloud_authority
 
@@ -9313,7 +9365,9 @@ def test_complete_flow_grid_retains_compact_edit_bindings(loaded_window, monkeyp
     monkeypatch.setattr(cloud_dropdown_candidates, "iter_bound_contract_candidates", streamed)
     monkeypatch.setattr(cloud_authority, "_display_value", measured)
     rows, _, metadata = loaded_window._v2_cloud_grid_rows_with_metadata(snapshot, ViewMode.FLOW, prepared_context=context)
-    assert len(rows) == 2 and formatted == ["0", "1"]
+    assert len(rows) == 2 and consumed == ["0", "1"] and not formatted
+    assert [row.cells["remark"] for row in rows] == ["retained", "retained"]
+    assert formatted == ["0", "1"]
     for meta in metadata.values():
         retained = meta["field_mutations"]
         assert isinstance(retained, FlowEditBindings)

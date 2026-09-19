@@ -38,7 +38,13 @@ from costflow.services.error_guard import (
     log_exception,
     record_error_diagnostic,
 )
-from costflow.services.flow_column_values import FlowCellOverlay, FlowColumnValues
+from costflow.services.flow_column_values import (
+    FlowCellOverlay,
+    FlowColumnValues,
+    FlowDisplayCache,
+    FlowDisplayCells,
+    FlowFieldSet,
+)
 from costflow.services.i18n import current_language, t, t_for_language
 from costflow.services.i18n import t as _ui_t
 from costflow.services.link_opening import normalize_authoritative_url
@@ -6588,6 +6594,14 @@ class CloudAuthorityMixin:
         display_keys = ({column.key for column in visible_columns(mode, set())}
                         if mode == ViewMode.FLOW else all_keys)
         column_by_key = {column.key: column for column in columns}
+        def format_flow_cell(key, value, source):
+            column = column_by_key.get(key)
+            return _display_value(value, field_key=key, source_values=source,
+                language=context.language, is_amount=bool(getattr(column, "is_amount", False)),
+                is_percent=bool(getattr(column, "is_percent", False)))
+
+        display_cache = FlowDisplayCache(format_flow_cell)
+        field_profiles = {}
         presentation = getattr(snapshot, "presentation", {}) or {}
         contract = presentation.get("contract") if isinstance(presentation, dict) else {}
         raw_aliases = contract.get("field_aliases") if isinstance(contract, dict) else {}
@@ -6647,6 +6661,15 @@ class CloudAuthorityMixin:
             editable = {str(key) for key in item.get("editable_fields", ()) if str(key) in all_keys}
             if not is_admin_user:
                 editable.discard("flow_amount")
+            readonly = all_keys - editable
+            if mode == ViewMode.FLOW:
+                profile_key = frozenset(editable)
+                profile = field_profiles.get(profile_key)
+                if profile is None:
+                    profile = (profile_key, frozenset(readonly))
+                    if len(field_profiles) < 256:
+                        field_profiles[profile_key] = profile
+                editable, readonly = (FlowFieldSet(fields) for fields in profile)
             bindings = item.get("field_mutations") or {}
             if mode == ViewMode.FLOW and isinstance(bindings, FlowEditBindings):
                 field_mutations = bindings if is_admin_user else bindings.without("flow_amount")
@@ -6666,7 +6689,8 @@ class CloudAuthorityMixin:
                     shared_source = _shared_candidate_payload(candidate_sources, source_key)
                     parsed_candidate_sources[source_key] = shared_source
                 dropdown_sources[str(field_key)] = shared_source
-            cells = {
+            cells = (FlowDisplayCells(source_values, display_values, display_cache)
+                     if mode == ViewMode.FLOW and isinstance(source_values, (FlowColumnValues, FlowCellOverlay)) else {
                 str(key): _display_value(
                     value,
                     field_key=str(key),
@@ -6680,7 +6704,7 @@ class CloudAuthorityMixin:
                     ),
                 )
                 for key, value in display_values.items()
-            }
+            })
             semantic_edit_values: dict[str, str] = {}
             for field_key, source in dropdown_sources.items():
                 display_value = str(cells.get(field_key) or "").strip()
@@ -6735,7 +6759,7 @@ class CloudAuthorityMixin:
                 raw_cells=raw_cells,
                 semantic_edit_values=semantic_edit_values,
                 editable_override=editable,
-                readonly_override=all_keys - editable,
+                readonly_override=readonly,
                 cell_backgrounds={
                     str(key): str(value)
                     for key, value in dict(item.get("cell_backgrounds") or {}).items()
@@ -6860,7 +6884,7 @@ class CloudAuthorityMixin:
                 seen.add(identity)
                 raw_cells = getattr(row, "raw_cells", None)
                 cells = getattr(row, "cells", None)
-                if not isinstance(raw_cells, (dict, FlowCellOverlay)) or not isinstance(cells, dict):
+                if not isinstance(raw_cells, (dict, FlowCellOverlay)) or not isinstance(cells, (dict, FlowDisplayCells)):
                     continue
                 source_values = {
                     str(key): value

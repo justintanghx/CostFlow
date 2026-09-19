@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import copy
 from collections import defaultdict
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Mapping, MutableMapping, MutableSet, Sequence
 from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any
@@ -425,6 +425,8 @@ def apply_header_state_to_hierarchy(
                 setattr(clone, field_name, dict(value))
             elif isinstance(value, set):
                 setattr(clone, field_name, set(value))
+            elif isinstance(value, (MutableMapping, MutableSet)):
+                setattr(clone, field_name, copy.copy(value))
         return clone
 
     filtered = [

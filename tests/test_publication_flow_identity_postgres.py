@@ -287,6 +287,38 @@ def _isolated_flow_client(url, expected_rows, pipe, expand_edits=False, row_enco
                 "raw_cells": sum(len(row.raw_cells) for row in grid_rows),
                 "request_through_grid_prepare_ms": (time.perf_counter() - request_started) * 1000,
                 "includes_widget_install_or_paint": False}
+            if os.environ.get("COSTFLOW_MEASURE_FLOW_WIDGET") == "1":
+                sampler = _FlowProcessMemory()
+                sampler.start()
+                installed_at = time.perf_counter()
+                from PyQt6.QtWidgets import QApplication
+
+                from costflow.views.grid import Grid
+
+                app = QApplication.instance() or QApplication([])
+                grid = Grid()
+                try:
+                    grid.set_view_mode(ViewMode.FLOW)
+                    grid.resize(1280, 720)
+                    grid.set_rows(grid_rows)
+                    grid.show()
+                    app.processEvents()
+                    grid.viewport().repaint()
+                    app.processEvents()
+                    model = grid.grid_model()
+                    assert model.rowCount() == expected_rows
+                    assert model.rows()[-1].row_id == rows[-1]["row_key"]
+                    grid_report["widget"] = {
+                        "install_and_paint_ms": (time.perf_counter() - installed_at) * 1000,
+                        "request_through_paint_ms": (time.perf_counter() - request_started) * 1000,
+                        "process_memory": sampler.finish(),
+                        "rows": model.rowCount(),
+                    }
+                    grid_report["includes_widget_install_or_paint"] = True
+                finally:
+                    grid.close()
+                    grid.deleteLater()
+                    app.processEvents()
         pipe.send({"client_measurements": measurements, "elapsed_ms": elapsed, "rows": len(rows),
             "client_cpu_ms": cpu_ms, "content_hash": payload["content_hash"], "expanded_edits": expand_edits,
             "row_encoding": row_encoding, **({"cpu_profile": profile_report} if profile_report is not None else {}),

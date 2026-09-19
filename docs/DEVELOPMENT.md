@@ -4211,6 +4211,14 @@ for edits, exports and attachment lookup. Contract candidates bind one row at a
 time. Grid metadata retains immutable `FlowEditBindings`; removing a forbidden
 raw-amount route filters its compact binding without expanding the remaining
 routes. Other views retain their existing display-field behavior.
+Packed FLOW display cells use `FlowDisplayCells` over the same source values.
+Formatting occurs on lookup; a shared per-prepared-table LRU retains at most
+4,096 rendered cells. Mapping enumeration still covers every declared column,
+including hidden columns, so full export and local queries retain their scope.
+Display aliases and private edits remain separate from authoritative values.
+`FlowFieldSet` shares immutable permission-field profiles until a row-local
+presentation change needs its own set. Filtering copies mutable overlays and
+field sets instead of sharing draft edits with the complete base.
 Packed FLOW Grid rows expose raw cells through `FlowCellOverlay`, a mutable
 presentation mapping over the immutable verified column vector. Only private
 markers, candidate bindings and draft overrides are stored separately. Deepcopy
@@ -4221,9 +4229,12 @@ legacy candidate consumers keep their existing dictionary behavior.
 The existing isolated complete-FLOW PostgreSQL test can include real Grid-row
 preparation with `COSTFLOW_MEASURE_FLOW_GRID=1`. It reports preparation time,
 memory, complete row counts and request-through-preparation wall time separately;
-this does not include widget installation or paint and is not GUI qualification.
-This does not yet eliminate Grid display containers or complete the P5
-whole-client memory and latency qualification.
+this alone does not include widget installation or paint. Setting
+`COSTFLOW_MEASURE_FLOW_WIDGET=1` additionally installs the rows in a real Grid,
+shows and repaints it, checks the complete model count, and records widget memory
+and continuous request-through-paint time in that isolated client process.
+Neither functional success nor preparation-only numbers qualify P5 without
+the full memory, timing and repeated-edit/switch acceptance evidence.
 
 Pooled complete FLOW reads consume a named server cursor within the same
 repeatable-read transaction. Its 1,000-row internal buffer is not a public

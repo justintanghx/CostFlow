@@ -1,7 +1,11 @@
 """Immutable FLOW values sharing field positions across complete-build rows."""
 
-from collections.abc import Mapping, MutableMapping
+from collections import OrderedDict
+from collections.abc import Mapping, MutableMapping, MutableSet
 from types import MappingProxyType
+
+_EMPTY_CELL_ALIASES = MappingProxyType({})
+_EMPTY_DELETED_FIELDS = frozenset()
 
 
 class FlowColumnValues(Mapping):
@@ -112,6 +116,149 @@ class FlowCellOverlay(MutableMapping):
         result.changes = deepcopy(self.changes, memo)
         result.deleted = self.deleted.copy()
         return result
+
+
+class FlowDisplayCache:
+    """One bounded formatting cache for a prepared Grid, independent of facts."""
+
+    def __init__(self, formatter, limit=4096):
+        self.formatter = formatter
+        self.limit = limit
+        self.entries = OrderedDict()
+        self.layouts = {}
+
+    def display(self, cells, key):
+        identity = (id(cells), key)
+        cached = self.entries.get(identity)
+        if cached is not None:
+            self.entries.move_to_end(identity)
+            return cached[1]
+        value = cells.aliases.get(key, cells.source.get(key))
+        result = self.formatter(key, value, cells.source)
+        self.entries[identity] = (cells, result)
+        if len(self.entries) > self.limit:
+            self.entries.popitem(last=False)
+        return result
+
+
+class FlowDisplayCells(MutableMapping):
+    """On-demand strings over the existing verified values, with private edits."""
+
+    __slots__ = ("source", "fields", "aliases", "overrides", "deleted", "cache")
+
+    def __init__(self, source, display_values, cache):
+        self.source = source
+        keys = tuple(display_values)
+        fields = cache.layouts.get(keys)
+        if fields is None:
+            fields = MappingProxyType(dict.fromkeys(keys))
+            if len(cache.layouts) < 256:
+                cache.layouts[keys] = fields
+        self.fields = fields
+        self.aliases = ({key: value for key, value in display_values.items()
+                        if key not in source or value != source[key]} or _EMPTY_CELL_ALIASES)
+        self.overrides = {}
+        self.deleted = _EMPTY_DELETED_FIELDS
+        self.cache = cache
+
+    def __getitem__(self, key):
+        if key in self.deleted:
+            raise KeyError(key)
+        if key in self.overrides:
+            return self.overrides[key]
+        if key not in self.fields:
+            raise KeyError(key)
+        return self.cache.display(self, key)
+
+    def __contains__(self, key):
+        return key not in self.deleted and (key in self.fields or key in self.overrides)
+
+    def __iter__(self):
+        yield from (key for key in self.fields if key not in self.deleted)
+        yield from (key for key in self.overrides if key not in self.fields)
+
+    def __len__(self):
+        return len(self.fields) - len(self.deleted) + sum(key not in self.fields for key in self.overrides)
+
+    def __setitem__(self, key, value):
+        if self.deleted:
+            self.deleted.discard(key)
+        self.overrides[key] = value
+
+    def __delitem__(self, key):
+        if key not in self:
+            raise KeyError(key)
+        self.overrides.pop(key, None)
+        if key in self.fields:
+            if not self.deleted:
+                self.deleted = set()
+            self.deleted.add(key)
+
+    def __deepcopy__(self, memo):
+        from copy import deepcopy
+
+        result = object.__new__(type(self))
+        memo[id(self)] = result
+        result.source = deepcopy(self.source, memo)
+        result.fields = self.fields
+        result.aliases = (self.aliases if self.aliases is _EMPTY_CELL_ALIASES
+                          else deepcopy(self.aliases, memo))
+        result.overrides = deepcopy(self.overrides, memo)
+        result.deleted = self.deleted.copy()
+        result.cache = self.cache
+        return result
+
+    def __copy__(self):
+        return self.__deepcopy__({})
+
+
+class FlowFieldSet(MutableSet):
+    """Share a Grid field profile until that row's presentation rights change."""
+
+    __slots__ = ("base", "private")
+
+    def __init__(self, values=()):
+        self.base = values if isinstance(values, frozenset) else frozenset(values)
+        self.private = None
+
+    def __contains__(self, value):
+        return value in (self.base if self.private is None else self.private)
+
+    def __iter__(self):
+        return iter(self.base if self.private is None else self.private)
+
+    def __len__(self):
+        return len(self.base if self.private is None else self.private)
+
+    def _write(self):
+        if self.private is None:
+            self.private = set(self.base)
+        return self.private
+
+    def add(self, value):
+        if value not in self:
+            self._write().add(value)
+
+    def discard(self, value):
+        if value in self:
+            self._write().discard(value)
+
+    def update(self, *values):
+        self._write().update(*values)
+
+    def difference_update(self, *values):
+        self._write().difference_update(*values)
+
+    def clear(self):
+        self.private = set()
+
+    def __copy__(self):
+        result = FlowFieldSet(self.base)
+        result.private = None if self.private is None else self.private.copy()
+        return result
+
+    def __deepcopy__(self, memo):
+        return self.__copy__()
 
 
 def pack_flow_values(values, layouts):
