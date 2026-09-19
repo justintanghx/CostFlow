@@ -187,6 +187,14 @@ tuple. The organization tuple changes only at affected project entries. Existing
 source, dependency and event fences still apply independently; this does not
 permit bypassing a stale FLOW head or a failed/pending financial input.
 
+Cold FLOW Grid preparation runs in the existing `CloudSnapshotWorker`, using
+the captured columns, language and permission context. Installation remains on
+the UI thread after generation, scope and context checks. If the context changes
+while preparing, the retry also prepares off-thread rather than synchronously
+restoring the cached rows. Cancellation suppresses installation; preparation
+failures use the visible cloud-error path. This does not establish warm-revisit
+or complete-load performance acceptance.
+
 The desktop runtime factory requests complete FLOW through `flow_bundle.v1`
 with `normalized-row-arrays.v4` shared row descriptors. Its JSON manifest
 negotiates the same representation as the gzip NDJSON body; session and

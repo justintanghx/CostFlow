@@ -19,6 +19,29 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Prepare the cold FLOW Grid on the existing worker (2026-09-20)
+
+- Diagnosis: FLOW was excluded from the existing worker preparation hook, and
+  `_prepare_cloud_grid` rejected snapshots without a project-facts manifest.
+  Its approximately 5.6-second full-scale preparation therefore ran on the UI
+  thread after reception. This is a responsiveness defect, not the whole 44.70s
+  cold-load bottleneck.
+- FLOW now uses that same worker and captured presentation context. A context
+  change during preparation skips synchronous cached restoration on retry;
+  the new worker prepares the replacement. Generation/scope/context fences,
+  cancellation and visible error handling remain active.
+- Real Qt tests block preparation while a UI timer still fires; verify actual
+  authoritative row installation, context replacement, cancellation and visible
+  failure. All row builds in those paths are asserted off the UI thread.
+  Four FLOW scenarios plus four existing facts/context scenarios passed.
+  Three workbook-entry and nine focused complete-FLOW/revisit checks passed in
+  separate processes. Evidence: `.codex/flow-v2-worker-grid.xml`,
+  `.codex/flow-v2-worker-workbook.xml`, `.codex/flow-v2-worker-authority.xml`.
+- No new full-scale latency or memory claim: total preparation work is retained.
+  Warm revisits may still rebuild synchronously; 300ms/100-switch qualification
+  remains open. Latest cold 44.70s and source 6.76s are still over target.
+  Final generated docs/Gate and P6–P9 remain pending; no production mutation.
+
 ### Transmit mirrored FLOW structure once with v6 row masks (2026-09-20)
 
 - P4 still sent structural values twice, in top-level row fields and the value

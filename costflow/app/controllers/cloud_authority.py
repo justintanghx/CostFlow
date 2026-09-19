@@ -176,7 +176,7 @@ def _capture_cloud_grid_context(window, mode, *, hidden_keys=None, candidate_fal
 
 
 def _prepare_cloud_grid(context, snapshot, *, cancelled=None):
-    if snapshot.source_manifest is None:
+    if snapshot.source_manifest is None and context.mode != ViewMode.FLOW:
         return None  # Legacy views retain their existing presentation entry.
     rows, flat, metadata = CloudAuthorityMixin._v2_cloud_grid_rows_with_metadata(
         None, snapshot, context.mode, prepared_context=context, cancelled=cancelled)
@@ -3071,6 +3071,7 @@ class CloudAuthorityMixin:
         *,
         preserve_verified_surface: bool = False,
         expected_project_root: str = "",
+        restore_cached_surface: bool = True,
     ) -> bool:
         runtime = self._v2_cloud_runtime_instance()
         grid = getattr(self, "_v2_dyn_grid", None)
@@ -3128,7 +3129,7 @@ class CloudAuthorityMixin:
             self._v2_cloud_leaf_edit_refresh_generation = generation
         displayed_snapshot = self.__dict__.get("_v2_cloud_snapshot")
         restore_cached_scope = (
-            cached_snapshot is not None
+            restore_cached_surface and cached_snapshot is not None
             and _cloud_scope_identity(getattr(cached_snapshot, "scope", None))
             == _cloud_scope_identity(scope)
             and _cloud_scope_identity(getattr(displayed_snapshot, "scope", None))
@@ -3211,7 +3212,7 @@ class CloudAuthorityMixin:
             hint.setText(t("status.cloud.loading_snapshot"))
             hint.setStyleSheet("color: #b06000; font-weight: bold;")
         prepare = None
-        if mode in _PREPARED_FACT_GRID_MODES:
+        if mode == ViewMode.FLOW or mode in _PREPARED_FACT_GRID_MODES:
             context = _capture_cloud_grid_context(
                 self, mode, hidden_keys=self._v2_hidden_keys_for_mode(mode), candidate_fallback=False,
             )
@@ -3474,7 +3475,10 @@ class CloudAuthorityMixin:
                 if worker is not None:
                     worker.cancel()
                 self._v2_cloud_snapshot_worker = None
-                self._v2_request_authoritative_view(mode, preserve_verified_surface=True)
+                # Rebuild the new context on the worker too; synchronously
+                # restoring this cached snapshot would repeat the whole Grid.
+                self._v2_request_authoritative_view(
+                    mode, preserve_verified_surface=True, restore_cached_surface=False)
                 return
         was_last_known = bool(self.__dict__.get("_v2_cloud_showing_last_known"))
         if not local_repaint:

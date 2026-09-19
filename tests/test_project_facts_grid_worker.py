@@ -15,6 +15,93 @@ postgres_dsn = _postgres_dsn
 pytestmark = pytest.mark.gate_b
 
 
+@pytest.mark.parametrize("outcome", ["ready", "context", "cancel", "failure"])
+def test_flow_grid_preparation_keeps_ui_responsive_and_rejects_stale_results(
+    loaded_window, qapp, monkeypatch, outcome,
+):
+    from PyQt6.QtCore import QTimer
+
+    from costflow.app.controllers import cloud_authority
+    from tests.test_cloud_view_authority import _envelope, _Runtime, _Scope
+
+    scope = _Scope("acct", "org", "project", "flow")
+    runtime = _Runtime({"flow": _envelope(scope)})
+    window = loaded_window
+    window._v2_configure_cloud_runtime(runtime, account_id="acct", org_id="org",
+        project_id="project", authorized_project_ids=("project",), scope_factory=_Scope)
+    window._v2_view_mode = ViewMode.FLOW
+    monkeypatch.setattr(window, "_v2_ensure_cloud_change_listener", lambda *_: None)
+    monkeypatch.setattr(window._v2_undo_stack, "request_refresh", lambda: None)
+    entered, release = threading.Event(), threading.Event()
+    threads, contexts, installs, build_threads = [], [], [], []
+    original = cloud_authority._prepare_cloud_grid
+    original_build = cloud_authority.CloudAuthorityMixin._v2_cloud_grid_rows_with_metadata
+    original_apply = window._v2_dyn_grid.apply_authoritative_rows
+
+    def prepare(context, snapshot, **kwargs):
+        threads.append(QThread.currentThread())
+        contexts.append(context)
+        entered.set()
+        assert release.wait(5)
+        if outcome == "failure":
+            raise ValueError("FLOW preparation rejected")
+        return original(context, snapshot, **kwargs)
+
+    def apply(**kwargs):
+        if kwargs.get("rows"):
+            installs.append(kwargs)
+        return original_apply(**kwargs)
+
+    def build(*args, **kwargs):
+        build_threads.append(QThread.currentThread())
+        return original_build(*args, **kwargs)
+
+    monkeypatch.setattr(cloud_authority, "_prepare_cloud_grid", prepare)
+    monkeypatch.setattr(cloud_authority.CloudAuthorityMixin, "_v2_cloud_grid_rows_with_metadata", build)
+    monkeypatch.setattr(window._v2_dyn_grid, "apply_authoritative_rows", apply)
+    try:
+        assert window._v2_request_authoritative_view()
+        assert _wait_until(qapp, entered.is_set)
+        heartbeat = []
+        QTimer.singleShot(0, lambda: heartbeat.append(True))
+        assert _wait_until(qapp, lambda: bool(heartbeat))
+        assert not installs
+        worker = window._v2_cloud_snapshot_worker
+        if outcome == "context":
+            hidden = window._v2_hidden_keys_for_mode(ViewMode.FLOW) | {"remark"}
+            monkeypatch.setattr(window, "_v2_hidden_keys_for_mode", lambda _mode: hidden)
+        elif outcome == "cancel":
+            worker.cancel()
+        release.set()
+        if outcome == "cancel":
+            assert worker.wait(5000)
+            qapp.processEvents()
+            assert not installs
+        else:
+            assert _wait_until(qapp, lambda: window._v2_cloud_loading_scope is None)
+            if outcome == "failure":
+                assert not installs
+                assert window._v2_cloud_publication_error
+                assert window.lbl_table_hint.text()
+            else:
+                assert len(installs) == 1
+                assert any(row.raw_cells.get("marker") == "cloud"
+                           for row in window._v2_dyn_grid.grid_model().rows())
+                assert not window._v2_dyn_grid.grid_model()._business_read_only
+                if outcome == "context":
+                    assert len(contexts) == 2
+                    assert "remark" in installs[0]["hidden_keys"]
+                else:
+                    assert len(contexts) == 1
+        assert all(thread is not qapp.thread() for thread in threads)
+        assert all(thread is not qapp.thread() for thread in build_threads)
+    finally:
+        release.set()
+        for worker in list(window.__dict__.get("_v2_cloud_workers", [])):
+            worker.cancel()
+            worker.wait(5000)
+
+
 def test_current_grid_is_usable_while_sibling_views_prepare_then_switch_without_rebuild(
     tmp_path, loaded_window, qapp, monkeypatch,
 ):
