@@ -19,6 +19,24 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Reject native wire-frame encoder after complete measurement (2026-09-20)
+
+- Tested a bounded native JSON frame encoder with finite/scalar/type admission;
+  special types, wide integers, oversized text and invalid values retained the
+  original streaming/rejection path. Canonical row hashing was unchanged.
+  All 182 protocol cases passed, including 1,000 seeded floating-point bitwise
+  roundtrips, negative zero, frame chunk bounds, corruption and root checks.
+  Evidence: `.codex/flow-v2-native-frame-contract.xml`. Ruff passed.
+- Complete 40,003-row sample passed integrity and actual widget painting:
+  receive 38,423ms, Grid preparation 6,095ms, request-through-paint 45,545ms,
+  extra private memory 365.105MiB. Encoding 7,144ms is comparable to the retained
+  7,119ms; the full sample does not improve retained 45,053ms. Evidence:
+  `.codex/flow-v2-native-frame-scale.xml`. This is not <=15s qualification.
+- Reverted all experimental product and test edits. The earlier small-fixture
+  native-frame speedup does not carry through the complete pipeline. Do not
+  retry serializer substitution without a new mechanism/evidence. Focus next
+  on redundant whole-row construction/traversals rather than another encoder.
+
 ### Reject shared canonical-fragment cache (2026-09-20)
 
 - Tested reusing native canonical byte fragments for the existing bounded
