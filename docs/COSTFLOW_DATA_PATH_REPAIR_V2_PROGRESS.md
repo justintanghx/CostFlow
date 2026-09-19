@@ -19,6 +19,38 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Extend current-schema source scale evidence through a verified FLOW candidate (2026-09-19)
+
+- Moved the existing 25,208-source / 200-change / 12-write-project / 438-active-
+  cost-project fixture to migration 086. The financial terminal passes: exactly
+  200 uploaded bodies, 12 changed heads/proofs, 426 physically unchanged peer
+  heads and unchanged source rows/global dependency revision. Delta commit is
+  1,015.41 ms and commit-through-financial-publication is 4,499.87 ms. Initial
+  import/publication were separately measured at 24,649.41 / 157,642.81 ms.
+  Evidence: `.codex/source-delta-scale-086.xml`.
+- Added a second case enabling the existing source FLOW delta path and first
+  acquiring a real organization-wide complete bundle through the API. The same
+  200-row import emits one authoritative patch containing exactly 200 upserts
+  and no deletions. The real desktop candidate verifier accepts it, matches the
+  persisted head root and retains all 25,008 unchanged row objects. Financial
+  scope/physical-write assertions still pass. No full FLOW is fetched to apply
+  this patch. This is API/DB-to-candidate evidence, not Qt repaint or two-client
+  SSE convergence.
+- The extended case exposes an unmet performance requirement: commit through
+  job completion/finalization takes 10,829.35 ms, and through verified candidate
+  10,999.96 ms. Source commit itself is 2,011.84 ms; the five compute jobs are
+  individually 228 / 372 / 757 / 208 / 1,188 ms. Existing SQL observation reports
+  a 3,639.89-ms organization source-coverage query and two publication-input
+  checks totaling 1,231.17 ms. These identify preparation/publication work that
+  was absent from the 4.50-second financial-only claim. Evidence:
+  `.codex/source-flow-candidate-scale-086.xml` (446 observed SQL calls including
+  verification probes). Query-plan/CPU attribution is still required before
+  changing those checks; no coverage or version protection has been removed.
+- Both runs passed their respective functional terminals. The 5-second source
+  update target and 15-second complete-load target remain unmet. No final Gate,
+  generated documents, production mutation or release occurred. The case keeps
+  the full 438-project baseline; project disabling is not used as an optimization.
+
 ### Avoid recursively revisiting already-shared profile children (2026-09-19)
 
 - A descriptor-construction trial removed temporary dictionaries but did not

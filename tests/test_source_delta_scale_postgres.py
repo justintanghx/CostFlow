@@ -4,6 +4,8 @@ import json
 import uuid
 from time import perf_counter
 
+import pytest
+
 from business_api.impact import ImpactGraph
 from business_api.models import (
     SourceDeltaCommitRequest,
@@ -19,10 +21,16 @@ from tests.test_business_api_postgres_roundtrip import postgres_dsn as _postgres
 postgres_dsn = _postgres_dsn
 
 
-def test_25208_source_inventory_uploads_only_200_changed_bodies(postgres_dsn, monkeypatch, record_property):
+@pytest.mark.parametrize("postgres_dsn", ["086"], indirect=True)
+@pytest.mark.parametrize("flow_delta", [False, True], ids=["financial-terminal", "flow-candidate-terminal"])
+def test_25208_source_inventory_uploads_only_200_changed_bodies(postgres_dsn, monkeypatch, record_property, flow_delta):
     from psycopg import AsyncCursor
 
     monkeypatch.setenv("BUSINESS_PROJECT_PUBLICATION_MODE", "deferred_v1")
+    if flow_delta:
+        monkeypatch.setenv("BUSINESS_SOURCE_FLOW_DELTAS", "1")
+    else:
+        monkeypatch.delenv("BUSINESS_SOURCE_FLOW_DELTAS", raising=False)
     async def scenario():
         repository = PostgresBusinessRepository(postgres_dsn)
         user = UserContext(user_id="delta-scale", role="super_admin")
@@ -56,6 +64,14 @@ def test_25208_source_inventory_uploads_only_200_changed_bodies(postgres_dsn, mo
             baseline = await repository.run_queued_compute_jobs(max_jobs=5)
             record_property("initial_financial_publication_ms", (perf_counter() - started) * 1000)
             assert baseline.completed == 5 and baseline.failed == 0, baseline.model_dump()
+            before_flow = None
+            if flow_delta:
+                import asyncio
+
+                from tests.test_source_refresh_postgres import _complete_source_flow
+
+                before_flow = await asyncio.to_thread(_complete_source_flow, postgres_dsn, user, "__org__")
+                assert len(before_flow["payload"]["rows"]) == 25208
             async with repository._pool.connection() as conn:
                 untouched_before = await (await conn.execute("select record_key,xmin::text as version "
                     "from source_transactions where record_key>='scale:00200' order by record_key")).fetchall()
@@ -121,6 +137,32 @@ def test_25208_source_inventory_uploads_only_200_changed_bodies(postgres_dsn, mo
             result = await repository.run_queued_compute_jobs(max_jobs=5)
             record_property("delta_through_financial_publication_ms", (perf_counter() - started) * 1000)
             assert result.completed == 5 and result.failed == 0, result.model_dump()
+            if flow_delta:
+                from costflow.services.cloud_runtime import (
+                    CloudScope,
+                    SnapshotEnvelope,
+                    _manifest_from_payload,
+                )
+                from costflow.services.source_flow_delta import prepare_source_flow_candidate
+
+                async with repository._pool.connection() as conn:
+                    events = await (await conn.execute("select event_sequence,authoritative_result from business_change_events "
+                        "where operation_id=%s and operation='source_flow_published'", (commit.client_import_id,))).fetchall()
+                    assert len(events) == 1
+                    patch, = events[0]["authoritative_result"]["source_flow_delta"]["patches"]
+                    assert len(patch["upserts"]) == 200 and not patch["deletes"]
+                    scope = CloudScope(user.user_id, "local", "__org__", "flow")
+                    old = SnapshotEnvelope(_manifest_from_payload(scope, before_flow), before_flow["payload"])
+                    candidate = prepare_source_flow_candidate(old, patch,
+                        operation_id=commit.client_import_id, event_sequence=events[0]["event_sequence"])
+                    assert candidate is not None and len(candidate.payload["rows"]) == 25208
+                    head = await (await conn.execute("select manifest->>'root' as root from business_flow_content_heads "
+                        "where org_id='local'")).fetchone()
+                    assert candidate.payload["rows"].bucket_index.root == head["root"]
+                    changed_ids = {row["row_key"] for row in patch["upserts"]}
+                    assert all(row is old.payload["rows"].row(row["row_key"])
+                        for row in candidate.payload["rows"] if row["row_key"] not in changed_ids)
+                record_property("delta_through_verified_flow_candidate_ms", (perf_counter() - started) * 1000)
             record_property("delta_sql_statement_count", sum(stats[0] for stats in sql_times.values()))
             record_property("delta_lease_renew_statements", sum(stats[0] for statement, stats in sql_times.items()
                 if statement.startswith("update business_compute_jobs set heartbeat_at=now()")))
