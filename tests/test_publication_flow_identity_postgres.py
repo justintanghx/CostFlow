@@ -258,6 +258,53 @@ def _isolated_flow_client(url, expected_rows, pipe, expand_edits=False, row_enco
         assert len(rows) == expected_rows
         assert len({row["row_key"] for row in rows}) == expected_rows
         assert measurements["verified_end"] is True
+        hash_probe = None
+        if os.environ.get("COSTFLOW_PROFILE_FLOW_HASH_ENCODER") == "1":
+            assert os.environ.get("COSTFLOW_MEASURE_FLOW_GRID") != "1", "hash probes are not end-to-end measurements"
+            import hashlib
+            import json
+            import statistics
+
+            import orjson
+
+            from costflow.services.bounded_json import CanonicalJsonEncoder
+            from costflow.services.flow_column_values import FlowColumnValues
+            from costflow.services.flow_row_store import (
+                FlowEditBindings,
+                FlowValueDict,
+                FlowValueList,
+            )
+
+            def native_default(value):
+                if isinstance(value, (FlowEditBindings, FlowValueDict, FlowColumnValues)):
+                    return dict(value.items())
+                if isinstance(value, FlowValueList):
+                    return list(value)
+                raise TypeError(type(value).__name__)
+
+            options = orjson.OPT_SORT_KEYS | orjson.OPT_PASSTHROUGH_SUBCLASS
+            sample = rows[:5000]
+            timings = {"current": [], "native_versioned": []}
+            different_bytes = 0
+            for row in sample:
+                current = CanonicalJsonEncoder().encode(row)
+                native = orjson.dumps(row, option=options, default=native_default)
+                assert json.loads(current) == json.loads(native)
+                different_bytes += current != native
+            for iteration in range(6):
+                for name in (("current", "native_versioned") if iteration % 2 == 0
+                             else ("native_versioned", "current")):
+                    encoder = CanonicalJsonEncoder()
+                    began = time.perf_counter()
+                    for row in sample:
+                        body = (encoder.encode(row) if name == "current"
+                                else orjson.dumps(row, option=options, default=native_default))
+                        hashlib.sha256(body).digest()
+                    timings[name].append((time.perf_counter() - began) * 1000)
+            hash_probe = {"rows": len(sample), "different_canonical_bytes": different_bytes,
+                "samples_ms": timings, "median_ms": {key: statistics.median(value)
+                                                     for key, value in timings.items()},
+                "qualification": False}
         grid_report = None
         if os.environ.get("COSTFLOW_MEASURE_FLOW_GRID") == "1":
             from types import SimpleNamespace
@@ -322,6 +369,7 @@ def _isolated_flow_client(url, expected_rows, pipe, expand_edits=False, row_enco
         pipe.send({"client_measurements": measurements, "elapsed_ms": elapsed, "rows": len(rows),
             "client_cpu_ms": cpu_ms, "content_hash": payload["content_hash"], "expanded_edits": expand_edits,
             "row_encoding": row_encoding, **({"cpu_profile": profile_report} if profile_report is not None else {}),
+            **({"hash_encoder_probe": hash_probe} if hash_probe is not None else {}),
             **({"grid_preparation": grid_report} if grid_report is not None else {})})
     except Exception as exc:
         pipe.send({"error": type(exc).__name__})

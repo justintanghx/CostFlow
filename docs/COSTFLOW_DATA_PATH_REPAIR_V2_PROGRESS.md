@@ -19,6 +19,33 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Recheck current client CPU before changing the hash contract (2026-09-20)
+
+- On `213ce7f1`, the full 40,003-row v6 PG/HTTP/client integrity path passed
+  with decoding-only profiling. The profiler still records sampler/thread waits;
+  those inclusive times are not latency measurements. Function counts identify
+  6,840,058 calls to canonical `_prepare`, versus 40,006 JSON parses. Recursive
+  canonical preparation dominates this client CPU sample; JSON parsing alone
+  is not the main target. Evidence: `.codex/flow-v2-client-current-cpu.xml`.
+- Added an opt-in diagnostic to the existing separate-process measurement,
+  `COSTFLOW_PROFILE_FLOW_HASH_ENCODER=1`. After complete validation it compares
+  5,000 received rows with the current encoder and native sorted encoding,
+  alternating order across six runs and hashing both bodies. It checks decoded
+  field/value equivalence and records canonical-byte differences. It cannot run
+  together with Grid timing; it is explicitly not qualification evidence.
+- Real fixture-row medians: current 674.14ms, native 467.76ms, about 31% lower;
+  all 5,000 sample byte strings happened to match. This does not prove the
+  complete float/Unicode/large-integer contract. Earlier narrow-row probing
+  showed no gain, while synthetic 90-field rows overstated the gain at 54%.
+  Evidence: `.codex/flow-v2-hash-encoder-probe.xml`; full integrity passed again.
+- No product hash/schema change retained: a general native encoder would need
+  an explicit algorithm version under plan §8.2, and this isolated gain is not
+  enough to justify that migration or to meet 15s. Continue with server
+  normalization/construction costs rather than treating this probe as a fix.
+  Latest uninstrumented cold/source results remain 44.70s/6.76s. P6–P9 remain
+  pending. Test/diagnostic-only change; no generated API documentation or full
+  Gate yet. Ruff and diff checks pass; no production operations.
+
 ### Prepare the cold FLOW Grid on the existing worker (2026-09-20)
 
 - Diagnosis: FLOW was excluded from the existing worker preparation hook, and
