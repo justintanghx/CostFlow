@@ -587,8 +587,10 @@ def test_subject_filter_mixed_with_flow_condition_is_flow_subset():
     assert scope.kind == "flow_subset"
     assert scope.selected_root_ids == ()
     assert scope.owner_row_ids == ()
-def test_large_hierarchy_filter_retains_leaf_objects(record_property):
+def test_large_hierarchy_filter_retains_leaf_objects(record_property, loaded_window, qapp, monkeypatch):
     import time
+
+    from PyQt6.QtCore import QEvent, QObject
 
     group = GridRow(row_id="group", record_id=-1, level=0, is_group=True,
                     cells={"split_amount": "original"}, raw_cells={"split_amount": -1})
@@ -606,3 +608,64 @@ def test_large_hierarchy_filter_retains_leaf_objects(record_property):
     assert selected[0].raw_cells["split_amount"] == 50000.0
     assert group.raw_cells["split_amount"] == -1
     assert all(actual is source for actual, source in zip(selected[1:], leaves, strict=True))
+
+    window = loaded_window
+    rows = [group, *leaves]
+    window._v2_view_mode = ViewMode.COST_CODE
+    window._v2_dyn_grid.apply_state(rows=rows, mode=ViewMode.COST_CODE, matrix_columns=[
+        GridColumn("vendor", "Vendor", "g"),
+        GridColumn("split_amount", "Split amount", "g", is_amount=True)])
+    window._v2_base_grid_rows = rows
+    window._v2_grid_header_filters = {
+        "vendor": HeaderFilterSpec(column_key="vendor", selected_values={"A"})}
+    window.show()
+    qapp.processEvents()
+
+    class PaintObserver(QObject):
+        paints = 0
+
+        def eventFilter(self, watched, event):  # noqa: N802 - Qt virtual
+            if event.type() == QEvent.Type.Paint:
+                self.paints += 1
+            return False
+
+    observer = PaintObserver(window._v2_dyn_grid)
+    viewport = window._v2_dyn_grid.viewport()
+    viewport.installEventFilter(observer)
+    from costflow.views import presenter
+
+    phases = {}
+
+    def measure(owner, name):
+        original = getattr(owner, name)
+
+        def measured(*args, **kwargs):
+            started = time.perf_counter()
+            try:
+                return original(*args, **kwargs)
+            finally:
+                phases[name] = phases.get(name, 0) + (time.perf_counter() - started) * 1000
+
+        monkeypatch.setattr(owner, name, measured)
+
+    measure(window, "_v2_apply_header_filters_to_rows")
+    measure(window._v2_dyn_grid, "set_rows")
+    measure(window._v2_dyn_grid, "set_footer_row")
+    measure(presenter, "build_footer_row")
+    measure(window, "update_data_stats")
+    began = time.perf_counter()
+    window._v2_apply_header_filters()
+    applied = time.perf_counter()
+    viewport.repaint()
+    qapp.processEvents()
+    record_property("hierarchy_filter_entry_to_paint_40000_ms", (time.perf_counter() - began) * 1000)
+    record_property("hierarchy_filter_controller_40000_ms", (applied - began) * 1000)
+    for name, elapsed in phases.items():
+        record_property("hierarchy_filter_phase_" + name + "_ms", elapsed)
+    assert observer.paints > 0
+    displayed = window._v2_dyn_grid.grid_model().rows()
+    assert len(displayed) == 40001
+    assert displayed[0].raw_cells["split_amount"] == 50000.0
+    assert all(actual is source for actual, source in zip(displayed[1:], leaves, strict=True))
+    assert group.raw_cells["split_amount"] == -1
+    assert window._v2_dyn_grid._footer_model.rows()[0].cells["split_amount"] == "50,000.00"

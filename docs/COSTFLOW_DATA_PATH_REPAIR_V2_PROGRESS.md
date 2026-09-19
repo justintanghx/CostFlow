@@ -19,6 +19,28 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Measure the 40,000-leaf filter through the visible window (2026-09-20)
+
+- Extended the retained leaf-reuse test through the actual MainWindow header
+  filter handler, Grid installation, footer update and a verified viewport
+  Paint event. Checks all 40,000 displayed leaf object identities, isolated
+  group totals, original group preservation and visible footer 50,000.00.
+- Final sample .codex/v2-filter-entry-footer-final.xml: entry-through-paint
+  553.75ms; controller 531.15ms; hierarchy filter 299.82ms; set_rows 21.99ms;
+  footer calculation 96.58ms; footer installation 9.62ms; statistics 100.60ms.
+  Earlier same-path samples were 514/522ms, not a latency improvement claim.
+- The fixture is the real local window handler with a synthetic narrow-column
+  cost-code hierarchy, not full-width authoritative cloud FLOW or network
+  acceptance. It proves that installation/paint is not the dominant remaining
+  cost in this scenario. Filter/group sums and repeated footer/statistics
+  traversal warrant further work; do not remove their distinct money rules.
+- The initial added footer assertion incorrectly expected raw_cells although
+  the existing local footer publishes display cells; corrected the assertion
+  to the actual visible amount. Final test and Ruff pass. No product edits,
+  generated-symbol changes, full Gate, production writes or resource cleanup.
+  P5 <=200ms and the full V2 objective remain unmet.
+
+
 ### Reuse business leaves during hierarchy filtering (2026-09-20)
 
 - While checking P5 presentation reuse, found that apply_header_state_to_hierarchy
