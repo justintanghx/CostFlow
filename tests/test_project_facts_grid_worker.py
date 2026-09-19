@@ -362,7 +362,9 @@ def test_grid_edit_commits_postgres_and_installs_root_without_reload(
         finally:
             reader_context.reset(token)
 
-    monkeypatch.setattr(project_analysis_outputs, "_build_with_transaction_reader", traced_reader)
+    trace_sql = os.environ.get("COSTFLOW_MEASURE_SCALAR_SQL_TRACE", "1") == "1"
+    if trace_sql:
+        monkeypatch.setattr(project_analysis_outputs, "_build_with_transaction_reader", traced_reader)
     monkeypatch.setenv("BUSINESS_PROJECT_PUBLICATION_MODE", DEFERRED_PUBLICATION_MODE)
     monkeypatch.setenv("BUSINESS_SCALAR_EDIT_MODE", "atomic_v1")
 
@@ -407,6 +409,9 @@ def test_grid_edit_commits_postgres_and_installs_root_without_reload(
                     def __getattr__(self, key):
                         return getattr(self.cursor, key)
                     async def execute(self, *args, **kwargs):
+                        phase_ms["transaction_sql_statement_count"] = phase_ms.get("transaction_sql_statement_count", 0) + 1
+                        if not trace_sql:
+                            return await self.cursor.execute(*args, **kwargs)
                         began = time.perf_counter()
                         frame = sys._getframe(1)
                         caller = frame.f_code.co_name
@@ -427,7 +432,6 @@ def test_grid_edit_commits_postgres_and_installs_root_without_reload(
                             "count": 0, "execute_ms": 0.0,
                         })
                         statement["count"] += 1
-                        phase_ms["transaction_sql_statement_count"] = phase_ms.get("transaction_sql_statement_count", 0) + 1
                         try:
                             return await self.cursor.execute(*args, **kwargs)
                         finally:
@@ -458,6 +462,7 @@ def test_grid_edit_commits_postgres_and_installs_root_without_reload(
                 parsed = HttpxCloudRuntimeAdapter._mutation_result(response)
                 measurements.append({"operation_id": operation_id, "field": command.field_key,
                     "repository_commit_warm_pool_ms": (finished - started) * 1000, **phase_ms,
+                    "sql_tracing": trace_sql,
                     "sql_callers": sql_callers,
                     "sql_shapes": sql_shapes,
                     "sql_readers": sql_readers,
@@ -512,8 +517,9 @@ def test_grid_edit_commits_postgres_and_installs_root_without_reload(
             measurements[-1].update(grid_edit_feedback_ms=(feedback_done - edit_started) * 1000,
                 grid_edit_to_authoritative_display_ms=(displayed - edit_started) * 1000)
             readers = measurements[-1]["sql_readers"]
-            assert sum(entry["count"] for entry in readers.values()) == measurements[-1]["transaction_sql_statement_count"]
-            assert any(key.startswith("business_api.financial_edit:") and key.endswith(":read") for key in readers)
+            if trace_sql:
+                assert sum(entry["count"] for entry in readers.values()) == measurements[-1]["transaction_sql_statement_count"]
+                assert any(key.startswith("business_api.financial_edit:") and key.endswith(":read") for key in readers)
             record_testsuite_property("grid_postgres_operation", json.dumps(measurements[-1], sort_keys=True))
             result = committed[-1]
             root = result.authoritative["committed_delta"]["projects"]["project-1"]["content_delta"]["target_root"]
@@ -544,7 +550,8 @@ def test_grid_edit_commits_postgres_and_installs_root_without_reload(
                         "p95": values[math.ceil(len(values) * .95) - 1], "max": values[-1]}
             record_testsuite_property("grid_postgres_distribution", json.dumps({
                 "percentile_method": "nearest_rank", "warmup_excluded": False,
-                "boundary": "local Grid/repository/PG; SQL tracing enabled; no HTTP or target-scale qualification",
+                "boundary": "local Grid/repository/PG; no HTTP or target-scale qualification",
+                "sql_tracing": trace_sql,
                 "fields": distributions}, sort_keys=True))
     finally:
         for worker in list(window.__dict__.get("_v2_cloud_workers", [])):

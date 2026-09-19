@@ -31,7 +31,7 @@
 | 完整40,003行 | 接收37.71秒，Grid准备5.45秒，请求至实际绘制44.49秒 | ≤15秒未达标；`.codex/v2-parsed-canonical-float-scale.xml`；与近期44.85秒差异不足以证明整体提速 |
 | 客户端额外私有内存 | 同次请求至绘制峰值367.270MiB | 仅该本地样本≤384MiB；全宽持续操作/P95未证明 |
 | 来源200变化/12项目 | 25,208输入、438启用；提交1.87秒、财务发布6.88秒、已验证FLOW候选7.05秒 | ≤5秒未达标，且不是GUI终端；`.codex/v2-metadata-single-scope-source-scale.xml` |
-| 普通编辑 | 连续真实Grid编辑：备注/金额各21个样本，事务体P95约403/560ms；权威显示P95约733/738ms；通常107/156条SQL | 本地小规模、带SQL跟踪，未经过HTTP；不是目标规模资格，且仍超200ms。`.codex/v2-grid-scalar-distribution.xml`；SQL执行约占事务体95%，重点是保持保护语义的查询合并 |
+| 普通编辑 | 关闭SQL追踪的连续真实Grid编辑：备注/金额各21个样本，事务体P95约418/559ms；权威显示P95约610/746ms；通常107/156条SQL | 本地小规模，未经过HTTP；不是目标规模资格，仍超200ms。`.codex/v2-grid-scalar-untraced.xml`；追踪开销不是主要原因，重点仍是保持保护语义的事务读取改造 |
 | 当前协议筛选 | 40,003叶行窄Qt场景：平铺2.19秒；无编辑/高亮且可复用的分组1.72秒，高亮重建分组样本2.81秒 | 均未达200ms；`.codex/v2-flow-display-isolation-final-scale.xml`、`.codex/v2-retained-group-leaf-final-scale.xml` |
 | 暖重开 | 相同快照完整/筛选投影重开单次约190–216ms；100次静态切换P95 259.88ms、最大324.46ms、2次超300ms | 不是全场景≤300ms资格；`.codex/v2-flow-retained-projection-100-switch.xml` |
 | 连续内存 | 上述100次无编辑窄场景：首次重开后峰值增量2.223MiB，检查点约+0.39MiB后稳定 | 未见该场景持续增长；不代替从加载前起算或100次混合编辑/切换资格 |

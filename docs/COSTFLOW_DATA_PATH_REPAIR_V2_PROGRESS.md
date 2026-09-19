@@ -19,6 +19,29 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Separate SQL observation from real Grid latency (2026-09-20)
+
+- Added `COSTFLOW_MEASURE_SCALAR_SQL_TRACE=0` to the existing Grid/PG
+  measurement. It disables SQL shape hashing, relation extraction, caller
+  timing and reader-context instrumentation, retaining a cheap statement count
+  and the same transaction, repository and authoritative display timers.
+  Default diagnostic behavior remains enabled; receipts explicitly identify it.
+- All 44 real edits passed without tracing, including unchanged full-download
+  and model-reset counts, persisted authority roots and displayed values.
+  Remark/amount each have 21 samples, no warm-up exclusion. Transaction body
+  P50 347.39/486.09ms, P95 417.67/559.07ms; repository P95
+  463.59/606.10ms; authoritative display P95 610.47/745.56ms.
+  SQL remains 107/156. Evidence: `.codex/v2-grid-scalar-untraced.xml`.
+- These local small-fixture results still exceed 200ms and exclude HTTP and
+  target-scale qualification. Removing observation does not explain the
+  transaction deficit; do not claim the display variation as a product gain.
+  Product code is unchanged. Scope re-derivation after lock waits and financial
+  snapshot/version checks were reviewed and retained, not removed on the basis
+  of query counts. Broad pipeline wrapping is not a safe drop-in replacement:
+  rowcount, result dependencies and rollback/cancellation need preserved timing.
+- This is measurement-only work with no public behavior change. No generated
+  documentation or final Gate is due for this checkpoint; P1-P9 remains open.
+
 ### Reject small history-query batching after repeated Grid measurement (2026-09-20)
 
 - Based on measured direct SQL round trips, combined split history topology and
