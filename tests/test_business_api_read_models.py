@@ -1370,7 +1370,7 @@ def test_postgres_source_projection_coverage_requires_manifest_bound_job_chain()
             return []
         assert "source_projection_coverage" in query
         assert "join business_compute_jobs job using(job_id)" not in query
-        assert params[:-1] == ("local",) * 14
+        assert params[:-1] == ("local",) * 6
         assert sorted(params[-1]) == [
             "fingerprint_source_rows",
             "rebuild_split_rows",

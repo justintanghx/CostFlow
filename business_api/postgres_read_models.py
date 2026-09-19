@@ -457,95 +457,58 @@ class PostgresReadModelProvider:
             "recalculate_supplier_rollups",
             "recalculate_project_rollups",
         )
+        # Scan each record set once. Full joins keep missing and orphan records
+        # separate; reducing leaves first preserves record-level counts while
+        # bool_or rejects even an older stale sibling of a current leaf.
         rows = self._fetchall(
             """/* source_projection_coverage */
-            with active_source as (
+            with active_source_records as materialized (
+              select org_id,source_key,record_key,source_batch_id
+              from source_transactions
+              where org_id=%s and coalesce(is_deleted,0)=0
+            ), active_source as (
               select manifest.source_key,
                      count(source.record_key)::bigint as active_row_count
               from business_source_snapshot_manifests manifest
-              left join source_transactions source
-                on source.source_key=manifest.source_key
-               and source.org_id=%s
-               and coalesce(source.is_deleted,0)=0
+              left join active_source_records source using(source_key)
               group by manifest.source_key
             ), fingerprint_rows as (
-              select manifest.source_key,
-                     (select count(*) from business_source_fingerprint_rows fingerprint
-                       where fingerprint.org_id=%s
-                         and fingerprint.source_key=manifest.source_key)::bigint as row_count,
-                     (select count(*) from source_transactions source
-                       where source.org_id=%s and source.source_key=manifest.source_key
-                         and coalesce(source.is_deleted,0)=0
-                         and not exists (
-                           select 1 from business_source_fingerprint_rows fingerprint
-                           where fingerprint.org_id=%s
-                             and fingerprint.source_key=source.source_key
-                             and fingerprint.record_key=source.record_key
-                         ))::bigint as missing_count,
-                     (select count(*) from business_source_fingerprint_rows fingerprint
-                       where fingerprint.org_id=%s
-                         and fingerprint.source_key=manifest.source_key
-                         and not exists (
-                           select 1 from source_transactions source
-                           where source.org_id=%s
-                             and source.source_key=fingerprint.source_key
-                             and source.record_key=fingerprint.record_key
-                             and coalesce(source.is_deleted,0)=0
-                         ))::bigint as extra_count
-              from business_source_snapshot_manifests manifest
+              select coalesce(source.source_key,fingerprint.source_key) as source_key,
+                     count(fingerprint.record_key)::bigint as row_count,
+                     count(*) filter (where fingerprint.record_key is null)::bigint as missing_count,
+                     count(*) filter (where source.record_key is null)::bigint as extra_count
+              from active_source_records source
+              full join (select source_key,record_key
+                         from business_source_fingerprint_rows where org_id=%s) fingerprint
+                using(source_key,record_key)
+              group by coalesce(source.source_key,fingerprint.source_key)
+            ), flow_records as materialized (
+              select flow.org_id,flow.source_key,flow.record_key,
+                     max(flow.output_revision) as flow_output_revision,
+                     bool_or(flow.source_batch_id is distinct from source.source_batch_id)
+                       as stale
+              from business_flow_projection_leaf_rows flow
+              left join active_source_records source
+                using(org_id,source_key,record_key)
+              where flow.org_id=%s and flow.is_leaf=true
+              group by flow.org_id,flow.source_key,flow.record_key
             ), flow_rows as (
               select manifest.source_key,
-                     (select count(distinct flow.record_key)
-                       from business_flow_projection_leaf_rows flow
-                       where flow.org_id=%s
-                         and flow.source_key=manifest.source_key
-                         and flow.is_leaf=true)::bigint as row_count,
-                     (select count(*) from source_transactions source
-                       where source.org_id=%s and source.source_key=manifest.source_key
-                         and coalesce(source.is_deleted,0)=0
-                         and not exists (
-                           select 1 from business_flow_projection_leaf_rows flow
-                           where flow.org_id=source.org_id
-                             and flow.source_key=source.source_key
-                             and flow.record_key=source.record_key
-                             and flow.is_leaf=true
-                         ))::bigint as missing_count,
-                     (select count(distinct flow.record_key)
-                       from business_flow_projection_leaf_rows flow
-                       where flow.org_id=%s and flow.source_key=manifest.source_key
-                         and flow.is_leaf=true
-                         and not exists (
-                           select 1 from source_transactions source
-                           where source.org_id=flow.org_id
-                             and source.source_key=flow.source_key
-                             and source.record_key=flow.record_key
-                             and coalesce(source.is_deleted,0)=0
-                         ))::bigint as extra_count,
-                     (select count(distinct flow.record_key)
-                       from business_flow_projection_leaf_rows flow
-                       join source_transactions source
-                         on source.org_id=flow.org_id
-                        and source.source_key=flow.source_key
-                        and source.record_key=flow.record_key
-                        and coalesce(source.is_deleted,0)=0
-                       where flow.org_id=%s and flow.source_key=manifest.source_key
-                         and flow.is_leaf=true
-                         and flow.source_batch_id is distinct from source.source_batch_id
-                     )::bigint as stale_count
-              from business_source_snapshot_manifests manifest
+                     count(flow.record_key)::bigint as row_count,
+                     count(*) filter (where flow.record_key is null)::bigint as missing_count,
+                     count(*) filter (where source.record_key is null)::bigint as extra_count,
+                     count(*) filter (where source.record_key is not null and flow.stale)::bigint
+                       as stale_count
+              from active_source_records source
+              full join flow_records flow using(org_id,source_key,record_key)
+              join business_source_snapshot_manifests manifest
+                on manifest.source_key=coalesce(source.source_key,flow.source_key)
+              group by manifest.source_key
             ), active_leaf as (
-              select distinct on (leaf.org_id,leaf.source_key,leaf.record_key)
-                     leaf.org_id,leaf.source_key,leaf.record_key,
-                     source.source_batch_id,
-                     leaf.output_revision as flow_output_revision
-              from business_flow_projection_leaf_rows leaf
-              join source_transactions source
-                on source.source_key=leaf.source_key
-               and source.record_key=leaf.record_key
-               and coalesce(source.is_deleted,0)=0
-              where leaf.org_id=%s and leaf.is_leaf=true
-              order by leaf.org_id,leaf.source_key,leaf.record_key,
-                       leaf.output_revision desc
+              select flow.org_id,flow.source_key,flow.record_key,
+                     source.source_batch_id,flow.flow_output_revision
+              from flow_records flow
+              join active_source_records source using(org_id,source_key,record_key)
             ), current_revisions as (
               select
                 coalesce(max(revision) filter (
@@ -664,14 +627,6 @@ class PostgresReadModelProvider:
             cross join global_projection global
             order by manifest.source_key""",
             (
-                self._org_id,
-                self._org_id,
-                self._org_id,
-                self._org_id,
-                self._org_id,
-                self._org_id,
-                self._org_id,
-                self._org_id,
                 self._org_id,
                 self._org_id,
                 self._org_id,

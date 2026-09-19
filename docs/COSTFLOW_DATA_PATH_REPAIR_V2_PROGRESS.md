@@ -19,6 +19,35 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Reuse source coverage scans without weakening completeness (2026-09-19)
+
+- The measured largest source-delta SQL repeated active-source and leaf scans
+  for counts, missing/extra records, stale batches and current vendor identities.
+  It now materializes active source keys once and aggregates leaves per record
+  once. Full joins retain separate missing/extra checks; any stale sibling is
+  rejected even when another sibling has a newer current output revision.
+  Manifest-scoped totals and organization-wide active vendor identities retain
+  their original boundaries. No new storage, protocol or delayed authority.
+- Real PostgreSQL eager/deferred delete/restore paths verify missing and orphan
+  fingerprints, missing/orphan leaves, stale single leaves, stale older siblings,
+  valid multiple leaves and proven-empty sources. The first sibling fixture
+  attempted to insert a generated column and was corrected to explicit input
+  columns; that failed fixture run is not accepted evidence.
+- Final focused run: six cases passed, including both real PostgreSQL modes
+  and provider contracts (`.codex/flow-v2-coverage-final-contracts.xml`).
+  Ruff and diff checks pass. Status/progress documentation records this change;
+  public behavior is unchanged, so no additional narrative contract change.
+- The existing 25,208-source/200-change/12-project/438-active-project full-chain
+  sample passes: source commit 1,629.71 ms, financial terminal 6,480.67 ms,
+  verified FLOW candidate **6,761.52 ms**, versus previous 7,227.99 ms. Source
+  coverage SQL falls from 702.59 to 319.42 ms. Exact 12 changed publications,
+  426 unchanged peers and 25,008 retained client row identities still pass.
+  Evidence: `.codex/source-v2-coverage-shared-scan.xml`.
+- Still over 5 seconds, and this is not Qt repaint/two-client/network acceptance.
+  The next largest SQL is now the two financial generation reads (565.36 ms);
+  complete FLOW normalization/hash/encoding remains the larger time deficit.
+  Full V2 remains incomplete. No final Gate, generated docs or production work.
+
 ### Retain immutable Grid field revisions and refresh full-chain evidence (2026-09-19)
 
 - Grid metadata was copying the already-frozen field revision dictionary for

@@ -10,6 +10,7 @@ from business_api.impact import ImpactGraph
 from business_api.models import MutationDryRunRequest, SourceImportRequest, UserContext
 from business_api.postgres_read_models import PostgresReadModelProvider
 from business_api.postgres_repository import PostgresBusinessRepository
+from business_api.project_analysis_outputs import _build_with_transaction_reader
 from tests.test_business_api_postgres_roundtrip import _run_async
 from tests.test_business_api_postgres_roundtrip import postgres_dsn as _postgres_dsn
 from tests.test_project_input_coverage_postgres import _coverage
@@ -63,6 +64,42 @@ def test_final_leaf_delete_restore_and_invalid_zero_proofs(postgres_dsn, monkeyp
             target = leaves[0]
             before = await asyncio.to_thread(coverage)
             assert all(result["complete"] for result in before), before
+
+            # Coverage must distinguish a missing record from an extra one,
+            # and reject stale leaves even when all row counts still match.
+            async with repository._pool.connection() as conn, conn.cursor() as cur:
+                cases = [
+                    ("delete from business_source_fingerprint_rows where record_key=%s",
+                     (target["record_key"],), {"fingerprint.rows", "fingerprint.missing_rows"}, set()),
+                    ("update business_source_fingerprint_rows set record_key='orphan' where record_key=%s",
+                     (target["record_key"],), {"fingerprint.missing_rows", "fingerprint.extra_rows"}, set()),
+                    ("delete from business_flow_projection_leaf_rows where row_id=%s",
+                     (target["row_id"],), {"flow.rows", "flow.missing_rows"}, {"leaf.rows", "leaf.missing_rows"}),
+                    ("update business_flow_projection_leaf_rows set record_key='orphan' where row_id=%s",
+                     (target["row_id"],), {"flow.missing_rows", "flow.extra_rows"}, {"leaf.missing_rows", "leaf.extra_rows"}),
+                    ("update business_flow_projection_leaf_rows set source_batch_id='stale' where row_id=%s",
+                     (target["row_id"],), {"flow.stale_rows"}, {"leaf.stale_rows"}),
+                    ("insert into business_flow_projection_leaf_rows "
+                     "(org_id,source_key,record_key,record_id,row_id,level,sort_order,is_leaf,source_batch_id,output_revision) "
+                     "select org_id,source_key,record_key,record_id,'stale-sibling',level,sort_order,true,'stale',output_revision-1 "
+                     "from business_flow_projection_leaf_rows leaf where row_id=%s",
+                     (target["row_id"],), {"flow.stale_rows"}, {"leaf.stale_rows"}),
+                    ("insert into business_flow_projection_leaf_rows "
+                     "(org_id,source_key,record_key,record_id,row_id,level,sort_order,is_leaf,source_batch_id,output_revision) "
+                     "select org_id,source_key,record_key,record_id,'current-sibling',level,sort_order,true,source_batch_id,output_revision "
+                     "from business_flow_projection_leaf_rows leaf where row_id=%s",
+                     (target["row_id"],), set(), set()),
+                ]
+                for sql, params, source_missing, global_missing in cases:
+                    await cur.execute("savepoint invalid_source_coverage")
+                    await cur.execute(sql, params)
+                    result = await _build_with_transaction_reader(cur, lambda fetchall:
+                        PostgresReadModelProvider("", query_runner=fetchall,
+                            query_runner_trust_jsonb=True).source_projection_coverage())
+                    assert result["complete"] is (not source_missing and not global_missing), (sql, result)
+                    assert source_missing <= set(result["sources"][0]["missing_requirements"]), (sql, result)
+                    assert global_missing <= set(result["global_projection"]["missing_requirements"]), (sql, result)
+                    await cur.execute("rollback to savepoint invalid_source_coverage")
 
             async def mutate(operation):
                 stored = await read("select revision from split_rows where row_id=%s", (target["row_id"],))
