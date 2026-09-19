@@ -9,7 +9,83 @@ from .flow_column_values import flow_json_default
 
 SCHEMA = "flow_bucket_root.v1"
 ROW_SCHEMA = "flow_row_buckets.v1"
+TEMPLATE_ROW_SCHEMA = "flow_row_templates.v1"
+TEMPLATE_ROWS_SCHEMA = "flow_template_row_buckets.v1"
 CONTEXT_SCHEMA = "flow_context_refs.v1"
+
+
+def _row_hash_schema(value):
+    schema = value.get("row_hash_schema", "")
+    if schema not in ("", TEMPLATE_ROW_SCHEMA):
+        raise ValueError("unsupported FLOW row hash schema")
+    return schema
+
+
+class _TemplateRowHasher:
+    """Commit every row field while sharing immutable edit-template digests."""
+
+    def __init__(self, *, parsed_floats=False):
+        from .bounded_json import CanonicalJsonEncoder
+
+        self.encoder = CanonicalJsonEncoder(parsed_floats=parsed_floats)
+        self.templates = {}
+
+    def _template(self, template):
+        saved = self.templates.get(id(template))
+        if saved is not None and saved[0] is template:
+            return saved[1]
+        from .flow_row_store import FlowValueDict
+
+        descriptor, payload = template["descriptor"], template["payload"]
+        if (not isinstance(descriptor, dict) or not isinstance(payload, dict)
+                or {"entity_id", "expected_revision", "payload"}.intersection(descriptor)
+                or set(payload) - {"field_key"}):
+            return None
+        digest = _hash({"schema": "flow_edit_template.v1", "descriptor": descriptor, "payload": payload})
+        # Directly constructed readonly containers may still contain mutable
+        # children. Cache only frozen templates with string-only static parts.
+        if (len(self.templates) < 256 and type(template) is FlowValueDict
+                and all(type(part) is FlowValueDict and all(type(key) is str and type(value) is str
+                    for key, value in part.items()) for part in (descriptor, payload))):
+            self.templates[id(template)] = (template, digest)
+        return digest
+
+    def _descriptor(self, descriptor):
+        if (not isinstance(descriptor, dict)
+                or not {"entity_id", "expected_revision", "payload"} <= descriptor.keys()
+                or not isinstance(descriptor["payload"], dict)):
+            return ["raw", descriptor]
+        payload = descriptor["payload"]
+        template = {"descriptor": {key: value for key, value in descriptor.items()
+                    if key not in {"entity_id", "expected_revision", "payload"}},
+                    "payload": {"field_key": payload["field_key"]} if "field_key" in payload else {}}
+        return ["bound", self._template(template), descriptor["entity_id"], descriptor["expected_revision"],
+                {key: value for key, value in payload.items() if key != "field_key"}]
+
+    def hash(self, row):
+        from .flow_row_store import FlowEditBindings
+
+        if "field_mutations" not in row:
+            edits = ["absent"]
+        else:
+            mutations = row["field_mutations"]
+            if isinstance(mutations, FlowEditBindings):
+                bindings = {}
+                for field, (template, identity, revision, variable) in dict.items(mutations):
+                    digest = self._template(template)
+                    if digest is not None and isinstance(variable, dict) and "field_key" not in variable:
+                        bindings[field] = ["bound", digest, identity, revision, variable]
+                    else:
+                        bindings[field] = self._descriptor(mutations[field])
+                edits = ["mapping", bindings]
+            elif isinstance(mutations, dict):
+                edits = ["mapping", {key: self._descriptor(value) for key, value in mutations.items()}]
+            else:
+                edits = ["value", mutations]
+        projected = {"schema": TEMPLATE_ROW_SCHEMA,
+                     "row": {key: value for key, value in row.items() if key != "field_mutations"},
+                     "edits": edits}
+        return hashlib.sha256(self.encoder.encode(projected)).hexdigest()
 
 _CONTEXT_BRANCHES = frozenset({(), ("presentation",), ("presentation", "metadata"), ("candidate_sources",)})
 _CONTEXT_VALUES = frozenset((key,) for key in (
@@ -79,7 +155,8 @@ def row_content_hash(manifest):
             or not isinstance(hashes, (list, tuple)) or len(hashes) != 256
             or any(not isinstance(value, str) or re.fullmatch(r"[0-9a-f]{64}", value) is None for value in hashes)):
         raise ValueError("FLOW row checksum requires a valid bucket manifest")
-    return _hash({"schema": ROW_SCHEMA, "row_count": count, "buckets": hashes})
+    schema = TEMPLATE_ROWS_SCHEMA if _row_hash_schema(manifest) else ROW_SCHEMA
+    return _hash({"schema": schema, "row_count": count, "buckets": hashes})
 
 
 def flow_projection_logical_hash(*, output_revision, scope_hash, total_count):
@@ -100,8 +177,11 @@ def bind_compact_flow_patch_context(context, manifest):
     presentation = dict(metadata["presentation"])
     details = dict(presentation["metadata"])
     footer = dict(details["authoritative_footer"])
+    row_schema = _row_hash_schema(context)
+    expected_schema = TEMPLATE_ROWS_SCHEMA if row_schema else ROW_SCHEMA
     if (footer.get("schema_version") != "flow_footer.bucket.v1"
-            or footer.get("row_content_hash_schema") != ROW_SCHEMA):
+            or footer.get("row_content_hash_schema") != expected_schema
+            or _row_hash_schema(manifest) != row_schema):
         raise ValueError("FLOW patch footer checksum schema is invalid")
     digest = row_content_hash(manifest)
     footer.pop("content_hash", None)
@@ -153,7 +233,12 @@ def bundle_root_context(metadata, payload):
 
 
 class FlowBucketIndex:
-    """Index hashes only; authoritative values stay in the caller's row store."""
+    """Index hashes only; authoritative values stay in the caller's row store.
+
+    Absent row_hash_schema retains the released canonical-row algorithm.
+    Template commitments require an explicit context version and cannot be
+    selected by a delta. Transport/publication negotiation is a separate gate.
+    """
 
     schema = SCHEMA
 
@@ -161,13 +246,15 @@ class FlowBucketIndex:
         from .bounded_json import CanonicalJsonEncoder
 
         encoder = CanonicalJsonEncoder(parsed_floats=parsed_floats)
+        self.row_hash_schema = _row_hash_schema(context)
+        hasher = _TemplateRowHasher(parsed_floats=parsed_floats) if self.row_hash_schema else None
         buckets = [{} for _ in range(256)]
         for row in rows:
             identity = row.get("row_key")
             bucket = buckets[bucket_id(identity)]
             if identity in bucket:
                 raise ValueError("duplicate FLOW row identity")
-            bucket[identity] = hashlib.sha256(encoder.encode(row)).hexdigest()
+            bucket[identity] = hasher.hash(row) if hasher is not None else hashlib.sha256(encoder.encode(row)).hexdigest()
         self._context_hash = _hash(context)
         self._buckets = tuple(MappingProxyType(bucket) for bucket in buckets)
         self.bucket_hashes = tuple(_bucket_hash(bucket) for bucket in buckets)
@@ -185,6 +272,9 @@ class FlowBucketIndex:
 
     def changed(self, *, context, upserts=(), deletes=()):
         """Prepare a new index atomically, retaining untouched buckets by identity."""
+        if _row_hash_schema(context) != self.row_hash_schema:
+            raise ValueError("FLOW delta cannot change its row hash schema")
+        hasher = _TemplateRowHasher() if self.row_hash_schema else None
         touched, seen = {}, set()
         for identity in deletes:
             number = bucket_id(identity)
@@ -202,8 +292,9 @@ class FlowBucketIndex:
             seen.add(identity)
             if number not in touched:
                 touched[number] = dict(self._buckets[number])
-            touched[number][identity] = _hash(row)
+            touched[number][identity] = hasher.hash(row) if hasher is not None else _hash(row)
         updated = object.__new__(type(self))
+        updated.row_hash_schema = self.row_hash_schema
         updated._context_hash = _hash(context)
         buckets, hashes = list(self._buckets), list(self.bucket_hashes)
         for number, rows in touched.items():
@@ -217,7 +308,8 @@ class FlowBucketIndex:
 
     def manifest(self):
         return {"schema": self.schema, "root": self.root, "row_count": self.row_count,
-                "context_hash": self._context_hash, "bucket_hashes": list(self.bucket_hashes)}
+                "context_hash": self._context_hash, "bucket_hashes": list(self.bucket_hashes),
+                **({"row_hash_schema": self.row_hash_schema} if self.row_hash_schema else {})}
 
     def row_ids(self, number):
         """Iterate bucket identities without scanning the complete row store."""
@@ -250,19 +342,27 @@ def prepare_flow_bucket_patch(manifest, *, base_context, target_context,
     if (not isinstance(manifest, dict) or manifest.get("schema") != SCHEMA
             or target_context["scope_key"] != base_context["scope_key"]):
         raise ValueError("FLOW content patch scope or schema mismatch")
-    return _prepare_bucket_patch(manifest, schema=SCHEMA, base_context=base_context,
+    row_schema = _row_hash_schema(base_context)
+    if _row_hash_schema(target_context) != row_schema or _row_hash_schema(manifest) != row_schema:
+        raise ValueError("FLOW patch row hash schema mismatch")
+    result = _prepare_bucket_patch(manifest, schema=SCHEMA, base_context=base_context,
         target_context=target_context, buckets=buckets, before_nodes=before_rows,
-        upserts=upserts, deletes=deletes, label="FLOW")
+        upserts=upserts, deletes=deletes, label="FLOW",
+        node_hash=_TemplateRowHasher().hash if row_schema else None)
+    if row_schema:
+        result["target_manifest"]["row_hash_schema"] = row_schema
+    return result
 
 
 def _prepare_bucket_patch(manifest, *, schema, base_context, target_context,
-                          buckets, before_nodes, upserts=(), deletes=(), label):
+                          buckets, before_nodes, upserts=(), deletes=(), label, node_hash=None):
     """Shared hash-only patch calculation; public callers bind schema and scope.
 
     The supplied buckets must be complete and agree with the verified manifest.
     Before-images assert existing values; omitted images assert insertion. No
     persistence, authorization or transaction completion is implied here.
     """
+    node_hash = node_hash or _hash
     hashes = manifest.get("bucket_hashes") if isinstance(manifest, dict) else None
     def valid_hash(value):
         return isinstance(value, str) and re.fullmatch(r"[0-9a-f]{64}", value) is not None
@@ -296,7 +396,7 @@ def _prepare_bucket_patch(manifest, *, schema, base_context, target_context,
         key = row["row_key"]
         if key in before:
             raise ValueError(f"{label} content before-image repeats a node identity")
-        before[key] = _hash(row)
+        before[key] = node_hash(row)
     for key in keys:
         if working[bucket_id(key)].get(key) != before.get(key):
             raise ValueError(f"{label} content before-image differs from its published baseline")
@@ -308,7 +408,7 @@ def _prepare_bucket_patch(manifest, *, schema, base_context, target_context,
     updates = []
     for row in upserts:
         key = row["row_key"]
-        number, digest = bucket_id(key), _hash(row)
+        number, digest = bucket_id(key), node_hash(row)
         if working[number].get(key) != digest:
             updates.append({"node_key": key, "bucket_id": number, "node_hash": digest})
             working[number][key] = digest

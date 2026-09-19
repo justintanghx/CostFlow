@@ -377,6 +377,15 @@ def _isolated_flow_client(url, expected_rows, pipe, expand_edits=False, row_enco
                                                      for key, value in timings.items()},
                 "qualification": False}
             if os.environ.get("COSTFLOW_PROFILE_FLOW_TEMPLATE_HASH") == "1":
+                from costflow.services.flow_bucket_hash import (
+                    TEMPLATE_ROW_SCHEMA,
+                    FlowBucketIndex,
+                    _TemplateRowHasher,
+                    bucket_id,
+                    prepare_flow_bucket_patch,
+                )
+                from costflow.services.flow_row_store import thaw_flow_value
+
                 # Diagnostic only: a changed row commitment would require an
                 # explicit algorithm version and all full/delta consumers.
                 # Retain every row field and bind static edit routes by digest.
@@ -401,6 +410,7 @@ def _isolated_flow_client(url, expected_rows, pipe, expand_edits=False, row_enco
                                                         "bindings": bindings}}
 
                 direct = CanonicalJsonEncoder(parsed_floats=True)
+                core = _TemplateRowHasher(parsed_floats=True)
                 known, catalog = {}, {}
                 expanded_bytes = projected_bytes = eligible = 0
                 for row in sample:
@@ -418,20 +428,44 @@ def _isolated_flow_client(url, expected_rows, pipe, expand_edits=False, row_enco
                             "entity_id": identity, "expected_revision": revision,
                             "payload": {**template["payload"], **variable}}
                     assert direct.encode(restored) == before
-                template_timings = {"parsed_current": [], "template_commitment": []}
+                    assert core.hash(row) == core.hash(thaw_flow_value(row))
+                template_timings = {"parsed_current": [], "template_commitment": [], "versioned_core": []}
                 for iteration in range(6):
                     for name in (tuple(template_timings) if iteration % 2 == 0
                                  else tuple(reversed(template_timings))):
                         known = {}
+                        core = _TemplateRowHasher(parsed_floats=True)
                         began = time.perf_counter()
                         for row in sample:
+                            if name == "versioned_core":
+                                core.hash(row)
+                                continue
                             value = projected(row, known) if name == "template_commitment" else row
                             hashlib.sha256(direct.encode(value)).digest()
                         template_timings[name].append((time.perf_counter() - began) * 1000)
+                context = {**rows.context, "row_hash_schema": TEMPLATE_ROW_SCHEMA}
+                began = time.perf_counter()
+                index = FlowBucketIndex(context, rows, parsed_floats=True)
+                full_index_ms = (time.perf_counter() - began) * 1000
+                target_context = {**context, "revision": "template-hash-probe"}
+                upserts = [{**row, "values": {**row["values"], "remark": "template-hash-probe"}}
+                           for row in rows[:200]]
+                began = time.perf_counter()
+                candidate = index.changed(context=target_context, upserts=upserts)
+                delta_ms = (time.perf_counter() - began) * 1000
+                expected = FlowBucketIndex(target_context, upserts + list(rows[200:]), parsed_floats=True)
+                assert candidate.manifest() == expected.manifest()
+                patch = prepare_flow_bucket_patch(index.manifest(), base_context=context, target_context=target_context,
+                    buckets={number: dict(index.row_hashes(number))
+                             for number in {bucket_id(row["row_key"]) for row in upserts}},
+                    before_rows=list(rows[:200]), upserts=upserts)
+                assert patch["target_manifest"] == expected.manifest()
                 hash_probe["template_commitment"] = {"eligible_rows": eligible, "templates": len(catalog),
                     "expanded_bytes": expanded_bytes, "projected_bytes": projected_bytes,
                     "samples_ms": template_timings,
                     "median_ms": {key: statistics.median(value) for key, value in template_timings.items()},
+                    "full_index_rows": len(rows), "full_index_ms": full_index_ms,
+                    "delta_rows": len(upserts), "delta_ms": delta_ms, "full_delta_patch_roots_match": True,
                     "qualification": False, "production_algorithm_changed": False}
         grid_report = None
         if os.environ.get("COSTFLOW_MEASURE_FLOW_GRID") == "1":

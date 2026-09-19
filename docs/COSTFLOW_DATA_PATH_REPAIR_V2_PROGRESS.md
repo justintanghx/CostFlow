@@ -19,6 +19,48 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Implement explicitly versioned template-row hash core (2026-09-20)
+
+- Added opt-in context row_hash_schema=flow_row_templates.v1, with a separate
+  flow_template_row_buckets.v1 row-checksum domain. Absent schema retains the
+  released algorithm and exact old manifest shape. Deltas cannot change the
+  algorithm; server patch calculations check context/manifest version agreement.
+  Footer rebinding uses the matching row-checksum domain.
+- Every non-route row field remains committed. Edit routes bind the complete
+  static descriptor/base payload digest, target identity, expected revision and
+  all variable payload fields. Explicit tags distinguish absent/null/raw/mapping
+  forms. Compact bindings and expanded descriptors produce the same digest;
+  nonstandard template partitions fall back to their effective descriptors.
+  Only frozen, string-only static templates enter a 256-entry identity cache;
+  mutable children and unknown scalar types are never trusted as cache keys.
+- Full index construction, copy-on-write client delta, touched-bucket server
+  patch and compact footer-context rebinding now share the versioned core.
+  New core tests: 30 pass (.codex/v2-template-hash-core-final.xml), including
+  authority/value sensitivity, raw signs, JSON scalar distinctions, schema
+  downgrade rejection, forged before-images, immutable base protection and
+  no full-index construction during updates. Existing FLOW 181 cases pass in
+  .codex/v2-template-hash-core-and-legacy.xml (208 cases before the last three added
+  cases); shared project hash regression: 17 pass in
+  .codex/v2-template-hash-project-regression.xml. Ruff/diff pass.
+- Existing real PG/HTTP 40,003-row test verifies the current wire protocol first,
+  then exercises the new kernel on the received rows. New full index, 200-row
+  delta, server patch calculation and full rebuild have identical target
+  manifests. The isolated client kernel sample is 2,855.01ms for the full
+  index and 55.04ms for the 200-row delta. Five-thousand-row alternating medians
+  are 380.25ms current, 325.39ms versioned core, 261.30ms earlier prototype.
+  The real implementation's gain is smaller than the prototype's; retain that
+  distinction. Evidence: .codex/v2-template-hash-core-scale.xml.
+- These are core consistency/CPU results, not a changed business terminal,
+  server transaction P95, source-to-display latency or full-load qualification.
+  Protocol negotiation, server scope/publication, transport verification and
+  encrypted-cache version integration are NOT complete. No existing caller or
+  default is switched to the new version; do not advertise it as ready for use.
+  Next implementation must join those existing paths before a full end-to-end
+  performance comparison. P4 scan/hash/encoding integration remains open.
+- Updated STATUS to distinguish this implemented core from its missing entry
+  integration. Final generated docs/Gate and P6-P9 remain outstanding; no
+  production migration, signing, deployment or cleanup. Goal stays active.
+
 ### Measure lossless edit-template commitments on actual complete rows (2026-09-20)
 
 - Extended the existing opt-in complete-client encoder diagnostic with
