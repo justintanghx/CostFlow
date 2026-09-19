@@ -19,6 +19,37 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Reject client hash/receive overlap after full-scale measurement (2026-09-19)
+
+- Tested fusing immutable-row storage and hashing into response consumption,
+  rather than hashing after the last frame. A red-capable chunked-wire test
+  proved the old ordering; the experiment preserved end/EOF/root checks and
+  passed 168 bundle cases plus 24 cache/malformed-context cases.
+- Nevertheless the independent PG/HTTP/client/real-Grid sample regressed:
+  40,003 rows, receipt 45,537.57 ms, Grid 5,677.26 ms, paint 577.27 ms,
+  continuous terminal **52,727.20 ms**, extra private memory 375.520 MiB.
+  Client CPU rose from 9,890.63 to 11,671.88 ms; measured transfer waiting
+  increased from 32,225.43 to 33,881.19 ms. Therefore earlier hash execution
+  does not establish a latency benefit in this retained pipeline.
+- Reverted all experimental product/test edits back to `1b2a5547`; no new
+  parser, preverified-index bypass or alternate row-store path remains.
+  Evidence: `.codex/flow-v2-streaming-hash-widget.xml`,
+  `.codex/flow-v2-streaming-hash-contracts.xml`, and
+  `.codex/flow-v2-streaming-hash-cache-contracts.xml`. Do not repeat this
+  overlap attempt without new evidence. Latest retained performance remains
+  48.96 seconds / 375.539 MiB, still not full V2 acceptance.
+- A separate in-memory fused size-check/native-frame encoder probe improved
+  only a small fixture by about 17%; no implementation was retained. The
+  dominant pre-transfer normalization/read work remains the next target.
+- Profiled the retained complete read separately:
+  `.codex/flow-v2-complete-read-cpu-profile.xml` passes full completeness and
+  exposes 16.16 million calls. Under profiling, `_flow_detail` costs 6.80 s,
+  `_row_dict` 2.00 s and `_json_value` 2.82 s (overlapping totals), including
+  160,012 JSON loads. Those profiled times are diagnosis, not acceptance timing.
+  The next implementation should target repeated conversion of driver-native
+  structured cells and native-to-presentation rows, with raw text semantics
+  retained and another complete-terminal measurement before claiming gain.
+
 ### Preserve canonical bytes with native complete-row encoding (2026-09-19)
 
 - A new complete-row hash profile identifies 6.62 seconds in hashing, including
