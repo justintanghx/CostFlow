@@ -5,6 +5,12 @@ import json
 from .flow_column_values import FlowColumnValues, flow_json_default
 
 
+class CanonicalJsonFloat(float):
+    """A decoded JSON number whose native encoding uses Python's exact bytes."""
+
+    __slots__ = ()
+
+
 class CanonicalJsonEncoder:
     """Encode the existing canonical bytes, sharing only immutable subtrees.
 
@@ -14,7 +20,7 @@ class CanonicalJsonEncoder:
     The cache belongs to one complete index build and is strictly bounded.
     """
 
-    def __init__(self):
+    def __init__(self, *, parsed_floats=False):
         from .flow_row_store import FlowEditBindings, FlowValueDict, FlowValueList
 
         try:
@@ -27,20 +33,37 @@ class CanonicalJsonEncoder:
         self.shared = {}
         self.immutable = (FlowValueDict, FlowValueList)
         self.bindings = FlowEditBindings
+        self.parsed_floats = parsed_floats
 
     def encode(self, value):
         if self.native is not None:
             try:
+                if self.parsed_floats:
+                    # Only the strict bundle parser supplies this path: all JSON
+                    # floating values came through CanonicalJsonFloat. Native
+                    # traversal can then reuse the frozen containers directly.
+                    return self.native.dumps(value,
+                        option=self.native.OPT_SORT_KEYS | self.native.OPT_PASSTHROUGH_SUBCLASS,
+                        default=self._parsed_default)
                 return self.native.dumps(self._prepare(value), option=self.native.OPT_SORT_KEYS)
             except (TypeError, ValueError, RecursionError):
                 pass
         return self.encoder.encode(value).encode("utf-8")
 
+    def _parsed_default(self, value):
+        if type(value) is CanonicalJsonFloat:
+            return self.native.Fragment(self.encoder.encode(float(value)).encode("utf-8"))
+        if type(value) in (FlowColumnValues, self.bindings, self.immutable[0]):
+            return dict(value.items())
+        if isinstance(value, self.immutable[1]):
+            return list(value)
+        raise TypeError("native parsed canonical value is unsupported")
+
     def _prepare(self, value):
         kind = type(value)
         if value is None or kind in (str, int, bool):
             return value
-        if kind is float:
+        if kind in (float, CanonicalJsonFloat):
             return self.native.Fragment(self.encoder.encode(value).encode("utf-8"))
         shared = kind in self.immutable and len(value) <= 64
         if shared:

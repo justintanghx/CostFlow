@@ -301,6 +301,8 @@ def _isolated_flow_client(url, expected_rows, pipe, expand_edits=False, row_enco
             )
 
             def native_default(value):
+                if isinstance(value, float):
+                    return float(value)
                 if isinstance(value, (FlowEditBindings, FlowValueDict, FlowColumnValues)):
                     return dict(value.items())
                 if isinstance(value, FlowValueList):
@@ -309,24 +311,67 @@ def _isolated_flow_client(url, expected_rows, pipe, expand_edits=False, row_enco
 
             options = orjson.OPT_SORT_KEYS | orjson.OPT_PASSTHROUGH_SUBCLASS
             sample = rows[:5000]
-            timings = {"current": [], "native_versioned": []}
+            class CanonicalFloat(float):
+                __slots__ = ()
+
+            prepared = {}
+
+            def exact_values(value):
+                if isinstance(value, float):
+                    return CanonicalFloat(value)
+                if value is None or type(value) in (str, int, bool):
+                    return value
+                previous = prepared.get(id(value))
+                if previous is not None and previous[0] is value:
+                    return previous[1]
+                if isinstance(value, FlowEditBindings):
+                    result = FlowEditBindings({key: (exact_values(template), identity, revision, exact_values(variable))
+                        for key, (template, identity, revision, variable) in dict.items(value)})
+                elif isinstance(value, FlowColumnValues):
+                    result = FlowColumnValues(value.layout, tuple(exact_values(item) for item in value.cells))
+                elif isinstance(value, dict):
+                    result = FlowValueDict({key: exact_values(item) for key, item in value.items()})
+                elif isinstance(value, (list, tuple)):
+                    result = FlowValueList(exact_values(item) for item in value)
+                else:
+                    raise TypeError(type(value).__name__)
+                prepared[id(value)] = (value, result)
+                return result
+
+            standard = json.JSONEncoder(ensure_ascii=False, sort_keys=True, separators=(",", ":"),
+                                        allow_nan=False)
+
+            def exact_default(value):
+                if type(value) is CanonicalFloat:
+                    return orjson.Fragment(standard.encode(float(value)).encode("utf-8"))
+                return native_default(value)
+
+            began = time.perf_counter()
+            exact_sample = [exact_values(row) for row in sample]
+            exact_preparation_ms = (time.perf_counter() - began) * 1000
+            timings = {"current": [], "native_versioned": [], "native_exact_floats": []}
             different_bytes = 0
-            for row in sample:
+            for row, exact_row in zip(sample, exact_sample, strict=True):
                 current = CanonicalJsonEncoder().encode(row)
                 native = orjson.dumps(row, option=options, default=native_default)
                 assert json.loads(current) == json.loads(native)
                 different_bytes += current != native
+                assert orjson.dumps(exact_row, option=options, default=exact_default) == current
+            for number in (-0.0, 1e-7, 1e20, 0.00001, 1.2345678901234567):
+                value = {"float": number, "nested": [number, True, None, "中文\\\n😀"]}
+                assert orjson.dumps(exact_values(value), option=options, default=exact_default) == standard.encode(value).encode("utf-8")
             for iteration in range(6):
-                for name in (("current", "native_versioned") if iteration % 2 == 0
-                             else ("native_versioned", "current")):
+                for name in (tuple(timings) if iteration % 2 == 0 else tuple(reversed(timings))):
                     encoder = CanonicalJsonEncoder()
                     began = time.perf_counter()
-                    for row in sample:
+                    for row in (exact_sample if name == "native_exact_floats" else sample):
                         body = (encoder.encode(row) if name == "current"
-                                else orjson.dumps(row, option=options, default=native_default))
+                                else orjson.dumps(row, option=options,
+                                    default=exact_default if name == "native_exact_floats" else native_default))
                         hashlib.sha256(body).digest()
                     timings[name].append((time.perf_counter() - began) * 1000)
             hash_probe = {"rows": len(sample), "different_canonical_bytes": different_bytes,
+                "exact_float_preparation_ms": exact_preparation_ms,
                 "samples_ms": timings, "median_ms": {key: statistics.median(value)
                                                      for key, value in timings.items()},
                 "qualification": False}

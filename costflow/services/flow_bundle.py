@@ -4,6 +4,7 @@ import hashlib
 import json
 import zlib
 
+from .bounded_json import CanonicalJsonFloat
 from .flow_row_store import (
     FlowEditBindings,
     FlowRowStore,
@@ -226,7 +227,8 @@ def read_flow_bundle(chunks, *, measurements=None, expected_row_encoding=None):
             if end is not None:
                 raise FlowBundleError("frame after bundle end")
             try:
-                frame = json.loads(line.decode("utf-8"), object_pairs_hook=_unique_object, parse_constant=_reject_constant)
+                frame = json.loads(line.decode("utf-8"), object_pairs_hook=_unique_object,
+                                   parse_constant=_reject_constant, parse_float=CanonicalJsonFloat)
             except (UnicodeError, json.JSONDecodeError, RecursionError) as exc:
                 raise FlowBundleError("invalid bundle JSON frame") from exc
             if not isinstance(frame, dict):
@@ -341,7 +343,7 @@ def read_flow_bundle(chunks, *, measurements=None, expected_row_encoding=None):
             raise FlowBundleError("bundle bucket root manifest missing")
         try:
             payload["rows"] = FlowRowStore(bundle_root_context(metadata, payload), rows,
-                                           expected_manifest=end["bucket_manifest"])
+                                           expected_manifest=end["bucket_manifest"], parsed_floats=True)
         except ValueError as exc:
             raise FlowBundleError("bundle bucket root mismatch") from exc
     if hash_schema == "flow_bucket_root.v1" and payload["rows"].bucket_index.root != metadata.get("content_hash"):

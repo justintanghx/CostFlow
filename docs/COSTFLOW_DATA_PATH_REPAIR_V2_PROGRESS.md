@@ -19,6 +19,42 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Reuse parsed immutable rows for exact canonical encoding (2026-09-20)
+
+- Extended the existing optional 5,000-real-row encoder probe to preserve
+  Python's canonical float bytes with float tokens and native container
+  traversal. Six alternating samples give median 499.36ms for current encoding
+  versus 383.22ms for the exact-float variant; all sampled bytes match, including
+  explicit exponent/signed-zero/Unicode cases. A separate conversion costs
+  252.74ms, so that extra whole-row conversion is not the product solution.
+  Evidence: .codex/v2-exact-float-native-encoder-probe.xml (diagnostic only).
+- The strict bundle JSON parser now constructs immutable float tokens directly.
+  Only this parser-origin index path enables direct native traversal; ordinary
+  server/index callers retain the existing preparation path. Floats emit the
+  exact standard JSON bytes, and unsupported native values/large integers
+  retain standard encoding fallback. Arrays, shared edit templates, duplicate
+  key rejection, counts/end/EOF, content roots and footer checks are unchanged.
+  This removes a second recursive prepared-row graph on the initial client
+  index, without retaining a second table or changing the root/hash schema.
+- 188 bundle/runtime-cache checks pass, including 1,000 randomized numeric and
+  Unicode byte comparisons with parsed floats, huge integer fallback, nonfinite
+  rejection, immutable edits and incremental roots. Another 13 disk-cache
+  checks pass; added fractional parser-origin rows round-trip through protected
+  blocks and preserve roots while subsequent edits write only changed buckets.
+  Evidence: .codex/v2-parsed-canonical-float-cache-contract.xml and
+  .codex/v2-parsed-canonical-float-disk.xml. Ruff and diff checks pass.
+- Real PG/HTTP/separate-client 40,003-row/end/EOF/root/project-count/Grid-paint
+  test passes: receipt 37,714.11ms, decode contribution 9,743.53ms, client CPU
+  9,906.25ms, Grid preparation 5,446.14ms, request through paint 44,490.17ms,
+  extra private memory 367.270MiB. Evidence:
+  .codex/v2-parsed-canonical-float-scale.xml. Previous retained client CPU was
+  10,796.88ms, whole terminal 44,846.34ms / 365.016MiB. The isolated encoder
+  gain is supported; whole-terminal differences remain within prior variation
+  and do not establish overall acceleration or <=15s qualification.
+- Server scan/normalization/hash/encoding remain the dominant unresolved work.
+  P6-P9 are not advanced by this change. No final generated-doc/full-Gate pass,
+  production mutation, signing or release; the complete goal remains active.
+
 ### Current v6 client profile and rejected duplicate-key-check experiment (2026-09-20)
 
 - Re-profiled the actual 40,003-row PG/HTTP/independent client on product HEAD

@@ -28,8 +28,8 @@
 
 | 指标 | 最新相关证据 | 结论 |
 |---|---|---|
-| 完整40,003行 | 接收38.71秒，Grid准备5.06秒，请求至实际绘制44.85秒 | ≤15秒未达标；`.codex/v2-flow-display-isolation-complete-scale.xml` |
-| 客户端额外私有内存 | 同次请求至绘制峰值365.016MiB | 仅该本地样本≤384MiB；全宽持续操作/P95未证明 |
+| 完整40,003行 | 接收37.71秒，Grid准备5.45秒，请求至实际绘制44.49秒 | ≤15秒未达标；`.codex/v2-parsed-canonical-float-scale.xml`；与近期44.85秒差异不足以证明整体提速 |
+| 客户端额外私有内存 | 同次请求至绘制峰值367.270MiB | 仅该本地样本≤384MiB；全宽持续操作/P95未证明 |
 | 来源200变化/12项目 | 25,208输入、438启用；提交1.87秒、财务发布6.88秒、已验证FLOW候选7.05秒 | ≤5秒未达标，且不是GUI终端；`.codex/v2-metadata-single-scope-source-scale.xml` |
 | 普通编辑 | 真实Grid四类事务334–549ms，权威显示492–693ms，116–158条SQL | 非目标规模P95；`.codex/v2-metadata-single-scope-grid.xml`。Linux原子编辑仍185–654ms，不能归因于Windows环境 |
 | 当前协议筛选 | 40,003叶行窄Qt场景：平铺2.19秒；无编辑/高亮且可复用的分组1.72秒，高亮重建分组样本2.81秒 | 均未达200ms；`.codex/v2-flow-display-isolation-final-scale.xml`、`.codex/v2-retained-group-leaf-final-scale.xml` |

@@ -160,12 +160,12 @@ class FlowRowStore(FlowValueList):
     this collection always visits every authoritative row, including hidden rows.
     """
 
-    def __init__(self, context, rows, *, expected_manifest=None):
+    def __init__(self, context, rows, *, expected_manifest=None, parsed_floats=False):
         layouts = {}
         list.__init__(self, (freeze_flow_row(row, layouts) for row in rows))
         self.value_layouts = MappingProxyType(layouts)
         self.context = freeze_flow_value(context)
-        self.bucket_index = FlowBucketIndex(self.context, self)
+        self.bucket_index = FlowBucketIndex(self.context, self, parsed_floats=parsed_floats)
         if expected_manifest is not None and self.bucket_index.manifest() != expected_manifest:
             raise ValueError("FLOW row store bucket manifest mismatch")
         self.row_id_to_position = MappingProxyType({row["row_key"]: index for index, row in enumerate(self)})

@@ -157,10 +157,10 @@ class FlowBucketIndex:
 
     schema = SCHEMA
 
-    def __init__(self, context, rows):
+    def __init__(self, context, rows, *, parsed_floats=False):
         from .bounded_json import CanonicalJsonEncoder
 
-        encoder = CanonicalJsonEncoder()
+        encoder = CanonicalJsonEncoder(parsed_floats=parsed_floats)
         buckets = [{} for _ in range(256)]
         for row in rows:
             identity = row.get("row_key")

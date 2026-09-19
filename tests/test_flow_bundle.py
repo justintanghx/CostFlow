@@ -58,11 +58,12 @@ def test_complete_index_encoder_matches_standard_for_numeric_and_unicode_corpus(
     import random
     import struct
 
-    from costflow.services.bounded_json import CanonicalJsonEncoder
+    from costflow.services.bounded_json import CanonicalJsonEncoder, CanonicalJsonFloat
     from costflow.services.flow_row_store import freeze_flow_value
 
     randomizer = random.Random(731)
     encoder = CanonicalJsonEncoder()
+    parsed_encoder = CanonicalJsonEncoder(parsed_floats=True)
     for index in range(1000):
         number = struct.unpack("!d", randomizer.getrandbits(64).to_bytes(8))[0]
         if not math.isfinite(number):
@@ -74,7 +75,14 @@ def test_complete_index_encoder_matches_standard_for_numeric_and_unicode_corpus(
             separators=(",", ":"), allow_nan=False).encode("utf-8")
         assert encoder.encode(frozen) == expected
         assert encoder.encode({"nested": frozen}) == b'{"nested":' + expected + b'}'
+        parsed = freeze_flow_value(json.loads(expected, parse_float=CanonicalJsonFloat))
+        assert parsed_encoder.encode(parsed) == expected
+        assert parsed_encoder.encode({"nested": parsed}) == b'{"nested":' + expected + b'}'
     assert len(encoder.shared) <= 256
+    for number in ("NaN", "Infinity", "-Infinity", "1e999"):
+        value = json.loads(number, parse_float=CanonicalJsonFloat, parse_constant=CanonicalJsonFloat)
+        with pytest.raises(ValueError):
+            parsed_encoder.encode(value)
 
 
 def test_lazy_grid_display_preserves_mapping_edits_and_bounds_format_cache():

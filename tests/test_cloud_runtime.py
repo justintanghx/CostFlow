@@ -260,13 +260,15 @@ class _Protector:
         return ciphertext[len(prefix) :]
 
 
-def _block_envelope(*, revision="r1", changed=False, scope=None, row_count=400, root_authority=False):
+def _block_envelope(*, revision="r1", changed=False, scope=None, row_count=400, root_authority=False,
+                    fractional=False):
     from costflow.services.cloud_runtime import canonical_flow_content_hash
     from costflow.services.flow_bucket_hash import bundle_root_context
     from costflow.services.flow_row_store import FlowRowStore
 
     scope = scope or _scope()
-    payload = _ui_payload([{"id": f"leaf-{number}", "split_amount": 35 if changed and number == 10 else number}
+    payload = _ui_payload([{"id": f"leaf-{number}", "split_amount":
+                           (35 if changed and number == 10 else number) + (0.25 if fractional else 0)}
                            for number in range(row_count)], project_id=scope.project_id)
     payload["paging"] = {"cursor": "", "next_cursor": "", "has_more": False, "page_count": row_count,
                          "total_count": row_count, "logical_hash": revision,
@@ -317,7 +319,8 @@ def test_reopen_complete_flow_does_not_build_legacy_content_copy(tmp_path, monke
 
 
 @pytest.mark.parametrize("root_authority", [False, True])
-def test_flow_block_cache_roundtrip_and_one_bucket_delta_write(tmp_path, monkeypatch, root_authority):
+@pytest.mark.parametrize("parsed_floats", [False, True])
+def test_flow_block_cache_roundtrip_and_one_bucket_delta_write(tmp_path, monkeypatch, root_authority, parsed_floats):
     from costflow.services.cloud_runtime import SnapshotVerificationError, VerifiedSnapshotStore
     from costflow.services.flow_bucket_hash import bucket_id
     from costflow.services.flow_row_store import FlowRowStore
@@ -331,7 +334,19 @@ def test_flow_block_cache_roundtrip_and_one_bucket_delta_write(tmp_path, monkeyp
 
     protector = CountProtector()
     cache = VerifiedSnapshotStore(tmp_path / "blocks.sqlite", protector=protector)
-    first = _block_envelope(root_authority=root_authority)
+    first = _block_envelope(root_authority=root_authority, fractional=parsed_floats)
+    if parsed_floats:
+        from dataclasses import replace
+
+        from costflow.services.bounded_json import CanonicalJsonFloat
+        from costflow.services.flow_column_values import flow_json_default
+
+        original = first.payload["rows"]
+        decoded = json.loads(json.dumps(original, default=flow_json_default), parse_float=CanonicalJsonFloat)
+        store = FlowRowStore(original.context, decoded, expected_manifest=original.bucket_index.manifest(),
+                             parsed_floats=True)
+        assert type(store[0]["values"]["split_amount"]) is CanonicalJsonFloat
+        first = replace(first, payload={**first.payload, "rows": store})
     assert cache.activate_page(first) is first
     assert protector.calls == 258  # 256 buckets, one order block and one head.
     loaded = cache.load(first.manifest)
@@ -349,7 +364,7 @@ def test_flow_block_cache_roundtrip_and_one_bucket_delta_write(tmp_path, monkeyp
         conn.execute("CREATE TRIGGER count_bucket_writes AFTER INSERT ON verified_flow_blocks "
                      "BEGIN INSERT INTO bucket_writes VALUES(NEW.bucket_id); END")
         old_order = bytes(conn.execute("SELECT payload FROM verified_flow_order").fetchone()[0])
-    second = _block_envelope(revision="r2", changed=True, root_authority=root_authority)
+    second = _block_envelope(revision="r2", changed=True, root_authority=root_authority, fractional=parsed_floats)
     base_root = first.payload["rows"].bucket_index.root
     calls = protector.calls
     def no_full_iteration(self):
