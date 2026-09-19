@@ -3234,6 +3234,7 @@ class HttpxCloudRuntimeAdapter:
         flow_root_enabled: bool = False,
         flow_bucket_rows_enabled: bool = False,
         flow_row_profiles_enabled: bool = False,
+        flow_edit_groups_enabled: bool = False,
         project_facts_schema: str = "project_facts.v2",
         sse_read_timeout_seconds: float = _SSE_HEARTBEAT_SAFE_READ_TIMEOUT_SECONDS,
     ) -> None:
@@ -3241,6 +3242,10 @@ class HttpxCloudRuntimeAdapter:
         self._flow_root_enabled = bool(flow_root_enabled)
         self._flow_bucket_rows_enabled = bool(flow_bucket_rows_enabled)
         self._flow_row_profiles_enabled = bool(flow_row_profiles_enabled)
+        if flow_edit_groups_enabled and not self._flow_row_profiles_enabled:
+            raise ValueError("FLOW edit groups require row profiles")
+        self._flow_row_encoding = ("normalized-row-arrays.v5" if flow_edit_groups_enabled
+                                   else "normalized-row-arrays.v4")
         if self._flow_row_profiles_enabled and not self._flow_bundle_enabled:
             raise ValueError("FLOW row profiles require complete bundle transport")
         if self._flow_bucket_rows_enabled and not self._flow_root_enabled:
@@ -3619,7 +3624,7 @@ class HttpxCloudRuntimeAdapter:
         headers = {**headers, "Accept-Encoding": "gzip", "X-CostFlow-Flow-Bundle": "flow_bundle.v1"}
         expected_encoding = None
         if self._flow_row_profiles_enabled:
-            expected_encoding = "normalized-row-arrays.v4"
+            expected_encoding = self._flow_row_encoding
             headers["X-CostFlow-Flow-Row-Encoding"] = expected_encoding
         with self._client.stream("GET", self._base_url + path, headers=headers, params=params) as response:
             status = int(response.status_code)
@@ -3670,7 +3675,7 @@ class HttpxCloudRuntimeAdapter:
         if _flow_bundle_manifest:
             headers["X-CostFlow-Flow-Bundle"] = "flow_bundle.v1"
             if self._flow_row_profiles_enabled:
-                headers["X-CostFlow-Flow-Row-Encoding"] = "normalized-row-arrays.v4"
+                headers["X-CostFlow-Flow-Row-Encoding"] = self._flow_row_encoding
         if _flow_root:
             headers["X-CostFlow-Flow-Root"] = "flow_bucket_root.v1"
         if _flow_bucket_rows:
@@ -4023,6 +4028,7 @@ def build_cloud_runtime(
         # complete-response integrity contract; never fall back to paging.
         flow_bundle_enabled=True,
         flow_row_profiles_enabled=True,
+        flow_edit_groups_enabled=True,
     )
     return HttpCloudRuntime(
         adapter,

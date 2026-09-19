@@ -19,6 +19,39 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Group repeated per-leaf edit bindings in negotiated v5 rows (2026-09-19)
+
+- The v4 packet repeated entity ID, OCC revision and row/project payload for
+  every edit field, despite shared permission templates. Added v5 row encoding
+  inside the same complete gzip-NDJSON response: identical native-string binding
+  payloads share one group plus template indices. Other typed/nested extensions
+  stay separate. Unrecognized legacy routes remain inline. No raw amount route,
+  business row, permission, revision, hash or EOF check was removed.
+- Strict decoder rebuilds immutable FlowEditBindings before checking unchanged
+  snapshot/bucket roots. Invalid/empty groups, duplicate fields, bool/negative
+  indices, key overrides, changed identity/revision and corrupt body-root pairs
+  are rejected. JSON-distinct values (bool/int, signed zero) retain exact bytes
+  after canonical serialization. v3/v4 compatibility remains exercised.
+- Desktop factory requests v5 explicitly for both manifest and stream. Session
+  and transport retries retain negotiation; encoding downgrade is rejected.
+  Matching server deployment must precede client distribution. Both API entries
+  accept v5 and retain old encodings. No new service or transport dependency.
+- 224 bundle/transfer tests pass in 18.75 s; extended retry tests pass 4/4 in
+  4.07 s; factory regressions pass 3/3 in 1.88 s. Real PostgreSQL/API test passes
+  in 7.94 s, switching v3/v4/v5 and running the actual desktop factory. Ruff and
+  diff checks pass. Evidence: `flow-grouped-edits-*.xml` in task-local output.
+- Complete independent-process 40,003-row v5 measurement passes integrity in
+  71.74 s test time (`flow-grouped-edits-isolated-40000.xml`). Request 46,048 ms;
+  decode 10,135 ms; wire 2,252,638 bytes; decoded 37,710,752 bytes. Prior same-scale
+  v4 record was 3,634,279 / 53,840,760 bytes. Same-payload codec tests also prove
+  reduction and identical roots; timings across runs are not a controlled A/B.
+- Peak private growth: server 282,894,336 bytes (still above 256 MiB), client
+  344,088,576 bytes (Qt excluded). The 15-second and full-client-memory acceptance
+  remain unachieved. Remaining server costs include normalization 9,310 ms,
+  bucket construction 6,336 ms and encoding 6,699 ms. V2 remains active, with no
+  final Gate, migration, production mutation or release in this slice.
+
+
 ### Avoid repeated full-set joins when FLOW statistics are absent (2026-09-19)
 
 - Followed the independently reproduced no-statistics timeout from the previous

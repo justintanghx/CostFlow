@@ -100,6 +100,30 @@ def _restore_edits(row, bindings, templates):
     row["field_mutations"] = FlowEditBindings(mutations)
 
 
+
+def _restore_edit_groups(row, groups, templates):
+    if groups is None:
+        return
+    if not isinstance(groups, list) or "field_mutations" not in row or row["field_mutations"] is not None:
+        raise FlowBundleError("invalid edit group target")
+    mutations = {}
+    for group in groups:
+        if (not isinstance(group, list) or len(group) != 4 or not isinstance(group[0], str)
+                or type(group[1]) is not int or group[1] < 0 or not isinstance(group[2], dict)
+                or "field_key" in group[2] or not isinstance(group[3], list) or not group[3]):
+            raise FlowBundleError("invalid edit group")
+        variable = freeze_flow_value(group[2])
+        for index in group[3]:
+            if type(index) is not int or index < 0 or index >= len(templates):
+                raise FlowBundleError("invalid edit group template")
+            template = templates[index]
+            field = template["field"]
+            if field in mutations:
+                raise FlowBundleError("duplicate edit group field")
+            mutations[field] = (template, group[0], group[1], variable)
+    row["field_mutations"] = FlowEditBindings(mutations)
+
+
 def _unique_object(pairs):
     result = {}
     for key, value in pairs:
@@ -188,7 +212,7 @@ def read_flow_bundle(chunks, *, measurements=None, expected_row_encoding=None):
             kind = frame.get("type")
             if header is None:
                 if (kind != "header" or frame.get("protocol") != "flow_bundle.v1"
-                        or frame.get("row_encoding") not in {"normalized-row-arrays.v1", "normalized-row-arrays.v2", "normalized-row-arrays.v3", "normalized-row-arrays.v4"}
+                        or frame.get("row_encoding") not in {"normalized-row-arrays.v1", "normalized-row-arrays.v2", "normalized-row-arrays.v3", "normalized-row-arrays.v4", "normalized-row-arrays.v5"}
                         or frame.get("preferences_resource") != "/runtime/flow/preferences"
                         or frame.get("bucket_root_schema") not in (None, "flow_bucket_root.v1")
                         or not isinstance(frame.get("envelope"), dict)
@@ -202,8 +226,9 @@ def read_flow_bundle(chunks, *, measurements=None, expected_row_encoding=None):
                         or (hash_schema == "flow_bucket_root.v1" and header.get("bucket_root_schema") != hash_schema)):
                     raise FlowBundleError("unsupported bundle content hash schema")
                 shared_encoding = frame["row_encoding"] != "normalized-row-arrays.v1"
-                profile_encoding = frame["row_encoding"] == "normalized-row-arrays.v4"
-                template_encoding = frame["row_encoding"] in {"normalized-row-arrays.v3", "normalized-row-arrays.v4"}
+                profile_encoding = frame["row_encoding"] in {"normalized-row-arrays.v4", "normalized-row-arrays.v5"}
+                grouped_edits = frame["row_encoding"] == "normalized-row-arrays.v5"
+                template_encoding = frame["row_encoding"] in {"normalized-row-arrays.v3", "normalized-row-arrays.v4", "normalized-row-arrays.v5"}
                 row_fields = _fields(header.get("row_fields"))
                 value_fields = _fields(header.get("value_fields"))
                 if "values" in row_fields:
@@ -235,7 +260,7 @@ def read_flow_bundle(chunks, *, measurements=None, expected_row_encoding=None):
                         _apply_vector_refs(row, row_fields, entry[4], vectors)
                         _apply_vector_refs(row["values"], value_fields, entry[5], vectors)
                     if template_encoding:
-                        _restore_edits(row, entry[6], templates)
+                        (_restore_edit_groups if grouped_edits else _restore_edits)(row, entry[6], templates)
                     if profile_encoding:
                         try:
                             restore_profile(row, entry[7], profiles)

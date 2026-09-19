@@ -1710,7 +1710,7 @@ def create_app(
         row_encoding = request.headers.get("X-CostFlow-Flow-Row-Encoding", "normalized-row-arrays.v3")
         if bundle_protocol and (bundle_protocol != "flow_bundle.v1" or view_key != "flow" or not complete_flow or cursor):
             raise HTTPException(status_code=400, detail={"code": "invalid_flow_bundle_request"})
-        if row_encoding not in {"normalized-row-arrays.v3", "normalized-row-arrays.v4"} or (
+        if row_encoding not in {"normalized-row-arrays.v3", "normalized-row-arrays.v4", "normalized-row-arrays.v5"} or (
                 "X-CostFlow-Flow-Row-Encoding" in request.headers and not bundle_protocol):
             raise HTTPException(status_code=400, detail={"code": "invalid_flow_row_encoding_request"})
         root_protocol = request.headers.get("X-CostFlow-Flow-Root", "")
@@ -1868,7 +1868,7 @@ def create_app(
     ) -> RuntimeSnapshotEnvelope:
         bundle_protocol = request.headers.get("X-CostFlow-Flow-Bundle", "")
         row_encoding = request.headers.get("X-CostFlow-Flow-Row-Encoding", "normalized-row-arrays.v3")
-        if (row_encoding not in {"normalized-row-arrays.v3", "normalized-row-arrays.v4"}
+        if (row_encoding not in {"normalized-row-arrays.v3", "normalized-row-arrays.v4", "normalized-row-arrays.v5"}
                 or ("X-CostFlow-Flow-Row-Encoding" in request.headers and not bundle_protocol)):
             raise HTTPException(status_code=400, detail={"code": "invalid_flow_row_encoding_request"})
         root_protocol = request.headers.get("X-CostFlow-Flow-Root", "")

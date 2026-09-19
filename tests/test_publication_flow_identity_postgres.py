@@ -184,7 +184,7 @@ def _isolated_flow_server(dsn, pipe, stop):
         pipe.close()
 
 
-def _isolated_flow_client(url, expected_rows, pipe, expand_edits=False):
+def _isolated_flow_client(url, expected_rows, pipe, expand_edits=False, row_encoding="normalized-row-arrays.v4"):
     import threading
     import time
 
@@ -207,7 +207,7 @@ def _isolated_flow_client(url, expected_rows, pipe, expand_edits=False):
         collector.timeout_seconds = 180
         collector._deadline_expired = threading.Event()
         collector._headers = lambda: {**_headers(), "X-CostFlow-Operation-Id": "isolated-complete-flow",
-            "X-CostFlow-Flow-Row-Encoding": "normalized-row-arrays.v4",
+            "X-CostFlow-Flow-Row-Encoding": row_encoding,
             "X-CostFlow-Presentation-Contract": PRESENTATION_CONTRACT_VERSION,
             "X-CostFlow-Flow-Root": "flow_bucket_root.v1", "X-CostFlow-Flow-Row-Hash": "flow_row_buckets.v1"}
         with httpx.Client(trust_env=False) as collector.client:
@@ -221,7 +221,7 @@ def _isolated_flow_client(url, expected_rows, pipe, expand_edits=False):
         assert len({row["row_key"] for row in rows}) == expected_rows
         assert measurements["verified_end"] is True
         pipe.send({"client_measurements": measurements, "elapsed_ms": elapsed, "rows": len(rows),
-            "client_cpu_ms": cpu_ms, "content_hash": payload["content_hash"], "expanded_edits": expand_edits})
+            "client_cpu_ms": cpu_ms, "content_hash": payload["content_hash"], "expanded_edits": expand_edits, "row_encoding": row_encoding})
     except Exception as exc:
         pipe.send({"error": type(exc).__name__})
         raise
@@ -229,8 +229,12 @@ def _isolated_flow_client(url, expected_rows, pipe, expand_edits=False):
         pipe.close()
 
 
-@pytest.mark.parametrize("postgres_dsn,extra_rows", [("083", 0), pytest.param("083", 40000, id="isolated-40000")], indirect=["postgres_dsn"])
-def test_complete_flow_separate_process_memory(postgres_dsn, extra_rows, monkeypatch, record_property):
+@pytest.mark.parametrize("postgres_dsn,extra_rows,row_encoding", [
+    ("083", 0, "normalized-row-arrays.v4"),
+    pytest.param("083", 40000, "normalized-row-arrays.v4", id="isolated-40000"),
+    pytest.param("083", 40000, "normalized-row-arrays.v5", id="isolated-40000-grouped"),
+], indirect=["postgres_dsn"])
+def test_complete_flow_separate_process_memory(postgres_dsn, extra_rows, row_encoding, monkeypatch, record_property):
     import multiprocessing
     import os
 
@@ -252,7 +256,7 @@ def test_complete_flow_separate_process_memory(postgres_dsn, extra_rows, monkeyp
         results = []
         for expanded in ((False, True, True, False) if compare_edits else (False,)):
             reader, writer = context.Pipe()
-            client = context.Process(target=_isolated_flow_client, args=(ready["url"], extra_rows + 3, writer, expanded))
+            client = context.Process(target=_isolated_flow_client, args=(ready["url"], extra_rows + 3, writer, expanded, row_encoding))
             client.start()
             writer.close()
             assert reader.poll(210), "isolated client did not finish"
@@ -2193,7 +2197,7 @@ def test_complete_flow_bundle_without_project_financial_publication(postgres_dsn
                 import json
 
                 headers = {**collector._headers(), "X-CostFlow-Flow-Bundle": "flow_bundle.v1", "Accept-Encoding": "gzip"}
-                for encoding in ("normalized-row-arrays.v3", "normalized-row-arrays.v4"):
+                for encoding in ("normalized-row-arrays.v3", "normalized-row-arrays.v4", "normalized-row-arrays.v5"):
                     response = client.get("/runtime/snapshots", params=params,
                         headers={**headers, "X-CostFlow-Flow-Row-Encoding": encoding})
                     assert response.status_code == 200

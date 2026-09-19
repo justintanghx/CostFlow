@@ -506,6 +506,27 @@ def _flow_edit_bindings(mutations, indices):
     return bindings
 
 
+
+def _group_flow_edit_bindings(bindings):
+    """Store identical row/OCC/payload bindings once without merging JSON types."""
+    if bindings is None:
+        return None
+    groups, positions = [], {}
+    for template, identity, revision, variable in bindings:
+        # Ordinary bindings are row/project strings. Unusual extensions stay
+        # separate; Python equality alone conflates bool/int and signed zeros.
+        key = ((identity, revision, tuple(sorted(variable.items())))
+               if all(type(value) is str for value in variable.values()) else None)
+        position = positions.get(key) if key is not None else None
+        if position is None:
+            position = len(groups)
+            groups.append([identity, revision, variable, []])
+            if key is not None:
+                positions[key] = position
+        groups[position][3].append(template)
+    return groups
+
+
 def bind_flow_bucket_row_hash(metadata, payload, bucket_manifest):
     """Replace flat row checksums only for explicitly negotiated bucket rows.
 
@@ -555,7 +576,7 @@ def _flow_bundle_parts(metadata, payload, *, bucket_index=None, row_encoding="no
     vectors, vector_indices = _flow_shared_vectors(rows)
     edit_templates, edit_indices = _flow_edit_catalog(rows)
     profiles, profile_references, profile_positions = [], (), ()
-    if row_encoding == "normalized-row-arrays.v4":
+    if row_encoding in {"normalized-row-arrays.v4", "normalized-row-arrays.v5"}:
         from costflow.services.flow_row_profiles import build_profiles
 
         profiles, profile_references = build_profiles(rows)
@@ -589,7 +610,7 @@ def _flow_bundle_parts(metadata, payload, *, bucket_index=None, row_encoding="no
         "expected_rows": len(rows), "row_fields": row_fields, "value_fields": value_fields})
     yield from emit({"type": "dictionary", "payload_metadata": {
         key: value for key, value in payload.items() if key != "rows"}, "shared_vectors": vectors, "edit_templates": edit_templates,
-        **({"row_profiles": profiles} if row_encoding == "normalized-row-arrays.v4" else {})})
+        **({"row_profiles": profiles} if row_encoding in {"normalized-row-arrays.v4", "normalized-row-arrays.v5"} else {})})
     column_layouts = {}
     for row_position, row in enumerate(rows):
         values = row["values"]
@@ -598,10 +619,12 @@ def _flow_bundle_parts(metadata, payload, *, bucket_index=None, row_encoding="no
         value_array, value_refs = _flow_row_array(value_fields, values, vector_indices, value_vector_positions,
                                                  prepared_values=value_array)
         edit_bindings = _flow_edit_bindings(row.get("field_mutations"), edit_indices)
+        if row_encoding == "normalized-row-arrays.v5":
+            edit_bindings = _group_flow_edit_bindings(edit_bindings)
         if edit_bindings is not None:
             row_array[row_fields.index("field_mutations")] = None
         profile_ref = None
-        if row_encoding == "normalized-row-arrays.v4":
+        if row_encoding in {"normalized-row-arrays.v4", "normalized-row-arrays.v5"}:
             reference = profile_references[row_position]
             if reference >= 0:
                 profile_ref = reference
@@ -613,7 +636,7 @@ def _flow_bundle_parts(metadata, payload, *, bucket_index=None, row_encoding="no
             value_missing,
             row_refs, value_refs, edit_bindings,
         ]
-        if row_encoding == "normalized-row-arrays.v4":
+        if row_encoding in {"normalized-row-arrays.v4", "normalized-row-arrays.v5"}:
             entry.append(profile_ref)
         yield from emit({"type": "rows", "rows": [entry]})
     from costflow.services.flow_bucket_hash import FlowBucketIndex, _hash, bundle_root_context
@@ -644,7 +667,7 @@ def _flow_bundle_parts(metadata, payload, *, bucket_index=None, row_encoding="no
 
 def encode_flow_bundle(metadata, payload, *, bucket_index=None, row_encoding="normalized-row-arrays.v3", on_chunk=None):
     """Publish the protocol body once; request preferences are separate metadata."""
-    if row_encoding not in {"normalized-row-arrays.v3", "normalized-row-arrays.v4"}:
+    if row_encoding not in {"normalized-row-arrays.v3", "normalized-row-arrays.v4", "normalized-row-arrays.v5"}:
         raise ReadModelUnavailable("unsupported FLOW row encoding")
     rows = payload.get("rows")
     paging = payload.get("paging") or {}

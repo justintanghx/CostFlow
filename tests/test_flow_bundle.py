@@ -647,8 +647,9 @@ def test_httpx_adapter_streams_bundle_without_read_or_json_and_fetches_preferenc
     import httpx
 
     metadata, payload, encoded = _fixture()
+    encoding = "normalized-row-arrays.v5" if factory else "normalized-row-arrays.v4"
     if profiles:
-        encoded = encode_flow_bundle(metadata, payload, row_encoding="normalized-row-arrays.v4")
+        encoded = encode_flow_bundle(metadata, payload, row_encoding=encoding)
     calls = []
 
     class Stream(httpx.SyncByteStream):
@@ -667,7 +668,7 @@ def test_httpx_adapter_streams_bundle_without_read_or_json_and_fetches_preferenc
         calls.append(request)
         if request.url.path == "/runtime/snapshots":
             assert request.headers["X-CostFlow-Flow-Bundle"] == "flow_bundle.v1"
-            assert request.headers.get("X-CostFlow-Flow-Row-Encoding") == ("normalized-row-arrays.v4" if profiles else None)
+            assert request.headers.get("X-CostFlow-Flow-Row-Encoding") == (encoding if profiles else None)
             assert request.headers["X-CostFlow-Expected-User-Id"] == "u1"
             return Response(200, headers={"Content-Encoding": "gzip", "X-CostFlow-Flow-Bundle": "flow_bundle.v1",
                 "Content-Type": "application/x-costflow-flow-bundle+ndjson"}, stream=Stream())
@@ -712,7 +713,8 @@ def test_httpx_adapter_streams_bundle_without_read_or_json_and_fetches_preferenc
 
 
 @pytest.mark.parametrize("retry", ["session", "transport"])
-def test_bundle_manifest_retry_preserves_representation_negotiation(retry):
+@pytest.mark.parametrize("grouped", [False, True])
+def test_bundle_manifest_retry_preserves_representation_negotiation(retry, grouped):
     import httpx
 
     metadata, _, _ = _fixture()
@@ -722,7 +724,7 @@ def test_bundle_manifest_retry_preserves_representation_negotiation(retry):
         calls.append(request)
         assert request.url.path == "/runtime/snapshots/manifest"
         assert request.headers["X-CostFlow-Flow-Bundle"] == "flow_bundle.v1"
-        assert request.headers["X-CostFlow-Flow-Row-Encoding"] == "normalized-row-arrays.v4"
+        assert request.headers["X-CostFlow-Flow-Row-Encoding"] == ("normalized-row-arrays.v5" if grouped else "normalized-row-arrays.v4")
         assert request.url.params["complete_flow"] == "true"
         if len(calls) == 1:
             if retry == "transport":
@@ -733,7 +735,7 @@ def test_bundle_manifest_retry_preserves_representation_negotiation(retry):
     adapter = HttpxCloudRuntimeAdapter(base_url="https://test", token_provider=lambda: "token",
         session_id_provider=lambda: "s1", session_registrar=lambda: SessionReady("u1", "s1", True),
         client=httpx.Client(transport=httpx.MockTransport(handler)), flow_bundle_enabled=True,
-        flow_row_profiles_enabled=True)
+        flow_row_profiles_enabled=True, flow_edit_groups_enabled=grouped)
     try:
         manifest = adapter.fetch_snapshot_manifest(CloudScope("u1", "local", "p1", "flow"))
         assert manifest.content_hash == metadata["content_hash"]
@@ -1285,3 +1287,66 @@ def test_vector_lookup_does_not_admit_non_json_string_impostor():
     inline, references = _flow_row_array(["record_row_ids"], rows[0], {("a", "b"): 0}, [0])
     assert inline[0] is values
     assert references == []
+
+
+@pytest.mark.parametrize("variant", ["ordinary", "typed_extensions", "different_revision", "unknown_route"])
+@pytest.mark.parametrize("root", [False, True])
+def test_v5_edit_groups_preserve_exact_routes_and_content_roots(variant, root):
+    from costflow.services.flow_bucket_hash import bundle_root_context
+
+    metadata, payload, _ = _edit_fixture()
+    routes = payload["rows"][0]["field_mutations"]
+    if variant == "typed_extensions":
+        for route, value in zip(routes.values(), [True, 1, 0.0, -0.0, None, [False, 0], {"x": "中文"}], strict=True):
+            route["payload"]["extension"] = value
+    elif variant == "different_revision":
+        for index, route in enumerate(routes.values()):
+            route["expected_revision"] = index + 2
+    elif variant == "unknown_route":
+        next(iter(routes.values()))["future_extension"] = {"keep": True}
+    metadata["full_content_hash"] = canonical_flow_content_hash(payload["rows"])
+    metadata["content_hash"] = canonical_snapshot_content_hash(payload)
+    if root:
+        metadata["content_hash_schema"] = "flow_bucket_root.v1"
+        metadata["content_hash"] = FlowBucketIndex(bundle_root_context(metadata, payload), payload["rows"]).root
+    original = json.dumps(payload, sort_keys=True, ensure_ascii=False)
+    older = encode_flow_bundle(metadata, payload, row_encoding="normalized-row-arrays.v4")
+    encoded = encode_flow_bundle(metadata, payload, row_encoding="normalized-row-arrays.v5")
+    assert len(gzip.decompress(encoded)) < len(gzip.decompress(older))
+    result = read_flow_bundle([encoded], expected_row_encoding="normalized-row-arrays.v5")
+    assert result == {**metadata, "payload": payload}
+    assert json.dumps(result["payload"], sort_keys=True, ensure_ascii=False) == original
+    assert json.dumps(payload, sort_keys=True, ensure_ascii=False) == original
+    with pytest.raises(FlowBundleError):
+        read_flow_bundle([encoded], expected_row_encoding="normalized-row-arrays.v4")
+    restored = result["payload"]["rows"][0]["field_mutations"]
+    with pytest.raises(TypeError):
+        restored["remark"]["payload"]["project_id"] = "another-project"
+
+
+@pytest.mark.parametrize("fault", ["duplicate", "empty", "bool_reference", "reference", "revision", "entity", "override", "group_shape"])
+def test_v5_edit_group_corruption_rejected_with_recomputed_body_digest(fault):
+    metadata, payload, _ = _edit_fixture()
+    encoded = encode_flow_bundle(metadata, payload, row_encoding="normalized-row-arrays.v5")
+    frames = [json.loads(line) for line in gzip.decompress(encoded).splitlines()]
+    groups = frames[2]["rows"][0][6]
+    if fault == "duplicate":
+        groups.append(deepcopy(groups[0]))
+    elif fault == "empty":
+        groups[0][3] = []
+    elif fault == "bool_reference":
+        groups[0][3][0] = True
+    elif fault == "reference":
+        groups[0][3][0] = -1
+    elif fault == "revision":
+        groups[0][1] += 1
+    elif fault == "entity":
+        groups[0][0] = "another-leaf"
+    elif fault == "override":
+        groups[0][2]["field_key"] = "amount"
+    else:
+        groups[0] = {}
+    prefix = b"".join(json.dumps(frame, ensure_ascii=False).encode() + b"\n" for frame in frames[:-1])
+    frames[-1]["body_sha256"] = hashlib.sha256(prefix).hexdigest()
+    with pytest.raises(FlowBundleError):
+        read_flow_bundle([gzip.compress(prefix + json.dumps(frames[-1]).encode() + b"\n")])

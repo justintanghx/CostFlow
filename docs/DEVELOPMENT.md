@@ -4115,3 +4115,15 @@ pooled complete-read transaction and expires on exit; ordinary paged/record
 reads and subsequent pooled operations retain their original planner settings.
 The full-scale fixture separately covers absent statistics and verifies pool
 setting restoration. This does not waive the complete-load latency threshold.
+
+The desktop factory now negotiates `normalized-row-arrays.v5` inside the existing
+`flow_bundle.v1` response. v5 retains v4 row profiles and replaces each row's edit
+binding list with groups `[entity_id, expected_revision, variable_payload,
+template_indices]`. Only identical string-valued variable payloads are grouped;
+other extensions remain separate. Decoding restores the same immutable edit
+mapping before checking the unchanged row/content roots. Empty groups, duplicate
+fields, invalid indices/revisions and payload field-key overrides are rejected.
+An unrecognized legacy descriptor remains inline without loss. Manifest and
+stream requests, including their retries, negotiate the same encoding. A
+response using another encoding is rejected. The server retains v3/v4 readers
+and writers; deploy this matching server before distributing the new client.
