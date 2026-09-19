@@ -19,6 +19,38 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Profile source commit and measure retained before-images (2026-09-19)
+
+- Added optional `COSTFLOW_PROFILE_SOURCE_COMMIT=1` to the existing scale test,
+  not a new runner. It profiles only the source commit, times baseline capture,
+  row-image preparation and aggregate preparation, and records existing returned
+  counts/byte sizes. Text profiles are written to JUnit after business timers;
+  no payload, credentials or business text is emitted. Normal runs do not enable
+  profiling or wrap product functions.
+- The 25,208-source / 200-change / 12-project / 438-active-project functional case
+  passes under this diagnostic. Its retained preparation has one scope, exactly
+  200 unique images, 1,177,639 decoded bytes and 57,121 compressed bytes. This
+  rules out a complete 25,208-row body in this preparation for the fixture.
+  Baseline capture is 787.91 ms, before-image construction 312.34 ms, and total
+  preparation 1,177.92 ms (overlapping stages, not additive). After-state image
+  construction later takes 176.32 ms. Source commit is 2,424.80 ms.
+- Profile attribution identifies runtime generation validation at about 763 ms
+  and compact source-root calculation at about 322 ms. The latter invokes JSON
+  framing once per active record. Async waits and overlapping thread cumulative
+  times must not be added as CPU totals. The prior 1,071.80-ms preparation INSERT
+  is not a stable per-run result; this run's slow SQL list is instead led by two
+  status queries totaling 1,042.42 ms and coverage at 611.10 ms.
+- Diagnostic commit-to-verified-candidate time is 8,066.90 ms. It is explicitly
+  **not performance acceptance**, because profiling changes execution overhead.
+  It also does not include actual Qt repaint or independent-client convergence.
+  Evidence: `.codex/source-commit-cpu-profile.xml`. Ruff/diff checks pass.
+- No product code was changed in this diagnostic slice. The next investigation
+  is the generation-query execution/serialization boundary and repeated compact
+  inventory processing; do not infer either large-body writes or a database
+  performance cause solely from the previous INSERT sample. Five-second source
+  and fifteen-second complete FLOW requirements remain unmet. No final Gate,
+  generated documents, production write or release occurred.
+
 ### Bound generation-guard financial values; retain slower full-chain evidence (2026-09-19)
 
 - `require_runtime_project_inputs` now asks the existing batch status reader for

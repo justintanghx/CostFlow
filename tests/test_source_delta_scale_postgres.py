@@ -98,6 +98,35 @@ def test_25208_source_inventory_uploads_only_200_changed_bodies(postgres_dsn, mo
             body_reads, sql_times, publisher_body_scopes = [], {}, []
             diagnostic_queries = {}
             execute = AsyncCursor.execute
+            profile = None
+            if os.environ.get("COSTFLOW_PROFILE_SOURCE_COMMIT") == "1":
+                import cProfile
+                from functools import wraps
+
+                from business_api import scalar_flow_content, source_flow_preparation
+
+                profile = cProfile.Profile()
+                stages = {}
+
+                def measured_stage(module, name):
+                    original = getattr(module, name)
+
+                    @wraps(original)
+                    async def measured(*args, **kwargs):
+                        stage_started = perf_counter()
+                        result = await original(*args, **kwargs)
+                        stages.setdefault(name, []).append((perf_counter() - stage_started) * 1000)
+                        if name == "prepare_source_flow_images" and result:
+                            stages["preparation_counts"] = {key: result[key] for key in (
+                                "scope_count", "unique_image_count", "decoded_bytes", "compressed_bytes")}
+                        return result
+
+                    monkeypatch.setattr(module, name, measured)
+
+                for module, name in ((scalar_flow_content, "capture_flow_change_baselines"),
+                                     (source_flow_preparation, "_source_images"),
+                                     (source_flow_preparation, "prepare_source_flow_images")):
+                    measured_stage(module, name)
 
             async def observe(cur, sql, params=None, **kwargs):
                 normalized = " ".join(str(sql).lower().split())
@@ -119,8 +148,14 @@ def test_25208_source_inventory_uploads_only_200_changed_bodies(postgres_dsn, mo
 
             monkeypatch.setattr(AsyncCursor, "execute", observe)
             started = perf_counter()
-            changed = await repository.commit_source_delta(commit, user=user, impact=impact,
-                operation_id=commit.client_import_id, diagnostics_id="scale-change")
+            if profile:
+                profile.enable()
+            try:
+                changed = await repository.commit_source_delta(commit, user=user, impact=impact,
+                    operation_id=commit.client_import_id, diagnostics_id="scale-change")
+            finally:
+                if profile:
+                    profile.disable()
             record_property("delta_source_commit_ms", (perf_counter() - started) * 1000)
             assert changed.revision == first.revision + 1 and changed.rows_imported == 25208
             assert len(body_reads) == 2  # Before comparison and persisted changed-content hashes.
@@ -200,6 +235,15 @@ def test_25208_source_inventory_uploads_only_200_changed_bodies(postgres_dsn, mo
                 assert (await (await conn.execute("select sum((values->>'summary_dynamic_cost')::numeric) as cost "
                     "from business_project_financial_current_read")).fetchone())["cost"] == 25208 * 100 + 200
                 assert await (await conn.execute("select revision from business_dependency_revisions where scope_key='global'")).fetchall() == global_before
+            if profile:
+                import io
+                import pstats
+
+                record_property("source_commit_profile_stages", json.dumps(stages))
+                for sort in ("cumulative", "tottime"):
+                    stream = io.StringIO()
+                    pstats.Stats(profile, stream=stream).strip_dirs().sort_stats(sort).print_stats(30)
+                    record_property("source_commit_profile_" + sort, stream.getvalue())
             # Diagnostic repetitions run after every business-terminal timer.
             # They use the same captured read SQL and transaction-local settings.
             if diagnostic_queries:
