@@ -5741,6 +5741,41 @@ def test_revisiting_loaded_view_is_local_and_does_not_download_again(
     assert window._v2_cloud_snapshot.scope.view_key == "flow"
     assert load_calls == 2
 
+    if root_flow and os.environ.get("COSTFLOW_MEASURE_FLOW_SWITCHES") == "1":
+        from scripts.phase9_staging_client_performance import _FlowProcessMemory
+
+        sampler = _FlowProcessMemory()
+        checkpoints = [(0, sampler.baseline)]
+        durations = []
+        sampler.start()
+        try:
+            for iteration in range(100):
+                window._v2_on_view_mode_changed(ViewMode.SUPPLIER)
+                qapp.processEvents()
+                assert [row.cells["supplier_name"] for row in window._v2_dyn_grid.grid_model().rows()] == ["Beta", "Alpha"]
+                phases.clear()
+                paints = observer.authoritative_paints
+                started = time.perf_counter()
+                window._v2_on_view_mode_changed(ViewMode.FLOW)
+                window._v2_dyn_grid.viewport().repaint()
+                qapp.processEvents()
+                durations.append((time.perf_counter() - started) * 1000)
+                assert observer.authoritative_paints > paints
+                assert len(window._v2_dyn_grid.grid_model().rows()) == len(displayed)
+                assert not phases
+                assert load_calls == 2
+                if (iteration + 1) % 10 == 0:
+                    checkpoints.append((iteration + 1, sampler._read()))
+        finally:
+            memory = sampler.finish()
+            record_property("flow_reopen_100_switch_memory", memory)
+            record_property("flow_reopen_100_switch_checkpoints", checkpoints)
+            record_property("flow_reopen_100_switch_durations_ms", durations)
+        assert memory["sampling_complete"]
+        assert len(durations) == 100
+        record_property("flow_reopen_100_switch_p95_ms", sorted(durations)[94])
+        record_property("flow_reopen_100_switch_max_ms", max(durations))
+
     # Cached and fresh publications must reapply saved local presentation;
     # they must not repaint raw rows under stale filter/sort markers.
     window._v2_on_view_mode_changed(ViewMode.SUPPLIER)

@@ -19,6 +19,26 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Exercise 100 retained-projection view switches (2026-09-20)
+
+- Extended the same real FLOW/supplier navigation test with an opt-in 100
+  switch loop and process-memory sampling. Each iteration checks an actual
+  FLOW Paint, all 40,003 leaves plus the derived group, supplier filter order,
+  zero downloads and zero Grid/group/financial rebuild calls. The existing
+  private-edit/group-change/session-loss fences run afterward and pass.
+- .codex/v2-flow-retained-projection-100-switch.xml passes functional checks.
+  First reopen 230.04ms; 100-switch P95 259.88ms, maximum 324.46ms, two samples
+  above 300ms. The unqualified <=300ms requirement is therefore NOT established
+  by this run; do not replace it with a P95 requirement.
+- Private-memory baseline is after the first reopen, not before loading:
+  711,229,440 bytes; sampled peak increase 2.223MiB. Ten-switch checkpoints
+  settle around +0.383 to +0.387MiB from switch 10 through 100. Sampling is
+  complete. No sustained growth appears in this static navigation sample.
+- This is the narrow immutable runtime fixture, without edits inside the
+  loop. It does not prove full-width loading <=384MiB or the required mixed
+  edit/switch qualification. Product code remains 7fad6ea8; no cold-load gain,
+  full Gate, generated docs, production operation or overall completion claim.
+
 ### Reuse the verified FLOW display across local view navigation (2026-09-20)
 
 - The real reopen entry discarded both the prepared Grid and its grouped
