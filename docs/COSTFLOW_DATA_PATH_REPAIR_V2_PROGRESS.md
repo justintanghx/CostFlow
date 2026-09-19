@@ -19,6 +19,39 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Consume complete FLOW through one transaction-owned server cursor (2026-09-19)
+
+- Pooled complete reads now use one named cursor inside their existing
+  repeatable-read transaction, with internal 1,000-row driver buffers. There is
+  still one complete response and no user cursor or paging action. Each raw row
+  contributes its SQL-derived digest, existing exact-money footer and final
+  detail in one pass; the full raw Python list and full driver result buffer
+  are no longer retained. Transaction-owned query-runner callbacks retain
+  their existing behavior and may still supply buffered results.
+- Real PostgreSQL checks retain exact detail/hash/footer parity with the legacy
+  reader for organization, selected-project and empty scopes (3 passed). A
+  second-row conversion failure closes the named cursor, restores local planner
+  settings and permits a successful complete read on the same pooled backend
+  (1 passed). Initial failure-injection setup lacked deferred publication mode
+  and stopped before cursor entry; corrected setup passed without weakening
+  the publication guard. Ten focused unit checks cover raw-row release,
+  single-pass inventory parity, timing and footer behavior. Three small real
+  API protocol cases also passed. Ruff and diff checks passed.
+- Independent server/client 40,003-row v5 run completed and verified end/root:
+  48,120.84 ms total, 11,066.27 ms client decode, 2,252,613 wire bytes and
+  37,710,752 decoded bytes. Server private growth was 215,576,576 bytes
+  (205.59 MiB), versus 282,894,336 bytes in the previous run; client growth was
+  344,322,048 bytes (328.37 MiB), excluding Qt. This is a single local run,
+  not production/P95 acceptance. The 15-second target remains unmet.
+- Nested stage timings (not additive): DB complete read 8,158.61 ms,
+  normalization 9,954.00 ms, canonical hash 2,862.77 ms, bucket index
+  6,271.31 ms, content registration 3,778.30 ms, encoding 8,246.73 ms.
+  Remaining CPU/serialization work still requires repair. No full Gate,
+  production mutation or deployment performed in this slice.
+- Evidence: `.codex/flow-cursor-small.xml`, `flow-cursor-contracts.xml`
+  (3 passes plus the setup failure), `flow-cursor-recovery.xml`,
+  `flow-cursor-unit.xml`, `flow-cursor-isolated-40000.xml`.
+
 ### Group repeated per-leaf edit bindings in negotiated v5 rows (2026-09-19)
 
 - The v4 packet repeated entity ID, OCC revision and row/project payload for

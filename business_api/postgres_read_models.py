@@ -10,14 +10,14 @@ import math
 import re
 import threading
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from contextlib import closing
 from copy import deepcopy
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import ROUND_HALF_EVEN, ROUND_HALF_UP, Decimal
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from costflow.services.cloud_runtime import (
     FLOW_CANONICAL_CONTENT_FIELDS,
@@ -2850,15 +2850,15 @@ class PostgresReadModelProvider:
                              leaf.sort_order, leaf.row_id, leaf.source_key
                     limit %s
                 """
-            fetched = fetch(detail_query, params)
             complete_inventory = None
             if complete_scan:
-                # Capture the SQL-derived checksum/footer before releasing
-                # raw fields. Reuse this owned list instead of retaining a
-                # second complete collection beside all normalized details.
-                complete_inventory = self._flow_inventory_from_rows(fetched, retain_inventory=False)
-                for position, row in enumerate(fetched):
-                    fetched[position] = _flow_detail(row)
+                # One SQL cursor, consumed completely in this read transaction.
+                # Release raw rows as they become final details, retaining neither
+                # a full driver buffer nor a second complete Python collection.
+                with closing(self._iter_rows(detail_query, params, stream=True)) as raw_rows:
+                    fetched, complete_inventory = self._complete_flow_details_from_rows(raw_rows)
+            else:
+                fetched = fetch(detail_query, params)
             if flow_query is not None:
                 total_count = _int(fetched[0].get("query_total_count")) if fetched else 0
                 details = [_flow_detail(row) for row in fetched]
@@ -4247,7 +4247,7 @@ class PostgresReadModelProvider:
         with closing(self._iter_rows(query, params)) as rows:
             return list(rows)
 
-    def _iter_rows(self, query: str, params: tuple[Any, ...]):
+    def _iter_rows(self, query: str, params: tuple[Any, ...], *, stream: bool = False):
         """Yield converted rows; consumers close this iterator on early exit."""
         consumer_seconds = 0.0
 
@@ -4285,7 +4285,10 @@ class PostgresReadModelProvider:
             pool_wait_seconds = float(getattr(self._read_context, "pool_wait_seconds", 0.0) or 0.0)
             self._read_context.pool_wait_seconds = 0.0
             try:
-                with active_connection.cursor() as cur:
+                cursor_options = {"name": "costflow_complete_" + uuid4().hex} if stream else {}
+                with active_connection.cursor(**cursor_options) as cur:
+                    if stream:
+                        cur.itersize = 1000
                     cur.execute(query, params)
                     # Convert each driver row before asking for the next one;
                     # fetchall() retains a second complete dictionary collection.
@@ -4342,6 +4345,21 @@ class PostgresReadModelProvider:
         )
         rows = self._fetchall(ordered_query, params)
         return self._flow_inventory_from_rows(rows)
+
+    @staticmethod
+    def _complete_flow_details_from_rows(rows):
+        digest = hashlib.sha256()
+        details = []
+
+        def scanned_rows():
+            for row in rows:
+                digest.update(_flow_inventory_line(_text(row.get("canonical_content_row"))))
+                details.append(_flow_detail(row))
+                yield row
+
+        # Use the existing exact-money and source-identity deduplication rules.
+        footer = _flow_footer_totals(scanned_rows())
+        return details, (len(details), digest.hexdigest(), (), footer, ())
 
     @staticmethod
     def _flow_inventory_from_rows(
@@ -4804,7 +4822,7 @@ def _flow_rollup(row: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
-def _flow_footer_totals(rows: Sequence[Mapping[str, Any]]) -> dict[str, float]:
+def _flow_footer_totals(rows: Iterable[Mapping[str, Any]]) -> dict[str, float]:
     split_total = Decimal()
     flow_total = Decimal()
     seen_flows: set[tuple[str, str]] = set()

@@ -4127,3 +4127,11 @@ An unrecognized legacy descriptor remains inline without loss. Manifest and
 stream requests, including their retries, negotiate the same encoding. A
 response using another encoding is rejected. The server retains v3/v4 readers
 and writers; deploy this matching server before distributing the new client.
+
+Pooled complete FLOW reads consume a named server cursor within the same
+repeatable-read transaction. Its 1,000-row internal buffer is not a public
+pagination contract. SQL-derived digest, footer and final details are built
+in one pass, releasing raw rows as they are converted. Exceptions close the
+cursor before the transaction exits; partial details never become a complete
+snapshot. Query-runner adapters preserve their existing buffering semantics.
+Ordinary bounded reads retain their existing cursor behavior.

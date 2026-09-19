@@ -122,6 +122,38 @@ def test_postgres_stream_query_timing_excludes_consumer_work(monkeypatch, early_
                         "query_seconds": 2.0 if early_close else 5.0, "failed": False}]
 
 
+def test_complete_flow_scan_releases_raw_rows_and_preserves_inventory():
+    import weakref
+
+    from business_api.postgres_read_models import PostgresReadModelProvider, _flow_detail
+
+    class Row(dict):
+        pass
+
+    source = [
+        {"row_id": "a", "record_id": 1, "source_key": "ramp", "record_key": "shared",
+         "is_leaf": True, "split_amount": "1.235", "flow_amount": "5", "canonical_content_row": "first"},
+        {"row_id": "b", "record_id": 1, "source_key": "ramp", "record_key": "shared",
+         "is_leaf": True, "split_amount": "2.235", "flow_amount": "5", "canonical_content_row": "second"},
+        {"row_id": "c", "record_id": 2, "source_key": "ramp", "record_key": "other",
+         "is_leaf": False, "split_amount": "9", "flow_amount": "-1", "canonical_content_row": "third"},
+    ]
+    references = []
+
+    def rows():
+        for index, values in enumerate(source):
+            if index == 2:
+                assert references[0]() is None, "complete raw collection retained"
+            row = Row(values)
+            references.append(weakref.ref(row))
+            yield row
+
+    details, inventory = PostgresReadModelProvider._complete_flow_details_from_rows(rows())
+    assert details == [_flow_detail(row) for row in source]
+    assert inventory == PostgresReadModelProvider._flow_inventory_from_rows(source, retain_inventory=False)
+    assert all(reference() is None for reference in references)
+
+
 class FakeAuthBackend:
     async def sign_in(self, username: str, password: str) -> TokenResponse:
         return TokenResponse(access_token=f"token-{username}", refresh_token="refresh")

@@ -1934,13 +1934,14 @@ def test_complete_flow_bundle_without_project_financial_publication(postgres_dsn
             timed_stage(importlib.import_module(module_name), name, label)
         timed_stage(PostgresReadModelProvider, "read_complete_flow_projection_at_event", "server_complete_read_ms")
         inventory_lists = []
-        original_inventory = PostgresReadModelProvider._flow_inventory_from_rows
+        original_inventory = PostgresReadModelProvider._complete_flow_details_from_rows
         original_complete_read = PostgresReadModelProvider.read_complete_flow_projection_at_event
 
-        def capture_inventory(rows, *, retain_inventory=True):
-            if not retain_inventory:
-                inventory_lists.append(id(rows))
-            return original_inventory(rows, retain_inventory=retain_inventory)
+        def capture_inventory(rows):
+            assert not isinstance(rows, (list, tuple)), "complete read retained all raw rows"
+            result = original_inventory(rows)
+            inventory_lists.append(id(result[0]))
+            return result
 
         def read_reusing_rows(self, **kwargs):
             inventory_lists.clear()
@@ -1948,7 +1949,7 @@ def test_complete_flow_bundle_without_project_financial_publication(postgres_dsn
             assert inventory_lists == [id(result["details"])]
             return result
 
-        monkeypatch.setattr(PostgresReadModelProvider, "_flow_inventory_from_rows", staticmethod(capture_inventory))
+        monkeypatch.setattr(PostgresReadModelProvider, "_complete_flow_details_from_rows", staticmethod(capture_inventory))
         monkeypatch.setattr(PostgresReadModelProvider, "read_complete_flow_projection_at_event", read_reusing_rows)
 
         def timed_async_stage(module, name, label):
@@ -2008,7 +2009,7 @@ def test_complete_flow_bundle_without_project_financial_publication(postgres_dsn
             return UserContext(user_id="reader", role="editor", project_ids=["project-1"])
 
     class BoundedProvider(PostgresReadModelProvider):
-        def _fetchall(self, sql, params):
+        def _iter_rows(self, sql, params, **kwargs):
             if extra_rows and "flow_history_keys as materialized" in sql:
                 import json
                 conn = self._read_context.connection
@@ -2090,7 +2091,7 @@ def test_complete_flow_bundle_without_project_financial_publication(postgres_dsn
 
                     record_property("complete_read_execution_ms", explained["Execution Time"])
                     record_property("complete_read_execution_plan", json.dumps(summarize(explained["Plan"])))
-            return super()._fetchall(sql, params)
+            yield from super()._iter_rows(sql, params, **kwargs)
 
     _run_async(seed())
     provider = BoundedProvider(postgres_dsn, pool_max_size=1)
@@ -2517,7 +2518,7 @@ def test_complete_flow_one_detail_query_matches_legacy_pages(postgres_dsn, proje
     from time import perf_counter
 
     class CountedProvider(PostgresReadModelProvider):
-        def _fetchall(self, sql, params):
+        def _iter_rows(self, sql, params, **kwargs):
             self.queries.append(sql)
             if "flow_history_keys as materialized" in sql:
                 self.complete_query = (sql, params)
@@ -2528,7 +2529,7 @@ def test_complete_flow_one_detail_query_matches_legacy_pages(postgres_dsn, proje
                     plan = self._read_context.connection.execute("explain (format json) " + sql, params).fetchone()
                     record_property("complete_estimated_plan", json.dumps(plan))
                 self._read_context.connection.execute("set local statement_timeout='15s'")
-            return super()._fetchall(sql, params)
+            yield from super()._iter_rows(sql, params, **kwargs)
 
     async def scenario():
         repository = PostgresBusinessRepository(postgres_dsn)
@@ -2668,6 +2669,49 @@ def test_complete_flow_one_detail_query_matches_legacy_pages(postgres_dsn, proje
             await repository._pool.close()
 
     _run_async(scenario())
+
+
+def test_complete_flow_cursor_closes_on_conversion_failure(postgres_dsn, monkeypatch):
+    import business_api.postgres_read_models as read_models
+
+    monkeypatch.setenv("BUSINESS_PROJECT_PUBLICATION_MODE", "deferred_v1")
+    _run_async(_seed_complete_flow_rows(postgres_dsn, 2))
+    provider = PostgresReadModelProvider(postgres_dsn, pool_max_size=1)
+    original_detail = read_models._flow_detail
+    visits = []
+    try:
+        def fail_second_row(row):
+            connection = provider._read_context.connection
+            visits.append(connection.info.backend_pid)
+            cursors = connection.execute(
+                "select name from pg_cursors where name like 'costflow_complete_%'"
+            ).fetchall()
+            assert len(cursors) == 1
+            if len(visits) == 2:
+                raise ValueError("injected complete FLOW conversion failure")
+            return original_detail(row)
+
+        with monkeypatch.context() as failure:
+            failure.setattr(read_models, "_flow_detail", fail_second_row)
+            with pytest.raises(ValueError, match="injected complete FLOW conversion failure"):
+                provider.read_complete_flow_projection_at_event(
+                    project_ids=("project-1",), event_sequence=0
+                )
+        assert len(visits) == 2
+        with provider._connection_pool().connection() as connection:
+            assert connection.info.backend_pid == visits[0]
+            assert connection.execute(
+                "select name from pg_cursors where name like 'costflow_complete_%'"
+            ).fetchall() == []
+            assert connection.execute("show enable_nestloop").fetchone()["enable_nestloop"] == "on"
+            assert connection.execute("show jit").fetchone()["jit"] == "on"
+        complete = provider.read_complete_flow_projection_at_event(
+            project_ids=("project-1",), event_sequence=0
+        )
+        assert len(complete["details"]) == 5
+        assert not complete["has_more"] and not complete["next_cursor"]
+    finally:
+        provider.close()
 
 
 @pytest.mark.parametrize("records", [[], (("ramp",),), (("ramp", ""),), ((" ramp", "r1"),), ("ramp",)])
