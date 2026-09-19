@@ -9338,7 +9338,8 @@ def test_complete_flow_grid_retains_compact_edit_bindings(loaded_window, monkeyp
     binding = (template, "1", "7", freeze_flow_value({"row_id": "1"}))
     bindings = FlowEditBindings({"remark": binding, **({"flow_amount": binding} if raw_amount_route else {})})
     store = FlowRowStore({}, [{"row_key": str(index), "values": {"remark": "retained"},
-                              "field_mutations": bindings} for index in range(2)])
+                              "field_mutations": bindings, "field_revisions": {"remark": 7}}
+                             for index in range(2)])
     snapshot = SimpleNamespace(rows=store, revision="7", presentation={},
         payload={"candidate_sources": {"contract_ledger": {"state": "ready_empty", "entries": []}}})
     context = _CloudGridContext(ViewMode.FLOW, frozenset(), tuple(visible_columns(ViewMode.FLOW, set())), "en", False, {})
@@ -9368,7 +9369,10 @@ def test_complete_flow_grid_retains_compact_edit_bindings(loaded_window, monkeyp
     assert len(rows) == 2 and consumed == ["0", "1"] and not formatted
     assert [row.cells["remark"] for row in rows] == ["retained", "retained"]
     assert formatted == ["0", "1"]
-    for meta in metadata.values():
+    for identity, meta in metadata.items():
+        assert meta["field_revisions"] is store.row(identity)["field_revisions"]
+        with pytest.raises(TypeError):
+            meta["field_revisions"]["remark"] = 8
         retained = meta["field_mutations"]
         assert isinstance(retained, FlowEditBindings)
         assert retained["remark"] == bindings["remark"]

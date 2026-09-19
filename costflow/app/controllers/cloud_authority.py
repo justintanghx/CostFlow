@@ -6586,7 +6586,7 @@ class CloudAuthorityMixin:
         prepared_context=None,
         cancelled=None,
     ) -> tuple[list[GridRow], bool, dict[str, dict[str, Any]]]:
-        from costflow.services.flow_row_store import FlowEditBindings
+        from costflow.services.flow_row_store import FlowEditBindings, FlowValueDict
 
         context = prepared_context or _capture_cloud_grid_context(self, mode, hidden_keys=hidden_keys)
         columns = context.columns
@@ -6810,13 +6810,15 @@ class CloudAuthorityMixin:
             if cost_code_level or row.parent_row_key or row.level:
                 flat_layout = False
             rows.append(row)
+            field_revisions = item.get("field_revisions") or {}
             metadata[row_key] = {
                 "entity_type": str(item.get("entity_type") or mode.value),
                 "entity_id": str(item.get("entity_id") or row_key),
                 "row_revision": str(
                     item["row_revision"] if "row_revision" in item else snapshot.revision
                 ),
-                "field_revisions": dict(item.get("field_revisions") or {}),
+                "field_revisions": (field_revisions if mode == ViewMode.FLOW
+                                    and isinstance(field_revisions, FlowValueDict) else dict(field_revisions)),
                 "field_mutations": field_mutations,
                 "source_key": row.source_key,
                 "record_key": row.record_key,

@@ -59,11 +59,11 @@ class FlowCellOverlay(MutableMapping):
         if isinstance(base, FlowCellOverlay):
             self.base = base.base
             self.changes = dict(base.changes)
-            self.deleted = set(base.deleted)
+            self.deleted = set(base.deleted) if base.deleted else _EMPTY_DELETED_FIELDS
         elif isinstance(base, FlowColumnValues):
             self.base = base
             self.changes = {}
-            self.deleted = set()
+            self.deleted = _EMPTY_DELETED_FIELDS
         else:
             raise TypeError("Grid overlay requires immutable FLOW columns")
         self.update(changes or {})
@@ -86,13 +86,16 @@ class FlowCellOverlay(MutableMapping):
         return key not in self.deleted and (key in self.changes or key in self.base)
 
     def __setitem__(self, key, value):
-        self.deleted.discard(key)
+        if self.deleted:
+            self.deleted.discard(key)
         self.changes[key] = value
 
     def __delitem__(self, key):
         self[key]  # Missing keys must still raise.
         self.changes.pop(key, None)
         if key in self.base:
+            if not self.deleted:
+                self.deleted = set()
             self.deleted.add(key)
 
     def __iter__(self):

@@ -19,6 +19,35 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Retain immutable Grid field revisions and refresh full-chain evidence (2026-09-19)
+
+- Grid metadata was copying the already-frozen field revision dictionary for
+  every row. It now retains that immutable dictionary; the existing ACK path
+  explicitly copies it before rebasing an edited row. Empty deletion sets in
+  raw overlays are shared until a deletion needs private state.
+- Overlay/field-set contracts: 3 passed. Eight focused real-window cases passed,
+  including retained revision identity, immutable protection, consecutive ACKs,
+  field-specific revision rebasing and packed-row filtering. Ruff/diff checks
+  pass. Evidence: `.codex/flow-v2-shared-revisions-contracts.xml` and
+  `.codex/flow-v2-shared-revisions-ui.xml`.
+- Independent PG/HTTP/client/real-Grid sample retains 40,003 rows and passes
+  complete/root verification: receipt 42,993.83 ms, preparation 6,354.73 ms,
+  widget install/paint 606.41 ms, continuous request-through-paint 51,272.45 ms.
+  Extra client private memory is **375.625 MiB** (previous widget sample:
+  401.96 MiB). Evidence: `.codex/flow-v2-shared-revisions-widget.xml`.
+  This single sample clears the memory ceiling, not the time threshold or the
+  repeated edit/switch, P95 and real-network qualification requirements.
+- Refreshed 25,208-source/200-change/12-project/438-active-project scenario:
+  source commit 1,833.99 ms, financial terminal 7,051.35 ms, verified FLOW
+  candidate 7,227.99 ms. Exactly 12 heads/proofs change; 426 peers and 25,008
+  client row objects stay unchanged. 449 SQL executions include test probes.
+  Source coverage remains the largest SQL at 702.59 ms, followed by two
+  generation queries totaling 548.46 ms. Supplier optimization did not produce
+  a new full-chain speed gain. Evidence: `.codex/source-v2-resume-full-chain.xml`.
+  That candidate is still not actual Qt display or two-client SSE qualification.
+- No production changes, final Gate, generated-doc pass or release. Full V2
+  remains active; next work targets repeated source/leaf coverage scans.
+
 ### Resume V2: bound Grid display storage and share field profiles (2026-09-19)
 
 - Took over the primary checkout at `5b68f9999d1d6fa826ac9b21e8072fa830831d17`,
