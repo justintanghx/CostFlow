@@ -19,6 +19,32 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Make the existing fast entry select the actual implementation slice (2026-09-19)
+
+- `check-fast.ps1` now accepts `-TestFiles`, `-SourceFiles` and a new
+  `-EvidenceDirectory`. Compilation/lint include the selected tests, explicit
+  sources, tracked Python changes relative to HEAD and new Python files under
+  the maintained source/test directories. It no longer compiles the entire
+  application for every focused run. Targets must be existing repository files.
+- Explicit tests are not filtered by the old unit marker. Each selected module
+  runs serially in its own process to preserve Qt/TLS isolation. The unchanged
+  default ten known unit modules still run together with the configured xdist
+  worker count; no new concurrency is introduced. This is not the final Gate.
+- JUnit files remain in a new evidence directory instead of being deleted.
+  Output records compile, pytest-process, lint and total wall times alongside
+  pytest setup/call/teardown durations. Nonzero process exits, report failures
+  and a wholly skipped selection cannot become success.
+- Six PowerShell-entry contracts pass, covering explicit/default command
+  construction, process failure, all-skipped rejection, scope and isolation.
+  Actual two-module execution passed 29 tests in 6.31 seconds end-to-end;
+  the final entry reran its six contracts in 7.36 seconds including lint and
+  compilation. These are local feedback timings, not product performance.
+  Evidence: `.codex/check-fast-v2-real/`, `.codex/check-fast-v2-terminal/`.
+- Presentation inspection still shows repeated style/profile generation, but
+  no new cache has been added without a complete input/permission contract.
+  Complete FLOW remains above 15 seconds. Production, final Gate, document
+  generation and release remain pending; this slice changes tooling only.
+
 ### Reject scalar probe specialization without a measurable encoding gain (2026-09-19)
 
 - A complete 40,003-row encoder profile identified `small_json_subtree` as

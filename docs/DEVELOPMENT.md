@@ -2570,10 +2570,21 @@ The repository also retains narrower lanes for faster local feedback.
   current release build tests exercise their current dispatcher separately.
 - Registered pytest markers: `unit`, `db`, `ui`, `sync`, `io`, `slow`,
   `timeout`, `gate_a`, `gate_b`, `gate_c`, and `real_qt_input_dialog`.
-- `scripts/check-fast.ps1` is the fast lane. It runs `compileall`, then
-  `pytest -m "unit and not slow"` against an explicit whitelist of
-  high-confidence unit files, then `ruff` on that same whitelist. It is
-  intentionally narrower than the full gate and must not replace `check.ps1`.
+- `scripts/check-fast.ps1` is the focused feedback entry. Use
+  `-TestFiles @('tests/test_financial_ledger.py')` to select actual modules and
+  `-SourceFiles @('costflow/services/financial_ledger.py')` for committed source
+  that should also be checked. Compilation and Ruff include those targets,
+  tracked Python changes relative to HEAD and new Python files under `costflow`,
+  `business_api`, `scripts` and `tests`; they do not compile the entire tree.
+  Explicit modules run serially in separate processes without a marker filter,
+  preserving Qt/TLS isolation. Without `-TestFiles`, the retained ten known pure
+  unit modules run together with `unit and not slow` and `-Workers` (default 2).
+  Reports persist under a new `.codex/check-fast/<id>` directory, or an explicit
+  new `-EvidenceDirectory`. Compare process wall times with JUnit/pytest case
+  durations to identify collection, startup and teardown overhead. Nonzero exits,
+  invalid reports and wholly skipped selections fail. Source lint is strict on
+  the selected working files; existing findings must be reported, not silently
+  omitted. This entry is narrower than, and never replaces, `check.ps1`.
 - `scripts/check-layer.ps1 -Layer <db|ui|sync|io>` provides starter layered
   lanes for daily development. Each lane combines a marker expression with a
   curated file list so the command scope is explicit and does not depend on
