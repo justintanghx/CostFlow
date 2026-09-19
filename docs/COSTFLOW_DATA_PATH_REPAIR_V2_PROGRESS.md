@@ -19,6 +19,24 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Refresh normalization CPU evidence on retained code (2026-09-20)
+
+- Re-ran the existing isolated 40,003-row PG/HTTP/complete-client fixture with
+  only normalize_runtime_snapshot profiling enabled. Correctness passes;
+  `.codex/flow-v2-current-normalization-profile.xml` binds bd863b61 product code.
+  No product changes. Profile timing is diagnostic, not qualification.
+- About 35.0 million calls remain. Profiled normalize-row cumulative 12.411s,
+  presentation-row 9.565s, display aliases 3.359s, profile interner 3.243s,
+  column packing 3.108s, row authority 2.263s. These overlap and cannot be summed.
+  `_same_json_profile` accounts for 2.496s; column scalar generator 1.926s.
+- The profile includes unrelated event-loop/thread waits, so neither its grand
+  total nor those waits identify normalizer CPU cost. Compared with the older
+  September 19 profile, scalar freeze calls are no longer a leading hotspot.
+  Do not reuse the old profile to justify another freezing optimization.
+- The remaining seam is repeated per-row presentation/profile/column work,
+  not evidence of a missing full JSON replacement. Existing parent/identity,
+  structural-mirror and source-field checks must remain authoritative.
+
 ### Reject native wire-frame encoder after complete measurement (2026-09-20)
 
 - Tested a bounded native JSON frame encoder with finite/scalar/type admission;
