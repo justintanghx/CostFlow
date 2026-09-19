@@ -19,6 +19,33 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Reject scalar-loop profile comparison after a full terminal check (2026-09-20)
+
+- On `3697059b`, investigated the existing server profile attribution of
+  1.32 million recursive strict-profile comparisons. Tried comparing native
+  scalar children in the containing loop while preserving exact types,
+  signed-zero distinctions and recursive container checks.
+- 181 protocol tests passed, then the complete 40,003-row PG/HTTP/client/Grid
+  path passed integrity but took 54,415ms through paint. Unmodified stages also
+  slowed, so this single run cannot assign all regression to the experiment.
+  Evidence: `.codex/flow-v2-profile-scalar-contract.xml` and
+  `.codex/flow-v2-profile-scalar-widget.xml`.
+- Reverted only that task-owned source edit and reran the same full scenario.
+  Restored candidate: receive 38,267ms, Grid preparation 5,799ms, continuous
+  request through paint **45,053ms**, extra client private **364.781MiB**.
+  Server normalization 8,155ms, ordered 33-field checksum 2,798ms, root-index
+  build 4,906ms, encoding 7,119ms (registration overlaps encoding).
+  Evidence: `.codex/flow-v2-profile-restored-control.xml`.
+- No product change retained and no repeat of this comparison rewrite without
+  new evidence. The 15s requirement remains failed; the local memory sample
+  does not prove sustained operations, real-network P95 or two-client behavior.
+  Source remains 6.76s from the prior independent measurement. P6–P9 unchanged.
+- Next concrete seam: `_canonical_flow_row_bytes` copies the complete shared
+  column mapping before reading its 33-field surface. Investigate direct reads
+  of immutable columns while retaining source/raw and canonical-byte checks;
+  do not remove the normalization integrity check to save time.
+  Documentation-only retained delta; final generation/Gate remain pending.
+
 ### Recheck current client CPU before changing the hash contract (2026-09-20)
 
 - On `213ce7f1`, the full 40,003-row v6 PG/HTTP/client integrity path passed
