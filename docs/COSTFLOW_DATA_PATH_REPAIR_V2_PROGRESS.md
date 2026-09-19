@@ -19,6 +19,24 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Recheck current generation-query costs (2026-09-20)
+
+- Ran the existing actual-before/after EXPLAIN diagnostic on e4ef929d:
+  `.codex/source-v2-generation-current-plan.xml`, one full-scale correctness
+  case passed. This mode adds EXPLAIN inside the timer and is not qualification.
+- Both reads return 438 rows and 4,281,240 / 4,214,760 proof bytes. PostgreSQL
+  execution is 149.695 / 164.411ms, observed execute 307.087 / 312.594ms,
+  fetch/decode 31.615 / 38.739ms. No JIT. Snapshot rows remain limited to the
+  current 438 publications; historical expansion has not returned.
+- Shared coverage reference extraction costs about 43 / 49ms. The before-read
+  seal join also scans repeated organization candidates (about 20ms). These
+  are smaller seams, not evidence for removing full proof validation or source
+  scope. Financial-only proofs explicitly retain cross-project read scope;
+  the existing real-PG contract requires that metadata. No product change made.
+- These findings rule out treating this query alone as the missing performance
+  solution. Continue with the larger complete-FLOW CPU path; do not repeat the
+  already-fixed historical expansion or remove either state boundary check.
+
 ### Linux source runtime diagnostic (2026-09-20)
 
 - Ran the existing complete source-scale fixture using current repository code
