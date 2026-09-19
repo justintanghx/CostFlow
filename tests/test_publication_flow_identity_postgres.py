@@ -29,13 +29,33 @@ async def _seed_complete_flow_rows(dsn, extra_rows):
                     "row_id,level,sort_order,is_leaf,recognized_project_id,split_amount,output_revision) "
                     "select 'local','ramp','api-complete-'||n,10000+n,'api-complete-'||n,0,0,true,'project-1',1,1 "
                     "from generate_series(1,%s) n", (extra_rows,))
-                for table in ("source_transactions", "business_flow_projection_leaf_rows"):
-                    await conn.execute("analyze " + table)
                 async with conn.cursor() as cur:
                     await fingerprint_source_rows(cur, {"job_id": "complete-api-fingerprints", "source_key": "ramp"})
                     await rebuild_vendor_resolution(cur, {"job_id": "complete-api-vendors", "project_ids": []})
     finally:
         await repository._pool.close()
+    if extra_rows:
+        # The application role deliberately cannot maintain admin-owned fixture
+        # tables. ANALYZE under that role only warns and leaves reltuples=-1,
+        # making this scale fixture measure an unintended one-row query plan.
+        import os
+
+        from psycopg import AsyncConnection, sql
+        from psycopg.conninfo import conninfo_to_dict, make_conninfo
+
+        runtime_parts = conninfo_to_dict(dsn)
+        admin_dsn = os.environ["COSTFLOW_TEST_POSTGRES_ADMIN_DSN"]
+        admin_parts = conninfo_to_dict(admin_dsn)
+        assert all(runtime_parts.get(key) == admin_parts.get(key) for key in ("host", "port", "dbname"))
+        assert runtime_parts["dbname"] == "costflow_shadow"
+        admin_scoped = make_conninfo(admin_dsn, options=runtime_parts["options"])
+        async with await AsyncConnection.connect(admin_scoped) as conn:
+            schema, = await (await conn.execute("select current_schema()")).fetchone()
+            for table in ("source_transactions", "business_flow_projection_leaf_rows"):
+                await conn.execute(sql.SQL("analyze {}.{}").format(sql.Identifier(schema), sql.Identifier(table)))
+                estimate, = await (await conn.execute(
+                    "select reltuples from pg_class where oid=%s::regclass", (f"{schema}.{table}",))).fetchone()
+                assert estimate >= extra_rows
 
 
 def _isolated_flow_server(dsn, pipe, stop):

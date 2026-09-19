@@ -50,7 +50,8 @@ def pack_flow_values(values, layouts):
             return values
         layout = MappingProxyType({key: index for index, key in enumerate(fields)})
         layouts[fields] = layout
-    return FlowColumnValues(layout, tuple(freeze_flow_value(value) for value in values.values()))
+    return FlowColumnValues(layout, tuple(value if value is None or type(value) in (str, int, float, bool)
+                                          else freeze_flow_value(value) for value in values.values()))
 
 
 def flow_json_default(value):

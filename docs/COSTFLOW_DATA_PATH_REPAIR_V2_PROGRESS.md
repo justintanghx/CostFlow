@@ -19,6 +19,42 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Restore scale measurement and remove scalar freeze callbacks (2026-09-19)
+
+- Restarted the existing disposable PostgreSQL container after verifying it was
+  stopped; restored missing test roles without superuser/BYPASSRLS. No production
+  changes, container replacement or cleanup. Initial migration failure was a
+  missing `anon` role, not product performance.
+- Reproduced a 15-second complete-read timeout. The fixture's ANALYZE ran under
+  the unprivileged application role and silently left both seeded tables with
+  reltuples=-1 and no pg_stats columns (confirmed independently with 4,000 rows).
+  The fixture now analyzes committed rows using the matching shadow admin DSN,
+  binds its isolated schema and asserts row estimates. Runtime role privileges
+  and SQL timeout remain unchanged. The no-statistics timeout remains a product
+  qualification gap; this fixture correction does not claim to fix it.
+- Complete 40,003-row profiling passed in 130.30 s test time. Profiled request
+  time was 82,010 ms, normalization 28,139 ms and decoding 20,612 ms. Profiles
+  retained as `flow-server-normalize-sep19.prof` and `flow-client-decode-sep19.prof`.
+  Recursive freezing accounted for millions of scalar callbacks. Native JSON
+  scalars now pass directly through container traversal/column packing; nested
+  containers still freeze recursively and existing immutable objects stay shared.
+- Counterbalanced 8,000-row freeze-only probe: prior median 247.44 ms, current
+  median 202.25 ms (`flow-scalar-freeze-ab.json`). This is a local CPU improvement,
+  not a full-path performance claim. 118 transfer/contract cases pass in 7.81 s;
+  142 bundle/hash/immutable-store cases pass in 14.93 s. Ruff and diff pass.
+- New unprofiled separate-process 40,003-row measurement passes integrity in
+  74.55 s test time (`flow-scalar-freeze-isolated-40000.xml`): request 48,354 ms,
+  decode 12,042 ms, wire 3,634,279 bytes, decoded 53,840,760 bytes. Server peak
+  private growth 283,721,728 bytes exceeds 256 MiB. Client growth 355,864,576 bytes
+  excludes Qt. Full 15-second and full-client-memory acceptance are NOT achieved.
+  This run is not a controlled comparison to the older 127,992 ms run: host
+  state and fixture statistics changed. Only the freeze-only A/B isolates the fix.
+- Remaining measured server stages: complete DB read 8,081 ms; input coverage
+  3,700 ms; normalization 9,771 ms; parity hash 3,244 ms; bucket index 6,236 ms;
+  content registration 3,782 ms; encoding 7,702 ms. Some stages overlap or nest;
+  do not sum them as independent durations. No full Gate, migration or release.
+
+
 ### Resume full-FLOW CPU diagnosis (2026-09-17)
 
 - Full 40,000-extra-row profile attempt did not enter product code: the local
