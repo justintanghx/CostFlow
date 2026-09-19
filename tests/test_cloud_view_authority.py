@@ -10170,6 +10170,49 @@ def test_transient_manifest_failure_keeps_verified_cached_scope_visible(
     assert not window._v2_data_state_banner.isHidden()
 
 
+@pytest.mark.parametrize("change", ["none", "grouping", "content"])
+def test_flow_online_confirmation_reuses_exact_last_known_grid(loaded_window, qapp, monkeypatch, change):
+    window = loaded_window
+    window._v2_flow_group_by_cost_code = False
+    window._v2_hide_split_rows = False
+    scope = _Scope("acct", "org", "project", "flow")
+    runtime = _Runtime({"flow": _envelope(scope, marker="verified-cache")})
+    window._v2_configure_cloud_runtime(runtime, account_id="acct", org_id="org", project_id="project",
+        authorized_project_ids=("project",), scope_factory=_Scope)
+    window._v2_view_mode = ViewMode.FLOW
+    assert window._v2_request_authoritative_view()
+    assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None)
+    snapshot = window._v2_cloud_snapshot
+    generation = window._v2_cloud_authority_state.begin(scope)
+    window._v2_clear_cloud_publication_state(ViewMode.FLOW)
+    window._v2_on_last_known_view_loaded(generation, scope, snapshot)
+    assert window._v2_cloud_showing_last_known
+    model = window._v2_dyn_grid.grid_model()
+    original_rows = tuple(model.rows())
+    builds, installs = [], []
+    build = window._v2_cloud_grid_rows
+    install = window._v2_dyn_grid.apply_authoritative_rows
+    monkeypatch.setattr(window, "_v2_cloud_grid_rows", lambda *a, **kw: (builds.append(True), build(*a, **kw))[1])
+    monkeypatch.setattr(window._v2_dyn_grid, "apply_authoritative_rows",
+        lambda *a, **kw: (installs.append(True), install(*a, **kw))[1])
+    if change == "grouping":
+        window._v2_flow_group_by_cost_code = True
+    if change == "content":
+        from costflow.services.cloud_view_authority import validate_view_snapshot
+
+        snapshot = validate_view_snapshot(_envelope(scope, marker="new-authority"), expected_scope=scope)
+    window._v2_on_authoritative_view_loaded(generation, scope, snapshot)
+    assert not window._v2_cloud_showing_last_known
+    assert bool(builds) is (change != "none")
+    assert bool(installs) is (change != "none")
+    if change == "none":
+        assert all(a is b for a, b in zip(original_rows, model.rows(), strict=True))
+        assert model.rows()[0].raw_cells["marker"] == "verified-cache"
+
+    if change == "content":
+        assert model.rows()[0].raw_cells["marker"] == "new-authority"
+
+
 def test_session_refresh_outage_is_a_transient_cached_read_failure() -> None:
     from costflow.app.controllers.cloud_authority import _is_transient_cloud_read_failure
     from costflow.services.cloud_runtime import CloudRuntimeError

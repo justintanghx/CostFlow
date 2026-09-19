@@ -3660,7 +3660,9 @@ class CloudAuthorityMixin:
             return
         installed = self.__dict__.get("_v2_cloud_grid_installation")
         reuse_installation = bool(
-            was_last_known and not local_repaint and mode in _PREPARED_FACT_GRID_MODES
+            was_last_known and not local_repaint
+            and (mode in _PREPARED_FACT_GRID_MODES
+                 or mode == ViewMode.FLOW and not self._v2_cloud_flow_local_presentation_active())
             and installed is not None
             and installed["identity"] == snapshot_presentation_identity(snapshot)
             and installed["context"] == _capture_cloud_grid_context(self, mode, candidate_fallback=False).identity
@@ -3767,7 +3769,8 @@ class CloudAuthorityMixin:
                     collapsed_groups=self._v2_collapsed_groups_for_mode(mode),
                 )
             self._v2_cloud_incremental_installation = None
-            if mode in _PREPARED_FACT_GRID_MODES and getattr(snapshot, "source_manifest", None) is not None:
+            if (mode == ViewMode.FLOW and not self._v2_cloud_flow_local_presentation_active()
+                    or mode in _PREPARED_FACT_GRID_MODES and getattr(snapshot, "source_manifest", None) is not None):
                 model = self._v2_dyn_grid.grid_model()
                 self._v2_cloud_grid_installation = {
                     "identity": snapshot_presentation_identity(snapshot),

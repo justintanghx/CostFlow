@@ -19,6 +19,31 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Reuse an installed last-known FLOW on identical online confirmation (2026-09-20)
+
+- The current profile comparison alternative was rejected before product edits:
+  a 10,000-row fixture took 109ms through the existing interner versus 160ms
+  for bounded canonical keys alone. No full-scale speedup claim or code change.
+- Found a separate P5 repeated-work path: an already installed last-known FLOW
+  was built/installed again when online verification returned the same snapshot.
+  Extended the existing fact-view installation guard to plain FLOW. Reuse still
+  requires exact presentation identity, display context, grid, model and row
+  object sequence; local grouping/hide-split presentation excludes reuse.
+  No new cache or extra retained row collection, no freshness check removed.
+- Real-window Qt checks prove identical confirmation performs no Grid build or
+  install and retains row objects; changed content installs new authoritative
+  values, and local grouping rebuilds. Existing cached revisit and transient
+  failure checks also pass. Evidence: `.codex/flow-v2-confirm-grid.xml` and
+  `.codex/flow-v2-confirm-grid-final.xml`. Ruff passed. Initial test setup wrongly
+  invoked last-known while the same scope was already displayed; corrected to
+  clear the old publication first. Hidden-column injection was overwritten by
+  normal preference restoration, so the local grouping branch tests a real
+  retained presentation change instead.
+- This removes duplicate confirmation work; it does not establish <=300ms
+  warm reopening, <=15s complete loading, 100-switch memory or two-client
+  qualification. Final gen_docs/full Gate remain deferred until the full V2
+  code candidate is stable; no production/deployment changes.
+
 ### Refresh normalization CPU evidence on retained code (2026-09-20)
 
 - Re-ran the existing isolated 40,003-row PG/HTTP/complete-client fixture with
