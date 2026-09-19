@@ -19,6 +19,40 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Bound generation-guard financial values; retain slower full-chain evidence (2026-09-19)
+
+- `require_runtime_project_inputs` now asks the existing batch status reader for
+  only `financial_output_revision` from each project's financial values. The
+  SQL still reads all input proofs, verifies their hashes and dependencies, and
+  applies pending/failed/terminal-coverage rules. Malformed value types are not
+  converted into valid-looking objects. Financial-edit and project-fact callers
+  retain complete financial values by default.
+- Real PostgreSQL compares compact/full results at ready, queued, dead and stale
+  dependency states. The representative single-project result decreases from
+  5,728 to 1,670 JSON bytes. The initial stale test setup was corrected to insert
+  or increment the dependency revision: a direct source UPDATE did not represent
+  a published dependency transition, and UPDATE of an absent revision changed
+  no row. No product validation was relaxed to make that case pass.
+- Expanded existing missing/corrupt/shared-reference and legacy-proof checks to
+  both read modes. They pass, along with batched metadata parity and bounded
+  terminal-history reads (five cases). The new state-parity and existing scoped
+  summary cases also pass. Evidence: `.codex/generation-guard-compact.xml`,
+  `.codex/generation-guard-integrity.xml`.
+- The complete 25,208-row / 200-change / 12-write-project / 438-active-project
+  case passes all unchanged-peer and verified-client-candidate checks. However,
+  the measured terminal is **11,770.73 ms**, slower than the prior 8,919.63-ms run.
+  Two generation status queries total 1,201.59 ms (previous 1,314.53 ms); coverage
+  is 632.04 ms. Source commit rises to 4,139.58 ms, including a 1,071.80-ms
+  preparation INSERT. These timings do not prove end-to-end acceleration or
+  establish the reason for the source-write variation. Five compute jobs are
+  204 / 340 / 734 / 202 / 1,242 ms; 448 observed SQL calls include test probes.
+  Evidence: `.codex/source-flow-compact-generation.xml`.
+- The compact projection removes unnecessary returned financial detail, but
+  further source-commit/transaction and non-SQL profiling remains necessary.
+  Neither the five-second update target nor complete FLOW target is met. This
+  is not Qt/two-client qualification. No final Gate, generated documents,
+  production modification, migration or release occurred.
+
 ### Remove measured JIT compilation from source FLOW metadata reads (2026-09-19)
 
 - Captured the real organization coverage SQL from the 25,208-row / 200-change /

@@ -121,6 +121,53 @@ async def _initial_financial(repository, *, seed_extension=None):
     assert await _rows(repository, "select project_id from business_project_runtime_snapshots") == []
 
 
+def test_generation_guard_omits_financial_bodies_without_changing_states(postgres_dsn, monkeypatch, record_property):
+    import json
+
+    from business_api.deferred_project_publication import read_project_input_statuses
+    from business_api.project_analysis_outputs import _build_with_transaction_reader
+
+    monkeypatch.setenv("BUSINESS_PROJECT_PUBLICATION_MODE", DEFERRED_PUBLICATION_MODE)
+
+    async def scenario():
+        repository = PostgresBusinessRepository(postgres_dsn)
+        try:
+            await _initial_financial(repository)
+            async with repository._pool.connection() as conn:
+                async with conn.cursor() as cur:
+                    async def compare(expected):
+                        def read(fetch):
+                            args = dict(org_id="local", project_ids=("project-1",))
+                            full = read_project_input_statuses(fetch, **args)
+                            compact = read_project_input_statuses(fetch, **args, include_financial_values=False)
+                            return full, compact
+                        full, compact = await _build_with_transaction_reader(cur, read)
+                        assert full["project-1"]["state"] == expected
+                        values = full["project-1"]["financial_values"]
+                        assert "financial_by_cost_code" in values
+                        assert compact == {"project-1": {**full["project-1"], "financial_values": {
+                            "financial_output_revision": values["financial_output_revision"]}}}
+                        return len(json.dumps(full)), len(json.dumps(compact))
+
+                    full_bytes, compact_bytes = await compare("ready")
+                    record_property("full_status_json_bytes", full_bytes)
+                    record_property("generation_status_json_bytes", compact_bytes)
+                    assert compact_bytes < full_bytes
+                    for state, expected in (("queued", "pending"), ("dead", "failed")):
+                        await cur.execute("savepoint status_case")
+                        await _queue_job(conn, "guard-status-case", ["project-1"], status=state)
+                        await compare(expected)
+                        await cur.execute("rollback to savepoint status_case")
+                    await cur.execute("insert into business_dependency_revisions(org_id,scope_key,revision) "
+                        "values('local','project:project-1',1) on conflict(org_id,scope_key) "
+                        "do update set revision=business_dependency_revisions.revision+1")
+                    await compare("unsealed")
+        finally:
+            await repository._pool.close()
+
+    _run_async(scenario())
+
+
 def test_scoped_financial_summary_reads_only_selected_head(postgres_dsn, monkeypatch):
     monkeypatch.setenv("BUSINESS_PROJECT_PUBLICATION_MODE", DEFERRED_PUBLICATION_MODE)
 
@@ -2822,11 +2869,18 @@ def test_terminal_history_keeps_batch_status_reads_bounded(postgres_dsn, monkeyp
 @pytest.mark.parametrize("mode", ["missing", "corrupt", "legacy"])
 def test_financial_coverage_reference_validation_and_legacy_read(postgres_dsn, monkeypatch, mode):
     from business_api.change_events import canonical_content_hash
+    from business_api.deferred_project_publication import read_project_input_statuses
     from business_api.project_financial_versions import publish_versions
     from business_api.project_rollup_jobs import PreparedProjectRollup
     from business_api.read_models import ReadModelUnavailable
 
     monkeypatch.setenv("BUSINESS_PROJECT_PUBLICATION_MODE", DEFERRED_PUBLICATION_MODE)
+
+    def read_state(include_values):
+        with Connection.connect(postgres_dsn, row_factory=dict_row) as conn:
+            conn.execute("set transaction isolation level repeatable read read only")
+            return read_project_input_statuses(lambda sql, args: conn.execute(sql, args).fetchall(),
+                org_id="local", project_ids=("project-1",), include_financial_values=include_values)["project-1"]
 
     async def scenario():
         repository = PostgresBusinessRepository(postgres_dsn)
@@ -2855,12 +2909,13 @@ def test_financial_coverage_reference_validation_and_legacy_read(postgres_dsn, m
                             project_ids=("project-1",), values_by_project={"project-1": row["values"]}),
                             seals={"project-1": {"proof": proof, "hash": canonical_content_hash(proof)}},
                             current_revision=row["output_revision"], output_revision=row["output_revision"] + 1)
-            if mode == "legacy":
-                state = await asyncio.to_thread(_status, postgres_dsn, "project-1")
-                assert state["state"] == "ready" and state["input_proof"] == proof
-            else:
-                with pytest.raises(ReadModelUnavailable, match="coverage"):
-                    await asyncio.to_thread(_status, postgres_dsn, "project-1")
+            for include_values in (True, False):
+                if mode == "legacy":
+                    state = await asyncio.to_thread(read_state, include_values)
+                    assert state["state"] == "ready" and state["input_proof"] == proof
+                else:
+                    with pytest.raises(ReadModelUnavailable, match="coverage"):
+                        await asyncio.to_thread(read_state, include_values)
         finally:
             await repository._pool.close()
 

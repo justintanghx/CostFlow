@@ -156,6 +156,13 @@ transaction restores it on error or cancellation after the worker thread drains.
 The query and all identity/revision/completeness checks remain unchanged. This
 does not alter database-wide settings or defer authoritative validation.
 
+Runtime generation guards request only the financial revision from each sealed
+project's values, alongside the unchanged input proof and publication status.
+They do not transfer per-code financial facts or presentation notes solely to
+validate a generation. Financial edits and project readers retain the complete
+values by default; both modes apply the same proof, dependency and terminal-job
+checks, including legacy proof compatibility and malformed-reference rejection.
+
 The desktop runtime factory requests complete FLOW through `flow_bundle.v1`
 with `normalized-row-arrays.v4` shared row descriptors. Its JSON manifest
 negotiates the same representation as the gzip NDJSON body; session and

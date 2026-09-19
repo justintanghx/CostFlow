@@ -51,7 +51,7 @@ def project_facts_target_key(*, org_id, project_id, input_hash, financial_output
     return canonical_content_hash(identity)
 
 
-def read_project_input_statuses(fetchall, *, org_id, project_ids):
+def read_project_input_statuses(fetchall, *, org_id, project_ids, include_financial_values=True):
     """Read one sealed financial generation and batch-check its actual inputs.
 
     The caller must use one transaction snapshot, or hold the corresponding
@@ -71,6 +71,13 @@ def read_project_input_statuses(fetchall, *, org_id, project_ids):
     if not selected:
         return {}
     global_repair = global_financial_repair_required(fetchall, org_id=org_id)
+    # Generation guards need the financial identity, not the per-code amounts
+    # and presentation notes. Preserve malformed values for the same rejection
+    # path rather than disguising them as a valid compact object.
+    values_sql = "snapshot.values" if include_financial_values else """case
+        when jsonb_typeof(snapshot.values)='object' then jsonb_build_object(
+          'financial_output_revision',snapshot.values->'financial_output_revision')
+        else snapshot.values end"""
     # Filter status and terminal coverage before touching each job's potentially
     # wide, TOAST-backed project scope. Otherwise a summary rereads historical
     # scopes once per project even when none of those jobs can block the view.
@@ -114,7 +121,9 @@ def read_project_input_statuses(fetchall, *, org_id, project_ids):
           as global_financial,directory from jobs
         where status in ('queued','leased','running','failed') and not dependency_failed
       ), snapshots as materialized (
-        select snapshot.* from business_project_financial_snapshot_read snapshot
+        select snapshot.org_id,snapshot.project_id,snapshot.output_revision,
+          snapshot.input_proof,snapshot.input_hash,{values_sql} as values
+        from business_project_financial_snapshot_read snapshot
         join latest using(output_revision)
         where snapshot.org_id=%s and snapshot.project_id=any(%s::text[])
       ) select project.project_id,latest.output_revision,snapshot.values,

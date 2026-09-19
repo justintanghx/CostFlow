@@ -3596,7 +3596,8 @@ class PostgresReadModelProvider:
             def read():
                 selected = tuple(query["project_ids"]) or ((query["scope_key"],)
                     if query["scope_key"] != "__org__" else self.active_project_ids())
-                statuses = read_project_input_statuses(self._fetchall, org_id=self._org_id, project_ids=selected)
+                statuses = read_project_input_statuses(self._fetchall, org_id=self._org_id,
+                    project_ids=selected, include_financial_values=False)
                 require_ready_project_inputs(statuses)
                 return tuple((project, status["input_hash"], str(status["financial_revision"]))
                              for project, status in sorted(statuses.items()))
