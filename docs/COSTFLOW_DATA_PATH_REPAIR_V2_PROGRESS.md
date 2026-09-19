@@ -19,6 +19,28 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Revalidate complete-read attribution on 8b914171 (2026-09-20)
+
+- Existing isolated PG/HTTP 40,003-row test passes with profiling restricted to
+  read_complete_flow_projection_at_event; evidence:
+  .codex/flow-v2-current-read-profile.xml. This is diagnostic, not a new latency
+  qualification or improvement. No product edits.
+- 16.16 million calls, profiled _flow_detail 6.981s, _row_dict 2.033s,
+  _json_value 2.960s and 160,012 JSON loads. These overlapping totals closely
+  match the earlier complete-read profile. Event-loop/thread waits also appear
+  in this profiler; do not subtract process CPU from stage wall time and label
+  the difference SQL execution. No evidence justifies retrying the rejected
+  owned-driver conversion or binary-cursor experiments.
+- Rechecked the actual retained path: SQL scan accumulates native details,
+  normalize_runtime_snapshot replaces them, then separate canonical checksum,
+  bucket construction and encoding traversals follow. Approved P4 scan/hash/
+  encoding integration is still incomplete; relocation without eliminating
+  repeated construction already failed and is not a new solution.
+- PLAN 12.4 requires migration/two-client/rollback and business-terminal
+  qualification before new-write defaults switch. The source delta opt-in
+  cannot be removed merely to close the STATUS checkbox. Keep that ordered
+  delivery dependency explicit while performance work continues.
+
 ### Cloud filtering: isolate display rows without generic reconstruction (2026-09-20)
 
 - Corrected the measurement boundary: the previous local cost-code statistics
