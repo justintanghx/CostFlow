@@ -19,6 +19,27 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Reject scalar-dispatch shortcut in canonical preparation (2026-09-20)
+
+- Tried passing exact str/int/bool/None directly through the existing native
+  canonical encoder's mapping/list comprehensions, retaining recursive float,
+  complex-value and fallback behavior. This removes per-cell calls but does
+  not remove the second prepared row construction.
+- 181 bundle/hash contracts pass, including randomized float/Unicode bytes,
+  huge integers, invalid values, cycles and standard incremental-root parity:
+  .codex/flow-v2-scalar-prepare-contract.xml. Ruff and diff checks pass.
+- Full real PG/HTTP/separate-client 40,003-row test also passes:
+  .codex/flow-v2-scalar-prepare-scale.xml. Receive 39760.75ms, Grid prepare
+  5422.65ms, request-through-paint 46508.19ms, extra private 364.469MiB.
+  Bucket index 4765.32ms, normalization 9481.59ms, encoding 7462.20ms.
+  Compared with recent retained 47056ms and earlier 44489ms full samples,
+  this does not establish an end-to-end improvement or the required target.
+- Reverted the two product edits. Do not repeat this scalar-dispatch shortcut
+  absent a new mechanism. Retained product identity remains 8b914171; the
+  important unresolved issue is repeated complete-row construction across
+  scan/normalization/hash/encoding, not recursive call spelling. No new Gate,
+  generated docs, production operation or completion claim.
+
 ### Revalidate complete-read attribution on 8b914171 (2026-09-20)
 
 - Existing isolated PG/HTTP 40,003-row test passes with profiling restricted to
