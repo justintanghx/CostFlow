@@ -19,6 +19,39 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Reject server canonical-column preparation after whole-path comparison (2026-09-20)
+
+- Tested preparing exact float tokens inside the existing owned FLOW column
+  packing/profile freezing passes, so canonical hashing could serialize those
+  immutable columns directly. The experiment also covered nested pre-existing
+  frozen values and column vectors; no hash version, permissions, route or
+  business amount changed. It did not add another full-table conversion pass.
+- 235 bundle/normalization/contract cases pass, including random float/Unicode
+  bytes, large integer fallback, nested old vectors, raw nested values, released
+  wire parity and shared edit routes. Evidence:
+  .codex/v2-canonical-packed-columns-final-contract.xml. Ruff/diff pass.
+- Full real PG/HTTP/independent-client 40,003-row/end/EOF/root/project-count/
+  Grid-paint test passes: receipt 37,111.61ms, Grid 5,394.68ms, through paint
+  43,510.89ms, extra private memory 367.445MiB. Evidence:
+  .codex/v2-canonical-packed-columns-scale.xml. This is the experimental
+  candidate, not a new retained-product baseline or <=15s qualification.
+- Against the preceding retained sample, server index construction decreases
+  from 4,924.06 to 3,990.59ms, but normalization increases from 8,496.00 to
+  9,131.76ms. Complete runtime construction plus the subsequent index stage
+  changes only from about 26.16s to 25.98s. Meanwhile client CPU changes from
+  9,906.25 to 9,109.38ms without a corresponding intended client optimization.
+  Thus the roughly 0.98s whole-terminal difference does not isolate a material
+  gain from this additional server representation.
+- Reverted all seven experimental source/test files exactly to 619b314b.
+  No canonical-column flag, extra slot or freezer/profile mode remains. Keep
+  the previously verified parser-origin client path. Do not repeat this server
+  float-preparation scheme without a new mechanism. Further work must eliminate
+  larger repeated computation, including whether already-shared edit templates
+  need to be expanded for every row commitment; plan 8.2 requires an explicit
+  new version for any changed hash algorithm and full delta/read compatibility.
+- No final Gate/generated docs, production mutation or release. P1-P5 targets
+  and P6-P9 are still open; the complete goal remains active.
+
 ### Reuse parsed immutable rows for exact canonical encoding (2026-09-20)
 
 - Extended the existing optional 5,000-real-row encoder probe to preserve
