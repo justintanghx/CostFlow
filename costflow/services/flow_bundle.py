@@ -130,6 +130,19 @@ def _restore_edit_groups(row, groups, templates):
     row["field_mutations"] = FlowEditBindings(mutations)
 
 
+def _restore_mirrored_structure(row, fields, references):
+    if type(references) is not int or references < 0 or references >> len(fields):
+        raise FlowBundleError("invalid mirrored structure references")
+    values = row["values"]
+    while references:
+        bit = references & -references
+        key = fields[bit.bit_length() - 1]
+        if key not in row or key not in values or values[key] is not None:
+            raise FlowBundleError("invalid mirrored structure target")
+        values[key] = row[key]
+        references ^= bit
+
+
 def _unique_object(pairs):
     result = {}
     for key, value in pairs:
@@ -221,7 +234,7 @@ def read_flow_bundle(chunks, *, measurements=None, expected_row_encoding=None):
             kind = frame.get("type")
             if header is None:
                 if (kind != "header" or frame.get("protocol") != "flow_bundle.v1"
-                        or frame.get("row_encoding") not in {"normalized-row-arrays.v1", "normalized-row-arrays.v2", "normalized-row-arrays.v3", "normalized-row-arrays.v4", "normalized-row-arrays.v5"}
+                        or frame.get("row_encoding") not in {"normalized-row-arrays.v1", "normalized-row-arrays.v2", "normalized-row-arrays.v3", "normalized-row-arrays.v4", "normalized-row-arrays.v5", "normalized-row-arrays.v6"}
                         or frame.get("preferences_resource") != "/runtime/flow/preferences"
                         or frame.get("bucket_root_schema") not in (None, "flow_bucket_root.v1")
                         or not isinstance(frame.get("envelope"), dict)
@@ -235,11 +248,18 @@ def read_flow_bundle(chunks, *, measurements=None, expected_row_encoding=None):
                         or (hash_schema == "flow_bucket_root.v1" and header.get("bucket_root_schema") != hash_schema)):
                     raise FlowBundleError("unsupported bundle content hash schema")
                 shared_encoding = frame["row_encoding"] != "normalized-row-arrays.v1"
-                profile_encoding = frame["row_encoding"] in {"normalized-row-arrays.v4", "normalized-row-arrays.v5"}
-                grouped_edits = frame["row_encoding"] == "normalized-row-arrays.v5"
-                template_encoding = frame["row_encoding"] in {"normalized-row-arrays.v3", "normalized-row-arrays.v4", "normalized-row-arrays.v5"}
+                profile_encoding = frame["row_encoding"] in {"normalized-row-arrays.v4", "normalized-row-arrays.v5", "normalized-row-arrays.v6"}
+                grouped_edits = frame["row_encoding"] in {"normalized-row-arrays.v5", "normalized-row-arrays.v6"}
+                mirrored_structure = frame["row_encoding"] == "normalized-row-arrays.v6"
+                template_encoding = frame["row_encoding"] in {"normalized-row-arrays.v3", "normalized-row-arrays.v4", "normalized-row-arrays.v5", "normalized-row-arrays.v6"}
                 row_fields = _fields(header.get("row_fields"))
                 value_fields = _fields(header.get("value_fields"))
+                mirrored_fields = ()
+                if mirrored_structure:
+                    from .flow_row_profiles import MIRRORED_STRUCTURE_FIELDS
+
+                    mirrored_fields = tuple(key for key in value_fields
+                                            if key in MIRRORED_STRUCTURE_FIELDS and key in row_fields)
                 if "values" in row_fields:
                     raise FlowBundleError("nested values field in row schema")
             elif payload is None:
@@ -261,7 +281,7 @@ def read_flow_bundle(chunks, *, measurements=None, expected_row_encoding=None):
                 if not isinstance(frame.get("rows"), list) or not frame["rows"]:
                     raise FlowBundleError("invalid rows frame")
                 for entry in frame["rows"]:
-                    if not isinstance(entry, list) or len(entry) != (8 if profile_encoding else 7 if template_encoding else 6 if shared_encoding else 4):
+                    if not isinstance(entry, list) or len(entry) != (9 if mirrored_structure else 8 if profile_encoding else 7 if template_encoding else 6 if shared_encoding else 4):
                         raise FlowBundleError("invalid bundle row")
                     row = _restore(row_fields, entry[0], entry[2])
                     row["values"] = _restore(value_fields, entry[1], entry[3])
@@ -275,6 +295,8 @@ def read_flow_bundle(chunks, *, measurements=None, expected_row_encoding=None):
                             restore_profile(row, entry[7], profiles)
                         except ValueError as exc:
                             raise FlowBundleError(str(exc)) from exc
+                    if mirrored_structure:
+                        _restore_mirrored_structure(row, mirrored_fields, entry[8])
                     identity = row.get("row_key")
                     if not isinstance(identity, str) or not identity or identity in identities:
                         raise FlowBundleError("invalid or duplicate row identity")

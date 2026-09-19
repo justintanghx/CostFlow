@@ -791,7 +791,7 @@ def test_httpx_adapter_streams_bundle_without_read_or_json_and_fetches_preferenc
     import httpx
 
     metadata, payload, encoded = _fixture()
-    encoding = "normalized-row-arrays.v5" if factory else "normalized-row-arrays.v4"
+    encoding = "normalized-row-arrays.v6" if factory else "normalized-row-arrays.v4"
     if profiles:
         encoded = encode_flow_bundle(metadata, payload, row_encoding=encoding)
     calls = []
@@ -857,8 +857,8 @@ def test_httpx_adapter_streams_bundle_without_read_or_json_and_fetches_preferenc
 
 
 @pytest.mark.parametrize("retry", ["session", "transport"])
-@pytest.mark.parametrize("grouped", [False, True])
-def test_bundle_manifest_retry_preserves_representation_negotiation(retry, grouped):
+@pytest.mark.parametrize("encoding", ["normalized-row-arrays.v4", "normalized-row-arrays.v5", "normalized-row-arrays.v6"])
+def test_bundle_manifest_retry_preserves_representation_negotiation(retry, encoding):
     import httpx
 
     metadata, _, _ = _fixture()
@@ -868,7 +868,7 @@ def test_bundle_manifest_retry_preserves_representation_negotiation(retry, group
         calls.append(request)
         assert request.url.path == "/runtime/snapshots/manifest"
         assert request.headers["X-CostFlow-Flow-Bundle"] == "flow_bundle.v1"
-        assert request.headers["X-CostFlow-Flow-Row-Encoding"] == ("normalized-row-arrays.v5" if grouped else "normalized-row-arrays.v4")
+        assert request.headers["X-CostFlow-Flow-Row-Encoding"] == encoding
         assert request.url.params["complete_flow"] == "true"
         if len(calls) == 1:
             if retry == "transport":
@@ -879,7 +879,8 @@ def test_bundle_manifest_retry_preserves_representation_negotiation(retry, group
     adapter = HttpxCloudRuntimeAdapter(base_url="https://test", token_provider=lambda: "token",
         session_id_provider=lambda: "s1", session_registrar=lambda: SessionReady("u1", "s1", True),
         client=httpx.Client(transport=httpx.MockTransport(handler)), flow_bundle_enabled=True,
-        flow_row_profiles_enabled=True, flow_edit_groups_enabled=grouped)
+        flow_row_profiles_enabled=True, flow_edit_groups_enabled=encoding != "normalized-row-arrays.v4",
+        flow_structure_aliases_enabled=encoding == "normalized-row-arrays.v6")
     try:
         manifest = adapter.fetch_snapshot_manifest(CloudScope("u1", "local", "p1", "flow"))
         assert manifest.content_hash == metadata["content_hash"]
@@ -1566,6 +1567,83 @@ def test_v5_edit_group_corruption_rejected_with_recomputed_body_digest(fault):
         groups[0][2]["field_key"] = "amount"
     else:
         groups[0] = {}
+    prefix = b"".join(json.dumps(frame, ensure_ascii=False).encode() + b"\n" for frame in frames[:-1])
+    frames[-1]["body_sha256"] = hashlib.sha256(prefix).hexdigest()
+    with pytest.raises(FlowBundleError):
+        read_flow_bundle([gzip.compress(prefix + json.dumps(frames[-1]).encode() + b"\n")])
+
+
+def _mirrored_fixture():
+    metadata, payload = _profile_fixture()
+    for row in payload["rows"]:
+        row.update(shared_columns=["flow_amount", "flow_project", "flow_payee"],
+                   span_overrides={"flow_amount": "flow_payee"})
+        for field in ("shared_columns", "span_overrides"):
+            row["values"][field] = row[field]
+    metadata["full_content_hash"] = canonical_flow_content_hash(payload["rows"])
+    metadata["content_hash"] = canonical_snapshot_content_hash(payload)
+    return metadata, payload
+
+
+@pytest.mark.parametrize("root", [False, True])
+def test_v6_mirrored_structure_preserves_exact_values_and_root(root):
+    from costflow.services.flow_bucket_hash import bundle_root_context
+
+    metadata, payload = _mirrored_fixture()
+    # Equal-but-distinct and divergent values remain explicit, never silently
+    # replaced by their similarly named top-level structure.
+    payload["rows"][0]["values"]["span_overrides"] = deepcopy(payload["rows"][0]["span_overrides"])
+    payload["rows"][1]["values"]["span_overrides"] = {"original": "different"}
+    del payload["rows"][2]["values"]["shared_columns"]
+    metadata["full_content_hash"] = canonical_flow_content_hash(payload["rows"])
+    metadata["content_hash"] = canonical_snapshot_content_hash(payload)
+    if root:
+        metadata["content_hash_schema"] = "flow_bucket_root.v1"
+        metadata["content_hash"] = FlowBucketIndex(bundle_root_context(metadata, payload), payload["rows"]).root
+    before = deepcopy(payload)
+    old = encode_flow_bundle(metadata, payload, row_encoding="normalized-row-arrays.v5")
+    encoded = encode_flow_bundle(metadata, payload, row_encoding="normalized-row-arrays.v6")
+    assert len(gzip.decompress(encoded)) < len(gzip.decompress(old))
+    result = read_flow_bundle([encoded], expected_row_encoding="normalized-row-arrays.v6")
+    assert result == {**metadata, "payload": payload}
+    assert payload == before
+    row = result["payload"]["rows"][-1]
+    assert row["values"]["span_overrides"] is row["span_overrides"]
+    with pytest.raises(TypeError):
+        row["values"]["span_overrides"]["changed"] = True
+
+
+@pytest.mark.parametrize("fault", ["bool", "negative", "range", "float", "content", "occupied", "missing", "shape"])
+def test_v6_invalid_mirrored_reference_rejected_after_digest_repair(fault):
+    from costflow.services.runtime_presentation import PRESENTATION_STRUCTURE_FIELDS
+
+    metadata, payload = _mirrored_fixture()
+    encoded = encode_flow_bundle(metadata, payload, row_encoding="normalized-row-arrays.v6")
+    frames = [json.loads(line) for line in gzip.decompress(encoded).splitlines()]
+    entry = frames[2]["rows"][0]
+    mask = entry[8]
+    assert mask
+    fields = [key for key in frames[0]["value_fields"]
+              if key in PRESENTATION_STRUCTURE_FIELDS and key in frames[0]["row_fields"]]
+    field = fields[(mask & -mask).bit_length() - 1]
+    position = frames[0]["value_fields"].index(field)
+    if fault == "bool":
+        entry[8] = True
+    elif fault == "negative":
+        entry[8] = -1
+    elif fault == "range":
+        entry[8] = 1 << len(fields)
+    elif fault == "float":
+        entry[8] = float(mask)
+    elif fault == "content":
+        frames[1]["row_profiles"][entry[7]][field] = ["injected"]
+    elif fault == "occupied":
+        entry[1][position] = {"injected": True}
+    elif fault == "missing":
+        entry[3].append(position)
+        entry[3].sort()
+    else:
+        entry[8] = {}
     prefix = b"".join(json.dumps(frame, ensure_ascii=False).encode() + b"\n" for frame in frames[:-1])
     frames[-1]["body_sha256"] = hashlib.sha256(prefix).hexdigest()
     with pytest.raises(FlowBundleError):

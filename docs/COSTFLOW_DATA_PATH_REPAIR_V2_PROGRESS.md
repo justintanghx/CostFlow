@@ -19,6 +19,38 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Transmit mirrored FLOW structure once with v6 row masks (2026-09-20)
+
+- P4 still sent structural values twice, in top-level row fields and the value
+  array. The same `flow_bundle.v1` now supports negotiated row encoding v6:
+  a bounded integer mask references the fixed structural-field allowlist.
+  Only identical source objects are aliased; distinct/missing values remain
+  explicit. The decoder restores aliases after shared profiles, checks mask
+  type/range/targets and verifies the unchanged complete roots. No raw amount,
+  authority route or scope semantics change; v3/v4/v5 remain available.
+- The first index-list prototype passed but increased decoded bytes to
+  38,293,048 and had no time benefit (44,730.87 ms); it was replaced by the
+  mask, not retained as an extra protocol variant. Superseded evidence:
+  `.codex/flow-v2-mirrored-widget.xml`.
+- Mask sample: 40,003 rows/end/root + actual Grid pass; receive 38,161.29 ms,
+  Grid preparation 5,627.49 ms, install/paint 273.79 ms, continuous terminal
+  44,695.51 ms. Extra private memory 365.316 MiB versus 374.754 MiB on the
+  preceding v5 candidate; decoded body 36,892,943 versus 37,710,752 bytes.
+  `.codex/flow-v2-mirrored-mask-widget.xml`. Time is effectively unchanged;
+  this is structural/memory progress, not a 15-second qualification.
+- The desktop factory now selects v6. Full bundle contracts: 181 passed,
+  including exact root/values, immutable aliases, divergent/missing values,
+  corrupted references with repaired frame digests, factory streaming and
+  retry negotiation. Three real-PG small paths cover v3-v6 and the shipped
+  factory; five focused runtime/cache/factory cases pass. Evidence:
+  `.codex/flow-v2-mirrored-final-contracts.xml`,
+  `.codex/flow-v2-mirrored-factory-pg.xml`, `.codex/flow-v2-mirrored-runtime.xml`.
+  Fixed allowlist/client-factory wiring followed the large measurement without
+  changing its explicit-v6 data path; focused checks use final wiring.
+- Deploy the matching server before distributing the new client. No deployment
+  occurred here. Generated docs/full Gate remain reserved for final stable
+  shape. P1-P5 timing, sustained-memory/P95, P6/P7 and P8/P9 remain incomplete.
+
 ### Overlap complete-body encoding with fenced index registration (2026-09-20)
 
 - The previous candidate waited for PostgreSQL index registration before

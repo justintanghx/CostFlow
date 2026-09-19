@@ -336,6 +336,7 @@ def _isolated_flow_client(url, expected_rows, pipe, expand_edits=False, row_enco
     pytest.param("083", 40000, "normalized-row-arrays.v5", id="isolated-40000-grouped"),
     pytest.param("085", 40000, "normalized-row-arrays.v5", id="isolated-40000-input-versions"),
     pytest.param("086", 40000, "normalized-row-arrays.v5", id="isolated-40000-digest-check"),
+    pytest.param("086", 40000, "normalized-row-arrays.v6", id="isolated-40000-mirrored"),
 ], indirect=["postgres_dsn"])
 def test_complete_flow_separate_process_memory(postgres_dsn, extra_rows, row_encoding, monkeypatch, record_property):
     import multiprocessing
@@ -2406,7 +2407,7 @@ def test_complete_flow_bundle_without_project_financial_publication(postgres_dsn
                 import json
 
                 headers = {**collector._headers(), "X-CostFlow-Flow-Bundle": "flow_bundle.v1", "Accept-Encoding": "gzip"}
-                for encoding in ("normalized-row-arrays.v3", "normalized-row-arrays.v4", "normalized-row-arrays.v5"):
+                for encoding in ("normalized-row-arrays.v3", "normalized-row-arrays.v4", "normalized-row-arrays.v5", "normalized-row-arrays.v6"):
                     response = client.get("/runtime/snapshots", params=params,
                         headers={**headers, "X-CostFlow-Flow-Row-Encoding": encoding})
                     assert response.status_code == 200

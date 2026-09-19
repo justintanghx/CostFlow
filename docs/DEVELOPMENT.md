@@ -4177,7 +4177,7 @@ reads and subsequent pooled operations retain their original planner settings.
 The full-scale fixture separately covers absent statistics and verifies pool
 setting restoration. This does not waive the complete-load latency threshold.
 
-The desktop factory now negotiates `normalized-row-arrays.v5` inside the existing
+The desktop factory now negotiates `normalized-row-arrays.v6` inside the existing
 `flow_bundle.v1` response. v5 retains v4 row profiles and replaces each row's edit
 binding list with groups `[entity_id, expected_revision, variable_payload,
 template_indices]`. Only identical string-valued variable payloads are grouped;
@@ -4186,8 +4186,16 @@ mapping before checking the unchanged row/content roots. Empty groups, duplicate
 fields, invalid indices/revisions and payload field-key overrides are rejected.
 An unrecognized legacy descriptor remains inline without loss. Manifest and
 stream requests, including their retries, negotiate the same encoding. A
-response using another encoding is rejected. The server retains v3/v4 readers
+response using another encoding is rejected. The server retains v3/v4/v5 readers
 and writers; deploy this matching server before distributing the new client.
+v6 additionally replaces mirrored structure values with a per-row integer mask.
+Bit positions follow header value-field order restricted to the fixed
+`MIRRORED_STRUCTURE_FIELDS` wire allowlist. Only the same immutable value object
+is aliased; missing or distinct values remain explicit. Decoding validates mask
+range/type and null targets, restores structure after shared row profiles, and
+then verifies the unchanged complete row/root. No source value or edit permission
+is inferred from a similarly named field. This reduces duplicate client objects;
+current full-load timing still fails the 15-second acceptance target.
 
 FLOW authority builds legacy descriptors and retained bindings from one stream
 of route specifications. Consumed complete normalization creates shared templates

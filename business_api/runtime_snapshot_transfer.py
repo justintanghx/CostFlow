@@ -571,12 +571,18 @@ def _flow_bundle_parts(metadata, payload, *, bucket_index=None, row_encoding="no
     rows = payload["rows"]
     row_fields = sorted({key for row in rows for key in row if key != "values"})
     value_fields = sorted({key for row in rows for key in row["values"]})
+    mirrored_positions = ()
+    if row_encoding == "normalized-row-arrays.v6":
+        from costflow.services.flow_row_profiles import MIRRORED_STRUCTURE_FIELDS
+
+        mirrored_positions = tuple((position, key) for position, key in enumerate(value_fields)
+                                   if key in MIRRORED_STRUCTURE_FIELDS and key in row_fields)
     row_vector_positions = tuple(index for index, key in enumerate(row_fields) if key in _FLOW_SHARED_VECTOR_FIELDS)
     value_vector_positions = tuple(index for index, key in enumerate(value_fields) if key in _FLOW_SHARED_VECTOR_FIELDS)
     vectors, vector_indices = _flow_shared_vectors(rows)
     edit_templates, edit_indices = _flow_edit_catalog(rows)
     profiles, profile_references, profile_positions = [], (), ()
-    if row_encoding in {"normalized-row-arrays.v4", "normalized-row-arrays.v5"}:
+    if row_encoding in {"normalized-row-arrays.v4", "normalized-row-arrays.v5", "normalized-row-arrays.v6"}:
         from costflow.services.flow_row_profiles import build_profiles
 
         profiles, profile_references = build_profiles(rows)
@@ -610,7 +616,7 @@ def _flow_bundle_parts(metadata, payload, *, bucket_index=None, row_encoding="no
         "expected_rows": len(rows), "row_fields": row_fields, "value_fields": value_fields})
     yield from emit({"type": "dictionary", "payload_metadata": {
         key: value for key, value in payload.items() if key != "rows"}, "shared_vectors": vectors, "edit_templates": edit_templates,
-        **({"row_profiles": profiles} if row_encoding in {"normalized-row-arrays.v4", "normalized-row-arrays.v5"} else {})})
+        **({"row_profiles": profiles} if row_encoding in {"normalized-row-arrays.v4", "normalized-row-arrays.v5", "normalized-row-arrays.v6"} else {})})
     column_layouts = {}
     for row_position, row in enumerate(rows):
         values = row["values"]
@@ -619,12 +625,12 @@ def _flow_bundle_parts(metadata, payload, *, bucket_index=None, row_encoding="no
         value_array, value_refs = _flow_row_array(value_fields, values, vector_indices, value_vector_positions,
                                                  prepared_values=value_array)
         edit_bindings = _flow_edit_bindings(row.get("field_mutations"), edit_indices)
-        if row_encoding == "normalized-row-arrays.v5":
+        if row_encoding in {"normalized-row-arrays.v5", "normalized-row-arrays.v6"}:
             edit_bindings = _group_flow_edit_bindings(edit_bindings)
         if edit_bindings is not None:
             row_array[row_fields.index("field_mutations")] = None
         profile_ref = None
-        if row_encoding in {"normalized-row-arrays.v4", "normalized-row-arrays.v5"}:
+        if row_encoding in {"normalized-row-arrays.v4", "normalized-row-arrays.v5", "normalized-row-arrays.v6"}:
             reference = profile_references[row_position]
             if reference >= 0:
                 profile_ref = reference
@@ -636,8 +642,15 @@ def _flow_bundle_parts(metadata, payload, *, bucket_index=None, row_encoding="no
             value_missing,
             row_refs, value_refs, edit_bindings,
         ]
-        if row_encoding in {"normalized-row-arrays.v4", "normalized-row-arrays.v5"}:
+        if row_encoding in {"normalized-row-arrays.v4", "normalized-row-arrays.v5", "normalized-row-arrays.v6"}:
             entry.append(profile_ref)
+        if row_encoding == "normalized-row-arrays.v6":
+            mirrored = 0
+            for bit, (position, key) in enumerate(mirrored_positions):
+                if key in values and key in row and values[key] is row[key]:
+                    value_array[position] = None
+                    mirrored |= 1 << bit
+            entry.append(mirrored)
         yield from emit({"type": "rows", "rows": [entry]})
     from costflow.services.flow_bucket_hash import FlowBucketIndex, _hash, bundle_root_context
 
@@ -669,7 +682,7 @@ def _flow_bundle_parts(metadata, payload, *, bucket_index=None, row_encoding="no
 
 def encode_flow_bundle(metadata, payload, *, bucket_index=None, row_encoding="normalized-row-arrays.v3", on_chunk=None, before_end=None):
     """Publish the protocol body once; request preferences are separate metadata."""
-    if row_encoding not in {"normalized-row-arrays.v3", "normalized-row-arrays.v4", "normalized-row-arrays.v5"}:
+    if row_encoding not in {"normalized-row-arrays.v3", "normalized-row-arrays.v4", "normalized-row-arrays.v5", "normalized-row-arrays.v6"}:
         raise ReadModelUnavailable("unsupported FLOW row encoding")
     rows = payload.get("rows")
     paging = payload.get("paging") or {}

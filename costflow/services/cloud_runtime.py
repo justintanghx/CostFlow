@@ -3235,6 +3235,7 @@ class HttpxCloudRuntimeAdapter:
         flow_bucket_rows_enabled: bool = False,
         flow_row_profiles_enabled: bool = False,
         flow_edit_groups_enabled: bool = False,
+        flow_structure_aliases_enabled: bool = False,
         project_facts_schema: str = "project_facts.v2",
         sse_read_timeout_seconds: float = _SSE_HEARTBEAT_SAFE_READ_TIMEOUT_SECONDS,
     ) -> None:
@@ -3244,7 +3245,10 @@ class HttpxCloudRuntimeAdapter:
         self._flow_row_profiles_enabled = bool(flow_row_profiles_enabled)
         if flow_edit_groups_enabled and not self._flow_row_profiles_enabled:
             raise ValueError("FLOW edit groups require row profiles")
-        self._flow_row_encoding = ("normalized-row-arrays.v5" if flow_edit_groups_enabled
+        if flow_structure_aliases_enabled and not flow_edit_groups_enabled:
+            raise ValueError("FLOW structure aliases require edit groups")
+        self._flow_row_encoding = ("normalized-row-arrays.v6" if flow_structure_aliases_enabled
+                                   else "normalized-row-arrays.v5" if flow_edit_groups_enabled
                                    else "normalized-row-arrays.v4")
         if self._flow_row_profiles_enabled and not self._flow_bundle_enabled:
             raise ValueError("FLOW row profiles require complete bundle transport")
@@ -4029,6 +4033,7 @@ def build_cloud_runtime(
         flow_bundle_enabled=True,
         flow_row_profiles_enabled=True,
         flow_edit_groups_enabled=True,
+        flow_structure_aliases_enabled=True,
     )
     return HttpCloudRuntime(
         adapter,

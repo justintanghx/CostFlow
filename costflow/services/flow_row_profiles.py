@@ -9,6 +9,13 @@ FIELDS = frozenset({"editable_fields", "field_revisions", "readonly_override", "
                     "cell_backgrounds", "cell_fg", "cell_bold", "tooltips", "shared_columns",
                     "span_overrides", "background", "cost_code_level", "level", "is_group",
                     "default_collapsed", "entity_type"})
+# v6 bit positions follow these fields in the header's value-field order.
+# Keep this wire allowlist fixed when presentation contracts gain new fields.
+MIRRORED_STRUCTURE_FIELDS = frozenset({
+    "row_kind", "source_key", "record_key", "row_id", "record_id", "level",
+    "is_group", "cost_code_level", "parent_row_key", "merge_group",
+    "shared_columns", "span_overrides", "default_collapsed", "footer_own",
+})
 MAX_PROFILES = 256
 MAX_PROFILE_BYTES = 8192
 MAX_CATALOG_BYTES = 256 * 1024
