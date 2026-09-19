@@ -19,6 +19,31 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Reject owned-driver conversion branch; return to P4 scan contract (2026-09-19)
+
+- Tried in-place SQL-type conversion only for dictionaries owned by a named
+  psycopg cursor, retaining copies for external query runners; parsed contract
+  IDs once per detail. Seven focused checks passed, including real PostgreSQL
+  JSON-shaped raw source text and scalar/type preservation.
+- Full 40,003-row sample passes completeness, but does not establish the
+  proposed read-stage benefit: read 8,200.08 ms / CPU 3,828.13 ms versus prior
+  7,582.51 ms / CPU 3,578.13 ms. Continuous real-Grid terminal 48,496.14 ms,
+  extra private memory 375.574 MiB. The small total difference versus 48.96 s
+  is not sufficient evidence for retaining the extra ownership branch.
+  Evidence: `.codex/flow-v2-owned-driver-contracts.xml` and
+  `.codex/flow-v2-owned-driver-widget.xml`.
+- Reverted both experimental files to the retained candidate. No new driver
+  ownership parameter or parse shortcut remains. Do not repeat without new
+  evidence. Current accepted implementation/timing remains `1b2a5547` /
+  48.96 s, and all V2 completion gaps remain open.
+- Re-read approved P4 §7.1: the same consistent scan must perform count, row
+  hashing and compact encoding. Current code streams SQL into native details,
+  then normalizes the whole collection, verifies canonical rows, builds buckets,
+  registers and encodes in serial stages. Reusing the input list saves memory
+  but has not fulfilled that full pipeline requirement or the 15 s terminal.
+  Subsequent work must address these stages together using existing builders,
+  not add a parallel cache framework or continue isolated scalar micro-tuning.
+
 ### Reject client hash/receive overlap after full-scale measurement (2026-09-19)
 
 - Tested fusing immutable-row storage and hashing into response consumption,
