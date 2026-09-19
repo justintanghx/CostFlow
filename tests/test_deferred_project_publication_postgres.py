@@ -2751,11 +2751,15 @@ def test_batched_sealed_metadata_matches_each_original_project_reader(postgres_d
                     def compare(fetchall):
                         projects = ("metadata-peer", "project-1")
                         queries = []
+                        query_params = []
                         def counted(sql, params):
                             queries.append(sql)
+                            query_params.append(params)
                             return fetchall(sql, params)
                         grouped = _financial_publication_metadata(counted, org_id="local", project_ids=projects)
                         assert len(queries) == 2, "metadata must not repeat global revision aggregates per project"
+                        assert all(not value for value in query_params[0] if isinstance(value, list)), (
+                            "shared metadata must not aggregate project bindings a second time")
                         assert grouped == {project: _metadata(fetchall, org_id="local", view_key="cost_code",
                             project_ids=(project,), prepared_project_revision=1) for project in projects}
                     await _build_with_transaction_reader(cur, compare)

@@ -424,7 +424,9 @@ def _financial_publication_metadata(fetchall, *, org_id, project_ids):
     """Read shared revision metadata once, then its project bindings as a batch."""
     from .analysis_projections import _metadata
 
-    common = _metadata(fetchall, org_id=org_id, view_key="cost_code", project_ids=project_ids,
+    # Project bindings are supplied by the grouped query below. Do not also
+    # aggregate their union only to overwrite all five scoped components.
+    common = _metadata(fetchall, org_id=org_id, view_key="cost_code", project_ids=(),
                        prepared_project_revision=1)
     rows = fetchall("""with requested as materialized (select unnest(%s::text[]) as project_id),
       contract_bindings as (

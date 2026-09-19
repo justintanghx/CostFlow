@@ -19,6 +19,30 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Avoid overwritten project aggregates in publication metadata (2026-09-20)
+
+- Shared metadata previously aggregated the selected projects' union before
+  the following batch query replaced all five scoped revision components.
+  Its shared read now uses an empty project selection; the existing grouped
+  query remains the source of each project's exact bindings. Global revision
+  checks, locks and all authoritative calculations remain unchanged.
+- The real PostgreSQL metadata parity case passes for cross-project contracts,
+  null/empty/deleted lines and independent project revisions. It also checks
+  that the shared query no longer receives project sets:
+  .codex/v2-metadata-single-scope-contract.xml. Ruff and diff checks pass.
+- The actual Qt Grid to PG four-edit terminal passes, without reload/reset:
+  .codex/v2-metadata-single-scope-grid.xml. Transaction bodies 333.52/491.88/
+  479.35/548.71ms and authoritative display 492.43/652.89/648.63/693.12ms for
+  remark/code/vendor/amount. Counts remain 116/156/158/156 SQL statements.
+- Full source-scale correctness passes with all 438 projects enabled:
+  .codex/v2-metadata-single-scope-source-scale.xml. For 25,208 inputs and
+  200 changed rows/12 projects, commit 1871.04ms, financial publication
+  6884.43ms, verified FLOW candidate 7054.46ms. This is still not the GUI
+  terminal and exceeds 5 seconds. No demonstrated end-to-end timing gain;
+  retain the equivalent removal of discarded aggregate work, not a speed claim.
+- Public contracts unchanged. Final gen_docs/Gate await the complete V2
+  candidate; no production operations. Larger transaction work remains open.
+
 ### Check atomic scalar edits in the local Linux runtime (2026-09-20)
 
 - Executed the existing eight non-injected atomic repository/idempotency
