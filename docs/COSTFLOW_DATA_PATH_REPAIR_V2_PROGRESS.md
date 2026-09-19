@@ -19,6 +19,37 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Bind runtime financial generations to independent project versions (2026-09-19)
+
+- Extended the existing real two-project publication/demand test to read runtime
+  generations before and after editing only `deferred-peer`. Before the fix it
+  failed: untouched `project-1` retained the same financial values, input proof,
+  packet and input hash, but its generation tuple changed from revision `1` to
+  `2`. `require_runtime_project_inputs` was using the latest organization output
+  revision exposed by the status reader. Evidence:
+  `.codex/independent-runtime-generation-before.xml` (expected failure).
+- Runtime generation tuples now use each already-validated project's own
+  `financial_values.financial_output_revision`, matching project-fact target
+  identity. The status reader's organization-publication metadata retains its
+  existing meaning. No proof, pending/failed-job or source/event fence is removed.
+  After the peer edit, the untouched project's generation remains identical;
+  only the peer entry changes in the organization tuple. Its existing project
+  packet remains byte/content-identical through the real readers.
+- Six PostgreSQL generation/proof/metadata checks pass, including compact/full
+  status parity and missing/corrupt/legacy terminal coverage. Eight source FLOW
+  completion/recovery/sequence/prepared paths pass for both Lark sources. Two
+  scalar candidate-chain cases pass with ACK before/after metadata. Seven pure
+  deferred-publication contracts pass. Ruff and diff checks pass. Evidence:
+  `.codex/independent-runtime-generation-after.xml`,
+  `.codex/independent-generation-source-flow.xml`,
+  `.codex/independent-generation-scalar-chain.xml`.
+- This repairs the demonstrated financial-generation invalidation component;
+  it does not prove all peer FLOW cache fences are independent. Existing source,
+  projection and event inputs still bind heads and must remain validated. Old
+  incompatible heads are not silently blessed. No new full-scale latency claim,
+  Qt/two-client qualification, final Gate, generated-doc pass, production write,
+  migration or release occurred. The overall V2 plan remains incomplete.
+
 ### Profile source commit and measure retained before-images (2026-09-19)
 
 - Added optional `COSTFLOW_PROFILE_SOURCE_COMMIT=1` to the existing scale test,

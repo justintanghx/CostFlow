@@ -162,6 +162,12 @@ They do not transfer per-code financial facts or presentation notes solely to
 validate a generation. Financial edits and project readers retain the complete
 values by default; both modes apply the same proof, dependency and terminal-job
 checks, including legacy proof compatibility and malformed-reference rejection.
+The financial component of a runtime generation is the sealed project's own
+`financial_output_revision`, not the latest organization publication revision.
+Publishing a peer therefore cannot change an unchanged project's generation
+tuple. The organization tuple changes only at affected project entries. Existing
+source, dependency and event fences still apply independently; this does not
+permit bypassing a stale FLOW head or a failed/pending financial input.
 
 The desktop runtime factory requests complete FLOW through `flow_bundle.v1`
 with `normalized-row-arrays.v4` shared row descriptors. Its JSON manifest

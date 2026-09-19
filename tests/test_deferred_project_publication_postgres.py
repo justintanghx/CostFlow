@@ -2085,6 +2085,14 @@ def test_financial_seal_precedes_demand_and_unrelated_project_keeps_packet(postg
 
     monkeypatch.setattr(publication, "prepare_project_facts", observed)
 
+    def generations():
+        provider = PostgresReadModelProvider(postgres_dsn)
+        try:
+            return {scope: provider.require_runtime_project_inputs({"scope_key": scope, "project_ids": ()})
+                    for scope in ("project-1", "__org__")}
+        finally:
+            provider.close()
+
     async def scenario():
         repository = PostgresBusinessRepository(postgres_dsn)
         try:
@@ -2092,6 +2100,7 @@ def test_financial_seal_precedes_demand_and_unrelated_project_keeps_packet(postg
             assert prepared == []
             before = await asyncio.to_thread(_status, postgres_dsn)
             peer = await asyncio.to_thread(_status, postgres_dsn, "deferred-peer")
+            before_generations = await asyncio.to_thread(generations)
             assert before["state"] == peer["state"] == "ready"
             assert before["financial_revision"] == peer["financial_revision"]
             target = target_for_status(org_id="local", project_id="project-1", status=before)
@@ -2118,6 +2127,11 @@ def test_financial_seal_precedes_demand_and_unrelated_project_keeps_packet(postg
             assert await asyncio.to_thread(_admit, postgres_dsn) == "ready"
             assert await asyncio.to_thread(_read_clients, postgres_dsn) == original_readback
             assert prepared == ["project-1"]
+            after_generations = await asyncio.to_thread(generations)
+            assert after_generations["project-1"] == before_generations["project-1"]
+            old_org = {item[0]: item for item in before_generations["__org__"]}
+            new_org = {item[0]: item for item in after_generations["__org__"]}
+            assert {project for project in old_org if old_org[project] != new_org[project]} == {"deferred-peer"}
         finally:
             await repository._pool.close()
 

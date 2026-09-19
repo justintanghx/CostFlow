@@ -3599,7 +3599,11 @@ class PostgresReadModelProvider:
                 statuses = read_project_input_statuses(self._fetchall, org_id=self._org_id,
                     project_ids=selected, include_financial_values=False)
                 require_ready_project_inputs(statuses)
-                return tuple((project, status["input_hash"], str(status["financial_revision"]))
+                # The batch output revision advances when any project publishes.
+                # Bind runtime generations to each validated project's own
+                # financial identity, as project-fact targets already do.
+                return tuple((project, status["input_hash"],
+                              str(int(status["financial_values"]["financial_output_revision"])))
                              for project, status in sorted(statuses.items()))
 
             return self._read_consistently(read)
