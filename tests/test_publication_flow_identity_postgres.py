@@ -199,6 +199,7 @@ def _isolated_flow_server(dsn, pipe, stop):
 
 
 def _isolated_flow_client(url, expected_rows, pipe, expand_edits=False, row_encoding="normalized-row-arrays.v4"):
+    import os
     import threading
     import time
 
@@ -226,16 +227,39 @@ def _isolated_flow_client(url, expected_rows, pipe, expand_edits=False, row_enco
             "X-CostFlow-Flow-Root": "flow_bucket_root.v1", "X-CostFlow-Flow-Row-Hash": "flow_row_buckets.v1"}
         with httpx.Client(trust_env=False) as collector.client:
             cpu_started = time.process_time()
-            payload, elapsed, measurements = collector.request({"path": "/runtime/snapshots",
+            request = {"path": "/runtime/snapshots",
                 "params": {"scope_key": "project-1", "view_key": "flow", "complete_flow": "true"},
-                "response_protocol": "flow_bundle.v1"}, {})
+                "response_protocol": "flow_bundle.v1"}
+            profile_report = None
+            if os.environ.get("COSTFLOW_PROFILE_FLOW_CLIENT") == "1":
+                import cProfile
+                import io
+                import pstats
+                from unittest.mock import patch
+
+                from costflow.services.flow_bundle import read_flow_bundle
+
+                profile = cProfile.Profile()
+                # Profile only decoding after the collector's memory sampler
+                # has started. HTTP wait/thread startup obscures CPU hotspots.
+                with patch("costflow.services.flow_bundle.read_flow_bundle",
+                           side_effect=lambda *args, **kwargs: profile.runcall(read_flow_bundle, *args, **kwargs)):
+                    payload, elapsed, measurements = collector.request(request, {})
+                output = io.StringIO()
+                stats = pstats.Stats(profile, stream=output).strip_dirs()
+                stats.sort_stats("cumulative").print_stats(30)
+                stats.sort_stats("tottime").print_stats(30)
+                profile_report = output.getvalue()
+            else:
+                payload, elapsed, measurements = collector.request(request, {})
             cpu_ms = (time.process_time() - cpu_started) * 1000
         rows = payload["payload"]["rows"]
         assert len(rows) == expected_rows
         assert len({row["row_key"] for row in rows}) == expected_rows
         assert measurements["verified_end"] is True
         pipe.send({"client_measurements": measurements, "elapsed_ms": elapsed, "rows": len(rows),
-            "client_cpu_ms": cpu_ms, "content_hash": payload["content_hash"], "expanded_edits": expand_edits, "row_encoding": row_encoding})
+            "client_cpu_ms": cpu_ms, "content_hash": payload["content_hash"], "expanded_edits": expand_edits,
+            "row_encoding": row_encoding, **({"cpu_profile": profile_report} if profile_report is not None else {})})
     except Exception as exc:
         pipe.send({"error": type(exc).__name__})
         raise

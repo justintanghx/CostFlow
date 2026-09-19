@@ -19,6 +19,33 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Reduce immutable-row construction overhead and profile the decoder (2026-09-19)
+
+- Extended the existing separate-process full-FLOW fixture with optional
+  `COSTFLOW_PROFILE_FLOW_CLIENT=1`. The final hook profiles only the actual
+  decoder after the collector's memory thread starts, retaining cumulative and
+  internal-time summaries in the existing JUnit client property. Normal runs
+  do not enable cProfile. The initial whole-request profile included HTTP and
+  thread waits; its elapsed figures must not be used for performance acceptance.
+- The decoder still restores every row, verifies end/EOF/body/root/count and
+  constructs its immutable store before activation. No protocol, hash schema,
+  authority binding, payload content or integrity check changed. Native dict/
+  list comprehensions replace per-cell generator callbacks when freezing
+  containers; shared already-frozen objects still retain identity.
+- The 160 existing bundle contracts pass. Alternating old/new freezer calls on
+  identical 110-cell rows, six samples of 20,000 rows each, measured median
+  684.62 / 535.55 ms. This isolates the construction improvement; it is not a
+  substitute for complete-load qualification. Evidence: `.codex/flow-freeze-ab.json`.
+- Real 40,003-row separate-process load passes full validation in 42,682.73 ms,
+  with client decode 9,821.97 ms. Server/client private growth is
+  210,247,680 / 345,980,928 bytes (Qt excluded); decoded bytes remain 37,710,752.
+  Server normalization is 9,003.30 ms, bucket index 6,196.19 ms and encoding
+  6,624.63 ms; these stages overlap and must not be added. Evidence:
+  `.codex/flow-freeze-comprehension-isolated.xml`.
+- The 15-second limit, real Qt memory/100-switch stability and remaining V2
+  terminals are still unproven. No production, generated-doc run, final Gate,
+  deployment or release occurred. This is a measured local improvement only.
+
 ### Preserve driver-typed source text and avoid redundant scalar conversions (2026-09-19)
 
 - A bounded pure-text cost-code formatting cache did not establish a useful

@@ -106,13 +106,15 @@ def freeze_flow_value(value):
             return _EMPTY_FLOW_DICT
         # Keep scalar cells in this traversal instead of calling back into
         # Python for every cell of a complete FLOW. Containers still recurse.
-        return FlowValueDict((key, item if item is None or type(item) in (str, int, float, bool)
-                              else freeze_flow_value(item)) for key, item in value.items())
+        # A comprehension avoids a generator resume and pair allocation per
+        # cell; its temporary mapping lasts only for this container's copy.
+        return FlowValueDict({key: item if item is None or type(item) in (str, int, float, bool)
+                              else freeze_flow_value(item) for key, item in value.items()})
     if isinstance(value, (list, tuple)):
         if type(value) in (list, tuple) and not value:
             return _EMPTY_FLOW_LIST
-        return FlowValueList(item if item is None or type(item) in (str, int, float, bool)
-                             else freeze_flow_value(item) for item in value)
+        return FlowValueList([item if item is None or type(item) in (str, int, float, bool)
+                             else freeze_flow_value(item) for item in value])
     return value
 
 
