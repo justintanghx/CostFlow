@@ -18,7 +18,7 @@ user spec.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import MutableMapping, Sequence
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import Dict, List, Optional, Set, Tuple
@@ -54,7 +54,7 @@ class GridRow:
     is_group: bool = False
     background: str | None = None
     cells: dict[str, str] = field(default_factory=dict)
-    raw_cells: dict[str, object] = field(default_factory=dict)
+    raw_cells: MutableMapping[str, object] = field(default_factory=dict)
     semantic_edit_values: dict[str, object] = field(default_factory=dict)
     editable_override: set[str] = field(default_factory=set)
     readonly_override: set[str] = field(default_factory=set)

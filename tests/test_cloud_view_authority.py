@@ -9218,6 +9218,34 @@ def test_released_flow_wire_url_survives_localized_attachment_display(loaded_win
     assert "/1" in rows[0].cells["attachment"]
     assert rows[0].raw_cells["attachment"] == url
     assert rows[0].raw_cells["flow_url"] == url
+    if packed_values:
+        from copy import deepcopy
+
+        from costflow.services.flow_column_values import FlowCellOverlay
+        from costflow.services.right_click_actions import SelectionResolver
+
+        raw = rows[0].raw_cells
+        assert isinstance(raw, FlowCellOverlay)
+        assert raw.base is snapshot.rows[0]["values"]
+        copied = deepcopy(rows[0])
+        copied.raw_cells["attachment"] = "draft"
+        assert raw["attachment"] == url
+        selection = SelectionResolver().resolve(view_key="flow", rows=[{
+            "row_id": rows[0].row_id, "record_id": 7, "cells": rows[0].cells, "raw_cells": raw}],
+            selected_row_ids=[rows[0].row_id])
+        assert selection.rows[0].flow_url == url
+        from costflow.views.grid import Grid
+
+        grid = Grid()
+        try:
+            grid.set_view_mode(ViewMode.FLOW)
+            grid.set_rows(rows)
+            exported = grid.export_snapshot("Complete FLOW")
+            assert len(exported.rows) == 1
+            assert any(cell.hyperlink == url for cell in exported.rows[0])
+        finally:
+            grid.close()
+            grid.deleteLater()
 
 
 @pytest.mark.parametrize("hidden", [set(), {"remark"}])

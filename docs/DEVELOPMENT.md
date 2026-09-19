@@ -4211,11 +4211,18 @@ for edits, exports and attachment lookup. Contract candidates bind one row at a
 time. Grid metadata retains immutable `FlowEditBindings`; removing a forbidden
 raw-amount route filters its compact binding without expanding the remaining
 routes. Other views retain their existing display-field behavior.
+Packed FLOW Grid rows expose raw cells through `FlowCellOverlay`, a mutable
+presentation mapping over the immutable verified column vector. Only private
+markers, candidate bindings and draft overrides are stored separately. Deepcopy
+retains the immutable base and isolates mutable presentation changes. Consumers
+must use mapping access rather than require a concrete raw-cell `dict`.
+The Grid's contract-candidate iterator opts into this representation; server and
+legacy candidate consumers keep their existing dictionary behavior.
 The existing isolated complete-FLOW PostgreSQL test can include real Grid-row
 preparation with `COSTFLOW_MEASURE_FLOW_GRID=1`. It reports preparation time,
 memory, complete row counts and request-through-preparation wall time separately;
 this does not include widget installation or paint and is not GUI qualification.
-This does not yet eliminate Grid display/raw-cell copies or complete the P5
+This does not yet eliminate Grid display containers or complete the P5
 whole-client memory and latency qualification.
 
 Pooled complete FLOW reads consume a named server cursor within the same

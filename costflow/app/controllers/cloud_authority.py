@@ -38,7 +38,7 @@ from costflow.services.error_guard import (
     log_exception,
     record_error_diagnostic,
 )
-from costflow.services.flow_column_values import FlowColumnValues
+from costflow.services.flow_column_values import FlowCellOverlay, FlowColumnValues
 from costflow.services.i18n import current_language, t, t_for_language
 from costflow.services.i18n import t as _ui_t
 from costflow.services.link_opening import normalize_authoritative_url
@@ -6608,6 +6608,7 @@ class CloudAuthorityMixin:
             # combinations and assembled caches reuse the same display rule.
             candidate_sources = dict(candidate_sources)
             source_rows = iter_bound_contract_candidates(source_rows, candidate_sources,
+                retain_flow_values=mode == ViewMode.FLOW,
                 allocation_lines=mode in {ViewMode.FLOW, ViewMode.COST_CODE}
                 and candidate_sources.get("contract_ledger", {}).get("allocation_selection_version") == 1)
         parsed_candidate_sources: dict[str, _SharedDropdownCandidatePayload] = {}
@@ -6622,7 +6623,7 @@ class CloudAuthorityMixin:
             if row_key in metadata:
                 raise ValueError("validated cloud snapshot contains a duplicate row identity")
             source_values = item.get("values")
-            if not isinstance(source_values, (dict, FlowColumnValues)):
+            if not isinstance(source_values, (dict, FlowColumnValues, FlowCellOverlay)):
                 source_values = {
                     str(key): value
                     for key, value in item.items()
@@ -6635,7 +6636,7 @@ class CloudAuthorityMixin:
                         "editable_fields",
                     }
                 }
-            else:
+            elif mode != ViewMode.FLOW or isinstance(source_values, dict):
                 source_values = dict(source_values)
             display_values = _cloud_display_values(
                 source_values,
@@ -6695,8 +6696,7 @@ class CloudAuthorityMixin:
                 if mode == ViewMode.OFF_PROCESS_COST:
                     semantic_edit_values["op_attributed_contract"] = " | ".join(str(value) for value in contract_ids)
             footer_own = dict(item.get("footer_own") or {})
-            raw_cells = {
-                **{str(key): value for key, value in source_values.items()},
+            raw_additions = {
                 "__footer_own": footer_own,
                 # The desktop delegate uses this presentation-only marker to
                 # avoid offering legacy local multi-select restructuring when
@@ -6704,6 +6704,9 @@ class CloudAuthorityMixin:
                 "__cloud_authoritative": True,
                 "lineage": dict(item.get("lineage") or {}),
             }
+            raw_cells = (FlowCellOverlay(source_values, raw_additions)
+                         if mode == ViewMode.FLOW and isinstance(source_values, (FlowColumnValues, FlowCellOverlay))
+                         else {**{str(key): value for key, value in source_values.items()}, **raw_additions})
             if dropdown_sources:
                 raw_cells["__cloud_dropdown_sources"] = dropdown_sources
             if mode in {ViewMode.FLOW, ViewMode.COST_CODE}:
@@ -6857,7 +6860,7 @@ class CloudAuthorityMixin:
                 seen.add(identity)
                 raw_cells = getattr(row, "raw_cells", None)
                 cells = getattr(row, "cells", None)
-                if not isinstance(raw_cells, dict) or not isinstance(cells, dict):
+                if not isinstance(raw_cells, (dict, FlowCellOverlay)) or not isinstance(cells, dict):
                     continue
                 source_values = {
                     str(key): value
@@ -8633,7 +8636,7 @@ def _display_value(
 
     language = language or current_language()
     translate = partial(t_for_language, lang=language)
-    source = source_values or {}
+    source = source_values if source_values is not None else {}
     if value is None:
         return "—" if field_key.startswith("csd_") else ""
     if field_key in {
@@ -8965,7 +8968,7 @@ def _cloud_grid_row_identity_candidates(row: Any) -> set[str]:
         if value not in {"", "-1"}:
             candidates.add(f"{attribute}:{value}")
     raw_cells = getattr(row, "raw_cells", None)
-    if isinstance(raw_cells, dict):
+    if isinstance(raw_cells, (dict, FlowCellOverlay)):
         for key in ("record_key", "project_uid", "project_id", "entity_id", "id"):
             value = str(raw_cells.get(key) or "").strip()
             if value not in {"", "-1"}:

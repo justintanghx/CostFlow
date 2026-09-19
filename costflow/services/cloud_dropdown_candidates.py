@@ -338,7 +338,7 @@ def bind_contract_candidates(rows, sources, *, allocation_lines=False):
     return list(iter_bound_contract_candidates(rows, sources, allocation_lines=allocation_lines))
 
 
-def iter_bound_contract_candidates(rows, sources, *, allocation_lines=False):
+def iter_bound_contract_candidates(rows, sources, *, allocation_lines=False, retain_flow_values=False):
     """Store one typed list per project/code scope, reused by every split row."""
     catalog = sources.get("contract_ledger") or unavailable_source_payload("contract_ledger")
     entries = {entry["id"]: entry for entry in catalog.get("entries") or ()}
@@ -351,7 +351,14 @@ def iter_bound_contract_candidates(rows, sources, *, allocation_lines=False):
             entries_by_project.setdefault(project_id, []).append(entry)
     for raw in rows:
         row = dict(raw)
-        values = dict(row.get("values") or row)
+        original_values = row.get("values") or row
+        if retain_flow_values:
+            from .flow_column_values import FlowCellOverlay, FlowColumnValues
+
+            values = (FlowCellOverlay(original_values) if isinstance(original_values, FlowColumnValues)
+                      else dict(original_values))
+        else:
+            values = dict(original_values)
         use_allocations = allocation_lines and not values.get("is_off_process")
         values["_contract_allocation_selection"] = use_allocations
         project_id = str(values.get("recognized_project_id") or values.get("project_id") or "")

@@ -1164,6 +1164,42 @@ def test_received_rows_and_delta_share_column_layout_without_mutable_value_alias
         layout["record_id"] = 1000
 
 
+def test_grid_cell_overlay_shares_facts_and_isolates_mutable_presentation():
+    from copy import deepcopy
+
+    from costflow.services.flow_column_values import FlowCellOverlay
+    from costflow.services.flow_row_store import FlowRowStore
+
+    store = FlowRowStore({}, [{"row_key": "one", "values": {"amount": "12.30", "remark": "original",
+                                                              "nested": {"raw": [1, 2]}}}])
+    base = store[0]["values"]
+    assert base.get("amount") == "12.30" and "amount" in base
+    assert base.get("missing", "fallback") == "fallback" and "missing" not in base
+    cells = FlowCellOverlay(base, {"marker": {"selected": True}})
+    cells["remark"] = "draft"
+    del cells["amount"]
+    assert cells.get("amount", "deleted") == "deleted"
+    cells["null"] = None
+    assert cells.get("null", "fallback") is None and "null" in cells
+    del cells["null"]
+    assert dict(cells) == {"remark": "draft", "nested": {"raw": [1, 2]}, "marker": {"selected": True}}
+    assert len(cells) == 3
+    copied = deepcopy(cells)
+    assert copied.base is cells.base is base
+    copied["marker"]["selected"] = False
+    copied["amount"] = "7"
+    assert copied["amount"] == "7" and "amount" not in cells
+    assert cells["marker"]["selected"] is True
+    assert base["amount"] == "12.30" and base["remark"] == "original"
+    with pytest.raises(TypeError):
+        cells["nested"]["raw"].append(3)
+    flattened = FlowCellOverlay(cells, {"other": "value"})
+    assert flattened.base is base and len(flattened) == 4
+    cells.clear()
+    assert len(cells) == 0 and dict(cells) == {}
+    assert len(base) == 3 and flattened["remark"] == "draft"
+
+
 def test_received_column_layout_budget_preserves_unusual_fields_and_nested_values():
     rows = [{"row_key": f"row-{i}", "values": {f"unusual-{i}": [i, {"text": "original"}]}}
             for i in range(260)]

@@ -19,6 +19,50 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Share verified raw FLOW values with Grid cells (2026-09-19)
+
+- The previous Grid preparation still retained one dictionary containing every
+  raw field per row. `FlowCellOverlay` now shares the immutable column vector
+  with the verified row store and holds only private presentation/candidate/draft
+  changes. Deletion and restoration operate on the overlay; deepcopy retains
+  verified facts and isolates mutable markers. Legacy dictionary rows and other
+  views keep their existing behavior. The server candidate binder is unchanged
+  unless the desktop explicitly requests retained FLOW values.
+- Added direct lookup/containment to column vectors and overlays, preserving
+  first-position, missing, null and deleted-key semantics. Raw-cell consumers for
+  language refresh and selection restoration accept the presentation mapping.
+  No protocol, canonical-hash, cache or financial algorithm changes.
+- 213 bundle/candidate/download/export checks passed before the direct-lookup
+  optimization (`.codex/flow-grid-overlay-consumers.xml`). Seventeen real-window
+  checks pass afterward, including local filtering, language, attachment URL,
+  shared-base isolation and real Grid export with the original hyperlink
+  (`.codex/flow-grid-overlay-final-ui.xml`). Mutable overlay operations have
+  focused contract coverage in the existing bundle tests.
+- Initial complete 40,003-row measurement reduced Grid extra private memory from
+  348,565,504 to 225,374,208 bytes, but preparation grew to 10,193.38 ms. Verified
+  load was 51,198.16 ms and request-through-preparation 62,265.87 ms. This is not
+  speed acceptance (`.codex/flow-grid-shared-facts.xml`); the direct-lookup candidate
+  is measured separately below. Full GUI installation/paint is still excluded.
+- Direct-lookup candidate: all 40,003 rows/root checks pass. Grid extra private
+  memory is 224,976,896 bytes (35.5% below the preceding committed Grid adapter);
+  pre-request-to-Grid peak growth is 476,741,632 bytes, still above 384 MiB.
+  Verified load is 42,878.50 ms, Grid preparation 10,624.27 ms and continuous
+  request-through-preparation 54,141.29 ms. The Grid time regression remains;
+  direct lookups have not demonstrated a timing recovery. Evidence:
+  `.codex/flow-grid-shared-facts-direct-lookup.xml`. Keep this as a measured
+  memory improvement with explicit latency debt, not performance acceptance.
+- Final bundle contract checks and staged Ruff delta checks are recorded with
+  this checkpoint. A direct whole-file Ruff run also found 44 existing annotation
+  diagnostics in `grid_columns.py`; staged comparison adds zero diagnostics.
+  No full Gate, generated-doc pass, production migration, deployment or cleanup.
+- Final bundle checks: 163 passed (`.codex/flow-grid-overlay-final-bundle.xml`).
+  A subsequent bounded same-process 3,000-row Grid comparison found repeated
+  mapping truth tests in `_display_value`: each cell requested overlay length.
+  Replacing this with a None check measured 447.20/462.47 ms versus
+  566.98/519.27 ms with the same rows. This removes unnecessary work without
+  changing empty-source lookup semantics; the last complete-scale figures above
+  precede this final small change and do not prove its end-to-end speed.
+
 ### Measure and reduce complete FLOW Grid preparation (2026-09-19)
 
 - Resolved the previous two recovery-test failures by correcting their event
