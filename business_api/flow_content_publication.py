@@ -17,6 +17,7 @@ from costflow.services.flow_bucket_hash import (
     _hash,
     bucket_id,
     prepare_flow_bucket_patch,
+    row_checksum_schema,
 )
 from costflow.services.flow_row_store import FlowValueDict, freeze_flow_value
 
@@ -33,9 +34,9 @@ class FlowContentScope:
     row_content_hash_schema: str = ""
 
     def __post_init__(self):
-        from costflow.services.flow_bucket_hash import ROW_SCHEMA
+        from costflow.services.flow_bucket_hash import ROW_SCHEMA, TEMPLATE_ROWS_SCHEMA
 
-        if self.row_content_hash_schema not in {"", ROW_SCHEMA}:
+        if self.row_content_hash_schema not in {"", ROW_SCHEMA, TEMPLATE_ROWS_SCHEMA}:
             raise ValueError("FLOW row checksum scope is unsupported")
         for value in (self.org_id, self.scope_key, self.role, self.presentation_contract_version):
             if not isinstance(value, str) or not value or value != value.strip():
@@ -68,6 +69,10 @@ def _check_context(scope, context):
             or not isinstance(context.get("payload_metadata"), dict)
             or context["payload_metadata"].get("presentation_contract_version") != scope.presentation_contract_version):
         raise ValueError("FLOW publication context differs from its scope")
+    if scope.row_content_hash_schema and row_checksum_schema(context) != scope.row_content_hash_schema:
+        raise ValueError("FLOW row algorithm differs from its publication scope")
+    if context.get("row_hash_schema") and not scope.row_content_hash_schema:
+        raise ValueError("versioned FLOW rows require negotiated publication scope")
     footer = ((context["payload_metadata"].get("presentation") or {}).get("metadata") or {}).get("authoritative_footer") or {}
     if (scope.row_content_hash_schema and (footer.get("schema_version") != "flow_footer.bucket.v1"
             or footer.get("row_content_hash_schema") != scope.row_content_hash_schema

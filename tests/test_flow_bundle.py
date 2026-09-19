@@ -962,23 +962,24 @@ def test_bundle_does_not_return_before_transport_exhaustion_or_beyond_size_limit
         read_flow_bundle([encoded])
 
 
-@pytest.mark.parametrize("flow_root,bucket_rows", [(False, False), (True, False), (True, True)])
+@pytest.mark.parametrize("flow_root,bucket_rows,template_hash", [(False, False, False), (True, False, False), (True, True, False), (True, True, True)])
 @pytest.mark.parametrize("retry", ["session", "transport"])
 @pytest.mark.parametrize("profiles", [False, True])
-def test_bundle_session_retry_preserves_stream_negotiation(flow_root, bucket_rows, retry, profiles):
+def test_bundle_session_retry_preserves_stream_negotiation(flow_root, bucket_rows, retry, profiles, template_hash):
     import httpx
 
-    metadata, payload, encoded = _bucket_row_fixture() if bucket_rows else _root_fixture() if flow_root else _fixture()
+    metadata, payload, encoded = _bucket_row_fixture(template_hash=template_hash) if bucket_rows else _root_fixture() if flow_root else _fixture()
     if profiles:
         encoded = encode_flow_bundle(metadata, payload, row_encoding="normalized-row-arrays.v4")
     calls = []
     registrations = []
+    row_schema = "flow_template_row_buckets.v1" if template_hash else "flow_row_buckets.v1"
 
     def handler(request):
         calls.append(request)
         assert request.headers.get("X-CostFlow-Flow-Root") == ("flow_bucket_root.v1" if flow_root else None)
         assert request.headers.get("X-CostFlow-Flow-Row-Encoding") == ("normalized-row-arrays.v4" if profiles else None)
-        assert request.headers.get("X-CostFlow-Flow-Row-Hash") == ("flow_row_buckets.v1" if bucket_rows else None)
+        assert request.headers.get("X-CostFlow-Flow-Row-Hash") == (row_schema if bucket_rows else None)
         if len(calls) == 1:
             if retry == "transport":
                 raise httpx.ConnectError("fixture reconnect")
@@ -995,7 +996,7 @@ def test_bundle_session_retry_preserves_stream_negotiation(flow_root, bucket_row
     adapter = HttpxCloudRuntimeAdapter(base_url="https://test", token_provider=lambda: "token",
         session_id_provider=lambda: "s1", session_registrar=register,
         client=httpx.Client(transport=httpx.MockTransport(handler)), flow_bundle_enabled=True, flow_root_enabled=flow_root,
-        flow_bucket_rows_enabled=bucket_rows, flow_row_profiles_enabled=profiles)
+        flow_bucket_rows_enabled=bucket_rows, flow_row_profiles_enabled=profiles, flow_row_hash_schema=row_schema)
     try:
         result = adapter._request("GET", "/runtime/snapshots", params={"scope_key": metadata["scope_key"]},
                                   expected_user_id="u1", _stream_flow_bundle=True, _flow_root=flow_root, _flow_bucket_rows=bucket_rows)

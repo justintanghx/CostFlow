@@ -246,7 +246,8 @@ def _isolated_flow_client(url, expected_rows, pipe, expand_edits=False, row_enco
         collector._headers = lambda: {**_headers(), "X-CostFlow-Operation-Id": "isolated-complete-flow",
             "X-CostFlow-Flow-Row-Encoding": row_encoding,
             "X-CostFlow-Presentation-Contract": PRESENTATION_CONTRACT_VERSION,
-            "X-CostFlow-Flow-Root": "flow_bucket_root.v1", "X-CostFlow-Flow-Row-Hash": "flow_row_buckets.v1"}
+            "X-CostFlow-Flow-Root": "flow_bucket_root.v1", "X-CostFlow-Flow-Row-Hash": ("flow_template_row_buckets.v1"
+                if os.environ.get("COSTFLOW_MEASURE_FLOW_TEMPLATE_HASH") == "1" else "flow_row_buckets.v1")}
         with httpx.Client(trust_env=False) as collector.client:
             request_started = time.perf_counter()
             cpu_started = time.process_time()
@@ -277,6 +278,8 @@ def _isolated_flow_client(url, expected_rows, pipe, expand_edits=False, row_enco
                 payload, elapsed, measurements = collector.request(request, {})
             cpu_ms = (time.process_time() - cpu_started) * 1000
         rows = payload["payload"]["rows"]
+        assert rows.bucket_index.row_hash_schema == ("flow_row_templates.v1"
+            if os.environ.get("COSTFLOW_MEASURE_FLOW_TEMPLATE_HASH") == "1" else "")
         assert payload["payload"]["presentation"]["authority_evidence"]["project_row_counts"] == {
             "project-1": expected_rows,
         }
@@ -1202,7 +1205,7 @@ def test_flow_notification_keeps_data_root_and_digest_rows(postgres_dsn, monkeyp
 
 
 @pytest.mark.parametrize("postgres_dsn", ["084"], indirect=True)
-@pytest.mark.parametrize("scope_key", ["project-1", "__org__", "project-1-contract", "__org__-selected", "__org__-selected-multiple", "project-1-mixed", "__org__-restricted", "__org__-peer-profile"])
+@pytest.mark.parametrize("scope_key", ["project-1", "__org__", "project-1-contract", "__org__-selected", "__org__-selected-multiple", "project-1-mixed", "__org__-restricted", "__org__-peer-profile", "project-1-template", "__org__-template"])
 def test_scalar_edit_full_flow_context_binding(postgres_dsn, monkeypatch, scope_key, record_property, tmp_path):
     import asyncio
     import json
@@ -1224,6 +1227,9 @@ def test_scalar_edit_full_flow_context_binding(postgres_dsn, monkeypatch, scope_
 
     monkeypatch.setenv("BUSINESS_PROJECT_PUBLICATION_MODE", "deferred_v1")
     monkeypatch.setenv("BUSINESS_SCALAR_EDIT_MODE", "atomic_v1")
+    template_hash = scope_key.endswith("-template")
+    if template_hash:
+        scope_key = scope_key.removesuffix("-template")
     different_profile = scope_key == "__org__-peer-profile"
     restricted = scope_key in {"__org__-restricted", "__org__-peer-profile"}
     user = UserContext(user_id="editor", role="editor" if restricted else "super_admin",
@@ -1288,7 +1294,7 @@ def test_scalar_edit_full_flow_context_binding(postgres_dsn, monkeypatch, scope_
     provider = PostgresReadModelProvider(postgres_dsn)
     events = PostgresChangeEventStore(postgres_dsn, connection_pool=repository._pool)
     headers = {**_headers(), "X-CostFlow-Flow-Bundle": "flow_bundle.v1", "X-CostFlow-Flow-Root": "flow_bucket_root.v1",
-               "X-CostFlow-Flow-Row-Hash": "flow_row_buckets.v1",
+               "X-CostFlow-Flow-Row-Hash": "flow_template_row_buckets.v1" if template_hash else "flow_row_buckets.v1",
                "X-CostFlow-Presentation-Contract": PRESENTATION_CONTRACT_VERSION}
     try:
         with _client(events, repository=repository, provider=provider, auth_backend=Auth(),
@@ -1315,6 +1321,8 @@ def test_scalar_edit_full_flow_context_binding(postgres_dsn, monkeypatch, scope_
                 return [path] if before != after else []
 
             baseline = complete()
+            legacy_headers = {**headers, "X-CostFlow-Flow-Row-Hash": "flow_row_buckets.v1"}
+            legacy_baseline = complete(legacy_headers) if template_hash and scope_key == "__org__" else None
             if restricted:
                 # project_ids are legacy edit scope, not a read restriction.
                 summary = baseline["payload"]["presentation"]["metadata"]["scope_status_summary"]
@@ -1462,6 +1470,7 @@ def test_scalar_edit_full_flow_context_binding(postgres_dsn, monkeypatch, scope_
                 preferred = preference_state.apply_preference_update(flow_scope, preferences={"hidden": ["remark"]}, revision="2")
                 assert preferred.content_hash == first.manifest.content_hash
                 assert preferred.rows is first.payload["rows"]
+                legacy_holder = [SnapshotEnvelope(_manifest_from_payload(flow_scope, legacy_baseline), legacy_baseline["payload"])] if legacy_baseline else []
                 peer_scope = CloudScope(peer_user.user_id, "local", scope_key, "flow", tuple(selected_projects))
                 peer_baseline = complete(peer_headers) if restricted else baseline
                 peer_first = SnapshotEnvelope(_manifest_from_payload(peer_scope, peer_baseline), peer_baseline["payload"])
@@ -1504,7 +1513,8 @@ def test_scalar_edit_full_flow_context_binding(postgres_dsn, monkeypatch, scope_
                         with pytest.raises(ValueError):
                             verified_scalar_delta(invalid, value_hash(invalid))
                     invalid_item = deepcopy(item)
-                    next(patch for patch in invalid_item["flow_scope_patches"] if patch["project_ids"] == selected_projects and patch.get("scope_key", "project-1") == scope_key)["receipt"]["target_root"] = "0" * 64
+                    next(patch for patch in invalid_item["flow_scope_patches"] if patch["project_ids"] == selected_projects and patch.get("scope_key", "project-1") == scope_key
+                        and patch["target_context"].get("row_hash_schema", "") == baseline["payload"]["rows"].context.get("row_hash_schema", ""))["receipt"]["target_root"] = "0" * 64
                     with pytest.raises(ValueError, match="target root"):
                         prepare_scalar_flow_candidate(base_snapshot, invalid_item, operation_id=delta["operation_id"],
                             publication=delta["flow_publication"], event=next(e for e in ack.scope_events if e.scope_key == "project-1"))
@@ -1585,6 +1595,16 @@ def test_scalar_edit_full_flow_context_binding(postgres_dsn, monkeypatch, scope_
                         assert peer_runtime._scope_versions(peer_scope)[0] == peer_runtime._scope_versions(peer_scope)[1]
                     assert peer_cache.load_current(peer_scope).manifest.content_hash == loaded.manifest.content_hash
                     assert (peer_adapter.manifest_calls, peer_adapter.snapshot_calls) == (1, 1)
+                    if legacy_holder:
+                        from costflow.services.scalar_flow_delta import assemble_flow_candidate
+
+                        old = legacy_holder[0]
+                        legacy_patch = next(patch for patch in item["flow_scope_patches"]
+                            if patch["receipt"]["base_root"] == old.manifest.content_hash)
+                        legacy_holder[0] = assemble_flow_candidate(old, legacy_patch,
+                            event_sequence=loaded.manifest.event_sequence)
+                        assert legacy_holder[0].payload["rows"] == loaded.payload["rows"]
+                        assert legacy_holder[0].manifest.content_hash != loaded.manifest.content_hash
                     return loaded
 
             assert next(row for row in baseline["payload"]["rows"] if row["row_key"] == "published-1-1")["values"]["warning_flags"] == ["unrecognized_cost_code"]
@@ -1658,8 +1678,9 @@ def test_scalar_edit_full_flow_context_binding(postgres_dsn, monkeypatch, scope_
                     assert {tuple(patch["project_ids"]) for patch in patches} == (
                         {(), ("project-1",), ("deferred-peer", "project-1")} if mixed_scopes else
                         {(), ("project-1",)} if scope_key == "project-1" else {tuple(selected_projects)})
-                    assert len(patches) == (5 if mixed_scopes else 3 if scope_key == "project-1" else 1)
-                    patch = next(patch for patch in patches if patch["project_ids"] == selected_projects and patch.get("scope_key", "project-1") == scope_key)
+                    assert len(patches) == (5 if mixed_scopes else 3 if scope_key == "project-1" else 1) + bool(legacy_baseline)
+                    patch = next(patch for patch in patches if patch["project_ids"] == selected_projects and patch.get("scope_key", "project-1") == scope_key
+                        and patch["target_context"].get("row_hash_schema", "") == baseline["payload"]["rows"].context.get("row_hash_schema", ""))
                     receipt = patch["receipt"]
                     runtime_first = apply_runtime_ack(result, field=field)
                     assert runtime_first.manifest.content_hash == receipt["target_root"]
@@ -1712,7 +1733,8 @@ def test_scalar_edit_full_flow_context_binding(postgres_dsn, monkeypatch, scope_
                         revision=revision + 1))
                     footer_deltas.append(result.authoritative["committed_delta"]["projects"]["project-1"]["flow_footer_delta"])
                     patch = next(patch for patch in result.authoritative["committed_delta"]["projects"]["project-1"]["flow_scope_patches"]
-                                 if patch["project_ids"] == selected_projects and patch.get("scope_key", "project-1") == scope_key)
+                                 if patch["project_ids"] == selected_projects and patch.get("scope_key", "project-1") == scope_key
+                        and patch["target_context"].get("row_hash_schema", "") == baseline["payload"]["rows"].context.get("row_hash_schema", ""))
                     receipt = patch["receipt"]
                     runtime_second = apply_runtime_ack(result, field=field)
                     assert runtime_second.manifest.content_hash == receipt["target_root"]
@@ -1727,6 +1749,10 @@ def test_scalar_edit_full_flow_context_binding(postgres_dsn, monkeypatch, scope_
                 record_property(f"scalar_ack_{field}_bytes", ack_bytes)
                 assert ack_bytes <= 128 * 1024
                 current = complete()
+                if legacy_holder:
+                    legacy_complete = complete(legacy_headers)
+                    assert legacy_complete["content_hash"] == legacy_holder[0].manifest.content_hash
+                    assert legacy_complete["payload"]["rows"] == current["payload"]["rows"]
                 if scope_key in {"project-1", "__org__"}:
                     assert candidate.context == current["payload"]["rows"].context
                     assert candidate.bucket_index.root == current["payload"]["rows"].bucket_index.root

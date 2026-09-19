@@ -3233,6 +3233,7 @@ class HttpxCloudRuntimeAdapter:
         flow_bundle_enabled: bool = False,
         flow_root_enabled: bool = False,
         flow_bucket_rows_enabled: bool = False,
+        flow_row_hash_schema: str = "flow_row_buckets.v1",
         flow_row_profiles_enabled: bool = False,
         flow_edit_groups_enabled: bool = False,
         flow_structure_aliases_enabled: bool = False,
@@ -3242,6 +3243,11 @@ class HttpxCloudRuntimeAdapter:
         self._flow_bundle_enabled = bool(flow_bundle_enabled)
         self._flow_root_enabled = bool(flow_root_enabled)
         self._flow_bucket_rows_enabled = bool(flow_bucket_rows_enabled)
+        if flow_row_hash_schema not in {"flow_row_buckets.v1", "flow_template_row_buckets.v1"}:
+            raise ValueError("unsupported FLOW row checksum schema")
+        if flow_row_hash_schema != "flow_row_buckets.v1" and not self._flow_bucket_rows_enabled:
+            raise ValueError("versioned FLOW rows require bucket row negotiation")
+        self._flow_row_hash_schema = flow_row_hash_schema
         self._flow_row_profiles_enabled = bool(flow_row_profiles_enabled)
         if flow_edit_groups_enabled and not self._flow_row_profiles_enabled:
             raise ValueError("FLOW edit groups require row profiles")
@@ -3683,7 +3689,7 @@ class HttpxCloudRuntimeAdapter:
         if _flow_root:
             headers["X-CostFlow-Flow-Root"] = "flow_bucket_root.v1"
         if _flow_bucket_rows:
-            headers["X-CostFlow-Flow-Row-Hash"] = "flow_row_buckets.v1"
+            headers["X-CostFlow-Flow-Row-Hash"] = self._flow_row_hash_schema
         if expected_user_id:
             headers["X-CostFlow-Expected-User-Id"] = expected_user_id
         if idempotency_key:
@@ -3727,7 +3733,7 @@ class HttpxCloudRuntimeAdapter:
         if status < 400:
             if _flow_bucket_rows and (
                 payload.get("content_hash_schema") != "flow_bucket_root.v1"
-                or (payload.get("authoritative_footer") or {}).get("row_content_hash_schema") != "flow_row_buckets.v1"
+                or (payload.get("authoritative_footer") or {}).get("row_content_hash_schema") != self._flow_row_hash_schema
                 or (payload.get("authoritative_footer") or {}).get("schema_version") != "flow_footer.bucket.v1"
             ):
                 raise SnapshotVerificationError("server did not honor the negotiated FLOW row checksum")

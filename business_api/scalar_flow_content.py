@@ -2,7 +2,7 @@
 
 from psycopg.types.json import Jsonb
 
-from costflow.services.flow_bucket_hash import ROW_SCHEMA, _hash
+from costflow.services.flow_bucket_hash import ROW_SCHEMA, TEMPLATE_ROWS_SCHEMA, _hash
 from costflow.services.runtime_presentation import PRESENTATION_CONTRACT_VERSION
 
 from .flow_content_publication import FlowContentRead, FlowContentScope, _read_inputs
@@ -36,19 +36,20 @@ async def capture_flow_change_baselines(cur, *, user, project_ids):
     protocol = FlowContentScope(user.org_id, "__org__", user.role, (), (), (),
         PRESENTATION_CONTRACT_VERSION, ROW_SCHEMA).identity
     protocol = {key: value for key, value in protocol.items()
-                if key not in {"scope_key", "role", "authorized_project_ids", "project_ids"}}
+                if key not in {"scope_key", "role", "authorized_project_ids", "project_ids", "row_content_hash_schema"}}
     await cur.execute("select scope_hash,scope_identity,manifest->>'root' as root,data_input_hash,edit_context "
         "from business_flow_content_heads where org_id=%s and scope_identity @> %s::jsonb "
+        "and scope_identity->>'row_content_hash_schema'=any(%s::text[]) "
         "and (scope_identity->>'scope_key'=any(%s::text[]) or (scope_identity->>'scope_key'='__org__' "
         "and (scope_identity->'project_ids'='[]'::jsonb or scope_identity->'project_ids' ?| %s::text[]))) "
-        "and data_input_hash is not null", (user.org_id, Jsonb(protocol), list(projects), list(projects)))
+        "and data_input_hash is not null", (user.org_id, Jsonb(protocol), [ROW_SCHEMA, TEMPLATE_ROWS_SCHEMA], list(projects), list(projects)))
     heads = {row["scope_hash"]: row for row in await cur.fetchall()}
     scopes = []
     for key, head in heads.items():
         identity = head["scope_identity"]
         scope = FlowContentScope(user.org_id, identity["scope_key"], identity["role"],
             tuple(identity["authorized_project_ids"]), tuple(identity["project_ids"]), (),
-            PRESENTATION_CONTRACT_VERSION, ROW_SCHEMA)
+            PRESENTATION_CONTRACT_VERSION, identity["row_content_hash_schema"])
         if scope.scope_hash == key and scope.identity == identity:
             scopes.append(scope)
     if not heads:

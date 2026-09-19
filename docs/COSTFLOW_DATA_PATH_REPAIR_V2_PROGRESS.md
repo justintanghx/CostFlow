@@ -19,6 +19,46 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Negotiate and publish versioned FLOW roots; measure the real terminal (2026-09-20)
+
+- Both snapshot HTTP routes accept explicit flow_template_row_buckets.v1
+  negotiation, require root authority, and include it in the snapshot cache key.
+  Materialization selects flow_row_templates.v1 before constructing its index.
+  Client adapter negotiation and session/transport retries retain the selected
+  schema and reject a server response with a different checksum domain.
+- FlowContentScope validates the new domain and binds it to the root context.
+  Existing persisted scope identities isolate legacy and template heads without
+  a new table. Scalar/source baseline capture selects both supported versions
+  and reconstructs each scope using its stored version; unknown versions are
+  excluded. Default requests and source-write cutover remain unchanged.
+- Real PG/API project and organization template edit cases pass, including
+  complete-vs-delta roots, authoritative display state, protected caches, ACK,
+  SSE and a second independent runtime. Added a coexisting legacy organization
+  head: each edit produces both algorithm-specific deltas, each reconstructs
+  its own full root, and both have the same business rows. A legacy project
+  regression passes. 231 bundle/core checks pass in
+  .codex/v2-template-hash-negotiated-contract.xml; Ruff/diff checks pass.
+  Evidence: .codex/v2-template-hash-scalar-postgres.xml and
+  .codex/v2-template-hash-mixed-legacy-postgres.xml (two cases each).
+- The full 40,003-row PG/HTTP/separate-process/actual Grid paint test passes
+  integrity, but performance still FAILS the target. Explicit template mode:
+  receipt 38,097.05ms; decode 8,583.31ms; client CPU 8,640.63ms;
+  Grid preparation 5,417.43ms; request through paint 44,786.62ms;
+  extra private peak 367.328MiB. Evidence:
+  .codex/v2-template-hash-complete-scale.xml. This does not prove improvement
+  against retained legacy 44,490.17ms/367.270MiB, and is not a reason to switch.
+- Current server stages in that sample: read 7,992.51ms, normalization
+  8,469.71ms, independent canonical parity checksum 2,982.23ms,
+  template index 5,695.09ms, bundle encoding 7,460.06ms. Some stages overlap;
+  do not sum them. The new client hash benefit did not yield a whole-path gain.
+  Investigate the server index path and the larger read/normalization work;
+  do not repeat earlier rejected float/fragment/streaming experiments unchanged.
+- New-version 200-row source completion still needs real scale verification.
+  Protocol/full-load/edit integration is implemented, not final qualification.
+  P1-P5 targets, P6-P9, final gen_docs/Gate and release remain open. No production
+  mutation, migration, signing or cleanup was performed.
+
+
 ### Bind versioned hashes through bundle readers and cache (2026-09-20)
 
 - The explicit payload row_hash_schema now becomes the root context algorithm;
