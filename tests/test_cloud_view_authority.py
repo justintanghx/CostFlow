@@ -13348,6 +13348,19 @@ def test_grid_row_copy_preserves_aliases_cycles_and_private_overlays():
     assert row.tooltips == {"choices": ["original"]}
     assert row.raw_cells["draft"] == ["pending"]
 
+    row.cell_fg = row.cell_backgrounds = {}
+    row.cell_bold = row.shared_columns = set()
+    row.extra_items = row.other_items = []
+    row.tooltips = {"style": row.cell_fg, "items": row.extra_items}
+    copied = deepcopy(row)
+    assert copied.cell_fg is copied.cell_backgrounds is copied.tooltips["style"]
+    assert copied.cell_bold is copied.shared_columns
+    assert copied.extra_items is copied.other_items is copied.tooltips["items"]
+    copied.cell_fg["amount"] = "blue"
+    copied.cell_bold.add("amount")
+    copied.extra_items.append("draft")
+    assert row.cell_fg == {} and row.cell_bold == set() and row.extra_items == []
+
 
 @pytest.mark.parametrize("grouped", [False, True], ids=["flat", "grouped"])
 @pytest.mark.parametrize("root_flow", [False, True], ids=["legacy", "immutable-root"])
@@ -13403,10 +13416,22 @@ def test_complete_cloud_flow_filter_isolates_display_through_paint(
 
         def measured(*args, **kwargs):
             started = time.perf_counter()
+            profile = None
+            if name == os.environ.get("COSTFLOW_PROFILE_FLOW_FILTER"):
+                import cProfile
+
+                profile = cProfile.Profile()
             try:
-                return original(*args, **kwargs)
+                return profile.runcall(original, *args, **kwargs) if profile is not None else original(*args, **kwargs)
             finally:
                 phases[name] = phases.get(name, 0) + (time.perf_counter() - started) * 1000
+                if profile is not None:
+                    import io
+                    import pstats
+
+                    output = io.StringIO()
+                    pstats.Stats(profile, stream=output).strip_dirs().sort_stats("cumulative").print_stats(25)
+                    record_property("cloud_flow_filter_cpu_" + name, output.getvalue())
 
         monkeypatch.setattr(window, name, measured)
 

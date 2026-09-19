@@ -19,6 +19,37 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Reduce immutable FLOW display-copy and truthiness work (2026-09-20)
+
+- Bound CPU profile of the actual immutable flat filter entry records 12.20M
+  calls, with deepcopy accounting for 6.94 profiled seconds. Empty mutable
+  metadata containers repeatedly enter generic reconstruction. Evidence:
+  .codex/v2-flow-root-filter-isolation-profile-bound.xml. The earlier file
+  without the -bound suffix did not activate profiling and is not CPU evidence.
+- GridRow now directly copies exact empty dict/list/set containers with memo
+  identity preserved; nonempty/custom/nested objects retain deepcopy. Added
+  empty aliases crossing direct fields and nested tooltips, plus private edit
+  checks to the existing cycle/alias contract. This differs from the previously
+  rejected arbitrary flat-style shortcut: it performs no per-item scalar scan.
+- FlowCellOverlay truthiness now short-circuits on a surviving base field,
+  instead of counting all private additions for every financial lookup.
+  Deletion, clear, false-valued additions and restored base keys remain exact;
+  the test rejects unnecessary override iteration with a nonempty base.
+- Final immutable 40,003-leaf real filter-to-Paint samples:
+  .codex/v2-flow-display-isolation-final-scale.xml: flat 2192.19ms, grouped
+  2807.31ms, financial binding 369.97/365.72ms. Prior protocol-matched samples
+  were 5139.64/4977.01ms. Isolation, exact order, highlight and no-download
+  assertions pass. Both still exceed 200ms; these are narrow local fixtures.
+- 181 bundle checks and 24 Qt/filter/navigation checks pass. Ruff on changed
+  service/tests passes; Grid module retains exactly its 44 pre-existing Ruff
+  findings with no additions. Diff checks pass.
+- Full PG/HTTP/independent-client end/root/count/Grid-Paint test passes:
+  .codex/v2-flow-display-isolation-complete-scale.xml. Receive 38705.03ms,
+  Grid prepare 5057.06ms, request-through-paint 44846.34ms, extra private peak
+  365.016MiB. No cold-load target achievement or demonstrated cold-load gain;
+  retained changes address display copying/lookup work. No final gen_docs/Gate
+  until complete V2 shape stabilizes, and no production mutation.
+
 ### Measure actual immutable-root FLOW filtering (2026-09-20)
 
 - The existing filter-to-Paint benchmark used legacy row dictionaries. Added

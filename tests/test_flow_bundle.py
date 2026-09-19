@@ -1320,6 +1320,13 @@ def test_grid_cell_overlay_shares_facts_and_isolates_mutable_presentation():
     assert base.get("amount") == "12.30" and "amount" in base
     assert base.get("missing", "fallback") == "fallback" and "missing" not in base
     cells = FlowCellOverlay(base, {"marker": {"selected": True}})
+    class NoIteration(dict):
+        def __iter__(self):
+            raise AssertionError("nonempty base must not enumerate overrides for truthiness")
+
+    cells.changes = NoIteration(cells.changes)
+    assert bool(cells)
+    cells.changes = dict(cells.changes)
     cells["remark"] = "draft"
     del cells["amount"]
     assert cells.get("amount", "deleted") == "deleted"
@@ -1341,6 +1348,15 @@ def test_grid_cell_overlay_shares_facts_and_isolates_mutable_presentation():
     assert flattened.base is base and len(flattened) == 4
     cells.clear()
     assert len(cells) == 0 and dict(cells) == {}
+    assert not cells
+    cells["new"] = None
+    assert cells and len(cells) == 1
+    del cells["new"]
+    assert not cells
+    cells["amount"] = 0
+    assert cells and len(cells) == 1
+    del cells["amount"]
+    assert not cells
     assert len(base) == 3 and flattened["remark"] == "draft"
 
 

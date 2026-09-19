@@ -105,6 +105,11 @@ class FlowCellOverlay(MutableMapping):
     def __len__(self):
         return len(self.base) - len(self.deleted) + sum(key not in self.base for key in self.changes)
 
+    def __bool__(self):
+        # A surviving authority field proves non-emptiness without walking
+        # every private override on each financial/display lookup.
+        return len(self.base) > len(self.deleted) or any(key not in self.base for key in self.changes)
+
     def copy(self):
         return FlowCellOverlay(self)
 

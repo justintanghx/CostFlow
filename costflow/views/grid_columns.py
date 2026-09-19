@@ -79,11 +79,20 @@ class GridRow:
 
         result = object.__new__(type(self))
         memo[id(self)] = result
-        result.__dict__.update(
-            (key, value if type(value) in (str, int, float, bool, type(None))
-             else deepcopy(value, memo))
-            for key, value in self.__dict__.items()
-        )
+        for key, value in self.__dict__.items():
+            kind = type(value)
+            if kind in (str, int, float, bool, type(None)):
+                copied = value
+            elif kind in (dict, list, set) and not value:
+                # Empty builtins have no descendants to traverse. Keep memo
+                # identity so aliased style containers remain aliased privately.
+                identity = id(value)
+                if identity not in memo:
+                    memo[identity] = kind()
+                copied = memo[identity]
+            else:
+                copied = deepcopy(value, memo)
+            result.__dict__[key] = copied
         return result
 
 
