@@ -19,6 +19,28 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Reject binary server-cursor experiment after complete FLOW measurement (2026-09-20)
+
+- Checked the retained normalization profile before changing code. Existing
+  compact edit bindings/profile sharing are already active; no repeat of prior
+  canonical/profile micro-optimizations. The database read stage remains a
+  substantial part of complete loading. Current psycopg is 3.3.4 with its binary
+  implementation, so this is not an accidental pure-Python driver fallback.
+- Experimented only with binary=True on the existing named complete-read
+  cursor. SQL, 1,000-row internal fetch batches, repeatable-read transaction,
+  exact footer and raw/normalized content checksum paths were unchanged.
+- Real 40,003-row PG/HTTP/separate client/end/EOF/root/Grid-paint test passed:
+  read 8,573.89ms; normalization 8,939.21ms; full receipt 39,712.97ms;
+  Grid preparation 5,550.62ms; request through actual paint 46,256.08ms.
+  Evidence: .codex/flow-v2-binary-cursor-scale.xml.
+- This does not improve the retained approximately 44.49s whole sample / 7.83s
+  read stage. Samples are not a paired statistical claim that binary is slower,
+  but provide no reason to retain the change. Reverted the sole product edit;
+  do not repeat binary cursor substitution absent new evidence. Current normal
+  candidate metrics stay unchanged. No source-delta, P95/network or overall V2
+  qualification; no generated-doc/full-Gate or production actions this round.
+
+
 ### Reuse identity-only readiness reads during scalar edits (2026-09-20)
 
 - Scalar preparation already captures the complete protected financial baseline,
