@@ -19,6 +19,24 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Retain the applied filtered FLOW projection (2026-09-20)
+
+- Extended the existing single retained projection to bind serialized applied
+  project/source/status/combo/header filters and sorts. It retains the actual
+  filtered presentation source, footer and download filter identity while
+  keeping the complete canonical base. Changed filters force reconstruction;
+  pending edits and the existing identity/session invalidation fences remain.
+- Nine focused navigation/filter/session checks passed. The 40,003-leaf
+  immutable-root Qt entry test passed in
+  .codex/v2-flow-filter-projection-scale.xml: unfiltered reopen 207.07ms,
+  40,002-leaf subset reopen 190.19ms, single-leaf reopen 41.76ms. Assertions
+  verify exact row order/footer, complete base preservation, no download and
+  no Grid/group/financial rebuild on matching state. A saved filter changed
+  while away forces rebuilding; clearing filters restores all leaves.
+- Ruff and diff checks passed. These are narrow local fixture reopen samples,
+  not initial filter latency, full-width memory or final qualification. Cold
+  loading, source/edit latency and the remaining P1-P9 obligations stay open.
+
 ### Exercise 100 retained-projection view switches (2026-09-20)
 
 - Extended the same real FLOW/supplier navigation test with an opt-in 100

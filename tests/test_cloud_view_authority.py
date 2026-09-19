@@ -5650,6 +5650,19 @@ def test_revisiting_loaded_view_is_local_and_does_not_download_again(
         from tests.test_cloud_runtime import _manifest
 
         payload = {**runtime.envelopes["flow"].payload, "projection_revision": "flow:r1", "complete": True}
+        from costflow.services.cloud_runtime import (
+            canonical_content_hash,
+            canonical_flow_content_hash,
+        )
+
+        payload["rows"][0]["values"]["flow_detail"] = "selected-row"
+        full_hash = canonical_flow_content_hash(payload["rows"])
+        payload["paging"].update(full_content_hash=full_hash, result_content_hash=full_hash)
+        footer = dict(payload["presentation"]["metadata"]["authoritative_footer"])
+        footer.pop("content_hash")
+        footer["result_content_hash"] = full_hash
+        payload["presentation"]["metadata"]["authoritative_footer"] = {
+            **footer, "content_hash": canonical_content_hash(footer)}
         store = FlowRowStore(bundle_root_context(
             {"scope_key": flow.project_id, "view_key": "flow", "revision": "flow:r1"}, payload), payload["rows"])
         payload["rows"] = store
@@ -5816,6 +5829,41 @@ def test_revisiting_loaded_view_is_local_and_does_not_download_again(
 
     if root_flow:
         assert window._v2_flow_display_projection is not None
+        for token, expected_count in (("cloud", count - 1), ("selected-row", 1)):
+            window._v2_grid_header_filters = {"flow_detail": HeaderFilterSpec(
+                column_key="flow_detail", selected_values={token})}
+            window._v2_grid_header_sorts = {"flow_detail": "desc"}
+            window._v2_apply_header_filters()
+            expected_ids = [row.row_id for row in window._v2_dyn_grid.grid_model().rows()]
+            expected_footer = dict(window._v2_dyn_grid._footer_model.rows()[0].cells)
+            assert len(window._v2_cloud_flow_presentation_source_rows) == expected_count
+            assert len(window._v2_base_grid_rows) == count
+            assert window._v2_flow_display_projection is not None
+            window._v2_on_view_mode_changed(ViewMode.SUPPLIER)
+            phases.clear()
+            began = time.perf_counter()
+            window._v2_on_view_mode_changed(ViewMode.FLOW)
+            window._v2_dyn_grid.viewport().repaint()
+            qapp.processEvents()
+            record_property("flow_filtered_reopen_" + token + "_ms", (time.perf_counter() - began) * 1000)
+            assert not phases
+            assert [row.row_id for row in window._v2_dyn_grid.grid_model().rows()] == expected_ids
+            assert dict(window._v2_dyn_grid._footer_model.rows()[0].cells) == expected_footer
+            assert len(window._v2_cloud_flow_presentation_source_rows) == expected_count
+            assert len(window._v2_base_grid_rows) == count
+            assert load_calls == 3
+        window._v2_on_view_mode_changed(ViewMode.SUPPLIER)
+        window._v2_header_filters_by_mode["flow"]["flow_detail"].selected_values = {"cloud"}
+        phases.clear()
+        window._v2_on_view_mode_changed(ViewMode.FLOW)
+        qapp.processEvents()
+        assert phases.get("_v2_cloud_grid_rows", 0) > 0
+        assert len(window._v2_cloud_flow_presentation_source_rows) == count - 1
+        assert load_calls == 3
+        window._v2_grid_header_filters = {}
+        window._v2_grid_header_sorts = {}
+        window._v2_apply_header_filters()
+        assert len(window._v2_cloud_flow_presentation_source_rows) == count
         model = window._v2_dyn_grid.grid_model()
         leaf = next(row for row in model.rows() if not row.is_group)
         expected = leaf.cells.get("flow_detail", "")
