@@ -785,6 +785,11 @@ class CloudAuthorityMixin:
 
     def _v2_leaf_edit_event_is_own(self, event):
         """Keep ACK proof through history, then attest its exact mutation signal."""
+        # Runtime has already replaced this signal with a verified bucket-root
+        # envelope. It is not a small canonical-JSON mutation signal; the FLOW
+        # display path below verifies and applies its explicit delta instead.
+        if getattr(event, "event_type", "") == "snapshot_reloaded":
+            return False
         if (str(getattr(event, "actor_id", "")) != self.__dict__.get("_v2_cloud_account_id")
                 or not str(getattr(event, "operation_id", ""))):
             return False
@@ -5070,7 +5075,8 @@ class CloudAuthorityMixin:
                             flat_layout=True,
                         )
                         if local_presentation:
-                            self._v2_apply_current_cloud_flow_presentation(footer=footer, incremental=True)
+                            self._v2_apply_current_cloud_flow_presentation(footer=footer, incremental=True,
+                                changed_rows=changed_grid_rows if not source_update and getattr(event, "flow_display_delta", None) is not None else None)
                         else:
                             self._v2_dyn_grid.set_footer_row(footer)
                         self._v2_cloud_financial_display = display
@@ -6447,7 +6453,7 @@ class CloudAuthorityMixin:
             self._v2_cloud_derived_row_ids.update(derived_row_ids)
         return grouped_rows, False
 
-    def _v2_apply_current_cloud_flow_presentation(self, *, footer=None, incremental=False) -> bool:
+    def _v2_apply_current_cloud_flow_presentation(self, *, footer=None, incremental=False, changed_rows=None) -> bool:
         """Repaint current verified FLOW rows locally; never request authority."""
 
         if not self._v2_cloud_authority_active():
@@ -6500,6 +6506,25 @@ class CloudAuthorityMixin:
                 footer_model = getattr(grid, "_footer_model", None)
                 footer_rows = footer_model.rows() if footer_model is not None else ()
                 footer = copy.deepcopy(footer_rows[0]) if footer_rows else None
+        model = grid.grid_model()
+        if (incremental and changed_rows is not None and working_complete and working_flat_layout
+                and self._v2_hide_split_rows and not self._v2_flow_group_by_cost_code
+                and not model.matrix_mode() and model._mode == ViewMode.FLOW
+                and bool(getattr(grid, "_authoritative_flat_layout", False))
+                and model.rowCount() == len(canonical_rows)
+                and [column.key for column in model.columns()] ==
+                    [column.key for column in visible_columns(ViewMode.FLOW, getattr(self, "_v2_hidden_keys", set()))]
+                and all(not row.is_group and str(row.raw_cells.get("row_kind") or "") not in {"group", "header"}
+                        and model.row_for_id(row.row_id) is not None for row in changed_rows)):
+            # A verified same-membership leaf delta over an unfiltered flat
+            # surface cannot change hiding/grouping. Keep the existing private
+            # display rows and isolate only the changed leaves, rather than
+            # deepcopy/reconcile the complete presentation after every edit.
+            grid.patch_authoritative_rows(rows=copy.deepcopy(changed_rows))
+            grid.set_footer_row(footer)
+            self._v2_bind_download_scope(grid, snapshot, complete=working_complete)
+            self._v2_clear_local_presentation_error(snapshot, ViewMode.FLOW, canonical_rows)
+            return True
         display_rows, flat_layout = self._v2_cloud_local_display_rows(
             canonical_rows,
             ViewMode.FLOW,

@@ -1,6 +1,8 @@
 """Opt-in V2 baseline through shipping HTTP, queue, DPAPI and main-window paths.
 
-This measures the retained product, never replaces its algorithms or assertions.
+This measures shipping paths and retains every correctness assertion. An opt-in
+GUI control uses exact named methods from a recorded Git revision; both arms
+otherwise run the same candidate and configuration.
 The database fixture refuses production targets and owns an isolated schema.
 """
 
@@ -18,6 +20,7 @@ import threading
 import time
 import traceback
 import uuid
+from datetime import UTC
 
 import pytest
 
@@ -199,6 +202,7 @@ def _server_process(dsn, pipe, stop, log):
     ):
         definitions += [(importlib.import_module(module), name) for name in names]
     detailed = contextvars.ContextVar("baseline_detail", default=True)
+    request_path = contextvars.ContextVar("baseline_request_path", default="")
     span_context = _instrument(log, definitions, enabled=detailed.get)
     # Aggregate SQL timing and short query templates, never bound parameters.
     # These timings are nested inside the body, never added to it.
@@ -239,6 +243,7 @@ def _server_process(dsn, pipe, stop, log):
     async def enter(self):
         self._baseline_started = time.perf_counter()
         self._baseline_parent = span_context.get()
+        self._baseline_request_path = request_path.get()
         return await entered(self)
 
     async def leave(self, exc_type, exc, tb):
@@ -246,6 +251,7 @@ def _server_process(dsn, pipe, stop, log):
             return await exited(self, exc_type, exc, tb)
         finally:
             _emit(log, "acquired_transaction", start=self._baseline_started, parent=self._baseline_parent,
+                  request_path=self._baseline_request_path,
                   wall_ms=(time.perf_counter() - self._baseline_started) * 1000,
                   error=exc_type.__name__ if exc_type else None)
     _AcquiredConnection.__aenter__, _AcquiredConnection.__aexit__ = enter, leave
@@ -266,6 +272,7 @@ def _server_process(dsn, pipe, stop, log):
         @app.middleware("http")
         async def observe(request, call_next):
             detailed.set(request.headers.get("x-costflow-baseline-detail", "1") == "1")
+            request_path.set(request.url.path)
             began = time.perf_counter()
             response = await call_next(request)
             _emit(log, "http_headers", path=request.url.path, start=began,
@@ -358,7 +365,8 @@ def _runtime(url, account, cache_path):
             finally:
                 _emit(str(cache_path) + ".wire.jsonl", "http_body", path=response.request.url.path,
                     request_bytes=len(response.request.content), response_bytes=received,
-                    status=response.status_code, eof=complete)
+                    status=response.status_code, eof=complete,
+                    complete_flow=response.request.url.params.get("complete_flow") == "true")
         response.iter_raw = chunks
     adapter = HttpxCloudRuntimeAdapter(base_url=url, token_provider=lambda: account,
         session_id_provider=lambda: "session-" + account,
@@ -368,7 +376,46 @@ def _runtime(url, account, cache_path):
         flow_row_profiles_enabled=True, flow_edit_groups_enabled=True, flow_structure_aliases_enabled=True,
         flow_row_hash_schema="flow_row_buckets.v1", project_facts_schema="project_facts.v3",
         client=httpx.Client(trust_env=False, timeout=240, event_hooks={"response": [observe_response]}), timeout_seconds=240)
+    submit = adapter.submit_mutation
+    def observed_submit(command, **kwargs):
+        began, error = time.perf_counter(), None
+        try:
+            return submit(command, **kwargs)
+        except BaseException as exc:
+            error = type(exc).__name__
+            raise
+        finally:
+            _emit(str(cache_path) + ".wire.jsonl", "mutation_returned", start=began,
+                  wall_ms=(time.perf_counter() - began) * 1000,
+                  client_mutation_id=command.client_mutation_id, error=error)
+    adapter.submit_mutation = observed_submit
     return HttpCloudRuntime(adapter, cache=VerifiedSnapshotStore(cache_path))
+
+
+def _legacy_gui_methods(ref):
+    """Load the exact pre-change GUI methods for an explicitly requested control.
+
+    Both arms use the same server, correctness protocol, database and GUI entry.
+    Only the ownership probe and local presentation are exchanged; both still
+    reach the real authoritative display and paint terminals.
+    """
+    import ast
+    import hashlib
+    import re
+    import subprocess
+
+    from costflow.app.controllers import cloud_authority
+
+    assert re.fullmatch(r"[0-9a-f]{40}", ref), "control requires an exact reviewed commit"
+    source = subprocess.check_output(["git", "show", ref + ":costflow/app/controllers/cloud_authority.py"], text=True, encoding="utf-8")
+    cls, = [item for item in ast.parse(source).body if isinstance(item, ast.ClassDef) and item.name == "CloudAuthorityMixin"]
+    names = {"_v2_leaf_edit_event_is_own", "_v2_apply_current_cloud_flow_presentation"}
+    methods = [item for item in cls.body if isinstance(item, ast.FunctionDef) and item.name in names]
+    assert len(methods) == len(names)
+    namespace = dict(vars(cloud_authority))
+    exec(compile(ast.Module(body=methods, type_ignores=[]), "reviewed-gui-control:" + ref, "exec"), namespace)
+    return {name: namespace[name] for name in names}, {
+        method.name: hashlib.sha256(ast.get_source_segment(source, method).encode()).hexdigest() for method in methods}
 
 
 def _peer_process(url, path, stop, pipe):
@@ -501,6 +548,12 @@ def test_unified_flow_edit_source_authoritative_baseline(postgres_dsn, monkeypat
         snapshot = window.__dict__.get("_v2_cloud_snapshot")
         result["root"] = getattr(snapshot, "content_hash", None)
         result["event_sequence"] = getattr(snapshot, "event_sequence", None)
+        history = window.__dict__.get("_v2_undo_stack")
+        result["edit_gate"] = {"silent_undo": window.__dict__.get("_v2_silent_undo"),
+            "history_pending": bool(getattr(history, "pending", None)),
+            "history_worker": getattr(history, "worker", None) is not None,
+            "active_mutation": window.__dict__.get("_v2_cloud_active_mutation") is not None,
+            "hint": window.lbl_table_hint.text()}
         return result
     peer_messages = []
     def drain_peer(pipe):
@@ -555,7 +608,15 @@ def test_unified_flow_edit_source_authoritative_baseline(postgres_dsn, monkeypat
         client_definitions += [(CloudAuthorityMixin, name) for name in (
             "_v2_cloud_grid_rows_with_metadata", "_v2_on_cloud_scope_changed",
             "_v2_on_authoritative_mutation_completed", "_v2_update_cloud_grid_editability",
-            "_v2_update_transient_read_only_state", "_v2_request_authoritative_view")]
+            "_v2_update_transient_read_only_state", "_v2_request_authoritative_view",
+            "_v2_leaf_edit_event_is_own", "_v2_cloud_financial_binding",
+            "_v2_prepare_indexed_flow_grid_updates", "_v2_publish_cloud_financial_surfaces",
+            "_v2_set_cloud_flow_presentation_source", "_v2_cloud_local_display_rows",
+            "_v2_apply_current_cloud_flow_presentation")]
+        from costflow.views.grid import Grid
+        client_definitions += [(Grid, name) for name in ("set_footer_row", "_apply_column_widths", "_update_footer_geometry")]
+        from costflow.services.cloud_view_authority import CloudAuthorityState
+        client_definitions += [(CloudAuthorityState, "_apply_flow_display_delta")]
         # Measurement wrappers are restored by monkeypatch; their return values,
         # exceptions and authority checks are untouched.
         originals = [(owner, name, getattr(owner, name)) for owner, name in client_definitions]
@@ -564,7 +625,73 @@ def test_unified_flow_edit_source_authoritative_baseline(postgres_dsn, monkeypat
             replacement = getattr(owner, name)
             setattr(owner, name, original)
             monkeypatch.setattr(owner, name, replacement)
+        gui_publications = []
+        original_dispatch = window._v2_dispatch_authoritative_mutation
+        def observe_dispatch(command):
+            result = original_dispatch(command)
+            _emit(client_log, "gui_dispatch", accepted=result, ui=diagnostics())
+            return result
+        monkeypatch.setattr(window, "_v2_dispatch_authoritative_mutation", observe_dispatch)
+        work_counters = {"whole_flow_hashes": 0, "full_grid_conversions": 0, "full_presentation_rebuilds": 0}
+        for name in ("_v2_on_cloud_scope_changed", "_v2_on_authoritative_mutation_completed"):
+            original = getattr(window, name)
+            def observe_gui(*args, _original=original, _name=name, **kwargs):
+                before = getattr(window.__dict__.get("_v2_cloud_snapshot"), "content_hash", None)
+                began = time.perf_counter()
+                try:
+                    return _original(*args, **kwargs)
+                finally:
+                    snapshot = window.__dict__.get("_v2_cloud_snapshot")
+                    event = args[-1] if args else None
+                    item = {"callback": _name, "start": began, "at": time.perf_counter(),
+                            "root": getattr(snapshot, "content_hash", None),
+                            "sequence": getattr(snapshot, "event_sequence", None),
+                            "event_type": getattr(event, "event_type", None),
+                            "actor_id": getattr(event, "actor_id", None)}
+                    if item["root"] and item["root"] != before:
+                        gui_publications.append(item)
+                    _emit(client_log, "gui_callback", **item)
+            monkeypatch.setattr(window, name, observe_gui)
+        original_grid = window._v2_cloud_grid_rows_with_metadata
+        def observe_grid(snapshot, *args, **kwargs):
+            work_counters["full_grid_conversions"] += len(snapshot.rows) >= count
+            _emit(client_log, "grid_conversion", rows=len(snapshot.rows))
+            return original_grid(snapshot, *args, **kwargs)
+        monkeypatch.setattr(window, "_v2_cloud_grid_rows_with_metadata", observe_grid)
+        original_presentation_rows = window._v2_cloud_local_display_rows
+        def observe_presentation_rows(rows, *args, **kwargs):
+            work_counters["full_presentation_rebuilds"] += len(rows) >= count
+            _emit(client_log, "presentation_rebuild", rows=len(rows))
+            return original_presentation_rows(rows, *args, **kwargs)
+        monkeypatch.setattr(window, "_v2_cloud_local_display_rows", observe_presentation_rows)
+        import costflow.services.cloud_runtime as runtime_module
+        original_hash = runtime_module.canonical_content_hash
+        def observe_hash(value):
+            if isinstance(value, dict) and isinstance(value.get("rows"), list):
+                work_counters["whole_flow_hashes"] += len(value["rows"]) >= count
+                _emit(client_log, "whole_flow_hash", rows=len(value["rows"]))
+            return original_hash(value)
+        monkeypatch.setattr(runtime_module, "canonical_content_hash", observe_hash)
         runtime = _runtime(url, "baseline-a", tmp_path / "primary.sqlite")
+        for name in ("_prepare_committed_flow_candidates", "_try_apply_scalar_flow_event", "_invalidate_authoritative_dependencies"):
+            original = getattr(runtime, name)
+            def observe_runtime(*args, _original=original, _name=name, **kwargs):
+                def state():
+                    with runtime._authority_lock:
+                        return [{"root": value.manifest.content_hash, "sequence": value.manifest.event_sequence,
+                                 "versions": runtime._scope_versions(value.manifest.scope)}
+                                for value in runtime._memory_snapshots.values()]
+                before = state()
+                began, result = time.perf_counter(), None
+                try:
+                    result = _original(*args, **kwargs)
+                    return result
+                finally:
+                    _emit(client_log, "runtime_candidate", name=_name, start=began, before=before, after=state(),
+                          result_count=len(result) if isinstance(result, tuple) else None)
+            monkeypatch.setattr(runtime, name, observe_runtime)
+        if os.environ.get("COSTFLOW_BASELINE_DETAIL") in {"0", "1"}:
+            runtime._adapter._client.headers["x-costflow-baseline-detail"] = os.environ["COSTFLOW_BASELINE_DETAIL"]
         window._v2_flow_group_by_cost_code = False
         window._v2_configure_cloud_runtime(runtime, account_id="baseline-a", org_id="local", project_id="__org__",
             authorized_project_ids=tuple(f"baseline-{i:03d}" for i in range(projects)),
@@ -597,6 +724,10 @@ def test_unified_flow_edit_source_authoritative_baseline(postgres_dsn, monkeypat
         report["complete"]["receive_verify_cache_ms"] = (load_span["at"] - began) * 1000
         report["complete"]["memory_baseline"] = dict(memory.baseline)
         report["complete"]["memory_peak"] = dict(memory.peak)
+        report["gui_configuration"] = {"hide_split_rows": window._v2_hide_split_rows,
+            "group_by_cost_code": window._v2_flow_group_by_cost_code, "columns": len(model.columns()),
+            "header_filters": len(window.__dict__.get("_v2_grid_header_filters") or {}),
+            "header_sorts": len(window.__dict__.get("_v2_grid_header_sorts") or {})}
         checkpoint()
         from costflow.views.app_widgets import SearchDialog
         search = SearchDialog(window)
@@ -703,6 +834,7 @@ def test_unified_flow_edit_source_authoritative_baseline(postgres_dsn, monkeypat
             transactions = [json.loads(line) for line in open(server_log, encoding="utf-8")]
             for sample in samples:
                 matching = [entry for entry in transactions if entry["event"] == "acquired_transaction"
+                    and entry.get("request_path") == "/mutations"
                     and sample["start"] <= entry["start"] <= sample["start"] + sample["http_ack_ms"] / 1000]
                 assert len(matching) == 1, matching
                 sample["transaction_ms"] = matching[0]["wall_ms"]
@@ -717,20 +849,57 @@ def test_unified_flow_edit_source_authoritative_baseline(postgres_dsn, monkeypat
                 assert report["server_performance"] == "passed", p95
             return
         edits = []
+        report["edits"] = edits
+        report["edit_admissions"] = []
         phase = "edit"
         # Source-only manual controls were committed by the real repository
         # before either client loaded; they are not a P95 edit sample.
         measured_repeats = repeats if "edit" in paths else 1
+        legacy_ref = os.environ.get("COSTFLOW_BASELINE_GUI_LEGACY_REF", "")
+        candidate_probe = window._v2_leaf_edit_event_is_own
+        candidate_presentation = window._v2_apply_current_cloud_flow_presentation
+        if legacy_ref:
+            from types import MethodType
+
+            legacy_methods, method_hashes = _legacy_gui_methods(legacy_ref)
+            legacy_probe = MethodType(legacy_methods["_v2_leaf_edit_event_is_own"], window)
+            legacy_display = MethodType(legacy_methods["_v2_apply_current_cloud_flow_presentation"], window)
+            def legacy_presentation(**kwargs):
+                kwargs.pop("changed_rows", None)
+                return legacy_display(**kwargs)
+            report["comparison"] = {"legacy_ref": legacy_ref, "method_sha256": method_hashes,
+                                    "samples_per_field_per_arm": repeats}
+            measured_repeats *= 2
         if os.environ.get("COSTFLOW_BASELINE_STACKS") == "1":
             import faulthandler
             stack_file = open(tmp_path / "client-stacks.txt", "w", encoding="utf-8")
             faulthandler.dump_traceback_later(15, repeat=True, file=stack_file)
         for number in range(0 if source_only else measured_repeats):
+            if os.environ.get("COSTFLOW_BASELINE_STOP_UTC"):
+                from datetime import datetime
+
+                assert datetime.now(UTC) < datetime.fromisoformat(os.environ["COSTFLOW_BASELINE_STOP_UTC"]), "approved measurement budget exhausted"
+            arm = "legacy_gui" if legacy_ref and number % 2 == 0 else "candidate"
+            monkeypatch.setattr(window, "_v2_leaf_edit_event_is_own", legacy_probe if arm == "legacy_gui" else candidate_probe)
+            monkeypatch.setattr(window, "_v2_apply_current_cloud_flow_presentation", legacy_presentation if arm == "legacy_gui" else candidate_presentation)
             for field, value in (("remark", f"Measured user note {number}"), ("split_amount", str(Decimal("101.25") + number))):
                 model = window._v2_dyn_grid.grid_model()
                 column = next(i for i, item in enumerate(model.columns()) if item.key == field)
                 cell = model.index(model.row_for_id(selected), column)
-                assert _wait_until(qapp, lambda cell=cell, model=model: bool(model.flags(cell) & Qt.ItemFlag.ItemIsEditable), timeout=30), {
+                history = window._v2_undo_stack
+                admission = {"arm": arm, "field": field, "status": "waiting", "start": time.perf_counter()}
+                report["edit_admissions"].append(admission)
+                # Grid flags alone do not authorize dispatch: a history read
+                # can still be resolving the preceding durable request. Honor
+                # the shipping controller's gate before the next user input;
+                # never clear that state or retry a rejected edit.
+                admitted = _wait_until(qapp, lambda cell=cell, model=model, history=history: (
+                    bool(model.flags(cell) & Qt.ItemFlag.ItemIsEditable)
+                    and not history.blocks_new_edits() and not history.pending), timeout=30)
+                admission.update(status="passed" if admitted else "failed",
+                                 wait_ms=(time.perf_counter() - admission["start"]) * 1000)
+                checkpoint()
+                assert admitted, {
                     "field": field, "ui": diagnostics(), "read_only": model._business_read_only,
                     "pending": model._pending_leaf_edit_busy,
                     "current_model": model is window._v2_dyn_grid.grid_model(),
@@ -742,11 +911,25 @@ def test_unified_flow_edit_source_authoritative_baseline(postgres_dsn, monkeypat
                 }
                 old_root = window._v2_cloud_snapshot.content_hash
                 began = time.perf_counter()
+                sample = {"field": field, "arm": arm, "start": began, "status": "attempted",
+                          "memory_before": dict(memory.latest)}
+                before_work = dict(work_counters)
+                edits.append(sample)
+                checkpoint()
+                sample["input_state"] = {"ui": diagnostics(),
+                    "display": str(model.rows()[cell.row()].cells.get(field)),
+                    "semantic": str(model.rows()[cell.row()].semantic_edit_values.get(field)),
+                    "proposed": value}
                 assert model.setData(cell, value), (field, diagnostics())
+                sample["dispatched"] = window.__dict__.get("_v2_cloud_active_mutation") is not None
+                sample["after_input"] = diagnostics()
+                checkpoint()
                 assert _wait_until(qapp, lambda old_root=old_root: ready() and window._v2_cloud_active_mutation is None
                     and window._v2_cloud_snapshot.content_hash != old_root, timeout=90), diagnostics()
                 target = window._v2_cloud_snapshot.content_hash
+                ready_at = time.perf_counter()
                 window._v2_dyn_grid.viewport().repaint()
+                painted_at = time.perf_counter()
                 qapp.processEvents()
                 displayed = time.perf_counter()
                 current_row = window._v2_cloud_snapshot.rows.row(selected)
@@ -756,14 +939,60 @@ def test_unified_flow_edit_source_authoritative_baseline(postgres_dsn, monkeypat
                 current_row = window._v2_cloud_snapshot.rows.row(selected)
                 actual = current_row["values"][field]
                 assert (str(actual) == value if field == "remark" else Decimal(str(actual)) == Decimal(value))
-                edits.append({"field": field, "start": began, "display_ms": (displayed - began) * 1000,
-                              "peer_ms": (peer_terminal_at() - began) * 1000,
-                              "first_display_root": target, "root": window._v2_cloud_snapshot.content_hash})
-                report["edits"] = edits
+                callbacks = [entry for entry in gui_publications if entry["root"] == target and entry["start"] >= began]
+                assert callbacks, "authority changed outside the observed GUI entry"
+                authoritative_at = min(entry["at"] for entry in callbacks)
+                peer = next(entry for entry in peer_messages if entry.get("root") == target)
+                wire = [json.loads(line) for line in open(str(tmp_path / "primary.sqlite") + ".wire.jsonl", encoding="utf-8")]
+                returned, = [entry for entry in wire if entry["event"] == "mutation_returned" and entry["start"] >= began]
+                assert returned["error"] is None
+                transactions = [json.loads(line) for line in open(server_log, encoding="utf-8")]
+                transaction, = [entry for entry in transactions if entry["event"] == "acquired_transaction"
+                    and entry.get("request_path") == "/mutations"
+                    and returned["start"] <= entry["start"] <= returned["at"]]
+                assert transaction["error"] is None
+                server_done = transaction["start"] + transaction["wall_ms"] / 1000
+                sample.update(status="passed", authority_ms=(authoritative_at - began) * 1000,
+                    ready_ms=(ready_at - began) * 1000, paint_ms=(painted_at - began) * 1000,
+                    display_ms=(displayed - began) * 1000, peer_ms=(peer_terminal_at() - began) * 1000,
+                    admission_to_display_ms=(displayed - admission["start"]) * 1000,
+                    peer_apply_ms=peer["apply_ms"], peer_memory=peer["memory_bytes"],
+                    transaction_ms=transaction["wall_ms"], http_ms=returned["wall_ms"],
+                    post_commit_authority_ms=(authoritative_at - server_done) * 1000,
+                    post_commit_paint_ms=(painted_at - server_done) * 1000,
+                    first_display_root=target, root=window._v2_cloud_snapshot.content_hash,
+                    memory_after=dict(memory.latest), memory_peak=dict(memory.peak))
+                sample["client_work"] = {key: work_counters[key] - before_work[key] for key in before_work}
                 checkpoint()
+                assert not [entry for entry in wire if entry["event"] == "http_body" and entry.get("complete_flow")
+                            and entry["at"] >= began], "ordinary edit triggered complete FLOW download"
         report["path_status"]["edit"] = "preload_repository_controls" if source_only else "correctness_passed"
         checkpoint()
         if "source" not in paths:
+            if os.environ.get("COSTFLOW_BASELINE_VERIFY_COLD") == "1":
+                final = window._v2_cloud_snapshot
+                cold = _runtime(url, "baseline-a", tmp_path / "edit-cold.sqlite")
+                try:
+                    fresh = cold.load_authoritative_snapshot(CloudScope("baseline-a", "local", "__org__", "flow"))
+                    report["edit_cold_convergence"] = {
+                        "cold_root": fresh.manifest.content_hash, "incremental_root": final.content_hash,
+                        "cold_sequence": fresh.manifest.event_sequence, "incremental_sequence": final.event_sequence,
+                        "context_equal": fresh.payload["rows"].context == final.rows.context,
+                    }
+                    checkpoint()
+                    assert fresh.manifest.content_hash == final.content_hash
+                    assert fresh.payload["rows"].context == final.rows.context
+                    assert fresh.manifest.event_sequence == final.event_sequence
+                finally:
+                    cold.close()
+            with psycopg.connect(postgres_dsn) as conn:
+                row = conn.execute("select leaf_overrides_json::jsonb->>'remark',split_amount "
+                                   "from split_rows where row_id=%s", (selected,)).fetchone()
+                assert row[0] == f"Measured user note {measured_repeats - 1}"
+                assert Decimal(str(row[1])) == Decimal("100.25") + measured_repeats
+                assert conn.execute("select count(*) from source_transactions where amount='100.25'").fetchone()[0] == count
+                financial = conn.execute("select sum((values->>'summary_dynamic_cost')::numeric) from business_project_financial_current_read").fetchone()[0]
+                assert financial == Decimal("100.25") * count + measured_repeats
             return
         phase = "source"
         # Inventory and full SQL correctness checks are outside the delta timer.
@@ -832,6 +1061,8 @@ def test_unified_flow_edit_source_authoritative_baseline(postgres_dsn, monkeypat
         report["valid_baseline"] = False
         report["path_status"][phase] = "failed"
         report["failure"] = {"type": type(exc).__name__, "message": str(exc)[:2000], "ui": diagnostics()}
+        if phase == "edit" and report.get("edits") and report["edits"][-1]["status"] != "passed":
+            report["edits"][-1].update(status="failed", error=type(exc).__name__)
         traceback.print_exc()
         raise
     finally:

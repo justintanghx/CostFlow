@@ -2542,10 +2542,14 @@ class HttpCloudRuntime:
             previously_valid = tuple(snapshot for key, snapshot in self._memory_snapshots.items()
                 if self._scope_epoch(snapshot.manifest.scope) == self._scope_validation_versions.get(key, 0))
             invalidation_version = self._invalidate_authoritative_dependencies(result.payload)
-        result = self._prepare_committed_financial_candidates(result, command, ready.user_id,
-                                                              invalidation_version=invalidation_version)
-        flow_candidates = self._prepare_committed_flow_candidates(result, command, ready.user_id,
-            invalidation_version=invalidation_version, previously_valid=previously_valid)
+            # ACK and SSE carry the same committed generation. Serialize their
+            # local invalidation/activation so neither can fence out the other
+            # halfway through verification and spuriously require a full read.
+            # The HTTP request and session checks above remain outside this lock.
+            result = self._prepare_committed_financial_candidates(result, command, ready.user_id,
+                                                                  invalidation_version=invalidation_version)
+            flow_candidates = self._prepare_committed_flow_candidates(result, command, ready.user_id,
+                invalidation_version=invalidation_version, previously_valid=previously_valid)
         from .scalar_flow_delta import scalar_flow_display_delta
 
         return replace(result, flow_display_deltas=tuple(scalar_flow_display_delta(envelope,
@@ -2810,6 +2814,11 @@ class HttpCloudRuntime:
                 raise ValueError("scalar FLOW event authority mismatch")
         except (ValueError, TypeError, KeyError) as exc:
             raise SnapshotVerificationError("scalar FLOW event verification failed") from exc
+        result = MutationResult(event.revision, event.content_hash, event.sequence, event.payload,
+            scope_events=(MutationScopeEvent(event.scope_key or scope.project_id, event.sequence, event.previous_scope_sequence),))
+        command = MutationCommand(event.operation, event.entity_type, event.entity_id, field_key=event.field_key,
+            expected_revision=event.revision, client_mutation_id=event.client_mutation_id)
+        _validate_mutation_result(result)
         key = _scope_key(scope)
         with self._authority_lock:
             current = self._memory_snapshots.get(key)
@@ -2818,14 +2827,9 @@ class HttpCloudRuntime:
             if (self._scope_epoch(scope) == self._scope_validation_versions.get(key, 0)
                     and current.manifest.event_sequence >= event.sequence):
                 return ()
-        result = MutationResult(event.revision, event.content_hash, event.sequence, event.payload,
-            scope_events=(MutationScopeEvent(event.scope_key or scope.project_id, event.sequence, event.previous_scope_sequence),))
-        command = MutationCommand(event.operation, event.entity_type, event.entity_id, field_key=event.field_key,
-            expected_revision=event.revision, client_mutation_id=event.client_mutation_id)
-        _validate_mutation_result(result)
-        epoch = self._invalidate_authoritative_dependencies(event.payload)
-        return self._prepare_committed_flow_candidates(result, command, scope.account_id,
-                                                       invalidation_version=epoch) or None
+            epoch = self._invalidate_authoritative_dependencies(event.payload)
+            return self._prepare_committed_flow_candidates(result, command, scope.account_id,
+                                                           invalidation_version=epoch) or None
 
     def _try_apply_project_event(self, scope, event):
         """Use the scalar ACK verifier for a scope-bound server notification."""

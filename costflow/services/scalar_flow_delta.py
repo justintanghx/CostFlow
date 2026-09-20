@@ -7,9 +7,25 @@ from .flow_bucket_hash import (
     _CONTEXT_BRANCHES,
     _CONTEXT_VALUES,
     CONTEXT_SCHEMA,
+    _hash,
     bundle_root_context,
 )
 from .flow_row_store import FlowRowStore
+
+_COVERAGE_REF = '["presentation","metadata","source_projection_coverage"]'
+
+
+def _coverage_replacement(patch):
+    """Bind the one permitted shared replacement to the target content root."""
+    coverage = patch.get("source_projection_coverage")
+    metadata = patch["target_context"].get("payload_metadata")
+    refs = metadata.get("shared_refs") if isinstance(metadata, dict) else None
+    if (patch.get("schema_version") != "flow_scope_patch.v3" or patch.get("scope_key") != "__org__"
+            or patch.get("project_ids") != [] or not isinstance(coverage, dict)
+            or coverage.get("complete") is not True or not isinstance(refs, dict)
+            or refs.get(_COVERAGE_REF) != _hash(coverage)):
+        raise ValueError("scalar FLOW source coverage binding mismatch")
+    return coverage
 
 
 def prepare_scalar_flow_candidate(snapshot, item, *, operation_id, publication, event):
@@ -43,10 +59,23 @@ def prepare_scalar_flow_candidate(snapshot, item, *, operation_id, publication, 
         return None
     if (receipt["base_revision"] != manifest.revision or receipt["operation_id"] != operation_id
             or receipt["base_event_sequence"] > manifest.event_sequence
-            or target["scope_key"] != manifest.scope.project_id
-            or target["payload_metadata"]["shared_refs"] != store.context["payload_metadata"]["shared_refs"]):
+            or target["scope_key"] != manifest.scope.project_id):
         raise ValueError("scalar FLOW baseline binding mismatch")
-    return assemble_flow_candidate(snapshot, patch, event_sequence=event.event_sequence)
+    base_refs = store.context["payload_metadata"]["shared_refs"]
+    target_refs = target["payload_metadata"]["shared_refs"]
+    shared_payload = None
+    if patch.get("schema_version") == "flow_scope_patch.v3":
+        from .flow_row_store import freeze_flow_value
+
+        coverage = _coverage_replacement(patch)
+        if target_refs != {**base_refs, _COVERAGE_REF: _hash(coverage)}:
+            raise ValueError("scalar FLOW unrelated shared metadata changed")
+        presentation = snapshot.payload["presentation"]
+        shared_payload = {**snapshot.payload, "presentation": {**presentation, "metadata": {
+            **presentation["metadata"], "source_projection_coverage": freeze_flow_value(coverage)}}}
+    elif target_refs != base_refs:
+        raise ValueError("scalar FLOW baseline binding mismatch")
+    return assemble_flow_candidate(snapshot, patch, event_sequence=event.event_sequence, shared_payload=shared_payload)
 
 
 def assemble_flow_candidate(snapshot, patch, *, event_sequence, shared_payload=None):
@@ -105,9 +134,11 @@ def verify_scalar_flow_patches(item, *, operation_id, publication, project):
     for patch in patches:
         if not isinstance(patch, dict):
             raise ValueError("scalar FLOW patch schema is invalid")
-        organization = patch.get("schema_version") == "flow_scope_patch.v2"
+        organization = patch.get("schema_version") in {"flow_scope_patch.v2", "flow_scope_patch.v3"}
         scope_key = "__org__" if organization else project
         fields = {"schema_version", "project_ids", "receipt", "target_context", "upserts", "deletes"}
+        if patch.get("schema_version") == "flow_scope_patch.v3":
+            fields.add("source_projection_coverage")
         selected = patch.get("project_ids")
         if (not isinstance(selected, list) or any(not isinstance(value, str) or not value or value != value.strip() for value in selected)
                 or selected != sorted(set(selected)) or selected and project not in selected):
@@ -119,6 +150,8 @@ def verify_scalar_flow_patches(item, *, operation_id, publication, project):
         r, context = patch["receipt"], patch["target_context"]
         if not isinstance(r, dict) or not isinstance(context, dict) or publication is None:
             raise ValueError("scalar FLOW patch binding is missing")
+        if patch["schema_version"] == "flow_scope_patch.v3":
+            _coverage_replacement(patch)
         if (r.get("schema_version") != "flow_content_delta.v2" or r.get("root_schema") != "flow_bucket_root.v1"
                 or r.get("event_binding") != "envelope" or "event_sequence" in r
                 or r.get("operation_id") != operation_id or context.get("scope_key") != scope_key

@@ -1537,6 +1537,68 @@ def test_scalar_edit_full_flow_context_binding(postgres_dsn, monkeypatch, scope_
                     base_snapshot = cache.load_current(flow_scope)
                     delta = ack.payload["committed_delta"]
                     item = delta["projects"]["project-1"]
+                    def selected_patch(value):
+                        matches = [patch for patch in value["flow_scope_patches"]
+                            if patch["receipt"]["base_root"] == base_snapshot.manifest.content_hash
+                            and patch["project_ids"] == selected_projects
+                            and patch.get("scope_key", "project-1") == scope_key]
+                        match, = matches
+                        return match
+
+                    bound_event = next(e for e in ack.scope_events if e.scope_key == "project-1")
+                    assert prepare_scalar_flow_candidate(base_snapshot, item, operation_id=delta["operation_id"],
+                        publication=delta["flow_publication"], event=bound_event) is not None
+                    # Same-root scopes with different selections are distinct.
+                    # Corrupt the patch this client actually consumes, including
+                    # template rows, rather than an unused same-root sibling.
+                    invalid_metadata = deepcopy(item)
+                    selected_patch(invalid_metadata)["target_context"]["payload_metadata"]["shared_refs"][
+                        '["presentation","metadata","source_projection_coverage"]'] = "0" * 64
+                    with pytest.raises(ValueError):
+                        prepare_scalar_flow_candidate(base_snapshot, invalid_metadata, operation_id=delta["operation_id"],
+                            publication=delta["flow_publication"], event=bound_event)
+                    invalid_selection = deepcopy(item)
+                    for patch in invalid_selection["flow_scope_patches"]:
+                        if patch["project_ids"] != selected_projects:
+                            patch["target_context"]["payload_metadata"]["shared_refs"][
+                                '["presentation","metadata","source_projection_coverage"]'] = "0" * 64
+                    assert prepare_scalar_flow_candidate(base_snapshot, invalid_selection, operation_id=delta["operation_id"],
+                        publication=delta["flow_publication"], event=bound_event) is not None
+                    if scope_key == "__org__" and not selected_projects:
+                        from costflow.services.flow_bucket_hash import _hash
+
+                        replacement_item = deepcopy(item)
+                        replacement_patch = selected_patch(replacement_item)
+                        replacement_patch["schema_version"] = "flow_scope_patch.v3"
+                        replacement_patch.setdefault("source_projection_coverage",
+                            deepcopy(base_snapshot.payload["presentation"]["metadata"]["source_projection_coverage"]))
+                        assert prepare_scalar_flow_candidate(base_snapshot, replacement_item,
+                            operation_id=delta["operation_id"], publication=delta["flow_publication"], event=bound_event) is not None
+                        for fault in ("body", "rehashed_body", "unrelated_reference", "scope", "old_version", "reference_shape"):
+                            invalid_coverage = deepcopy(replacement_item)
+                            altered = selected_patch(invalid_coverage)
+                            refs = altered["target_context"]["payload_metadata"]["shared_refs"]
+                            if fault in {"body", "rehashed_body"}:
+                                altered["source_projection_coverage"] = {**altered["source_projection_coverage"], "source_count": 999}
+                                if fault == "rehashed_body":
+                                    refs['["presentation","metadata","source_projection_coverage"]'] = _hash(altered["source_projection_coverage"])
+                            elif fault == "unrelated_reference":
+                                refs['["candidate_sources"]'] = "0" * 64
+                            elif fault == "scope":
+                                altered["scope_key"] = "project-1"
+                            elif fault == "reference_shape":
+                                altered["target_context"]["payload_metadata"]["shared_refs"] = []
+                            else:
+                                altered["schema_version"] = "flow_scope_patch.v2"
+                            if fault in {"scope", "old_version", "body", "reference_shape"}:
+                                invalid_ack = deepcopy(ack.payload)
+                                invalid_ack["committed_delta"]["projects"]["project-1"] = invalid_coverage
+                                with pytest.raises(ValueError):
+                                    verified_scalar_delta(invalid_ack, value_hash(invalid_ack))
+                            else:
+                                with pytest.raises(ValueError):
+                                    prepare_scalar_flow_candidate(base_snapshot, invalid_coverage,
+                                        operation_id=delta["operation_id"], publication=delta["flow_publication"], event=bound_event)
                     for key, value in (("operation_id", "wrong-operation"), ("target_revision", "999999"),
                                        ("changed_bucket_hashes", {"256": "0" * 64})):
                         invalid = deepcopy(ack.payload)
@@ -1608,6 +1670,64 @@ def test_scalar_edit_full_flow_context_binding(postgres_dsn, monkeypatch, scope_
                     assert wire_event.operation_id == event.operation_id
                     assert wire_event.scope_key == "project-1"
                     event = wire_event
+                    if scope_key == "__org__" and field == "remark":
+                        import threading
+
+                        race_adapter = RuntimeAdapter([base_snapshot.manifest], [base_snapshot])
+                        race_adapter.submit_mutation = lambda command, expected_user_id: ack
+                        race_runtime = HttpCloudRuntime(race_adapter, cache=VerifiedSnapshotStore(
+                            tmp_path / ("race-" + mutation_id + ".sqlite"), protector=_Protector()))
+                        race_runtime.load_authoritative_snapshot(flow_scope)
+                        sse_preparing, ack_invalidated = threading.Event(), threading.Event()
+                        release_sse, release_ack = threading.Event(), threading.Event()
+                        prepare = race_runtime._prepare_committed_flow_candidates
+                        invalidate = race_runtime._invalidate_authoritative_dependencies
+                        def paused_prepare(*args, **kwargs):
+                            if threading.current_thread().name == "scalar-sse":
+                                sse_preparing.set()
+                                assert release_sse.wait(5)
+                            return prepare(*args, **kwargs)
+                        def paused_invalidate(*args, **kwargs):
+                            result = invalidate(*args, **kwargs)
+                            if threading.current_thread().name == "scalar-ack":
+                                ack_invalidated.set()
+                                assert release_ack.wait(5)
+                            return result
+                        results, failures = {}, []
+                        def apply(name, call):
+                            try:
+                                results[name] = call()
+                            except BaseException as exc:
+                                failures.append(exc)
+                        with monkeypatch.context() as race:
+                            race.setattr(race_runtime, "_prepare_committed_flow_candidates", paused_prepare)
+                            race.setattr(race_runtime, "_invalidate_authoritative_dependencies", paused_invalidate)
+                            sse_thread = threading.Thread(name="scalar-sse", target=apply,
+                                args=("sse", lambda: race_runtime._try_apply_scalar_flow_event(flow_scope, event)))
+                            ack_thread = threading.Thread(name="scalar-ack", target=apply,
+                                args=("ack", lambda: race_runtime.submit_mutation(command, expected_user_id="editor")))
+                            try:
+                                sse_thread.start()
+                                assert sse_preparing.wait(5)
+                                ack_thread.start()
+                                ack_invalidated.wait(.25)
+                                release_sse.set()
+                                sse_thread.join(5)
+                                release_ack.set()
+                                ack_thread.join(5)
+                                assert not sse_thread.is_alive() and not ack_thread.is_alive()
+                                assert not failures, failures
+                                assert results["sse"], "concurrent ACK invalidation discarded the verified SSE delta"
+                                assert results["ack"].flow_display_deltas
+                                assert race_runtime.peek_verified_snapshot(flow_scope).manifest.content_hash == loaded.manifest.content_hash
+                                assert (race_adapter.manifest_calls, race_adapter.snapshot_calls) == (1, 1)
+                            finally:
+                                release_sse.set()
+                                release_ack.set()
+                                sse_thread.join(5)
+                                if ack_thread.ident is not None:
+                                    ack_thread.join(5)
+                                race_runtime.close()
                     peer_event, = list(_iter_sse_events(wire.iter_lines(), scope=peer_scope, stop_event=None))
                     peer_adapter.event_streams.append([peer_event])
                     stream = peer_runtime.subscribe_scope_changes(peer_scope,

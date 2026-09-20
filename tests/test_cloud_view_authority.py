@@ -3695,6 +3695,25 @@ def test_preference_sse_retires_old_prefetch_without_revision_regression(
     assert workers[-1]._generation == state.current_generation(scope)
 
 
+def test_complete_flow_event_is_not_rehashed_as_an_own_mutation_signal(monkeypatch):
+    from types import SimpleNamespace
+
+    from costflow.app.controllers.cloud_authority import CloudAuthorityMixin
+    from costflow.services import cloud_runtime
+
+    proof = {"operation": {"observed_operations": ("committed",)}}
+    window = SimpleNamespace(_v2_cloud_account_id="actor", _v2_cloud_leaf_edit_acks=proof)
+    event = SimpleNamespace(actor_id="actor", operation_id="committed", event_type="snapshot_reloaded",
+        content_hash="verified-bucket-root", payload={"rows": [{"row_key": "one"}]})
+
+    def reject_full_hash(_value):
+        raise AssertionError("complete FLOW was serialized as a mutation signal")
+
+    monkeypatch.setattr(cloud_runtime, "canonical_content_hash", reject_full_hash)
+    assert CloudAuthorityMixin._v2_leaf_edit_event_is_own(window, event) is False
+    assert window._v2_cloud_leaf_edit_acks is proof
+
+
 def test_preference_sse_restarts_pending_flow_query_with_new_authority(
     loaded_window,
     qapp,
@@ -7022,7 +7041,7 @@ def test_admin_flow_amount_ack_recomputes_group_and_footer_without_blank_reload(
     assert loaded_window._v2_cloud_snapshot is probe.initial_snapshot
 
 
-@pytest.mark.parametrize("root_delta", [False, "sse", "ack", "ack_after_sse", "ack_after_sse_error", "sse_grouped", "ack_grouped", "sse_filtered", "ack_filtered", "sse_filtered_out", "ack_filtered_out", "sse_code_grouped", "ack_code_grouped", "source", "source_grouped", "source_filtered", "source_filtered_out", "source_empty", "source_catalog", "source_wait", "source_wait_grouped", "source_wait_timeout", "source_wait_generation", "source_wait_inflight"])
+@pytest.mark.parametrize("root_delta", [False, "sse", "ack", "sse_hidden_flat", "ack_hidden_flat", "ack_after_sse", "ack_after_sse_error", "sse_grouped", "ack_grouped", "sse_filtered", "ack_filtered", "sse_filtered_out", "ack_filtered_out", "sse_code_grouped", "ack_code_grouped", "source", "source_grouped", "source_filtered", "source_filtered_out", "source_empty", "source_catalog", "source_wait", "source_wait_grouped", "source_wait_timeout", "source_wait_generation", "source_wait_inflight"])
 def test_cross_client_flow_amount_delta_repaints_group_and_footer_without_blank_reload(
     loaded_window, qapp, monkeypatch, root_delta
 ) -> None:
@@ -7149,7 +7168,7 @@ def test_cross_client_flow_amount_delta_repaints_group_and_footer_without_blank_
     )
     window._v2_view_mode = ViewMode.FLOW
     window._v2_flow_group_by_cost_code = not root_delta or str(root_delta).endswith(("grouped", "filtered", "filtered_out"))
-    window._v2_hide_split_rows = False
+    window._v2_hide_split_rows = str(root_delta).endswith("hidden_flat")
     filtered_out = str(root_delta).endswith("filtered_out")
     if "filtered" in str(root_delta):
         window._v2_grid_header_filters = {"flow_amount": HeaderFilterSpec(
@@ -7161,6 +7180,13 @@ def test_cross_client_flow_amount_delta_repaints_group_and_footer_without_blank_
         window.lbl_table_hint.text(),
     )
     assert window._v2_apply_current_cloud_rows_locally()
+
+    rebuilt_presentations = []
+    local_display = window._v2_cloud_local_display_rows
+    def observed_local_display(rows, *args, **kwargs):
+        rebuilt_presentations.append(len(rows))
+        return local_display(rows, *args, **kwargs)
+    monkeypatch.setattr(window, "_v2_cloud_local_display_rows", observed_local_display)
 
     from costflow.services.flow_row_store import thaw_flow_value
 
@@ -7327,6 +7353,9 @@ def test_cross_client_flow_amount_delta_repaints_group_and_footer_without_blank_
         assert window._v2_cloud_snapshot.content_hash == target.manifest.content_hash
         assert not window.__dict__.get("_v2_cloud_publication_error")
     assert resets == []
+    if str(root_delta).endswith("hidden_flat"):
+        assert rebuilt_presentations == [], "one verified leaf rebuilt the whole hidden-row presentation"
+        assert model.rows()[0] is not window._v2_cloud_flow_base_rows[0]
     assert selected.isValid() is (not filtered_out and (not source_update or source_catalog))
     if not code_edit:
         assert set(model._collapsed) == (set() if filtered_out else collapsed)

@@ -106,6 +106,13 @@ async def publish_scalar_flow_scopes(cur, *, admitted, before_image, after_image
     from .postgres_read_models import PostgresReadModelProvider
 
     financial_by_scope = {}
+    source_coverage = None
+    if any(read.scope.scope_key == "__org__" and not read.scope.project_ids for read, _, _ in admitted):
+        source_coverage = await _build_with_transaction_reader(cur, lambda fetchall:
+            PostgresReadModelProvider("", org_id=admitted[0][0].scope.org_id,
+                query_runner=fetchall, query_runner_trust_jsonb=True).source_projection_coverage())
+        if source_coverage.get("complete") is not True:
+            raise ReadModelUnavailable("scalar FLOW source coverage is incomplete")
     if financial_changed:
         for project, selected in sorted({(read.scope.scope_key, read.scope.project_ids or
                 ((read.scope.scope_key,) if read.scope.scope_key != "__org__" else ())) for read, _, _ in admitted}):
@@ -150,6 +157,12 @@ async def publish_scalar_flow_scopes(cur, *, admitted, before_image, after_image
         target = {**context, "revision": revision, "payload_metadata": {
             **metadata, "generated_at": publication["flow_created_at"], "projection_revision": revision,
             "presentation": {**presentation, "metadata": target_details}}}
+        coverage_changed = False
+        if project == "__org__" and not read.scope.project_ids:
+            coverage_key = '["presentation","metadata","source_projection_coverage"]'
+            coverage_hash = _hash(source_coverage)
+            coverage_changed = metadata["shared_refs"].get(coverage_key) != coverage_hash
+            target["payload_metadata"]["shared_refs"] = {**metadata["shared_refs"], coverage_key: coverage_hash}
         if project == "__org__" and read.scope.project_ids:
             old_row = (selected_before_images or {}).get(read.scope.project_ids)
             new_row = (selected_after_images or {}).get(read.scope.project_ids)
@@ -175,6 +188,8 @@ async def publish_scalar_flow_scopes(cur, *, admitted, before_image, after_image
             **({"scope_key": project} if project == "__org__" else {}),
             "project_ids": list(read.scope.project_ids), "receipt": receipt,
             "target_context": prepared.target_context, "upserts": [new_row], "deletes": []}
+        if coverage_changed:
+            patch.update(schema_version="flow_scope_patch.v3", source_projection_coverage=source_coverage)
         # Different permission profiles can have identical read content. Persist
         # every head, but send an identical content transition only once. The
         # scope receipt remains server-owned; edit permission is never inferred
