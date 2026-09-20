@@ -121,19 +121,22 @@ def build_cloud_financial_display(
         if authoritative_footer is not None
         else None
     )
+    eligible = []
+    detail_count = contract_count = contract_line_count = 0
+    for row in rows:
+        kind = _row_kind(row)
+        contract_count += kind == "contract"
+        contract_line_count += kind == "line"
+        if (bound_footer is None and str(getattr(row, "row_id", "") or "") != "__totals__"
+                and not _row_is_deleted(row)):
+            eligible.append(row)
+            detail_count += not bool(getattr(row, "is_group", False))
     if bound_footer is None:
         totals = {
-            key: _sum_authoritative_column(rows, key=key, view_key=view_key)
+            key: _sum_authoritative_column(eligible, key=key, view_key=view_key, rows_are_eligible=True)
             for key in amount_keys
             if key
         }
-        detail_count = sum(
-            1
-            for row in rows
-            if str(getattr(row, "row_id", "") or "") != "__totals__"
-            and not bool(getattr(row, "is_group", False))
-            and not _row_is_deleted(row)
-        )
     else:
         values = _mapping(bound_footer.get("values"))
         totals = {key: _decimal(values.get(key)) for key in amount_keys if key in values}
@@ -273,8 +276,6 @@ def build_cloud_financial_display(
         primary_key = next(iter(totals), "")
     detail_total = _float(totals.get(primary_key, Decimal()))
     revision = str(snapshot_revision or "").strip()
-    contract_count = sum(1 for row in rows if _row_kind(row) == "contract")
-    contract_line_count = sum(1 for row in rows if _row_kind(row) == "line")
     summary = cloud_financial_summary_text(
         view_key=view_key,
         detail_count=detail_count,
@@ -538,8 +539,9 @@ def _sum_authoritative_column(
     *,
     key: str,
     view_key: str,
+    rows_are_eligible: bool = False,
 ) -> Decimal:
-    eligible = [
+    eligible = rows if rows_are_eligible else [
         row
         for row in rows
         if str(getattr(row, "row_id", "") or "") != "__totals__" and not _row_is_deleted(row)
@@ -647,13 +649,13 @@ def _footer_own(row: Any) -> dict[str, Any]:
     own = getattr(row, "footer_own", None)
     if isinstance(own, Mapping):
         return dict(own)
-    raw = getattr(row, "raw_cells", {}) or {}
+    raw = _raw_cells(row)
     own = raw.get("__footer_own")
     return dict(own) if isinstance(own, Mapping) else {}
 
 
 def _flow_identity(row: Any) -> tuple[str, str]:
-    raw = getattr(row, "raw_cells", {}) or {}
+    raw = _raw_cells(row)
     return (
         str(getattr(row, "source_key", "") or raw.get("source_key") or "").strip(),
         str(getattr(row, "record_key", "") or raw.get("record_key") or "").strip(),
@@ -665,12 +667,12 @@ def _row_identity(row: Any) -> str:
 
 
 def _row_kind(row: Any) -> str:
-    raw = getattr(row, "raw_cells", {}) or {}
+    raw = _raw_cells(row)
     return str(raw.get("row_kind") or "").strip().casefold()
 
 
 def _cost_code_source_row_identity(row: Any) -> str:
-    raw = getattr(row, "raw_cells", {}) or {}
+    raw = _raw_cells(row)
     return str(
         getattr(row, "source_row_id", "") or raw.get("row_id") or getattr(row, "row_id", "") or ""
     ).strip()
@@ -687,17 +689,24 @@ def _has_numeric_value(row: Any, key: str) -> bool:
 
 
 def _raw_value(row: Any, key: str) -> Any:
-    raw = getattr(row, "raw_cells", {}) or {}
+    raw = _raw_cells(row)
     if key in raw:
         return raw[key]
     return (getattr(row, "cells", {}) or {}).get(key)
 
 
 def _row_is_deleted(row: Any) -> bool:
-    value = (getattr(row, "raw_cells", {}) or {}).get("is_deleted", False)
+    value = _raw_cells(row).get("is_deleted", False)
     if isinstance(value, str):
         return value.strip().casefold() in {"1", "true", "yes"}
     return bool(value)
+
+
+def _raw_cells(row: Any):
+    # Empty mappings already implement get/contains correctly. In particular,
+    # don't count every immutable column overlay just to read one field.
+    raw = getattr(row, "raw_cells", None)
+    return {} if raw is None else raw
 
 
 def _decimal(value: Any) -> Decimal:

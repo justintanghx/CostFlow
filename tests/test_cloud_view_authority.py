@@ -13368,10 +13368,12 @@ def test_grid_row_copy_preserves_aliases_cycles_and_private_overlays():
 
 @pytest.mark.parametrize("grouped", [False, True], ids=["flat", "grouped"])
 @pytest.mark.parametrize("root_flow", [False, True], ids=["legacy", "immutable-root"])
+@pytest.mark.parametrize("financial_rows", [False, True], ids=["blank-amounts", "financial"])
 def test_complete_cloud_flow_filter_isolates_display_through_paint(
-    loaded_window, qapp, monkeypatch, record_property, grouped, root_flow,
+    loaded_window, qapp, monkeypatch, record_property, grouped, root_flow, financial_rows,
 ):
     import os
+    from decimal import Decimal
 
     count = 40003 if os.environ.get("COSTFLOW_MEASURE_FLOW_FILTER") == "1" else 3
     window = loaded_window
@@ -13379,6 +13381,35 @@ def test_complete_cloud_flow_filter_isolates_display_through_paint(
     window._v2_hide_split_rows = False
     scope = _Scope("acct", "org", "project", "flow")
     runtime = _Runtime({"flow": _envelope(scope, marker="filter-measurement", flow_row_count=count)})
+    if financial_rows:
+        from costflow.services.cloud_runtime import (
+            canonical_content_hash,
+            canonical_flow_content_hash,
+        )
+
+        payload = runtime.envelopes["flow"].payload
+        sources = {}
+        split_total = Decimal(0)
+        for index, row in enumerate(payload["rows"]):
+            record = index // 2
+            identity = {"source_key": "lark" if record % 2 == 0 else "ramp",
+                        "record_key": f"financial-record-{record}", "record_id": record + 1}
+            flow_amount = "-100.25" if record % 2 == 0 else "20.75"
+            split_amount = "-3.01" if index % 2 == 0 else "2.02"
+            row.update(identity)
+            row["values"].update(identity, flow_amount=flow_amount, split_amount=split_amount,
+                                 recognized_cost_code_key="01-00-0000")
+            sources[(identity["source_key"], identity["record_key"])] = Decimal(flow_amount)
+            split_total += Decimal(split_amount)
+        full_hash = canonical_flow_content_hash(payload["rows"])
+        payload["paging"].update(full_content_hash=full_hash, result_content_hash=full_hash)
+        footer = dict(payload["presentation"]["metadata"]["authoritative_footer"])
+        footer.pop("content_hash")
+        footer.update(result_content_hash=full_hash,
+                      values={"flow_amount": float(sum(sources.values(), Decimal(0))), "split_amount": float(split_total)})
+        payload["presentation"]["metadata"]["authoritative_footer"] = {
+            **footer, "content_hash": canonical_content_hash(footer)}
+        runtime.envelopes["flow"] = _Envelope(_Manifest(scope, "flow:r1", _hash(payload), 7), payload)
     if root_flow:
         from costflow.services.cloud_runtime import SnapshotEnvelope
         from costflow.services.flow_bucket_hash import bundle_root_context
@@ -13415,8 +13446,8 @@ def test_complete_cloud_flow_filter_isolates_display_through_paint(
 
     monkeypatch.setattr(GridRow, "__deepcopy__", count_copy)
 
-    def measure(name):
-        original = getattr(window, name)
+    def measure(name, owner=window):
+        original = getattr(owner, name)
 
         def measured(*args, **kwargs):
             started = time.perf_counter()
@@ -13437,11 +13468,12 @@ def test_complete_cloud_flow_filter_isolates_display_through_paint(
                     pstats.Stats(profile, stream=output).strip_dirs().sort_stats("cumulative").print_stats(25)
                     record_property("cloud_flow_filter_cpu_" + name, output.getvalue())
 
-        monkeypatch.setattr(window, name, measured)
+        monkeypatch.setattr(owner, name, measured)
 
     for name in ("_v2_apply_cloud_filters_locally", "_v2_apply_header_filters_to_rows",
-                 "_v2_cloud_financial_binding"):
+                 "_v2_cloud_financial_binding", "_v2_cloud_local_display_rows"):
         measure(name)
+    measure("apply_authoritative_rows", grid)
     window._v2_grid_header_filters = {
         "flow_detail": HeaderFilterSpec(column_key="flow_detail", selected_values={"filter-measurement"})}
     base_backgrounds = [row.background for row in window._v2_base_grid_rows]
@@ -13457,6 +13489,7 @@ def test_complete_cloud_flow_filter_isolates_display_through_paint(
     qapp.processEvents()
     record_property("cloud_flow_filter_entry_to_paint_ms", (time.perf_counter() - began) * 1000)
     record_property("cloud_flow_filter_rows", count)
+    record_property("cloud_flow_filter_financial_values", financial_rows)
     for name, elapsed in phases.items():
         record_property("cloud_flow_filter_phase_" + name + "_ms", elapsed)
     assert observer.authoritative_paints > 0
@@ -13475,26 +13508,35 @@ def test_complete_cloud_flow_filter_isolates_display_through_paint(
         if count > 3:
             selected = window._v2_base_grid_rows[::2]
             selected_ids = {row.row_id for row in selected}
+            phases.clear()
             began = time.perf_counter()
             assert window._v2_apply_current_cloud_rows_locally(row_ids=selected_ids)
             grid.viewport().repaint()
             qapp.processEvents()
             record_property("cloud_flow_subset_selection_to_paint_ms", (time.perf_counter() - began) * 1000)
             record_property("cloud_flow_subset_rows", len(selected))
+            record_property("cloud_flow_subset_phases_ms", dict(phases))
             assert [row.raw_cells["_canonical_row_id"] for row in grid.grid_model().rows()
                     if not row.is_group] == [row.row_id for row in selected]
             assert window._v2_cloud_financial_display.visible_detail_count == len(selected)
-            from decimal import Decimal
-
             assert Decimal(str(window._v2_cloud_financial_display.footer_raw_cells["split_amount"])) == sum(
                 (Decimal(str(row.raw_cells["split_amount"] or 0)) for row in selected), Decimal(0))
+            if financial_rows:
+                assert Decimal(str(window._v2_cloud_financial_display.footer_raw_cells["flow_amount"])) == sum(
+                    sources.values(), Decimal(0))
+            phases.clear()
             began = time.perf_counter()
             window._v2_apply_header_filters()
             grid.viewport().repaint()
             qapp.processEvents()
             record_property("cloud_flow_subset_restore_to_paint_ms", (time.perf_counter() - began) * 1000)
+            record_property("cloud_flow_restore_phases_ms", dict(phases))
             assert len([row for row in grid.grid_model().rows() if not row.is_group]) == count
             assert window._v2_cloud_financial_display.visible_detail_count == count
+            if financial_rows:
+                restored = window._v2_cloud_financial_display.footer_raw_cells
+                assert Decimal(str(restored["split_amount"])) == split_total
+                assert Decimal(str(restored["flow_amount"])) == sum(sources.values(), Decimal(0))
             assert window._v2_cloud_snapshot is snapshot and len(runtime.scopes) == downloads
         copies.clear()
         assert window._v2_apply_current_cloud_rows_locally(row_ids={window._v2_base_grid_rows[0].row_id})

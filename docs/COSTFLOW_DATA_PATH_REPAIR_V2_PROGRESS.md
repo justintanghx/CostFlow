@@ -19,6 +19,47 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Consolidate financial-display row scans with non-empty financial evidence (2026-09-20)
+
+- Added phase timing for grouping and model installation to the existing
+  changing-subset test. The blank-amount sample's subset/restore grouping was
+  668/1,232ms, whereas Qt installation was 73/91ms. A targeted profile showed
+  that blank amounts repeatedly invoked lazy display formatting before being
+  parsed back to zero. These old synthetic timings are not real-amount proof.
+- Added an independent financial variant alongside blank rows: 40,003 leaves,
+  positive/negative cent amounts, two leaves per source record and distinct
+  source identities. The test now checks exact split sums and source-deduped
+  FLOW amounts for the 20,002-row subset and restoration of the full set.
+  Existing legacy/current and flat/grouped small paths all remain covered.
+- Before product changes, this financial variant took 1,596.42ms subset and
+  2,506.50ms restoration; footer binding 811.26/919.87ms. Its CPU profile
+  identified repeated eligibility/deletion/type/count scans and repeated
+  boolean size checks on immutable column overlays, rather than Qt painting.
+  Evidence: `.codex/v2-financial-changing-subset-scale.xml` and
+  `.codex/v2-financial-filter-footer-profile.xml`.
+- `build_cloud_financial_display` now derives eligible rows, detail count and
+  contract/line counts in one pass. Per-column ownership, split-parent
+  exclusion, source and visual-span deduplication, Decimal rules, error checks
+  and server-footer identity checks remain intact. Raw mappings are read
+  directly without repeatedly testing their length. No persistent cache added.
+- Two unprofiled real-entry runs after the change measured subset 801/816ms
+  and restore 1,727/1,790ms. Final footer stages 285.33/484.60ms; final matching
+  125.65/264.64ms and grouping 202.16/806.64ms. Other stages varied too, so not
+  all wall-clock improvement is attributed to the shared scan. Both still
+  exceed 200ms. `.codex/v2-footer-single-scan-final-scale.xml` contains final
+  ordered-row, count, amount, no-download, private-edit and paint assertions.
+- Focused cloud financial/footer tests: 42 passed. Additional shared analysis,
+  summary and fee tests: 73 passed, three failed on SQL-shape assertions.
+  The same three failures reproduced in a separate process loading the exact
+  HEAD financial-display module, without changing workspace files. They remain
+  final-Gate debt, not waived: bounded cost-code query count, fee-category SQL
+  join text and provider/runtime Qt SQL selection. Evidence:
+  `.codex/v2-footer-single-scan-focused.xml`,
+  `.codex/v2-footer-single-scan-contracts.xml`,
+  `.codex/v2-footer-baseline-failures.xml`.
+- No final Gate, generated-doc pass, production change or full memory claim.
+  STATUS reflects the stronger financial sample and the outstanding failures.
+
 ### Measure changing FLOW subsets and reject broader child retention (2026-09-20)
 
 - Extended the existing 40,003-row real Grid test beyond its all-matching
