@@ -112,6 +112,37 @@ def test_25208_source_inventory_uploads_only_200_changed_bodies(postgres_dsn, mo
                 result = await fetchall(cur)
                 if diagnostic is not None:
                     diagnostic["fetch_ms"] = (perf_counter() - fetch_started) * 1000
+                    # Measure proof amplification without retaining or logging
+                    # business identifiers. Whole proofs differ by project;
+                    # inventory their large subtrees separately.
+                    import hashlib
+
+                    components = {}
+                    for row in result:
+                        proof = row.get("input_proof")
+                        if not isinstance(proof, dict):
+                            continue
+                        inputs = proof.get("inputs")
+                        fields = {"proof": proof, "publication": proof.get("publication")}
+                        publication = proof.get("publication")
+                        if isinstance(publication, dict):
+                            fields.update({"publication." + key: value for key, value in publication.items()})
+                        if isinstance(inputs, dict):
+                            fields["versions"] = inputs.get("versions")
+                            scope = inputs.get("scope")
+                            if isinstance(scope, dict):
+                                fields.update({"scope." + key: value for key, value in scope.items()})
+                        for key, value in fields.items():
+                            encoded = json.dumps(value, sort_keys=True, separators=(",", ":"),
+                                                 ensure_ascii=False).encode("utf-8")
+                            stats = components.setdefault(key, {"bytes": 0, "copies": 0, "unique": {}})
+                            stats["bytes"] += len(encoded)
+                            stats["copies"] += 1
+                            stats["unique"][hashlib.sha256(encoded).hexdigest()] = len(encoded)
+                    diagnostic["proof_components"] = {key: {
+                        "bytes": stats["bytes"], "copies": stats["copies"],
+                        "distinct": len(stats["unique"]), "unique_bytes": sum(stats["unique"].values()),
+                    } for key, stats in components.items()}
                 return result
 
             if os.environ.get("COSTFLOW_DIAGNOSE_GENERATION_SQL") == "1":

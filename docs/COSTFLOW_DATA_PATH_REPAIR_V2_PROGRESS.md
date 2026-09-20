@@ -19,6 +19,31 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Measure shared subtrees in financial status proofs (2026-09-20)
+
+- Extended the existing opt-in generation SQL diagnostic in the source scale
+  test with component bytes, copy counts and distinct-content counts. It logs
+  no proof bodies or business identifiers and keeps no extra product cache.
+  Diagnostic EXPLAIN/inventory overhead is not performance qualification.
+- Two real 25,208-input/200-change/12-project/438-enabled runs passed retained
+  delta, amount, unchanged-peer and verified-root assertions. First inventory:
+  `.codex/v2-source-proof-component-inventory.xml`; finer publication inventory:
+  `.codex/v2-source-proof-publication-inventory.xml`.
+- Whole proofs and their input scope records/flow numbers are project-specific:
+  438 distinct proofs, 3,979,608 compact JSON bytes before and 3,918,240 after.
+  Do not treat the entire roughly 4.2MB SQL proof column as duplicate data.
+- The actual repeated subtree is publication.source_coverage: before the delta,
+  one 5,406-byte value occurs 438 times (2,367,828 bytes); afterward two values
+  occupy 5,698 unique bytes but 2,306,460 transmitted component bytes. Metadata
+  contributes 154,614 bytes for one/two distinct 353-byte objects. Project FLOW
+  identity remains distinct for every project.
+- This identifies a bounded next implementation seam: share exact publication
+  coverage values while reconstructing the original proofs for complete hash,
+  identity, version and pending/failure checks within the same DB snapshot.
+  It does not authorize dropping scope checks or altering proof hashes. No
+  product change or measured speedup yet; tests-only diagnostics need no public
+  contract regeneration. Ruff/diff checks pass; all test processes ended.
+
 ### Reject relational project-scope expansion after source terminal measurement (2026-09-20)
 
 - Reused retained normalization/read profiles, excluding previously rejected
