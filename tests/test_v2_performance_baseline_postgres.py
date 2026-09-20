@@ -34,7 +34,7 @@ def _emit(log_path, event, **values):
                                  **values}, ensure_ascii=False, default=str) + "\n")
 
 
-def _instrument(path, definitions):
+def _instrument(path, definitions, *, enabled=lambda: True):
     parent = contextvars.ContextVar("baseline_span", default=None)
     for owner, name in definitions:
         original = getattr(owner, name)
@@ -56,6 +56,8 @@ def _instrument(path, definitions):
         if inspect.iscoroutinefunction(original):
             @functools.wraps(original)
             async def measured(*args, _original=original, _state=state, _finish=finish, **kwargs):
+                if not enabled():
+                    return await _original(*args, **kwargs)
                 saved, error = _state(), None
                 try:
                     return await _original(*args, **kwargs)
@@ -67,6 +69,8 @@ def _instrument(path, definitions):
         else:
             @functools.wraps(original)
             def measured(*args, _original=original, _state=state, _finish=finish, **kwargs):
+                if not enabled():
+                    return _original(*args, **kwargs)
                 saved, error = _state(), None
                 try:
                     return _original(*args, **kwargs)
@@ -189,10 +193,14 @@ def _server_process(dsn, pipe, stop, log):
         ("business_api.financial_edit", ("prepare_scalar_edit", "publish_scalar_edit",
                                          "load_financial_inputs", "load_project_financial_inputs", "_read_scalar_flow_image",
                                          "compute_financial_patch")),
+        ("business_api.project_publication_inputs", ("global_financial_repair_required",)),
+        ("business_api.project_analysis_outputs", ("prepare_financial_publication_from_values", "_publish_project_financial_inputs")),
+        ("business_api.project_financial_versions", ("publish_versions",)),
     ):
         definitions += [(importlib.import_module(module), name) for name in names]
-    span_context = _instrument(log, definitions)
-    # Aggregate SQL round trips without recording SQL text or parameters.
+    detailed = contextvars.ContextVar("baseline_detail", default=True)
+    span_context = _instrument(log, definitions, enabled=detailed.get)
+    # Aggregate SQL timing and short query templates, never bound parameters.
     # These timings are nested inside the body, never added to it.
     import psycopg
     sql_scope = contextvars.ContextVar("baseline_sql", default=None)
@@ -205,10 +213,16 @@ def _server_process(dsn, pipe, stop, log):
         finally:
             if sample is not None:
                 sample["calls"] += 1
-                sample["execute_ms"] += (time.perf_counter() - began) * 1000
+                elapsed = (time.perf_counter() - began) * 1000
+                sample["execute_ms"] += elapsed
+                if elapsed >= 10:
+                    _emit(log, "slow_sql", parent=span_context.get(), wall_ms=elapsed,
+                          statement=" ".join(str(args[0]).split())[:180])
     psycopg.AsyncCursor.execute = measured_execute
     body = PostgresBusinessRepository._commit_mutation_in_transaction
     async def measured_body(self, *args, **kwargs):
+        if not detailed.get():
+            return await body(self, *args, **kwargs)
         sample = {"calls": 0, "execute_ms": 0.0}
         token = sql_scope.set(sample)
         began = time.perf_counter()
@@ -251,6 +265,7 @@ def _server_process(dsn, pipe, stop, log):
             read_model_provider=provider, change_event_store=events)
         @app.middleware("http")
         async def observe(request, call_next):
+            detailed.set(request.headers.get("x-costflow-baseline-detail", "1") == "1")
             began = time.perf_counter()
             response = await call_next(request)
             _emit(log, "http_headers", path=request.url.path, start=began,
@@ -453,6 +468,7 @@ def test_unified_flow_edit_source_authoritative_baseline(postgres_dsn, monkeypat
     report = {"rows": count, "projects": projects, "analysis_enabled": "all", "migration": "086_production_occ",
               "row_encoding": "normalized-row-arrays.v6", "row_hash": "flow_row_buckets.v1",
               "environment": "local shadow PostgreSQL; loopback HTTP; Windows Qt and DPAPI; synthetic corpus",
+              "server_detail": os.environ.get("COSTFLOW_BASELINE_DETAIL", "1"),
               "server_log": server_log, "worker_log": worker_log, "client_log": client_log}
     report["path_status"] = {path: "pending" if path in paths else "not_requested"
                              for path in ("load", "edit", "source", "server_edit")}
@@ -627,6 +643,10 @@ def test_unified_flow_edit_source_authoritative_baseline(postgres_dsn, monkeypat
             for number in range(control_repeats):
                 for field, value in (("remark", f"Measured user note {number}"),
                                      ("split_amount", str(Decimal("101.25") + number))):
+                    detail_mode = os.environ.get("COSTFLOW_BASELINE_DETAIL", "1")
+                    assert detail_mode in {"0", "1", "compare"}
+                    detail = number % 2 if detail_mode == "compare" else int(detail_mode)
+                    runtime._adapter._client.headers["x-costflow-baseline-detail"] = str(detail)
                     descriptor = metadata["field_mutations"][field]
                     identity = uuid.uuid4().hex
                     command = MutationCommand(operation=descriptor["operation"], entity_type=descriptor["entity_type"],
@@ -650,7 +670,7 @@ def test_unified_flow_edit_source_authoritative_baseline(postgres_dsn, monkeypat
                     assert _wait_until(qapp, peer_received_target, timeout=90), peer_messages[-3:]
                     receipt_at = next(item["at"] for item in peer_messages if item.get("root") == target)
                     samples.append({"field": field, "start": began, "http_ack_ms": (acknowledged - began) * 1000,
-                                    "peer_ms": (receipt_at - began) * 1000, "root": target})
+                                    "peer_ms": (receipt_at - began) * 1000, "root": target, "detail": bool(detail)})
                     revision = response.revision
                     report["server_edits"] = samples
                     checkpoint()
@@ -663,6 +683,38 @@ def test_unified_flow_edit_source_authoritative_baseline(postgres_dsn, monkeypat
                 financial = conn.execute("select sum((values->>'summary_dynamic_cost')::numeric) from business_project_financial_current_read").fetchone()[0]
                 assert financial == Decimal("100.25") * count + control_repeats
             report["path_status"]["server_edit"] = "correctness_passed"
+            # A peer accepting the same incremental root does not prove parity
+            # with a fresh authoritative read (including every metadata field).
+            if os.environ.get("COSTFLOW_BASELINE_VERIFY_COLD") == "1":
+                cold = _runtime(url, "baseline-a", tmp_path / "edit-cold.sqlite")
+                try:
+                    fresh = cold.load_authoritative_snapshot(CloudScope("baseline-a", "local", "__org__", "flow"))
+                    report["edit_cold_convergence"] = {
+                        "cold_root": fresh.manifest.content_hash, "incremental_root": target,
+                        "cold_sequence": fresh.manifest.event_sequence,
+                        "context_equal": fresh.payload["rows"].context == patch["target_context"],
+                    }
+                    checkpoint()
+                    assert fresh.manifest.content_hash == target
+                    assert fresh.payload["rows"].context == patch["target_context"]
+                finally:
+                    cold.close()
+            import math
+            transactions = [json.loads(line) for line in open(server_log, encoding="utf-8")]
+            for sample in samples:
+                matching = [entry for entry in transactions if entry["event"] == "acquired_transaction"
+                    and sample["start"] <= entry["start"] <= sample["start"] + sample["http_ack_ms"] / 1000]
+                assert len(matching) == 1, matching
+                sample["transaction_ms"] = matching[0]["wall_ms"]
+                assert matching[0]["error"] is None
+            p95 = {field: sorted(sample["transaction_ms"] for sample in samples if sample["field"] == field)[
+                math.ceil(control_repeats * .95) - 1] for field in ("remark", "split_amount")}
+            report["server_transaction_p95_ms"] = p95
+            target_ms = float(os.environ.get("COSTFLOW_BASELINE_SERVER_TARGET_MS", "0"))
+            if target_ms:
+                report["server_performance"] = "passed" if all(value <= target_ms for value in p95.values()) else "failed"
+                checkpoint()
+                assert report["server_performance"] == "passed", p95
             return
         edits = []
         phase = "edit"
