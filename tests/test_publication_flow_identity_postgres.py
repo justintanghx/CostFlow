@@ -857,9 +857,9 @@ def test_flow_patch_normalization_matches_full_contract_presentation(postgres_ds
     _run_async(exercise())
 
 
-@pytest.mark.parametrize("postgres_dsn", ["080", "083"], indirect=True)
+@pytest.mark.parametrize("postgres_dsn", ["080", "083", "086_production_occ"], indirect=True)
 @pytest.mark.parametrize("scope_key", ["project-1", "__org__"])
-def test_complete_flow_api_registers_fenced_digest_baseline(postgres_dsn, monkeypatch, scope_key):
+def test_complete_flow_api_registers_fenced_digest_baseline(postgres_dsn, monkeypatch, scope_key, request):
     import asyncio
     import selectors
 
@@ -888,6 +888,9 @@ def test_complete_flow_api_registers_fenced_digest_baseline(postgres_dsn, monkey
     events = PostgresChangeEventStore(postgres_dsn, connection_pool=repository._pool)
     params = {"scope_key": scope_key, "view_key": "flow", "complete_flow": "true"}
     headers = {**_headers(), "X-CostFlow-Flow-Bundle": "flow_bundle.v1", "X-CostFlow-Flow-Root": "flow_bucket_root.v1"}
+    if request.node.callspec.params["postgres_dsn"] == "086_production_occ":
+        headers.update({"X-CostFlow-Flow-Row-Hash": "flow_row_buckets.v1",
+                        "X-CostFlow-Flow-Row-Encoding": "normalized-row-arrays.v6"})
     try:
         with _client(events, repository=repository, provider=provider, auth_backend=Auth(),
                      backend_options={"loop_factory": lambda: asyncio.SelectorEventLoop(selectors.SelectSelector())}) as client:
@@ -933,6 +936,13 @@ def test_complete_flow_api_registers_fenced_digest_baseline(postgres_dsn, monkey
                 assert not client.app.state.runtime_snapshot_cache._entries
                 unknown = client.get("/runtime/snapshots/manifest", params={**params, "scope_key": "unknown-project"}, headers=headers)
                 assert unknown.status_code == 400 and unknown.json()["code"] == "invalid_runtime_snapshot"
+            assert client.portal.call(state) == saved
+
+            # A second process/cache miss must register the same authority,
+            # not just reuse the first response's encoded bytes.
+            with client.stream("GET", "/runtime/snapshots", params=params, headers=headers) as response:
+                assert response.status_code == 200
+                assert read_flow_bundle(response.iter_raw())["content_hash"] == complete["content_hash"]
             assert client.portal.call(state) == saved
 
             async def corrupt_metadata():
@@ -1990,7 +2000,7 @@ def test_flow_compact_context_patch_uses_persisted_baseline_and_rolls_back(postg
     _run_async(exercise())
 
 
-@pytest.mark.parametrize("postgres_dsn", ["080"], indirect=True)
+@pytest.mark.parametrize("postgres_dsn", ["080", "086_production_occ"], indirect=True)
 def test_complete_flow_registration_advances_before_notification_delivery(postgres_dsn):
     from business_api.flow_content_publication import FlowContentScope, persist_flow_content_index
     from costflow.services.flow_bucket_hash import ROW_SCHEMA, bundle_root_context

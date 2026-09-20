@@ -7022,7 +7022,7 @@ def test_admin_flow_amount_ack_recomputes_group_and_footer_without_blank_reload(
     assert loaded_window._v2_cloud_snapshot is probe.initial_snapshot
 
 
-@pytest.mark.parametrize("root_delta", [False, "sse", "ack", "sse_grouped", "ack_grouped", "sse_filtered", "ack_filtered", "sse_filtered_out", "ack_filtered_out", "sse_code_grouped", "ack_code_grouped", "source", "source_grouped", "source_filtered", "source_filtered_out", "source_empty", "source_catalog", "source_wait", "source_wait_grouped", "source_wait_timeout", "source_wait_generation"])
+@pytest.mark.parametrize("root_delta", [False, "sse", "ack", "ack_after_sse", "ack_after_sse_error", "sse_grouped", "ack_grouped", "sse_filtered", "ack_filtered", "sse_filtered_out", "ack_filtered_out", "sse_code_grouped", "ack_code_grouped", "source", "source_grouped", "source_filtered", "source_filtered_out", "source_empty", "source_catalog", "source_wait", "source_wait_grouped", "source_wait_timeout", "source_wait_generation"])
 def test_cross_client_flow_amount_delta_repaints_group_and_footer_without_blank_reload(
     loaded_window, qapp, monkeypatch, root_delta
 ) -> None:
@@ -7289,7 +7289,20 @@ def test_cross_client_flow_amount_delta_repaints_group_and_footer_without_blank_
         if source_timeout:
             assert _wait_until(qapp, lambda: len(reloaded) == 1, timeout=6.0)
             assert not timer.isActive() and window._v2_cloud_showing_last_known
-    if str(root_delta).startswith("ack"):
+    if root_delta in {"ack_after_sse", "ack_after_sse_error"}:
+        window._v2_cloud_active_mutation = {"generation": 23, "context": {"leaf_edit_contract": {"field_key": "remark"}}}
+        window._v2_update_cloud_grid_editability()
+        assert model._pending_leaf_edit_busy and model._business_read_only
+        window._v2_on_cloud_scope_changed(17, scope, event)
+        assert window._v2_cloud_snapshot.content_hash == target.manifest.content_hash
+        if root_delta == "ack_after_sse_error":
+            window._v2_cloud_publication_error = "unavailable"
+        window._v2_on_authoritative_mutation_completed(23, SimpleNamespace(
+            flow_display_deltas=(event.flow_display_delta,), payload={}))
+        assert window._v2_cloud_active_mutation is None
+        assert not model._pending_leaf_edit_busy
+        assert model._business_read_only is (root_delta == "ack_after_sse_error")
+    elif str(root_delta).startswith("ack"):
         assert window._v2_apply_committed_flow_display(SimpleNamespace(
             flow_display_deltas=(event.flow_display_delta,),
             payload={"committed_delta": {"client_mutation_id": "display-ack", "operation_id": "display-operation"}}))

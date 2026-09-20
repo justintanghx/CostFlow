@@ -7882,6 +7882,10 @@ class CloudAuthorityMixin:
             self._v2_request_authoritative_view(
                 preserve_verified_surface=preserve_verified_surface,
             )
+        else:
+            # SSE can publish the result before its ACK retires the active
+            # request. Re-evaluate all fences even when no reread is needed.
+            self._v2_update_cloud_grid_editability()
 
     def _v2_apply_completed_cloud_preference(self, entry, result) -> ViewMode | None:
         """Apply a preference mutation acknowledgement without reloading rows."""
