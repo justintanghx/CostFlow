@@ -19,6 +19,30 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Reject producer-typed profile comparison shortcut (2026-09-20)
+
+- Rechecked the complete-read architecture: durable FLOW content heads contain
+  hash indexes/metadata, not a current complete row body. They cannot supply a
+  correct cold full transfer without building rows. No cache shortcut added.
+  The host had no remaining Python test process, 18% instantaneous CPU load
+  and about 3GB free physical memory; this is not a load trace or an excuse
+  to relax the target.
+- Tested eliminating recursive JSON type comparison only for profile fields
+  whose fixed types are constructed by the server normalizer. Arbitrary
+  tooltips and unknown fields retained strict comparison. 254 focused checks
+  passed, including added canonical parity for 1, 1.0, true, 0.0 and -0.0 in
+  tooltip parameters. `.codex/v2-typed-profile-focused.xml`.
+- Actual 40,003-row PG/HTTP/independent client/Grid paint passed correctness:
+  receipt 39,582.27ms, decode 10,083.22ms, Grid prepare 6,239.21ms, paint terminal
+  47,243.42ms. Normalization 8,864.93ms, read 7,615.35ms, index 5,445.90ms,
+  encoding 8,059.91ms. `.codex/v2-typed-profile-complete.xml`. No normalization
+  or complete-terminal improvement established; unchanged stages also varied.
+- Withdrew both product edits exactly. Retained only the new tooltip parity
+  test, which passes again on restored product code in
+  `.codex/v2-typed-profile-retained-parity.xml`. Do not repeat this shortcut.
+  No full Gate, gen_docs, production change or cleanup. All processes ended;
+  full scope and targets remain unchanged.
+
 ### Reject query-local source coverage transport sharing (2026-09-20)
 
 - Tested sharing the measured 2.37MB repeated source-coverage subtree inside

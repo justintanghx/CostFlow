@@ -63,6 +63,8 @@
 
 已排除的实验见PROGRESS，不因耗时未达标重复：规范化批次搬移、手工canonical拼接、冻结/hash重叠、33字段直接列映射、供应商覆盖GROUP BY、原生字节片段缓存等。当前同数据编码对照原生约4.6秒、标准约5.8秒，保留原生编码器。既有Grid模块44项Ruff提示未增加；最终Gate尚未运行。
 
+固定类型样式字段跳过重复类型比较的实验也已撤回：40,003行接收39.58秒、实际绘制47.24秒、规范化8.86秒，未证明收益（`.codex/v2-typed-profile-complete.xml`）。仅保留tooltip数值类型与负零的canonical一致性检查，保留候选性能基准不变。
+
 ## 工作区与资源边界
 
 沿用 `C:\Users\thuai\Code_project\CostFlow` 的 `codex/costflow-data-path-repair-v2`；交接时实时核对HEAD/远端/dirty/执行者，历史HEAD不授予重置权限。不重做main、不新增无故worktree、不清理用户文件。保留 `.codex/`、`.costflow-release/`。本地测试容器/影子PG不是生产验收；生产迁移、部署、签名、清理仍需AGENTS.md规定的明确授权及恢复路径。

@@ -137,6 +137,22 @@ def test_consumed_flow_normalization_releases_processed_rows_and_matches_referen
     assert result["rows"][0]["field_revisions"] is result["rows"][1]["field_revisions"]
 
 
+def test_owned_flow_profiles_preserve_json_distinct_tooltip_scalars():
+    from copy import deepcopy
+
+    from business_api.change_events import canonical_content_hash
+    from business_api.runtime_snapshots import normalize_runtime_snapshot
+
+    native = {"source_complete": True, "details": [
+        {"row_id": f"row-{index}", "record_id": index + 1, "level": 0,
+         "tooltips": {"remark": {"message_key": "test", "params": {"value": value}}}}
+        for index, value in enumerate((1, 1.0, True, 0.0, -0.0))]}
+    expected = normalize_runtime_snapshot("flow", deepcopy(native))
+    actual = normalize_runtime_snapshot("flow", native, consume_flow_rows=True)
+    assert canonical_content_hash(actual) == canonical_content_hash(expected)
+    assert len({canonical_content_hash(row["tooltips"]) for row in actual["rows"]}) == 5
+
+
 @pytest.mark.parametrize("allocation", [False, True])
 @pytest.mark.parametrize("options", ["", "contract_lines:project-a"])
 def test_direct_flow_authority_preserves_routes_and_builds_only_unique_templates(monkeypatch, allocation, options):
