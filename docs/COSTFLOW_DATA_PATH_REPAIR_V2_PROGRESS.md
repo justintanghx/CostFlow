@@ -19,6 +19,35 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Reject relational project-scope expansion after source terminal measurement (2026-09-20)
+
+- Reused retained normalization/read profiles, excluding previously rejected
+  profile-key and driver conversion experiments. Source SQL evidence identified
+  the batch financial-status query as the largest accumulated query: two calls
+  at 554ms in the template-hash source measurement. The retained EXPLAIN report
+  estimated two rows for 438 projects and showed 95,703/186,150 rejected join
+  pairs. This justified testing a relational scope rather than a hidden array.
+- Temporarily changed the materialized requested scope from one project array
+  to unnest rows with equality joins, retaining every selected project, proof,
+  status and financial check. Twelve relevant real PostgreSQL checks passed.
+  Two additional 8/438-project checks compared every returned raw field with
+  the old query in the same database snapshot and passed. Evidence:
+  `.codex/v2-status-relational-scope-focused.xml` and
+  `.codex/v2-status-relational-scope-parity.xml`.
+- Full 25,208-source/200-change/12-project/438-enabled measurement passed
+  correctness but not performance: commit 1,691.46ms, financial publication
+  6,522.36ms, verified FLOW candidate 6,727.67ms; target status query two calls
+  621.91ms. Existing comparable candidate time was 6,647ms. No end-to-end or
+  target-query gain established; neither sample includes GUI paint.
+  `.codex/v2-status-relational-scope-scale.xml` records the complete result.
+- Withdrew both product and experimental comparison-test edits exactly; no
+  optimization retained. Do not repeat array-to-relation expansion alone.
+  The retained diagnostic also shows roughly 4.2MB of proof columns per batch;
+  reducing duplicate proof transport/processing is a separate possible seam,
+  requiring exact validation and transaction-snapshot preservation.
+- Product remains at 867f6bd1. No full Gate, generated-doc pass, production
+  mutation or cleanup. All test processes ended; V2 remains incomplete.
+
 ### Align analysis query contracts with current scoped facts (2026-09-20)
 
 - Resolved the three SQL-shape failures recorded below. The current query
