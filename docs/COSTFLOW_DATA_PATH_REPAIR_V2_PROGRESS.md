@@ -19,6 +19,35 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Check timing variability and reject shared generated FLOW styles (2026-09-20)
+
+- Read-only host/container checks found no remaining test process, about
+  3.2GB available physical memory, no PostgreSQL container CPU/memory limit,
+  and an idle container using 1.163GiB. Brief paging samples ranged from zero
+  to 175 input pages/second; they do not establish a paging cause. No other
+  application was stopped and no resources were expanded or cleaned.
+- Existing slow measurements also consumed more CPU time: original client
+  decode wall/CPU was 9,744/9,906ms, adjacent restored baseline 12,589/12,547ms.
+  Server normalization wall/CPU rose from 8,496/8,312 to 10,462/10,344ms.
+  This does not support attributing the slowdown solely to waiting. Its precise
+  machine cause remains unproven; no timing requirement is relaxed.
+- Tested a build-local, 256-entry immutable cache for generated FLOW styles,
+  keyed by relevant recognition/warning states and bypassed for explicit styles.
+  99 focused tests passed, including 800 rows comparing the full canonical
+  output against ordinary normalization across levels, recognition states,
+  warnings and explicit overrides. Evidence:
+  `.codex/v2-flow-style-state-parity-final.xml`. An initial fixture used invalid
+  level 4; corrected to the supported levels 0-3, with validation unchanged.
+- Full 40,003-row PG/HTTP/client/paint passed correctness but showed no clear
+  gain: receipt 52,062.87ms, decode 12,378.91ms, Grid 6,808.21ms, through paint
+  60,050.40ms versus adjacent original 60,218.26ms. Normalization increased to
+  11,177.1ms. `.codex/v2-flow-style-reuse-complete.xml`.
+- Withdrew both product edits exactly. Retained the generic 800-row owned vs
+  ordinary normalization parity test, passing again on original product in
+  `.codex/v2-flow-style-restored-parity.xml`. Do not repeat this style-cache
+  mechanism without new evidence. All handles ended; no final Gate/gen_docs,
+  production mutation or resource cleanup. Overall delivery remains incomplete.
+
 ### Reject direct decoded-value arrays and refresh adjacent baseline (2026-09-20)
 
 - Tried eliminating the transient full value dictionary between decoded row

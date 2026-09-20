@@ -153,6 +153,40 @@ def test_owned_flow_profiles_preserve_json_distinct_tooltip_scalars():
     assert len({canonical_content_hash(row["tooltips"]) for row in actual["rows"]}) == 5
 
 
+def test_owned_flow_style_matches_uncached_states_and_explicit_overrides():
+    import random
+    from copy import deepcopy
+
+    from business_api.change_events import canonical_content_hash
+    from business_api.runtime_snapshots import normalize_runtime_snapshot
+
+    randomizer = random.Random(8841)
+    rows = []
+    for index in range(400):
+        row = {"level": randomizer.choice([0, 1, 2, 3]),
+               "recognized_project_state": randomizer.choice(["", "user", "ambiguous", "confirmed"]),
+               "recognized_project_id": randomizer.choice(["", "A", "B"]),
+               "recognized_project_name": randomizer.choice(["", "Project"]),
+               "recognized_cost_code_state": randomizer.choice(["", "user", "unmatched"]),
+               "recognized_cost_code_key": f"01-{index:02d}-0010",
+               "recognized_cost_code_description": randomizer.choice(["", "Concrete"]),
+               "flow_cost_code": randomizer.choice(["", "01-01-0010"]),
+               "vendor_state": randomizer.choice(["", "user", "confirmed"]),
+               "vendor_id": randomizer.choice(["", "vendor"]),
+               "recognized_vendor_name": randomizer.choice(["", "Vendor"]),
+               "payee": randomizer.choice(["", "Payee"]),
+               "warning_flags": randomizer.choice([[], ["unknown_cost_code"], "amount_needs_user"])}
+        if index % 7 == 0:
+            row.update(cell_backgrounds={"recognized_cost_code": "#112233"},
+                       tooltips={"remark": {"message_key": "custom", "params": {"n": index}}})
+        for _ in range(2):
+            rows.append({**deepcopy(row), "row_id": f"leaf-{len(rows)}", "record_id": len(rows) + 1})
+    native = {"source_complete": True, "details": rows}
+    expected = normalize_runtime_snapshot("flow", deepcopy(native))
+    actual = normalize_runtime_snapshot("flow", native, consume_flow_rows=True)
+    assert canonical_content_hash(actual) == canonical_content_hash(expected)
+
+
 @pytest.mark.parametrize("allocation", [False, True])
 @pytest.mark.parametrize("options", ["", "contract_lines:project-a"])
 def test_direct_flow_authority_preserves_routes_and_builds_only_unique_templates(monkeypatch, allocation, options):

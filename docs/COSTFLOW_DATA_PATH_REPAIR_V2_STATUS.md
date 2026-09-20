@@ -65,6 +65,8 @@
 
 固定类型样式字段跳过重复类型比较的实验也已撤回：40,003行接收39.58秒、实际绘制47.24秒、规范化8.86秒，未证明收益（`.codex/v2-typed-profile-complete.xml`）。仅保留tooltip数值类型与负零的canonical一致性检查，保留候选性能基准不变。
 
+构建内共享生成样式的实验亦已撤回：完整绘制60.05秒，与相邻原代码60.22秒接近，规范化11.18秒未改善（`.codex/v2-flow-style-reuse-complete.xml`）。保留800行状态/警告/显式样式一致性测试。慢样本CPU时间也增加；短时主机/容器检查尚不能确认波动根因，不据此放宽指标。
+
 ## 工作区与资源边界
 
 沿用 `C:\Users\thuai\Code_project\CostFlow` 的 `codex/costflow-data-path-repair-v2`；交接时实时核对HEAD/远端/dirty/执行者，历史HEAD不授予重置权限。不重做main、不新增无故worktree、不清理用户文件。保留 `.codex/`、`.costflow-release/`。本地测试容器/影子PG不是生产验收；生产迁移、部署、签名、清理仍需AGENTS.md规定的明确授权及恢复路径。
