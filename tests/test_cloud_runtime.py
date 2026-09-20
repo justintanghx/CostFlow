@@ -436,6 +436,45 @@ def test_flow_candidate_rejects_a_concurrently_advanced_disk_event_cursor(tmp_pa
         assert conn.execute("SELECT bucket_id,payload FROM verified_flow_blocks ORDER BY bucket_id").fetchall() == blocks
 
 
+def test_source_preparation_expiry_reports_unavailable_without_full_read(tmp_path, monkeypatch):
+    from dataclasses import replace
+    from types import SimpleNamespace
+
+    import costflow.services.cloud_runtime as module
+    from costflow.services.scalar_edit_delta import value_hash
+
+    base = _block_envelope(root_authority=True)
+    scope = base.manifest.scope
+    marker = {"schema_version": "source_flow_prepared.v1", "org_id": scope.org_id,
+        "operation_id": "source-operation", "source_key": "speed_lark", "scope_hash": "a" * 64,
+        "base_root": base.manifest.content_hash, "preparation_hash": "b" * 64,
+        "scope_key": scope.project_id, "project_ids": list(scope.project_ids)}
+    identity = "source-flow-prepared:" + value_hash({"org_id": scope.org_id,
+        "operation_id": marker["operation_id"], "scope_hash": marker["scope_hash"]})
+    payload = {"source_flow_prepared": marker}
+    prepared = module.ChangeEvent(2, scope, "2", value_hash(payload), "business-change", payload=payload,
+        event_id=identity, audit_id=identity, diagnostics_id=identity, scope_key=scope.project_id,
+        operation_id=marker["operation_id"], operation="source_flow_prepared", entity_type="source_rows",
+        entity_id="speed_lark", revision_scope="collection")
+    progress = replace(prepared, sequence=3, operation="import", payload={}, content_hash=value_hash({}))
+    adapter = _Adapter([base.manifest], [base], [[prepared, progress]])
+    cache = module.VerifiedSnapshotStore(tmp_path / "source-expiry.sqlite", protector=_Protector())
+    runtime = module.HttpCloudRuntime(adapter, cache=cache)
+    runtime.load_authoritative_snapshot(scope)
+    clock = [0.0]
+    monkeypatch.setattr(module, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+    listener = runtime.subscribe_scope_changes(scope, last_event_id=1)
+    first = next(listener)
+    assert first.event_type == "snapshot_pending" and first.publication_pending_code == "source_flow_preparing"
+    clock[0] = 5.01
+    expired = next(listener)
+    assert expired.event_type == "snapshot_unavailable" and expired.publication_pending_code == "source_flow_timeout"
+    assert (adapter.manifest_calls, adapter.snapshot_calls) == (1, 1)
+    assert runtime.peek_verified_snapshot(scope) is None
+    assert cache.load_current(scope).manifest == base.manifest
+    listener.close()
+
+
 @pytest.mark.parametrize("status,code,root_authority,accepted", [
     (404, "runtime_flow_manifest_missing", True, True),
     (404, "runtime_flow_manifest_missing", False, False),

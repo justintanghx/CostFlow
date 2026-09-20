@@ -1509,8 +1509,10 @@ async def _refresh(dsn, source_key, *, delta=False, expect_resolved_counts=False
                                 assert next(listener).event_type == "snapshot_reloaded"
                             after_boundary = next(listener)
                             listener.close()
-                        assert after_boundary.event_type == ("snapshot_reloaded" if boundary == "gap" else progress.event_type), boundary
-                        assert not after_boundary.publication_pending_code, boundary
+                        assert after_boundary.event_type == ("snapshot_reloaded" if boundary == "gap" else
+                            "snapshot_unavailable" if boundary == "expired" else progress.event_type), boundary
+                        assert after_boundary.publication_pending_code == (
+                            "source_flow_timeout" if boundary == "expired" else ""), boundary
                         assert guarded_cache.load_current(scope).manifest.content_hash == baseline.manifest.content_hash
             return
         await finish(35)

@@ -5088,6 +5088,17 @@ class CloudAuthorityMixin:
                     hint.setStyleSheet("color: #107c41; font-weight: bold;")
                 if footer_valid:
                     if source_update:
+                        if _cloud_scope_identity(self.__dict__.get("_v2_cloud_loading_scope")) == _cloud_scope_identity(scope):
+                            # This checked successor now owns the display. An
+                            # older concurrent full read must not clear it on
+                            # a later version-fence failure (or publish old rows).
+                            worker = self.__dict__.get("_v2_cloud_snapshot_worker")
+                            if worker is not None:
+                                worker.cancel()
+                            state.begin(scope)
+                            self._v2_cloud_snapshot_worker = None
+                            self._v2_cloud_loading_scope = None
+                            self._v2_cloud_prepared_grid = None
                         timer = self.__dict__.get("_v2_cloud_read_recovery_timer")
                         if timer is not None:
                             timer.stop()
@@ -5895,6 +5906,16 @@ class CloudAuthorityMixin:
                 or mode != getattr(self, "_v2_view_mode", None)
                 or _cloud_scope_identity(self._v2_cloud_scope_for_mode(mode)) != _cloud_scope_identity(scope)
             ):
+                return
+            source_wait = self.__dict__.get("_v2_source_flow_wait_binding")
+            if (source_wait is not None and source_wait[0] == _cloud_scope_identity(scope)
+                    and source_wait[2:] == (state, generation, runtime)):
+                # Keep the original five-second deadline visible as a failure.
+                # The live stream can still deliver a fully verified successor;
+                # old rows remain explicitly last-known and non-editable.
+                self._v2_cloud_page_unavailable_reason = {"message_key": "status.cloud.results_unavailable"}
+                self._v2_set_data_state_banner(t("status.cloud.results_unavailable"), tone="error")
+                self._v2_update_transient_read_only_state()
                 return
             self._v2_request_authoritative_view(mode, preserve_verified_surface=cached_surface)
 

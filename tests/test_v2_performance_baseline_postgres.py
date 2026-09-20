@@ -1,0 +1,807 @@
+"""Opt-in V2 baseline through shipping HTTP, queue, DPAPI and main-window paths.
+
+This measures the retained product, never replaces its algorithms or assertions.
+The database fixture refuses production targets and owns an isolated schema.
+"""
+
+import asyncio
+import contextvars
+import functools
+import importlib
+import inspect
+import json
+import multiprocessing
+import os
+import selectors
+import socket
+import threading
+import time
+import traceback
+import uuid
+
+import pytest
+
+from tests.test_business_api_postgres_roundtrip import postgres_dsn as _postgres_dsn
+
+postgres_dsn = _postgres_dsn
+pytestmark = pytest.mark.skipif(os.environ.get("COSTFLOW_RUN_V2_BASELINE") != "1",
+                                reason="explicit non-production performance run only")
+
+
+def _emit(log_path, event, **values):
+    with open(log_path, "a", encoding="utf-8") as stream:
+        stream.write(json.dumps({"event": event, "pid": os.getpid(), "at": time.perf_counter(),
+                                 **values}, ensure_ascii=False, default=str) + "\n")
+
+
+def _instrument(path, definitions):
+    parent = contextvars.ContextVar("baseline_span", default=None)
+    for owner, name in definitions:
+        original = getattr(owner, name)
+        label = (getattr(owner, "__name__", type(owner).__name__) + "." + name)
+
+        def state(label=label):
+            identity = uuid.uuid4().hex
+            previous = parent.get()
+            token = parent.set(identity)
+            return identity, previous, token, time.perf_counter(), time.process_time()
+
+        def finish(saved, error, label=label):
+            identity, previous, token, started, cpu = saved
+            parent.reset(token)
+            _emit(path, "span", name=label, span=identity, parent=previous, start=started,
+                  wall_ms=(time.perf_counter() - started) * 1000,
+                  process_cpu_ms=(time.process_time() - cpu) * 1000, error=error)
+
+        if inspect.iscoroutinefunction(original):
+            @functools.wraps(original)
+            async def measured(*args, _original=original, _state=state, _finish=finish, **kwargs):
+                saved, error = _state(), None
+                try:
+                    return await _original(*args, **kwargs)
+                except BaseException as exc:
+                    error = type(exc).__name__
+                    raise
+                finally:
+                    _finish(saved, error)
+        else:
+            @functools.wraps(original)
+            def measured(*args, _original=original, _state=state, _finish=finish, **kwargs):
+                saved, error = _state(), None
+                try:
+                    return _original(*args, **kwargs)
+                except BaseException as exc:
+                    error = type(exc).__name__
+                    raise
+                finally:
+                    _finish(saved, error)
+        setattr(owner, name, measured)
+    return parent
+
+
+def _source_row(index, projects):
+    project = index % min(20, projects) if index < 200 else index % projects
+    return {"record_key": f"baseline:{index:05d}", "request_no": f"20260920{index:06d}",
+            "amount": "100.25", "flow_split_amount": "100.25", "payee": "Acme",
+            "payer": "Baseline payer", "status": "Approved", "flow_type": "Speed Lark",
+            "desc_project": f"Baseline Project {project:03d}",
+            "sw_project_addr": f"Baseline Project {project:03d}",
+            "desc_cost_code": "01-01-0010", "sw_cost_code": "01-01-0010",
+            "desc_details": f"Baseline source detail {index:05d} / 原始文本",
+            "remark": f"Source note {index:05d}"}
+
+
+def _seed_process(dsn, pipe, count, projects, manual_controls=False):
+    from business_api.impact import ImpactGraph
+    from business_api.models import MutationDryRunRequest, SourceImportRequest, UserContext
+    from business_api.postgres_repository import PostgresBusinessRepository
+
+    async def seed():
+        repository = PostgresBusinessRepository(dsn)
+        try:
+            async with repository._pool.connection() as conn:
+                # The shipping worker performs this one-time migration before
+                # ordinary operation. Finish it before creating measured facts.
+                from business_api.supplier_retirement import ensure_supplier_retirement
+                async with conn.cursor() as cur:
+                    await ensure_supplier_retirement(cur)
+                await conn.execute("update cloud_project_master set project_id='baseline-000',"
+                                   "project_name='Baseline Project 000',revision=revision+1 where project_id='project-1'")
+                await conn.execute("insert into cloud_project_master(org_id,project_id,project_name) "
+                    "select 'local','baseline-'||lpad(n::text,3,'0'),'Baseline Project '||lpad(n::text,3,'0') "
+                    "from generate_series(1,%s) n", (projects - 1,))
+                await conn.execute("insert into cloud_cost_code_dict(org_id,code,description,level) values "
+                    "('local','01-00-0000','General',1),('local','01-01-0000','Labor',2),"
+                    "('local','01-01-0010','Original',3),('local','01-01-0020','Alternate',3)")
+                await conn.execute("insert into business_contract_rollup_outputs(output_revision,job_id,job_type,row_count) "
+                                   "values(1,'baseline-contracts','recalculate_contract_rollups',0)")
+            body = SourceImportRequest(source_kind="source_rows", source_key="speed_lark", base_revision=0,
+                client_import_id=uuid.uuid4().hex, import_mode="snapshot",
+                rows=[_source_row(i, projects) for i in range(count)])
+            response = await repository.import_source(body, user=UserContext(user_id="baseline-a", role="super_admin"),
+                impact=ImpactGraph().resolve("import", "source_rows"), operation_id=body.client_import_id,
+                diagnostics_id="unified-baseline-seed")
+            result = await repository.run_queued_compute_jobs(max_jobs=10)
+            assert result.completed == 5 and result.failed == 0, result.model_dump()
+            async with repository._pool.connection() as conn:
+                actual = await (await conn.execute("select count(*) as n from business_flow_projection_leaf_rows "
+                                                  "where is_leaf")).fetchone()
+                assert actual["n"] == count
+                active = await (await conn.execute("select count(*) as n from cloud_project_master "
+                    "where coalesce(is_deleted,0)=0")).fetchone()
+                financial = await (await conn.execute("select count(*) as n from business_project_financial_current_read")).fetchone()
+                assert active["n"] == financial["n"] == projects
+            control_row = None
+            if manual_controls:
+                async with repository._pool.connection() as conn:
+                    leaf = await (await conn.execute("select row_id,output_revision from business_flow_projection_leaf_rows "
+                        "where record_key='baseline:00200' and is_leaf")).fetchone()
+                control_row, revision = leaf["row_id"], leaf["output_revision"]
+                for field, value in (("remark", "Measured user note 0"), ("split_amount", "101.25")):
+                    identity = uuid.uuid4().hex
+                    command = MutationDryRunRequest(operation="update", entity_type="split_row", entity_id=control_row,
+                        field_key=field, expected_revision=revision, revision_scope="row", client_mutation_id=identity,
+                        idempotency_key=identity, payload={"row_id": control_row, "field_key": field, "new_value": value})
+                    committed = await repository.commit_mutation(command,
+                        user=UserContext(user_id="baseline-a", role="super_admin"),
+                        impact=ImpactGraph().resolve("update", "split_row"), operation_id=identity,
+                        diagnostics_id="source-baseline-manual-control")
+                    assert not committed.queued_jobs
+                    revision = committed.revision
+            pipe.send({"revision": response.revision, "rows": count, "projects": projects,
+                       "manual_control_row": control_row})
+        finally:
+            await repository._pool.close()
+    try:
+        with asyncio.Runner(loop_factory=lambda: asyncio.SelectorEventLoop(selectors.SelectSelector())) as runner:
+            runner.run(seed())
+    except BaseException as exc:
+        pipe.send({"error": type(exc).__name__, "detail": str(exc)[:1000]})
+        raise
+    finally:
+        pipe.close()
+
+
+def _server_process(dsn, pipe, stop, log):
+    import uvicorn
+
+    from business_api.app import create_app
+    from business_api.change_events import PostgresChangeEventStore
+    from business_api.config import Settings
+    from business_api.models import UserContext
+    from business_api.postgres_pool import _AcquiredConnection
+    from business_api.postgres_read_models import PostgresReadModelProvider
+    from business_api.postgres_repository import PostgresBusinessRepository
+    from costflow.services.flow_bucket_hash import FlowBucketIndex
+    from scripts.phase9_staging_client_performance import _FlowProcessMemory
+    from tests.test_business_api_contracts import FakeSessionChecker
+
+    definitions = [(PostgresReadModelProvider, name) for name in (
+        "read_complete_flow_projection_at_event", "project_input_coverage", "source_projection_coverage",
+        "require_runtime_project_inputs", "financial_summary")]
+    definitions += [(PostgresBusinessRepository, name) for name in (
+        "commit_mutation", "_commit_mutation_in_transaction", "commit_source_delta", "register_flow_content_read")]
+    definitions += [(FlowBucketIndex, "__init__")]
+    for module, names in (
+        ("business_api.runtime_snapshot_builder", ("normalize_runtime_snapshot",)),
+        ("business_api.app", ("_runtime_complete_snapshot_payload",)),
+        ("business_api.runtime_snapshot_transfer", ("encode_flow_bundle",)),
+        ("business_api.financial_edit", ("prepare_scalar_edit", "publish_scalar_edit",
+                                         "load_financial_inputs", "load_project_financial_inputs", "_read_scalar_flow_image",
+                                         "compute_financial_patch")),
+    ):
+        definitions += [(importlib.import_module(module), name) for name in names]
+    span_context = _instrument(log, definitions)
+    # Aggregate SQL round trips without recording SQL text or parameters.
+    # These timings are nested inside the body, never added to it.
+    import psycopg
+    sql_scope = contextvars.ContextVar("baseline_sql", default=None)
+    execute = psycopg.AsyncCursor.execute
+    async def measured_execute(self, *args, **kwargs):
+        sample = sql_scope.get()
+        began = time.perf_counter()
+        try:
+            return await execute(self, *args, **kwargs)
+        finally:
+            if sample is not None:
+                sample["calls"] += 1
+                sample["execute_ms"] += (time.perf_counter() - began) * 1000
+    psycopg.AsyncCursor.execute = measured_execute
+    body = PostgresBusinessRepository._commit_mutation_in_transaction
+    async def measured_body(self, *args, **kwargs):
+        sample = {"calls": 0, "execute_ms": 0.0}
+        token = sql_scope.set(sample)
+        began = time.perf_counter()
+        try:
+            return await body(self, *args, **kwargs)
+        finally:
+            sql_scope.reset(token)
+            _emit(log, "mutation_sql", start=began, parent=span_context.get(), **sample)
+    PostgresBusinessRepository._commit_mutation_in_transaction = measured_body
+    # The shipping acquire context starts before history/locks and exits after
+    # the pool's real commit. This is broader than the old transaction-body timer.
+    entered, exited = _AcquiredConnection.__aenter__, _AcquiredConnection.__aexit__
+
+    async def enter(self):
+        self._baseline_started = time.perf_counter()
+        self._baseline_parent = span_context.get()
+        return await entered(self)
+
+    async def leave(self, exc_type, exc, tb):
+        try:
+            return await exited(self, exc_type, exc, tb)
+        finally:
+            _emit(log, "acquired_transaction", start=self._baseline_started, parent=self._baseline_parent,
+                  wall_ms=(time.perf_counter() - self._baseline_started) * 1000,
+                  error=exc_type.__name__ if exc_type else None)
+    _AcquiredConnection.__aenter__, _AcquiredConnection.__aexit__ = enter, leave
+
+    class Auth:
+        async def user_from_bearer(self, token):
+            assert token in {"baseline-a", "baseline-b"}
+            return UserContext(user_id=token, role="super_admin")
+
+    async def serve():
+        repository = PostgresBusinessRepository(dsn)
+        provider = PostgresReadModelProvider(dsn)
+        events = PostgresChangeEventStore(dsn, connection_pool=repository._pool)
+        app = create_app(Settings(api_version="0.1.0", min_client_version="2.2.0",
+            supabase_url="http://unused-test-auth", supabase_anon_key="synthetic"),
+            auth_backend=Auth(), session_checker=FakeSessionChecker(), repository=repository,
+            read_model_provider=provider, change_event_store=events)
+        @app.middleware("http")
+        async def observe(request, call_next):
+            began = time.perf_counter()
+            response = await call_next(request)
+            _emit(log, "http_headers", path=request.url.path, start=began,
+                  wall_ms=(time.perf_counter() - began) * 1000, status=response.status_code)
+            return response
+        server = uvicorn.Server(uvicorn.Config(app, log_level="error", access_log=False,
+                                               timeout_graceful_shutdown=5))
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            task = asyncio.create_task(server.serve(sockets=[sock]))
+            memory = _FlowProcessMemory()
+            try:
+                while not server.started:
+                    if task.done():
+                        await task
+                        raise RuntimeError("API failed before readiness")
+                    await asyncio.sleep(.01)
+                memory.start()
+                pipe.send({"url": f"http://127.0.0.1:{sock.getsockname()[1]}", "pid": os.getpid()})
+                while not stop.is_set():
+                    await asyncio.sleep(.05)
+            finally:
+                server.should_exit = True
+                await task
+                _emit(log, "memory", measurement=memory.finish())
+                provider.close()
+                await repository._pool.close()
+    try:
+        with asyncio.Runner(loop_factory=lambda: asyncio.SelectorEventLoop(selectors.SelectSelector())) as runner:
+            runner.run(serve())
+    except BaseException as exc:
+        _emit(log, "fatal", error=type(exc).__name__, detail=str(exc)[:1000])
+        raise
+    finally:
+        pipe.close()
+
+
+def _worker_process(dsn, stop, log):
+    from business_api.compute_projection_jobs import run_compute_projection_worker
+    definitions = []
+    for module, names in (
+        ("business_api.source_flow_publication", ("finalize_source_flow", "prepare_source_flow_contexts",
+                                                  "persist_source_flow_scopes", "append_source_flow_events")),
+        ("business_api.source_flow_preparation", ("read_source_flow_row_changes", "lock_source_flow_baselines")),
+    ):
+        definitions += [(importlib.import_module(module), name) for name in names]
+    _instrument(log, definitions)
+
+    async def work():
+        stopped = asyncio.Event()
+        task = asyncio.create_task(run_compute_projection_worker(dsn, stop_event=stopped,
+                                                                  worker_id="unified-baseline-worker"))
+        try:
+            while not stop.is_set():
+                if task.done():
+                    await task
+                    raise RuntimeError("worker stopped unexpectedly")
+                await asyncio.sleep(.05)
+        finally:
+            stopped.set()
+            await asyncio.wait_for(task, timeout=30)
+    try:
+        with asyncio.Runner(loop_factory=lambda: asyncio.SelectorEventLoop(selectors.SelectSelector())) as runner:
+            runner.run(work())
+    except BaseException as exc:
+        _emit(log, "fatal", error=type(exc).__name__, detail=str(exc)[:1000])
+        raise
+
+
+def _runtime(url, account, cache_path):
+    import httpx
+
+    from costflow.services.cloud_runtime import (
+        HttpCloudRuntime,
+        HttpxCloudRuntimeAdapter,
+        SessionReady,
+        VerifiedSnapshotStore,
+    )
+    def observe_response(response):
+        if response.request.url.path not in {"/runtime/snapshots", "/mutations"}:
+            return
+        original = response.iter_raw
+        def chunks(*args, **kwargs):
+            received, complete = 0, False
+            try:
+                for chunk in original(*args, **kwargs):
+                    received += len(chunk)
+                    yield chunk
+                complete = True
+            finally:
+                _emit(str(cache_path) + ".wire.jsonl", "http_body", path=response.request.url.path,
+                    request_bytes=len(response.request.content), response_bytes=received,
+                    status=response.status_code, eof=complete)
+        response.iter_raw = chunks
+    adapter = HttpxCloudRuntimeAdapter(base_url=url, token_provider=lambda: account,
+        session_id_provider=lambda: "session-" + account,
+        session_registrar=lambda: SessionReady(account, "session-" + account, True),
+        session_ready_provider=lambda: SessionReady(account, "session-" + account, True),
+        flow_bundle_enabled=True, flow_root_enabled=True, flow_bucket_rows_enabled=True,
+        flow_row_profiles_enabled=True, flow_edit_groups_enabled=True, flow_structure_aliases_enabled=True,
+        flow_row_hash_schema="flow_row_buckets.v1", project_facts_schema="project_facts.v3",
+        client=httpx.Client(trust_env=False, timeout=240, event_hooks={"response": [observe_response]}), timeout_seconds=240)
+    return HttpCloudRuntime(adapter, cache=VerifiedSnapshotStore(cache_path))
+
+
+def _peer_process(url, path, stop, pipe):
+    from costflow.services.cloud_runtime import CloudScope
+    from scripts.phase9_staging_client_performance import _FlowProcessMemory
+    runtime = _runtime(url, "baseline-b", path)
+    received = {}
+    stream = runtime._adapter.stream_scope_changes
+    def observed_stream(*args, **kwargs):
+        for event in stream(*args, **kwargs):
+            received[event.sequence] = time.perf_counter()
+            yield event
+    runtime._adapter.stream_scope_changes = observed_stream
+    scope = CloudScope("baseline-b", "local", "__org__", "flow")
+    stopping = threading.Event()
+    def watch_stop():
+        stop.wait()
+        stopping.set()
+        runtime.close()
+    threading.Thread(target=watch_stop, daemon=True).start()
+    operations_memory = None
+    try:
+        memory = _FlowProcessMemory()
+        memory.start()
+        began = time.perf_counter()
+        first = runtime.load_authoritative_snapshot(scope)
+        pipe.send({"ready": True, "root": first.manifest.content_hash, "pid": os.getpid(),
+                   "receive_verify_cache_ms": (time.perf_counter() - began) * 1000,
+                   "rows": len(first.payload["rows"]), "sequence": first.manifest.event_sequence,
+                   "cold_load_memory": memory.finish()})
+        operations_memory = _FlowProcessMemory()
+        operations_memory.start()
+        for event in runtime.subscribe_scope_changes(scope, last_event_id=first.manifest.event_sequence,
+                                                     stop_event=stopping):
+            applied = time.perf_counter()
+            # Metadata/pending messages are not new business contents. Keep
+            # the full observer assertion at each actual applied snapshot,
+            # outside its timer; do not rescan 40k rows for history wake-ups.
+            current = runtime.peek_verified_snapshot(scope) if event.event_type == "snapshot_reloaded" else None
+            message = {"event": event.event_type, "at": applied,
+                       "observer_verification_ms": (time.perf_counter() - applied) * 1000,
+                       "memory_bytes": dict(operations_memory.latest),
+                       "received_at": received.get(event.sequence), "event_sequence": event.sequence,
+                       "apply_ms": (applied - received[event.sequence]) * 1000 if event.sequence in received else None,
+                       "root": current.manifest.content_hash if current else None,
+                       "sequence": current.manifest.event_sequence if current else None}
+            _emit(path + ".events.jsonl", "peer_applied", result=message)
+            pipe.send(message)
+    except BaseException as exc:
+        if not stop.is_set():
+            pipe.send({"error": type(exc).__name__, "detail": str(exc)[:1000]})
+            raise
+    finally:
+        if operations_memory is not None:
+            _emit(path + ".events.jsonl", "peer_operations_memory", measurement=operations_memory.finish())
+        runtime.close()
+        pipe.close()
+
+
+@pytest.mark.parametrize("postgres_dsn", ["086_production_occ"], indirect=True)
+def test_unified_flow_edit_source_authoritative_baseline(postgres_dsn, monkeypatch, loaded_window, qapp,
+                                                       tmp_path, record_property):
+    from decimal import Decimal
+
+    import psycopg
+    from PyQt6.QtCore import Qt
+
+    from business_api.models import SourceInventoryRequest
+    from costflow.services import cloud_diagnostics
+    from costflow.services.cloud_runtime import CloudScope, MutationCommand, VerifiedSnapshotStore
+    from costflow.services.raw_file_import_client import (
+        HttpxRawImportTransport,
+        RawFileImportClient,
+        RawImportRequest,
+    )
+    from costflow.services.source_delta import SourceDeltaWorker, build_source_inventory
+    from costflow.views.grid_columns import ViewMode
+    from scripts.phase9_staging_client_performance import _FlowProcessMemory
+    from tests.test_cloud_view_authority import _wait_until
+
+    monkeypatch.setattr(cloud_diagnostics, "_PROTECTOR", None)
+    monkeypatch.setattr(cloud_diagnostics, "_UNPROTECTOR", None)
+
+    count = int(os.environ.get("COSTFLOW_BASELINE_ROWS", "40000"))
+    projects = int(os.environ.get("COSTFLOW_BASELINE_PROJECTS", "438"))
+    repeats = int(os.environ.get("COSTFLOW_BASELINE_EDITS", "100"))
+    paths = set(os.environ.get("COSTFLOW_BASELINE_PATHS", "load,edit,source").split(","))
+    assert paths <= {"load", "edit", "source", "server_edit"} and "load" in paths
+    assert "server_edit" not in paths or paths == {"load", "server_edit"}
+    assert count > 200 and 1 <= projects <= 438 and repeats >= 1
+    for key, value in {"BUSINESS_PROJECT_PUBLICATION_MODE": "deferred_v1", "BUSINESS_SCALAR_EDIT_MODE": "atomic_v1",
+                       "BUSINESS_SOURCE_FLOW_DELTAS": "1", "BUSINESS_COMPUTE_CONCURRENCY": "2"}.items():
+        monkeypatch.setenv(key, value)
+    context = multiprocessing.get_context("spawn")
+    children, stops, pipes = [], [], []
+    server_log, worker_log, client_log = (str(tmp_path / (name + ".jsonl")) for name in ("server", "worker", "client"))
+    report = {"rows": count, "projects": projects, "analysis_enabled": "all", "migration": "086_production_occ",
+              "row_encoding": "normalized-row-arrays.v6", "row_hash": "flow_row_buckets.v1",
+              "environment": "local shadow PostgreSQL; loopback HTTP; Windows Qt and DPAPI; synthetic corpus",
+              "server_log": server_log, "worker_log": worker_log, "client_log": client_log}
+    report["path_status"] = {path: "pending" if path in paths else "not_requested"
+                             for path in ("load", "edit", "source", "server_edit")}
+    phase = "load"
+    report_path = tmp_path / "baseline.json"
+    window, runtime, memory = loaded_window, None, None
+    def checkpoint():
+        report_path.write_text(json.dumps(report, indent=2, ensure_ascii=False, default=str), encoding="utf-8")
+        record_property("baseline_report", str(report_path))
+    def launch(target, args):
+        process = context.Process(target=target, args=args)
+        process.start()
+        children.append(process)
+        return process
+    def receive(pipe, timeout):
+        assert _wait_until(qapp, pipe.poll, timeout=timeout), "baseline child did not reach its terminal"
+        result = pipe.recv()
+        assert "error" not in result, result
+        return result
+    def ready():
+        return (window._v2_cloud_snapshot is not None and window._v2_cloud_loading_scope is None
+                and not window._v2_cloud_page_unavailable_reason
+                and not window.__dict__.get("_v2_cloud_publication_error")
+                and not window.__dict__.get("_v2_cloud_showing_last_known")
+                and window._v2_flow_base_is_complete())
+    def diagnostics():
+        result = {name: window.__dict__.get(name) for name in (
+            "_v2_cloud_last_mutation_error", "_v2_cloud_page_unavailable_reason", "_v2_cloud_loading_scope",
+            "_v2_cloud_sse_unavailable_reason", "_v2_cloud_publication_error")}
+        snapshot = window.__dict__.get("_v2_cloud_snapshot")
+        result["root"] = getattr(snapshot, "content_hash", None)
+        result["event_sequence"] = getattr(snapshot, "event_sequence", None)
+        return result
+    peer_messages = []
+    def drain_peer(pipe):
+        while pipe.poll():
+            value = pipe.recv()
+            assert "error" not in value, value
+            peer_messages.append(value)
+    def converged(pipe):
+        drain_peer(pipe)
+        current = window._v2_cloud_snapshot
+        return bool(ready() and peer_messages and current and peer_messages[-1].get("root") == current.content_hash
+                    and peer_messages[-1].get("sequence", -1) >= current.event_sequence)
+    def peer_terminal_at():
+        current = window._v2_cloud_snapshot
+        return next(value["at"] for value in peer_messages
+                    if value.get("root") == current.content_hash
+                    and value.get("sequence", -1) >= current.event_sequence)
+    try:
+        parent, child = context.Pipe(duplex=False)
+        pipes += [parent, child]
+        seed = launch(_seed_process, (postgres_dsn, child, count, projects, "source" in paths and "edit" not in paths))
+        child.close()
+        seeded = receive(parent, 900)
+        seed.join(10)
+        assert seed.exitcode == 0
+        report["seed"] = seeded
+        # Planner statistics are setup, outside every business timer.
+        from psycopg.conninfo import conninfo_to_dict, make_conninfo
+        scoped = conninfo_to_dict(postgres_dsn)
+        with psycopg.connect(make_conninfo(os.environ["COSTFLOW_TEST_POSTGRES_ADMIN_DSN"], options=scoped["options"])) as conn:
+            assert conn.execute("select current_database()").fetchone()[0] == "costflow_shadow"
+            from psycopg import sql
+            schema = conn.execute("select current_schema()").fetchone()[0]
+            assert schema.startswith("costflow_lane_a_")
+            for (table,) in conn.execute("select tablename from pg_tables where schemaname=%s", (schema,)).fetchall():
+                conn.execute(sql.SQL("analyze {}.{}").format(sql.Identifier(schema), sql.Identifier(table)))
+        stop = context.Event()
+        stops.append(stop)
+        parent, child = context.Pipe(duplex=False)
+        pipes += [parent, child]
+        launch(_server_process, (postgres_dsn, child, stop, server_log))
+        child.close()
+        server = receive(parent, 30)
+        url = server["url"]
+        worker_stop = context.Event()
+        stops.append(worker_stop)
+        launch(_worker_process, (postgres_dsn, worker_stop, worker_log))
+        client_definitions = [(VerifiedSnapshotStore, name) for name in ("_activate_verified_envelope", "commit_flow_candidate")]
+        from costflow.services.cloud_runtime import HttpCloudRuntime
+        client_definitions += [(HttpCloudRuntime, "load_authoritative_snapshot")]
+        from costflow.app.controllers.cloud_authority import CloudAuthorityMixin
+        client_definitions += [(CloudAuthorityMixin, name) for name in (
+            "_v2_cloud_grid_rows_with_metadata", "_v2_on_cloud_scope_changed",
+            "_v2_on_authoritative_mutation_completed", "_v2_update_cloud_grid_editability",
+            "_v2_update_transient_read_only_state", "_v2_request_authoritative_view")]
+        # Measurement wrappers are restored by monkeypatch; their return values,
+        # exceptions and authority checks are untouched.
+        originals = [(owner, name, getattr(owner, name)) for owner, name in client_definitions]
+        _instrument(client_log, client_definitions)
+        for owner, name, original in originals:
+            replacement = getattr(owner, name)
+            setattr(owner, name, original)
+            monkeypatch.setattr(owner, name, replacement)
+        runtime = _runtime(url, "baseline-a", tmp_path / "primary.sqlite")
+        window._v2_flow_group_by_cost_code = False
+        window._v2_configure_cloud_runtime(runtime, account_id="baseline-a", org_id="local", project_id="__org__",
+            authorized_project_ids=tuple(f"baseline-{i:03d}" for i in range(projects)),
+            scope_factory=CloudScope, mutation_factory=MutationCommand)
+        window._v2_view_mode = ViewMode.FLOW
+        window.resize(1280, 720)
+        window.show()
+        memory = _FlowProcessMemory()
+        memory.start()
+        began = time.perf_counter()
+        assert window._v2_request_authoritative_view()
+        assert _wait_until(qapp, lambda: ready() or bool(window._v2_cloud_page_unavailable_reason), timeout=300), diagnostics()
+        assert ready(), diagnostics()
+        model = window._v2_dyn_grid.grid_model()
+        snapshot = window._v2_cloud_snapshot
+        query_ready = time.perf_counter()
+        window._v2_dyn_grid.viewport().repaint()
+        qapp.processEvents()
+        painted = time.perf_counter()
+        assert len(snapshot.rows) == model.rowCount() == count
+        assert len({row["row_key"] for row in snapshot.rows}) == count
+        assert model.rows()[-1].row_id == snapshot.rows[-1]["row_key"]
+        assert sum(Decimal(str(row["values"]["split_amount"])) for row in snapshot.rows) == Decimal("100.25") * count + bool(seeded["manual_control_row"])
+        report["complete"] = {"all_verified_queryable_ms": (query_ready - began) * 1000,
+            "final_paint_ms": (painted - began) * 1000,
+            "root": snapshot.content_hash, "rows": model.rowCount()}
+        spans = [json.loads(line) for line in open(client_log, encoding="utf-8")]
+        load_span = next(item for item in spans if item.get("name") == "HttpCloudRuntime.load_authoritative_snapshot"
+                         and item["start"] >= began and item["error"] is None)
+        report["complete"]["receive_verify_cache_ms"] = (load_span["at"] - began) * 1000
+        report["complete"]["memory_baseline"] = dict(memory.baseline)
+        report["complete"]["memory_peak"] = dict(memory.peak)
+        checkpoint()
+        from costflow.views.app_widgets import SearchDialog
+        search = SearchDialog(window)
+        search.txt_query.setText(f"Baseline source detail {count - 1:05d}")
+        search_started = time.perf_counter()
+        search.search_all()
+        assert search.matches, "real full-source search did not find the final source row"
+        assert any(model.rows()[model.row_for_id(match[1])].record_key == f"baseline:{count - 1:05d}"
+                   for match in search.matches)
+        report["complete"]["subsequent_full_search_ms"] = (time.perf_counter() - search_started) * 1000
+        search.close()
+        assert window._v2_cloud_change_worker.isRunning()
+        peer_stop = context.Event()
+        stops.append(peer_stop)
+        peer_pipe, peer_child = context.Pipe(duplex=False)
+        pipes += [peer_pipe, peer_child]
+        launch(_peer_process, (url, str(tmp_path / "peer.sqlite"), peer_stop, peer_child))
+        peer_child.close()
+        peer_first = receive(peer_pipe, 300)
+        assert peer_first["root"] == snapshot.content_hash
+        assert len({os.getpid(), server["pid"], peer_first["pid"]}) == 3
+        report["peer_initial"] = peer_first
+        assert peer_first["rows"] == count
+        report["path_status"]["load"] = "correctness_passed"
+        checkpoint()
+        if "edit" not in paths and "source" not in paths and "server_edit" not in paths:
+            return
+        selected = seeded["manual_control_row"] or next(row.row_id for row in model.rows()
+                        if {"remark", "split_amount"} <= set(row.editable_override or ())
+                        and row.record_key >= "baseline:00200")
+        source_only = "source" in paths and "edit" not in paths
+        if "server_edit" in paths:
+            # A separate diagnostic lane for the shipping HTTP transaction and
+            # independent SSE client. It makes no initiating-GUI latency claim.
+            phase = "server_edit"
+            window._v2_cancel_cloud_change_listener()
+            report["initiator_display"] = "not_measured_in_server_only_lane"
+            metadata = window._v2_cloud_row_metadata[selected]
+            revision = str(metadata["row_revision"])
+            samples = []
+            from costflow.services.cloud_runtime import _validate_mutation_result
+            from costflow.services.scalar_edit_delta import verified_scalar_delta
+            control_repeats = repeats
+            for number in range(control_repeats):
+                for field, value in (("remark", f"Measured user note {number}"),
+                                     ("split_amount", str(Decimal("101.25") + number))):
+                    descriptor = metadata["field_mutations"][field]
+                    identity = uuid.uuid4().hex
+                    command = MutationCommand(operation=descriptor["operation"], entity_type=descriptor["entity_type"],
+                        entity_id=descriptor["entity_id"], field_key=field, expected_revision=revision,
+                        revision_scope=descriptor.get("revision_scope", "row"),
+                        payload={**descriptor["payload"], "new_value": value},
+                        idempotency_key=identity, client_mutation_id=identity)
+                    began = time.perf_counter()
+                    response = runtime._adapter.submit_mutation(command, expected_user_id="baseline-a")
+                    acknowledged = time.perf_counter()
+                    _validate_mutation_result(response)
+                    delta = verified_scalar_delta(response.payload, response.content_hash, client_mutation_id=identity)
+                    assert delta is not None
+                    patches = [patch for item in delta["projects"].values() for patch in item["flow_scope_patches"]
+                               if patch["scope_key"] == "__org__" and patch["project_ids"] == []]
+                    patch, = patches
+                    target = patch["receipt"]["target_root"]
+                    def peer_received_target(target=target):
+                        drain_peer(peer_pipe)
+                        return bool(peer_messages and peer_messages[-1].get("root") == target)
+                    assert _wait_until(qapp, peer_received_target, timeout=90), peer_messages[-3:]
+                    receipt_at = next(item["at"] for item in peer_messages if item.get("root") == target)
+                    samples.append({"field": field, "start": began, "http_ack_ms": (acknowledged - began) * 1000,
+                                    "peer_ms": (receipt_at - began) * 1000, "root": target})
+                    revision = response.revision
+                    report["server_edits"] = samples
+                    checkpoint()
+            with psycopg.connect(postgres_dsn) as conn:
+                row = conn.execute("select leaf_overrides_json::jsonb->>'remark',split_amount "
+                                   "from split_rows where row_id=%s", (selected,)).fetchone()
+                assert row[0] == f"Measured user note {control_repeats - 1}"
+                assert Decimal(str(row[1])) == Decimal("100.25") + control_repeats
+                assert conn.execute("select count(*) from source_transactions where amount='100.25'").fetchone()[0] == count
+                financial = conn.execute("select sum((values->>'summary_dynamic_cost')::numeric) from business_project_financial_current_read").fetchone()[0]
+                assert financial == Decimal("100.25") * count + control_repeats
+            report["path_status"]["server_edit"] = "correctness_passed"
+            return
+        edits = []
+        phase = "edit"
+        # Source-only manual controls were committed by the real repository
+        # before either client loaded; they are not a P95 edit sample.
+        measured_repeats = repeats if "edit" in paths else 1
+        if os.environ.get("COSTFLOW_BASELINE_STACKS") == "1":
+            import faulthandler
+            stack_file = open(tmp_path / "client-stacks.txt", "w", encoding="utf-8")
+            faulthandler.dump_traceback_later(15, repeat=True, file=stack_file)
+        for number in range(0 if source_only else measured_repeats):
+            for field, value in (("remark", f"Measured user note {number}"), ("split_amount", str(Decimal("101.25") + number))):
+                model = window._v2_dyn_grid.grid_model()
+                column = next(i for i, item in enumerate(model.columns()) if item.key == field)
+                cell = model.index(model.row_for_id(selected), column)
+                assert _wait_until(qapp, lambda cell=cell, model=model: bool(model.flags(cell) & Qt.ItemFlag.ItemIsEditable), timeout=30), {
+                    "field": field, "ui": diagnostics(), "read_only": model._business_read_only,
+                    "pending": model._pending_leaf_edit_busy,
+                    "current_model": model is window._v2_dyn_grid.grid_model(),
+                    "active_mutation": window._v2_cloud_active_mutation,
+                    "publication_error": window.__dict__.get("_v2_cloud_publication_error"),
+                    "mutation_context": window.__dict__.get("_v2_cloud_mutation_context"),
+                    "row_readonly": model.rows()[model.row_for_id(selected)].readonly_override,
+                    "row_editable": model.rows()[model.row_for_id(selected)].editable_override,
+                }
+                old_root = window._v2_cloud_snapshot.content_hash
+                began = time.perf_counter()
+                assert model.setData(cell, value), (field, diagnostics())
+                assert _wait_until(qapp, lambda old_root=old_root: ready() and window._v2_cloud_active_mutation is None
+                    and window._v2_cloud_snapshot.content_hash != old_root, timeout=90), diagnostics()
+                target = window._v2_cloud_snapshot.content_hash
+                window._v2_dyn_grid.viewport().repaint()
+                qapp.processEvents()
+                displayed = time.perf_counter()
+                current_row = window._v2_cloud_snapshot.rows.row(selected)
+                actual = current_row["values"][field]
+                assert (str(actual) == value if field == "remark" else Decimal(str(actual)) == Decimal(value))
+                assert _wait_until(qapp, lambda: converged(peer_pipe), timeout=90), (diagnostics(), peer_messages[-3:])
+                current_row = window._v2_cloud_snapshot.rows.row(selected)
+                actual = current_row["values"][field]
+                assert (str(actual) == value if field == "remark" else Decimal(str(actual)) == Decimal(value))
+                edits.append({"field": field, "start": began, "display_ms": (displayed - began) * 1000,
+                              "peer_ms": (peer_terminal_at() - began) * 1000,
+                              "first_display_root": target, "root": window._v2_cloud_snapshot.content_hash})
+                report["edits"] = edits
+                checkpoint()
+        report["path_status"]["edit"] = "preload_repository_controls" if source_only else "correctness_passed"
+        checkpoint()
+        if "source" not in paths:
+            return
+        phase = "source"
+        # Inventory and full SQL correctness checks are outside the delta timer.
+        source_rows = [_source_row(i, projects) for i in range(count)]
+        incoming = [{**row, "amount": "101.25", "flow_split_amount": "101.25"} if i < 200 else row
+                    for i, row in enumerate(source_rows)]
+        inventory = SourceInventoryRequest.model_validate(build_source_inventory(incoming, source_key="speed_lark",
+            base_revision=seeded["revision"], import_mode="snapshot"))
+        request = RawImportRequest(import_type="source_speed_lark", file_path=str(tmp_path / "synthetic-source.json"),
+            org_id="local", actor_session_id="session-baseline-a", idempotency_key=uuid.uuid4().hex,
+            base_revision=seeded["revision"], import_mode="snapshot", client_version="2.3.4")
+        client = RawFileImportClient(base_url=url, token_provider=lambda: "baseline-a",
+            transport=HttpxRawImportTransport(), timeout_seconds=240, retries=0)
+        worker = SourceDeltaWorker(client, request, source_key="speed_lark")
+        checked = worker._post("/source/inventory", inventory.model_dump(mode="json"))
+        assert len(checked["upload_record_keys"]) == 200 and checked["unchanged_count"] == count - 200
+        assert checked["removed_record_keys"] == []
+        worker.commit_body = {"source_kind": "source_rows", "source_key": "speed_lark", "base_revision": seeded["revision"],
+            "client_import_id": request.idempotency_key, "actor_session_id": request.actor_session_id,
+            "idempotency_key": request.idempotency_key, "import_mode": "snapshot", "rows": incoming[:200],
+            "inventory": inventory.model_dump(mode="json"), "inventory_hash": checked["inventory_hash"], "removed_record_keys": []}
+        with psycopg.connect(postgres_dsn) as conn:
+            before = conn.execute("select record_key,xmin::text from source_transactions where record_key>='baseline:00200' order by record_key").fetchall()
+        original = window._v2_cloud_snapshot
+        changed_identity = next(row["row_key"] for row in original.rows if row.get("record_key") == "baseline:00000")
+        result, failure = [], []
+        def submit():
+            try:
+                result.append(worker.confirm())
+            except BaseException as exc:
+                failure.append((type(exc).__name__, str(exc)))
+        began = time.perf_counter()
+        submitter = threading.Thread(target=submit, daemon=True)
+        submitter.start()
+        assert _wait_until(qapp, lambda: bool(failure) or bool(result), timeout=300), "source HTTP submit did not finish"
+        assert not failure, failure
+        submitted = time.perf_counter()
+        def source_terminal():
+            if not ready() or window._v2_cloud_snapshot.content_hash == original.content_hash:
+                return False
+            return Decimal(str(window._v2_cloud_snapshot.rows.row(changed_identity)["values"]["flow_amount"])) == Decimal("101.25")
+        assert _wait_until(qapp, source_terminal, timeout=300), diagnostics()
+        window._v2_dyn_grid.viewport().repaint()
+        qapp.processEvents()
+        displayed = time.perf_counter()
+        target = window._v2_cloud_snapshot.content_hash
+        assert _wait_until(qapp, lambda: converged(peer_pipe), timeout=90), (diagnostics(), peer_messages[-3:])
+        report["source"] = {"start": began, "changed_rows": 200, "affected_projects": min(20, projects),
+            "http_submit_ms": (submitted - began) * 1000, "authoritative_display_ms": (displayed - began) * 1000,
+            "peer_ms": (peer_terminal_at() - began) * 1000, "root": target}
+        submitter.join(5)
+        assert result[0]["revision"] == seeded["revision"] + 1
+        assert sum(Decimal(str(row["values"]["flow_amount"])) == Decimal("101.25")
+                   for row in window._v2_cloud_snapshot.rows) == 200
+        with psycopg.connect(postgres_dsn) as conn:
+            assert conn.execute("select record_key,xmin::text from source_transactions where record_key>='baseline:00200' order by record_key").fetchall() == before
+            assert conn.execute("select count(*) from source_transactions where amount='101.25'").fetchone()[0] == 200
+            financial = conn.execute("select sum((values->>'summary_dynamic_cost')::numeric) from business_project_financial_current_read").fetchone()[0]
+            assert financial == Decimal("100.25") * count + 200 + measured_repeats
+        final_row = next(row for row in window._v2_cloud_snapshot.rows if row["row_key"] == selected)
+        assert final_row["values"]["remark"] == f"Measured user note {measured_repeats - 1}"
+        assert Decimal(str(final_row["values"]["split_amount"])) == Decimal("100.25") + measured_repeats
+        report["valid_baseline"] = paths == {"load", "edit", "source"}
+        report["path_status"]["source"] = "correctness_passed"
+    except BaseException as exc:
+        report["valid_baseline"] = False
+        report["path_status"][phase] = "failed"
+        report["failure"] = {"type": type(exc).__name__, "message": str(exc)[:2000], "ui": diagnostics()}
+        traceback.print_exc()
+        raise
+    finally:
+        if os.environ.get("COSTFLOW_BASELINE_STACKS") == "1":
+            import faulthandler
+            faulthandler.cancel_dump_traceback_later()
+            if "stack_file" in locals():
+                stack_file.close()
+        if memory is not None:
+            report["client_memory"] = memory.finish()
+        checkpoint()
+        window._v2_cancel_cloud_change_listener()
+        if runtime is not None:
+            runtime.close()
+        for stop in reversed(stops):
+            stop.set()
+        for process in reversed(children):
+            process.join(15)
+            if process.is_alive():
+                process.terminate()
+                process.join(5)
+                report.setdefault("forced_child_cleanup", []).append(process.pid)
+        for pipe in pipes:
+            pipe.close()
+        checkpoint()

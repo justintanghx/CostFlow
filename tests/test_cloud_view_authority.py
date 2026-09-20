@@ -7022,7 +7022,7 @@ def test_admin_flow_amount_ack_recomputes_group_and_footer_without_blank_reload(
     assert loaded_window._v2_cloud_snapshot is probe.initial_snapshot
 
 
-@pytest.mark.parametrize("root_delta", [False, "sse", "ack", "ack_after_sse", "ack_after_sse_error", "sse_grouped", "ack_grouped", "sse_filtered", "ack_filtered", "sse_filtered_out", "ack_filtered_out", "sse_code_grouped", "ack_code_grouped", "source", "source_grouped", "source_filtered", "source_filtered_out", "source_empty", "source_catalog", "source_wait", "source_wait_grouped", "source_wait_timeout", "source_wait_generation"])
+@pytest.mark.parametrize("root_delta", [False, "sse", "ack", "ack_after_sse", "ack_after_sse_error", "sse_grouped", "ack_grouped", "sse_filtered", "ack_filtered", "sse_filtered_out", "ack_filtered_out", "sse_code_grouped", "ack_code_grouped", "source", "source_grouped", "source_filtered", "source_filtered_out", "source_empty", "source_catalog", "source_wait", "source_wait_grouped", "source_wait_timeout", "source_wait_generation", "source_wait_inflight"])
 def test_cross_client_flow_amount_delta_repaints_group_and_footer_without_blank_reload(
     loaded_window, qapp, monkeypatch, root_delta
 ) -> None:
@@ -7287,8 +7287,17 @@ def test_cross_client_flow_amount_delta_repaints_group_and_footer_without_blank_
             old_timer.timeout.emit()
             assert reloaded == []
         if source_timeout:
-            assert _wait_until(qapp, lambda: len(reloaded) == 1, timeout=6.0)
+            assert _wait_until(qapp, lambda: window._v2_cloud_page_unavailable_reason == {
+                "message_key": "status.cloud.results_unavailable"}, timeout=6.0)
             assert not timer.isActive() and window._v2_cloud_showing_last_known
+            assert model._business_read_only and reloaded == []
+        if root_delta == "source_wait_inflight":
+            old_snapshot = window._v2_cloud_snapshot
+            old_generation = window._v2_cloud_authority_state.begin(scope)
+            cancelled = []
+            window._v2_cloud_snapshot_worker = SimpleNamespace(
+                _generation=old_generation, cancel=lambda: cancelled.append(True))
+            window._v2_cloud_loading_scope = scope
     if root_delta in {"ack_after_sse", "ack_after_sse_error"}:
         window._v2_cloud_active_mutation = {"generation": 23, "context": {"leaf_edit_contract": {"field_key": "remark"}}}
         window._v2_update_cloud_grid_editability()
@@ -7308,6 +7317,15 @@ def test_cross_client_flow_amount_delta_repaints_group_and_footer_without_blank_
             payload={"committed_delta": {"client_mutation_id": "display-ack", "operation_id": "display-operation"}}))
     else:
         window._v2_on_cloud_scope_changed(17, scope, event)
+    if root_delta == "source_wait_inflight":
+        from costflow.services.cloud_runtime import SnapshotVerificationError
+
+        assert cancelled == [True] and window._v2_cloud_loading_scope is None
+        window._v2_on_authoritative_view_failed(old_generation, scope,
+            SnapshotVerificationError("FLOW inputs changed during complete read"))
+        window._v2_on_authoritative_view_loaded(old_generation, scope, old_snapshot)
+        assert window._v2_cloud_snapshot.content_hash == target.manifest.content_hash
+        assert not window.__dict__.get("_v2_cloud_publication_error")
     assert resets == []
     assert selected.isValid() is (not filtered_out and (not source_update or source_catalog))
     if not code_edit:
@@ -7353,7 +7371,7 @@ def test_cross_client_flow_amount_delta_repaints_group_and_footer_without_blank_
         assert not window._v2_cloud_showing_last_known
         assert not window._v2_cloud_page_unavailable_reason
     assert published_empty == []
-    assert len(reloaded) == (1 if source_timeout else 0)
+    assert reloaded == []
     assert _business_scopes(runtime) == [scope]
 
     window._v2_on_flow_group_cost_toggled(True)

@@ -3000,7 +3000,7 @@ class HttpCloudRuntime:
                     if preparation is not None and not gap:
                         source_wait = (preparation, time.monotonic() + 5.0)
                         self._mark_scope_invalidated(scope)
-                    waiting = source_wait is not None and time.monotonic() < source_wait[1] and not gap
+                    waiting = source_wait is not None and not gap
                     if waiting:
                         pending = source_wait[0]
                         waiting = (event.operation_id == pending["operation_id"] and (
@@ -3011,7 +3011,12 @@ class HttpCloudRuntime:
                     if waiting:
                         observed_sequence = event.sequence
                         publication_observation_pending = True
-                        yield replace(event, event_type="snapshot_pending", publication_pending_code="source_flow_preparing")
+                        # Expiry changes visible availability, not the causal
+                        # identity of this still-contiguous source operation.
+                        # Never race its verified final delta with a full read.
+                        expired = time.monotonic() >= source_wait[1]
+                        yield replace(event, event_type="snapshot_unavailable" if expired else "snapshot_pending",
+                            publication_pending_code="source_flow_timeout" if expired else "source_flow_preparing")
                         continue
                     source_wait = None
                     if event.entity_type in {"source_metadata", "edit_history"}:
