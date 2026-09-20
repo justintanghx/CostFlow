@@ -19,6 +19,31 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Reject query-local source coverage transport sharing (2026-09-20)
+
+- Tested sharing the measured 2.37MB repeated source-coverage subtree inside
+  the existing status query. A window partition used exact text/C collation
+  (preserving numeric representation), sent each body once, and reconstructed
+  independently mutable original proofs before all existing hash/version/state
+  checks. No persistent schema, cross-transaction cache or new authority.
+- 22 focused checks passed, including real PostgreSQL legacy/current proof
+  parity and damaged references/private-object isolation. Two additional real
+  8/438-project tests proved one body was transmitted and all states remained
+  valid. Evidence: `.codex/v2-coverage-transfer-final-focused.xml` and
+  `.codex/v2-coverage-transfer-counts.xml`.
+- Complete 25,208-input/200-change/12-project source path passed correctness
+  but took 1,771.81ms commit, 7,083.07ms financial publication and 7,261.79ms
+  through verified FLOW candidate. Target status SQL took 789.44ms over two
+  calls, worse than the retained 554ms sample. Evidence:
+  `.codex/v2-coverage-transfer-scale.xml`. No GUI paint qualification.
+- Withdrew all product and experimental test edits; retained code is unchanged.
+  Sharing bytes through an additional query-local window/join/reconstruction
+  does not establish net benefit. Do not repeat this mechanism without new
+  evidence. Persisted-proof normalization would be a different, broader change
+  requiring compatibility/migration analysis; it is not implemented here.
+- All processes ended. Only this result/status documentation is retained;
+  no final Gate, gen_docs, production operation or cleanup. V2 remains open.
+
 ### Measure shared subtrees in financial status proofs (2026-09-20)
 
 - Extended the existing opt-in generation SQL diagnostic in the source scale
