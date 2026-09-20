@@ -19,6 +19,35 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Retain the complete grouped projection when filter results are identical (2026-09-20)
+
+- The existing guarded FLOW projection previously reused only leaf objects,
+  even when a different filter expression selected exactly the same rows in
+  the same order. It still rebuilt grouping, recomputed the footer and reset
+  the model. Reuse now includes those three pieces for that exact selection.
+- Eligibility remains bound to immutable complete snapshot identity, scope,
+  permissions/display context, language/grouping settings and absence of
+  pending edits, acknowledgments, errors or flash state. Changed ordered
+  identities rebuild as before. Applied download/filter metadata and visible
+  markers still update; no authority or network request is skipped by a cache
+  pretending that a different working set is unchanged.
+- The first 40,003-row grouped real-entry/paint run improved the measured
+  all-matching filter from the earlier 1,721.70ms to 504.52ms. After removing
+  now-unneeded retained-child and complete-set scans on this branch, the final
+  run was 469.79ms; matching itself 332.63ms. Evidence:
+  `.codex/v2-identical-selection-filter-final-scale.xml`. This is a narrow
+  same-selection result, not arbitrary filtering/sorting <=200ms qualification.
+- The test proves no model reset and identical financial-display object for
+  the unchanged set, then selects one row and proves reset/recomputed totals,
+  checks private edit invalidation, empty results, restoring all rows and
+  highlight isolation. The canonical base and snapshot remain unchanged, with
+  no download. The final affected regression set passed 34 checks, including
+  the incomplete/paged compatibility presentation path:
+  `.codex/v2-identical-selection-final-regressions.xml`.
+- Product code changed only at the local FLOW projection boundary. Current
+  STATUS documents the limited improvement. Final generated docs and product
+  Gate remain pending until V2 code is stable; no production/storage mutation.
+
 ### Reject standard-encoded column fragments after complete FLOW measurement (2026-09-20)
 
 - Tested encoding a `FlowColumnValues` fact directly with the retained Python

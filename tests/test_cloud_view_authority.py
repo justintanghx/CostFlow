@@ -13442,6 +13442,9 @@ def test_complete_cloud_flow_filter_isolates_display_through_paint(
         "flow_detail": HeaderFilterSpec(column_key="flow_detail", selected_values={"filter-measurement"})}
     base_backgrounds = [row.background for row in window._v2_base_grid_rows]
     reuse_children = root_flow and grouped
+    resets = []
+    grid.grid_model().modelReset.connect(lambda: resets.append(True))
+    previous_financial = window._v2_cloud_financial_display
     if not reuse_children:
         window._v2_flash_record_ids = {window._v2_base_grid_rows[0].record_id}
     began = time.perf_counter()
@@ -13460,11 +13463,15 @@ def test_complete_cloud_flow_filter_isolates_display_through_paint(
     from costflow.ui_colors import IMPORTED_NEW
 
     if reuse_children:
+        assert not resets
+        assert window._v2_cloud_financial_display is previous_financial
         old_leaves = [row for row in original_rows if not row.is_group]
         assert all(row is old for row, old in zip(
             (row for row in displayed if not row.is_group), old_leaves, strict=True))
         copies.clear()
         assert window._v2_apply_current_cloud_rows_locally(row_ids={window._v2_base_grid_rows[0].row_id})
+        assert resets
+        assert window._v2_cloud_financial_display is not previous_financial
         assert not copies
         assert [row for row in grid.grid_model().rows() if not row.is_group] == old_leaves[:1]
         assert len(window._v2_base_grid_rows) == count

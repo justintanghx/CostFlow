@@ -6551,6 +6551,7 @@ class CloudAuthorityMixin:
 
         base_rows = list(self.__dict__.get("_v2_base_grid_rows") or ())
         retained_children = None
+        retained_projection = None
         if mode == ViewMode.FLOW and self._v2_flow_group_by_cost_code:
             retained = self.__dict__.get("_v2_flow_display_projection")
             key = self._v2_flow_projection_reuse_key(snapshot)
@@ -6558,11 +6559,7 @@ class CloudAuthorityMixin:
             # not depend on that selection. The preceding key components bind
             # authority, permissions/display context and grouping settings.
             if key is not None and retained is not None and retained["key"][:-1] == key[:-1]:
-                retained_children = {
-                    str(row.raw_cells["_canonical_row_id"]): row
-                    for row in retained["rows"]
-                    if not row.is_group and "_canonical_row_id" in row.raw_cells
-                }
+                retained_projection = retained
         rows = list(base_rows)
         if row_ids is not None:
             keep_row_ids = {str(value) for value in row_ids if str(value)}
@@ -6611,17 +6608,23 @@ class CloudAuthorityMixin:
         complete = self._v2_snapshot_is_locally_complete(snapshot)
         if mode == ViewMode.FLOW:
             complete = complete and self._v2_flow_base_is_complete()
-        local_subset = self._v2_cloud_leaf_identities(rows) != self._v2_cloud_leaf_identities(
-            base_rows
-        )
+        # Filter syntax may change without changing the selected ordered facts.
+        # The existing reuse guard binds the snapshot, permissions, grouping,
+        # language and absence of edits/errors. Reuse its whole projection only
+        # for that exact working set; changed subsets still rebuild their totals.
+        same_projection = bool(complete and retained_projection is not None
+            and len(rows) == len(retained_projection["source_rows"])
+            and all(row.row_id == previous.row_id for row, previous in
+                zip(rows, retained_projection["source_rows"], strict=True)))
         try:
-            display, footer = self._v2_cloud_financial_binding(
-                snapshot,
-                mode,
-                rows,
-                complete_local_result=(mode == ViewMode.FLOW and complete),
-                footer_scope=footer_scope,
-            )
+            if same_projection:
+                display, footer = retained_projection["display"], retained_projection["footer"]
+            else:
+                display, footer = self._v2_cloud_financial_binding(
+                    snapshot, mode, rows,
+                    complete_local_result=(mode == ViewMode.FLOW and complete),
+                    footer_scope=footer_scope,
+                )
         except CloudFinancialDisplayError as exc:
             self._v2_publish_local_presentation_error(
                 _ui_error_message(
@@ -6631,7 +6634,8 @@ class CloudAuthorityMixin:
                 ),
             )
             return True
-        if mode == ViewMode.FLOW and not complete and local_subset:
+        if (mode == ViewMode.FLOW and not complete
+                and self._v2_cloud_leaf_identities(rows) != self._v2_cloud_leaf_identities(base_rows)):
             footer = None
 
         flat_layout = not any(
@@ -6644,14 +6648,19 @@ class CloudAuthorityMixin:
                 complete=complete,
                 flat_layout=flat_layout,
             )
-            display_rows, flat_layout = self._v2_cloud_local_display_rows(
-                rows,
-                mode,
-                flat_layout,
-                complete=complete,
-                retained_children=retained_children,
-            )
-            if grouping:
+            if same_projection:
+                display_rows, flat_layout = retained_projection["rows"], retained_projection["display_flat_layout"]
+            else:
+                if retained_projection is not None:
+                    retained_children = {
+                        str(row.raw_cells["_canonical_row_id"]): row
+                        for row in retained_projection["rows"]
+                        if not row.is_group and "_canonical_row_id" in row.raw_cells
+                    }
+                display_rows, flat_layout = self._v2_cloud_local_display_rows(
+                    rows, mode, flat_layout, complete=complete, retained_children=retained_children,
+                )
+            if grouping and not same_projection:
                 self._v2_apply_import_flash(display_rows)
         captured = _capture_cloud_grid_repaint_state(grid)
         # Capture panel conditions only when their local filtering result is
@@ -6673,7 +6682,11 @@ class CloudAuthorityMixin:
         preserve_model = (incremental and mode == ViewMode.FLOW and not model.matrix_mode() and model._mode == mode
                           and [column.key for column in model.columns()] == target_keys
                           and bool(getattr(grid, "_authoritative_flat_layout", False)) == bool(flat_layout))
-        if preserve_model:
+        if same_projection:
+            # Keep the installed model and geometry. Download/filter metadata
+            # and visible markers below still follow the newly applied filter.
+            pass
+        elif preserve_model:
             grid.reconcile_authoritative_rows(rows=display_rows, footer=footer)
         else:
             grid.apply_authoritative_rows(
