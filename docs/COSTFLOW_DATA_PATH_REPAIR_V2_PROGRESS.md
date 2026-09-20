@@ -19,6 +19,31 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Reject direct decoded-value arrays and refresh adjacent baseline (2026-09-20)
+
+- Tried eliminating the transient full value dictionary between decoded row
+  arrays and immutable columns. Complete-field rows restored vector/mirror
+  references in private arrays; sparse rows retained the existing path. All
+  end/EOF/root and field/reference checks remained. 202 protocol tests passed,
+  including frame-descendant detachment and immutable nested result checks.
+  `.codex/v2-direct-array-final-bundle.xml`.
+- Full 40,003-row PG/HTTP/client/Grid measurement passed correctness but took
+  55,069.39ms receipt, 17,224.33ms decode and 63,286.57ms through paint.
+  Unchanged server stages slowed too (read 10,174ms, normalize 10,611ms,
+  encoding 16,734ms). `.codex/v2-direct-array-complete.xml`.
+- Withdrew the entire product change, then ran an adjacent original-code
+  complete measurement: receipt 52,079.93ms, decode 12,589.18ms, Grid 6,734.93ms,
+  through paint 60,218.26ms, extra private peak 367.035MiB. Read 10,138ms, normalization 10,462ms, index
+  9,400ms and encoding 10,788ms. The environment is substantially slower than
+  earlier runs; those older times are not a permanent current-machine baseline.
+  Neither this variability nor reduced object construction establishes a gain.
+  `.codex/v2-direct-array-restored-baseline.xml` passes complete correctness
+  and the retained decoder/frame-isolation regression on original product code.
+- Only the generic frame-isolation test and evidence remain. Do not repeat
+  this direct-array mechanism without new evidence. Investigate broad timing
+  variability before attributing small stage differences to code. All processes
+  ended; no final Gate/gen_docs, production mutation or resource cleanup.
+
 ### Reject producer-typed profile comparison shortcut (2026-09-20)
 
 - Rechecked the complete-read architecture: durable FLOW content heads contain

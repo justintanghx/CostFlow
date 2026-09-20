@@ -20,6 +20,36 @@ from costflow.services.flow_column_values import flow_json_default
 from costflow.services.flow_row_store import FlowRowStore
 
 
+def test_decoded_arrays_detach_nested_cells_before_becoming_immutable(monkeypatch):
+    from costflow.services import flow_bundle
+
+    metadata, payload, _ = _edit_fixture()
+    for row in payload["rows"]:
+        row["values"]["extra"] = {"notes": ["original", {"value": -0.0}]}
+    metadata["content_hash"] = canonical_snapshot_content_hash(payload)
+    metadata["full_content_hash"] = canonical_flow_content_hash(payload["rows"])
+    encoded = encode_flow_bundle(metadata, payload)
+    arrays = []
+    restore = flow_bundle._restore
+
+    def capture(fields, values, missing):
+        if "extra" in fields and not missing:
+            arrays.append((values, fields.index("extra")))
+        return restore(fields, values, missing)
+
+    monkeypatch.setattr(flow_bundle, "_restore", capture)
+    restored = read_flow_bundle([encoded])
+    assert arrays
+    assert restored == {**metadata, "payload": payload}
+    for array, position in arrays:
+        array[position]["notes"][0] = "changed frame"
+        array[position] = None
+    assert restored == {**metadata, "payload": payload}
+    for row in restored["payload"]["rows"]:
+        with pytest.raises(TypeError, match="immutable"):
+            row["values"]["extra"]["notes"].append("changed result")
+
+
 def test_complete_index_native_encoder_preserves_canonical_float_and_binding_bytes():
     from costflow.services.bounded_json import CanonicalJsonEncoder
 
