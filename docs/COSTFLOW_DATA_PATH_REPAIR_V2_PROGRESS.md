@@ -19,6 +19,26 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Align analysis query contracts with current scoped facts (2026-09-20)
+
+- Resolved the three SQL-shape failures recorded below. The current query
+  obtains row/source identity from canonical cost facts, with project-scoped
+  leaves materialized before source joins; assertions still targeted removed
+  leaf aliases and an obsolete SELECT prefix. Product SQL was not changed.
+- Updated query detection and asserted organization, project, source, record
+  and row join identity plus materialized project-leaf scope and its parameters.
+  Retained bounded reads, no OFFSET, raw/override field assertions, cache reuse
+  and revision invalidation counts, local oracle and visible footer checks.
+- Analysis, filtered summary and fee modules: 76 passed, recorded in
+  `.codex/v2-analysis-current-contracts-final.xml`. Independent PostgreSQL
+  process: three cost-scope tests passed in
+  `.codex/v2-analysis-scope-postgres-current.xml`, covering real query plans,
+  unrelated-source bounds, shared-record project isolation, original source
+  preservation and manual overrides. Existing deprecation warnings remain.
+- Tests and status/history only; no product behavior or operating contract
+  change, so no generated-doc pass or full Gate at this checkpoint. Performance
+  remains unqualified and P6-P9 remain open. No production mutation or cleanup.
+
 ### Consolidate financial-display row scans with non-empty financial evidence (2026-09-20)
 
 - Added phase timing for grouping and model installation to the existing

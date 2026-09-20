@@ -720,6 +720,11 @@ def _financial_fact(
     }
 
 
+def _cost_scope_flow_calls(runner):
+    return [(sql, params) for sql, params in runner.calls
+            if "from scoped_records scope join canonical_flow_cost_facts fact" in sql]
+
+
 class _AnalysisRunner:
     def __init__(self) -> None:
         self.calls: list[tuple[str, tuple[Any, ...]]] = []
@@ -1630,8 +1635,12 @@ def test_cost_code_analysis_projection_is_bounded_revisioned_and_keyset_paginate
     normalized_header = normalized["rows"][0]
     assert normalized_header["background"] == payload["rows"][0]["values"]["background"]
     assert normalized_header["cell_bold"] == payload["rows"][0]["values"]["cell_bold"]
-    data_sql = [sql for sql, _params in runner.calls if "select scope.project_id" in sql]
+    data_calls = _cost_scope_flow_calls(runner)
+    data_sql = [sql for sql, _params in data_calls]
     assert len(data_sql) == 1
+    assert data_calls[0][1][:5] == ("local", ["project-1"], "local", "local", ["project-1"])
+    assert "canonical_flow_cost_facts_project_leaves as materialized" in data_sql[0]
+    assert "where org_id=%s and is_leaf=true and recognized_project_id=any(%s)" in data_sql[0]
     assert any(
         "select project_id,values,output_revision" in sql for sql, _params in runner.calls
     )
@@ -1655,7 +1664,7 @@ def test_cost_code_analysis_projection_is_bounded_revisioned_and_keyset_paginate
         for sql in data_sql
     )
     assert all(
-        "'flow_amount_override:' || leaf.record_id::text" in sql
+        "'flow_amount_override:' || fact.record_id::text" in sql
         for sql in data_sql
     )
     assert all("scoped_records as materialized" in sql for sql in data_sql)
@@ -1666,9 +1675,11 @@ def test_cost_code_analysis_projection_is_bounded_revisioned_and_keyset_paginate
         "fact.split_amount" in sql
         for sql in data_sql
     )
-    assert all("leaf.source_key=scope.source_key" in sql for sql in data_sql)
-    assert all("leaf.record_key=scope.record_key" in sql for sql in data_sql)
-    assert all("leaf.row_id=scope.row_id" in sql for sql in data_sql)
+    assert all("fact.org_id=scope.org_id" in sql for sql in data_sql)
+    assert all("fact.project_id=scope.project_id" in sql for sql in data_sql)
+    assert all("fact.source_key=scope.source_key" in sql for sql in data_sql)
+    assert all("fact.record_key=scope.record_key" in sql for sql in data_sql)
+    assert all("fact.row_id=scope.row_id" in sql for sql in data_sql)
     assert all("fact.recognized_project_id" in sql for sql in data_sql)
     assert all(
         "fact.recognized_project_name" in sql
@@ -1707,7 +1718,7 @@ def test_cost_code_analysis_projection_is_bounded_revisioned_and_keyset_paginate
         refreshed.json()["payload"]["base_projection_revision"]
         != payload["base_projection_revision"]
     )
-    assert sum("select scope.project_id" in sql for sql, _params in runner.calls) == 2
+    assert len(_cost_scope_flow_calls(runner)) == 2
 
 
 def test_cost_code_preserves_total_flow_project_fields_without_reanalysis() -> None:
@@ -2182,8 +2193,11 @@ def test_fee_category_analysis_projection_matches_local_no_contract_oracle() -> 
     assert "include_state.column='include_in_dynamic'" in fee_sql
     assert "fact.include_in_dynamic='yes'" in fee_sql
     assert "scoped_records as materialized" in fee_sql
-    assert "leaf.source_key=scope.source_key" in fee_sql
-    assert "leaf.record_key=scope.record_key" in fee_sql
+    assert "fact.org_id=scope.org_id" in fee_sql
+    assert "fact.project_id=scope.project_id" in fee_sql
+    assert "fact.source_key=scope.source_key" in fee_sql
+    assert "fact.record_key=scope.record_key" in fee_sql
+    assert "fact.row_id=scope.row_id" in fee_sql
     assert " offset " not in f" {fee_sql} "
 
 
@@ -3141,9 +3155,9 @@ def test_cost_code_provider_runtime_qt_footer_contract_is_end_to_end() -> None:
         for row in labor_details
     )
     assert "cc_desc" not in labor_header.shared_columns
-    cost_scope_sql = next(
-        sql for sql, _params in runner.calls if "business_flow_projection_leaf_rows leaf" in sql
-    )
+    cost_scope_calls = _cost_scope_flow_calls(runner)
+    assert len(cost_scope_calls) == 1
+    cost_scope_sql = cost_scope_calls[0][0]
     assert "canonical_flow_cost_facts.v1" in cost_scope_sql
     assert "fact.raw_json::jsonb->'canonical_fields'->>'attachment_count'" in cost_scope_sql
     compact_cost_scope_sql = "".join(cost_scope_sql.split())
