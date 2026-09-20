@@ -5870,6 +5870,10 @@ def test_revisiting_loaded_view_is_local_and_does_not_download_again(
             raise CloudFinancialDisplayError("injected local binding failure")
 
         monkeypatch.setattr(window, "_v2_cloud_financial_binding", fail_filtered_binding)
+        # A changed working set must bind fresh totals. An identical selection
+        # legitimately retains its already validated footer without a new call.
+        window._v2_grid_header_filters = {"flow_detail": HeaderFilterSpec(
+            column_key="flow_detail", selected_values={"selected-row"})}
         window._v2_apply_header_filters()
         assert window._v2_cloud_local_presentation_error
         assert window._v2_flow_display_projection is None
@@ -13468,6 +13472,30 @@ def test_complete_cloud_flow_filter_isolates_display_through_paint(
         old_leaves = [row for row in original_rows if not row.is_group]
         assert all(row is old for row, old in zip(
             (row for row in displayed if not row.is_group), old_leaves, strict=True))
+        if count > 3:
+            selected = window._v2_base_grid_rows[::2]
+            selected_ids = {row.row_id for row in selected}
+            began = time.perf_counter()
+            assert window._v2_apply_current_cloud_rows_locally(row_ids=selected_ids)
+            grid.viewport().repaint()
+            qapp.processEvents()
+            record_property("cloud_flow_subset_selection_to_paint_ms", (time.perf_counter() - began) * 1000)
+            record_property("cloud_flow_subset_rows", len(selected))
+            assert [row.raw_cells["_canonical_row_id"] for row in grid.grid_model().rows()
+                    if not row.is_group] == [row.row_id for row in selected]
+            assert window._v2_cloud_financial_display.visible_detail_count == len(selected)
+            from decimal import Decimal
+
+            assert Decimal(str(window._v2_cloud_financial_display.footer_raw_cells["split_amount"])) == sum(
+                (Decimal(str(row.raw_cells["split_amount"] or 0)) for row in selected), Decimal(0))
+            began = time.perf_counter()
+            window._v2_apply_header_filters()
+            grid.viewport().repaint()
+            qapp.processEvents()
+            record_property("cloud_flow_subset_restore_to_paint_ms", (time.perf_counter() - began) * 1000)
+            assert len([row for row in grid.grid_model().rows() if not row.is_group]) == count
+            assert window._v2_cloud_financial_display.visible_detail_count == count
+            assert window._v2_cloud_snapshot is snapshot and len(runtime.scopes) == downloads
         copies.clear()
         assert window._v2_apply_current_cloud_rows_locally(row_ids={window._v2_base_grid_rows[0].row_id})
         assert resets

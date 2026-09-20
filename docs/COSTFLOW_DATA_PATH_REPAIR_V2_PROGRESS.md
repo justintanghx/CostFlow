@@ -19,6 +19,35 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Measure changing FLOW subsets and reject broader child retention (2026-09-20)
+
+- Extended the existing 40,003-row real Grid test beyond its all-matching
+  header filter: select alternating canonical identities (20,002 rows), paint,
+  verify exact ordered identities/count/Decimal split total, then restore all
+  rows and paint. Snapshot/base and download count stay unchanged. This times
+  selection-to-paint at the local working-set boundary, not panel predicate
+  compilation or a server operation. Evidence:
+  `.codex/v2-flow-changing-subset-scale.xml`: subset 952.45ms, restore 2,164.26ms;
+  the same-selection control was 357.14ms. All still exceed 200ms.
+- Experimentally retained the entire snapshot's private child map across
+  filtered subsets, under the existing authority/edit/context invalidation.
+  Object identity assertions proved no leaf recopy during restoration, but the
+  measured subset/restore remained 1,169.62/1,941.57ms. This does not establish
+  a broad latency win and retains additional hidden-row memory. Product change
+  withdrawn; no expanded child cache remains. Evidence:
+  `.codex/v2-filter-child-map-scale.xml`. Copy counts alone are not performance
+  acceptance; grouping/footer/model work remains material.
+- The broader reopen regression exposed an outdated injected-failure trigger:
+  it expected a new footer call for an identical result set, now intentionally
+  reused by b13bf155. The test now changes the filter to a true one-row subset
+  before injecting that failure. Visible error, reuse invalidation and recovery
+  assertions remain intact. This does not make failure silent on changed data.
+- After withdrawing the cache experiment, all six affected filter/reopen
+  cases passed: `.codex/v2-changing-filter-retained-regressions.xml`.
+- Retained changes are tests/evidence only. No generated docs, final Gate,
+  production action or memory qualification claim. Next performance work must
+  cover changed subsets/restoration as well as identical selections.
+
 ### Retain the complete grouped projection when filter results are identical (2026-09-20)
 
 - The existing guarded FLOW projection previously reused only leaf objects,
