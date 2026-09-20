@@ -19,6 +19,30 @@ Preserve `.codex/`, `.costflow-release/`, and all existing worktrees.
 
 ## Ordered work and evidence
 
+### Bounded feasibility review and explicit pause (2026-09-20)
+
+- New user direction starts a maximum 16 active-hour review at
+  2026-09-20 02:03:10 UTC. STATUS carries the cumulative budget across restarts;
+  the review ends early, with 15 minutes conservatively charged including
+  closeout. The full-delivery goal remains paused, not complete.
+- Drained original source-scale handle67412, exit0, without duplicate launch.
+  The pre-existing verified-coverage aggregation experiment passed scoped
+  PostgreSQL parity but did not establish full-terminal benefit: complete
+  receive58.635s/paint66.781s; source candidate13.238s without GUI.
+  Unchanged stages also slowed, so no causal regression claim is made.
+- Saved the exact implementation/test patch under
+  `.codex/v2-coverage-aggregate-experiment.patch`, then reversed only those
+  task-owned changes. Product/test contents match c76419ae again. Raw evidence
+  and user directories remain; no cleanup or production change.
+- No new decisive implementation experiment admitted (0 of at most2).
+  The cost budget shows the current small changes cannot close the main gap;
+  no quantified, validated remaining path supports further open-ended work.
+- See COSTFLOW_DATA_PATH_REPAIR_V2_FEASIBILITY_REVIEW.md for each metric,
+  nesting/overlap caveats, conditional effort ranges and the recommendation
+  to stop this optimization approach pending the user's decision.
+  P6/P7/P8/P9 and full Gate/delivery remain incomplete. No gen_docs or final
+  Gate: this closeout changes documentation only and is not a final candidate.
+
 ### Check timing variability and reject shared generated FLOW styles (2026-09-20)
 
 - Read-only host/container checks found no remaining test process, about
