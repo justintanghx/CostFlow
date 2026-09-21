@@ -33,6 +33,7 @@ def test_fresh_process_preseed_startup(postgres_dsn, tmp_path, monkeypatch):
     count = int(os.environ.get("COSTFLOW_BASELINE_ROWS", "40000"))
     projects = int(os.environ.get("COSTFLOW_BASELINE_PROJECTS", "438"))
     repeats = int(os.environ.get("COSTFLOW_PRESEED_REPEATS", "3"))
+    cache_repair_only = os.environ.get("COSTFLOW_PRESEED_CACHE_REPAIR_ONLY") == "1"
     deadline = datetime.fromisoformat(os.environ["COSTFLOW_BASELINE_STOP_UTC"])
     assert os.environ["COSTFLOW_TEST_POSTGRES_TARGET"] == "shadow"
     assert count > 200 and 1 <= projects <= 438
@@ -64,7 +65,8 @@ def test_fresh_process_preseed_startup(postgres_dsn, tmp_path, monkeypatch):
         assert datetime.now(UTC) < deadline
         env = dict(os.environ, COSTFLOW_RUN_V2_BASELINE="1", COSTFLOW_BASELINE_PREPARED_INPUT=str(config_path),
                    COSTFLOW_BASELINE_DETAIL="0", COSTFLOW_BASELINE_CLIENT_DETAIL="0", COSTFLOW_BASELINE_QT_LOOP="1",
-                   COSTFLOW_BASELINE_EDITS="1", COSTFLOW_BASELINE_PATHS=paths, COSTFLOW_BASELINE_GUI_LEGACY_REF="",
+                   COSTFLOW_BASELINE_EDITS="1", COSTFLOW_BASELINE_PATHS=paths,
+                   COSTFLOW_BASELINE_VERIFY_COLD="1" if cache_repair_only else os.environ.get("COSTFLOW_BASELINE_VERIFY_COLD", "0"), COSTFLOW_BASELINE_GUI_LEGACY_REF="",
                    COSTFLOW_BASELINE_CACHE_INPUT=str(seed_path) if seed_path else "")
         output = tmp_path / name
         assert not output.exists()
@@ -133,6 +135,16 @@ def test_fresh_process_preseed_startup(postgres_dsn, tmp_path, monkeypatch):
             run_gui(f"equal-{number+1}", seed_path=seed_path)
             if number < 2:
                 run_gui(f"empty-warm-{number+1}")
+        if cache_repair_only:
+            # Existing controls already contain note 0 / amount 101.25.
+            # Continue with different values so both GUI edits are real changes.
+            prepared["edit_number_start"] = 1
+            config_path.write_text(json.dumps(prepared), encoding="utf-8")
+            run_gui("cache-edit", seed_path=seed_path, paths="load,edit")
+            report["source_status"] = "not_repeated_existing_413_failure"
+            report["phase"] = "finished"
+            checkpoint()
+            return
         report["phase"] = "source_200"
         source = run_gui("source-200", seed_path=seed_path, paths="load,source", require_pass=False)
         report["source_status"] = source["path_status"]["source"]

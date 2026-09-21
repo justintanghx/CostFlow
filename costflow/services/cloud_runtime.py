@@ -1495,6 +1495,7 @@ class HttpCloudRuntime:
         self._project_fact_load_locks: dict[tuple[str, str, str], threading.RLock] = {}
         self._scope_validation_versions: dict[str, int] = {}
         self._memory_snapshots: dict[str, SnapshotEnvelope] = {}
+        self._snapshot_load_local = threading.local()
         # Immutable derived bytes are separate from freshness. Last-known reads
         # may populate these candidates without authorizing an edit or a peek.
         self._project_view_cache: dict[str, _CachedProjectView] = {}
@@ -1504,6 +1505,20 @@ class HttpCloudRuntime:
         self._flow_content_inventories: dict[str, dict[str, Any]] = {}
         self._flow_delta_bases: dict[str, SnapshotManifest] = {}
         self._flow_delta_rows: dict[str, dict[str, dict[str, Any]]] = {}
+
+    @contextmanager
+    def snapshot_load_cycle(self):
+        """Bound a worker's read-only preview to its ensuing online check.
+
+        This slot never grants freshness and cannot be supplied by a caller.
+        Each worker has a separate slot, released on completion or cancellation.
+        """
+        previous = getattr(self._snapshot_load_local, "cycle", None)
+        self._snapshot_load_local.cycle = {}
+        try:
+            yield
+        finally:
+            self._snapshot_load_local.cycle = previous
 
     def close(self) -> None:
         """Interrupt in-flight transport work during final application shutdown."""
@@ -1737,7 +1752,24 @@ class HttpCloudRuntime:
             self._require_authority_epoch(invalidation_version, scope)
             self._known_hashes[scope_key] = manifest.content_hash
             return candidate
-        cached = None if scope.view_key == "project_facts" else self._cache.load(manifest)
+        cached = None
+        cycle = getattr(self._snapshot_load_local, "cycle", None)
+        preview = cycle.pop("preview", None) if cycle is not None else None
+        if preview is not None:
+            epoch, session, permissions, envelope = preview
+            if (scope.view_key == "flow" and epoch == invalidation_version
+                    and session == ready and permissions == self._authorized_project_ids
+                    and _canonical_json(asdict(envelope.manifest)) == _canonical_json(asdict(manifest))):
+                # Full manifest equality includes scope, revision, cursor, footer
+                # and presentation contract. Root verification also binds all
+                # payload metadata; row equality alone is never sufficient.
+                _verify_snapshot(envelope, expected=manifest)
+                self._require_authority_epoch(epoch, scope)
+                if self.ensure_session_ready() != session:
+                    raise SnapshotVerificationError("cloud session changed while the snapshot was loading")
+                cached = envelope
+        if cached is None and scope.view_key != "project_facts":
+            cached = self._cache.load(manifest)
         if scope.view_key == "project_facts":
             current = self._memory_snapshots.get(scope_key) or self._cache.load_current(scope)
             if (current is not None and current.manifest.revision == manifest.revision
@@ -2070,6 +2102,7 @@ class HttpCloudRuntime:
             scope, ready_user_id=ready.user_id,
             authorized_project_ids=self._authorized_project_ids,
         )
+        preview_epoch = self._scope_epoch(scope)
         envelope = None
         if scope.view_key == "project_facts":
             candidate = self._memory_snapshots.get(_scope_key(scope))
@@ -2100,6 +2133,13 @@ class HttpCloudRuntime:
             envelope, expected_scope=scope,
             authorized_project_ids=self._authorized_project_ids,
         )
+        cycle = getattr(self._snapshot_load_local, "cycle", None)
+        if cycle is not None and scope.view_key == "flow":
+            from .flow_row_store import FlowRowStore
+
+            if isinstance(envelope.payload.get("rows"), FlowRowStore):
+                self._require_authority_epoch(preview_epoch, scope)
+                cycle["preview"] = (preview_epoch, ready, self._authorized_project_ids, envelope)
         return envelope
 
     def load_cached_complete_snapshot(self, scope: CloudScope) -> SnapshotEnvelope | None:

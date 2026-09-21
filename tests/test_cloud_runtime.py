@@ -396,6 +396,147 @@ def test_flow_block_cache_roundtrip_and_one_bucket_delta_write(tmp_path, monkeyp
     assert cache.load(second.manifest).payload == second.payload
 
 
+
+@pytest.mark.parametrize("variant", ["ordinary", "unknown", "null-option", "nested", "bool-revision", "float-revision"])
+def test_flow_cache_restores_shared_edit_templates_without_changing_semantics(tmp_path, variant):
+    from costflow.services import flow_block_cache
+    from costflow.services.cloud_runtime import VerifiedSnapshotStore, _compressed_snapshot_payload
+    from costflow.services.flow_column_values import flow_json_default
+    from costflow.services.flow_row_store import FlowEditBindings, FlowRowStore
+
+    base = _block_envelope(root_authority=True, row_count=12)
+    rows = json.loads(json.dumps(base.payload["rows"], default=flow_json_default))
+    for number, row in enumerate(rows):
+        route = {"operation": "update", "entity_type": "split_row", "entity_id": f"leaf-{number}",
+                 "field_key": "remark", "expected_revision": number,
+                 "payload": {"field_key": "remark", "project_id": f"project-{number % 2}"}}
+        if variant == "unknown":
+            route["future_extension"] = {"flags": [True, 1, 1.0, None, ""]}
+        elif variant == "null-option":
+            route["options_source"] = None
+        elif variant == "nested":
+            route["payload"]["nested"] = [True, 1, 1.0, None, ""]
+        elif variant == "bool-revision":
+            route["expected_revision"] = True
+        elif variant == "float-revision":
+            route["expected_revision"] = 1.0
+        row["field_mutations"] = {"remark": route}
+    payload = {**base.payload, "rows": FlowRowStore(base.payload["rows"].context, rows)}
+    cache = VerifiedSnapshotStore(tmp_path / "shared.sqlite", protector=_Protector())
+    with cache._connect() as conn:
+        stub = flow_block_cache.write(conn, "test-scope", payload, lambda value: cache._protector.protect(
+            _compressed_snapshot_payload(value)))
+    reopened = VerifiedSnapshotStore(tmp_path / "shared.sqlite", protector=_Protector())
+    with reopened._connect() as conn:
+        restored = flow_block_cache.read(conn, "test-scope", stub, reopened._decode_payload)
+    assert json.dumps(restored["rows"], sort_keys=True, default=flow_json_default) == json.dumps(rows, sort_keys=True)
+    assert restored["rows"].context == payload["rows"].context
+    assert restored["rows"].bucket_index.root == payload["rows"].bucket_index.root
+    if variant in {"ordinary", "nested"}:
+        bindings = [row["field_mutations"] for row in restored["rows"]]
+        assert all(isinstance(item, FlowEditBindings) for item in bindings)
+        assert len({id(dict.__getitem__(item, "remark")[0]) for item in bindings}) == 1
+
+
+def test_flow_load_cycle_reuses_preview_only_after_exact_online_validation(tmp_path, monkeypatch):
+    from contextlib import nullcontext
+
+    from costflow.services import flow_block_cache
+    from costflow.services.cloud_runtime import HttpCloudRuntime, VerifiedSnapshotStore
+
+    envelope = _block_envelope(root_authority=True)
+    cache = VerifiedSnapshotStore(tmp_path / "cycle.sqlite", protector=_Protector())
+    cache.activate_page(envelope)
+    adapter = _Adapter([envelope.manifest], [])
+    runtime = HttpCloudRuntime(adapter, cache=cache)
+    reads = []
+    original = flow_block_cache.read
+    monkeypatch.setattr(flow_block_cache, "read", lambda *a, **k: (reads.append(1), original(*a, **k))[1])
+    with getattr(runtime, "snapshot_load_cycle", nullcontext)():
+        preview = runtime.load_last_known_snapshot(envelope.manifest.scope)
+        assert runtime.peek_verified_snapshot(envelope.manifest.scope) is None
+        current = runtime.load_authoritative_snapshot(envelope.manifest.scope)
+    assert adapter.manifest_calls == 1 and adapter.snapshot_calls == 0
+    assert len(reads) == 1
+    assert current.payload["rows"] is preview.payload["rows"]
+    assert current.manifest == envelope.manifest
+
+
+
+@pytest.mark.parametrize("change", ["cycle-ended", "event", "revision", "metadata", "cursor", "scope", "session", "permissions", "inflight-event", "inflight-session", "tamper"])
+def test_flow_preview_never_bypasses_authority_boundaries(tmp_path, monkeypatch, change):
+    from dataclasses import replace
+
+    from costflow.services import flow_block_cache
+    from costflow.services.cloud_runtime import (
+        HttpCloudRuntime,
+        SessionReady,
+        SnapshotVerificationError,
+        VerifiedSnapshotStore,
+    )
+
+    initial = _block_envelope(root_authority=True)
+    scope = initial.manifest.scope
+    target = _block_envelope(root_authority=True, revision="r2", changed=True) if change == "revision" else initial
+    if change == "metadata":
+        from costflow.services.flow_bucket_hash import bundle_root_context
+        from costflow.services.flow_row_store import FlowRowStore
+
+        payload = {**initial.payload, "presentation": {**initial.payload["presentation"],
+            "metadata": {**initial.payload["presentation"]["metadata"], "layout_note": "new metadata"}}}
+        rows = FlowRowStore(bundle_root_context(initial.payload["rows"].context, payload), initial.payload["rows"])
+        target = replace(initial, manifest=replace(initial.manifest, content_hash=rows.bucket_index.root),
+                         payload={**payload, "rows": rows})
+        assert target.payload["rows"] == initial.payload["rows"]
+        assert target.payload["rows"].context != initial.payload["rows"].context
+    elif change == "cursor":
+        target = replace(initial, manifest=replace(initial.manifest, event_sequence=2))
+    elif change == "scope":
+        target = _block_envelope(root_authority=True, scope=_scope(project_id="p2"))
+    cache = VerifiedSnapshotStore(tmp_path / "boundary.sqlite", protector=_Protector())
+    cache.activate_page(initial)
+    adapter = _Adapter([target.manifest], [target])
+    runtime = HttpCloudRuntime(adapter, cache=cache, authorized_project_ids=("p1", "p2"))
+    reads = []
+    read = flow_block_cache.read
+    monkeypatch.setattr(flow_block_cache, "read", lambda *a, **k: (reads.append(1), read(*a, **k))[1])
+    with runtime.snapshot_load_cycle():
+        preview = runtime.load_last_known_snapshot(scope)
+        assert runtime.peek_verified_snapshot(scope) is None
+        if change == "cycle-ended":
+            pass
+        else:
+            if change == "event":
+                runtime.invalidate_snapshot(scope)
+            elif change == "session":
+                monkeypatch.setattr(adapter, "ensure_session_ready", lambda: SessionReady("u1", "s2", True))
+            elif change == "permissions":
+                runtime._authorized_project_ids = ("p2",)
+            elif change == "tamper":
+                preview.payload["rows"] = _block_envelope(root_authority=True, changed=True).payload["rows"]
+            elif change == "inflight-session":
+                def manifest(_scope):
+                    monkeypatch.setattr(adapter, "ensure_session_ready", lambda: SessionReady("u1", "s2", True))
+                    return initial.manifest
+                monkeypatch.setattr(adapter, "fetch_snapshot_manifest", manifest)
+            elif change == "inflight-event":
+                def manifest(_scope):
+                    runtime.invalidate_snapshot(scope)
+                    return replace(initial.manifest)
+                monkeypatch.setattr(adapter, "fetch_snapshot_manifest", manifest)
+            if change in {"permissions", "inflight-event", "inflight-session", "tamper"}:
+                with pytest.raises(SnapshotVerificationError):
+                    runtime.load_authoritative_snapshot(scope)
+                assert runtime.peek_verified_snapshot(scope) is None
+                return
+            current = runtime.load_authoritative_snapshot(target.manifest.scope)
+            assert current.manifest == target.manifest
+            assert current.payload["rows"] is not preview.payload["rows"]
+            return
+    current = runtime.load_authoritative_snapshot(scope)
+    assert len(reads) == 2 and current.payload["rows"] is not preview.payload["rows"]
+
+
 @pytest.mark.parametrize("fault", ["legacy_authority", "legacy_footer", "payload_algorithm"])
 def test_versioned_flow_runtime_rejects_algorithm_downgrade(fault):
     from dataclasses import replace

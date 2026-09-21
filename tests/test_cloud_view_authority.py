@@ -10443,11 +10443,17 @@ def test_transient_manifest_failure_keeps_verified_cached_scope_visible(
     assert not window._v2_data_state_banner.isHidden()
 
 
-@pytest.mark.parametrize("change", ["none", "grouping", "content"])
-def test_flow_online_confirmation_reuses_exact_last_known_grid(loaded_window, qapp, monkeypatch, change, record_property):
+@pytest.mark.parametrize("root_flow,change", [
+    (False, "none"), (False, "grouping"), (False, "content"),
+    (True, "none"), (True, "grouping"), (True, "content"),
+    (True, "filter"), (True, "pending"), (True, "model"), (True, "same-filter"),
+])
+def test_flow_online_confirmation_reuses_exact_last_known_grid(loaded_window, qapp, monkeypatch, change, record_property, root_flow):
     import os
 
     count = 40003 if os.environ.get("COSTFLOW_MEASURE_FLOW_CONFIRMATION") == "1" else 1
+    if change == "same-filter":
+        count = 2
     window = loaded_window
     observer = _AuthoritativePaintObserver(window._v2_dyn_grid, marker=None)
     window._v2_dyn_grid.viewport().installEventFilter(observer)
@@ -10455,9 +10461,36 @@ def test_flow_online_confirmation_reuses_exact_last_known_grid(loaded_window, qa
     window.show()
     qapp.processEvents()
     window._v2_flow_group_by_cost_code = False
-    window._v2_hide_split_rows = False
+    window._v2_hide_split_rows = root_flow
     scope = _Scope("acct", "org", "project", "flow")
     runtime = _Runtime({"flow": _envelope(scope, marker="verified-cache", flow_row_count=count)})
+    if root_flow:
+        from costflow.services.cloud_runtime import SnapshotEnvelope
+        from costflow.services.flow_bucket_hash import bundle_root_context
+        from costflow.services.flow_row_store import FlowRowStore
+        from tests.test_cloud_runtime import _manifest
+
+        payload = {**runtime.envelopes["flow"].payload, "projection_revision": "flow:r1", "complete": True}
+        if change == "same-filter":
+            from costflow.services.cloud_runtime import (
+                canonical_content_hash,
+                canonical_flow_content_hash,
+            )
+
+            payload["rows"][1]["values"]["flow_detail"] = "filtered-out"
+            digest = canonical_flow_content_hash(payload["rows"])
+            payload["paging"].update(full_content_hash=digest, result_content_hash=digest)
+            footer = dict(payload["presentation"]["metadata"]["authoritative_footer"])
+            footer.pop("content_hash")
+            footer["result_content_hash"] = digest
+            payload["presentation"]["metadata"]["authoritative_footer"] = {
+                **footer, "content_hash": canonical_content_hash(footer)}
+        store = FlowRowStore(bundle_root_context(
+            {"scope_key": scope.project_id, "view_key": "flow", "revision": "flow:r1"}, payload), payload["rows"])
+        payload["rows"] = store
+        manifest = replace(_manifest("flow:r1", payload, 7, scope=scope),
+            content_hash_schema="flow_bucket_root.v1", content_hash=store.bucket_index.root)
+        runtime.envelopes["flow"] = SnapshotEnvelope(manifest, payload)
     window._v2_configure_cloud_runtime(runtime, account_id="acct", org_id="org", project_id="project",
         authorized_project_ids=("project",), scope_factory=_Scope)
     window._v2_view_mode = ViewMode.FLOW
@@ -10468,6 +10501,11 @@ def test_flow_online_confirmation_reuses_exact_last_known_grid(loaded_window, qa
     window._v2_clear_cloud_publication_state(ViewMode.FLOW)
     prior_paints = observer.authoritative_paints
     started = time.perf_counter()
+    if change == "same-filter":
+        from costflow.services.grid_filter_sort import HeaderFilterSpec
+
+        window._v2_grid_header_filters = {"flow_detail": HeaderFilterSpec(
+            column_key="flow_detail", selected_values={"verified-cache"})}
     window._v2_on_last_known_view_loaded(generation, scope, snapshot)
     window._v2_dyn_grid.viewport().repaint()
     assert observer.authoritative_paints > prior_paints
@@ -10475,13 +10513,24 @@ def test_flow_online_confirmation_reuses_exact_last_known_grid(loaded_window, qa
     assert window._v2_cloud_showing_last_known
     model = window._v2_dyn_grid.grid_model()
     original_rows = tuple(model.rows())
-    assert len(original_rows) == count
+    assert len(original_rows) == (1 if change == "same-filter" else count)
     builds, installs = [], []
     build = window._v2_cloud_grid_rows
     install = window._v2_dyn_grid.apply_authoritative_rows
     monkeypatch.setattr(window, "_v2_cloud_grid_rows", lambda *a, **kw: (builds.append(True), build(*a, **kw))[1])
     monkeypatch.setattr(window._v2_dyn_grid, "apply_authoritative_rows",
         lambda *a, **kw: (installs.append(True), install(*a, **kw))[1])
+    if change == "filter":
+        from costflow.services.grid_filter_sort import HeaderFilterSpec
+
+        window._v2_grid_header_filters = {"flow_detail": HeaderFilterSpec(
+            column_key="flow_detail", selected_values={"verified-cache"})}
+    elif change == "pending":
+        window._v2_flash_record_ids = {"pending-record"}
+    elif change == "model":
+        from copy import copy
+
+        model._rows[0] = copy(model.rows()[0])
     if change == "grouping":
         window._v2_flow_group_by_cost_code = True
     if change == "content":
@@ -10496,11 +10545,17 @@ def test_flow_online_confirmation_reuses_exact_last_known_grid(loaded_window, qa
     record_property("online_confirmation_paint_ms", (time.perf_counter() - started) * 1000)
     record_property("confirmation_row_count", count)
     assert not window._v2_cloud_showing_last_known
-    assert bool(builds) is (change != "none")
-    assert bool(installs) is (change != "none")
-    if change == "none":
+    unchanged = change in {"none", "same-filter"}
+    assert bool(builds) is not unchanged
+    assert bool(installs) is not unchanged
+    if unchanged:
         assert all(a is b for a, b in zip(original_rows, model.rows(), strict=True))
-        assert model.rows()[0].raw_cells["marker"] == "verified-cache"
+        if original_rows:
+            assert model.rows()[0].raw_cells["marker"] == "verified-cache"
+        if change == "same-filter":
+            assert len(window._v2_cloud_flow_presentation_source_rows) == 1
+            assert window._v2_apply_current_cloud_flow_presentation()
+            assert len(model.rows()) == 1
 
     if change == "content":
         assert model.rows()[0].raw_cells["marker"] == "new-authority"

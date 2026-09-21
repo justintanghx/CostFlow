@@ -3746,11 +3746,15 @@ class CloudAuthorityMixin:
         if not (mode == ViewMode.FLOW and local_repaint and retained is not None
                 and retained["key"] == self._v2_flow_projection_reuse_key(snapshot)):
             retained = None
+        flow_reuse_key = self._v2_flow_projection_reuse_key(snapshot) if mode == ViewMode.FLOW else None
         reuse_installation = bool(
             was_last_known and not local_repaint
             and (mode in _PREPARED_FACT_GRID_MODES
-                 or mode == ViewMode.FLOW and not self._v2_cloud_flow_local_presentation_active())
+                 or mode == ViewMode.FLOW and installed is not None and (
+                     not self._v2_cloud_flow_local_presentation_active() and installed.get("flow_key") is None
+                     or flow_reuse_key is not None and installed.get("flow_key") == flow_reuse_key))
             and installed is not None
+            and installed.get("generation") == generation
             and installed["identity"] == snapshot_presentation_identity(snapshot)
             and installed["context"] == _capture_cloud_grid_context(self, mode, candidate_fallback=False).identity
             and installed["grid"] is self._v2_dyn_grid
@@ -3824,11 +3828,12 @@ class CloudAuthorityMixin:
             stack.setCurrentWidget(self._v2_dyn_grid)
         presentation_complete = self._v2_snapshot_is_locally_complete(snapshot)
         if mode == ViewMode.FLOW:
-            self._v2_set_cloud_flow_presentation_source(
-                retained["source_rows"] if retained is not None else rows,
-                complete=presentation_complete,
-                flat_layout=flat_layout,
-            )
+            if not reuse_installation:
+                self._v2_set_cloud_flow_presentation_source(
+                    retained["source_rows"] if retained is not None else rows,
+                    complete=presentation_complete,
+                    flat_layout=flat_layout,
+                )
             if retained is not None:
                 self._v2_download_external_filter_key = retained["download_filter_key"]
         self._v2_bind_download_scope(self._v2_dyn_grid, snapshot, complete=presentation_complete)
@@ -3867,11 +3872,12 @@ class CloudAuthorityMixin:
                     collapsed_groups=self._v2_collapsed_groups_for_mode(mode),
                 )
             self._v2_cloud_incremental_installation = None
-            if (mode == ViewMode.FLOW and not self._v2_cloud_flow_local_presentation_active()
+            if (mode == ViewMode.FLOW and (not self._v2_cloud_flow_local_presentation_active() or flow_reuse_key is not None)
                     or mode in _PREPARED_FACT_GRID_MODES and getattr(snapshot, "source_manifest", None) is not None):
                 model = self._v2_dyn_grid.grid_model()
                 self._v2_cloud_grid_installation = {
                     "identity": snapshot_presentation_identity(snapshot),
+                    "generation": generation, "flow_key": flow_reuse_key,
                     "context": _capture_cloud_grid_context(self, mode, candidate_fallback=False).identity,
                     "grid": self._v2_dyn_grid, "model": model,
                     "rows": tuple(id(row) for row in model.rows()),
@@ -4004,7 +4010,7 @@ class CloudAuthorityMixin:
         self._v2_restore_cloud_mutation_failure_hint()
         self._v2_finish_cloud_preference_refresh(mode)
         reapply_local_filters = getattr(self, "_v2_apply_cloud_filters_locally", None)
-        if callable(reapply_local_filters) and retained is None:
+        if callable(reapply_local_filters) and retained is None and not (mode == ViewMode.FLOW and reuse_installation):
             # Cached revisits, SSE snapshots and complete responses must all
             # preserve every local filter/sort state.  This reprojects the
             # verified in-memory rows and never issues a request.
@@ -4015,6 +4021,14 @@ class CloudAuthorityMixin:
             self._v2_update_header_markers()
             self._v2_update_filter_status_label()
             self._v2_retain_flow_display_projection(snapshot)
+            installation = self.__dict__.get("_v2_cloud_grid_installation")
+            if installation is not None:
+                # Filters may have replaced the initial model rows. Bind reuse
+                # to the final displayed model, including its filter footer.
+                installation["rows"] = tuple(id(row) for row in self._v2_dyn_grid.grid_model().rows())
+                installation["flow_key"] = self._v2_flow_projection_reuse_key(snapshot)
+                footers = self._v2_dyn_grid._footer_model.rows()
+                installation["footer"] = footers[0] if footers else None
         if not local_repaint and mode == ViewMode.FLOW:
             self._v2_resume_deferred_flow_search()
         if not local_repaint and mode == ViewMode.FLOW and self.__dict__.pop(

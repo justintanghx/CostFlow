@@ -683,13 +683,47 @@ def test_unified_flow_edit_source_authoritative_baseline(postgres_dsn, monkeypat
             from costflow.services.flow_row_store import FlowRowStore
             client_definitions += [(VerifiedSnapshotStore, "load"),
                 (importlib.import_module("costflow.services.flow_block_cache"), "read"),
-                (FlowRowStore, "__init__")]
+                (FlowRowStore, "__init__"),
+                (CloudAuthorityMixin, "_v2_cloud_grid_rows_with_metadata"),
+                (CloudAuthorityMixin, "_v2_cloud_local_display_rows")]
         client_definitions += [(importlib.import_module("costflow.services.flow_bundle"), "read_flow_bundle"),
                                (importlib.import_module("costflow.services.cloud_view_authority"), "validate_view_snapshot")]
         # Measurement wrappers are restored by monkeypatch; their return values,
         # exceptions and authority checks are untouched.
         originals = [(owner, name, getattr(owner, name)) for owner, name in client_definitions]
         _instrument(client_log, client_definitions)
+        if prepared:
+            cache_module = importlib.import_module("costflow.services.flow_block_cache")
+            original_read = cache_module.read
+
+            def profile_cache_read(conn, scope_key, stub, decode):
+                costs = {"block_order_sql_ms": 0.0, "decrypt_decompress_json_ms": 0.0}
+                def timed(key, function, *args, **kwargs):
+                    started = time.perf_counter()
+                    try:
+                        return function(*args, **kwargs)
+                    finally:
+                        costs[key] += (time.perf_counter() - started) * 1000
+                class Cursor:
+                    def __init__(self, cursor):
+                        self.cursor = cursor
+                    def fetchone(self):
+                        return timed("block_order_sql_ms", self.cursor.fetchone)
+                    def fetchall(self):
+                        return timed("block_order_sql_ms", self.cursor.fetchall)
+                class Connection:
+                    def execute(self, *args, **kwargs):
+                        return Cursor(timed("block_order_sql_ms", conn.execute, *args, **kwargs))
+                started = time.perf_counter()
+                try:
+                    return original_read(Connection(), scope_key, stub,
+                        lambda value: timed("decrypt_decompress_json_ms", decode, value))
+                finally:
+                    total = (time.perf_counter() - started) * 1000
+                    _emit(client_log, "cache_restore_cost", total_ms=total,
+                        reconstruction_validation_ms=total-sum(costs.values()), **costs)
+            monkeypatch.setattr(cache_module, "read", profile_cache_read)
+
         for owner, name, original in originals:
             replacement = getattr(owner, name)
             setattr(owner, name, original)
@@ -721,12 +755,12 @@ def test_unified_flow_edit_source_authoritative_baseline(postgres_dsn, monkeypat
                         gui_publications.append(item)
                     _emit(client_log, "gui_callback", **item)
             monkeypatch.setattr(window, name, observe_gui)
-        original_grid = window._v2_cloud_grid_rows_with_metadata
-        def observe_grid(snapshot, *args, **kwargs):
+        original_grid = CloudAuthorityMixin._v2_cloud_grid_rows_with_metadata
+        def observe_grid(owner, snapshot, *args, **kwargs):
             work_counters["full_grid_conversions"] += len(snapshot.rows) >= count
             _emit(client_log, "grid_conversion", rows=len(snapshot.rows))
-            return original_grid(snapshot, *args, **kwargs)
-        monkeypatch.setattr(window, "_v2_cloud_grid_rows_with_metadata", observe_grid)
+            return original_grid(owner, snapshot, *args, **kwargs)
+        monkeypatch.setattr(CloudAuthorityMixin, "_v2_cloud_grid_rows_with_metadata", observe_grid)
         original_presentation_rows = window._v2_cloud_local_display_rows
         def observe_presentation_rows(rows, *args, **kwargs):
             work_counters["full_presentation_rebuilds"] += len(rows) >= count
@@ -864,6 +898,19 @@ def test_unified_flow_edit_source_authoritative_baseline(postgres_dsn, monkeypat
         report["complete"]["context_hash"] = primary_context_hash
         report["complete"]["event_sequence"] = snapshot.event_sequence
         report["work_counters_after_load"] = dict(work_counters)
+        if prepared:
+            from costflow.services.flow_row_store import FlowEditBindings
+
+            bindings = [row["field_mutations"] for row in snapshot.rows]
+            shared = [value for value in bindings if isinstance(value, FlowEditBindings)]
+            report["restored_edit_bindings"] = {
+                "rows": len(bindings), "shared_rows": len(shared),
+                "template_count": len({id(binding[0]) for value in shared for binding in dict.values(value)}),
+                "expanded_rows": len(bindings) - len(shared),
+                "expanded_reason": "unknown or noncanonical descriptors retained unchanged" if len(shared) != len(bindings) else None,
+            }
+            del bindings, shared
+
         if prepared and prepared.get("expected_target"):
             assert primary_context_hash == prepared["expected_target"]["context_hash"]
         assert len({os.getpid(), server["pid"], peer_first["pid"]}) == 3
@@ -1002,7 +1049,8 @@ def test_unified_flow_edit_source_authoritative_baseline(postgres_dsn, monkeypat
             import faulthandler
             stack_file = open(tmp_path / "client-stacks.txt", "w", encoding="utf-8")
             faulthandler.dump_traceback_later(15, repeat=True, file=stack_file)
-        for number in range(0 if source_only else measured_repeats):
+        edit_start = int(prepared.get("edit_number_start", 0)) if prepared else 0
+        for number in range(edit_start, edit_start + (0 if source_only else measured_repeats)):
             if os.environ.get("COSTFLOW_BASELINE_STOP_UTC"):
                 from datetime import datetime
 
@@ -1116,11 +1164,11 @@ def test_unified_flow_edit_source_authoritative_baseline(postgres_dsn, monkeypat
             with psycopg.connect(postgres_dsn) as conn:
                 row = conn.execute("select leaf_overrides_json::jsonb->>'remark',split_amount "
                                    "from split_rows where row_id=%s", (selected,)).fetchone()
-                assert row[0] == f"Measured user note {measured_repeats - 1}"
-                assert Decimal(str(row[1])) == Decimal("100.25") + measured_repeats
+                assert row[0] == f"Measured user note {edit_start + measured_repeats - 1}"
+                assert Decimal(str(row[1])) == Decimal("100.25") + edit_start + measured_repeats
                 assert conn.execute("select count(*) from source_transactions where amount='100.25'").fetchone()[0] == count
                 financial = conn.execute("select sum((values->>'summary_dynamic_cost')::numeric) from business_project_financial_current_read").fetchone()[0]
-                assert financial == Decimal("100.25") * count + measured_repeats
+                assert financial == Decimal("100.25") * count + edit_start + measured_repeats
             return
         phase = "source"
         # Inventory and full SQL correctness checks are outside the delta timer.

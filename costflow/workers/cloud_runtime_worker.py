@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import threading
+from contextlib import nullcontext
 from typing import Any
 
 from PyQt6.QtCore import QThread, pyqtSignal
@@ -65,6 +66,11 @@ class CloudSnapshotWorker(QThread):
         self._cancelled.set()
 
     def run(self) -> None:
+        cycle = getattr(self._runtime, "snapshot_load_cycle", nullcontext)
+        with cycle():
+            self._load()
+
+    def _load(self) -> None:
         if self._cancelled.is_set():
             return
         if not self._cursor and not self._query_first_page and not self._expected_project_root:
